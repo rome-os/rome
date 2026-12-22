@@ -1,5 +1,6 @@
+import { SetupSession } from "../../setup/session.js";
 import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
-import { driven } from "../../test-fixtures.js";
+import { runSetup, driven } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import { Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -28,12 +29,6 @@ const WORKSPACE: SlackAppWorkspace = {
   boundAt: 2_000,
 };
 
-const ctx = {
-  step: <T>(_label: string, fn: (signal: AbortSignal) => Promise<T>) =>
-    fn(new AbortController().signal),
-  signal: new AbortController().signal,
-};
-
 /** The Worker and Rome Cloud: `held` is what the Worker holds for this Rome,
  *  listed in turn by each call to `workspaces`, the last one from then on. */
 function cloud(
@@ -56,17 +51,19 @@ function interaction() {
   const redirects: string[] = [];
   const shown: SetupView[] = [];
   const interact: SetupInteraction = {
-    prompt: async (form) => {
-      prompts.push(form);
-      return {};
-    },
+    prompt: (form) =>
+      Effect.sync(() => {
+        prompts.push(form);
+        return {};
+      }),
     show: (view) => {
       shown.push(view);
     },
-    redirect: async (url) => {
-      redirects.push(url);
-      return {};
-    },
+    redirect: (url) =>
+      Effect.sync(() => {
+        redirects.push(url);
+        return {};
+      }),
   };
   return { interact, prompts, redirects, shown };
 }
@@ -134,14 +131,14 @@ const settle = async () => {
 describe("connecting Rome's Slack app (R1)", () => {
   it("asks for Slack's link in the name of the person who started the setup", async () => {
     const c = cloud();
-    await setup(c)(interaction().interact, { ...ctx, startedBy: "acct-member" });
+    await runSetup(setup(c), interaction().interact, { startedBy: "acct-member" });
     expect(c.installUrl).toHaveBeenCalledWith("acct-member");
   });
 
   it("goes from Connect through Slack's approve screen to a grant with no form and no Slack token", async () => {
     const c = cloud();
     const { interact, prompts, shown } = interaction();
-    const grant = await setup(c)(interact, ctx);
+    const grant = await runSetup(setup(c), interact);
 
     expect(prompts).toHaveLength(0);
     expect(c.connect).toHaveBeenCalledWith(DEPOSIT_URL);
@@ -165,9 +162,9 @@ describe("connecting Rome's Slack app (R1)", () => {
 
   it("takes a workspace approved again, which the Worker binds anew", async () => {
     const before = { ...WORKSPACE, boundAt: 1_000 };
-    const grant = await setup(cloud({}, [[before], [before], [WORKSPACE]]))(
+    const grant = await runSetup(
+      setup(cloud({}, [[before], [before], [WORKSPACE]])),
       interaction().interact,
-      ctx,
     );
     expect(grant.profile?.teamId).toBe("T_A");
   });
@@ -181,11 +178,14 @@ describe("connecting Rome's Slack app (R1)", () => {
 
   it("tells the guardian when Slack was not approved in time", async () => {
     await expect(
-      makeSlackAppSetup({
-        cloud: cloud({}, [[]]),
-        depositUrl: async () => DEPOSIT_URL,
-        approval: { pollMs: 1, limitMs: 5 },
-      })(interaction().interact, ctx),
+      runSetup(
+        makeSlackAppSetup({
+          cloud: cloud({}, [[]]),
+          depositUrl: async () => DEPOSIT_URL,
+          approval: { pollMs: 1, limitMs: 5 },
+        }),
+        interaction().interact,
+      ),
     ).rejects.toThrow(/was not added/);
   });
 
@@ -202,11 +202,14 @@ describe("connecting Rome's Slack app (R1)", () => {
       .mockImplementationOnce(() =>
         Effect.promise(() => new Promise<SlackAppWorkspace[]>((resolve) => (answer = resolve))),
       );
-    const connecting = makeSlackAppSetup({
-      cloud: late,
-      depositUrl: async () => DEPOSIT_URL,
-      approval: { pollMs: 5, limitMs: 20 },
-    })(interaction().interact, ctx);
+    const connecting = runSetup(
+      makeSlackAppSetup({
+        cloud: late,
+        depositUrl: async () => DEPOSIT_URL,
+        approval: { pollMs: 5, limitMs: 20 },
+      }),
+      interaction().interact,
+    );
     await rs.advanceTimersByTimeAsync(10);
     expect(late.workspaces).toHaveBeenCalledTimes(2);
     await rs.advanceTimersByTimeAsync(30);
@@ -216,28 +219,16 @@ describe("connecting Rome's Slack app (R1)", () => {
 
   it("waits for a mailbox before asking Slack", async () => {
     const c = cloud();
-    await expect(setup(c, null)(interaction().interact, ctx)).rejects.toThrow(
+    await expect(runSetup(setup(c, null), interaction().interact)).rejects.toThrow(
       /can't receive Slack messages yet/,
     );
     expect(c.installUrl).not.toHaveBeenCalled();
   });
 
-  it("holds Slack frames from the Worker's connect until its grant has had time to make the connection", async () => {
-    const realSetTimeout = globalThis.setTimeout;
-    let afterCommit: (() => void) | undefined;
-    const timers = rs.spyOn(globalThis, "setTimeout").mockImplementation(((
-      callback: () => void,
-      delay?: number,
-    ) => {
-      if (delay === 5_000) {
-        afterCommit = callback;
-        return { unref: () => {} } as never;
-      }
-      return realSetTimeout(callback, delay);
-    }) as never);
-    try {
-      const events: string[] = [];
-      const grant = await makeSlackAppSetup({
+  it("holds Slack frames from the Worker's connect until its grant has made the connection", async () => {
+    const events: string[] = [];
+    const session = new SetupSession({
+      fn: makeSlackAppSetup({
         cloud: cloud(),
         depositUrl: async () => DEPOSIT_URL,
         approval: { pollMs: 0, limitMs: 1_000 },
@@ -245,28 +236,33 @@ describe("connecting Rome's Slack app (R1)", () => {
           events.push("held");
           return () => events.push("released");
         },
-      })(interaction().interact, ctx);
-      expect(grant.profile?.teamId).toBe("T_A");
-      expect(events).toEqual(["held"]);
-      afterCommit?.();
-      expect(events).toEqual(["held", "released"]);
-    } finally {
-      timers.mockRestore();
-    }
+      }),
+      commit: async (grant) => {
+        expect(grant.profile?.teamId).toBe("T_A");
+        await settle();
+        events.push("connected");
+      },
+    });
+    await rs.waitFor(() => expect(session.state.status).toBe("done"));
+    await settle();
+    expect(events).toEqual(["held", "connected", "released"]);
   });
 
   it("lets go of its hold at once when the setup fails", async () => {
     const events: string[] = [];
     await expect(
-      makeSlackAppSetup({
-        cloud: cloud({}, [[]]),
-        depositUrl: async () => DEPOSIT_URL,
-        approval: { pollMs: 1, limitMs: 5 },
-        holdSlackFrames: () => {
-          events.push("held");
-          return () => events.push("released");
-        },
-      })(interaction().interact, ctx),
+      runSetup(
+        makeSlackAppSetup({
+          cloud: cloud({}, [[]]),
+          depositUrl: async () => DEPOSIT_URL,
+          approval: { pollMs: 1, limitMs: 5 },
+          holdSlackFrames: () => {
+            events.push("held");
+            return () => events.push("released");
+          },
+        }),
+        interaction().interact,
+      ),
     ).rejects.toThrow(/was not added/);
     expect(events).toEqual(["held", "released"]);
   });
@@ -282,7 +278,7 @@ describe("connecting Rome's Slack app (R1)", () => {
         ),
       ),
     });
-    await expect(setup(c)(interaction().interact, ctx)).rejects.toThrow(
+    await expect(runSetup(setup(c), interaction().interact)).rejects.toThrow(
       "Link it in Settings, then connect again.",
     );
   });

@@ -3,7 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import { acting, driven } from "../../test-fixtures.js";
+import { runSetup, acting, driven } from "../../test-fixtures.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
   ADD_TO_SERVER,
@@ -97,11 +97,6 @@ async function advance(clock: TestClock.TestClock, ms: number): Promise<void> {
   await settled();
 }
 
-const ctx = {
-  step: <T>(_label: string, fn: () => Promise<T>) => fn(),
-  signal: new AbortController().signal,
-} as never;
-
 describe("Rome's Discord bot connection", () => {
   it("connects with no form, keeping the Worker's key and the bot it answers as", async () => {
     const setup = makeDiscordAppSetup({
@@ -109,7 +104,7 @@ describe("Rome's Discord bot connection", () => {
       depositUrl: async () => "https://ingest.test/h/a.b",
       ...people,
     });
-    const grant = await setup({} as never, ctx);
+    const grant = await runSetup(setup);
     expect(grant.credential.material).toEqual({
       depositKey: "key-1",
       botId: "1",
@@ -120,20 +115,19 @@ describe("Rome's Discord bot connection", () => {
 
   it("says why it cannot connect yet, in the guardian's words", async () => {
     await expect(
-      makeDiscordAppSetup({ cloud: cloud(), depositUrl: async () => null, ...people })(
-        {} as never,
-        ctx,
-      ),
+      runSetup(makeDiscordAppSetup({ cloud: cloud(), depositUrl: async () => null, ...people })),
     ).rejects.toThrow("Rome can't receive Discord messages yet");
     const refusing = cloud({
       connect: () => Effect.fail(refusal("discord_unavailable", 503)),
     });
     await expect(
-      makeDiscordAppSetup({
-        cloud: refusing,
-        depositUrl: async () => "https://ingest.test/h/a.b",
-        ...people,
-      })({} as never, ctx),
+      runSetup(
+        makeDiscordAppSetup({
+          cloud: refusing,
+          depositUrl: async () => "https://ingest.test/h/a.b",
+          ...people,
+        }),
+      ),
     ).rejects.toThrow("Discord is unavailable right now.");
   });
 

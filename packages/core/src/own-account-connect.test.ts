@@ -2,6 +2,7 @@
 // as the wiring builds it: a bot or an app tells nothing, and a connection
 // signed in as the guardian's own account makes that account the guardian's.
 
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { createLinkedInDescriptor } from "./connections/kinds/linkedin/descriptor.js";
@@ -27,16 +28,17 @@ const KIND = "fake-telegram";
 /** A setup that reaches the account `reached`, given by the account `by`;
  *  each defaults to the account id typed in. */
 function setupReaching(reached?: string, by?: string): SetupFn {
-  return async (interact) => {
-    const { id } = await interact.prompt({
-      fields: [{ name: "id", label: "Account id", secret: false }],
+  return (interact) =>
+    Effect.gen(function* () {
+      const { id } = yield* interact.prompt({
+        fields: [{ name: "id", label: "Account id", secret: false }],
+      });
+      return {
+        credential: { material: { token: "t" }, expiresAt: "never" },
+        profile: { botId: reached ?? id },
+        connectedBy: { id: by ?? id ?? "" },
+      };
     });
-    return {
-      credential: { material: { token: "t" }, expiresAt: "never" },
-      profile: { botId: reached ?? id },
-      connectedBy: { id: by ?? id ?? "" },
-    };
-  };
 }
 
 describe("ownAccountConnected", () => {

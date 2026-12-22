@@ -155,13 +155,16 @@ function hasContractSender(message: AgentMessageEnvelope): boolean {
 }
 
 export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     interact.show({
       title: "Connecting to Rome Cloud",
       body: ["Registering this Rome with Rome Cloud…"],
       progress: true,
     });
-    const { self } = await ctx.step("register", () => client.agents());
+    const { self } = yield* ctx.step(
+      "register",
+      promised(() => client.agents()),
+    );
     const profile = agentsGrantProfileSchema.parse({
       agentId: self.agentId,
       name: self.name,
@@ -177,7 +180,7 @@ export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
         ],
       },
     };
-  };
+  });
 }
 
 function agentsScheme(client: AgentMessagingClient): AuthScheme {

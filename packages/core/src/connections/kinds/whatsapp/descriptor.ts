@@ -40,7 +40,6 @@ import {
   WhatsAppSessionUnsaved,
   WhatsAppUnavailable,
 } from "./errors.js";
-import { whatsappRuntime } from "./run.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { WhatsAppAdapter } from "./whatsapp.js";
 import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
@@ -207,22 +206,20 @@ const pairDevice = Effect.fn("WhatsApp.pair")(function* (
  * nothing.
  */
 export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     interact.show(whatsappPreparingView());
-    const { selfJid, material } = await ctx.step("paired", (signal) =>
-      whatsappRuntime.runPromise(
-        pairDevice(deps, (view) => interact.show(view)).pipe(
-          Effect.mapError(
-            (error) =>
-              new Error(
-                error instanceof WhatsAppLoggedOut
-                  ? "WhatsApp rejected the pairing. Start over and try again."
-                  : "WhatsApp connection failed during pairing.",
-                { cause: error },
-              ),
-          ),
+    const { selfJid, material } = yield* ctx.step(
+      "paired",
+      pairDevice(deps, (view) => interact.show(view)).pipe(
+        Effect.mapError(
+          (error) =>
+            new Error(
+              error instanceof WhatsAppLoggedOut
+                ? "WhatsApp rejected the pairing. Start over and try again."
+                : "WhatsApp connection failed during pairing.",
+              { cause: error },
+            ),
         ),
-        { signal },
       ),
     );
     const profile = whatsappProfileFromJid(selfJid) ?? undefined;
@@ -235,7 +232,7 @@ export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
         body: [`${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked.`],
       },
     };
-  };
+  });
 }
 
 /**

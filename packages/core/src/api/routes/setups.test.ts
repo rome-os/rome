@@ -57,26 +57,27 @@ afterEach(() => {
 
 /** A setup: prompt a token, grant it as the grant credential + a guardian
  *  mapping. Rejects the token "bad" once (re-prompt) so we can exercise that. */
-const setupFn: SetupFn = async (interact) => {
-  let error: string | undefined;
-  let token: string;
-  for (;;) {
-    ({ token } = await interact.prompt({
-      instructions: "Paste the bot token.",
-      fields: [{ name: "token", label: "Bot token", secret: true }],
-      ...(error ? { error } : {}),
-    }));
-    if (token !== "bad") break;
-    error = "That token was rejected.";
-  }
-  interact.show({ title: "Almost there", body: ["Verifying…"], progress: true });
-  return {
-    credential: { material: { token }, expiresAt: "never" },
-    profile: { botUsername: "rome" },
-    connectedBy: { id: "guardian-1" },
-    summary: { title: "Connected", body: ["Your bot is live."] },
-  };
-};
+const setupFn: SetupFn = (interact) =>
+  Effect.gen(function* () {
+    let error: string | undefined;
+    let token: string;
+    for (;;) {
+      ({ token } = yield* interact.prompt({
+        instructions: "Paste the bot token.",
+        fields: [{ name: "token", label: "Bot token", secret: true }],
+        ...(error ? { error } : {}),
+      }));
+      if (token !== "bad") break;
+      error = "That token was rejected.";
+    }
+    interact.show({ title: "Almost there", body: ["Verifying…"], progress: true });
+    return {
+      credential: { material: { token }, expiresAt: "never" },
+      profile: { botUsername: "rome" },
+      connectedBy: { id: "guardian-1" },
+      summary: { title: "Connected", body: ["Your bot is live."] },
+    };
+  });
 
 function harness() {
   const { db, close } = createTestDb();

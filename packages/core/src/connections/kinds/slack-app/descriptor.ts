@@ -31,7 +31,6 @@ import {
 } from "./errors.js";
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
-import { runSlackEffect } from "./run.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import type { SlackAppWebApi } from "./web-api.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -125,9 +124,6 @@ const REACTIONS_REFUSED = new Set(["missing_scope", "method_not_allowed"]);
  *  passed, and for how long: Rome Cloud's link lasts ten minutes. */
 const APPROVAL_POLL_MS = 2_000;
 const APPROVAL_LIMIT_MS = 10 * 60 * 1000;
-/** How long after approval a setup's hold outlasts it, for its grant to make
- *  the connection that then takes the held frames. */
-const SETUP_COMMIT_MS = 5_000;
 
 export interface SlackAppSetupDeps {
   cloud: SlackAppCloud;
@@ -176,52 +172,39 @@ const approved = Effect.fn("SlackApp.approved")(function* (
  * the guardian's from the first one.
  */
 export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
-  return async (interact, ctx) => {
-    const depositUrl = await deps.depositUrl();
+  return Effect.fnUntraced(function* (interact, ctx) {
+    const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
-      throw new Error("Rome can't receive Slack messages yet. Try again in a minute.");
-    let workspace: SlackAppWorkspace;
-    let depositKey: string;
-    let release: (() => void) | undefined;
-    try {
-      const connected = await ctx.step("slack-app-connect", (signal) =>
-        runSlackEffect(deps.cloud.connect(depositUrl), signal),
+      return yield* Effect.fail(
+        new Error("Rome can't receive Slack messages yet. Try again in a minute."),
       );
-      depositKey = connected.depositKey;
-      // From here the Worker may deposit this workspace's events.
-      release = deps.holdSlackFrames?.();
-      const url = await ctx.step("slack-app-install-url", (signal) =>
-        runSlackEffect(deps.cloud.installUrl(ctx.startedBy), signal),
-      );
-      interact.show({
-        title: "Add Rome to Slack",
-        body: [
-          "Approve Rome's Slack app for your workspace in Slack. This page moves on once Slack says it is added.",
-        ],
-        links: [{ label: "Open Slack", url }],
-        progress: true,
-      });
-      workspace = await ctx.step("slack-app-approved", (signal) =>
-        runSlackEffect(
-          approved(
-            deps.cloud,
-            connected.workspaces,
-            deps.approval ?? { pollMs: APPROVAL_POLL_MS, limitMs: APPROVAL_LIMIT_MS },
-          ),
-          signal,
-        ),
-      );
-    } catch (error) {
-      // Failed, cancelled, out of time or Rome stopping: no connection will
-      // take what is held.
-      release?.();
-      // The Worker's and Rome Cloud's refusals are written for the guardian.
-      if (error instanceof SlackRefused || error instanceof RomeCloudUnavailable) {
-        throw new Error(error.message);
-      }
-      throw error;
+    const { depositKey, workspaces } = yield* ctx.step(
+      "slack-app-connect",
+      deps.cloud.connect(depositUrl),
+    );
+    // From here the Worker may deposit this workspace's events. They are held
+    // until the setup has ended: by then a connection takes them, or none will.
+    const { holdSlackFrames } = deps;
+    if (holdSlackFrames) {
+      yield* Effect.acquireRelease(Effect.sync(holdSlackFrames), (release) => Effect.sync(release));
     }
-    if (release) setTimeout(release, SETUP_COMMIT_MS).unref?.();
+    const url = yield* ctx.step("slack-app-install-url", deps.cloud.installUrl(ctx.startedBy));
+    interact.show({
+      title: "Add Rome to Slack",
+      body: [
+        "Approve Rome's Slack app for your workspace in Slack. This page moves on once Slack says it is added.",
+      ],
+      links: [{ label: "Open Slack", url }],
+      progress: true,
+    });
+    const workspace = yield* ctx.step(
+      "slack-app-approved",
+      approved(
+        deps.cloud,
+        workspaces,
+        deps.approval ?? { pollMs: APPROVAL_POLL_MS, limitMs: APPROVAL_LIMIT_MS },
+      ),
+    );
 
     const profile = slackAppGrantProfileSchema.parse({
       teamId: workspace.teamId,
@@ -248,7 +231,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
         body: [`Rome is in ${name}. Send it a direct message in Slack.`],
       },
     };
-  };
+  });
 }
 
 /** Give access through the setup only. Without the guardian the grant cannot

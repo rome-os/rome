@@ -35,11 +35,11 @@ import {
 import { z } from "zod";
 import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import { feishuAppAccessGuidance } from "./documents.js";
-import { feishuRuntime } from "./run.js";
 import type { FeishuDocumentRequest, FeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { pasted } from "../../schemes.js";
+import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import type { ChatId, TalkActivity, TalkDirectory, TalkFeatures } from "../../types.js";
 import type {
@@ -295,52 +295,34 @@ function agentReadyQrView(qr: FeishuAgentReadyQr): SetupView {
 const BOT_NAME_TIMEOUT_MS = 5_000;
 
 export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     // Agent-ready always registers a new app, which would end the connection
     // a renewal fixes, so renewing goes straight to the existing app's
     // credentials.
     const { mode, domain: domainChoice } = ctx.renewing
-      ? { ...(await interact.prompt(FEISHU_RENEW_FORM)), mode: "manual" }
-      : await interact.prompt(FEISHU_MODE_FORM);
+      ? { ...(yield* interact.prompt(FEISHU_RENEW_FORM)), mode: "manual" }
+      : yield* interact.prompt(FEISHU_MODE_FORM);
     const domain: "feishu" | "lark" = domainChoice === "lark" ? "lark" : "feishu";
 
     let pending: FeishuPendingMaterial;
     let appType: "agent_ready" | "manual";
     if (mode === "manual") {
       appType = "manual";
-      let error: string | undefined;
-      for (;;) {
-        const { appId, appSecret } = await interact.prompt({
-          ...FEISHU_CREDENTIALS_FORM,
-          ...(error ? { error } : {}),
-        });
-        try {
-          // Thread the setup's abort signal into the probe so a cancel
-          // interrupts the in-flight validation rather than waiting it out.
-          await feishuRuntime.runPromise(deps.probeCredentials({ appId, appSecret, domain }), {
-            signal: ctx.signal,
-          });
-          pending = { appId, appSecret, domain };
-          break;
-        } catch (err) {
-          // A cancel that aborted the probe must unwind the setup, not re-prompt.
-          if (ctx.signal.aborted) throw err;
-          error = err instanceof Error ? err.message : "Invalid App ID or App Secret.";
-        }
-      }
+      pending = yield* askUntil(interact, FEISHU_CREDENTIALS_FORM, ({ appId, appSecret }) => {
+        const given: FeishuPendingMaterial = { appId, appSecret, domain };
+        return Effect.as(deps.probeCredentials(given), given);
+      });
     } else {
       appType = "agent_ready";
       interact.show(agentReadyPreparingView());
-      pending = await ctx.step("agent-ready", (signal) =>
-        feishuRuntime.runPromise(
-          deps.registerAgentApp({
-            domain,
-            // The QR arrives while the coroutine is parked inside the step;
-            // showing it replaces the presented snapshot for every poller.
-            onQrCode: (qr) => interact.show(agentReadyQrView(qr)),
-          }),
-          { signal },
-        ),
+      pending = yield* ctx.step(
+        "agent-ready",
+        deps.registerAgentApp({
+          domain,
+          // The QR arrives while the coroutine is parked inside the step;
+          // showing it replaces the presented snapshot for every poller.
+          onQrCode: (qr) => interact.show(agentReadyQrView(qr)),
+        }),
       );
     }
 
@@ -371,9 +353,7 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
         }),
       ),
     );
-    const botName =
-      (await ctx.step("bot-name", (signal) => feishuRuntime.runPromise(readBotName, { signal }))) ??
-      undefined;
+    const botName = (yield* ctx.step("bot-name", readBotName)) ?? undefined;
     const profile =
       feishuProfileFromSettings({
         appId: pending.appId,
@@ -396,7 +376,7 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
         ],
       },
     };
-  };
+  });
 }
 
 /** Default credentials probe: mint a tenant access token via the SDK client

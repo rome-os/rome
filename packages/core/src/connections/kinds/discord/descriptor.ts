@@ -20,6 +20,7 @@ import { Effect } from "effect";
 import type { TalkActivity, TalkDirectory, TalkFeatures, TalkInboundMedia } from "../../types.js";
 import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
 import type { Commands } from "../../command.js";
+import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
@@ -141,12 +142,10 @@ export function makeDiscordSetup(deps: {
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
 }): SetupFn {
-  return async (interact, ctx) => {
-    let error: string | undefined;
-    let token: string;
-    let identity: { botId: string; botUsername: string };
-    for (;;) {
-      ({ token } = await interact.prompt({
+  return Effect.fnUntraced(function* (interact) {
+    const { token, identity } = yield* askUntil(
+      interact,
+      {
         instructions:
           "Create a Discord bot in the Developer Portal, invite it to your server, then paste its token below.",
         steps: [
@@ -173,19 +172,12 @@ export function makeDiscordSetup(deps: {
         ],
         fields: [{ name: "token", label: "Discord bot token", secret: true }],
         note: 'Common issue — "View Channels" permission: after the bot joins, open the channel you want to use in Discord, go to Edit Channel → Permissions, find your bot (or its role), and make sure View Channel, Send Messages, and Read Message History are enabled. Admins who run Rome\'s slash commands also need permission to use application commands and manage channels.',
-        ...(error ? { error } : {}),
-      }));
-      try {
-        // Thread the setup's abort signal into the probe so a cancel interrupts
-        // the in-flight validation fetch rather than waiting for it to return.
-        identity = await deps.probeBotIdentity(token, ctx.signal);
-        break;
-      } catch (err) {
-        // A cancel that aborted the probe must unwind the setup, not re-prompt.
-        if (ctx.signal.aborted) throw err;
-        error = err instanceof Error ? err.message : "Invalid bot token.";
-      }
-    }
+      },
+      ({ token }) =>
+        promised((signal) => deps.probeBotIdentity(token, signal)).pipe(
+          Effect.map((identity) => ({ token, identity })),
+        ),
+    );
 
     const profile =
       discordProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
@@ -200,7 +192,7 @@ export function makeDiscordSetup(deps: {
         ],
       },
     };
-  };
+  });
 }
 
 /** How many archived listings of one account may page at once. */

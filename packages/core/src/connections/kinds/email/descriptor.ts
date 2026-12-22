@@ -28,6 +28,7 @@
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
 
+import { Effect } from "effect";
 import type { TalkFeatures } from "../../types.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
@@ -179,14 +180,17 @@ export function makeEmailSetup(deps: {
   provision: () => Promise<EmailInboxMaterial>;
   settings: EmailSetupSettings;
 }): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     interact.show({
       title: "Setting up your Rome Email",
       body: ["Provisioning your Rome email address…"],
       progress: true,
     });
-    const inbox = await ctx.step("provision", () => deps.provision());
-    await enableEmail(deps.settings);
+    const inbox = yield* ctx.step(
+      "provision",
+      promised(() => deps.provision()),
+    );
+    yield* promised(() => enableEmail(deps.settings));
     const { credential, profile } = inboxGrant(inbox);
     return {
       credential,
@@ -196,7 +200,7 @@ export function makeEmailSetup(deps: {
         body: [`Your agent's address is ${inbox.address}.`],
       },
     };
-  };
+  });
 }
 
 /** The narrow registry surface `autoConnectEmail` drives. Every

@@ -12,16 +12,13 @@
 // so `done` is never observable before the ledger write lands. Abandoning or
 // cancelling runs no commit at all: nothing half-granted is ever observable.
 //
-// Everything a session waits on runs as a fiber of the session's scope: the
-// coroutine with its commit, each `ctx.step`, and each `prompt`/`redirect`.
-// Cancellation ends the setup at once: `cancel()` reports `cancelled` and
-// closes the scope, which interrupts them all, so `ctx.signal` and the step's
-// signal abort and the coroutine's pending await rejects, even where a step's
-// `fn` ignores its signal. What the coroutine still does after that, such as a
-// link it was making, changes nothing.
+// The coroutine and its commit are one fiber. Cancellation ends the setup at
+// once: `cancel()` reports `cancelled` and interrupts the fiber wherever it
+// waits. What it still lets go of after that changes nothing.
 
-import { Deferred, Effect, Exit, FiberSet, Scope, Stream, SubscriptionRef } from "effect";
+import { Cause, Deferred, Effect, Fiber, Stream, SubscriptionRef } from "effect";
 import { makeFiberRuntime } from "../actor/fibers.js";
+import { promised } from "../promised.js";
 import type {
   SetupCommitted,
   SetupGrant,
@@ -33,7 +30,7 @@ import type {
   SetupView,
 } from "./types.js";
 
-/** Thrown to unwind a coroutine when its setup is cancelled. */
+/** A setup was cancelled before its grant was written. */
 export class SetupAbortError extends Error {
   constructor() {
     super("Setup cancelled.");
@@ -78,16 +75,13 @@ interface Standing {
   terminal: boolean;
 }
 
-/** Runs every session's fibers. A session's own fibers live in its scope, so
- *  the runtime itself holds nothing that needs disposing. */
+/** Runs every session's fiber. It holds nothing that needs disposing. */
 const runtime = makeFiberRuntime();
 
 export class SetupSession {
   readonly #deps: SetupSessionDeps;
   readonly #workingView: SetupView;
-  /** Closed by `cancel()`: interrupts every fiber `#fork` started. */
-  readonly #scope: Scope.Closeable = Scope.makeUnsafe();
-  readonly #fork: <A>(effect: Effect.Effect<A, unknown>) => Promise<A>;
+  readonly #running: Fiber.Fiber<void>;
   readonly #standing: SubscriptionRef.SubscriptionRef<Standing>;
   readonly #firstPark: Promise<void>;
 
@@ -109,13 +103,9 @@ export class SetupSession {
         terminal: false,
       }),
     );
-    this.#fork = runtime.runSync(
-      Scope.provide(this.#scope)(FiberSet.makeRuntimePromise<never, unknown, unknown>()),
-    );
     // Subscribed before the coroutine can park.
     this.#firstPark = this.#until((s) => s.parked || s.terminal);
-    // Rejects only when cancelled, which has already ended the setup.
-    this.#fork(this.#coroutine()).catch(() => {});
+    this.#running = runtime.runFork(this.#coroutine());
   }
 
   /** Resolves once the coroutine has reached its first stable state (its first
@@ -173,10 +163,9 @@ export class SetupSession {
     return this.#resume("redirect", payload, asked);
   }
 
-  /** Cancel the setup: it ends now as `cancelled`, and every wait of its
-   *  coroutine is interrupted; what the coroutine still does changes nothing,
-   *  and no commit runs. When its grant's turn already took it, answers how
-   *  that grant ended instead. */
+  /** Cancel the setup: it ends now as `cancelled`, its coroutine is
+   *  interrupted wherever it waits, and no commit runs. When its grant's turn
+   *  already took it, answers how that grant ended instead. */
   async cancel(): Promise<SetupState> {
     if (this.#now.terminal) return this.#now.state;
     // Its grant was taken first; the setup ends as that grant did.
@@ -187,7 +176,8 @@ export class SetupSession {
     this.#cancelled = true;
     this.#pending = null;
     this.#terminate({ status: "cancelled" });
-    await runtime.runPromise(Scope.close(this.#scope, Exit.void));
+    // What the coroutine holds may take a while to let go; nobody waits for it.
+    runtime.runFork(Fiber.interrupt(this.#running));
     return this.#now.state;
   }
 
@@ -232,60 +222,62 @@ export class SetupSession {
 
   /** The coroutine, then its commit, ending the setup `done` or `failed`. A
    *  cancel interrupts it, and has already ended the setup `cancelled`. */
-  #coroutine(): Effect.Effect<void, unknown> {
+  #coroutine(): Effect.Effect<void> {
     const interact: SetupInteraction = {
-      prompt: (form) => {
-        const { error, ...rest } = form;
-        const step = this.#asked + 1;
-        return this.#ask(
-          "input",
+      prompt: ({ error, ...form }) =>
+        this.#ask("input", (step) =>
           error !== undefined
-            ? { status: "awaiting-input", form: rest, error, step }
-            : { status: "awaiting-input", form: rest, step },
-        );
-      },
+            ? { status: "awaiting-input", form, error, step }
+            : { status: "awaiting-input", form, step },
+        ),
       show: (view) => {
         this.#lastView = view;
         this.#show(view, this.#now.parked);
       },
-      redirect: (url) => this.#ask("redirect", { status: "awaiting-redirect", url }),
+      redirect: (url) => this.#ask("redirect", () => ({ status: "awaiting-redirect", url })),
     };
-    // One signal spans the coroutine and its commit: `ctx.signal` aborts on a
-    // cancel that lands while the grant waits for its turn.
-    const ended = Effect.tryPromise({
-      try: async (signal): Promise<SetupState> => {
-        const grant = await this.#deps.fn(interact, {
-          signal,
-          step: (_label, fn) => this.#step(fn),
-          renewing: this.#deps.renewing === true,
-          ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
-        });
+    const ctx: SetupContext = {
+      step: (_label, wait) => this.#step(wait),
+      renewing: this.#deps.renewing === true,
+      ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
+    };
+    // In a later turn: a setup that asks nothing may commit before its maker
+    // holds the session.
+    return Effect.yieldNow.pipe(
+      Effect.andThen(Effect.suspend(() => this.#deps.fn(interact, ctx))),
+      Effect.flatMap((grant) =>
         // The one durable write; `done` is set only after it resolves.
-        const committed = await this.#deps.commit(grant, signal);
-        const connectionId = committed?.connectionId;
-        return {
-          status: "done",
-          grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
-        };
-      },
-      catch: (err) => err,
-    });
-    return Effect.match(ended, {
-      onSuccess: (state) => this.#terminate(state),
-      onFailure: (err) => this.#terminate({ status: "failed", reason: errorMessage(err) }),
-    });
+        Effect.map(
+          promised((signal) => this.#deps.commit(grant, signal)),
+          (committed): SetupState => {
+            const connectionId = committed?.connectionId;
+            return {
+              status: "done",
+              grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
+            };
+          },
+        ),
+      ),
+      Effect.matchCause({
+        onSuccess: (state) => this.#terminate(state),
+        onFailure: (cause) =>
+          this.#terminate({ status: "failed", reason: errorMessage(Cause.squash(cause)) }),
+      }),
+      Effect.scoped,
+    );
   }
 
   /** Park at a form or link until it is answered. */
-  #ask(kind: PendingKind, state: SetupState): Promise<Record<string, string>> {
-    // A setup cancelled while it worked toward this form or link never shows it.
-    if (this.#cancelled) return Promise.reject(new SetupAbortError());
-    const answer = Deferred.makeUnsafe<Record<string, string>>();
-    this.#pending = { kind, answer };
-    this.#asked += 1;
-    this.#set({ state, parked: true });
-    return this.#fork(Deferred.await(answer)).catch(() => {
-      throw new SetupAbortError();
+  #ask(
+    kind: PendingKind,
+    state: (step: number) => SetupState,
+  ): Effect.Effect<Record<string, string>> {
+    return Effect.suspend(() => {
+      const answer = Deferred.makeUnsafe<Record<string, string>>();
+      this.#pending = { kind, answer };
+      this.#asked += 1;
+      this.#set({ state: state(this.#asked), parked: true });
+      return Deferred.await(answer);
     });
   }
 
@@ -294,31 +286,17 @@ export class SetupSession {
     this.#set({ state: { status: "presenting", view }, parked });
   }
 
-  /** Park at a step while its `fn` runs. A cancel interrupts the step even
-   *  where `fn` ignores its signal. */
-  #step<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (this.#cancelled) return Promise.reject(new SetupAbortError());
-    this.#show(this.#lastView ?? this.#workingView, true);
-    const unpark = Effect.sync(() => {
-      if (!this.#now.terminal) this.#set({ parked: false });
-    });
-    // The step's failure comes back as a value: a fiber set keeps its first
-    // failed fiber's error for as long as the set lives.
-    const settled = Effect.promise((signal) =>
-      // A `fn` that throws before it returns a promise fails the step too.
-      new Promise<T>((resolve) => resolve(fn(signal))).then(
-        (value) => ({ ok: true as const, value }),
-        (error: unknown) => ({ ok: false as const, error }),
+  /** Park at a step while `wait` runs. */
+  #step<A, E, R>(wait: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.suspend(() => {
+      this.#show(this.#lastView ?? this.#workingView, true);
+      return wait;
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (!this.#now.terminal) this.#set({ parked: false });
+        }),
       ),
-    );
-    return this.#fork(Effect.ensuring(settled, unpark)).then(
-      (result) => {
-        if (result.ok) return result.value;
-        throw result.error;
-      },
-      () => {
-        throw new SetupAbortError();
-      },
     );
   }
 
