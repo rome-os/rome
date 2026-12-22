@@ -1,5 +1,6 @@
 import { Bot } from "grammy";
 import { TelegramAdapter } from "../../../connections/kinds/telegram/telegram.js";
+import { startable } from "../../../connections/test-fixtures.js";
 import { exemplar, loadCapture } from "./capture.js";
 import textCapture from "./captures/telegram-text.capture.json" with { type: "json" };
 import {
@@ -115,8 +116,8 @@ export class TelegramPeer implements Peer {
       },
     });
 
-  createAdapter(token = TELEGRAM_TOKEN): TelegramAdapter {
-    return new TelegramAdapter({ botToken: token }, this.createBot);
+  createAdapter(token = TELEGRAM_TOKEN) {
+    return startable(new TelegramAdapter({ botToken: token }, this.createBot));
   }
 
   /** A user's text message, delivered on the next getUpdates of every bot in

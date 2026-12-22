@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { InputFile } from "grammy";
+import { settled } from "../../actor/talker.js";
+import { ran } from "../../test-fixtures.js";
 import { TelegramAdapter, telegramMentions } from "./telegram.js";
 import { FakeTelegramApi } from "../../../test/kit/fake-telegram.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
@@ -22,6 +24,8 @@ import type { OutgoingMessage } from "../../../types.js";
 describe("TelegramAdapter", () => {
   let adapter: TelegramAdapter;
   let telegram: FakeTelegramApi;
+  /** Stops what `run` started. */
+  let stop: (() => Promise<void>) | undefined;
   let sandboxHome: string;
 
   beforeEach(async () => {
@@ -34,12 +38,15 @@ describe("TelegramAdapter", () => {
   });
 
   afterEach(async () => {
-    await adapter.stop().catch(() => {});
+    await stop?.();
+    stop = undefined;
     rs.unstubAllEnvs();
     await rm(sandboxHome, { recursive: true, force: true });
   });
 
   const CHAT = "chat-99" as ChatId;
+
+  const sent = (chatId: ChatId, message: OutgoingMessage) => settled(adapter.send(chatId, message));
 
   /** A Telegram `message` update, in real Bot API wire shape. */
   function makeUpdate(overrides: Record<string, unknown> = {}) {
@@ -68,10 +75,7 @@ describe("TelegramAdapter", () => {
   /** Start the adapter, wait for polling, and collect inbound messages. */
   async function startCapturing(): Promise<ChannelMessage[]> {
     const captured: ChannelMessage[] = [];
-    adapter.onInbound(async (msg) => {
-      captured.push(channelMessageOf(msg, "telegram"));
-    });
-    await adapter.start();
+    stop = ran(adapter, (msg) => captured.push(channelMessageOf(msg, "telegram")));
     await telegram.untilPolling();
     return captured;
   }
@@ -304,7 +308,7 @@ describe("TelegramAdapter", () => {
   describe("send()", () => {
     it("sends a text message with HTML parse mode", async () => {
       const outgoing: OutgoingMessage = { text: "hi there" };
-      const receipt = await adapter.send(CHAT, outgoing);
+      const receipt = await sent(CHAT, outgoing);
 
       expect(receipt).toEqual({ chatId: CHAT, messageId: expect.any(String) });
       expect(telegram.sent).toEqual([
@@ -317,7 +321,7 @@ describe("TelegramAdapter", () => {
 
     it("converts markdown bold/italic to HTML", async () => {
       const outgoing: OutgoingMessage = { text: "**bold** and *italic*" };
-      await adapter.send(CHAT, outgoing);
+      await sent(CHAT, outgoing);
 
       expect(telegram.sent).toEqual([
         {
@@ -333,7 +337,7 @@ describe("TelegramAdapter", () => {
 
     it("converts code blocks to <pre>", async () => {
       const outgoing: OutgoingMessage = { text: "```js\nconsole.log(1)\n```" };
-      await adapter.send(CHAT, outgoing);
+      await sent(CHAT, outgoing);
 
       expect(telegram.sent).toHaveLength(1);
       const text = telegram.sent[0].payload.text as string;
@@ -344,7 +348,7 @@ describe("TelegramAdapter", () => {
 
     it("converts headers to bold text", async () => {
       const outgoing: OutgoingMessage = { text: "## My Header\nsome text" };
-      await adapter.send(CHAT, outgoing);
+      await sent(CHAT, outgoing);
 
       expect(telegram.sent).toHaveLength(1);
       const text = telegram.sent[0].payload.text as string;
@@ -364,7 +368,7 @@ describe("TelegramAdapter", () => {
         fence,
         paragraph(5),
       ].join("\n\n");
-      const receipt = await adapter.send(CHAT, { text, replyToMessageId: "41" });
+      const receipt = await sent(CHAT, { text, replyToMessageId: "41" });
 
       expect(telegram.sent.length).toBeGreaterThan(1);
       for (const sent of telegram.sent) {
@@ -385,7 +389,7 @@ describe("TelegramAdapter", () => {
     });
 
     it("writes a table as a list, since Telegram draws none", async () => {
-      await adapter.send(CHAT, { text: "| Day | Plan |\n| --- | --- |\n| 1 | West Lake |" });
+      await sent(CHAT, { text: "| Day | Plan |\n| --- | --- |\n| 1 | West Lake |" });
       expect(telegram.sent[0]!.payload.text).toBe("- Day: 1 · Plan: West Lake");
     });
 
@@ -393,7 +397,7 @@ describe("TelegramAdapter", () => {
       telegram.failNextSend("Bad Request: can't parse entities");
 
       const outgoing: OutgoingMessage = { text: "broken <markup" };
-      await adapter.send(CHAT, outgoing);
+      await sent(CHAT, outgoing);
 
       // Telegram rejected the HTML attempt, then accepted the plain-text retry
       expect(telegram.sent).toHaveLength(2);
@@ -414,7 +418,7 @@ describe("TelegramAdapter", () => {
           { type: "document", source: file },
         ],
       };
-      await adapter.send(CHAT, outgoing);
+      await sent(CHAT, outgoing);
 
       expect(telegram.sent).toHaveLength(2);
       expect(telegram.sent[0]).toEqual({
@@ -432,7 +436,7 @@ describe("TelegramAdapter", () => {
 
   describe("send() with blank text", () => {
     it("sends an attachment beside blank text parts alone, quoting on the attachment", async () => {
-      await adapter.send(CHAT, {
+      await sent(CHAT, {
         parts: [{ type: "text", content: "  " }],
         attachments: [{ type: "image", source: "https://example.com/pic.png" }],
         replyToMessageId: "41",
@@ -495,20 +499,15 @@ describe("TelegramAdapter", () => {
   });
 
   describe("lifecycle", () => {
-    it("start() begins a long poll, stop() ends it", async () => {
-      await adapter.start();
+    it("polls while it runs, and no longer once it is stopped", async () => {
+      stop = ran(adapter, () => {});
       await telegram.untilPolling();
       expect(telegram.tokens).toEqual(["test-token"]);
       expect(telegram.polling).toBe(true);
 
-      await adapter.stop();
+      await stop();
       expect(telegram.polling).toBe(false);
       // A stopped transport no longer delivers, matching the real polling loop
-      await expect(telegram.emitUpdate(makeUpdate())).rejects.toThrow(/not polling/);
-    });
-
-    it("does not deliver updates before start()", async () => {
-      adapter.onInbound(async () => {});
       await expect(telegram.emitUpdate(makeUpdate())).rejects.toThrow(/not polling/);
     });
 
