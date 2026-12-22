@@ -34,6 +34,7 @@ import type { AgentRunnerInterface } from "../core/types.js";
 import type {
   ConciergeFollowItemRow,
   ConciergeFollowItemsRepository,
+  InboxRow,
 } from "../db/repositories/concierge-follow-items.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
@@ -70,7 +71,6 @@ import {
   type FollowEvent,
   MAX_EVENTS_PER_TRIAGE,
   runTriage,
-  type TriageDecision,
   type TriageInput,
   type TriageRecordStore,
 } from "./triage.js";
@@ -83,10 +83,12 @@ export const CONCIERGE_FOLLOW_ACTION = "core:concierge_follow_event";
 export const CONCIERGE_DIGEST_ACTION = "core:concierge_digest";
 /** Delivered items are kept this long, so triage knows what was told. */
 const KEEP_DELIVERED_MS = 30 * 24 * 60 * 60_000;
+/** The most waiting events one batch takes; the rest are the next batch. */
+const MAX_ROWS_PER_BATCH = 500;
 /** What triage reads of what was told: this far back, and at most this many lines. */
 const RECENTLY_TOLD_MS = 24 * 60 * 60_000;
 const RECENTLY_TOLD_MAX = 20;
-/** How long after boot owed important items are delivered. */
+/** How long after boot the inbox is triaged and owed important items are delivered. */
 const BOOT_DELIVERY_DELAY_MS = 60_000;
 /**
  * The Concierge's own actions for what it follows. Explicit, so only an agent
@@ -303,7 +305,10 @@ export interface ConciergeFollowingDeps {
   /** What triage kept, owed to the Concierge until delivered. */
   items: Pick<
     ConciergeFollowItemsRepository,
-    | "add"
+    | "receive"
+    | "waiting"
+    | "settle"
+    | "forgetTriaged"
     | "known"
     | "owedToConcierge"
     | "owedToDigest"
@@ -1034,18 +1039,21 @@ export function startConciergeFollowing(
   });
 
   /**
-   * Triage of one batch: every event gets important, digest or ignore, and the
-   * kept ones are stored. Each owner's events are triaged apart, with that
+   * Triage of the inbox: every waiting event gets important, digest or ignore,
+   * and the kept ones are stored. Each owner's events are triaged apart, with that
    * person's follows, what they were told and their time zone.
    */
-  const triageBatch = async (events: FollowEvent[]) => {
-    const byOwner = new Map<ConciergeOwner, FollowEvent[]>();
-    for (const event of events) {
-      const owner = event.owner ?? GUARDIAN_OWNER;
-      byOwner.set(owner, [...(byOwner.get(owner) ?? []), event]);
+  const triageInbox = async () => {
+    const byOwner = new Map<ConciergeOwner, InboxRow[]>();
+    for (const row of deps.items.waiting(MAX_ROWS_PER_BATCH)) {
+      byOwner.set(row.ownerKey, [...(byOwner.get(row.ownerKey) ?? []), row]);
     }
-    for (const [owner, ownerEvents] of byOwner) await triageFor(owner, ownerEvents);
-    await delivery.deliver();
+    deps.items.forgetTriaged(new Date(now() - KEEP_DELIVERED_MS));
+    try {
+      for (const [owner, rows] of byOwner) await triageFor(owner, rows);
+    } finally {
+      await delivery.deliver();
+    }
   };
 
   const expireBriefBacklog = async (owner: ConciergeOwner) => {
@@ -1053,14 +1061,25 @@ export function startConciergeFollowing(
       await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
   };
 
-  const triageFor = async (owner: ConciergeOwner, events: FollowEvent[]) => {
+  const triageFor = async (owner: ConciergeOwner, rows: InboxRow[]) => {
     await expireBriefBacklog(owner);
+    // Kept before the inbox recorded what was received.
     const known = await deps.items.known(
-      events.map((e) => e.id),
+      rows.map((row) => row.eventId),
       owner,
     );
-    const fresh = events.filter((e) => !known.has(e.id));
-    if (fresh.length === 0) return;
+    deps.items.settle(
+      rows.filter((row) => known.has(row.eventId)),
+      [],
+      new Date(now()),
+    );
+    // Each run settles its own events, so one that fails leaves only what follows it waiting.
+    const fresh = rows.filter((row) => !known.has(row.eventId));
+    for (const part of chunks(fresh, MAX_EVENTS_PER_TRIAGE)) await triageRun(owner, part);
+  };
+
+  const triageRun = async (owner: ConciergeOwner, rows: InboxRow[]) => {
+    const events = rows.map((row) => row.event as unknown as FollowEvent);
     const stored = await readStored();
     const follows = followsOf(stored, owner);
     const told = await deps.items.recentImportant(
@@ -1069,53 +1088,46 @@ export function startConciergeFollowing(
       owner,
     );
     const timezone = await timezoneOf(owner, stored);
-    const decisions: TriageDecision[] = [];
     const sources = await readSources().catch(() => [] as WatchSource[]);
     const kindLabel = kindLabelsOf(sources);
-    for (const part of chunks(fresh, MAX_EVENTS_PER_TRIAGE)) {
-      const inPart = new Set(part.map((e) => `${e.source}:${e.target}`));
-      const input: TriageInput = {
-        // Triage judges the event, never whose follow it came through.
-        events: part.map(({ owner: _owner, ...event }) => ({
-          ...event,
-          kind: kindLabel(event.source, event.kind),
+    const inRun = new Set(events.map((e) => `${e.source}:${e.target}`));
+    const input: TriageInput = {
+      // Triage judges the event, never whose follow it came through.
+      events: events.map(({ owner: _owner, ...event }) => ({
+        ...event,
+        kind: kindLabel(event.source, event.kind),
+      })),
+      accounts: [...new Map(events.map((e) => [e.source, e.account])).entries()].map(
+        ([source, account]) => ({ source, account }),
+      ),
+      follows: follows
+        .filter((f) => inRun.has(`${f.source}:${f.target}`))
+        .map(({ source, target, kinds, options, preference }) => ({
+          source,
+          target,
+          kinds: kinds.map((kind) => kindLabel(source, kind)),
+          // The guardian's wishes in words, from the catalog's declarations.
+          options: renderOptions(sources.find((s) => s.source === source)?.options ?? [], options),
+          preference,
         })),
-        accounts: [...new Map(part.map((e) => [e.source, e.account])).entries()].map(
-          ([source, account]) => ({ source, account }),
-        ),
-        follows: follows
-          .filter((f) => inPart.has(`${f.source}:${f.target}`))
-          .map(({ source, target, kinds, options, preference }) => ({
-            source,
-            target,
-            kinds: kinds.map((kind) => kindLabel(source, kind)),
-            // The guardian's wishes in words, from the catalog's declarations.
-            options: renderOptions(
-              sources.find((s) => s.source === source)?.options ?? [],
-              options,
-            ),
-            preference,
-          })),
-        recentlyTold: told.map((item) => ({
-          source: item.source,
-          target: item.target,
-          line: item.line,
-          at: item.createdAt.toISOString(),
-        })),
-        now: guardianNow(now(), timezone),
-      };
-      const result = await runTriage(deps.agentRunner, input, { record: deps.triageRecord });
-      if (result.error)
-        log.warn("triage failed; its events go to the digest", {
-          events: part.length,
-          error: result.error,
-        });
-      decisions.push(...result.decisions);
-    }
-    const byId = new Map(fresh.map((e) => [e.id, e]));
+      recentlyTold: told.map((item) => ({
+        source: item.source,
+        target: item.target,
+        line: item.line,
+        at: item.createdAt.toISOString(),
+      })),
+      now: guardianNow(now(), timezone),
+    };
+    const result = await runTriage(deps.agentRunner, input, { record: deps.triageRecord });
+    if (result.error)
+      log.warn("triage failed; its events go to the digest", {
+        events: events.length,
+        error: result.error,
+      });
+    const byId = new Map(events.map((e) => [e.id, e]));
     const chatOfFollow = new Map(follows.map((f) => [`${f.source}\u0000${f.target}`, f.chat]));
     const kept = [];
-    for (const decision of decisions) {
+    for (const decision of result.decisions) {
       const event = byId.get(decision.id);
       if (!event) continue;
       if (decision.decision === "ignore") {
@@ -1170,7 +1182,7 @@ export function startConciergeFollowing(
         ownerKey: owner,
       });
     }
-    const added = await deps.items.add(kept, new Date(now()));
+    const added = deps.items.settle(rows, kept, new Date(now()));
     // Important items of a follow told only in the digest wait for it, and
     // those of a follow with no digest leave it out.
     const settle = (test: (delivery: ConciergeFollowDelivery) => boolean) =>
@@ -1184,16 +1196,17 @@ export function startConciergeFollowing(
     if (digestOnly.length > 0) await deps.items.markOffered(digestOnly, new Date(now()));
 
     log.info("follow batch triaged", {
-      events: fresh.length,
+      events: events.length,
       important: added.filter((i) => i.decision === "important").length,
       digest: added.filter((i) => i.decision === "digest").length,
-      ignored: fresh.length - kept.length,
+      ignored: events.length - kept.length,
     });
   };
 
   const batcher = new FollowBatcher({
     now,
-    flush: (events) => outsideAction(() => triageBatch(events)),
+    oldest: () => deps.items.waiting(1)[0]?.receivedAt.getTime() ?? null,
+    flush: () => outsideAction(triageInbox),
   });
 
   /**
@@ -2250,7 +2263,7 @@ export function startConciergeFollowing(
   };
   service.attachFollowing(following);
 
-  /** Hands a normalized event to one follow's owner, through the batch. */
+  /** Stores a normalized event for one follow's owner. It waits in the inbox for triage. */
   const queueForFollow = (
     follow: FollowRecord,
     raw: NormalizedEvent,
@@ -2273,8 +2286,10 @@ export function startConciergeFollowing(
       at: now(),
       owner: ownerOfFollow(follow),
     };
-    const queued = outsideAction(() => batcher.add(event));
-    return queued ? { queued: event.kind } : { ignored: "already queued" };
+    const owner = ownerOfFollow(follow);
+    const queued = deps.items.receive(owner, event.id, { ...event }, new Date(event.at));
+    outsideAction(() => batcher.arm());
+    return queued ? { queued: event.kind } : { ignored: "already received" };
   };
 
   /** The mailbox a mail event names, in lower case. */
@@ -2452,7 +2467,8 @@ export function startConciergeFollowing(
   );
   firstReconcile.unref?.();
   reconcileTimer.unref?.();
-  // Important items owed from before a restart.
+  // Events and important items owed from before a restart.
+  batcher.resumeIn(BOOT_DELIVERY_DELAY_MS);
   delivery.deliverIn(BOOT_DELIVERY_DELAY_MS);
 
   return () => {

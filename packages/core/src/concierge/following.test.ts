@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeWatchCapability } from "@rome/api-types/concierge";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
-import { createTestDb } from "../test/db.js";
+import { conciergeFollowInbox } from "../db/schema.js";
+import { createTestDb, type TestDb } from "../test/db.js";
 import type { Routine } from "../routines/types.js";
 import {
   type ConciergeFollowing,
@@ -206,6 +207,10 @@ function setup(
     language?: string;
     collectMail?: ConciergeFollowingDeps["collectMail"];
     firstParty?: boolean;
+    /** The run before a restart, stopped with `crash`: this one starts on its database, settings and routines. */
+    after?: { testDb: TestDb; settings: Map<string, unknown>; routines: Map<string, Routine> };
+    /** Holds every triage run until it settles. */
+    triageHeld?: Promise<void>;
   } = {},
 ) {
   /** The Concierge chats that exist and are not archived; "calendar" is a topic chat. */
@@ -226,11 +231,11 @@ function setup(
   >();
   /** The chat each Concierge turn ran in, in order. */
   const turnChats: string[] = [];
-  const routines = new Map<string, Routine>();
+  const routines = options.after?.routines ?? new Map<string, Routine>();
   /** Who each routine was created to act for, by routine key. */
   const creators = new Map<string | undefined, unknown>();
   const active = new Set<string>();
-  const settings = new Map<string, unknown>();
+  const settings = options.after?.settings ?? new Map<string, unknown>();
   const actions: Action[] = [];
   const calls: [string, Record<string, unknown>][] = [];
   /** The actions run that may wait for a worker. */
@@ -252,7 +257,7 @@ function setup(
   const prompts: string[] = [];
   /** What Rome wrote into a chat itself, outside any turn. */
   const said: [string, unknown][] = [];
-  const testDb = createTestDb();
+  const testDb = options.after?.testDb ?? createTestDb();
   const items = new ConciergeFollowItemsRepository(testDb.db);
   const agentRunner: AgentRunnerInterface = {
     run: (params) =>
@@ -260,6 +265,7 @@ function setup(
         const ids = [...params.prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1] as string);
         triaged.push(ids);
         prompts.push(params.prompt);
+        await options.triageHeld;
         if (options.triageFails) throw new Error("triage offline");
         yield {
           type: "result",
@@ -499,6 +505,9 @@ function setup(
     turnChats,
     said,
     following: () => following!,
+    testDb,
+    /** Stops as a killed process does: its timers go, and what is on disk stays. */
+    crash: stop,
     stop: () => {
       stop();
       testDb.close();
@@ -922,7 +931,7 @@ describe("the follow actions", () => {
       );
     expect(await run(false)).toEqual({ status: "ok", data: { ignored: "spam or trash" } });
     expect(await run(true)).toEqual({ status: "ok", data: { queued: "review_requested" } });
-    expect(await run(true)).toEqual({ status: "ok", data: { ignored: "already queued" } });
+    expect(await run(true)).toEqual({ status: "ok", data: { ignored: "already received" } });
     const normalize = s.calls.find(([name]) => name === "connector_watch_normalize")!;
     // The options are no filter in code: the connector gets the kinds alone.
     expect(normalize[1]).toMatchObject({
@@ -2846,6 +2855,88 @@ describe("always-on mail collector", () => {
     expect(collected).toEqual(["email", "unfollowed"]);
     s.stop();
     rs.useRealTimers();
+  });
+
+  describe("a restart before triage", () => {
+    beforeEach(() => {
+      rs.useFakeTimers();
+    });
+    afterEach(() => {
+      rs.useRealTimers();
+    });
+    const options = {
+      catalog: mailCatalog(),
+      collectMail: () => "record",
+      triage: { noise: "ignore" as const },
+    };
+    const deliver = (s: ReturnType<typeof setup>, id: string) =>
+      mailConsumer(s)(mailEvent({ keep: true, id, kind: "new_mail" }));
+
+    it("tells the mail once, after the boot delay", async () => {
+      const before = setup(options);
+      await before.following().follow({ source: "google" });
+      expect(await deliver(before, "m1")).toBe("taken");
+      await rs.advanceTimersByTimeAsync(4 * 60_000);
+      before.crash();
+
+      const s = setup({ ...options, after: before });
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      expect(before.triaged).toEqual([]);
+      expect(s.triaged).toEqual([["m1"]]);
+      expect(s.turns.join().match(/line for m1/g)).toHaveLength(1);
+      // Nothing is told again by the next batch or the next restart.
+      s.crash();
+      const third = setup({ ...options, after: before });
+      await rs.advanceTimersByTimeAsync(30 * 60_000);
+      expect(third.triaged).toEqual([]);
+      expect(third.turns).toEqual([]);
+      third.stop();
+    });
+
+    it("triages again a batch whose run the restart cut off, and stores it once", async () => {
+      const before = setup({ ...options, triageHeld: new Promise(() => {}) });
+      await before.following().follow({ source: "google" });
+      await deliver(before, "m1");
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      expect(before.triaged).toEqual([["m1"]]);
+      expect(await before.items.owedToDigest()).toEqual([]);
+      before.crash();
+
+      const s = setup({ ...options, after: before });
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      expect(s.triaged).toEqual([["m1"]]);
+      expect((await s.items.owedToDigest()).map((item) => item.eventId)).toEqual(["m1"]);
+      s.stop();
+    });
+
+    it("takes a mail delivered again after it, told, ignored or still waiting, without triaging it twice", async () => {
+      const before = setup(options);
+      await before.following().follow({ source: "google" });
+      await deliver(before, "told");
+      await deliver(before, "noise");
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      await deliver(before, "waiting");
+      before.crash();
+
+      const s = setup({ ...options, after: before });
+      for (const id of ["told", "noise", "waiting"]) expect(await deliver(s, id)).toBe("taken");
+      await rs.advanceTimersByTimeAsync(10 * 60_000);
+      expect(s.triaged).toEqual([["waiting"]]);
+      expect(s.turns).toHaveLength(1);
+      // A triaged event keeps its id, never its text.
+      expect(
+        s.testDb.db
+          .select()
+          .from(conciergeFollowInbox)
+          .all()
+          .map((row) => [row.eventId, row.event]),
+      ).toEqual([
+        ["told", null],
+        ["noise", null],
+        ["waiting", null],
+      ]);
+      s.stop();
+    });
   });
 
   it("collects while the connection cannot say which mailbox it reads", async () => {

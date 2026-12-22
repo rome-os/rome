@@ -1,6 +1,6 @@
-// Delivery of events from what the Concierge follows. Events are batched, the
-// batch is triaged (triage.ts), and what triage kept is stored and owed to the
-// Concierge until delivered:
+// Delivery of events from what the Concierge follows. Each event is stored in
+// the inbox when it is received, the inbox is triaged in batches (triage.ts),
+// and what triage kept is stored and owed to the Concierge until delivered:
 //
 //   batch       a fixed window: a batch closes BATCH_WINDOW_MS after its
 //               first event, and is triaged in runs of at most 50 events
@@ -16,29 +16,24 @@
 //   quiet hours important items wait until the guardian's quiet window ends,
 //               then arrive as one turn marked as held
 //
-// The open batch lives in memory, so a restart drops it; stored items survive.
-// A batch that fails (triage or storing it) is tried again with the next one,
-// up to BATCH_ATTEMPTS times. An important turn that fails leaves its items owed
-// and is tried again RETRY_MS later.
+// Only the timers live in memory: a restart picks up the inbox and the owed
+// items where they were. A batch that fails (triage or storing it) stays in the
+// inbox and is tried again after one window, then two, up to an hour. An
+// important turn that fails leaves its items owed and is tried again RETRY_MS
+// later.
 
 import { withoutSessionActor } from "../access/session-actor.js";
 import type { ConciergeQuietHours } from "@rome/api-types/concierge";
 import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
 import { createLogger } from "../logger.js";
-import type { FollowEvent } from "./triage.js";
-
 const log = createLogger("concierge-alerts");
 
 export const BATCH_WINDOW_MS = 5 * 60_000;
 export const HOUR_MS = 60 * 60_000;
 /** Important turns in the last hour past which a batch's important items go to the digest. */
 export const IMPORTANT_TURNS_PER_HOUR = 12;
-/** How often a batch is tried before its events are given up, with a warning. */
-export const BATCH_ATTEMPTS = 3;
 /** When a failed important turn is tried again. */
 export const RETRY_MS = 5 * 60_000;
-/** Event ids remembered so a repeat delivery is not batched twice. */
-const MAX_SEEN_IDS = 2_000;
 /** Important lines one turn shows; the rest wait for the next one. */
 export const MAX_IMPORTANT_LINES = 40;
 /** Digest lines one turn shows; the rest are given as counts per source and kind. */
@@ -46,94 +41,69 @@ export const MAX_DIGEST_LINES = 40;
 /** Lines a digest shows of one source and kind before counting the rest. */
 const DIGEST_LINES_PER_GROUP = 5;
 
-/** One owner's copy of an event: the same event followed by two people is two. */
-const keyOf = (event: FollowEvent) => `${event.owner ?? ""}\u0000${event.id}`;
-
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Collects events into batches. A batch closes BATCH_WINDOW_MS after its first
- * event and is handed to `flush`; events that come while it runs start the
- * next batch.
+ * Says when the inbox is triaged. A batch closes BATCH_WINDOW_MS after its
+ * oldest event was received and takes every event waiting then; events that
+ * come while it runs are the next batch.
  */
 export class FollowBatcher {
-  private queue: FollowEvent[] = [];
-  private seen = new Set<string>();
-  /** Failed tries per owner and event, for events put back after a failed batch. */
-  private attempts = new Map<string, number>();
-  /** After a failed batch, the next one waits a whole window from the failure. */
+  /** After a failed batch, or at boot, no batch closes before this. */
   private notBefore = 0;
+  private failures = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flushing = false;
+  private stopped = false;
 
   constructor(
     private deps: {
       now(): number;
-      flush(events: FollowEvent[]): Promise<void>;
+      /** When the oldest waiting event was received, or null when none waits. */
+      oldest(): number | null;
+      flush(): Promise<void>;
     },
   ) {}
 
-  /** Queues an event. Answers false for a repeat of the same event for the same owner. */
-  add(event: FollowEvent): boolean {
-    const key = keyOf(event);
-    if (this.seen.has(key)) return false;
-    this.seen.add(key);
-    if (this.seen.size > MAX_SEEN_IDS) {
-      const [oldest] = this.seen;
-      if (oldest !== undefined) this.seen.delete(oldest);
-    }
-    this.queue.push(event);
+  /** Picks up what waited out a restart, no sooner than `ms` from now. */
+  resumeIn(ms: number): void {
+    this.notBefore = this.deps.now() + ms;
     this.arm();
-    return true;
   }
 
-  get pending(): number {
-    return this.queue.length;
-  }
-
-  stop(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    this.queue = [];
-  }
-
-  private arm(): void {
-    if (this.timer || this.flushing || this.queue.length === 0) return;
-    const first = this.queue[0]?.at ?? this.deps.now();
-    const at = Math.max(first + BATCH_WINDOW_MS, this.notBefore);
+  /** Call after an event is stored. */
+  arm(): void {
+    if (this.timer || this.flushing || this.stopped) return;
+    const oldest = this.deps.oldest();
+    if (oldest === null) return;
+    const at = Math.max(oldest + BATCH_WINDOW_MS, this.notBefore);
     // The batch serves every owner, so it runs as no one's session actor.
     this.timer = withoutSessionActor(() =>
       setTimeout(() => void this.run(), Math.max(0, at - this.deps.now())),
     );
   }
 
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
   private async run(): Promise<void> {
     this.timer = null;
-    if (this.flushing || this.queue.length === 0) return;
     this.flushing = true;
-    const batch = this.queue;
-    this.queue = [];
     try {
-      await this.deps.flush(batch);
-      for (const event of batch) this.attempts.delete(keyOf(event));
+      await this.deps.flush();
+      this.failures = 0;
     } catch (error) {
-      const retry = batch.filter((event) => {
-        const key = keyOf(event);
-        const tries = (this.attempts.get(key) ?? 0) + 1;
-        this.attempts.set(key, tries);
-        if (tries < BATCH_ATTEMPTS) return true;
-        this.attempts.delete(key);
-        return false;
-      });
-      log.warn("follow batch failed", {
-        events: batch.length,
-        retried: retry.length,
-        givenUp: batch.length - retry.length,
+      const wait = Math.min(BATCH_WINDOW_MS * 2 ** this.failures, HOUR_MS);
+      this.failures += 1;
+      this.notBefore = this.deps.now() + wait;
+      log.warn("follow batch failed; its events wait for the next try", {
+        failures: this.failures,
+        retryInMs: wait,
         error: message(error),
       });
-      // Put back in front, so they lead the next batch.
-      this.queue = [...retry, ...this.queue];
-      this.notBefore = this.deps.now() + BATCH_WINDOW_MS;
     } finally {
       this.flushing = false;
       this.arm();
