@@ -1,9 +1,12 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "@rstest/core";
-import type { ChatId } from "@rome-os/app-runtime";
+import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
+import { Clock, Effect, Scope } from "effect";
+import { TestClock } from "effect/testing";
 import type { Message } from "../../message.js";
 import { LineAdapter, REPLY_TOKEN_MS, splitText } from "./adapter.js";
-import { LineApi, LineApiError, type LineOutgoing } from "./api.js";
+import type { LineApi, LineOutgoing } from "./api.js";
+import { refusal } from "./errors.js";
 
 const SECRET = "secret-of-the-account";
 const BOT = "Ubot0000000000000000000000000000";
@@ -29,30 +32,42 @@ function textEvent(over: Record<string, unknown> = {}) {
 }
 
 /** A LINE API that records what Rome sends, and refuses nothing. */
-class FakeApi extends LineApi {
-  calls: { via: "reply" | "push"; to: string; messages: LineOutgoing[] }[] = [];
-  replyRefused = false;
-
-  constructor() {
-    super({ channelId: "1", channelSecret: SECRET });
-  }
-  override async reply(token: string, messages: LineOutgoing[]) {
-    if (this.replyRefused)
-      throw new LineApiError(400, "/v2/bot/message/reply", "Invalid reply token");
-    this.calls.push({ via: "reply", to: token, messages });
-    return { sentMessages: messages.map((_, i) => ({ id: `r${i}` })) };
-  }
-  override async push(to: string, messages: LineOutgoing[]) {
-    this.calls.push({ via: "push", to, messages });
-    return { sentMessages: messages.map((_, i) => ({ id: `p${i}` })) };
-  }
+function fakeApi() {
+  const unused = () => Effect.die(new Error("not asked in this test"));
+  const fake: LineApi & {
+    calls: { via: "reply" | "push"; to: string; messages: LineOutgoing[] }[];
+    replyRefused: boolean;
+  } = {
+    calls: [] as { via: "reply" | "push"; to: string; messages: LineOutgoing[] }[],
+    replyRefused: false,
+    botInfo: unused,
+    webhookEndpoint: unused,
+    setWebhookEndpoint: unused,
+    testWebhook: unused,
+    showLoading: unused,
+    content: unused,
+    reply: (token: string, messages: LineOutgoing[]) =>
+      Effect.suspend(() => {
+        if (fake.replyRefused) {
+          return Effect.fail(refusal(400, "/v2/bot/message/reply", "Invalid reply token"));
+        }
+        fake.calls.push({ via: "reply", to: token, messages });
+        return Effect.succeed({ sentMessages: messages.map((_, i) => ({ id: `r${i}` })) });
+      }),
+    push: (to: string, messages: LineOutgoing[]) =>
+      Effect.sync(() => {
+        fake.calls.push({ via: "push", to, messages });
+        return { sentMessages: messages.map((_, i) => ({ id: `p${i}` })) };
+      }),
+  };
+  return fake;
 }
 
 /** Takes a call as Connections does: reads it, then delivers its messages in
  *  order. The status a drain acted on: 200, 401 for another account's call,
  *  400 for no call, and 500 when a delivery failed. */
 async function ingest(
-  adapter: LineAdapter,
+  adapter: Pick<ReturnType<typeof setup>["adapter"], "read">,
   body: Uint8Array,
   signature: string,
   deliver: (message: Message) => void | Promise<void>,
@@ -69,16 +84,32 @@ async function ingest(
 }
 
 function setup() {
-  let now = SENT_AT;
-  const api = new FakeApi();
-  const adapter = new LineAdapter({ api, channelSecret: SECRET, botUserId: BOT, now: () => now });
+  const clock = Effect.runSync(TestClock.make().pipe(Scope.provide(Scope.makeUnsafe())));
+  const ready = Effect.runPromise(clock.setTime(SENT_AT));
+  const onClock = async <A, E>(effect: Effect.Effect<A, E>) => {
+    await ready;
+    return Effect.runPromise(Effect.provideService(effect, Clock.Clock, clock));
+  };
+  const api = fakeApi();
+  const line = new LineAdapter({ api, channelSecret: SECRET, botUserId: BOT });
+  const adapter = {
+    read: (body: Uint8Array, signature: string) => onClock(line.read(body, signature)),
+    send: (chatId: ChatId, message: OutgoingMessage) => onClock(line.send(chatId, message)),
+  };
   const heard: Message[] = [];
   const refused = new Set<string>();
   const deliver = (message: Message) => {
     if (refused.has(message.id)) throw new Error("store is down");
     heard.push(message);
   };
-  return { api, adapter, heard, deliver, refused, advance: (ms: number) => (now += ms) };
+  return {
+    api,
+    adapter,
+    heard,
+    deliver,
+    refused,
+    advance: (ms: number) => onClock(clock.adjust(ms)),
+  };
 }
 
 describe("LineAdapter.read", () => {
@@ -169,7 +200,7 @@ describe("LineAdapter.send", () => {
     await s.adapter.send(USER as ChatId, { text: "one" });
     await s.adapter.send(USER as ChatId, { text: "two" });
     await heardOne(s, "m2", "reply-2");
-    s.advance(REPLY_TOKEN_MS);
+    await s.advance(REPLY_TOKEN_MS);
     await s.adapter.send(USER as ChatId, { text: "three" });
     expect(s.api.calls.map((call) => call.via)).toEqual(["reply", "push", "push"]);
   });

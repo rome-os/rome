@@ -4,6 +4,7 @@
 // otherwise as a push, which counts against the account's monthly allowance.
 
 import { randomUUID } from "node:crypto";
+import { Clock, Effect } from "effect";
 import {
   type Attachment,
   type ChannelMessage,
@@ -15,14 +16,13 @@ import {
 import { createLogger } from "../../../logger.js";
 import {
   type IncomingAttachmentPayload,
-  isAttachmentTooLargeError,
-  readAttachmentResponseBody,
   saveIncomingAttachmentPayloads,
 } from "../../inbound/attachment-files.js";
 import type { Message } from "../../message.js";
 import { refuseAttachments, textToSend } from "../../outbound/send-refusals.js";
 import type { MailboxRead } from "../../types.js";
-import { type LineApi, LineApiError, type LineOutgoing, type LineSent } from "./api.js";
+import type { LineApi, LineOutgoing } from "./api.js";
+import type { LineError } from "./errors.js";
 import {
   isMessageEvent,
   type LineWebhookBody,
@@ -51,7 +51,6 @@ export interface LineAdapterConfig {
   channelSecret: string;
   /** The account's own user id: the webhook's `destination`. */
   botUserId: string;
-  now?: () => number;
 }
 
 /** `text` cut into pieces of at most `limit` characters, at a line break
@@ -78,43 +77,51 @@ export class LineAdapter {
   private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
   private readonly spentReplyTokens = new Set<string>();
-  private readonly now: () => number;
 
-  constructor(private readonly config: LineAdapterConfig) {
-    this.now = config.now ?? Date.now;
-  }
+  constructor(private readonly config: LineAdapterConfig) {}
 
   /** What one webhook call holds: its messages, in the order LINE gave
    *  them. `not_mine` when the call is not signed with this account's secret
    *  or is for another account, and `rejected` when it is no webhook call.
    *  Connections delivers the messages; a call sent again is recorded once. */
-  async read(body: Uint8Array, signature: string): Promise<MailboxRead> {
-    if (!signedByLine(this.config.channelSecret, body, signature)) return "not_mine";
+  read = Effect.fn("LineAdapter.read")(function* (
+    this: LineAdapter,
+    body: Uint8Array,
+    signature: string,
+  ) {
+    if (!signedByLine(this.config.channelSecret, body, signature)) return "not_mine" as const;
     const call = parseWebhookBody(body);
-    if (!call) return "rejected";
-    if (call.destination !== this.config.botUserId) return "not_mine";
-    this.dropLapsedReplyTokens();
+    if (!call) return "rejected" as const;
+    if (call.destination !== this.config.botUserId) return "not_mine" as const;
+    const now = yield* Clock.currentTimeMillis;
+    this.dropLapsedReplyTokens(now);
     const messages: Message[] = [];
     for (const event of call.events) {
       if (!isMessageEvent(event)) continue;
       const chatId = messageOf(event, this.config.botUserId).where.chatId;
       // An answer sent while the message is being delivered can spend these.
-      if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp);
+      if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp, now);
       if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
       messages.push(messageOf(event, this.config.botUserId));
     }
-    return { messages };
-  }
+    return { messages } satisfies MailboxRead;
+  });
 
-  async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
+  send = Effect.fn("LineAdapter.send")(function* (
+    this: LineAdapter,
+    chatId: ChatId,
+    message: OutgoingMessage,
+  ) {
     refuseAttachments("LINE", message);
     const pieces = splitText(textToSend("LINE", message));
     const replyTo = message.replyToMessageId;
     const quoteToken = replyTo ? this.quoteTokens.get(replyTo) : undefined;
     if (replyTo && !quoteToken) {
-      throw new SendRefused(
-        "reply_unaddressable",
-        `LINE cannot quote message "${replyTo}": Rome no longer holds its quote token`,
+      return yield* Effect.fail(
+        new SendRefused(
+          "reply_unaddressable",
+          `LINE cannot quote message "${replyTo}": Rome no longer holds its quote token`,
+        ),
       );
     }
     const outgoing: LineOutgoing[] = pieces.map((text, index) => ({
@@ -125,73 +132,87 @@ export class LineAdapter {
 
     let firstId: string | undefined;
     for (let start = 0; start < outgoing.length; start += MESSAGES_PER_CALL) {
-      const sent = await this.sendBatch(chatId, outgoing.slice(start, start + MESSAGES_PER_CALL));
+      const sent = yield* this.sendBatch(chatId, outgoing.slice(start, start + MESSAGES_PER_CALL));
       firstId ??= sent.sentMessages?.[0]?.id;
       // A message Rome sent can be quoted later too.
       for (const own of sent.sentMessages ?? []) {
         if (own.quoteToken) this.keepQuoteToken(own.id, own.quoteToken);
       }
     }
-    return { chatId, ...(firstId ? { messageId: firstId } : {}) };
-  }
+    const receipt: MessageReceipt = { chatId, ...(firstId ? { messageId: firstId } : {}) };
+    return receipt;
+  });
 
   /** LINE shows its loading animation in one-to-one chats only, whose ids
    *  are user ids. */
-  async showTyping(chatId: ChatId): Promise<void> {
-    if (!chatId.startsWith("U")) return;
-    await this.config.api.showLoading(chatId);
+  showTyping(chatId: ChatId): Effect.Effect<void, LineError> {
+    return chatId.startsWith("U") ? this.config.api.showLoading(chatId) : Effect.void;
   }
 
   /** Fetches a message's files from LINE into the profile. Each attachment's
    *  `url` is LINE's id for the message that carried it. */
-  async saveIncomingAttachments(message: ChannelMessage): Promise<Attachment[]> {
+  saveIncomingAttachments = Effect.fn("LineAdapter.saveIncomingAttachments")(function* (
+    this: LineAdapter,
+    message: ChannelMessage,
+  ) {
     const payloads: IncomingAttachmentPayload[] = [];
     for (const attachment of message.attachments) {
       // A file LINE does not hold keeps its own address and is not fetched:
       // the address is the sender's app's, not LINE's.
       if (!attachment.url || /^https?:\/\//.test(attachment.url)) continue;
-      const response = await this.config.api.content(attachment.url);
-      try {
-        payloads.push({
-          attachment,
-          data: await readAttachmentResponseBody(response),
-          mimeType: response.headers.get("content-type") ?? attachment.mimeType,
-          ...(attachment.fileName ? { fileName: attachment.fileName } : {}),
-        });
-      } catch (error) {
-        if (!isAttachmentTooLargeError(error)) throw error;
+      const content = yield* this.config.api.content(attachment.url);
+      if (content === "too-large") {
         log.warn("line attachment too large, skipping save", { messageId: message.messageId });
+        continue;
       }
+      payloads.push({
+        attachment,
+        data: content.data,
+        mimeType: content.mimeType ?? attachment.mimeType,
+        ...(attachment.fileName ? { fileName: attachment.fileName } : {}),
+      });
     }
-    return saveIncomingAttachmentPayloads({ ...message, channel: "line" }, payloads);
-  }
+    return yield* Effect.promise(
+      (): Promise<Attachment[]> =>
+        saveIncomingAttachmentPayloads({ ...message, channel: "line" }, payloads),
+    );
+  });
 
   /** A call spends the chat's oldest reply token that is still good, so a
    *  burst of messages pays for no answer while any token lasts; a call with
    *  none left is a push. */
-  private async sendBatch(chatId: ChatId, messages: LineOutgoing[]): Promise<LineSent> {
+  private sendBatch = Effect.fn("LineAdapter.sendBatch")(function* (
+    this: LineAdapter,
+    chatId: ChatId,
+    messages: LineOutgoing[],
+  ) {
+    const now = yield* Clock.currentTimeMillis;
     const good = (this.replyTokens.get(chatId) ?? []).filter(
-      (held) => this.now() - held.at < REPLY_TOKEN_MS,
+      (held) => now - held.at < REPLY_TOKEN_MS,
     );
     const held = good.shift();
     if (good.length > 0) this.replyTokens.set(chatId, good);
     else this.replyTokens.delete(chatId);
     if (held) {
       this.remember(this.spentReplyTokens, held.token, SPENT_REPLY_TOKENS_KEPT);
-      try {
-        return await this.config.api.reply(held.token, messages);
-      } catch (error) {
+      const replied = yield* this.config.api.reply(held.token, messages).pipe(
         // LINE refuses a token that lapsed or was spent: push instead.
-        if (!(error instanceof LineApiError) || error.status !== 400) throw error;
-        log.info("line reply token refused, pushing instead", { chatId });
-      }
+        Effect.catchIf(
+          (error) => error._tag === "LineRefused" && error.status === 400,
+          () => {
+            log.info("line reply token refused, pushing instead", { chatId });
+            return Effect.succeed(null);
+          },
+        ),
+      );
+      if (replied) return replied;
     }
-    return this.config.api.push(chatId, messages, randomUUID());
-  }
+    return yield* this.config.api.push(chatId, messages, randomUUID());
+  });
 
-  private keepReplyToken(chatId: ChatId, token: string, sentAt: number): void {
+  private keepReplyToken(chatId: ChatId, token: string, sentAt: number, now: number): void {
     const held = (this.replyTokens.get(chatId) ?? []).filter(
-      (entry) => this.now() - entry.at < REPLY_TOKEN_MS,
+      (entry) => now - entry.at < REPLY_TOKEN_MS,
     );
     // A call sent again carries the same token: keep it once, and never again
     // once it is spent.
@@ -202,10 +223,9 @@ export class LineAdapter {
 
   /** Forgets every chat whose reply tokens have all lapsed, so chats that were
    *  never answered are not kept for good. */
-  private dropLapsedReplyTokens(): void {
+  private dropLapsedReplyTokens(now: number): void {
     for (const [chatId, held] of this.replyTokens) {
-      if (held.every((entry) => this.now() - entry.at >= REPLY_TOKEN_MS))
-        this.replyTokens.delete(chatId);
+      if (held.every((entry) => now - entry.at >= REPLY_TOKEN_MS)) this.replyTokens.delete(chatId);
     }
   }
 

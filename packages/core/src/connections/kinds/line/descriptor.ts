@@ -3,6 +3,7 @@
 // this instance's relay mailbox. Vocabulary: docs/design/connections.md.
 
 import type { ChatId } from "@rome-os/app-runtime";
+import { Clock, Effect, Exit, Schedule, Scope } from "effect";
 import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
@@ -22,7 +23,8 @@ import type {
   Talker,
 } from "../../types.js";
 import { LineAdapter } from "./adapter.js";
-import { type LineCredentials, LineApi, isLineCredentialError } from "./api.js";
+import { type LineApi, type LineCredentials, lineApi } from "./api.js";
+import { LineCredentialRefused } from "./errors.js";
 import { LINE_KIND, LINE_SIGNATURE_HEADER } from "./webhook.js";
 
 const log = createLogger("line");
@@ -98,6 +100,30 @@ export interface LineDescriptorDeps {
   apiOf?: (credentials: LineCredentials) => LineApi;
   /** LINE's Messaging API, or a fake LINE in a test environment. */
   apiUrl?: string;
+  /** The clock its waits go by. Defaults to the system's. */
+  clock?: Clock.Clock;
+}
+
+/** Runs `effect` for the framework, which takes Promises: on `clock` when one
+ *  is given, with LINE's refusal of the id and secret read as a refused
+ *  credential. */
+function runner(clock: Clock.Clock | undefined) {
+  return <A, E>(effect: Effect.Effect<A, E>, options?: { signal?: AbortSignal }): Promise<A> =>
+    Effect.runPromise(
+      effect.pipe(
+        Effect.mapError((error) =>
+          error instanceof LineCredentialRefused
+            ? new CredentialRejected({ grant: "bot", cause: error })
+            : error,
+        ),
+        clock ? Effect.provideService(Clock.Clock, clock) : (self) => self,
+      ),
+      options,
+    );
+}
+
+function apiMaker(deps: LineDescriptorDeps): (credentials: LineCredentials) => LineApi {
+  return deps.apiOf ?? ((credentials) => lineApi(credentials, { apiUrl: deps.apiUrl }));
 }
 
 function describe(error: unknown): string {
@@ -182,34 +208,34 @@ export function lineChatLink(basicId: string): ChatLink | null {
 
 /** What the account still needs, checked once it is connected: the steps
  *  Rome cannot take for the guardian, with a link to where they are taken. */
-export async function lineSelfCheck(
-  api: LineApi,
-  basicId: string,
-  signal?: AbortSignal,
-): Promise<SetupView> {
+export const lineSelfCheck = Effect.fn("lineSelfCheck")(function* (api: LineApi, basicId: string) {
   const steps: SetupViewStep[] = [];
-  try {
-    const endpoint = await api.webhookEndpoint(signal);
+  yield* Effect.gen(function* () {
+    const endpoint = yield* api.webhookEndpoint();
     steps.push({ text: "Use webhook is on", done: endpoint?.active === true });
-    const test = endpoint?.active ? await api.testWebhook(signal) : null;
+    const test = endpoint?.active ? yield* api.testWebhook() : null;
     if (test) steps.push({ text: "LINE reaches Rome", done: test.success });
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    log.warn("line self-check could not read the webhook", { error: describe(error) });
-    steps.push({ text: "Use webhook is on", done: false });
-  }
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() => {
+        log.warn("line self-check could not read the webhook", { error: describe(error) });
+        steps.push({ text: "Use webhook is on", done: false });
+      }),
+    ),
+  );
   for (const setting of lineSettingsToCheck(basicId)) {
     steps.push({
       text: setting.text,
       ...(setting.page && setting.url ? { link: { label: setting.page, url: setting.url } } : {}),
     });
   }
-  return { title: "LINE connected", steps };
-}
+  const view: SetupView = { title: "LINE connected", steps };
+  return view;
+});
 
 export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
-  const apiOf =
-    deps.apiOf ?? ((credentials) => new LineApi(credentials, fetch, Date.now, deps.apiUrl));
+  const apiOf = apiMaker(deps);
+  const run = runner(deps.clock);
   return async (interact, ctx) => {
     const webhookUrl = await deps.webhookUrl();
     if (!webhookUrl)
@@ -237,9 +263,9 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
       };
       const api = apiOf(credentials);
       try {
-        const bot = await ctx.step("line-bot-info", (signal) => api.botInfo(signal));
+        const bot = await ctx.step("line-bot-info", (signal) => run(api.botInfo(), { signal }));
         await ctx.step("line-webhook", (signal) =>
-          api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId), signal),
+          run(api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId)), { signal }),
         );
         return {
           credential: {
@@ -252,14 +278,15 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             displayName: bot.displayName,
           }),
           summary: await ctx.step("line-self-check", (signal) =>
-            lineSelfCheck(api, bot.basicId, signal),
+            run(lineSelfCheck(api, bot.basicId), { signal }),
           ),
         };
       } catch (err) {
         if (ctx.signal.aborted) throw err;
-        error = isLineCredentialError(err)
-          ? "LINE didn't accept this Channel ID and secret."
-          : `LINE didn't answer (${describe(err)}).`;
+        error =
+          err instanceof CredentialRejected
+            ? "LINE didn't accept this Channel ID and secret."
+            : `LINE didn't answer (${describe(err)}).`;
       }
     }
   };
@@ -275,8 +302,9 @@ function lineScheme(): AuthScheme {
 }
 
 export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescriptor {
-  const apiOf =
-    deps.apiOf ?? ((credentials) => new LineApi(credentials, fetch, Date.now, deps.apiUrl));
+  const apiOf = apiMaker(deps);
+  const run = runner(deps.clock);
+  const now = () => deps.clock?.currentTimeMillisUnsafe() ?? Date.now();
   const scheme = lineScheme();
   scheme.setup = makeLineSetup(deps);
   return {
@@ -309,15 +337,14 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           let unregister: (() => void) | null = null;
           let releaseMailbox: (() => void) | null = null;
           let fault: ((err: CredentialRejected) => void) | null = null;
-          const rejected = (error: unknown): never => {
-            throw isLineCredentialError(error)
-              ? new CredentialRejected({ grant: "bot", cause: error })
-              : error;
+          /** What runs while the talker runs: stop ends it. */
+          let scope: Scope.Closeable | null = null;
+          const inBackground = (effect: Effect.Effect<void>) => {
+            if (scope) void run(Effect.asVoid(Effect.forkIn(effect, scope)));
           };
 
           let webhookOff = false;
           let basicId: string | null = null;
-          let rereading: ReturnType<typeof setInterval> | null = null;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
 
@@ -327,31 +354,33 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           // Later reads leave the endpoint alone. The guardian can turn Use
           // webhook off in LINE at any time, so it is read again from time to
           // time (docs/design/connections.md).
-          const readWebhook = async (point: boolean) => {
-            if (reading) return;
-            reading = true;
-            lastRead = Date.now();
-            try {
-              const endpoint = await deps.webhookUrl();
+          const readWebhook = (point: boolean) =>
+            Effect.gen(function* () {
+              if (reading) return;
+              reading = true;
+              lastRead = yield* Clock.currentTimeMillis;
+              const endpoint = yield* Effect.tryPromise(() => deps.webhookUrl());
               if (!endpoint) return;
               const webhookUrl = accountUrlOf(endpoint, material.botUserId);
-              let current = await api.webhookEndpoint();
+              let current = yield* api.webhookEndpoint();
               if (point && current?.endpoint !== webhookUrl) {
-                await api.setWebhookEndpoint(webhookUrl);
-                current = await api.webhookEndpoint();
+                yield* api.setWebhookEndpoint(webhookUrl);
+                current = yield* api.webhookEndpoint();
               }
               webhookOff = current?.active === false;
-              if (webhookOff && basicId === null) basicId = (await api.botInfo()).basicId;
-            } catch (error) {
-              if (isLineCredentialError(error)) {
-                fault?.(new CredentialRejected({ grant: "bot", cause: error }));
-                return;
-              }
-              log.warn("line webhook check failed", { error: describe(error) });
-            } finally {
-              reading = false;
-            }
-          };
+              if (webhookOff && basicId === null) basicId = (yield* api.botInfo()).basicId;
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.sync(() => {
+                  if (error instanceof LineCredentialRefused) {
+                    fault?.(new CredentialRejected({ grant: "bot", cause: error }));
+                    return;
+                  }
+                  log.warn("line webhook check failed", { error: describe(error) });
+                }),
+              ),
+              Effect.ensuring(Effect.sync(() => (reading = false))),
+            );
 
           return {
             // Every message comes through the mailbox, read here and
@@ -361,18 +390,25 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               fault = onFault;
               releaseMailbox = deps.claimMailbox?.() ?? null;
               unregister = kit.registerMailboxReader((request) =>
-                adapter.read(
-                  request.body ?? new Uint8Array(0),
-                  headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
+                run(
+                  adapter.read(
+                    request.body ?? new Uint8Array(0),
+                    headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
+                  ),
                 ),
               );
-              void readWebhook(true);
-              rereading = setInterval(() => void readWebhook(false), WEBHOOK_REREAD_MS);
-              rereading.unref?.();
+              scope = Scope.makeUnsafe();
+              inBackground(readWebhook(true));
+              inBackground(
+                Effect.sleep(WEBHOOK_REREAD_MS).pipe(
+                  Effect.andThen(readWebhook(false)),
+                  Effect.repeat(Schedule.forever),
+                ),
+              );
             },
             stop() {
-              if (rereading) clearInterval(rereading);
-              rereading = null;
+              if (scope) void Effect.runPromise(Scope.close(scope, Exit.void));
+              scope = null;
               unregister?.();
               unregister = null;
               releaseMailbox?.();
@@ -382,7 +418,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               if (!webhookOff) return [];
               // While it is off, someone may be turning it on: read it again
               // soon, so the fix shows within about the dashboard's refresh.
-              if (Date.now() - lastRead > WEBHOOK_RECHECK_MS) void readWebhook(false);
+              if (now() - lastRead > WEBHOOK_RECHECK_MS) inBackground(readWebhook(false));
               return [
                 {
                   id: "line.webhook",
@@ -393,10 +429,12 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 },
               ];
             },
-            typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
-            inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
+            typing: { show: (chatId) => run(adapter.showTyping(chatId)) },
+            inboundMedia: {
+              materialize: (message) => run(adapter.saveIncomingAttachments(message)),
+            },
             directMessaging: { chatFor: async (userId) => directChatOf(userId) },
-            send: (chatId, message) => adapter.send(chatId, message).catch(rejected),
+            send: (chatId, message) => run(adapter.send(chatId, message)),
           };
         },
       },

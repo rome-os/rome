@@ -3,6 +3,26 @@
 // long-lived token is ever stored.
 // Reference: https://developers.line.biz/en/reference/messaging-api/
 
+import { Clock, Effect, Option } from "effect";
+import {
+  FetchHttpClient,
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
+import {
+  isAttachmentTooLargeError,
+  readAttachmentResponseBody,
+} from "../../inbound/attachment-files.js";
+import {
+  type LineError,
+  LineCredentialRefused,
+  LineRefused,
+  LineUnreachable,
+  refusal,
+} from "./errors.js";
+
 const API = "https://api.line.me";
 const DATA_API = "https://api-data.line.me";
 
@@ -19,33 +39,10 @@ const TOKEN_MARGIN_MS = 60_000;
 
 /** How long fetching a file a user sent may take, its body included. */
 const CONTENT_TIMEOUT_MS = 120_000;
+/** How long a call may take, the token it needs and its body included. */
 const CALL_TIMEOUT_MS = 15_000;
 
-/** A call ends at its own time limit, or sooner when the caller's signal aborts. */
-function limited(signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(CALL_TIMEOUT_MS);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
-
-/** LINE answered a call with an error status. */
-export class LineApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly path: string,
-    readonly body: string,
-  ) {
-    super(`LINE refused ${path} (${status}): ${body.slice(0, 300)}`);
-    this.name = "LineApiError";
-  }
-}
-
-/** Whether LINE refused the account's id and secret or a token minted from them. */
-export function isLineCredentialError(error: unknown): boolean {
-  return (
-    error instanceof LineApiError &&
-    (error.status === 401 || (error.path === "/oauth2/v3/token" && error.status === 400))
-  );
-}
+const TOKEN_PATH = "/oauth2/v3/token";
 
 /** The bot as LINE describes it (`GET /v2/bot/info`). */
 export interface LineBotInfo {
@@ -80,161 +77,173 @@ export interface LineCredentials {
   channelSecret: string;
 }
 
-export class LineApi {
-  private token: { value: string; expiresAt: number } | null = null;
-  private readonly hosts: { api: string; data: string };
-
-  constructor(
-    private readonly credentials: LineCredentials,
-    private readonly fetchFn: typeof fetch = fetch,
-    private readonly now: () => number = Date.now,
-    apiUrl?: string,
-  ) {
-    this.hosts = hostsOf(apiUrl);
-  }
-
-  botInfo(signal?: AbortSignal): Promise<LineBotInfo> {
-    return this.call("GET", "/v2/bot/info", undefined, { signal }) as Promise<LineBotInfo>;
-  }
-
-  async webhookEndpoint(signal?: AbortSignal): Promise<LineWebhookEndpoint | null> {
-    try {
-      return (await this.call("GET", "/v2/bot/channel/webhook/endpoint", undefined, {
-        signal,
-      })) as LineWebhookEndpoint;
-    } catch (error) {
-      if (error instanceof LineApiError && error.status === 404) return null;
-      throw error;
-    }
-  }
-
-  async setWebhookEndpoint(endpoint: string, signal?: AbortSignal): Promise<void> {
-    await this.call("PUT", "/v2/bot/channel/webhook/endpoint", { endpoint }, { signal });
-  }
-
+/** The LINE Messaging API, as one account's bot calls it. */
+export interface LineApi {
+  botInfo(): Effect.Effect<LineBotInfo, LineError>;
+  /** Null while LINE holds no endpoint for the account. */
+  webhookEndpoint(): Effect.Effect<LineWebhookEndpoint | null, LineError>;
+  setWebhookEndpoint(endpoint: string): Effect.Effect<void, LineError>;
   /** Has LINE send a test event to the endpoint, and says whether it arrived. */
-  async testWebhook(signal?: AbortSignal): Promise<{ success: boolean; reason?: string }> {
-    return (await this.call("POST", "/v2/bot/channel/webhook/test", {}, { signal })) as {
-      success: boolean;
-      reason?: string;
-    };
-  }
-
-  /** This month's push allowance and what is spent of it. `limit` is null on a
-   *  plan with no cap. */
-  async pushQuota(signal?: AbortSignal): Promise<{ limit: number | null; used: number }> {
-    const quota = (await this.call("GET", "/v2/bot/message/quota", undefined, { signal })) as {
-      type: "none" | "limited";
-      value?: number;
-    };
-    const used = (await this.call("GET", "/v2/bot/message/quota/consumption", undefined, {
-      signal,
-    })) as { totalUsage: number };
-    return {
-      limit: quota.type === "limited" ? (quota.value ?? 0) : null,
-      used: used.totalUsage,
-    };
-  }
-
-  reply(replyToken: string, messages: LineOutgoing[]): Promise<LineSent> {
-    return this.call("POST", "/v2/bot/message/reply", {
-      replyToken,
-      messages,
-    }) as Promise<LineSent>;
-  }
-
+  testWebhook(): Effect.Effect<{ success: boolean; reason?: string }, LineError>;
+  reply(replyToken: string, messages: LineOutgoing[]): Effect.Effect<LineSent, LineError>;
   /** Sends to a user, group or room. `retryKey`, a UUID, makes a repeat of
    *  the same push a no-op at LINE: a retry after a lost answer never sends
-   *  twice, and resolves with the messages the first push sent. */
-  async push(to: string, messages: LineOutgoing[], retryKey: string): Promise<LineSent> {
-    try {
-      return (await this.call(
+   *  twice, and answers with the messages the first push sent. */
+  push(to: string, messages: LineOutgoing[], retryKey: string): Effect.Effect<LineSent, LineError>;
+  /** Shows the user that the bot is writing. LINE shows it in one-to-one
+   *  chats only, and stops it when a message arrives. */
+  showLoading(userId: string): Effect.Effect<void, LineError>;
+  /** The file a user sent, as LINE holds it, or "too-large" when it is past
+   *  what Rome keeps. The time limit covers reading the body, so it allows
+   *  for a large video. A video or audio file LINE is still preparing (202)
+   *  is refused like a missing one. */
+  content(messageId: string): Effect.Effect<LineContent | "too-large", LineError>;
+}
+
+export interface LineContent {
+  data: Buffer;
+  mimeType: string | undefined;
+}
+
+const fetchHttpClient = Effect.runSync(
+  Effect.service(HttpClient.HttpClient).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+/** The API for the account with `credentials`. Its access tokens are minted
+ *  on demand and kept only in memory. `http` and `apiUrl` let a test or a
+ *  fake LINE stand in. */
+export function lineApi(
+  credentials: LineCredentials,
+  { http = fetchHttpClient, apiUrl }: { http?: HttpClient.HttpClient; apiUrl?: string } = {},
+): LineApi {
+  const hosts = hostsOf(apiUrl);
+  let token: { value: string; expiresAt: number } | null = null;
+
+  /** `effect` within `ms`; a failure that is not LINE's answer reads as LINE
+   *  out of reach. */
+  const limited = <A>(effect: Effect.Effect<A, unknown>, ms: number) =>
+    effect.pipe(
+      Effect.timeout(ms),
+      Effect.mapError(
+        (cause): LineError =>
+          cause instanceof LineCredentialRefused || cause instanceof LineRefused
+            ? cause
+            : new LineUnreachable({ message: `LINE did not answer (${describe(cause)}).`, cause }),
+      ),
+    );
+
+  /** A stateless access token: 15 minutes, any number of them, none stored. */
+  const accessToken = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (token && token.expiresAt - TOKEN_MARGIN_MS > now) return token.value;
+    const response = yield* http.post(`${hosts.api}${TOKEN_PATH}`, {
+      body: HttpBody.urlParams({
+        grant_type: "client_credentials",
+        client_id: credentials.channelId,
+        client_secret: credentials.channelSecret,
+      }),
+    });
+    const text = yield* response.text;
+    if (!ok(response.status)) return yield* Effect.fail(refusal(response.status, TOKEN_PATH, text));
+    const issued = JSON.parse(text) as { access_token: string; expires_in: number };
+    token = { value: issued.access_token, expiresAt: now + issued.expires_in * 1000 };
+    return issued.access_token;
+  });
+
+  const call = <A>(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Effect.Effect<A, LineError> =>
+    limited(
+      Effect.gen(function* () {
+        const authorization = `Bearer ${yield* accessToken}`;
+        const response = yield* http.execute(
+          HttpClientRequest.make(method)(`${hosts.api}${path}`, {
+            headers: { Authorization: authorization, ...headers },
+            ...(body === undefined ? {} : { body: HttpBody.jsonUnsafe(body) }),
+          }),
+        );
+        const text = yield* response.text;
+        if (!ok(response.status)) {
+          // The minted token lapsed early or was refused: mint a fresh one next time.
+          if (response.status === 401) token = null;
+          return yield* Effect.fail(refusal(response.status, path, text));
+        }
+        return (text ? JSON.parse(text) : {}) as A;
+      }),
+      CALL_TIMEOUT_MS,
+    );
+
+  /** Answers LINE's error `status` with `fallback(error)`. */
+  const onStatus =
+    <B>(status: number, fallback: (error: LineRefused) => B) =>
+    <A>(effect: Effect.Effect<A, LineError>): Effect.Effect<A | B, LineError> =>
+      Effect.catchIf(
+        effect,
+        (error): error is LineRefused => error instanceof LineRefused && error.status === status,
+        (error) => Effect.succeed(fallback(error)),
+      );
+
+  return {
+    botInfo: () => call<LineBotInfo>("GET", "/v2/bot/info"),
+    webhookEndpoint: () =>
+      call<LineWebhookEndpoint>("GET", "/v2/bot/channel/webhook/endpoint").pipe(
+        onStatus(404, () => null),
+      ),
+    setWebhookEndpoint: (endpoint) =>
+      Effect.asVoid(call("PUT", "/v2/bot/channel/webhook/endpoint", { endpoint })),
+    testWebhook: () => call("POST", "/v2/bot/channel/webhook/test", {}),
+    reply: (replyToken, messages) =>
+      call<LineSent>("POST", "/v2/bot/message/reply", { replyToken, messages }),
+    push: (to, messages, retryKey) =>
+      call<LineSent>(
         "POST",
         "/v2/bot/message/push",
         { to, messages },
-        { headers: { "X-Line-Retry-Key": retryKey } },
-      )) as LineSent;
-    } catch (error) {
-      // LINE took this key already: 409, with what that push sent.
-      if (error instanceof LineApiError && error.status === 409) {
-        return JSON.parse(error.body || "{}") as LineSent;
-      }
-      throw error;
-    }
-  }
+        { "X-Line-Retry-Key": retryKey },
+      ).pipe(
+        // LINE took this key already: 409, with what that push sent.
+        onStatus(409, (error) => JSON.parse(error.body || "{}") as LineSent),
+      ),
+    showLoading: (userId) =>
+      Effect.asVoid(
+        call("POST", "/v2/bot/chat/loading/start", { chatId: userId, loadingSeconds: 20 }),
+      ),
+    content: (messageId) =>
+      limited(
+        Effect.gen(function* () {
+          const authorization = `Bearer ${yield* accessToken}`;
+          // The scope keeps the body open while it is read, and lets go of it
+          // however the read ends.
+          const response = yield* HttpClient.withScope(http).get(
+            `${hosts.data}/v2/bot/message/${messageId}/content`,
+            { headers: { Authorization: authorization } },
+          );
+          if (response.status !== 200) {
+            const text = yield* response.text;
+            return yield* Effect.fail(refusal(response.status, "/v2/bot/message/content", text));
+          }
+          const web = Option.getOrThrow(HttpClientResponse.toWeb(response));
+          const data = yield* Effect.tryPromise(() => readAttachmentResponseBody(web)).pipe(
+            Effect.catchIf(
+              (error) => isAttachmentTooLargeError(error.cause),
+              () => Effect.succeed(null),
+            ),
+          );
+          if (!data) return "too-large" as const;
+          return { data, mimeType: response.headers["content-type"] } satisfies LineContent;
+        }).pipe(Effect.scoped),
+        CONTENT_TIMEOUT_MS,
+      ),
+  };
+}
 
-  /** A group's name. */
-  async groupName(groupId: string): Promise<string | undefined> {
-    const summary = (await this.call("GET", `/v2/bot/group/${groupId}/summary`)) as {
-      groupName?: string;
-    };
-    return summary.groupName || undefined;
-  }
+function ok(status: number): boolean {
+  return status >= 200 && status < 300;
+}
 
-  /** Shows the user that the bot is writing. LINE shows it in one-to-one
-   *  chats only, and stops it when a message arrives. */
-  async showLoading(userId: string): Promise<void> {
-    await this.call("POST", "/v2/bot/chat/loading/start", { chatId: userId, loadingSeconds: 20 });
-  }
-
-  /** The file a user sent, as LINE holds it. The time limit covers reading
-   *  the body, so it allows for a large video. A video or audio file LINE is
-   *  still preparing (202) is refused like a missing one. */
-  async content(messageId: string): Promise<Response> {
-    const response = await this.fetchFn(`${this.hosts.data}/v2/bot/message/${messageId}/content`, {
-      headers: { Authorization: `Bearer ${await this.accessToken()}` },
-      signal: AbortSignal.timeout(CONTENT_TIMEOUT_MS),
-    });
-    if (response.status !== 200) {
-      throw new LineApiError(response.status, "/v2/bot/message/content", await response.text());
-    }
-    return response;
-  }
-
-  /** A stateless access token: 15 minutes, any number of them, none stored. */
-  private async accessToken(signal?: AbortSignal): Promise<string> {
-    if (this.token && this.token.expiresAt - TOKEN_MARGIN_MS > this.now()) return this.token.value;
-    const path = "/oauth2/v3/token";
-    const response = await this.fetchFn(`${this.hosts.api}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "client_credentials",
-        client_id: this.credentials.channelId,
-        client_secret: this.credentials.channelSecret,
-      }),
-      signal: limited(signal),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new LineApiError(response.status, path, text);
-    const issued = JSON.parse(text) as { access_token: string; expires_in: number };
-    this.token = { value: issued.access_token, expiresAt: this.now() + issued.expires_in * 1000 };
-    return issued.access_token;
-  }
-
-  private async call(
-    method: string,
-    path: string,
-    body?: unknown,
-    options: { signal?: AbortSignal; headers?: Record<string, string> } = {},
-  ): Promise<unknown> {
-    const signal = limited(options.signal);
-    const response = await this.fetchFn(`${this.hosts.api}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${await this.accessToken(signal)}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...options.headers,
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal,
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      // The minted token lapsed early or was refused: mint a fresh one next time.
-      if (response.status === 401) this.token = null;
-      throw new LineApiError(response.status, path, text);
-    }
-    return text ? JSON.parse(text) : {};
-  }
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
