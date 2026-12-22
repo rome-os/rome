@@ -176,25 +176,31 @@ describe("whatsapp descriptor — the session as the capability's own state", ()
     expect(JSON.parse(persist.mock.calls[0]![0].keys).session.last).toBeTruthy();
   });
 
-  it("waits on stop for a key that changes during the last save", async () => {
-    const writes: Array<{ keys: string; land: () => void }> = [];
+  it.each([
+    "lands",
+    "fails",
+  ])("waits on stop for a key that changes during a save that %s", async (outcome) => {
+    const writes: Array<{ keys: string; land: () => void; fail: () => void }> = [];
     const { talker, socket } = startTalker(
       runtimeKit(
         (material) =>
-          new Promise((resolve) => {
-            writes.push({ keys: (material as { keys: string }).keys, land: resolve });
+          new Promise((resolve, reject) => {
+            const { keys } = material as { keys: string };
+            writes.push({ keys, land: resolve, fail: () => reject(new Error("disk full")) });
           }),
       ),
     );
     const { auth } = await socket();
-    void auth.keys.set({ session: { first: new Uint8Array([1]) } });
+    const first = Promise.resolve(auth.keys.set({ session: { first: new Uint8Array([1]) } }));
+    first.catch(() => {});
     let stopped = false;
     const stopping = Promise.resolve(talker.stop()).then(() => {
       stopped = true;
     });
     await rs.waitFor(() => expect(writes).toHaveLength(1));
     void auth.keys.set({ session: { last: new Uint8Array([2]) } });
-    writes[0]!.land();
+    if (outcome === "lands") writes[0]!.land();
+    else writes[0]!.fail();
     await rs.waitFor(() => expect(writes).toHaveLength(2));
     await flush();
     expect(stopped).toBe(false);

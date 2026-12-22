@@ -97,43 +97,7 @@ describe("createWhatsAppAuthState", () => {
     await expect(whatsappRuntime.runPromise(auth.flush)).resolves.toBeUndefined();
   });
 
-  it("saves one at a time, so an older save never lands after a newer one", async () => {
-    const landed: string[] = [];
-    let waitMs = 20;
-    const auth = createWhatsAppAuthState(null, (m) => {
-      const wait = waitMs;
-      waitMs = 0;
-      return Effect.andThen(
-        Effect.sleep(wait),
-        Effect.sync(() => void landed.push(Object.keys(JSON.parse(m.keys).session).join())),
-      );
-    });
-    const first = auth.state.keys.set({ session: { a: new Uint8Array([1]) } });
-    await flush();
-    const second = auth.state.keys.set({ session: { b: new Uint8Array([2]) } });
-    await Promise.all([first, second]);
-
-    expect(landed).toEqual(["a", "a,b"]);
-  });
-
-  it("carries a change whose save failed in the next save", async () => {
-    const writes: WhatsAppAuthMaterial[] = [];
-    let down = true;
-    const auth = createWhatsAppAuthState(null, (m) =>
-      down
-        ? new WhatsAppSessionUnsaved({ message: "database is locked", cause: null })
-        : Effect.sync(() => void writes.push(m)),
-    );
-    await expect(
-      auth.state.keys.set({ session: { a: new Uint8Array([1]) } }),
-    ).rejects.toMatchObject({ _tag: "WhatsAppSessionUnsaved" });
-    down = false;
-    await whatsappRuntime.runPromise(auth.flush);
-
-    expect(JSON.parse(writes[0]!.keys).session.a).toBeTruthy();
-  });
-
-  it("fails only the change whose own save failed", async () => {
+  it("fails only the changes the failed write carried", async () => {
     const land: Array<(outcome: "saved" | "failed") => void> = [];
     const auth = createWhatsAppAuthState(null, () =>
       Effect.callback((resume) => {
@@ -146,12 +110,15 @@ describe("createWhatsAppAuthState", () => {
         );
       }),
     );
-    const first = auth.state.keys.set({ session: { a: new Uint8Array([1]) } });
+    const first = Promise.all([
+      auth.state.keys.set({ session: { a: new Uint8Array([1]) } }),
+      auth.state.keys.set({ session: { c: new Uint8Array([3]) } }),
+    ]);
     await flush();
     const second = auth.state.keys.set({ session: { b: new Uint8Array([2]) } });
     const secondFailed = expect(second).rejects.toMatchObject({ message: "disk full" });
     land[0]!("saved");
-    await expect(first).resolves.toBeUndefined();
+    await first;
     await flush();
     land[1]!("failed");
     await secondFailed;

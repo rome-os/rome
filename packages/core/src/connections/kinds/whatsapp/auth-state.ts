@@ -12,7 +12,7 @@
 // into one credential material `{ creds, keys }` (two `BufferJSON` strings) that
 // it hands to the capability's own state (`kit.privateState`) on every
 // mutation, so a restart rebuilds the identical live socket from it, and a
-// last `save` on stop guarantees the final state is never lost.
+// `flush` on stop guarantees the final state is never lost.
 
 import type {
   AuthenticationCreds,
@@ -20,7 +20,7 @@ import type {
   SignalDataTypeMap,
   proto,
 } from "@whiskeysockets/baileys";
-import { Effect, Semaphore } from "effect";
+import { Effect, Fiber } from "effect";
 import type { SecretRecord } from "../../types.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 import type { WhatsAppSessionUnsaved } from "./errors.js";
@@ -46,9 +46,10 @@ export interface WhatsAppAuthMaterial extends SecretRecord {
 export interface WhatsAppAuthStateHandle {
   /** The Baileys state to build a socket over. */
   readonly state: AuthenticationState;
-  /** Saves the state as it is now, once every save under way has ended. */
+  /** Saves the state as it is now, in a write shared with the tick's other
+   *  changes. */
   readonly save: Effect.Effect<void, WhatsAppSessionUnsaved>;
-  /** Saves until every key change is carried, those made meanwhile included. */
+  /** Waits for the writes under way, those started meanwhile included. */
   readonly flush: Effect.Effect<void, WhatsAppSessionUnsaved>;
   /** The current material, freshly serialized. */
   serialize(): WhatsAppAuthMaterial;
@@ -63,10 +64,8 @@ type KeyStoreRecord = {
  * Build a live in-memory auth state from serialized material (or a fresh
  * `initAuthCreds()` when `material` is null — a brand-new pairing).
  *
- * `persist` is the write-through: every `keys.set` and `save` runs it. Saves go
- * one at a time and a burst of key changes within one tick shares one, so the
- * last to land always carries the newest state. A change whose save failed is
- * carried by the next.
+ * `persist` is the write-through: every `keys.set` and `save` runs it. A burst
+ * of changes within one tick shares one write, which carries the newest state.
  */
 export function createWhatsAppAuthState(
   material: WhatsAppAuthMaterial | null,
@@ -84,27 +83,32 @@ export function createWhatsAppAuthState(
     keys: JSON.stringify(keys, baileys().BufferJSON.replacer),
   });
 
-  let changed = false;
-  const oneAtATime = Semaphore.makeUnsafe(1);
-  const write = oneAtATime.withPermit(
-    Effect.suspend(() => {
-      if (!changed) return Effect.void;
-      changed = false;
-      return Effect.tapError(persist(serialize()), () =>
-        Effect.sync(() => {
-          changed = true;
-        }),
-      );
-    }),
-  );
+  // The latest write, which every change made before it starts shares.
+  let write: Fiber.Fiber<void, WhatsAppSessionUnsaved> | null = null;
+  let waiting = false;
   const save = Effect.suspend(() => {
-    changed = true;
-    return Effect.andThen(Effect.yieldNow, write);
+    if (!write || !waiting) {
+      waiting = true;
+      write = whatsappRuntime.runFork(
+        Effect.andThen(
+          Effect.yieldNow,
+          Effect.suspend(() => {
+            waiting = false;
+            return persist(serialize());
+          }),
+        ),
+      );
+    }
+    return Fiber.join(write);
   });
-  // Even with nothing changed, the first write waits for one under way.
   const flush = Effect.gen(function* () {
-    do yield* write;
-    while (changed);
+    let last: typeof write = null;
+    // Again when a key changed during the write, whether or not it landed.
+    while (write && write !== last) {
+      last = write;
+      yield* Fiber.await(last);
+    }
+    if (last) yield* Fiber.join(last);
   });
 
   const state: AuthenticationState = {
