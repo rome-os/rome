@@ -24,8 +24,13 @@ export interface NextModelDeps {
   claudeCompatible(): Promise<boolean>;
   /** The agent a chat's session runs, or undefined for one Rome does not know. */
   agent(agentName: string): AgentDefinition | undefined;
-  /** The chat's stored model, after `followDefault` moves a model Rome chose. */
-  storedModel(chat: NextModelChat): string | null;
+  /**
+   * The chat's stored model, after `followDefault` moves a model Rome chose.
+   * `held` is the provider its conversation is held on, null for none.
+   */
+  storedModel(chat: NextModelChat, held: AccountedProviderId | null): string | null;
+  /** The model picking Auto stores for the chat (`ChatProviders.autoSelection`). */
+  autoSelection(chat: NextModelChat): string | null;
   /** The model the chat's session last ran: its pin. */
   sessionPin(
     chat: NextModelChat,
@@ -53,6 +58,13 @@ export interface NextModel {
   forNewChat(): Promise<string | null>;
   /** The model `chat`'s next turn runs on its agent `agentName`, or null when Rome cannot name it. */
   forChat(chat: NextModelChat, agentName: string): Promise<string | null>;
+  /**
+   * The model `chat`'s next turn would run once its owner picks Auto
+   * (`ChatProviders.pick`): Rome's choice for the chat replaces its stored
+   * model, its hold goes and its session's pin stays. Null when Rome cannot
+   * name it.
+   */
+  forChatOnAuto(chat: NextModelChat, agentName: string): Promise<string | null>;
 }
 
 export function createNextModel(deps: NextModelDeps): NextModel {
@@ -65,27 +77,39 @@ export function createNextModel(deps: NextModelDeps): NextModel {
   };
   const preview = (request: ModelResolutionRequest) => deps.preview(request).catch(() => null);
 
+  const forChat = async (
+    chat: NextModelChat,
+    agentName: string,
+    held: AccountedProviderId | undefined,
+  ): Promise<string | null> => {
+    const agent = deps.agent(agentName);
+    if (!agent || agent.codeBacked) return null;
+    const pin = await deps.sessionPin(chat, agentName);
+    let request: ModelResolutionRequest;
+    try {
+      request = modelResolutionRequest(
+        resolveWebchatLargeModelSelection(deps.storedModel(chat, held ?? null))?.id,
+        pin,
+        agent,
+        deps.onRomeCredits(),
+        held,
+      );
+    } catch {
+      // A stored model Rome no longer knows, or an agent it cannot run:
+      // the chat's turn refuses it too.
+      return null;
+    }
+    return named(await preview(request));
+  };
+
   return {
     forNewChat: async () => named(await preview({ kind: "tier", tier: "large" })),
-    async forChat(chat, agentName) {
-      const agent = deps.agent(agentName);
-      if (!agent || agent.codeBacked) return null;
-      const pin = await deps.sessionPin(chat, agentName);
-      let request: ModelResolutionRequest;
-      try {
-        request = modelResolutionRequest(
-          resolveWebchatLargeModelSelection(deps.storedModel(chat))?.id,
-          pin,
-          agent,
-          deps.onRomeCredits(),
-          deps.heldProvider(chat),
-        );
-      } catch {
-        // A stored model Rome no longer knows, or an agent it cannot run:
-        // the chat's turn refuses it too.
-        return null;
-      }
-      return named(await preview(request));
-    },
+    forChat: (chat, agentName) => forChat(chat, agentName, deps.heldProvider(chat)),
+    forChatOnAuto: (chat, agentName) =>
+      forChat(
+        { ...chat, largeModelSelection: deps.autoSelection(chat), largeModelSelectionBy: "auto" },
+        agentName,
+        undefined,
+      ),
   };
 }

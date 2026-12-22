@@ -43,12 +43,20 @@ function nextModel(
     claudeCompatible: async () => setup.compatible === true,
     agent: (name) => (name === "main" ? MAIN : undefined),
     storedModel: (chat) => chat.largeModelSelection ?? null,
+    autoSelection: () => null,
     sessionPin: async () => setup.pin,
     onRomeCredits: () => credits,
     heldProvider: () => setup.held,
     ...overrides,
   });
 }
+
+/** A chat its owner picked `largeModelSelection` for. */
+const picked = (largeModelSelection: string): NextModelChat => ({
+  id: "c1",
+  largeModelSelection,
+  largeModelSelectionBy: "owner",
+});
 
 const chat = (largeModelSelection: string | null = null): NextModelChat => ({
   id: "c1",
@@ -107,5 +115,50 @@ describe("the model a chat's next turn runs", () => {
     // An agent Rome does not know, and a stored model it no longer knows.
     await expect(nextModel().forChat(chat(), "ghost")).resolves.toBeNull();
     await expect(nextModel().forChat(chat("anthropic/claude-gone"), "main")).resolves.toBeNull();
+  });
+});
+
+describe("the model a pinned chat would run on Auto", () => {
+  it("is its agent's tier on the default, whatever provider the pick is on", async () => {
+    const auto = nextModel({ pin: { providerId: "openai", model: "gpt-6-luna" } });
+    await expect(auto.forChatOnAuto(picked("openai/gpt-6-luna"), "main")).resolves.toBe(
+      "claude-opus-5-6[1m]",
+    );
+    await expect(auto.forChat(picked("openai/gpt-6-luna"), "main")).resolves.toBe("gpt-6-luna");
+  });
+
+  it("is the model its session last ran on the default provider", async () => {
+    // Auto keeps the pin, so after a turn on Sonnet it runs Sonnet, not Opus.
+    const pin = { providerId: "anthropic" as const, model: "claude-sonnet-5-5" };
+    await expect(
+      nextModel({ pin }).forChatOnAuto(picked("anthropic/claude-sonnet-5-5"), "main"),
+    ).resolves.toBe("claude-sonnet-5-5");
+  });
+
+  it("is Rome's choice for a chat Rome picks a model for, ahead of the pin", async () => {
+    const pin = { providerId: "anthropic" as const, model: "claude-sonnet-5-5" };
+    await expect(
+      nextModel({ pin }, { autoSelection: () => "anthropic/claude-opus-5-6[1m]" }).forChatOnAuto(
+        picked("anthropic/claude-sonnet-5-5"),
+        "main",
+      ),
+    ).resolves.toBe("claude-opus-5-6[1m]");
+  });
+
+  it("leaves the provider the chat is held on, as the pick lets it go", async () => {
+    const storedModel = rs.fn(() => null);
+    const auto = nextModel({ held: "openai" }, { storedModel });
+    await expect(auto.forChatOnAuto(picked("openai/gpt-6-luna"), "main")).resolves.toBe(
+      "claude-opus-5-6[1m]",
+    );
+    expect(storedModel).toHaveBeenLastCalledWith(expect.anything(), null);
+    await auto.forChat(chat(), "main");
+    expect(storedModel).toHaveBeenLastCalledWith(expect.anything(), "openai");
+  });
+
+  it("names none where Rome cannot", async () => {
+    await expect(
+      nextModel({ compatible: true }).forChatOnAuto(picked("openai/gpt-6-luna"), "main"),
+    ).resolves.toBeNull();
   });
 });

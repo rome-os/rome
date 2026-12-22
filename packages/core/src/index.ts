@@ -1284,6 +1284,7 @@ async function main() {
     keptOn: async () => null,
     follow: async () => null,
     followingCount: async () => 0,
+    autoSelection: () => null,
   };
   const defaultProviders = createDefaultProviders({
     setting: createDefaultProviderSetting(settingsRepo),
@@ -3513,10 +3514,11 @@ async function main() {
           modelAccounts.read().anthropic?.account.authMethod === "stored-compatible",
         agent: (agentName) => agentLoader.find(agentName)?.definition,
         // A chat on a connection runs what its connection's turn picks.
-        storedModel: (chat) =>
+        storedModel: (chat, held) =>
           chat.type === "channel"
-            ? concierge.connectionModel(chat)
+            ? concierge.connectionModel(chat, held)
             : (concierge.followingModel(chat) ?? chat.largeModelSelection ?? null),
+        autoSelection: (chat) => chatProviders.autoSelection(chat),
         sessionPin: async (chat, agentName) => {
           const agent = agentLoader.find(agentName)?.name ?? agentName;
           const session = await sessionRepository.current(chatSessionKey(chat), agent);

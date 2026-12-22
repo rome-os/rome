@@ -64,6 +64,7 @@ import {
 let agentRoleLabel = enChat.roles.agent;
 const t = (key: string) => (key === "roles.agent" ? agentRoleLabel : key);
 const mockUseSessionIdentity = rs.hoisted(() => rs.fn());
+const refreshModels = rs.hoisted(() => rs.fn(async () => {}));
 const appsPanel = rs.hoisted(() => ({ collapsed: true, setCollapsed: rs.fn() }));
 const mockUseChatTabStatus = rs.hoisted(() => rs.fn());
 const conciergeInsertText = rs.hoisted(() => rs.fn());
@@ -120,7 +121,7 @@ rs.mock("@/hooks/use-dashboard-identity", () => ({
 }));
 
 rs.mock("@/components/chat/use-session-identity", () => ({
-  useSessionIdentity: mockUseSessionIdentity,
+  useSessionIdentity: (id?: string | null) => ({ refreshModels, ...mockUseSessionIdentity(id) }),
 }));
 
 // The activity and the task list are tested on their own; here only what the
@@ -373,6 +374,7 @@ rs.mock("@/components/chat/ChatComposer", () => ({
     onSend?: (snapshot: unknown, controls: unknown) => Promise<void>;
     streamError?: string | { message: string } | null;
     taskRunsAt?: { effort?: string };
+    chatModelSelection?: { onChange: (next: string) => void };
   }) {
     renders.composer += 1;
     return (
@@ -390,6 +392,11 @@ rs.mock("@/components/chat/ChatComposer", () => ({
         {props.isStreaming && props.onStop ? (
           <button type="button" data-testid="stop-button" onClick={props.onStop} />
         ) : null}
+        <button
+          type="button"
+          data-testid="pick-auto"
+          onClick={() => props.chatModelSelection?.onChange("auto")}
+        />
         {props.onSend ? (
           <button
             type="button"
@@ -1594,8 +1601,14 @@ describe("Chat session events", () => {
     });
     expect(listSessionMessages).not.toHaveBeenCalled();
 
+    expect(refreshModels).not.toHaveBeenCalled();
+
     act(() => source.emitLifecycle("open", MockEventSource.OPEN));
     await waitFor(() => expect(listSessionMessages).toHaveBeenCalledOnce());
+    // A turn missed meanwhile may have changed what Auto runs, but none is
+    // known to have ended, so the tab says nothing is done.
+    await waitFor(() => expect(refreshModels).toHaveBeenCalledOnce());
+    expect(mockUseChatTabStatus.mock.lastCall?.[3]).toBe(0);
 
     rs.mocked(listSessionMessages).mockClear();
     act(() => source.emitLifecycle("error", MockEventSource.CLOSED));
@@ -2121,6 +2134,10 @@ describe("Chat turn poll", () => {
     );
     await flush();
     expect(rs.mocked(listSessionMessages).mock.calls.length).toBe(reads + 1);
+    // Its models too: a turn that ended may have changed what Auto runs. But a
+    // task's change of state sends this as well, so the tab says nothing is done.
+    expect(refreshModels).toHaveBeenCalledTimes(1);
+    expect(mockUseChatTabStatus.mock.lastCall?.[3]).toBe(0);
   });
 
   it.each([
@@ -2331,6 +2348,43 @@ describe("Chat turn stream lifecycle", () => {
           },
         }),
       );
+    it("reads the chat's models again after a turn, once a pick under way is stored", async () => {
+      mockUseSessionIdentity.mockReturnValue({
+        sessionName: null,
+        pinnedAgentMention: null,
+        archivedAt: null,
+        applySession: rs.fn(),
+      });
+      let answerPick!: () => void;
+      let endTurn!: () => void;
+      const fetched = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+        _url: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        if (init?.method !== "PATCH") throw new TypeError("not served here");
+        await new Promise<void>((resolve) => {
+          answerPick = resolve;
+        });
+        return Response.json({ id: "session-1" });
+      }) as typeof fetch);
+      rs.mocked(openTurnStream).mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          endTurn = resolve;
+        });
+        return doneStream();
+      });
+      renderChat(<Chat sessionId="session-1" />);
+      await waitFor(() => expect(endTurn).toBeDefined());
+      fireEvent.click(screen.getByTestId("pick-auto"));
+      await waitFor(() => expect(answerPick).toBeDefined());
+      await act(async () => endTurn());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(refreshModels).not.toHaveBeenCalled();
+      await act(async () => answerPick());
+      await waitFor(() => expect(refreshModels).toHaveBeenCalledTimes(1));
+      fetched.mockRestore();
+    });
+
     const droppingStreams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const droppingStream = () =>
       new Response(
@@ -2379,6 +2433,8 @@ describe("Chat turn stream lifecycle", () => {
         "turn-1",
       ]);
       expect(rs.mocked(listSessionMessages).mock.calls.length).toBeGreaterThan(reloadsBeforeDrop);
+      // The turn may have changed what Auto runs, however its end was learned.
+      expect(refreshModels).toHaveBeenCalledTimes(1);
     });
 
     it("passes each widget placement's id through, so the layout can skip a replay", async () => {

@@ -247,7 +247,6 @@ import {
   type PostTurnResult,
   pinSession,
   renameSession,
-  readSession,
   updateSessionModel,
 } from "@/lib/chat-api";
 import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
@@ -688,7 +687,8 @@ export function Chat({
     end: endSessionStream,
   } = useStreamingSessions();
   const [streamError, setStreamError] = useState<string | ChatErrorNotice | null>(null);
-  // Turns in this chat the server reported finished (a terminal stream event).
+  // Turns in this chat the server reported finished (a terminal stream event,
+  // or a 404 for a stream it no longer keeps).
   // A dropped connection ends the local stream but not the turn, so it never
   // counts here.
   const [turnEnds, setTurnEnds] = useState(0);
@@ -744,6 +744,7 @@ export function Chat({
     sessionName,
     largeModelSelection: storedModelSelection,
     nextModel,
+    autoModel,
     isForkChat,
     pinnedAgentMention: identityAgentMention,
     archivedAt,
@@ -756,6 +757,7 @@ export function Chat({
     pinnedModel,
     canChangeSettings,
     applySession,
+    refreshModels,
     savedReasoningEffort,
     taskDepth,
   } = useSessionIdentity(mainSessionId);
@@ -765,16 +767,14 @@ export function Chat({
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
-  // What Auto names: the model the next turn runs, only while the chat
-  // follows the default. A chat held on a provider shows Auto with no model of
-  // its own, and picking Auto lets it go, so it names none.
-  const autoNextModel = pinnedModel ? null : nextModel;
   const chatModelValue =
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
     DEFAULT_LARGE_MODEL_SELECTION;
   // Counts model picks, so an answer to one a newer pick replaced is ignored.
   const pickGeneration = useRef(0);
+  // Settles once the latest pick has been answered and applied.
+  const pickSettled = useRef<Promise<void>>(Promise.resolve());
   const pickChatModel = useCallback(
     (next: string) => {
       if (!mainSessionId) return;
@@ -787,7 +787,7 @@ export function Chat({
       // Only the latest pick's answer counts: an earlier pick's that lands
       // last would put back what the server has since replaced.
       const pick = ++pickGeneration.current;
-      updateSessionModel(sessionId, next).then(
+      pickSettled.current = updateSessionModel(sessionId, next).then(
         (saved) => {
           if (pick !== pickGeneration.current) return;
           applySession(saved);
@@ -2086,7 +2086,10 @@ export function Chat({
         controller = createTurnStreamController(turnId);
         try {
           const res = await openTurnStream(turnId, controller.signal);
-          if (res.status === 404) break;
+          if (res.status === 404) {
+            if (isReadVisibleSession(sessionId)) setTurnEnds((n) => n + 1);
+            break;
+          }
           if (res.ok && res.body) {
             if (shownError) {
               const cleared = shownError;
@@ -2149,6 +2152,7 @@ export function Chat({
       releaseTurnStreamController,
       loadMessages,
       endSessionStream,
+      isReadVisibleSession,
       streamingSessionsRef,
       t,
     ],
@@ -2208,10 +2212,15 @@ export function Chat({
       // A turn queued or ended with the chat still running is one to follow.
       if (event.running) kickTurnPoll();
       // The chat stopped: what its last turn left, such as an error, may have
-      // come after the last read, and no message event announces it.
-      else resyncSessionMessages(event.sessionId);
+      // come after the last read, and no message event announces it. A turn
+      // too short for this tab to follow ends here alone. `turnEnds` stays: a
+      // task's change of state sends this too, with no turn ended.
+      else {
+        resyncSessionMessages(event.sessionId);
+        void pickSettled.current.then(refreshModels);
+      }
     },
-    [kickTurnPoll, resyncSessionMessages],
+    [kickTurnPoll, resyncSessionMessages, refreshModels],
   );
   // Events missed while the stream was down may include a turn's start.
   const handleSessionEventsReconnect = useCallback(
@@ -2230,9 +2239,13 @@ export function Chat({
       resyncSessionMessages(sid);
       // A card on an older page than the reload reads how its approval stands.
       emitChatReconnected();
-      if (sid === mainSessionIdRef.current) kickTurnPoll();
+      if (sid === mainSessionIdRef.current) {
+        kickTurnPoll();
+        // A turn may have ended meanwhile. `turnEnds` stays: it says one did.
+        void pickSettled.current.then(refreshModels);
+      }
     },
-    [resyncSessionMessages, kickTurnPoll],
+    [resyncSessionMessages, kickTurnPoll, refreshModels],
   );
 
   // Shared lifecycle for "post a turn → attach SSE → consume" so both the
@@ -2790,10 +2803,8 @@ export function Chat({
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
     () =>
-      chatModelPickable
-        ? { value: chatModelValue, onChange: pickChatModel, nextModel: autoNextModel }
-        : undefined,
-    [chatModelPickable, chatModelValue, pickChatModel, autoNextModel],
+      chatModelPickable ? { value: chatModelValue, onChange: pickChatModel, autoModel } : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, autoModel],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -3027,23 +3038,20 @@ export function Chat({
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(outputsChatId) });
     }
   }, [turnEnds, outputsChatId, queryClient]);
-  // A task's turn may come with a new depth from the Concierge: read the chat
-  // again, so its menus show what its next turn runs.
-  const mayHaveOwnEffort = savedReasoningEffort !== null || isTaskChat;
+  // A turn changes what the chat's menus show: a task's may come with a new
+  // depth from the Concierge, and any turn moves the model its session last
+  // ran, which Auto keeps. Read them again, once a model pick under way is
+  // stored: its answer may come from before the turn ended.
   useEffect(() => {
-    if (turnEnds === 0 || !mainSessionId || !mayHaveOwnEffort) return;
-    // Only the latest read counts: an earlier one may answer after it.
+    if (turnEnds === 0 || !mainSessionId) return;
     let current = true;
-    readSession(mainSessionId).then(
-      (session) => {
-        if (current && session) applySession(session);
-      },
-      () => {},
-    );
+    void pickSettled.current.then(() => {
+      if (current) void refreshModels();
+    });
     return () => {
       current = false;
     };
-  }, [turnEnds, mainSessionId, mayHaveOwnEffort, applySession]);
+  }, [turnEnds, mainSessionId, refreshModels]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
@@ -3730,7 +3738,7 @@ export function Chat({
                             ? {
                                 value: chatModelValue,
                                 onChange: pickChatModel,
-                                nextModel: autoNextModel,
+                                autoModel,
                               }
                             : undefined
                         }

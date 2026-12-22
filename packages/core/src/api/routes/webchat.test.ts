@@ -5707,7 +5707,8 @@ describe("Webchat API", () => {
 
     it("answers a pick and a read with the model the chat's next turn runs", async () => {
       const forChat = rs.fn(async () => "claude-sonnet-5-5");
-      deps.nextModel = { forNewChat: async () => null, forChat };
+      const forChatOnAuto = rs.fn(async () => "claude-opus-5-6[1m]");
+      deps.nextModel = { forNewChat: async () => null, forChat, forChatOnAuto };
       const app = createWebchatRuntime(deps).routes;
       const id = await newSession(app);
       const picked = await app.request(`/chat/sessions/${id}/model`, {
@@ -5717,12 +5718,54 @@ describe("Webchat API", () => {
       });
       // A pick answers as a read does, with the model the session last ran too.
       const body = await picked.json();
-      expect(body).toMatchObject({ nextModel: "claude-sonnet-5-5" });
+      expect(body).toMatchObject({ nextModel: "claude-sonnet-5-5", autoModel: null });
       expect(body).toHaveProperty("model");
       expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
         nextModel: "claude-sonnet-5-5",
       });
       expect(forChat).toHaveBeenCalledWith(expect.objectContaining({ id }), expect.any(String));
+      // On a model of its own, the chat also says what Auto would run.
+      expect(forChatOnAuto).not.toHaveBeenCalled();
+      const own = await app.request(`/chat/sessions/${id}/model`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "anthropic/claude-sonnet-5-5" }),
+      });
+      expect(await own.json()).toMatchObject({ autoModel: "claude-opus-5-6[1m]" });
+      expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
+        nextModel: "claude-sonnet-5-5",
+        autoModel: "claude-opus-5-6[1m]",
+      });
+    });
+
+    it("says what Auto would run in a chat held on a model Rome chose, as it says the chat is pinned", async () => {
+      deps.nextModel = {
+        forNewChat: async () => null,
+        forChat: async () => "claude-opus-5-6[1m]",
+        forChatOnAuto: async () => "gpt-6.3-astra",
+      };
+      let held: "anthropic" | undefined;
+      deps.chatProviders = {
+        heldProvider: () => held,
+        follow: async () => null,
+        release: async () => {},
+        pick: async () => {},
+        followingCount: async () => 0,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const read = async () => await (await app.request(`/chat/sessions/${id}`)).json();
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "anthropic/claude-opus-5-6[1m]",
+        "auto",
+      );
+      expect(await read()).toMatchObject({ followsDefault: true, autoModel: null });
+      held = "anthropic";
+      expect(await read()).toMatchObject({ followsDefault: false, autoModel: "gpt-6.3-astra" });
+      // Held with no model of its own, it shows Auto already.
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, null, "auto");
+      expect(await read()).toMatchObject({ followsDefault: false, autoModel: null });
     });
 
     it("applies the saved default when a chat is created, and keeps Auto picked before its first turn", async () => {

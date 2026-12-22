@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentMention, ChatSession } from "@/lib/chat-types";
 import { type ChatKind, isProjectChat } from "@/lib/chat-session";
-import { getSession, listChatAgents } from "@/lib/chat-api";
+import { getSession, listChatAgents, readSession } from "@/lib/chat-api";
 import { artifactOwnerId } from "@/lib/artifact-name";
 import { prettyAgentName } from "@/lib/agent-name";
 import { usePresentationMode } from "@/lib/presentation-mode";
@@ -23,6 +23,8 @@ export interface SessionIdentity {
    * cannot, undefined while unknown, as for a draft or from an older server.
    */
   nextModel: string | null | undefined;
+  /** The model the Auto row of the chat's model menu names (`autoRowModel`). */
+  autoModel: string | null | undefined;
   /** A fork chat promoted to a chat: it still runs on its branch. */
   isForkChat: boolean;
   /** Provider-reported effort of the session's last successful turn, or null when unknown. */
@@ -65,6 +67,8 @@ export interface SessionIdentity {
   canChangeSettings: boolean;
   /** Takes the chat as a write returned it, such as Back to default or a model pick. */
   applySession: (session: ChatSession) => void;
+  /** Reads again what the chat runs on, as after a turn of it. */
+  refreshModels: () => Promise<void>;
 }
 
 /**
@@ -77,6 +81,19 @@ export interface SessionIdentity {
 export function shownSelection(session: ChatSession | null | undefined): string | null {
   if (session?.followsDefault === true) return null;
   return session?.largeModelSelection ?? null;
+}
+
+/**
+ * The model the Auto row of a chat's model menu names: what the chat runs on
+ * Auto. A chat on a model of its own names the one picking Auto would run, and
+ * a chat on Auto its next turn's. A chat held on a provider with no model of
+ * its own shows Auto while its next turn runs there, so it names none.
+ * Undefined while unknown, as from an older server.
+ * docs/domains/agents.md#pinned-chat
+ */
+export function autoRowModel(session: ChatSession | null | undefined): string | null | undefined {
+  if (shownSelection(session) !== null) return session?.autoModel ?? null;
+  return session?.followsDefault === false ? null : session?.nextModel;
 }
 
 /** The pin a session reports, or null while it follows the default. */
@@ -102,6 +119,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   const [model, setModel] = useState<string | null>(null);
   const [largeModelSelection, setLargeModelSelection] = useState<string | null>(null);
   const [nextModel, setNextModel] = useState<string | null | undefined>(undefined);
+  const [autoModel, setAutoModel] = useState<string | null | undefined>(undefined);
   const [isForkChat, setIsForkChat] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(null);
   const [savedReasoningEffort, setSavedReasoningEffort] = useState<string | null>(null);
@@ -121,6 +139,27 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   // id so switching sessions is "loading" again with no reset-effect flash.
   const [settledSessionId, setSettledSessionId] = useState<string | null>(null);
 
+  // What the chat runs on has several sources: each read, and each write's
+  // answer. They are shown in the order they were asked, a write's answer
+  // counting as asked when it comes, so a read from before a model change
+  // that answers after it never puts the old model back.
+  const modelsOrder = useRef({ asked: 0, shown: 0 });
+  const askModels = useCallback(() => ++modelsOrder.current.asked, []);
+  const showModels = useCallback((session: ChatSession | null, asked: number) => {
+    if (asked < modelsOrder.current.shown) return;
+    modelsOrder.current.shown = asked;
+    setModel(session?.model ?? null);
+    setLargeModelSelection(shownSelection(session));
+    setNextModel(session?.nextModel);
+    setAutoModel(autoRowModel(session));
+    setPinnedModel(pinnedModelOf(session));
+    // An older server's answer leaves these out: what is shown stays.
+    if (!session || session.savedReasoningEffort !== undefined) {
+      setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
+    }
+    if (!session || session.taskDepth !== undefined) setTaskDepth(session?.taskDepth ?? null);
+  }, []);
+
   useEffect(() => {
     sessionGeneration.current += 1;
     if (!sessionId) {
@@ -128,6 +167,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       setModel(null);
       setLargeModelSelection(null);
       setNextModel(undefined);
+      setAutoModel(undefined);
       setIsForkChat(false);
       setReasoningEffort(null);
       setSavedReasoningEffort(null);
@@ -146,6 +186,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setModel(null);
     setLargeModelSelection(null);
     setNextModel(undefined);
+    setAutoModel(undefined);
     setIsForkChat(false);
     setReasoningEffort(null);
     setSavedReasoningEffort(null);
@@ -154,6 +195,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setSessionName(null);
     setPinnedAgentMention(null);
     let cancelled = false;
+    const asked = askModels();
     (async () => {
       try {
         const [session, groups] = await Promise.all([
@@ -163,13 +205,9 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         if (cancelled) return;
         setSettledSessionId(sessionId);
         setSessionName(session?.name ?? null);
-        setModel(session?.model ?? null);
-        setLargeModelSelection(shownSelection(session));
-        setNextModel(session?.nextModel);
+        showModels(session, asked);
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
-        setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
-        setTaskDepth(session?.taskDepth ?? null);
         setArchivedAt(session?.archivedAt ?? null);
         setPinnedAt(session?.pinnedAt ?? null);
         setForkable(!!session && isProjectChat(session.kind));
@@ -177,7 +215,6 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setTaskOf(session?.taskOf ?? null);
         setProjectPath(session?.projectPath ?? null);
         setKind(session?.kind ?? null);
-        setPinnedModel(pinnedModelOf(session));
         setCanChangeSettings(session?.canChangeSettings === true);
         const agentName = session?.agentName ?? null;
         if (!agentName) {
@@ -199,13 +236,9 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       } catch {
         if (!cancelled) {
           setSettledSessionId(sessionId);
-          setModel(null);
-          setLargeModelSelection(null);
-          setNextModel(undefined);
+          showModels(null, asked);
           setIsForkChat(false);
           setReasoningEffort(null);
-          setSavedReasoningEffort(null);
-          setTaskDepth(null);
           setSessionName(null);
           setPinnedAgentMention(null);
           setArchivedAt(null);
@@ -214,7 +247,6 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setIsTaskChat(false);
           setTaskOf(null);
           setKind(null);
-          setPinnedModel(null);
           setCanChangeSettings(false);
         }
       }
@@ -223,7 +255,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       cancelled = true;
       sessionGeneration.current += 1;
     };
-  }, [sessionId]);
+  }, [sessionId, askModels, showModels]);
 
   // Keep the archived and pinned flags (and name) in sync when EITHER archive entry point
   // mutates sessions — the navbar handlers here or the sidebar's row actions,
@@ -234,18 +266,17 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   useSessionsChanged(() => {
     if (!sessionId) return;
     const generation = sessionGeneration.current;
+    const asked = askModels();
     void (async () => {
       try {
-        const session = await getSession(sessionId);
+        // A read of its own: one shared with an earlier asker may be older
+        // than what this event reports.
+        const session = await readSession(sessionId);
         if (generation !== sessionGeneration.current) return;
         setSessionName(session?.name ?? null);
-        setModel(session?.model ?? null);
-        setLargeModelSelection(shownSelection(session));
-        setNextModel(session?.nextModel);
+        showModels(session, asked);
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
-        setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
-        setTaskDepth(session?.taskDepth ?? null);
         setArchivedAt(session?.archivedAt ?? null);
         setPinnedAt(session?.pinnedAt ?? null);
         setForkable(!!session && isProjectChat(session.kind));
@@ -253,7 +284,6 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setTaskOf(session?.taskOf ?? null);
         setProjectPath(session?.projectPath ?? null);
         setKind(session?.kind ?? null);
-        setPinnedModel(pinnedModelOf(session));
         setCanChangeSettings(session?.canChangeSettings === true);
       } catch {
         // Best effort; the next mount / event reconciles.
@@ -265,17 +295,20 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   // that answers after the guardian moved to B must not land on B.
   const openSessionId = useRef(sessionId);
   openSessionId.current = sessionId;
-  const applySession = useCallback((session: ChatSession) => {
-    if (session.id !== openSessionId.current) return;
-    setModel(session.model ?? null);
-    setLargeModelSelection(shownSelection(session));
-    setNextModel(session?.nextModel);
-    setPinnedModel(pinnedModelOf(session));
-    if (session.savedReasoningEffort !== undefined) {
-      setSavedReasoningEffort(session.savedReasoningEffort);
-    }
-    if (session.taskDepth !== undefined) setTaskDepth(session.taskDepth);
-  }, []);
+  const applySession = useCallback(
+    (session: ChatSession) => {
+      if (session.id === openSessionId.current) showModels(session, askModels());
+    },
+    [askModels, showModels],
+  );
+  const refreshModels = useCallback(async () => {
+    const id = openSessionId.current;
+    if (!id) return;
+    const asked = askModels();
+    // Best effort, as the refresh above is.
+    const session = await readSession(id).catch(() => null);
+    if (session && session.id === openSessionId.current) showModels(session, asked);
+  }, [askModels, showModels]);
 
   return {
     loading: !!sessionId && settledSessionId !== sessionId,
@@ -283,6 +316,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     model,
     largeModelSelection,
     nextModel,
+    autoModel,
     isForkChat,
     reasoningEffort,
     savedReasoningEffort,
@@ -298,5 +332,6 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     pinnedModel,
     canChangeSettings,
     applySession,
+    refreshModels,
   };
 }

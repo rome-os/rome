@@ -8,6 +8,7 @@ import {
 } from "../../concierge/turn-timing.js";
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { bySignedInSession } from "../../access/team.js";
+import { pinnedModelOf } from "../../webchat/chat-providers.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
 import { CONCIERGE_UNREAD_CAP } from "../../concierge/service.js";
@@ -2602,22 +2603,32 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ? ((session.reasoningEffort as ModelReasoningEffort | null) ?? undefined)
       : resolveRequestedReasoningEffort(session.reasoningEffort ?? requested ?? undefined);
 
-  /** The model `session`'s next turn runs on `agentName`, as `GET /chat/sessions/:id` names it. */
-  const nextModelOf = async (
-    session: StoredWebchatSession,
-    agentName: string,
-  ): Promise<string | null | undefined> =>
-    deps.nextModel ? await deps.nextModel.forChat(session, agentName) : undefined;
+  /**
+   * The model `session`'s next turn runs on `agentName`, and for a chat on a
+   * model of its own the one it would run on Auto, which its model menu names.
+   */
+  const nextModelsOf = async (session: StoredWebchatSession, agentName: string) => {
+    if (!deps.nextModel) return {};
+    // As `sessionResponse` says it: a model Rome chose is the chat's own too
+    // while the chat is held, as a chat on a connection can be.
+    const held = deps.chatProviders?.heldProvider(chatSessionKey(session));
+    const ownModel = session.largeModelSelection && pinnedModelOf(session, held);
+    const [nextModel, autoModel] = await Promise.all([
+      deps.nextModel.forChat(session, agentName),
+      ownModel ? deps.nextModel.forChatOnAuto(session, agentName) : null,
+    ]);
+    return { nextModel, autoModel };
+  };
 
   /**
    * A write that changes a chat's model answers with what a read does: the
-   * model its session last ran, and the one its next turn runs.
+   * model its session last ran, and the ones its model menu names.
    */
   const modelsOf = async (session: StoredWebchatSession, agentName: string) => {
     const runtime = await deps.sessionRepository.current(chatSessionKey(session), agentName);
     return {
       model: runtime?.model ?? null,
-      nextModel: await nextModelOf(session, agentName),
+      ...(await nextModelsOf(session, agentName)),
     };
   };
 
@@ -3534,11 +3545,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // that row from this read alone.
       ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
-      // The model its next turn runs, which the model menu's Auto names.
-      nextModel: await nextModelOf(
+      ...(await nextModelsOf(
         session,
         onConnection ? CONCIERGE_AGENT_ID : (session.agentName ?? MAIN_AGENT),
-      ),
+      )),
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
       // What is unread before this open marks the chat read: the count every
       // client shows, and the message its "New messages" line goes above.

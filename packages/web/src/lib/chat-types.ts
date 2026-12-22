@@ -43,6 +43,12 @@ export interface ChatSession {
    * Null when Rome cannot name it; absent from an older server.
    */
   nextModel?: string | null;
+  /**
+   * For a chat on a model of its own, the model its next turn would run once
+   * its owner picks Auto. Null for any other chat, or when Rome cannot name
+   * it; absent from an older server.
+   */
+  autoModel?: string | null;
   /** Effort the session’s last successful turn ran with, in the provider’s own terms, when known. */
   reasoningEffort?: string | null;
   /**
