@@ -90,7 +90,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-The [mail collector](mail-collection.md) serves alerts, not briefs. A mailbox is read only when a scheduled brief runs. No mail read/replied state is inferred.
+The [mail collector](mail-collection.md) serves alerts, not briefs. A mailbox is listed only when a scheduled brief runs. An alert reads just the mail it tells. No mail read/replied state is inferred.
 
 
 ## Review hardening

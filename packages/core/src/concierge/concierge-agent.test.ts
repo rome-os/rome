@@ -237,7 +237,7 @@ describe("the Concierge agent", () => {
       "every single thing it asks of them, and by when",
       "counted from when the mail was sent",
       "When the mail gives no time, never make one up",
-      "When it cannot be read, tell what you know and say that you could not read the rest",
+      "When it cannot be read, or its body is `truncated`, tell what you know and say that you could not read the rest",
     ])
       expect(rule).toContain(text);
     // An alert in a chat on a connection has no publisher prompt, so its rule points here.
