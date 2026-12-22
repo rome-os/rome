@@ -678,11 +678,11 @@ describe("a pinned chat always reports it is pinned", () => {
 });
 
 it("does not match another provider or strip a context suffix when reversing an identity", () => {
-  expect(selectionOfModel("claude-opus-4-8[1m]", "anthropic")).toBe(
-    "anthropic/claude-opus-4-8[1m]",
+  expect(selectionOfModel("claude-opus-5-5[1m]", "anthropic")).toBe(
+    "anthropic/claude-opus-5-5[1m]",
   );
-  expect(selectionOfModel("claude-opus-4-8[1m]", "openai")).toBeNull();
-  expect(selectionOfModel("claude-opus-4-8", "anthropic")).toBeNull();
+  expect(selectionOfModel("claude-opus-5-5[1m]", "openai")).toBeNull();
+  expect(selectionOfModel("claude-opus-5-5", "anthropic")).toBeNull();
 });
 
 it.each([

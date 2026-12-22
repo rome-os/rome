@@ -188,8 +188,8 @@ describe("ModelSelectorMenu sign-ins", () => {
 });
 
 it.each([
-  ["en", "anthropic/claude-opus-4-8[1m]", "Opus 4.8"],
-  ["zh-CN", "anthropic/claude-opus-4-8[1m]", "Opus 4.8"],
+  ["en", "anthropic/claude-opus-5-5[1m]", "Opus 5.5"],
+  ["zh-CN", "anthropic/claude-opus-5-5[1m]", "Opus 5.5"],
   ["en", "anthropic/claude-sonnet-5-5", "Sonnet 5.5"],
   ["zh-CN", "anthropic/claude-haiku-5-5", "Haiku 5.5"],
   ["en", "anthropic/claude-fable-5-1[1m]", "Fable 5.1"],
