@@ -11725,8 +11725,9 @@ describe("scheduled tasks", () => {
       largeModelSelection: null,
       largeModelSelectionBy: null,
     });
+    update.mockClear();
     await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
-    expect(update).toHaveBeenLastCalledWith(started.chatId, "anthropic/claude-sonnet-5-5", "auto");
+    expect(update).toHaveBeenCalledWith(started.chatId, "anthropic/claude-sonnet-5-5", "auto");
     // One its owner picked stays.
     s.sessions.set(started.chatId, {
       ...s.sessions.get(started.chatId),
