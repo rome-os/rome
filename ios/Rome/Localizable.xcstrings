@@ -8003,6 +8003,16 @@
         }
       }
     },
+    "Web settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网页设置"
+          }
+        }
+      }
+    },
     "You can send up to four attachments at a time. Remove one to add another." : {
       "localizations" : {
         "zh-Hans" : {

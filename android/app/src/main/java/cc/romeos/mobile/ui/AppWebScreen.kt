@@ -406,6 +406,8 @@ internal class AppWebView(context: Context) : WebView(context) {
         origin = InstanceApi.originOf(api.originUrl)
         secure = api.originUrl.isHttps
         language = LanguageSync.code(Locale.getDefault().language)
+        // WebView gives a page no viewport height while its own height wraps, and Settings' dialog is sized by that.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

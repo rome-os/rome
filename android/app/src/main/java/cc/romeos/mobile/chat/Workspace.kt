@@ -8,6 +8,7 @@ import cc.romeos.mobile.agent.TaskListStore
 import cc.romeos.mobile.apps.AppActionsStore
 import cc.romeos.mobile.apps.AppLinks
 import cc.romeos.mobile.apps.AppPage
+import cc.romeos.mobile.apps.InstancePages
 import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatSession
@@ -632,6 +633,12 @@ class Workspace(
 
     fun closeSettings() {
         setSettings(emptyList())
+    }
+
+    /** The dashboard's Settings, in place of the app's: Back returns to the chat. */
+    fun openWebSettings() {
+        closeSettings()
+        openPage(InstancePages.settings(api.session.origin))
     }
 
     /** A login whose page left the stack stops, on the server too. */

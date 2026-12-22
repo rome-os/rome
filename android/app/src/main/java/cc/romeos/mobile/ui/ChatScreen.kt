@@ -67,7 +67,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -119,11 +122,28 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
             scope.launch { drawerNotices.showSnackbar(resources.getString(message)) }
         }
     }
+    PreloadSettings(workspace)
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions)
         TopicActionDialogs(actions)
         val page = LocalFold.current?.page ?: PaddingValues()
         SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
+    }
+}
+
+/** Settings is the guardian's alone, so its files come down for no one else. Another release brings other files. */
+@Composable
+private fun PreloadSettings(workspace: Workspace) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val account by workspace.account.collectAsStateWithLifecycle()
+    val release by workspace.release.collectAsStateWithLifecycle()
+    if (account?.guardian == true) LaunchedEffect(workspace, lifecycle, release) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Chat's own first reads go before it.
+            delay(2_000)
+            SettingsPreload.run(context, workspace.api.session.origin, release.orEmpty())
+        }
     }
 }
 

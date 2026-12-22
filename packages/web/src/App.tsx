@@ -44,9 +44,16 @@ const DesktopPage = lazy(() => import("./pages/DesktopPage"));
 const DeviceConnectPage = lazy(() => import("./pages/DeviceConnectPage"));
 const ConnectAccountPage = lazy(() => import("./pages/ConnectAccountPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
-const SettingsDialog = lazy(() => import("./pages/SettingsDialog"));
-const SettingsTabPage = lazy(() => import("./pages/SettingsTabPage"));
-const ConnectionDetailPage = lazy(() => import("./pages/ConnectionDetailPage"));
+// The phone apps download these three ahead of time: settings-preload-plugin.ts reads their names.
+const SettingsDialog = lazy(
+  () => import(/* webpackChunkName: "settings-dialog" */ "./pages/SettingsDialog"),
+);
+const SettingsTabPage = lazy(
+  () => import(/* webpackChunkName: "settings-page" */ "./pages/SettingsTabPage"),
+);
+const ConnectionDetailPage = lazy(
+  () => import(/* webpackChunkName: "settings-connection" */ "./pages/ConnectionDetailPage"),
+);
 const DeviceActivityPage = lazy(() => import("./pages/DeviceActivityPage"));
 // Dev-only pages (src/pages/dev/). import.meta.env.DEV is statically false in
 // production builds, so the route entries below are dropped AND — because each
@@ -70,7 +77,7 @@ export default function App() {
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into
   // react-router navigations for every surface (shell, full-mode apps, auth).
   useHostNavigation();
-  const { backdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
+  const { backdrop, chatHidden, settingsOpen, close: closeSettings } = useSettingsBackdrop();
   const resumeRemix = useAppRemixResume();
   const cloudLoginReturn = useCloudLoginReturn();
   // Resume before mounting AuthGate so its login-to-home redirect cannot race us.
@@ -161,7 +168,7 @@ export default function App() {
             {/* The signed-in person's main Concierge chat. It shares FreePage
                 with /chat/*, so moving between it and a topic chat keeps the
                 workspace mounted. */}
-            <Route path="/message" element={<FreePage />} />
+            <Route path="/message" element={chatHidden ? null : <FreePage />} />
             {/* The Activity page keeps the Sessions address. */}
             <Route path="/activity" element={<Navigate to="/sessions" replace />} />
             <Route path="/assistants" element={<AssistantsPage />} />

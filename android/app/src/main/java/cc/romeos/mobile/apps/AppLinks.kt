@@ -82,6 +82,9 @@ object InstancePages {
         return "$home/chat/${InstanceApi.seg(sessionId)}"
     }
 
+    /** The dashboard's Settings, for what the app has no page of its own for. */
+    fun settings(origin: String): String = origin.trimEnd('/') + "/settings/general"
+
     /** `RomeAndroid/<version>` at the end of the web view's user agent: the dashboard tells its page in this app from a browser by it. */
     fun userAgent(webViewDefault: String?, version: String?): String {
         val rome = "RomeAndroid/${version?.takeIf { it.isNotBlank() } ?: "0"}"

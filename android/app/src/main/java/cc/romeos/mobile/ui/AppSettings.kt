@@ -183,6 +183,10 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             FormDivider(start = RowTextStart)
             // Who else uses this Rome, and removing them.
             SettingsRow(RomeIcons.Team, stringResource(R.string.settings_team)) { workspace.openSettingsPage(SettingsPage.Team) }
+            if (account?.guardian == true) {
+                FormDivider(start = RowTextStart)
+                SettingsRow(RomeIcons.Language, stringResource(R.string.settings_web), onClick = workspace::openWebSettings)
+            }
         }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()

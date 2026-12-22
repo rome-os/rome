@@ -660,6 +660,15 @@ final class Workspace {
         await openConcierge()
     }
 
+    /// The web's Settings closed: what it can change is read again for the
+    /// app's own Settings, which shows under it.
+    func refreshAfterWebSettings() async {
+        async let role: Void = readRole()
+        async let tools: Void = aiModel.refresh()
+        async let settings: Void = readSettings()
+        _ = await (role, tools, settings)
+    }
+
     /// Reads the instance's settings (the Concierge's name, the AI usage
     /// setting) and its release now and after each reconnect: an instance
     /// that restarted, an updated one too, is back. A newer instance also

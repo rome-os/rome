@@ -439,6 +439,7 @@
     <string name="feedback_failed">Could not send. Please try again.</string>
     <string name="feedback_sent">Sent. Thank you.</string>
     <string name="settings_rome">Rome</string>
+    <string name="settings_web">Web settings</string>
     <string name="ai_tools">AI Tools</string>
     <string name="ai_connect">Connect</string>
     <string name="ai_log_in_again">Log in again</string>
