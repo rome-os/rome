@@ -131,8 +131,8 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
 
 /**
  * The two GitHub connections, Rome's OAuth app (`github`, the whole account) and
- * Rome's GitHub App (`github_app`, by repository). Both give `gh`, `git` and the
- * connector the same token file, so only one may be connected at a time.
+ * Rome's GitHub App (`github_app`, by repository). Both give `gh` and `git` the
+ * same token file, so only one may be connected at a time.
  */
 export const GITHUB_PROVIDERS: ReadonlySet<OAuthProvider> = new Set(["github", "github_app"]);
 

@@ -3218,8 +3218,8 @@ async function main() {
     renameGuardian: (name) => guardianRenamed(memberContext(db), name),
   }).catch(logStepFailure("guardian name repair failed"));
   connectionRegistry.startCapabilities();
-  // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
-  // token the connector reads from its custody file as rejected.
+  // Renew expiring OAuth tokens before they lapse, so that no call has to fail
+  // first, and `gh` and `git`, which report no refusal, keep working.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
   const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);

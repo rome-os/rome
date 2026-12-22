@@ -1,30 +1,12 @@
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
+import { type HttpCall, httpCallSchema, type HttpResponse, sendHttpCall } from "../http-call.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
 import type { Actor, Credential } from "../types.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-export const shopifyCallSchema = z
-  .object({
-    path: z.string(),
-    method: z.enum(["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"]),
-    /** The connected store when absent. */
-    host: z.string().optional(),
-    query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-    body: z.unknown().optional(),
-    headers: z.record(z.string(), z.string()).optional(),
-  })
-  .strict();
-export type ShopifyCall = z.infer<typeof shopifyCallSchema>;
-
-export interface ShopifyResponse {
-  status: number;
-  data: unknown;
-  headers: Record<string, string>;
-}
-
-export function shopifyEndpoint({ host, path }: ShopifyCall): string {
+export function shopifyEndpoint({ host, path }: HttpCall): string {
   return `https://${host}${path}`;
 }
 
@@ -36,7 +18,7 @@ const GRAPHQL_ADMIN_PATH = /^\/admin\/api\/(?:\d{4}-\d{2}|unstable)\/graphql\.js
  * Why a call may not go to the store's Admin API, or null when it may. Shopify
  * requires a new public app to use the GraphQL Admin API only.
  */
-export function shopifyGraphqlOnlyRejection(call: ShopifyCall): string | null {
+export function shopifyGraphqlOnlyRejection(call: HttpCall): string | null {
   // URL parsing resolves dot segments, so `/admin/api/2026-10/../products.json`
   // is checked as the path it reaches.
   const { pathname } = new URL(shopifyEndpoint(call));
@@ -71,7 +53,7 @@ export function shopifyGraphqlError(data: unknown): string | null {
 /** A Core-only Actor: no appAccess and no token file. Its token goes only to
  *  the GraphQL Admin API of the `.myshopify.com` store a call names. */
 export function createShopifyActor(credential: Credential): Actor {
-  const request = async (call: ShopifyCall): Promise<ShopifyResponse> => {
+  const request = async (call: HttpCall): Promise<HttpResponse> => {
     if (!call.host || normalizeShopifyShopDomain(call.host) !== call.host)
       throw new Error("The call names no Shopify store.");
     const rejection = shopifyGraphqlOnlyRejection(call);
@@ -81,55 +63,29 @@ export function createShopifyActor(credential: Credential): Actor {
 
     const url = new URL(shopifyEndpoint(call));
     if (url.host !== call.host) throw new Error("The path leaves the store.");
-    for (const [name, value] of Object.entries(call.query ?? {})) {
-      url.searchParams.set(name, String(value));
-    }
-    const headers = new Headers({ Accept: "application/json", "User-Agent": "rome-connector" });
-    const text = typeof call.body === "string";
-    if (call.body !== undefined && !text) headers.set("Content-Type", "application/json");
-    for (const [name, value] of Object.entries(call.headers ?? {})) headers.set(name, value);
-    // Set the credential last, so a caller's `headers` can't override it.
-    headers.delete("Authorization");
-    headers.set("X-Shopify-Access-Token", token);
-
-    const response = await fetch(url, {
-      method: call.method,
-      headers,
-      body: text ? (call.body as string) : JSON.stringify(call.body),
+    const response = await sendHttpCall(url, call, {
+      defaults: { Accept: "application/json", "User-Agent": "rome-connector" },
+      fixed: { Authorization: null, "X-Shopify-Access-Token": token },
+      timeoutMs: REQUEST_TIMEOUT_MS,
       // fetch keeps custom headers across a cross-origin redirect, and a merchant
       // can define redirects, so following one could carry the token off the store.
       redirect: "manual",
-      // A call already sent finishes across a credential renewal: it may be a mutation.
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const body = await response.text();
-    let data: unknown = body;
-    if (body && (response.headers.get("content-type") ?? "").includes("application/json")) {
-      try {
-        data = JSON.parse(body);
-      } catch {
-        // A body that isn't the JSON it claims to be goes back as text.
-      }
-    }
     // Starts a renewal, which finds out whether the store's access ended.
     if (response.status === 401)
-      throw new CredentialRejected({ cause: new Error(JSON.stringify(data)) });
-    return {
-      status: response.status,
-      data,
-      headers: Object.fromEntries(response.headers.entries()),
-    };
+      throw new CredentialRejected({ cause: new Error(JSON.stringify(response.data)) });
+    return response;
   };
   return {
     operations: () => [
       {
         name: "call",
         description: "Call the connected store's GraphQL Admin API.",
-        inputSchema: z.toJSONSchema(shopifyCallSchema),
+        inputSchema: z.toJSONSchema(httpCallSchema),
       },
     ],
     async invoke({ operation, input }) {
-      if (operation === "call") return request(shopifyCallSchema.parse(input));
+      if (operation === "call") return request(httpCallSchema.parse(input));
       throw new Error("Unsupported Shopify operation.");
     },
   };

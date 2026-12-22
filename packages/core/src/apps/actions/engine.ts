@@ -185,6 +185,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:notion_write",
   // The Shopify action (connections/shopify). Only main holds the store's token.
   "system:call_shopify",
+  // The GitHub action (connections/github). Only main calls GitHub with its connection.
+  "system:call_github",
   // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",

@@ -105,8 +105,8 @@ export function registerBuiltinConnections(
   // fresh consent (correct for a degraded grant; a no-op-shaped extra on first
   // connect, where consent is shown anyway). This subsumes the legacy
   // reconnect route.
-  // Both GitHub connections give `gh`, `git` and the connector the same token
-  // file, so connecting one while the other is connected is refused.
+  // Both GitHub connections give `gh` and `git` the same token file,
+  // so connecting one while the other is connected is refused.
   const otherGithubConnected = (provider: OAuthProvider): string | null => {
     if (!GITHUB_PROVIDERS.has(provider)) return null;
     const other = provider === "github" ? "github_app" : "github";

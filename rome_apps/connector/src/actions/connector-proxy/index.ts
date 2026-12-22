@@ -9,7 +9,7 @@ import {
 } from "@rome-os/app-runtime";
 
 import { Composio, type ProxiedResponse } from "../../api/composio.js";
-import { githubProxyCall, readGithubOAuthToken } from "../../api/github-proxy.js";
+import { GITHUB_CALL_ACTION } from "../../api/github-core.js";
 import {
   SLACK_APP_NOT_READY,
   slackAppConnection,
@@ -170,27 +170,19 @@ export function createAction(
         return { status: "error", error: `Refusing to proxy: ${rejection.message}` };
       }
 
-      // GitHub is brokered by Rome's own integration (Rome Cloud OAuth), not
-      // Composio, so it proxies directly with the guardian's OAuth token instead
-      // of going through a Composio managed connection. The endpoint has already
-      // cleared the host allowlist above, so the token is only ever sent to a
-      // github.com host.
+      // Core calls GitHub with its own connection.
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
-        const token = await readGithubOAuthToken();
-        if (!token) {
-          return {
-            status: "error",
-            error: romeManagedNotConnected(toolkit, `${toolkit.toLowerCase()}_not_connected`),
-          };
-        }
-        try {
-          const res = await githubProxyCall({ token, endpoint, method, body, query, headers });
-          return mapProxyResponse(toolkit, method, endpoint, res);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          log.error("github proxy call failed", { endpoint, method, error: message });
-          return { status: "error", error: `GitHub proxy call failed: ${message}` };
-        }
+        const url = new URL(endpoint);
+        const result = await deps.appContext.runAction(GITHUB_CALL_ACTION, {
+          path: `${url.pathname}${url.search}`,
+          method,
+          host: url.host,
+          ...(query ? { query } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(headers ? { headers } : {}),
+        });
+        if (result.status !== "ok") return result;
+        return mapProxyResponse(toolkit, method, endpoint, result.data as ProxiedResponse);
       }
 
       // Slack goes through Rome's own Slack app connection, which keeps its

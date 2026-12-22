@@ -9,11 +9,9 @@ const log = createLogger("provider-token-files");
 /**
  * The single runtime owner of on-disk provider OAuth token files.
  *
- * Some provider credentials must be shared with a consumer that can't read
- * core's grant ledger — either an out-of-process tool (the in-container shell
- * `gh`/`git` wrappers) or a sandboxed app (the `connector` reading them for
- * `connector:connector_proxy`). The sanctioned channel for that is a file on the shared
- * `/run/rome` tmpfs, and its contents are a pure function of grant state: the
+ * GitHub's credential must be shared with a consumer that can't read core's
+ * grant ledger: the in-container shell `gh`/`git` wrappers. The sanctioned
+ * channel for that is a file on the shared `/run/rome` tmpfs, and its contents are a pure function of grant state: the
  * connection store (`connection-store.ts`) drives `syncProviderTokenFile` /
  * `clearProviderTokenFile` after each committed save, so the atomic-write discipline
  * and the on-disk shape both live in exactly one place.
@@ -28,12 +26,12 @@ let tempCounter = 0;
 /**
  * Resolve a provider's token-file path. The default is
  * `/run/rome/<provider>-oauth-token`; an env override `ROME_<PROVIDER>_TOKEN_FILE`
- * redirects it (used in tests, and shared with the connector/shell which read the
+ * redirects it (used in tests, and shared with the shell, which reads the
  * same `ROME_GITHUB_TOKEN_FILE` override).
  */
 export function getProviderTokenFilePath(provider: OAuthProvider): string {
-  // Both GitHub connections write GitHub's one file, the one `gh`, `git` and
-  // the connector read. Only one of them is connected at a time.
+  // Both GitHub connections write GitHub's one file, the one `gh` and
+  // `git` read. Only one of them is connected at a time.
   const file = provider === "github_app" ? "github" : provider;
   const override = process.env[`ROME_${file.toUpperCase()}_TOKEN_FILE`]?.trim();
   return override || `${DEFAULT_TOKEN_DIR}/${file}-oauth-token`;
@@ -43,7 +41,7 @@ export function getProviderTokenFilePath(provider: OAuthProvider): string {
  * Render a provider's grant material to its on-disk contents, or `null`
  * when there is no usable credential (→ the file is cleared) or the provider
  * shares no file. The trailing newline keeps the `github` line byte-compatible
- * with what the shell wrapper and connector already strip on read.
+ * with what the shell wrapper already strips on read.
  *
  * On-disk shape per provider:
  * - `github` and `github_app`: a single bare access-token line
@@ -118,8 +116,8 @@ export async function clearProviderTokenFile(provider: OAuthProvider): Promise<v
 
 /**
  * Read the GitHub access token from its on-disk token file — the custody
- * artifact the out-of-process consumers (shell `gh`/`git`, `connector:connector_proxy`)
- * also read. The file is a bare access-token line, returned trimmed.
+ * artifact the shell's `gh`/`git` also read. The file is a bare access-token
+ * line, returned trimmed.
  *
  * An absent file (ENOENT) → `null`: the grant is not connected, degraded, or
  * pre-boot, and the caller treats it as "no token" and fails cleanly. An empty

@@ -59,12 +59,12 @@ Two halves: (a) obtain consent + exchange the token (the broker, in Pantheon + c
 - **Pantheon adapter** — `packages/pantheon/src/lib/oauth/<provider>.ts` implementing `OAuthProviderAdapter` (`createAuthorizationUrl`, `exchangeCode`, `fetchProfile`). Copy `oauth/slack.ts` (two-token, no PKCE) or `oauth/google.ts` (PKCE, refresh) as the closer match. Map the primary token to `bundle.accessToken`; stash the full provider response (any extra tokens, team/workspace id) in `bundle.raw` — it survives the broker→instance handoff. `fetchProfile` must return a verified email.
 - **Register the provider**: add `"<provider>"` to `OAUTH_PROVIDERS` in `packages/pantheon/src/lib/oauth-providers.ts`, to `PROVIDER_ADAPTERS` in `packages/pantheon/src/lib/oauth/providers.ts`, and document the env vars in `packages/pantheon/.env.example`.
 - **Core provider list**: add `"<provider>"` + a descriptor to `packages/core/src/connections/oauth/oauth-providers.ts`. The broker, token storage, `/api/integrations`, connect/disconnect, and the per-tenant handoff are all provider-agnostic and light up automatically.
-- **Deliver the token to the runtime** (only if the connector/agent needs it): `packages/core/src/lib/<provider>-shell-integration.ts` writes the token(s) to `/run/rome/<provider>-oauth-token` on connect and clears on disconnect (single string like GitHub, or JSON for multiple tokens like Slack). Wire `sync…ForProvider` into `packages/core/src/api/routes/oauth.ts` (redeem) and `clear…ForProvider` into `packages/core/src/api/routes/integrations.ts` (disconnect). Reference `slack-shell-integration.ts` / `github-shell-integration.ts`.
+- **Write no token file.** Core makes the provider's API calls (4b). Only GitHub has a file, `/run/rome/github-oauth-token`, because `gh` and `git` read it.
 
 ### 4b. Consume the token for API calls
 
 - **Mark it Rome-managed**: add `"<provider>"` to `ROME_MANAGED_TOOLKITS` in `rome_apps/connector/src/shared.ts`, set `romeManaged: true` in `rome_apps/connector/src/web/lib/connections.ts`, and ensure the toolkit exists in the SDK `SUPPORTED_CONNECTORS` (`packages/app-runtime-sdk`) with a `TOOLKIT_API_HOSTS` entry (`shared.ts`).
-- **Direct proxy**: `rome_apps/connector/src/api/<provider>-proxy.ts` reads the token file and exposes a `<provider>ProxyCall` (auth header, default API host). Add a branch in `rome_apps/connector/src/actions/connector-proxy/index.ts` that, for this toolkit, reads the token and calls the proxy — bypassing Composio. For multi-token services, select the token by endpoint (Slack: `search.*` → user token). Reference `slack-proxy.ts` / `github-proxy.ts`.
+- **Call it from core**: `packages/core/src/connections/<provider>/api.ts` holds the Actor, which sends each call with the grant's token to the provider's own hosts only, and `actions.ts` declares the tool `system:call_<provider>`. Add the Actor to `CORE_ONLY_ACTORS` (`oauth/descriptor.ts`), the tool to `SERVICE_TOOLS` (`service-tools.ts`), and its name to `COORDINATION_ACTIONS` (`apps/actions/engine.ts`). Then add a branch in `rome_apps/connector/src/actions/connector-proxy/index.ts` that hands the call to that action. Copy `connections/shopify/`.
 - **Connect card**: `rome_apps/connector/src/web/<provider>-connect-card.tsx` (drives core's `/api/integrations` OAuth inline), side-effect-imported in `rome_apps/connector/src/web/App.tsx`, listed under `components:` in `rome_apps/connector/app.yaml`, and rendered from a branch in `rome_apps/connector/src/actions/connector-connect/index.ts`. The card is currently copy-pasted per provider — **if you're adding the 3rd one, generalize it** into one `<RomeManagedConnectCard provider>` instead.
 - `connector_tool_execute` already short-circuits any Rome-managed toolkit to a "use connector_proxy" hint — no change needed.
 
@@ -76,11 +76,11 @@ packages/pantheon/src/lib/oauth-providers.ts             +    OAUTH_PROVIDERS
 packages/pantheon/src/lib/oauth/providers.ts             +    adapter map
 packages/pantheon/.env.example                           +    <PROVIDER>_OAUTH_CLIENT_ID/SECRET
 packages/core/src/connections/oauth/oauth-providers.ts                 +    provider + descriptor
-packages/core/src/lib/<provider>-shell-integration.ts    NEW  token-file write/clear (if runtime needs the token)
-packages/core/src/api/routes/oauth.ts                    +    sync…ForProvider on redeem
-packages/core/src/api/routes/integrations.ts             +    clear…ForProvider on disconnect
+packages/core/src/connections/<provider>/{api,actions}.ts NEW  Actor + system:call_<provider>
+packages/core/src/connections/oauth/descriptor.ts        +    CORE_ONLY_ACTORS
+packages/core/src/connections/service-tools.ts           +    SERVICE_TOOLS
+packages/core/src/apps/actions/engine.ts                 +    COORDINATION_ACTIONS
 rome_apps/connector/src/shared.ts                        +    ROME_MANAGED_TOOLKITS (+ TOOLKIT_API_HOSTS if missing)
-rome_apps/connector/src/api/<provider>-proxy.ts          NEW  token read + proxy call
 rome_apps/connector/src/actions/connector-proxy/index.ts +    provider branch
 rome_apps/connector/src/actions/connector-connect/index.ts +  provider branch → connect card
 rome_apps/connector/src/web/<provider>-connect-card.tsx  NEW  inline connect card
