@@ -33,6 +33,7 @@ test_env=(
   "ROME_JWT_SECRET=test-login-secret"
   "GH_CONFIG_DIR=${local_state}/gh"
   "ROME_GITHUB_TOKEN_FILE=${local_state}/github-oauth-token"
+  "ROME_SHOPIFY_TOKEN_FILE=${local_state}/shopify-oauth-token"
 )
 
 # Preserve runner context, not arbitrary application configuration. Test runners

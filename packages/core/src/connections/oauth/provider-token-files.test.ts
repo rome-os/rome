@@ -14,11 +14,16 @@ describe("provider token files", () => {
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), "rome-provider-token-files-"));
-    for (const key of ["ROME_GITHUB_TOKEN_FILE", "ROME_GOOGLE_TOKEN_FILE"]) {
+    for (const key of [
+      "ROME_GITHUB_TOKEN_FILE",
+      "ROME_GOOGLE_TOKEN_FILE",
+      "ROME_SHOPIFY_TOKEN_FILE",
+    ]) {
       savedEnv[key] = process.env[key];
     }
     process.env.ROME_GITHUB_TOKEN_FILE = join(tempDir, "github-oauth-token");
     process.env.ROME_GOOGLE_TOKEN_FILE = join(tempDir, "google-oauth-token");
+    process.env.ROME_SHOPIFY_TOKEN_FILE = join(tempDir, "shopify-oauth-token");
   });
 
   afterEach(() => {
@@ -73,7 +78,8 @@ describe("provider token files", () => {
   it.each([
     "google",
     "shopify",
-  ] as const)("owns no file for %s, whose token stays in core", async (provider) => {
+  ] as const)("owns no file for %s, whose token stays in core, and removes a stale one", async (provider) => {
+    writeFileSync(getProviderTokenFilePath(provider), "stale");
     await syncProviderTokenFile(provider, { accessToken: "token" });
     expect(existsSync(getProviderTokenFilePath(provider))).toBe(false);
   });

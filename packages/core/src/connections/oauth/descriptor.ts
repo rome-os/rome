@@ -8,8 +8,9 @@
 //
 // Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
 // Outlook) so shell tools and apps cannot bypass send approval with a raw token.
-// Notion's Core-only Actor does the same for trashing and comments. Other
-// providers keep their token-file consumers. All providers share the
+// Notion's Core-only Actor does the same for trashing and comments, and
+// Shopify's keeps a call to the store its token opens. GitHub keeps its
+// token-file consumers. All providers share the
 // registry's grant lifecycle.
 //
 // Grant names follow the grant table: grants are about grants, not
@@ -91,8 +92,8 @@ export const shopifyGrantProfileSchema = z
   .object({
     /** The store's `.myshopify.com` domain, which Shopify never changes. */
     subject: identityField,
-    /** Also the `.myshopify.com` domain: the Admin API host, and the store's
-     *  label in Settings. The token-file custody writes it beside the token. */
+    /** Also the `.myshopify.com` domain: the one Admin API host its token may
+     *  go to, and the store's label in Settings. */
     login: identityField,
     /** The store's name. */
     displayName: identityField,

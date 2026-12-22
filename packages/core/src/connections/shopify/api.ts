@@ -79,6 +79,7 @@ export function createShopifyActor(credential: Credential): Actor {
     if (!token) throw new Error("Shopify access token is unavailable.");
 
     const url = new URL(shopifyEndpoint(call));
+    if (url.host !== call.host) throw new Error("The path leaves the store.");
     for (const [name, value] of Object.entries(call.query ?? {})) {
       url.searchParams.set(name, String(value));
     }
