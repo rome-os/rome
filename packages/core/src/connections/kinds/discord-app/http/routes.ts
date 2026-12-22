@@ -5,7 +5,9 @@
 
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
-import { type DiscordAppCloud, DiscordAppRefused } from "../worker.js";
+import { isDiscordAppRefusal } from "../errors.js";
+import { runDiscordApp } from "../run.js";
+import type { DiscordAppCloud } from "../worker.js";
 
 /** A Discord account someone connected, with the name and avatar it showed. */
 export interface DiscordAccountSeen {
@@ -42,7 +44,7 @@ export interface DiscordAppRoutesDeps {
 }
 
 function refusal(error: unknown) {
-  if (error instanceof DiscordAppRefused) {
+  if (isDiscordAppRefusal(error)) {
     return { body: { error: error.message, code: error.code }, status: 502 as const };
   }
   return {
@@ -59,12 +61,10 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
     let shown;
     try {
       const [{ servers, users }, live] = await Promise.all([
-        deps.cloud.bindings(),
+        runDiscordApp(deps.cloud.bindings()),
         // Names and icons as Discord shows them now; without them the list
         // still shows, with the names the Worker stored.
-        deps.cloud
-          .servers()
-          .catch(() => []),
+        runDiscordApp(deps.cloud.servers()).catch(() => []),
       ]);
       const looks = new Map(live.map((server) => [server.id, server]));
       // The name of the person a Discord account belongs to; the Worker keeps only ids.
@@ -107,7 +107,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
     try {
-      return c.json({ url: await deps.cloud.installUrl(await deps.requester()) });
+      return c.json({ url: await runDiscordApp(deps.cloud.installUrl(await deps.requester())) });
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);
@@ -126,8 +126,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
     ]);
     let directHere: boolean | null = null;
     if (you && deps.isOn()) {
-      directHere = await deps.cloud
-        .bindings()
+      directHere = await runDiscordApp(deps.cloud.bindings())
         .then(({ users }) => users.some((user) => user.userId === you.userId))
         .catch(() => null);
     }
@@ -145,10 +144,9 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
     try {
       const byAccountId = await deps.requester();
       return c.json({
-        url: await deps.cloud.accountLinkUrl({
-          personId,
-          ...(byAccountId ? { byAccountId } : {}),
-        }),
+        url: await runDiscordApp(
+          deps.cloud.accountLinkUrl({ personId, ...(byAccountId ? { byAccountId } : {}) }),
+        ),
       });
     } catch (error) {
       const { body, status } = refusal(error);
@@ -167,7 +165,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
     const account = await deps.accounts.of(personId);
     if (!account) return c.json({ removed: false });
     try {
-      if (deps.isOn()) await deps.cloud.removeUser(account.userId);
+      if (deps.isOn()) await runDiscordApp(deps.cloud.removeUser(account.userId));
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);
@@ -183,7 +181,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
     const serverId = c.req.param("serverId");
     if (!/^\d{1,20}$/.test(serverId)) return c.json({ error: "Unknown server." }, 400);
     try {
-      return c.json(await deps.cloud.removeServer(serverId));
+      return c.json(await runDiscordApp(deps.cloud.removeServer(serverId)));
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);
