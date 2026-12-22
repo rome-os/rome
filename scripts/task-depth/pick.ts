@@ -39,20 +39,23 @@ export function pickedOf(answer: string): Picked | null {
   return (words?.at(-1) as Picked | undefined) ?? null;
 }
 
-/** A pick matches when it is the case's depth, or none for standard, the default. */
-export function matches(expected: TaskDepth, picked: Picked | null): boolean {
-  return picked === expected || (expected === "standard" && picked === "none");
+/**
+ * A pick matches when it is the case's depth, or none for standard, the
+ * default, except on a scheduled case, which chat_start refuses without one.
+ */
+export function matches(c: Pick<PickCase, "depth" | "scheduled">, picked: Picked | null): boolean {
+  return picked === c.depth || (c.depth === "standard" && !c.scheduled && picked === "none");
 }
 
 /** One Markdown table of every case's picks, then the share that matched, by expected depth. */
 export function pickReport(results: { case: PickCase; picks: (Picked | null)[] }[]): string {
   const rows = results.map(({ case: c, picks }) => {
-    const hits = picks.filter((p) => matches(c.depth, p)).length;
+    const hits = picks.filter((p) => matches(c, p)).length;
     return `| ${c.id} | ${c.depth} | ${picks.map((p) => p ?? "?").join(", ")} | ${hits}/${picks.length} |`;
   });
   const totals = (["quick", "standard", "deep"] as const).map((depth) => {
     const own = results.filter((r) => r.case.depth === depth);
-    const all = own.flatMap((r) => r.picks.map((p) => matches(depth, p)));
+    const all = own.flatMap((r) => r.picks.map((p) => matches(r.case, p)));
     return `${depth} ${all.filter(Boolean).length}/${all.length}`;
   });
   return [

@@ -20,9 +20,16 @@ describe("pickedOf", () => {
 
 describe("matches", () => {
   it("counts a depth left out as standard, the default", () => {
-    expect(matches("standard", "none")).toBe(true);
-    expect(matches("quick", "none")).toBe(false);
-    expect(matches("deep", null)).toBe(false);
+    expect(matches({ depth: "standard" }, "none")).toBe(true);
+    expect(matches({ depth: "quick" }, "none")).toBe(false);
+    expect(matches({ depth: "deep" }, null)).toBe(false);
+  });
+
+  it("counts no depth as a miss on a scheduled case, which chat_start refuses", () => {
+    const weekly = PICK_CASES.find((c) => c.id === "weekly-deadlines");
+    if (!weekly) throw new Error("no weekly-deadlines case");
+    expect(matches(weekly, "none")).toBe(false);
+    expect(matches(weekly, "standard")).toBe(true);
   });
 });
 

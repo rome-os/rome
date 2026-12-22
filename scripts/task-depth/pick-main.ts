@@ -63,6 +63,8 @@ function run(command: string, argv: string[], input: string): Promise<string> {
       err += chunk;
     });
     child.on("error", reject);
+    // A CLI that exits before reading its prompt fails this pick, not the run.
+    child.stdin.on("error", reject);
     child.on("close", (code) =>
       code === 0
         ? resolve(out)

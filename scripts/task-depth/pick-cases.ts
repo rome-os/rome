@@ -11,6 +11,8 @@ export interface PickCase {
   depth: TaskDepth;
   /** What the guardian says. */
   request: string;
+  /** A request with a schedule, which chat_start refuses without a depth. */
+  scheduled?: boolean;
 }
 
 export const PICK_CASES: readonly PickCase[] = [
@@ -33,14 +35,21 @@ export const PICK_CASES: readonly PickCase[] = [
   {
     id: "daily-health",
     depth: "quick",
+    scheduled: true,
     request:
       "Every day at 10am, sum up my last 24 hours of health data and give me one or two practical tips.",
   },
-  { id: "weekly-prs", depth: "quick", request: "每周一早上 9 点，把我上周合并的 PR 列个清单给我" },
+  {
+    id: "weekly-prs",
+    depth: "quick",
+    scheduled: true,
+    request: "每周一早上 9 点，把我上周合并的 PR 列个清单给我",
+  },
   // A scheduled report whose misreading costs much.
   {
     id: "weekly-deadlines",
     depth: "standard",
+    scheduled: true,
     request:
       "Every Monday at 9am, go through my mail for tax notices, USCIS updates and bills, and tell me what I must act on and by when.",
   },
