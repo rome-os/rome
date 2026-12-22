@@ -14,9 +14,9 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 For a new Gmail or Outlook connection, Rome automatically turns on mail alerts for the person who started setup if the subscription succeeds. Rome sends a message instead of a card. Refreshing access keeps the person's choice. After an explicit disconnect, connecting again starts a [new connection](../architecture/concierge-briefs.md#connection-lifecycle).
 
-A setup keeps who started it. For a connect through Rome Cloud's own pages, Rome remembers only the latest start for each kind for ten minutes. If Rome loses that record, it assigns the alerts to the guardian.
+For other kinds, Rome shows the **suggestion** card if the person can turn it on. Otherwise Rome sends the **intro** if the kind has one. Rome does this once per person and account.
 
-For other kinds, Rome shows the **suggestion** card if the person can turn it on. Otherwise Rome sends the **intro** if the kind has one. Rome posts once per person and account in the Concierge chat where the person pressed Connect, or in their main chat otherwise.
+Rome posts in the Concierge chat where the person pressed Connect, or in their main chat otherwise. If Rome does not know where the connect started, it posts in the guardian's main chat.
 
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
@@ -52,8 +52,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
 | Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
 | Source | One place that can be watched through a connection, such as a mailbox. |
-| Suggestion | A follow or a scheduled task that a kind offers when someone connects an account. For example, a person can turn on a daily health summary with one press on a card, without asking the model. The card lists no examples. Its note may name one thing to say once the task runs. A device declares its capabilities' suggestions in its report. |
-| Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. Rome sends them as a message of its own, once per account, when no suggestion card shows. |
+| Suggestion | The follow or scheduled task that a kind turns on, or offers to turn on, when someone connects an account. Gmail and Outlook turn on mail alerts without a card. Other kinds offer theirs on a card, such as a daily health summary, and one press turns it on without asking the model. The card lists no examples. Its note may name one thing to say once the task runs. A device declares its capabilities' suggestions in its report. |
+| Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. Rome sends them as a message of its own, once per account, when it shows no suggestion card and turned on no mail alerts. |
 | About | What a kind lets the agent do, one line each, as the kind's page shows it, with a note on how the access is given and taken back where the kind has one, such as Gmail's "Rome never changes, labels or deletes your mail". A bot's lines name its account once the account is known. Core writes it in the reader's language: the one the request's `Accept-Language` names, else the guardian's language, else English. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
 | Follower | Whoever in Rome follows a source and gets its events. |
