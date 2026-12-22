@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import type { TelegramAdapter } from "../../../connections/kinds/telegram/telegram.js";
 import { comparable, loadCapture } from "./capture.js";
 import textCapture from "./captures/telegram-text.capture.json" with { type: "json" };
 import { deferred } from "./peer.js";
@@ -85,7 +84,7 @@ describe("TelegramPeer edits", () => {
 
 describe("TelegramAdapter.send against the peer", () => {
   let peer: TelegramPeer;
-  let adapter: TelegramAdapter;
+  let adapter: ReturnType<TelegramPeer["createAdapter"]>;
 
   beforeEach(async () => {
     peer = await TelegramPeer.start();

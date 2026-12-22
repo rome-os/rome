@@ -169,8 +169,8 @@ export class FakeTelegramApi {
 
   /**
    * Resolves once the bot's polling loop has issued its first getUpdates.
-   * Await this after `adapter.start()` — the adapter intentionally does not
-   * await `bot.start()`, so polling begins asynchronously.
+   * Await this after running the adapter: it checks the token first, so
+   * polling begins later.
    */
   untilPolling(): Promise<void> {
     if (this.polling) return Promise.resolve();

@@ -187,6 +187,38 @@ export function driven(talker: Talker): DrivenTalker {
   });
 }
 
+/** A kind's transport on Effect. */
+interface RunningAdapter {
+  run(deliver: (message: connections.Message) => void): Effect.Effect<never, Error, Scope.Scope>;
+}
+
+/** Runs `adapter` as its talker does, until the returned stop is called. */
+export function ran(
+  adapter: RunningAdapter,
+  deliver: (message: connections.Message) => void,
+): () => Promise<void> {
+  const run: Talker["run"] = (events) =>
+    Effect.mapError(adapter.run(events.deliver), (error) => new Disconnected(error));
+  return runTalker({ run }, deliver, () => {});
+}
+
+/** `adapter` with the start, stop and promises that the kinds not yet on Effect
+ *  have, for the tests that drive every kind's adapter alike. */
+export function startable(adapter: RunningAdapter & Pick<Talker, "send">) {
+  let deliver: (message: connections.Message) => void = () => {};
+  let stop: (() => Promise<void>) | undefined;
+  return {
+    onInbound(handler: (message: connections.Message) => Promise<void>): void {
+      deliver = (message) => void handler(message);
+    },
+    start: async () => {
+      stop = ran(adapter, (message) => deliver(message));
+    },
+    stop: async () => stop?.(),
+    send: (chatId: ChatId, message: OutgoingMessage) => settled(adapter.send(chatId, message)),
+  };
+}
+
 function answering<T extends object>(target: T): Answering<T> {
   return new Proxy(target, {
     get(_target, key) {

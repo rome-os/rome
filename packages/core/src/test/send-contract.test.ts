@@ -84,7 +84,7 @@ function telegram(): Harness {
   const api = new FakeTelegramApi();
   const adapter = new TelegramAdapter({ botToken: "test-token" }, api.createBot);
   return {
-    send: (message) => adapter.send(CHAT, message),
+    send: (message) => settled(adapter.send(CHAT, message)),
     calls: () => api.sent.length,
     texts: () =>
       api.sent.flatMap((call) =>

@@ -19,7 +19,7 @@ import { z } from "zod";
 import type { ChatId, TalkFeatures } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import { promised, promisedTransport } from "../../promised.js";
+import { promised } from "../../promised.js";
 import { pasted } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -35,6 +35,10 @@ import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 export function isTelegramAuthError(err: unknown): boolean {
   return err instanceof GrammyError && err.error_code === 401;
 }
+
+/** The refused credential `error` tells of, or null when it tells of none. */
+const refusalOf = (error: Error): CredentialRejected | null =>
+  isTelegramAuthError(error) ? new CredentialRejected({ grant: "bot", cause: error }) : null;
 
 // The `bot` grant's profile — the identity @BotFather reports for the token
 // (getMe). Declared next to the material shape ({ token }); the parse OUTPUT is
@@ -209,19 +213,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
       talker: {
         build(cred): Talker {
           const token = cred.material as { token: string };
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          const routeFault = (err: unknown): void => {
-            faultSink?.(
-              isTelegramAuthError(err)
-                ? new CredentialRejected({ grant: "bot", cause: err })
-                : new Disconnected(err),
-            );
-          };
-
-          const adapter = new TelegramAdapter(
-            { botToken: token.token, onPollingError: routeFault },
-            createBot,
-          );
+          const adapter = new TelegramAdapter({ botToken: token.token }, createBot);
 
           const features: TalkFeatures = {
             inboundMedia: {
@@ -234,29 +226,13 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
             },
           };
           return {
-            run: ({ deliver, rejected }) =>
-              promisedTransport({
-                rejected,
-                start(fault) {
-                  faultSink = fault;
-                  adapter.onInbound(async (msg) => deliver(msg));
-                  // adapter.start() awaits bot.init() (getMe), so a bad token rejects
-                  // here; the long-poll loop routes its terminal errors through
-                  // onPollingError → routeFault.
-                  adapter.start().catch(routeFault);
-                },
-                // Waits for grammy to let in-flight sends and the long-poll finish.
-                stop: () => adapter.stop(),
-              }),
-            send: (chatId, msg) =>
-              promised(() => adapter.send(chatId, msg)).pipe(
-                // A 401 from sendMessage is a refused credential.
-                Effect.mapError((error) =>
-                  isTelegramAuthError(error)
-                    ? new CredentialRejected({ grant: "bot", cause: error })
-                    : error,
-                ),
+            run: ({ deliver }) =>
+              Effect.mapError(
+                adapter.run(deliver),
+                (error) => refusalOf(error) ?? new Disconnected(error),
               ),
+            send: (chatId, msg) =>
+              Effect.mapError(adapter.send(chatId, msg), (error) => refusalOf(error) ?? error),
             ...features,
           };
         },
