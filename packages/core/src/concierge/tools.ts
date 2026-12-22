@@ -2387,7 +2387,7 @@ export async function buildConciergeTools(
     {
       name: "chat_update",
       description:
-        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. depth moves it without sending it anything. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
+        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
       inputSchema: {
         type: "object",
         required: ["chatId"],
@@ -2418,13 +2418,10 @@ export async function buildConciergeTools(
             description:
               "Add, change or remove (null) the task's repeating schedule. Only a task that is not stopped.",
           },
-          depth: { type: "string", enum: TASK_DEPTHS, description: "As chat_send's depth." },
         },
       },
       handler: (input) =>
         runTool("chat_update", input, async (args) => {
-          // Read now: the turn may end while a write below waits.
-          const entryChatId = currentTurn().chatId;
           const chatId = requireString(args, "chatId");
           await requireOwnTaskChat(chatId);
           const name = args.name === undefined ? undefined : requireChatName(args, "name");
@@ -2441,7 +2438,6 @@ export async function buildConciergeTools(
           if (args.putOff !== undefined && args.putOff !== true) {
             throw new Error("putOff must be true");
           }
-          const depth = optionalEnum(args, "depth", TASK_DEPTHS);
           const row = await tasks.repo.findBySession(chatId);
           if (!row)
             throw new Error(`No task chat ${chatId}. Use chat_list to find your task chats.`);
@@ -2496,18 +2492,6 @@ export async function buildConciergeTools(
           } else if (name !== undefined) {
             // A schedule shows its task's name on the Routines page.
             await service.deps.schedules?.rename?.(chatId, name);
-          }
-          if (depth) {
-            const moved = await service.setTaskDepth(chatId, depth);
-            log.info("concierge.task_depth", {
-              chatId: entryChatId,
-              taskChatId: chatId,
-              via: "chat_update",
-              depth,
-              asked: depth,
-              model: moved.model,
-              effort: moved.effort,
-            });
           }
           if (args.archived === true) {
             // Archiving a task that is still open stops it, so nothing runs

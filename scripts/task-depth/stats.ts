@@ -24,7 +24,7 @@ export interface DepthEvent {
   /** The Concierge chat that started or moved the task. */
   concierge: string;
   task: string;
-  via: "chat_start" | "suggestion" | "chat_send" | "chat_update";
+  via: "chat_start" | "suggestion" | "chat_send";
   depth: Depth;
   effort: string | null;
 }
@@ -110,7 +110,7 @@ export interface DepthStats {
 /** A task's first line starts it: a `chat_start`, or a schedule a connection suggested. */
 const isStart = (via: DepthEvent["via"] | undefined) =>
   via === "chat_start" || via === "suggestion";
-const VIAS = ["chat_start", "suggestion", "chat_send", "chat_update"] as const;
+const VIAS = ["chat_start", "suggestion", "chat_send"] as const;
 const isVia = (via: unknown): via is DepthEvent["via"] => VIAS.some((v) => v === via);
 
 /** Reads one JSON row of the depth query; null for a task started with no depth, such as one on another agent. */

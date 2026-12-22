@@ -11699,61 +11699,51 @@ describe("scheduled tasks", () => {
     );
   });
 
-  it("moves a task to another depth with chat_update, sending it nothing", async () => {
+  it("refuses a put-off before chat_update writes anything", async () => {
     const s = setup();
-    s.service.deps.defaults = { current: () => "anthropic" };
     withSchedules(s, "every_run");
     const started = await startScheduled(s);
-    s.sessions.set(started.chatId, {
-      ...s.sessions.get(started.chatId),
-      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
-      largeModelSelectionBy: "auto",
-    });
-    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
-    const effort = rs.mocked(s.service.deps.webchatRepo.updateSessionReasoningEffort);
-    const result = await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
-    expect(result.isError).toBeFalsy();
-    expect(update).toHaveBeenLastCalledWith(started.chatId, "anthropic/claude-sonnet-5-6", "auto");
-    expect(effort).toHaveBeenLastCalledWith(started.chatId, "medium");
-    expect(s.send).not.toHaveBeenCalled();
-    const invalid = await s.tool("chat_update", { chatId: started.chatId, depth: "huge" });
-    expect(invalid.isError).toBe(true);
-    // A refused put-off is refused before anything is written: the depth stays.
-    update.mockClear();
-    effort.mockClear();
+    const rename = rs.mocked(s.service.deps.webchatRepo.updateSessionName);
+    rename.mockClear();
     const refused = await s.tool("chat_update", {
       chatId: started.chatId,
-      depth: "deep",
+      name: "Renamed",
       putOffUntil: "2027-01-01T00:00:00Z",
     });
     expect(refused.isError).toBe(true);
     const notWaiting = await s.tool("chat_update", {
       chatId: started.chatId,
-      depth: "deep",
+      name: "Renamed",
       putOff: true,
     });
     expect(notWaiting.isError).toBe(true);
-    expect(update).not.toHaveBeenCalled();
-    expect(effort).not.toHaveBeenCalled();
-    // A task no one chose a model for, as a suggested schedule started before
-    // depths, takes the depth's model as Rome's.
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it("gives a task no one chose a model for the depth's model when chat_send moves it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    withSchedules(s, "every_run");
+    const started = await startScheduled(s);
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    // As a suggested schedule started before depths: no model, no chooser.
     s.sessions.set(started.chatId, {
       ...s.sessions.get(started.chatId),
       largeModelSelection: null,
       largeModelSelectionBy: null,
     });
     update.mockClear();
-    await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
-    expect(update).toHaveBeenCalledWith(started.chatId, "anthropic/claude-sonnet-5-6", "auto");
+    await s.tool("chat_send", { chatId: started.chatId, text: "Look deeper", depth: "deep" });
+    expect(update).toHaveBeenCalledWith(started.chatId, expect.stringContaining("opus"), "auto");
     // One its owner picked stays.
     s.sessions.set(started.chatId, {
       ...s.sessions.get(started.chatId),
       largeModelSelection: "anthropic/claude-opus-5-5[1m]",
       largeModelSelectionBy: "owner",
     });
-    const calls = update.mock.calls.length;
-    await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
-    expect(update.mock.calls).toHaveLength(calls);
+    update.mockClear();
+    await s.tool("chat_send", { chatId: started.chatId, text: "And again", depth: "quick" });
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("leaves a scheduled task's start message where it is when a chat_send relays a guardian message", async () => {

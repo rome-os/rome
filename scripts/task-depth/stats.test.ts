@@ -75,13 +75,6 @@ describe("depthEventOf", () => {
     expect(stats.byStart.find((row) => row.depth === "quick")?.tasks).toBe(1);
   });
 
-  it("reads a move by chat_update as a move", () => {
-    expect(
-      depthEventOf({ at: "5", task: "t", via: "chat_update", depth: "quick", effort: "medium" })
-        ?.via,
-    ).toBe("chat_update");
-  });
-
   it("reads an effort the line left out as none", () => {
     expect(
       depthEventOf({ at: "5", task: "t", via: "chat_send", depth: "deep", effort: "null" })?.effort,
