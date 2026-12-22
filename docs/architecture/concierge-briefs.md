@@ -49,15 +49,15 @@ A failed source logs its name and contributes no candidates. It does not suppres
 
 ## Connection lifecycle
 
-Gmail and Outlook auto-enable only on a new explicit connection lifecycle. A successful subscription gets a one-line explanation. A failed setup never claims notifications are on.
+Rome turns on mail alerts by itself only when a new Gmail or Outlook connection is made. It waits up to two minutes for the mailbox to be ready, turns the alerts on, and says in one line whether they are on. It does not try again by itself. When Rome restarts during the wait, alerts stay off and Rome says nothing.
 
 Retirement keeps an explicit snapshot of queued items' delivery permission; it never revives event subscriptions. An owner's unfollow revokes that snapshot too. Unverifiable historical permissions remain closed.
 
-Within one lifecycle, turning mail alerts off survives authorization refresh, restart and upgrade. Explicit disconnect removes the connection; reconnect creates a new id and enables alerts again, even for the same mailbox. A durable admission marker prevents a crash retry from granting fresh consent. A pending success explanation is canceled if alerts were turned off before it was sent.
+Turning mail alerts off survives authorization refresh, restart and upgrade, because none of them makes a new connection. Explicit disconnect removes the connection, and connecting again makes a new one and turns alerts on again, even for the same mailbox.
 
 ## Migration and recovery
 
-The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. It seeds existing mailbox lifecycles conservatively. The guardian starts with briefs on when there is no schedule history. Custom digest times alone carry over without turning briefs on. A past question about a pause counts as history, not consent to resume. Rome keeps paused briefs off without asking, even when the reason is unknown.
+The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. The guardian starts with briefs on when there is no schedule history. Custom digest times alone carry over without turning briefs on. A past question about a pause counts as history, not consent to resume. Rome keeps paused briefs off without asking, even when the reason is unknown.
 
 A daily legacy cadence maps to one routine containing its explicitly enabled occurrences. Evening-only legacy cadence stays on the legacy path, so its overnight backlog remains reachable. Paused routines stay paused. Custom times, time zones and fixed/floating modes survive. More than two times, two times in one half of the day, or an unsupported recurrence retain the legacy digest path rather than guessing consent.
 

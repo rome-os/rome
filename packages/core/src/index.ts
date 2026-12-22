@@ -2323,9 +2323,7 @@ async function main() {
     },
     settings: settingsRepo,
     stillConnected: ({ kind, connectionId }) =>
-      connectionRegistry
-        .find(kind)
-        .some((conn) => conn.id === connectionId && conn.state() === "working"),
+      connectionRegistry.find(kind).some((conn) => conn.id === connectionId),
   });
   // The Concierge reaches the connector's watch actions as itself.
   const briefs = await prepareConciergeBriefs(concierge, {

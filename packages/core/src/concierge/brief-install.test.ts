@@ -188,11 +188,8 @@ async function setup(
 }
 
 describe("proactive brief installation and exits", () => {
-  it("starts guardian briefs on an upgrade without opting existing mailboxes in", async () => {
+  it("starts guardian briefs on an upgrade", async () => {
     const old = await setup(true);
-    expect(old.settings.get("mailAutoFollow:guardian:legacy-gmail")).toMatchObject({
-      outcome: "legacy",
-    });
     expect((await old.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
       true,
     );
@@ -326,10 +323,6 @@ describe("proactive brief installation and exits", () => {
       enabled: true,
     });
     expect(await s.routines.findByKey(briefRoutineKey("visitor:ann"))).toBeNull();
-    // Mail follows stay seeded for every owner who had a chat.
-    expect(s.settings.get("mailAutoFollow:visitor:ann:legacy-gmail")).toMatchObject({
-      outcome: "legacy",
-    });
   });
   it("runs selected calendar facts in a passive Concierge turn with a code-bound publisher", async () => {
     const s = await setup();
