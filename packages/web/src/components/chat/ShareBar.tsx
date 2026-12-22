@@ -305,6 +305,7 @@ export function ShareBar({
         files={files}
         left={leftFiles}
         onToggle={toggleFile}
+        disabled={creating}
         failed={filesQuery.isError && !filesQuery.isFetching}
         onRetry={() => void refetchFiles()}
       />

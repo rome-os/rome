@@ -15,11 +15,10 @@ import {
 } from "../assets/store.js";
 import { ChatOutputs } from "../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../chats/outputs/repository.js";
-import { assetUrlsIn } from "../chats/outputs/trace-outputs.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../paths.js";
-import { fileLinksIn } from "./message-file-links.js";
+import { fileLinksIn, uploadsIn } from "./message-file-links.js";
 import {
   type ChatShareFileCopy,
   removeCopies,
@@ -169,14 +168,11 @@ export class ChatShareFiles {
     if (assets.length > 0) this.readBack(chat);
     // What the owner attached anywhere in the chat, by the name it was
     // uploaded with: the store keeps only its extension.
-    const attached = new Map<string, string>();
-    for (const message of chat.messages) {
-      if (message.role !== "user") continue;
-      for (const url of assetUrlsIn(message.content)) attached.set(url, attached.get(url) ?? "");
-      for (const { label, file } of fileLinksIn(message.content, host)) {
-        if (attached.get(file) === "") attached.set(file, basename(label));
-      }
-    }
+    const attached = new Map(
+      chat.messages
+        .filter((message) => message.role === "user")
+        .flatMap((message) => uploadsIn(message.content).map(({ name, url }) => [url, name])),
+    );
     const shown = await this.outputs.shownCopies(assets);
 
     const files = new Map<string, LinkedFile>();

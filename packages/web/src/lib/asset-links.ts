@@ -1,3 +1,4 @@
+import { splitUploads } from "@rome/api-types/chat-file-links";
 import { describeFile, type FileKind } from "@rome/api-types/file-kinds";
 import { getInternalRawPath, isInternalHref } from "./internal-href";
 
@@ -37,32 +38,17 @@ export interface UploadLink {
   kind: FileKind;
 }
 
-const UPLOAD_LINE = /^- File \d+: \[(.*)\]\(<(\/api\/assets\/[0-9a-f]{32}\.([a-z0-9]{1,8}))>\)$/;
-
-/**
- * Splits the lines the server appends for uploaded files, `- File 1:
- * [image.png](</api/assets/<id>.png>)`, off the end of a message. Only that
- * list counts: it sits at the very end, after a blank line (or nothing), and
- * every line of it links the asset store. Older messages that link under
- * `/projects/` stay text.
- */
+/** {@link splitUploads}, each file with the kind its address says. */
 export function splitUploadLines(text: string): { text: string; uploads: UploadLink[] } {
-  const lines = text.split("\n");
-  const uploads: UploadLink[] = [];
-  while (lines.length > 0) {
-    const match = UPLOAD_LINE.exec(lines.at(-1) ?? "");
-    if (!match) break;
-    uploads.unshift({
-      label: (match[1] ?? "").replace(/\\(.)/g, "$1"),
-      url: match[2] ?? "",
-      kind: assetKind(match[3] ?? ""),
-    });
-    lines.pop();
-  }
-  if (uploads.length === 0) return { text, uploads: [] };
-  const before = lines.at(-1);
-  if (before !== undefined && before.trim() !== "") return { text, uploads: [] };
-  return { text: lines.join("\n").trim(), uploads };
+  const split = splitUploads(text);
+  return {
+    text: split.text,
+    uploads: split.uploads.map(({ name, url }) => ({
+      label: name,
+      url,
+      kind: assetKind(url.slice(url.lastIndexOf(".") + 1)),
+    })),
+  };
 }
 
 const ASSET_SRC = /^\/api\/(?:(?:projects|memory)\/asset(?:[/?]|$)|assets\/)/;

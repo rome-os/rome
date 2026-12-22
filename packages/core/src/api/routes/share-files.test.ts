@@ -519,6 +519,8 @@ describe("File links", () => {
       const env = await storeAssetBytes(Buffer.from("KEY=1"), ".env");
       const page = await storeAssetBytes(Buffer.from("png"), "cat.png");
       const stray = await storeAssetBytes(Buffer.from("png"), "stray.png");
+      // A message that only mentions a stored file did not upload it.
+      await say("u0", "user", `Look at [stray.png](${stray.url})`);
       await say("u1", "user", `- File 1: [.env](<${env.url}>)\n- File 2: [cat.png](<${page.url}>)`);
       await say(
         "a1",

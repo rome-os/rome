@@ -127,6 +127,22 @@ describe("SharePage", () => {
       expect(screen.queryByAltText("Old")).toBeNull();
     });
 
+    it("keep a picture that links a file, which opens only a file the link carries", async () => {
+      const pdf = "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.pdf";
+      const cover = carry("1.png", "cover.png", "image", ["/projects/trip/cover.png"]);
+      const text = `[![Cover](/projects/trip/cover.png)](${pdf})`;
+      shareText(text, [cover]);
+      renderAt("tok");
+      expect(await screen.findByAltText("Cover")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /Cover/ })).toBeNull();
+      cleanup();
+
+      shareText(text, [cover, carry("2.pdf", "trip.pdf", "pdf", [pdf])]);
+      renderAt("tok");
+      const link = await screen.findByRole("link", { name: "Cover" });
+      expect(link.getAttribute("href")).toBe("/share/tok/files/2.pdf");
+    });
+
     it("read as not shared on a link made before links carried files", async () => {
       shareText("[plan](/projects/trip/plan.pdf), [Studio](https://example.com)");
       renderAt("tok");

@@ -43,13 +43,17 @@ describe("fileLinksIn", () => {
       files(
         "[b](</projects/a/b (1).md>) `[no](/projects/a/no.md)` ``[no](/projects/a/no.md)``",
         "```pictures grid",
-        `![Map](${ASSET}) note`,
+        `![Map](${ASSET}) note [no](/projects/a/no.md)`,
+        "[no](/projects/a/no.md)",
         "```",
         "Then [between](/projects/a/between.md).",
         "```pictures",
         "![Two](/projects/a/two.png)",
         "```",
         "- [after](/projects/a/after.md)",
+        "```pictures-example",
+        "![no](/projects/a/no.png)",
+        "```",
         "~~~md",
         "[no](/projects/a/no.md)",
         "~~~",
@@ -79,6 +83,17 @@ describe("fileLinksIn", () => {
       "/projects/a/cell.csv",
       "/projects/a/report.pdf",
       "/projects/a/cover.png",
+    ]);
+  });
+
+  it("reads a comment's note, not what it quotes", () => {
+    const comment = {
+      type: "comment",
+      note: "[plan](/projects/a/plan.md)",
+      quotes: [{ quote: "[no](/projects/a/no.md)" }],
+    };
+    expect(fileLinksIn(JSON.stringify([comment])).map(({ file }) => file)).toEqual([
+      "/projects/a/plan.md",
     ]);
   });
 

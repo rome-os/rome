@@ -15,6 +15,7 @@ export function ShareFileList({
   files,
   left,
   onToggle,
+  disabled,
   failed,
   onRetry,
 }: {
@@ -22,6 +23,8 @@ export function ShareFileList({
   /** The ids of the files the owner took out. */
   left: ReadonlySet<string>;
   onToggle: (id: string) => void;
+  /** The link is being made with the files as picked. */
+  disabled: boolean;
   /** The files could not be read, so the link would carry none. */
   failed: boolean;
   onRetry: () => void;
@@ -90,6 +93,7 @@ export function ShareFileList({
                   <Checkbox
                     id={boxId}
                     checked={!left.has(file.id)}
+                    disabled={disabled}
                     onCheckedChange={() => onToggle(file.id)}
                     aria-label={file.name}
                   />

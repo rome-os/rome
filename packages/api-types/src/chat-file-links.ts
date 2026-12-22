@@ -80,3 +80,42 @@ export const MARKDOWN_LINK = new RegExp(
     String.raw`([ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\)`,
   "g",
 );
+
+/**
+ * One line of a `pictures` fence: a Markdown image, then its note, which is
+ * plain text. This is the image grammar of the iOS parser
+ * (`MarkdownParser.imagePattern`), so every reader reads a line alike. The label
+ * may hold backslash escapes (`\[1\]`). The address may hold one level of
+ * balanced parentheses (`Mount_Fuji_(Japan).jpg`). Groups: the label, the
+ * address, the note.
+ */
+export const PICTURE_LINE =
+  /^\s*!\[((?:[^\]\\]|\\.)*)\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\s*\)(.*)$/;
+
+const UPLOAD_LINE = /^- File \d+: \[(.*)\]\(<(\/api\/assets\/[0-9a-f]{32}\.[a-z0-9]{1,8})>\)$/;
+
+/**
+ * Splits the lines the server appends for uploaded files, `- File 1:
+ * [image.png](</api/assets/<id>.png>)`, off the end of a message, each with the
+ * name it was uploaded with. Only that list counts: it sits at the very end,
+ * after a blank line (or nothing), and every line of it links the asset store.
+ * Older messages that link under `/projects/` stay text.
+ */
+export function splitUploads(text: string): {
+  text: string;
+  uploads: { name: string; url: string }[];
+} {
+  const lines = text.split("\n");
+  const uploads: { name: string; url: string }[] = [];
+  while (lines.length > 0) {
+    const match = UPLOAD_LINE.exec(lines.at(-1) ?? "");
+    if (!match) break;
+    uploads.unshift({ name: match[1].replace(/\\(.)/g, "$1"), url: match[2] });
+    lines.pop();
+  }
+  const before = lines.at(-1);
+  if (uploads.length === 0 || (before !== undefined && before.trim() !== "")) {
+    return { text, uploads: [] };
+  }
+  return { text: lines.join("\n").trim(), uploads };
+}

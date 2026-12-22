@@ -286,14 +286,13 @@ function ChatLinkTarget(props: MarkdownLinkProps) {
 
   const taskChat = taskChatOfLink(href);
   if (taskChat !== null) return <TaskLink id={taskChat} fallback={linkText(props.children)} />;
+  // On a share page a picture that links a file stays, and opens it only if the link carries it.
+  if (shared !== undefined && props.children && !linkText(props.children)) {
+    return shared ? <SharedFileLink {...props} page={shared.page} /> : <>{props.children}</>;
+  }
   if (parseAssetHref(href)) return <AssetLink {...props} />;
   // On a share page a file opens the copy the link carries, or says it has none.
-  if (shared === null) {
-    const label = linkText(props.children);
-    // A picture that links a file stays, with nothing to open.
-    if (!label && props.children) return <>{props.children}</>;
-    return <UnsharedFileLink label={label || href || ""} />;
-  }
+  if (shared === null) return <UnsharedFileLink label={linkText(props.children) || href || ""} />;
   if (shared) return <SharedFileLink {...props} page={shared.page} />;
 
   if (store && href) {
