@@ -43,6 +43,7 @@ export function useDefaultProvider({ refetchInterval }: { refetchInterval?: numb
     queryKey: DEFAULT_PROVIDER_QUERY_KEY,
     staleTime: 30_000,
     refetchInterval,
+    refetchIntervalInBackground: true,
     queryFn: async ({ signal }) =>
       (
         await fetchJson<{ defaultProvider: DefaultProviderState | null }>("/api/ai-tools/default", {

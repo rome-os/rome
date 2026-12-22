@@ -12,7 +12,12 @@ const ROME_CREDITS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "rome-credits"] as const;
 /** How often an open panel reads the accounts, the default provider and the credits again. */
 export const AI_TOOLS_REFETCH_MS = 30 * 60 * 1000;
 
-const PANEL_QUERY_OPTIONS = { retry: false, refetchOnWindowFocus: false } as const;
+const PANEL_QUERY_OPTIONS = {
+  retry: false,
+  refetchOnWindowFocus: false,
+  // Nothing else catches up a tab that comes back after hours.
+  refetchIntervalInBackground: true,
+} as const;
 
 function fetchStatus<T>(signal: AbortSignal): Promise<T> {
   return fetchJson<T>("/api/ai-tools/status", { signal, fallback: "AI tools status failed" });
@@ -45,14 +50,24 @@ export function useApiProviders<T>() {
   });
 }
 
-/** Puts a saved provider's answer into the list, so its environment is there before the list is read again. */
-export function useKeepSavedApiProvider<C>() {
+/**
+ * Puts the API provider a save or a removal left into the answers at hand, so
+ * the panel shows it even when the next read fails. The status names it without
+ * its environment, as the instance does.
+ */
+export function useKeepApiProvider<C extends { env?: unknown }>() {
   const queryClient = useQueryClient();
   return useCallback(
-    (configured: C | null) =>
+    (configured: C | null) => {
       queryClient.setQueryData<{ configured?: C | null }>(API_PROVIDERS_QUERY_KEY, (list) =>
         list ? { ...list, configured } : list,
-      ),
+      );
+      queryClient.setQueryData<{ anthropicCompatible?: C | null }>(STATUS_QUERY_KEY, (status) =>
+        status
+          ? { ...status, anthropicCompatible: configured && { ...configured, env: undefined } }
+          : status,
+      );
+    },
     [queryClient],
   );
 }

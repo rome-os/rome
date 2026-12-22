@@ -1,5 +1,5 @@
 // @rstest-environment jsdom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import {
   act,
@@ -397,6 +397,32 @@ describe("AI Tools refresh", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(refreshed).toBe(true));
     expect(await screen.findByRole("button", { name: "Refresh" })).toBeTruthy();
+  });
+
+  it("follows a logout made elsewhere while the tab was hidden", async () => {
+    let reads = 0;
+    let loggedIn = true;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) !== "/api/ai-tools/status") return ok({ defaultProvider: null });
+      reads += 1;
+      return ok({ claude: { loggedIn: false }, codex: { loggedIn } });
+    });
+    rs.useFakeTimers();
+    try {
+      render(<AiToolsPanel />);
+      await act(() => rs.advanceTimersByTimeAsync(1_000));
+      expect(screen.getByText("Connected")).toBeTruthy();
+      expect(reads).toBe(1);
+
+      focusManager.setFocused(false);
+      loggedIn = false;
+      await act(() => rs.advanceTimersByTimeAsync(31 * 60_000));
+      expect(reads).toBe(2);
+      expect(screen.queryByText("Connected")).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+      rs.useRealTimers();
+    }
   });
 
   it("says so when the status cannot be read after a Refresh", async () => {
@@ -947,7 +973,10 @@ describe("AI Tools provider presentation", () => {
     });
   });
 
-  it("edits the environment just saved when the provider list cannot be read again", async () => {
+  it.each([
+    "provider list",
+    "status",
+  ])("edits the environment just saved when the %s cannot be read again", async (failing) => {
     const custom = { provider: "custom", providerName: "Custom", hasApiKey: true };
     let updatedAt = "1";
     let env = { ANTHROPIC_MODEL: "ep-one" };
@@ -955,6 +984,7 @@ describe("AI Tools provider presentation", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
+        if (saved && failing === "status") return new Response(null, { status: 503 });
         return ok({
           claude: { loggedIn: true, authMethod: "stored-compatible" },
           codex: { loggedIn: false },
@@ -962,7 +992,7 @@ describe("AI Tools provider presentation", () => {
         });
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
-        if (saved) return new Response(null, { status: 503 });
+        if (saved && failing === "provider list") return new Response(null, { status: 503 });
         return ok({
           providers: [{ id: "custom", name: "Custom", kind: "custom" }],
           configured: { ...custom, updatedAt, env },
@@ -1011,6 +1041,57 @@ describe("AI Tools provider presentation", () => {
     render(<AiToolsPanel />);
     const change = await screen.findByRole("button", { name: "Change" });
     expect(change.hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each([
+    "saved",
+    "removed",
+  ])("shows that a key was %s when the status cannot be read again", async (change) => {
+    const minimax = {
+      provider: "minimax",
+      providerName: "MiniMax",
+      hasApiKey: true,
+      updatedAt: "1",
+    };
+    const atStart = change === "removed" ? minimax : null;
+    let changed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        if (changed) return new Response(null, { status: 503 });
+        return ok({
+          claude: atStart
+            ? { loggedIn: true, authMethod: "stored-compatible" }
+            : { loggedIn: false },
+          codex: { loggedIn: false },
+          anthropicCompatible: atStart,
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        return ok({
+          providers: [{ id: "minimax", name: "MiniMax", kind: "preset" }],
+          configured: changed === (change === "saved") ? minimax : null,
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-credentials") {
+        changed = true;
+        return ok(change === "saved" ? { configured: minimax } : {});
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    if (change === "saved") {
+      fireEvent.click(await screen.findByRole("button", { name: "API key" }));
+      const dialog = within(screen.getByRole("dialog"));
+      await dialog.findByText("MiniMax");
+      fireEvent.change(dialog.getByLabelText("API key"), { target: { value: "typed" } });
+      fireEvent.click(dialog.getByRole("button", { name: /^Save/ }));
+      expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Remove" })).toBeNull());
+    }
   });
 
   it("explains that an environment API key must be removed from runtime configuration", async () => {

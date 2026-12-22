@@ -72,7 +72,7 @@ import {
   AI_TOOLS_REFETCH_MS,
   useAiToolsStatus,
   useApiProviders,
-  useKeepSavedApiProvider,
+  useKeepApiProvider,
   useRereadAiTools,
   useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
@@ -837,7 +837,7 @@ export function AiToolsPanel({
     if (logoutProvider || removeAnthropicProviderOpen) setLogoutMovesExisting(true);
   }, [logoutProvider, removeAnthropicProviderOpen]);
   const reread = useRereadAiTools();
-  const keepSavedApiProvider = useKeepSavedApiProvider<AnthropicCompatibleConfiguredSummary>();
+  const keepApiProvider = useKeepApiProvider<AnthropicCompatibleConfiguredSummary>();
   const status = useAiToolsStatus<AiToolsStatus>();
   const toolStatus: AIToolStatusMap = {
     ...(status.data?.claude ? { claude: status.data.claude } : {}),
@@ -1057,7 +1057,7 @@ export function AiToolsPanel({
       const data = (await res.json()) as {
         configured?: AnthropicCompatibleConfiguredSummary | null;
       };
-      keepSavedApiProvider(data.configured ?? null);
+      keepApiProvider(data.configured ?? null);
       setAnthropicApiKey("");
       await reread();
       closeAnthropicProviderDialog();
@@ -1084,6 +1084,7 @@ export function AiToolsPanel({
           await getApiErrorMessage(res, t("aiTools.otherProviders.removeFailedFallback")),
         );
       }
+      keepApiProvider(null);
       setRemoveAnthropicProviderOpen(false);
       emitSessionsChanged();
       await reread();
