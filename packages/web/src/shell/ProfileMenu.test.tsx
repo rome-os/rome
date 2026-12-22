@@ -219,7 +219,7 @@ describe("ProfileMenu", () => {
     renderMenu();
 
     await userEvent.click(screen.getByRole("button", { name: "Account" }));
-    const item = await screen.findByRole("menuitem", { name: "Rome Cloud dashboard" });
+    const item = await screen.findByRole("menuitem", { name: "Rome Cloud" });
     expect(item.getAttribute("href")).toBe("https://cloud.example.com/dashboard");
     expect(item.getAttribute("target")).toBe("_blank");
   });
@@ -230,7 +230,7 @@ describe("ProfileMenu", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Account" }));
     await screen.findByRole("menuitem", { name: "Log out" });
-    expect(screen.queryByRole("menuitem", { name: "Rome Cloud dashboard" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Rome Cloud" })).toBeNull();
   });
 
   it("shows the email of a guardian with no name, once", async () => {

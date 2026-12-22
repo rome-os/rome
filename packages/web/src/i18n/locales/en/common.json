@@ -184,7 +184,7 @@
   "profile": {
     "menuLabel": "Account",
     "visitor": "Admin",
-    "cloudDashboard": "Rome Cloud dashboard",
+    "cloudDashboard": "Rome Cloud",
     "switchAccount": "Switch account",
     "switchAccountRefused": "That account can't open this Rome. You're still signed in as before.",
     "switchAccountError": "Couldn't switch accounts. Please try again.",
