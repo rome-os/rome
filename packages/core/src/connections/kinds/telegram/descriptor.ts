@@ -242,8 +242,9 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
             },
           };
           return {
-            run: ({ deliver }) =>
+            run: ({ deliver, rejected }) =>
               promisedTransport({
+                rejected,
                 start(fault) {
                   faultSink = fault;
                   adapter.onInbound(async (msg) => deliver(msg));

@@ -24,9 +24,9 @@
 // The session probe: GramJS user sessions die silently — the
 // account can revoke the session while the socket stays open and no NewMessage
 // ever arrives — so the Talk epoch polls `checkAuthorization` on its OWN live
-// client on a fixed interval. An auth failure ends the talker with
-// `CredentialRejected`, as every Talker's does (→ the grant
-// degrades with reason + timestamp). A network failure is NOT a fault: the live
+// client on a fixed interval. An auth failure is reported as
+// `CredentialRejected` (→ the grant degrades with reason + timestamp), and the
+// talker goes on, so the next probe reports it again. A network failure is NOT a fault: the live
 // NewMessage stream + GramJS reconnection own transport health, so a probe blip
 // stays silent. The probe is a private idiom of this one integration (the only
 // channel with silent-death sessions), NOT a health-check surface on the
@@ -455,10 +455,9 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
           return {
             run: ({ deliver, rejected }) =>
               promisedTransport({
+                rejected,
                 start(fault) {
-                  // A refused session goes on: the next probe reports it again.
-                  faultSink = (err) =>
-                    err instanceof CredentialRejected ? rejected(err) : fault(err);
+                  faultSink = fault;
                   adapter.onInbound(async (msg) => deliver(msg));
                   // adapter.start() connects then checks authorization, throwing a
                   // TelegramUserSessionNotAuthorizedError (→ CredentialRejected) on a

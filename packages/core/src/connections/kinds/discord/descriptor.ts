@@ -394,8 +394,9 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
             history: { read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)) },
           };
           return {
-            run: ({ deliver }) =>
+            run: ({ deliver, rejected }) =>
               promisedTransport({
+                rejected,
                 start(fault) {
                   faultSink = fault;
                   adapter.onInbound(async (msg) => deliver(msg));

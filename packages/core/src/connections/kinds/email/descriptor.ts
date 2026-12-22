@@ -305,8 +305,9 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
             },
           };
           return {
-            run: ({ deliver }) =>
+            run: ({ deliver, rejected }) =>
               promisedTransport({
+                rejected,
                 start(fault) {
                   faultSink = fault;
                   adapter.onInbound(async (msg) => deliver(msg));

@@ -290,8 +290,9 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
     },
   };
   return {
-    run: ({ deliver }) =>
+    run: ({ deliver, rejected }) =>
       promisedTransport({
+        rejected,
         start(fault) {
           const current = ++generation;
           void loop(current, deliver, fault);
