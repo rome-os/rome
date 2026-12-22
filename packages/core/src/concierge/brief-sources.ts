@@ -32,7 +32,6 @@ export interface BriefSourceDeps {
     source: string,
     target: string,
     owner: string,
-    kind: string,
     exit: BriefContext["slot"],
   ): Promise<{ allowed: boolean; preference: string | null; nowAllowed?: boolean }>;
   legacyCutoff: number;
@@ -145,13 +144,7 @@ export async function collectBriefSources(
             row.reason === "triage gave no decision" ||
             row.line.startsWith("Not classified:")
           : row.triageStatus !== "ok";
-      const policy = await deps.mailPolicy(
-        row.source,
-        row.target,
-        context.owner,
-        row.kind,
-        context.slot,
-      );
+      const policy = await deps.mailPolicy(row.source, row.target, context.owner, context.slot);
       if (
         !evidenceIds.has(row.id) &&
         row.offeredAt &&

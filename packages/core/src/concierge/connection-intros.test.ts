@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { type ConnectedAccount, ConnectionIntros } from "./connection-intros.js";
-import type { ConciergeFollowing } from "./following.js";
+import type { ConciergeFollowing } from "./service-follows.js";
 
 function setup(
   options: {

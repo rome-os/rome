@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
-import type { DrizzleDb } from "../index.js";
-import { conciergeFollowItems } from "../schema.js";
+import type { DrizzleDb, SqliteExec } from "../index.js";
+import { conciergeFollowInbox, conciergeFollowItems } from "../schema.js";
 
 export type ConciergeFollowItemRow = typeof conciergeFollowItems.$inferSelect;
 export type FollowItemDecision = ConciergeFollowItemRow["decision"];
@@ -23,18 +23,81 @@ export interface FollowItemInput {
   ownerKey?: string;
 }
 
+/** An event waiting for triage. `event` is what was received, as JSON. */
+export interface InboxRow {
+  seq: number;
+  ownerKey: string;
+  eventId: string;
+  event: Record<string, unknown>;
+  receivedAt: Date;
+}
+
 /**
- * The events the Concierge's triage kept. An `important` one is owed to the
+ * The events Following received, and those the Concierge's triage kept. An `important` one is owed to the
  * Concierge after its batch, and every one is owed to the next digest, whether
  * the Concierge told the guardian of it or not.
  */
 export class ConciergeFollowItemsRepository {
   constructor(private db: DrizzleDb) {}
 
+  /**
+   * Keeps an event for `owner` until triage settles it. Committed on return.
+   * Answers false, and keeps nothing, for an event they already received.
+   */
+  receive(owner: string, eventId: string, event: Record<string, unknown>, at: Date): boolean {
+    return (
+      this.db
+        .insert(conciergeFollowInbox)
+        .values({ ownerKey: owner, eventId, event, receivedAt: at })
+        .onConflictDoNothing()
+        .run().changes > 0
+    );
+  }
+
+  /** Up to `limit` events waiting for triage, oldest first. */
+  waiting(limit: number): InboxRow[] {
+    return this.db
+      .select()
+      .from(conciergeFollowInbox)
+      .where(isNull(conciergeFollowInbox.triagedAt))
+      .orderBy(asc(conciergeFollowInbox.receivedAt), asc(conciergeFollowInbox.seq))
+      .limit(limit)
+      .all()
+      .map((row) => ({ ...row, event: row.event ?? {} }));
+  }
+
+  /**
+   * Ends the wait of `rows` and stores what triage kept of them, all or
+   * nothing. Answers the stored items.
+   */
+  settle(rows: InboxRow[], kept: FollowItemInput[], at: Date): ConciergeFollowItemRow[] {
+    return this.db.transaction((tx) => {
+      tx.update(conciergeFollowInbox)
+        .set({ triagedAt: at, event: null })
+        .where(
+          inArray(
+            conciergeFollowInbox.seq,
+            rows.map((row) => row.seq),
+          ),
+        )
+        .run();
+      return this.insert(tx, kept, at);
+    });
+  }
+
+  /** Forgets the events triaged before `before`: one that comes again after that is new. */
+  forgetTriaged(before: Date): void {
+    this.db.delete(conciergeFollowInbox).where(lt(conciergeFollowInbox.triagedAt, before)).run();
+  }
+
   /** Stores the items; an event already stored is kept as it was. Answers the stored ones. */
   async add(items: FollowItemInput[], at: Date): Promise<ConciergeFollowItemRow[]> {
+    return this.insert(this.db, items, at);
+  }
+
+  private insert(db: SqliteExec, items: FollowItemInput[], at: Date): ConciergeFollowItemRow[] {
     if (items.length === 0) return [];
-    return this.db
+    return db
       .insert(conciergeFollowItems)
       .values(
         items.map((item) => ({
@@ -57,7 +120,8 @@ export class ConciergeFollowItemsRepository {
       .onConflictDoNothing({
         target: [conciergeFollowItems.ownerKey, conciergeFollowItems.eventId],
       })
-      .returning();
+      .returning()
+      .all();
   }
 
   /** The event ids among `eventIds` that are already stored for `owner`. */

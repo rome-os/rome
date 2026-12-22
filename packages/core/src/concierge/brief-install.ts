@@ -14,7 +14,7 @@ import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
-import { parseFollowRules } from "./following.js";
+import { parseFollowRules, readFollowing, settingOfItem } from "./follow-settings.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
 import type { BriefCandidate, BriefContext, BriefSlot } from "./brief.js";
@@ -105,33 +105,13 @@ export async function prepareConciergeBriefs(
           stoppedChats: deps.stoppedChats,
           legacyCutoff: migration.cutoff,
           settings: deps.settings,
-          mailPolicy: async (source, target, owner, kind, exit) => {
-            const stored = (await deps.settings.get("conciergeFollowing")) as {
-              follows?: {
-                source: string;
-                target: string;
-                owner?: string;
-                kinds: string[];
-                preference?: string | null;
-                delivery?: { now: boolean; digest: boolean };
-              }[];
-            } | null;
-            const retired = (await deps.settings.get("conciergeRetiredDelivery")) as typeof stored;
-            const follow = [...(stored?.follows ?? []), ...(retired?.follows ?? [])].find(
-              (item) =>
-                item.source === source &&
-                item.target === target &&
-                (item.owner ?? "guardian") === owner,
-            );
+          mailPolicy: async (source, target, owner, exit) => {
+            const { follows } = await readFollowing(deps.settings);
+            const setting = settingOfItem(follows, owner, { source, target });
             return {
-              allowed:
-                !!follow &&
-                follow.kinds.includes(kind) &&
-                (exit === "now"
-                  ? follow.delivery?.now !== false
-                  : follow.delivery?.digest !== false),
-              preference: follow?.preference ?? null,
-              nowAllowed: follow?.delivery?.now !== false,
+              allowed: !!setting && !setting.off && setting[exit === "now" ? "now" : "digest"],
+              preference: setting?.preference ?? null,
+              nowAllowed: setting?.now !== false,
             };
           },
         },

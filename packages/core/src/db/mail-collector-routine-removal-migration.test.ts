@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "@rstest/core";
-import { MAIL_TOPICS_SETTING_KEY } from "../concierge/following.js";
+import { MAIL_TOPICS_SETTING_KEY } from "../source-records/collector.js";
 
 const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle/system");
 

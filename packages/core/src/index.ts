@@ -355,11 +355,13 @@ import { taskChatInstructions } from "./concierge/conclusion.js";
 import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
+import { startFollowing } from "./concierge/following.js";
+import { startServiceFollows } from "./concierge/service-follows.js";
 import {
-  MAIL_TOPICS_SETTING_KEY,
-  startConciergeFollowing,
+  createWatchSources,
+  startSourceRestore,
   watchProvidersOf,
-} from "./concierge/following.js";
+} from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
@@ -393,7 +395,8 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
-import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
+import { MailSubscriptions } from "./source-records/mail-subscriptions.js";
+import { MAIL_TOPICS_SETTING_KEY, startMailCollector } from "./source-records/collector.js";
 import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
@@ -2350,14 +2353,25 @@ async function main() {
   });
   registerMailActions(actionRegistry, connectionRegistry);
   registerPullActions(actionRegistry, connectionRegistry);
-  startConciergeFollowing(concierge, {
-    collectMail: (source, account, event, publishedAt) =>
-      collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
-    deliveries: mailSubscriptions,
-    mailTopics,
-    onCollectorReady: (reconcile) => {
-      mailCollectionChanged = reconcile;
-    },
+  const watchSources = createWatchSources({
+    // Every enabled app that declares `watchProvider`, read live so an install
+    // or disable takes effect without a restart. Core names no provider.
+    providers: () =>
+      watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
+    runAction: (name, args, options) =>
+      actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
+  });
+  const mailCollector = startMailCollector({
+    sources: watchSources,
+    subscriptions: mailSubscriptions,
+    topics: mailTopics,
+    settings: settingsRepo,
+    store: (source, account, mail, publishedAt) =>
+      collectMailRecord(sourceRecords, connectionRegistry, source, account, mail, publishedAt),
+    hand: (source, account, mail, recordKey) =>
+      serviceFollows.receive(source, account, mail, recordKey),
+  });
+  const following = startFollowing(concierge, {
     timezoneMoved: async (owner, timezone) => {
       await taskSchedules.rezone(owner, timezone);
       await briefs.rezone(owner, timezone);
@@ -2365,13 +2379,17 @@ async function main() {
     routines: routinesRepo,
     routineEngine,
     actions: actionRegistry,
-    // Every enabled app that declares `watchProvider`, read live so an install
-    // or disable takes effect without a restart. Core names no provider.
-    providers: () =>
-      watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
-    runAction: (name, args, options) =>
-      actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
     settings: settingsRepo,
+    items: new ConciergeFollowItemsRepository(db),
+    agentRunner,
+    triageRecord: webchatRepo,
+  });
+  const serviceFollows = startServiceFollows(concierge, following, {
+    sources: watchSources,
+    collects: mailCollector.collects,
+    routines: routinesRepo,
+    routineEngine,
+    actions: actionRegistry,
     // The same projection `GET /connections` serves, so both read one model.
     connections: () =>
       listConnectionViews({
@@ -2380,10 +2398,15 @@ async function main() {
         db,
         githubAppInstall: readGithubAppInstall,
       }),
-    items: new ConciergeFollowItemsRepository(db),
-    agentRunner,
-    triageRecord: webchatRepo,
   });
+  const sourceRestore = startSourceRestore(watchSources, [
+    mailCollector.restore,
+    serviceFollows.reconcile,
+  ]);
+  mailCollectionChanged = () =>
+    void sourceRestore
+      .restore()
+      .catch((error: unknown) => log.warn("mailbox change not taken up", { error }));
 
   await briefs.apply();
 
@@ -3882,6 +3905,9 @@ async function main() {
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
     shutdownLog.info("routine engine stopped");
+    // Before the model providers close, so a triage they cut off is not taken for a failed one.
+    sourceRestore.stop();
+    following.stop();
     nodeDevices.close();
 
     if (internalApi) {

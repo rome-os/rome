@@ -14,7 +14,7 @@ import {
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import { type ConciergeOwner, GUARDIAN_OWNER } from "../webchat/owner.js";
-import type { ConciergeFollowing } from "./following.js";
+import type { ConciergeFollowing } from "./service-follows.js";
 import type { ConciergeService } from "./service.js";
 
 const log = createLogger("connection-intros");

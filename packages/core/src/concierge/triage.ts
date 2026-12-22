@@ -58,17 +58,15 @@ export interface TriageDecision {
   uncertain?: boolean;
 }
 
-/** Event and follow kinds are catalog labels, or ids when no label is known. */
 export interface TriageInput {
   events: FollowEvent[];
   /** The guardian's account on each source. */
   accounts: { source: string; account: string }[];
-  /** The follows behind the events: kinds on, options and the guardian's preference. */
+  /** The follows behind the events: what they were set to, and the guardian's preference. */
   follows: {
     source: string;
     target: string;
-    kinds: string[];
-    /** The follow's options, each as one line in the guardian's words. */
+    /** What the follow was set to, each as one line in the guardian's words. */
     options: string[];
     preference: string | null;
   }[];
