@@ -23,6 +23,10 @@ export interface CommitCreditCardPort {
   /** GitHub's page, through Rome Cloud, for member `personId`, and remembers
    *  that the card in `widgetId` waits on it. */
   start(personId: string, widgetId: string): Promise<CommitCreditCardStart>;
+  /** Settings → Team on this Rome's own address, for a press from a phone
+   *  app, and remembers that the card in `widgetId` waits on the link made
+   *  there. Null when this Rome has no address another browser can open. */
+  settings(personId: string, widgetId: string): string | null;
   /** Whether member `personId` has shown their account. */
   linked(personId: string): Promise<boolean>;
 }

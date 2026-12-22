@@ -231,6 +231,14 @@ describe("the chat card that asks before a member's first commit", () => {
     expect(await credit.card.start("mei", "msg-2")).toEqual({ linked: true });
   });
 
+  it("answers the card a phone app pressed once the member links in Settings → Team", async () => {
+    const { credit, forwarded } = wired();
+    expect(credit.card.settings("mei", "msg-1")).toBe("https://lab.romeos.cc/settings/team");
+    await credit.routes.request("/team/github/return?result=r");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(forwarded.map((sent) => sent.url)).toEqual(["/api/chat/widgets/msg-1/events"]);
+  });
+
   it("answers no card for a link started in Settings", async () => {
     const { credit, forwarded } = wired();
     await credit.routes.request("/team/github/return?result=r");

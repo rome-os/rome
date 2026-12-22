@@ -11,7 +11,7 @@ import type { CommitCreditChoices } from "./choices.js";
 import type { GitHubAccounts } from "./github-accounts.js";
 import { ChatGitIdentities, type CommitAuthor } from "./git-identity.js";
 import type { GitHubLinkCloud } from "./rome-cloud.js";
-import { startGitHubLink, teamGitHubRoutes } from "./routes.js";
+import { startGitHubLink, TEAM_SETTINGS_PATH, teamGitHubRoutes } from "./routes.js";
 import type { CommitCreditCardPort } from "./card.js";
 import { commitCreditTools } from "./tool.js";
 
@@ -123,6 +123,13 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     },
     async linked(personId) {
       return !!(await deps.accounts.of(personId));
+    },
+    settings(personId, widgetId) {
+      const origin = deps.origin();
+      if (!origin) return null;
+      if (waiting.size >= 1_000) waiting.clear();
+      waiting.set(personId, widgetId);
+      return new URL(TEAM_SETTINGS_PATH, origin).toString();
     },
   };
   const linkedBack = async (personId: string, request: Request, env: unknown) => {

@@ -48,6 +48,9 @@ interface CoreIo {
   memberEmail: () => Promise<string | undefined>;
   /** The message that holds the widget. */
   widgetId: string;
+  /** Whether a browser sent the event, as Fetch Metadata says; a phone app's
+   *  own requests carry none. */
+  fromBrowser: boolean;
   /** What the card that asks before a member's first commit reads. */
   commitCredit?: CommitCreditCardPort;
 }
@@ -218,6 +221,13 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       }
       const asked = await askedMember(io);
       if (asked instanceof Response) return asked;
+      // A phone app opens links in the system browser, where GitHub's return
+      // would find no Rome session: Settings → Team there signs them in, and
+      // the link they make there answers this card.
+      if (!io.fromBrowser) {
+        const settings = asked.port.settings(asked.personId, io.widgetId);
+        if (settings) return { open: settings };
+      }
       const started = await asked.port.start(asked.personId, io.widgetId);
       if ("url" in started) return { open: started.url };
       if ("linked" in started) return { answer: LINKED_ANSWER };
@@ -478,6 +488,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
         sameOrigin: isSameOriginMutationRequest(c.req.raw),
         memberEmail: callerEmail,
         widgetId,
+        fromBrowser: !!c.req.header("sec-fetch-site"),
         ...(deps.commitCredit ? { commitCredit: deps.commitCredit } : {}),
         connections: async () => {
           const res = await deps.forward(

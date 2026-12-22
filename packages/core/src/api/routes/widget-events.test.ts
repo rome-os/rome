@@ -1206,6 +1206,10 @@ describe("an event on the card that asks before a member's first commit", () => 
         return linked ? { linked: true } : { url: "https://cloud.example/github?state=s" };
       },
       linked: async () => linked,
+      settings: (personId, widgetId) => {
+        started.push(`settings ${personId}:${widgetId}`);
+        return "https://lab.romeos.cc/settings/team";
+      },
     };
     return { credit, started };
   }
@@ -1231,6 +1235,18 @@ describe("an event on the card that asks before a member's first commit", () => 
     expect(forwarded).toEqual([]);
     const crossSite = await fire("m", { name: "connect" }, { "sec-fetch-site": "cross-site" });
     expect(crossSite.status).toBe(403);
+  });
+
+  it("sends a phone app's press to Settings → Team, where its browser signs in", async () => {
+    const { credit, started } = port();
+    const { fire } = withCard(credit);
+    const res = await fire(
+      "m",
+      { name: "connect" },
+      { "sec-fetch-site": "", origin: "http://localhost" },
+    );
+    expect(await res.json()).toEqual({ open: "https://lab.romeos.cc/settings/team" });
+    expect(started).toEqual(["settings mei:m"]);
   });
 
   it("answers the agent once the member's account is linked, and on Not this time", async () => {
