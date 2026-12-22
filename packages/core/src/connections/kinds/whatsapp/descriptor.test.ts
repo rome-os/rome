@@ -247,6 +247,27 @@ describe("whatsapp Talker fault mapping", () => {
     expect(faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
+  it("reports a reconnect that cannot open its socket, so the registry retries", async () => {
+    rs.useFakeTimers();
+    try {
+      const whatsapp = fakeWhatsApp();
+      const { faults } = startTalker(runtimeKit(), (auth) =>
+        whatsapp.sockets.length === 0
+          ? whatsapp.openSocket(auth)
+          : Effect.fail(new WhatsAppUnavailable({ message: "socket build failed", cause: null })),
+      );
+      await rs.advanceTimersByTimeAsync(0);
+      whatsapp.sockets[0]!.emit("connection.update", closed(500));
+      await rs.advanceTimersByTimeAsync(999);
+      expect(faults).toEqual([]);
+      await rs.advanceTimersByTimeAsync(1);
+      expect(faults).toHaveLength(1);
+      expect(faults[0]).toBeInstanceOf(Disconnected);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("reports no fault when it is stopped", async () => {
     const { talker, faults, socket } = startTalker();
     await socket();
