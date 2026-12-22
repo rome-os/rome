@@ -168,6 +168,7 @@ export function makeFakeActor(cred: Credential): FakeActor {
       return { ok: true };
     },
     pull: {
+      address: async () => "me@x.io",
       async list() {
         await actor.invoke({ operation: "pull" });
         return { refs: [] };

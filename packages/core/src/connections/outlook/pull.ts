@@ -172,6 +172,12 @@ export function outlookPull(
   };
 
   return {
+    async address(signal) {
+      const mine = await me(signal);
+      if (!mine) throw new PullFailed("Outlook", 404);
+      return mine;
+    },
+
     async list(ask) {
       const { limit = PAGE, cursor, signal } = ask;
       const mine = await me(signal);

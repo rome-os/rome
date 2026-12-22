@@ -483,7 +483,12 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
         ownerKey: owner,
       });
     }
-    const added = deps.items.settle(rows, kept, new Date(now()));
+    const added = deps.items.settle(
+      rows,
+      kept,
+      new Date(now()),
+      new Map(result.decisions.map(({ id, decision }) => [id, decision])),
+    );
     // Important items told only in the digest wait for it.
     const digestOnly = added
       .filter((item) => item.decision === "important" && settingOf(follows, item)?.now === false)

@@ -3114,17 +3114,17 @@ describe("always-on mail collector", () => {
       await rs.advanceTimersByTimeAsync(10 * 60_000);
       expect(s.triaged).toEqual([["waiting"]]);
       expect(s.turns).toHaveLength(1);
-      // A triaged event keeps its id, never its text.
+      // A triaged event keeps its id and what was decided, never its text.
       expect(
         s.testDb.db
           .select()
           .from(conciergeFollowInbox)
           .all()
-          .map((row) => [row.eventId, row.event]),
+          .map((row) => [row.eventId, row.event, row.decision]),
       ).toEqual([
-        ["told", null],
-        ["noise", null],
-        ["waiting", null],
+        ["told", null, "important"],
+        ["noise", null, "ignore"],
+        ["waiting", null, "important"],
       ]);
       s.stop();
     });

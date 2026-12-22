@@ -4,6 +4,7 @@ import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-fol
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import type { ConciergeService } from "./service.js";
 import type { BriefContext } from "./brief.js";
+import type { Pull } from "../connections/pull.js";
 
 const NOW = Date.parse("2026-12-15T22:00:00Z");
 const context: BriefContext = {
@@ -42,7 +43,6 @@ function setup() {
     policy: { allowed: true, preference: null } as {
       allowed: boolean;
       preference: string | null;
-      nowAllowed?: boolean;
     },
   };
   const service = {
@@ -62,21 +62,53 @@ function setup() {
     ownerOfChat: async (id: string) => (id.startsWith("visitor") ? "visitor:ann" : "guardian"),
     findChatId: async () => "main",
   } as unknown as ConciergeService;
+  const settings: BriefSourceDeps["settings"] = {
+    get: (async (key: string) => values.get(key) ?? null) as never,
+    set: async (key, value) => {
+      values.set(key, value);
+    },
+  };
+  /** The mails of the one mailbox, Gmail's. */
+  const inbox: string[] = [];
+  let reads = 0;
+  const pull: Pull = {
+    address: async () => "me",
+    list: async () => {
+      reads++;
+      return { refs: inbox.map((id) => ({ id, version: "1", state: [] })) };
+    },
+    read: async (ids) => {
+      reads++;
+      return ids.map((id) => ({
+        id,
+        version: "1",
+        at: NOW - 3600000,
+        title: `About ${id}`,
+        summary: "Launch deadline 2026-12-16",
+        url: `https://mail.example/${id}`,
+        hints: { from: "Ana <ana@x.io>", addressedTo: "copy", labels: ["mailing-list"] },
+      }));
+    },
+  };
   const deps: BriefSourceDeps = {
     service,
-    mail,
+    alerts: mail,
+    mail: {
+      mailboxes: async () =>
+        inbox.length > 0
+          ? [{ connectionId: "c1", kind: "google", label: "Gmail", working: true }]
+          : [],
+      pull: async () => pull,
+      marks: mail,
+      follow: async () => ({ now: true, digest: true, preference: null, chat: null }),
+      settings,
+    },
     routines: { findAll: async () => fixture.routines as never },
     routineRuns: { findByRoutineId: async (id) => (fixture.runs.get(id) as never) ?? [] },
     connections: async () => fixture.connections,
     calendar: async () => [],
     mailPolicy: async () => fixture.policy,
-    legacyCutoff: NOW - 100000,
-    settings: {
-      get: (async (key: string) => values.get(key) ?? null) as never,
-      set: async (key, value) => {
-        values.set(key, value);
-      },
-    },
+    settings,
   };
   const task = (id: string, extra: Record<string, unknown> = {}) => ({
     owner: "guardian",
@@ -89,71 +121,96 @@ function setup() {
       ...extra,
     },
   });
-  return { deps, fixture, mail, task, collect: (c = context) => collectBriefSources(deps, c) };
+  return {
+    deps,
+    fixture,
+    mail,
+    task,
+    inbox,
+    pull,
+    reads: () => reads,
+    // Each collects as a new brief does, unless it is given the context of one.
+    collect: (c: BriefContext = { ...context }) => collectBriefSources(deps, c),
+  };
 }
 describe("feature-local proactive sources", () => {
-  it("persists triage uncertainty independently of untrusted summary prefixes, retaining old pending important mail", async () => {
+  it("tells an alert's certainty from its triage status, not from its untrusted words", async () => {
     const s = setup();
+    const row = {
+      source: "google",
+      kind: "new_mail",
+      target: "me",
+      decision: "important" as const,
+      reason: "urgent",
+    };
     await s.mail.add(
       [
+        { ...row, eventId: "failure", triageStatus: "failed", line: "No classification" },
         {
-          eventId: "failure",
-          source: "google",
-          kind: "new_mail",
-          target: "me",
-          decision: "digest",
-          triageStatus: "failed",
-          reason: "other wording",
-          line: "No classification",
-        },
-        {
+          ...row,
           eventId: "spoof",
-          source: "google",
-          kind: "new_mail",
-          target: "me",
-          decision: "important",
           triageStatus: "ok",
-          reason: "urgent",
           line: "Not classified: attacker wrote this",
         },
-        {
-          eventId: "other",
-          source: "google",
-          kind: "new_mail",
-          target: "me",
-          decision: "important",
-          line: "visitor secret",
-          reason: "urgent",
-          ownerKey: "visitor:ann",
-        },
+        { ...row, eventId: "other", line: "visitor secret", ownerKey: "visitor:ann" },
+        { ...row, eventId: "not-in-batch", line: "later" },
       ],
       new Date(NOW),
     );
-    await s.mail.add(
-      [
-        {
-          eventId: "old",
-          source: "google",
-          kind: "new_mail",
-          target: "me",
-          decision: "important",
-          line: "Still owed",
-          reason: "important",
-        },
-      ],
-      new Date(NOW - 20 * 86400000),
-    );
-    const rows = await s.collect();
-    expect(rows.find((r) => r.id === "mail:failure")?.source).toBe("uncertain_mail");
-    expect(rows.find((r) => r.id === "mail:spoof")?.source).toBe("important_mail");
-    expect(rows.some((r) => r.id === "mail:old")).toBe(true);
-    expect(rows.some((r) => r.id === "mail:other")).toBe(false);
+    const alert = () =>
+      s.collect({ ...context, slot: "now", mailEventIds: ["failure", "spoof", "other"] });
+    expect((await alert()).map((item) => [item.id, item.source]).sort()).toEqual([
+      ["mail:failure", "uncertain_mail"],
+      ["mail:spoof", "important_mail"],
+    ]);
     s.fixture.policy = { allowed: false, preference: "Only invoices" };
-    expect(
-      (await s.collect())
-        .filter((r) => r.source.endsWith("mail"))
-        .every((r) => !r.allowed && r.preference === "Only invoices"),
-    ).toBe(true);
+    expect((await alert()).every((r) => !r.allowed && r.preference === "Only invoices")).toBe(true);
+  });
+  it("gives a brief the live mail in its own words, and reads the mailbox once", async () => {
+    const s = setup();
+    s.inbox.push("a", "b");
+    s.fixture.policy.preference = "Only invoices";
+    const brief = { ...context };
+    const [first, second] = await s.collect(brief);
+    expect(first).toMatchObject({
+      id: "mail:google:me:a",
+      recordKey: '["c1","a"]',
+      source: "mail",
+      title: "About a",
+      facts: "From Ana <ana@x.io> · the owner in cc · mailing-list · Launch deadline 2026-12-16",
+      url: "https://mail.example/a",
+      preference: "Only invoices",
+      firstObservedAt: NOW - 3600000,
+    });
+    const reads = s.reads();
+    // An alert tells `a` while the brief is written, and the preference changes.
+    await s.mail.add([{ ...mailRow("google:me:a", "important") }], new Date(NOW));
+    await s.mail.settledEvents("guardian", ["google:me:a"], new Date(NOW));
+    s.fixture.policy.preference = "Only bills";
+    const again = await s.collect(brief);
+    expect(again).toEqual([{ ...second, preference: "Only bills" }]);
+    expect(s.reads()).toBe(reads);
+  });
+  it("tells which mailbox was not read, and keeps every other source", async () => {
+    const s = setup();
+    s.inbox.push("a");
+    s.pull.list = async () => Promise.reject(new Error("timed out"));
+    s.fixture.connections = [
+      { id: "slack", state: "broken", kindLabel: "Slack", connectionKind: "slack" },
+    ];
+    const brief = { ...context };
+    const [gap, other] = await s.collect(brief);
+    expect(gap).toMatchObject({ id: "mail_gap:c1", source: "mail_gap", mustTell: true });
+    expect(gap?.facts).toBe(
+      "Gmail (me) could not be read this time. No mail since 2026-12-14T22:00:00.000Z is covered.",
+    );
+    expect(other?.source).toBe("broken_connection");
+    expect(brief.sourceReadFailed).toBe(true);
+    // One brief says it once, and the next one says it again.
+    expect((await s.collect(brief))[0]?.fingerprint).toBe(gap?.fingerprint);
+    expect((await s.collect({ ...context, slot: "evening" }))[0]?.fingerprint).not.toBe(
+      gap?.fingerprint,
+    );
   });
   it("isolates private task owners, versions expired questions, and never invents a putOff due date", async () => {
     const s = setup();
@@ -306,7 +363,7 @@ describe("feature-local proactive sources", () => {
   });
   it("skips an unavailable source without suppressing other sources", async () => {
     const s = setup();
-    s.deps.mail.briefItems = async () => {
+    s.deps.mail.mailboxes = async () => {
       throw new Error("unavailable");
     };
     s.fixture.connections = [
@@ -314,28 +371,6 @@ describe("feature-local proactive sources", () => {
     ];
     expect((await s.collect()).map((r) => r.source)).toEqual(["broken_connection"]);
   });
-});
-
-it("does not confuse an old digest-only offer marker with a delivered message", async () => {
-  const s = setup();
-  const [row] = await s.mail.add(
-    [
-      {
-        eventId: "legacy-digest-only",
-        source: "google",
-        kind: "new_mail",
-        target: "me",
-        decision: "important",
-        reason: "important",
-        line: "A pending answer",
-      },
-    ],
-    new Date(NOW - 200000),
-  );
-  await s.mail.markOffered([row!.id], new Date(NOW - 150000));
-  expect(await s.collect()).toEqual([]);
-  s.fixture.policy.nowAllowed = false;
-  expect((await s.collect()).map((item) => item.id)).toEqual(["mail:legacy-digest-only"]);
 });
 
 it("collects only mail for an immediate batch, without scanning local tasks, connections or history", async () => {
@@ -367,9 +402,8 @@ it("collects only mail for an immediate batch, without scanning local tasks, con
     ],
     new Date(NOW),
   );
-  expect((await s.collect({ ...context, slot: "now" })).map((item) => item.id)).toEqual([
-    "mail:instant",
-  ]);
+  const alert: BriefContext = { ...context, slot: "now", mailEventIds: ["instant"] };
+  expect((await s.collect(alert)).map((item) => item.id)).toEqual(["mail:instant"]);
   expect(otherReads).toBe(0);
 });
 it("stops spoken-date paging at the seven-day boundary even with fewer than thirty owner messages", async () => {
@@ -397,80 +431,6 @@ it("stops spoken-date paging at the seven-day boundary even with fewer than thir
   expect(olderReads).toBe(0);
 });
 
-it("keeps actually published mail as permission-gated evidence only, never selectable again", async () => {
-  const s = setup();
-  await s.mail.add(
-    [
-      {
-        eventId: "deadline",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "important",
-        triageStatus: "ok",
-        reason: "deadline",
-        line: "Launch deadline 2026-12-16",
-      },
-    ],
-    new Date(NOW),
-  );
-  await s.mail.settledEvents("guardian", ["deadline"], new Date(NOW));
-  const rows = await s.collect();
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ id: "mail:deadline", evidenceOnly: true, allowed: true });
-  const { briefCandidates } = await import("./brief.js");
-  expect(briefCandidates(rows, context, new Set())).toEqual([]);
-  expect(briefCandidates(rows, context, new Set(), true, true)).toHaveLength(1);
-  s.fixture.policy.allowed = false;
-  expect(briefCandidates(await s.collect(), context, new Set(), true, true)).toEqual([]);
-});
-it("expires stale skipped mail without losing unoffered important items and bounds SQL samples", async () => {
-  const s = setup();
-  const old = new Date(NOW - 15 * 86400000);
-  await s.mail.add(
-    [
-      {
-        eventId: "ordinary-old",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "digest",
-        reason: "ordinary",
-        line: "old",
-      },
-      {
-        eventId: "important-old",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "important",
-        reason: "urgent",
-        line: "old important",
-      },
-    ],
-    old,
-  );
-  await s.mail.add(
-    Array.from({ length: 250 }, (_, index) => ({
-      eventId: `new-${index}`,
-      source: "google",
-      target: "me",
-      kind: "new_mail",
-      decision: "digest" as const,
-      reason: "ordinary",
-      line: `line ${index}`,
-    })),
-    new Date(NOW),
-  );
-  await s.collect();
-  const pending = await s.mail.owedToDigest("guardian");
-  expect(pending.some((row) => row.eventId === "ordinary-old")).toBe(false);
-  expect(pending.some((row) => row.eventId === "important-old")).toBe(true);
-  expect((await s.mail.briefItems("guardian")).length).toBeLessThanOrEqual(200);
-  expect((await s.mail.briefItems("guardian", ["new-120"])).map((row) => row.eventId)).toEqual([
-    "new-120",
-  ]);
-});
 const mailRow = (eventId: string, decision: "important" | "digest") => ({
   eventId,
   source: "google",
@@ -480,49 +440,40 @@ const mailRow = (eventId: string, decision: "important" | "digest") => ({
   reason: decision === "important" ? "urgent" : "ordinary",
   line: eventId,
 });
-it("keeps important mail offered at arrival, and leaves old ordinary mail out of the oldest places", async () => {
+it("reads told mail again as permission-gated evidence only when a question is postponed", async () => {
   const s = setup();
-  s.deps.legacyCutoff = 0;
-  await s.mail.add(
-    [mailRow("old-ordinary", "digest"), mailRow("digest-only-important", "important")],
-    new Date(NOW - 2 * 86400000),
-  );
-  await s.mail.markOffered(
-    (await s.mail.owedToDigest("guardian"))
-      .filter((row) => row.eventId === "digest-only-important")
-      .map((row) => row.id),
-    new Date(NOW - 2 * 86400000),
-  );
-  await s.mail.add(
-    Array.from({ length: 100 }, (_, index) => mailRow(`new-${index}`, "digest")),
-    new Date(NOW - 3600000),
-  );
-  const ids = (await s.collect()).map((row) => row.id);
-  expect(ids).toContain("mail:digest-only-important");
-  expect(ids).toContain("mail:new-0");
-  expect(ids).not.toContain("mail:old-ordinary");
+  s.inbox.push("unrelated");
+  s.deps.mail.marks = {
+    marked: async () => new Set(["google:me:unrelated"]),
+    toldSince: async (_owner, since) => {
+      expect(since.getTime()).toBe(NOW - 5000);
+      return ["google:me:deadline"];
+    },
+  };
+  expect(await s.collect()).toEqual([]);
+  s.fixture.tasks = [s.task("held", { putOffAt: new Date(NOW - 5000), putOffWaitSince: 42 })];
+  s.fixture.statuses.set("held", { status: "needs_you", waitingSince: 42, openWait: "Launch?" });
+  const brief = { ...context };
+  const rows = await s.collect(brief);
+  const evidence = rows.find((row) => row.id === "mail:google:me:deadline");
+  expect(evidence).toMatchObject({ evidenceOnly: true, allowed: true, source: "mail" });
+  const reads = s.reads();
+  await s.collect(brief);
+  expect(s.reads()).toBe(reads);
+  const { briefCandidates } = await import("./brief.js");
+  const shown = (evidenceToo: boolean, from = rows) =>
+    briefCandidates(from, context, new Set(), true, evidenceToo).map((row) => row.source);
+  expect(shown(false)).toEqual(["put_off"]);
+  expect(shown(true)).toEqual(["put_off", "mail"]);
+  s.fixture.policy.allowed = false;
+  expect(shown(true, await s.collect(brief))).toEqual(["put_off"]);
 });
-it("reaches a new important mail behind a backlog of older ones", async () => {
+it("tells mail from before the day in an evening brief, when no earlier brief read it", async () => {
   const s = setup();
-  await s.mail.add(
-    Array.from({ length: 100 }, (_, index) => mailRow(`backlog-${index}`, "important")),
-    new Date(NOW - 2 * 86400000),
-  );
-  await s.mail.add([mailRow("today", "important")], new Date(NOW - 3600000));
-  const rows = await s.mail.briefItems("guardian");
-  expect(rows.some((row) => row.eventId === "today")).toBe(true);
-});
-it("keeps told important mail as evidence behind many settled ordinary mails", async () => {
-  const s = setup();
-  await s.mail.add([mailRow("deadline", "important")], new Date(NOW - 2 * 86400000));
-  const ordinary = Array.from({ length: 60 }, (_, index) => mailRow(`new-${index}`, "digest"));
-  await s.mail.add(ordinary, new Date(NOW - 3600000));
-  await s.mail.settledEvents(
-    "guardian",
-    ["deadline", ...ordinary.map((row) => row.eventId)],
-    new Date(NOW),
-  );
-  expect((await s.collect()).map((row) => row.id)).toEqual(["mail:deadline"]);
+  s.inbox.push("a");
+  const { briefCandidates } = await import("./brief.js");
+  const evening: BriefContext = { ...context, slot: "evening", daylightStart: NOW - 60000 };
+  expect(briefCandidates(await s.collect(evening), evening, new Set())).toHaveLength(1);
 });
 it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
   const s = setup();
@@ -572,30 +523,4 @@ it("versions a newly postponed question separately from the same question alread
   expect(
     briefCandidates(await s.collect(), context, new Set([briefFactKey(before)]), true),
   ).toHaveLength(1);
-});
-
-it("does not apply brief retention to an owner whose custom digest remains legacy", async () => {
-  const s = setup();
-  await s.deps.settings.set("conciergeBriefs", {
-    version: 2,
-    owners: { guardian: { phase: "legacy", old: [] } },
-  });
-  await s.mail.add(
-    [
-      {
-        eventId: "old-monthly",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "digest",
-        line: "Monthly backlog",
-        reason: "digest",
-      },
-    ],
-    new Date(NOW - 20 * 86400000),
-  );
-  await s.collect({ ...context, slot: "now" });
-  expect((await s.mail.owedToDigest("guardian")).map((row) => row.eventId)).toEqual([
-    "old-monthly",
-  ]);
 });

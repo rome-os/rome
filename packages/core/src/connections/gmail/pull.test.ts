@@ -36,6 +36,13 @@ function pullOf(answers: Record<string, unknown>) {
 }
 
 describe("Gmail pull", () => {
+  it("names its account as Gmail does, in lower case", async () => {
+    const { pull, request } = pullOf({});
+    expect(await pull.address(signal)).toBe("me@x.io");
+    await pull.address(signal);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("lists the inbox first, then received mail outside it, and says which is which", async () => {
     const { pull, request } = pullOf({ "/messages": { data: { messages: [{ id: "a" }] } } });
     const ask = { since: 10_500, until: 20_900, limit: 5, signal };

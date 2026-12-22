@@ -1052,6 +1052,8 @@ export const conciergeFollowInbox = sqliteTable(
     event: text("event", { mode: "json" }).$type<Record<string, unknown>>(),
     receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
     triagedAt: integer("triaged_at", { mode: "timestamp_ms" }),
+    /** What triage decided. A brief leaves out what it ignored. Null while the event waits. */
+    decision: text("decision", { enum: ["important", "digest", "ignore"] }),
   },
   (table) => [
     uniqueIndex("idx_concierge_follow_inbox_owner_event").on(table.ownerKey, table.eventId),

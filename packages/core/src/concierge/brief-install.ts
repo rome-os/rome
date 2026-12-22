@@ -15,6 +15,7 @@ import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import { parseFollowRules, readFollowing, settingOfItem } from "./follow-settings.js";
+import { type BriefMailDeps, briefMailSettled } from "./brief-mail.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
 import type { BriefCandidate, BriefContext, BriefSlot } from "./brief.js";
@@ -29,6 +30,8 @@ export interface BriefInstallDeps {
   actions: { register(action: Action): void };
   repository: ConciergeBriefsRepository;
   mail: ConciergeFollowItemsRepository;
+  mailboxes: BriefMailDeps["mailboxes"];
+  pull: BriefMailDeps["pull"];
   timezone(owner: string): Promise<string>;
   connections(): Promise<
     { id: string | null; state: string | null; kindLabel: string; connectionKind: string }[]
@@ -68,6 +71,22 @@ export async function prepareConciergeBriefs(
     const row = await deps.routines.findByKey(briefRoutineKey(context.owner, context.slot));
     return row?.actionName === BRIEF_ACTION && row.enabled === true;
   };
+  const mail: BriefMailDeps = {
+    mailboxes: deps.mailboxes,
+    pull: deps.pull,
+    marks: deps.mail,
+    settings: deps.settings,
+    follow: async (owner, source, address) => {
+      const { follows } = await readFollowing(deps.settings);
+      const settings =
+        address === undefined
+          ? Object.entries(follows[owner] ?? {}).flatMap(([key, setting]) =>
+              key === source || key.startsWith(`${source}:`) ? setting : [],
+            )
+          : [settingOfItem(follows, owner, { source, target: address })];
+      return settings.find((setting) => setting?.digest && !setting.off && !setting.ended);
+    },
+  };
   const runtime = new ConciergeBriefRuntime({
     repository: deps.repository,
     mainChat: (owner) => service.ensureChatId(owner),
@@ -76,13 +95,13 @@ export async function prepareConciergeBriefs(
       collectBriefSources(
         {
           service,
-          mail: deps.mail,
+          alerts: deps.mail,
+          mail,
           routines: deps.routines,
           routineRuns: deps.routineRuns,
           connections: deps.connections,
           calendar: deps.calendar,
           stoppedChats: deps.stoppedChats,
-          legacyCutoff: migration.cutoff,
           settings: deps.settings,
           mailPolicy: async (source, target, owner, exit) => {
             const { follows } = await readFollowing(deps.settings);
@@ -90,7 +109,6 @@ export async function prepareConciergeBriefs(
             return {
               allowed: !!setting && !setting.off && setting[exit === "now" ? "now" : "digest"],
               preference: setting?.preference ?? null,
-              nowAllowed: setting?.now !== false,
             };
           },
         },
@@ -111,7 +129,7 @@ export async function prepareConciergeBriefs(
       }),
     messageExists: async (chatId, id) =>
       (await service.deps.webchatRepo.getReplyTarget(chatId, id))?.role === "assistant",
-    onSettled: async (context, items, passedOver) => {
+    onSettled: async (context, items) => {
       for (const item of items) {
         const match = /^task:([^:]+):no_response:(\d+)$/.exec(item.id);
         if (match)
@@ -119,11 +137,10 @@ export async function prepareConciergeBriefs(
       }
       await deps.mail.settledEvents(
         context.owner,
-        [...items.map((item) => item.id), ...passedOver]
-          .filter((id) => id.startsWith("mail:"))
-          .map((id) => id.slice(5)),
+        items.flatMap(({ id }) => (id.startsWith("mail:") ? id.slice(5) : [])),
         new Date(),
       );
+      if (context.mail) await briefMailSettled(mail, context.owner, context.mail);
     },
   });
   service.briefPublisher = runtime;

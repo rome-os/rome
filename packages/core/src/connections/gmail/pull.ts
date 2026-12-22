@@ -198,6 +198,12 @@ export function gmailPull(
   };
 
   return {
+    async address(signal) {
+      const mine = await me(signal);
+      if (!mine) throw new PullFailed("Gmail", 404);
+      return mine;
+    },
+
     async list(ask) {
       const { limit = PAGE, cursor, signal } = ask;
       if (ask.find) return search(ask.find, ask);
