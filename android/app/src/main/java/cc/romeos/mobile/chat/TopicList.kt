@@ -37,6 +37,9 @@ object TopicList {
         return Groups(current, channels, older)
     }
 
+    /** The topic chats a message can go to, in the list's order. A chat on a connection reads only. */
+    fun sendable(chats: List<ConciergeChat>): List<ConciergeChat> = chats.filter { !it.main && !it.archived && !it.channels && it.connection == null }
+
     /** A folded list keeps only the open chat, so it stays reachable. */
     fun foldedRows(chats: List<ConciergeChat>, openId: String?): List<ConciergeChat> = chats.filter { it.id == openId }
 

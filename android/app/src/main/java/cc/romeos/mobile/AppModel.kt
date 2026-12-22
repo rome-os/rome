@@ -2,6 +2,7 @@ package cc.romeos.mobile
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -16,6 +17,7 @@ import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.KeystoreStore
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.chat.DraftStore
+import cc.romeos.mobile.chat.IncomingShare
 import cc.romeos.mobile.chat.TranscriptCache
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ApiException
@@ -29,6 +31,7 @@ import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
 import cc.romeos.mobile.ui.AppWebView
+import cc.romeos.mobile.ui.AttachmentReader
 import cc.romeos.mobile.ui.DiagramRenderer
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
@@ -210,6 +213,38 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         _stackGame.value = null
     }
 
+    private val _share = MutableStateFlow<IncomingShare?>(null)
+    /**
+     * What another app shared, until the guardian picks the chat it goes to. It waits for the
+     * sign-in, the AI data consent and the Rome's open; a newer share takes its place.
+     */
+    val share: StateFlow<IncomingShare?> = _share.asStateFlow()
+    private var shareRead: Job? = null
+
+    private val _severalRomes = MutableStateFlow(false)
+    /** The account has more than one Rome of its own, so the chat list for a share says which one is open. */
+    val severalRomes: StateFlow<Boolean> = _severalRomes.asStateFlow()
+
+    fun receiveShare(intent: Intent) {
+        shareRead?.cancel()
+        shareRead = viewModelScope.launch {
+            _share.value = withContext(Dispatchers.IO) { IncomingShare.of(getApplication(), intent) } ?: return@launch
+            closeGame()
+        }
+    }
+
+    fun dropShare() {
+        _share.value = null
+    }
+
+    /** Puts what was shared into the chat's composer, unsent: a new chat's for a null `chatId`. */
+    fun sendShareTo(workspace: Workspace, chatId: String?) {
+        val shared = _share.value ?: return
+        _share.value = null
+        val reader = AttachmentReader(getApplication(), workspace.drafts)
+        workspace.openForShare(chatId)?.composer?.receive(shared.text, shared.photos, shared.files, reader::read)
+    }
+
     /** Opens the Rome on screen again, as it opened: after an upgrade from the update page. */
     private var reopen: (() -> Unit)? = null
 
@@ -245,9 +280,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // One from the drawer refreshes the Chat on screen in place; one from the page, or one that
         // landed while no Chat could open, opens the Rome again.
         romeUpdate.onFinished = { background -> if (background && _phase.value is Phase.Ready) refreshAfterUpgrade() else reopen?.invoke() }
-        // While the update page or the consent page covers Chat, nothing in it is marked read.
+        // While the update page, the consent page or a share's chat list covers Chat, nothing in it is marked read.
         viewModelScope.launch {
-            combine(romeUpdate.status.map { it.blocking }, aiConsent.given) { blocking, given -> blocking || !given }
+            combine(romeUpdate.status.map { it.blocking }, aiConsent.given, share) { blocking, given, shared -> blocking || !given || shared != null }
                 .distinctUntilChanged()
                 .collect { covered -> (_phase.value as? Phase.Ready)?.workspace?.cover(covered) }
         }
@@ -446,6 +481,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Opens a Rome from Rome Cloud's list, or shows what the account waits on. */
     private fun take(instances: List<CloudInstance>) {
+        _severalRomes.value = instances.count { !it.isVisitor } > 1
         // The Rome opened last moved to another address: what was kept and typed for it (in the
         // preview too, which closes first, so its writes land) goes along, before the sweep.
         val record = lastOpened.record
@@ -675,7 +711,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             romeUpdate.waitForFirstAnswer(UPDATE_CHECK_HOLD_MILLIS)
             // Replaced meanwhile (a sign-out, another Rome, a reopen): this one never shows.
             currentCoroutineContext().ensureActive()
-            workspace.cover(romeUpdate.status.value.blocking || !aiConsent.given.value)
+            workspace.cover(romeUpdate.status.value.blocking || !aiConsent.given.value || share.value != null)
             retries = 0
             _phase.value = Phase.Ready(workspace)
             shown = true

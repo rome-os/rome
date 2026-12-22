@@ -82,8 +82,16 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 if (shown != null) {
                     // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
                     val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
-                    AnimatedContent(targetState = agreed, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "ai-consent") { given ->
-                        if (given) PictureViewerHost { ChatShell(shown, app = model) } else AiConsentPage(shown, model)
+                    // A share from another app picks its chat first. It takes the chat's place, with every sheet
+                    // and viewer open over it: a page only drawn over them would come up under a sheet.
+                    val share by model.share.collectAsStateWithLifecycle()
+                    val page = if (!agreed) RomePage.Consent else if (share != null) RomePage.SendTo else RomePage.Chat
+                    AnimatedContent(targetState = page, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") {
+                        when (it) {
+                            RomePage.Consent -> AiConsentPage(shown, model)
+                            RomePage.SendTo -> SendToPage(shown, model)
+                            RomePage.Chat -> PictureViewerHost { ChatShell(shown, app = model) }
+                        }
                     }
                 } else when (val current = phase) {
                     Phase.Starting, is Phase.Connecting -> Opening()
@@ -116,6 +124,8 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
         model.update?.let { UpdateSheet(it) }
     }
 }
+
+private enum class RomePage { Consent, SendTo, Chat }
 
 @StringRes
 fun errorText(error: AuthError?): Int = when (error) {

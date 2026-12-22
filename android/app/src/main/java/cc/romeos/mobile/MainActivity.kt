@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
             model.completeSignIn(data)
             return
         }
+        // Opened again from Recents, the task still has the share that started it.
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) model.receiveShare(intent)
         // Debug builds: `adb shell am start ... --es localOrigin <url> --es localUser <id> --es localPassword <pw>`
         // opens a local Rome with its test guardian, agreed to the AI data consent unless `--es aiConsent ask`.
         if (BuildConfig.DEBUG) {

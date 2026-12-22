@@ -23,6 +23,7 @@ import cc.romeos.mobile.chat.ChatLink
 import cc.romeos.mobile.chat.ChatLinks
 import cc.romeos.mobile.chat.FileOpening
 import cc.romeos.mobile.chat.LinkedFile
+import cc.romeos.mobile.chat.shareSheet
 import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.RomeJson
@@ -210,9 +211,9 @@ internal fun openInApp(context: Context, source: LinkedFile, file: File, shareOn
             else -> "application/octet-stream"
         }
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    val share = Intent.createChooser(
+    val share = shareSheet(
+        context,
         Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        null,
     )
     if (!shareOnly) {
         try {

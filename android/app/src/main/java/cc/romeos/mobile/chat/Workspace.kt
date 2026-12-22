@@ -804,6 +804,16 @@ class Workspace(
         _current.value?.prefill(prompt)
     }
 
+    /** Opens the chat the guardian picked for what another app shared: a new chat's blank page for null. */
+    fun openForShare(chatId: String?): ChatStore? {
+        closeSettings()
+        closeChatSettings()
+        // The share goes to the chat, not to a reply chain left open in it.
+        _current.value?.closeThread()
+        if (chatId == null) newChat() else open(chatId)
+        return _current.value
+    }
+
     /**
      * The Rome restarted on a new release, after an upgrade from this phone: every store reads again
      * from the new process, and the live socket starts over. Settings' version is read again.

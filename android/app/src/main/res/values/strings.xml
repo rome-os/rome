@@ -49,6 +49,7 @@
     <string name="message_in">Message in %1$s</string>
     <string name="reply_to_task">Reply to this task</string>
     <string name="message_in_thread">Message in thread</string>
+    <!-- An empty composer in a topic chat: the chat's name. -->
     <string name="close_reply_chain">Close reply chain</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
@@ -700,6 +701,10 @@
     <string name="search_none">No matching messages</string>
     <string name="search_none_hint">Try a different word.</string>
     <string name="search_failed">Could not search messages</string>
+    <!-- The chat list for what another app shared. With several Romes on the account its title names the open one. -->
+    <string name="send_to">Send to</string>
+    <string name="send_to_rome">Send to %1$s</string>
+    <string name="no_matching_chats">No matching chats</string>
 
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">Scheduled routine</string>

@@ -34,8 +34,8 @@ internal class ComposerState(
     /** A text was put in from outside ([prefill]): the field takes the keyboard once, then [focusTaken]. */
     var wantsFocus by mutableStateOf(false)
         private set
-    /** A text put in before the draft was read: it goes after what the draft holds. */
-    private var waiting: String? = null
+    /** What was put in before the draft was read: it goes after what the draft holds. */
+    private val waiting = mutableListOf<() -> Unit>()
     val files = ComposerFiles(discard = { drafts?.discard(it) })
     val draft get() = Draft(text, files.picked, replyTo)
 
@@ -76,10 +76,8 @@ internal class ComposerState(
                         replace(live)
                         lastSnapshot = live
                     }
-                    waiting?.let {
-                        waiting = null
-                        prefill(it)
-                    }
+                    waiting.forEach { it() }
+                    waiting.clear()
                     scope.launch { snapshotFlow { draft }.collect(::save) }
                 }
                 // The live draft works offline. Only the server's first page can confirm a send.
@@ -123,11 +121,22 @@ internal class ComposerState(
      */
     fun prefill(value: String) {
         if (!canEdit) {
-            waiting = waiting?.let { cc.romeos.mobile.apps.ComposerPrefill.merged(it, value) } ?: value
+            waiting += { prefill(value) }
             return
         }
         text = cc.romeos.mobile.apps.ComposerPrefill.merged(text, value)
         wantsFocus = true
+    }
+
+    /** Puts in what another app shared, unsent, after what the composer holds. Before the draft is read it waits for it. */
+    fun <T> receive(text: String?, photos: List<T>, files: List<T>, read: suspend (T, photo: Boolean) -> Picked) {
+        if (!canEdit) {
+            waiting += { receive(text, photos, files, read) }
+            return
+        }
+        if (photos.isNotEmpty()) pick(photos, photos = true) { read(it, true) }
+        if (files.isNotEmpty()) pick(files, photos = false) { read(it, false) }
+        text?.let(::prefill)
     }
 
     /** The field took the keyboard for the text put in: coming back to the chat later does not again. */

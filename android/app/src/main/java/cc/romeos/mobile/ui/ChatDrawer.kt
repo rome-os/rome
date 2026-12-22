@@ -80,8 +80,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** The icon column of every row, as wide as the Chat row's icon, so every name starts on one line. */
-private val ICON_COLUMN = 22.dp
-private val ROW_SHAPE = RoundedCornerShape(14.dp)
+internal val ICON_COLUMN = 22.dp
+internal val ROW_SHAPE = RoundedCornerShape(14.dp)
 
 /**
  * The drawer, as iOS draws it (`DrawerView`): the Search field, Chat, then the topic chats under a header that
@@ -422,21 +422,7 @@ private fun TopicRow(
                 }
                 .padding(horizontal = 12.dp),
         ) {
-            Box(Modifier.width(ICON_COLUMN), contentAlignment = Alignment.Center) {
-                val sub = MaterialTheme.colorScheme.onSurfaceVariant
-                when {
-                    chat.connection != null -> Box {
-                        ChannelMark(workspace, chat.connection, tinted = true)
-                        if (pinned) PinCorner(selected, Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp))
-                    }
-                    chat.appId != null -> Box {
-                        AppIcon(workspace, chat.appId, if (chat.appMain) chat.name else chat.appId, 20.dp)
-                        if (pinned) PinCorner(selected, Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp))
-                    }
-                    pinned -> Icon(RomeIcons.Pin, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
-                    else -> Icon(RomeIcons.Tag, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
-                }
-            }
+            TopicMark(workspace, chat, pinned, selected)
             Text(
                 topicTitle(chat),
                 fontSize = 16.sp,
@@ -477,9 +463,29 @@ private fun rowActions(
     return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }, delete)
 }
 
+/** A topic chat's mark in the icon column: `#`, a pin, or its app's or platform's icon, with a small pin on its corner. */
+@Composable
+internal fun TopicMark(workspace: Workspace, chat: ConciergeChat, pinned: Boolean, selected: Boolean = false) {
+    Box(Modifier.width(ICON_COLUMN), contentAlignment = Alignment.Center) {
+        val sub = MaterialTheme.colorScheme.onSurfaceVariant
+        when {
+            chat.connection != null -> Box {
+                ChannelMark(workspace, chat.connection, tinted = true)
+                if (pinned) PinCorner(selected, Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp))
+            }
+            chat.appId != null -> Box {
+                AppIcon(workspace, chat.appId, if (chat.appMain) chat.name else chat.appId, 20.dp)
+                if (pinned) PinCorner(selected, Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp))
+            }
+            pinned -> Icon(RomeIcons.Pin, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
+            else -> Icon(RomeIcons.Tag, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
 /** A topic chat's name in the drawer; one with none yet is "New chat". */
 @Composable
-private fun topicTitle(chat: ConciergeChat): String = chat.name.trim().ifEmpty { stringResource(R.string.new_chat) }
+internal fun topicTitle(chat: ConciergeChat): String = chat.name.trim().ifEmpty { stringResource(R.string.new_chat) }
 
 /** Channels, Older and Archived: a chevron in the icon column that turns as the group opens in place, then the name and how many chats it holds, muted. */
 @Composable
