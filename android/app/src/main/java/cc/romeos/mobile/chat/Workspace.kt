@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.agent.AgentLists
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.agent.OutputsStore
 import cc.romeos.mobile.agent.TaskLinkStore
@@ -107,7 +108,7 @@ class Workspace(
     /**
      * The pages over the chat on screen and its Agent or Search page, bottom to top, each over the
      * one it was opened from: the Apps page, task chats, apps and dashboard pages full screen, an
-     * app's main chat. A page opens on top ([push]) and only back takes it off: opening never cuts
+     * app's main chat and its Agent page. A page opens on top ([push]) and only back takes it off: opening never cuts
      * the stack, so back always walks through every page opened. A chat is one store wherever it
      * shows, on the stack more than once too, the chat on screen included.
      */
@@ -266,14 +267,21 @@ class Workspace(
      * never leaves the guardian without Apps. `refresh` reads a known identity again.
      */
     private fun readAccount(refresh: Boolean = false) {
-        if (closed || (!refresh && (_account.value != null || accountRead?.isActive == true))) return
+        if (closed || (!refresh && (accountRead?.isActive == true || (_account.value != null && !appsUnread())))) return
         accountRead?.cancel()
         accountRead = scope.launch {
-            val identity = runCatching { api.account() }.getOrNull()
-            ensureActive()
-            if (!closed && identity != null) _account.value = identity
+            if (refresh || _account.value == null) {
+                val identity = runCatching { api.account() }.getOrNull()
+                ensureActive()
+                if (!closed && identity != null) _account.value = identity
+            }
+            // An app chat goes by its app's name and tells whether the app has a page to open.
+            if (appsUnread()) readApps()
         }
     }
+
+    /** Only the guardian's apps are read ahead, as on iOS. */
+    private fun appsUnread() = _account.value?.guardian == true && _apps.value == null
 
     /** The drawer or pinned list owns this loop only while it is visible. */
     internal suspend fun watchChatList() {
@@ -494,12 +502,12 @@ class Workspace(
     }
 
     /** A tab shown before its subscription returns must catch up over HTTP. */
-    private fun refreshAgentTab(tab: AgentTab?) {
+    private fun refreshAgentTab(tab: AgentTab?, tasks: TaskListStore? = _tasks.value, outputs: OutputsStore? = _outputs.value) {
         when (tab) {
-            AgentTab.Tasks -> _tasks.value?.let {
+            AgentTab.Tasks -> tasks?.let {
                 if (it.state.value.failed || live.awaitingConfirmation(LiveTopic.tasks(it.chatId))) it.read()
             }
-            AgentTab.Outputs -> _outputs.value?.let {
+            AgentTab.Outputs -> outputs?.let {
                 if (it.state.value.failed || live.awaitingConfirmation(LiveTopic.chat(it.chatId))) it.read()
             }
             null -> Unit
@@ -510,6 +518,22 @@ class Workspace(
         _agentPage.value = null
         _outputs.value?.stop()
     }
+
+    /**
+     * Opens the Agent page of an app's main chat over it, on `tab`; on the page already, shows that
+     * tab. Nothing once the chat has left the top.
+     */
+    fun openAppAgent(chat: Screen.AppChat, tab: AgentTab) {
+        val top = _pages.value.lastOrNull()
+        val open = top is Screen.AppAgent && top.over == chat
+        if (!open && top != chat) return
+        refreshAgentTab(tab, chat.lists.tasks, chat.lists.outputs)
+        chat.lists.outputs.start()
+        _agentTab.value = tab
+        if (!open) push(Screen.AppAgent(chat))
+    }
+
+    fun closeAppAgent(page: Screen.AppAgent) = setPages(_pages.value.filterNot { it == page })
 
     private val _chatSettings = MutableStateFlow<ChatSettingsSession?>(null)
     /** A chat's Settings open over the shell, with their unsaved edits; null while closed. Kept here, they outlive Activity recreation. */
@@ -684,6 +708,11 @@ class Workspace(
         _task.value = next.lastOrNull { it is Screen.Task }?.chat
         val kept = next.mapNotNull { it.chat }.toSet() + listOfNotNull(_current.value)
         old.mapNotNull { it.chat }.distinct().filter { it !in kept }.forEach { it.stop() }
+        val lists = next.mapNotNull { (it as? Screen.AppChat)?.lists }.toSet()
+        old.mapNotNull { (it as? Screen.AppChat)?.lists }.distinct().filter { it !in lists }.forEach { it.stop() }
+        // Outputs are read only while an Agent page shows them.
+        val reading = next.mapNotNull { (it as? Screen.AppAgent)?.over?.lists }.toSet()
+        lists.filter { it !in reading }.forEach { it.outputs.stop() }
         if (old.any { it is Screen.Task } && next.none { it is Screen.Task }) refreshAgentTab(_agentPage.value)
     }
 
@@ -772,7 +801,10 @@ class Workspace(
         val held = (listOfNotNull(_current.value) + pages.mapNotNull { it.chat }).firstOrNull { it.concierge && it.sessionId == chatId }
         if (held != null && shownOrUnder { it.chat === held }) return then(held)
         val store = held ?: ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
-        push(Screen.AppChat(store, app))
+        // The same chat further down has its lists already.
+        val lists = pages.firstNotNullOfOrNull { (it as? Screen.AppChat)?.takeIf { page -> page.store === store }?.lists }
+            ?: AgentLists(TaskListStore(chatId, api, live, scope).also { it.start() }, OutputsStore(chatId, api, live, scope))
+        push(Screen.AppChat(store, app, lists))
         if (held == null) store.start(visibility = visibility(store))
         then(store)
     }
@@ -913,6 +945,7 @@ class Workspace(
         connections.stop()
         _current.value?.stop()
         _pages.value.mapNotNull { it.chat }.distinct().forEach { it.stop() }
+        _pages.value.forEach { (it as? Screen.AppChat)?.lists?.stop() }
         _search.value?.stop()
         _tasks.value?.stop()
         _taskLinks.value?.stop()

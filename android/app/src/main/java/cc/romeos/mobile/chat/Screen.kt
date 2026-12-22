@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.agent.AgentLists
 import cc.romeos.mobile.apps.AppPage
 import cc.romeos.mobile.net.InstalledApp
 
@@ -7,7 +8,7 @@ import cc.romeos.mobile.net.InstalledApp
  * A screen on the shell's back stack, bottom to top: the Concierge chat, the Agent page or the
  * Search page over it, then the pages opened from there, each over the one it was opened from
  * (`Workspace.pages`): the Apps page, task chats, apps and dashboard pages full screen, and an
- * app's main chat. A chat's key holds its store, so a screen that leaves keeps drawing its own
+ * app's main chat with its Agent page. A chat's key holds its store, so a screen that leaves keeps drawing its own
  * chat while it animates away. A page's key is also its own `layer`: the same chat or app can be
  * on the stack more than once, each time its own entry, with its own saved state. The stack
  * lives as long as the open Rome, as the stores do: nothing of it is saved for after the app's
@@ -30,7 +31,10 @@ sealed interface Screen {
     data class Web(val page: AppPage, val layer: Long = nextLayer()) : Screen
 
     /** An app's main chat, over the app its chat button or Ask Rome opened it from. */
-    data class AppChat(val store: ChatStore, val app: InstalledApp, val layer: Long = nextLayer()) : Screen
+    data class AppChat(val store: ChatStore, val app: InstalledApp, val lists: AgentLists, val layer: Long = nextLayer()) : Screen
+
+    /** The Agent page of an app's main chat, over that chat ([AppChat]). */
+    data class AppAgent(val over: AppChat, val layer: Long = nextLayer()) : Screen
 
     /** The chat this screen shows, if it shows one. */
     val chat: ChatStore?

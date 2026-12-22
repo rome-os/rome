@@ -3,17 +3,25 @@ package cc.romeos.mobile.ui
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.agent.ActivityLine
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +52,36 @@ class ChatHeaderTest {
             assertTrue(layout(title).isLineEllipsized(0))
             val count = layout(" +12")
             assertTrue(count.getLineRight(0) <= count.size.width)
+        }
+    }
+
+    @Test fun anAppChatShowsItsAppAndATapOpensTheAppNotTheAgentPage() {
+        val opened = mutableListOf<String>()
+        var opens by mutableStateOf(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme {
+                    FloatingChatHeader(
+                        name = "Habits",
+                        line = null,
+                        topic = "Habits",
+                        needsYou = false,
+                        onMenu = { opened += "back" },
+                        onAgent = { opened += "agent" },
+                        tile = { size -> Box(Modifier.size(size).testTag("icon")) },
+                        onOpenApp = if (opens) { { opened += "app" } } else null,
+                        backs = true,
+                    )
+                }
+            }
+            compose.onNodeWithTag("icon", useUnmergedTree = true).assertExists()
+            compose.onNodeWithContentDescription("Habits").performClick()
+            // A stopped app has no page: the Agent page.
+            opens = false
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Habits").performClick()
+            compose.onNodeWithContentDescription("Back").performClick()
+            assertEquals(listOf("app", "agent", "back"), opened)
         }
     }
 
