@@ -20,6 +20,7 @@
 import { z } from "zod";
 import { createGmailActor } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
+import { createShopifyActor } from "../shopify/api.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
   clearGithubShellIntegrationForProvider,
@@ -238,8 +239,8 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
 };
 
 /**
- * Custody for a Rome Cloud-OAuth provider: the tmpfs token file (github/shopify) and
- * the `gh`/git shell auth (github only). The connection store calls it after each
+ * Custody for a Rome Cloud-OAuth provider: the tmpfs token file and
+ * the `gh`/git shell auth, both for GitHub only. The connection store calls it after each
  * committed save, so the copies follow the authorized grant. The token file comes
  * first, so its readers need not wait on gh, which can take seconds to log in. A
  * throw makes the store clear the copies; clear reads the token file before
@@ -248,7 +249,7 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
 function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   return {
     async sync(material, profile) {
-      await syncProviderTokenFile(provider, material, parseOAuthProviderProfile(provider, profile));
+      await syncProviderTokenFile(provider, material);
       await syncGithubShellIntegrationForProvider(provider, material, profile);
     },
     async clear() {
@@ -259,11 +260,13 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
 }
 
 /** Providers whose grant only a Core-only Actor may use, so approval-gated
- *  operations (mail sends, Notion trash and comments) can't be bypassed. */
+ *  operations (mail sends, Notion trash and comments) and each service's call
+ *  rules can't be bypassed. */
 const CORE_ONLY_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
   google: createGmailActor,
   microsoft: createOutlookActor,
   notion: createNotionActor,
+  shopify: createShopifyActor,
 };
 
 /** Human-facing provider labels for the setup's success view. */
@@ -399,8 +402,8 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. Google, Microsoft and Notion use Core-only
- * Actors; the other providers keep grant-state-driven token-file and shell custody.
+ * Build one Rome Cloud-OAuth grant. Google, Microsoft, Notion and Shopify use
+ * Core-only Actors; GitHub keeps grant-state-driven token-file and shell custody.
  *
  * `setupDeps` attaches the setup (the redirect cutover) to the
  * grant's scheme. Omitted in tests that exercise connection state only;

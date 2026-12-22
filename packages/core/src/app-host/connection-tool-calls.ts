@@ -13,13 +13,13 @@ import {
   registerOutlookWatchActionProxy,
 } from "../connections/outlook/watch.js";
 import { SERVICE_TOOLS } from "../connections/service-tools.js";
-import { registerConnectionTools, toolAction } from "../connections/tool.js";
+import { registerConnectionTools } from "../connections/tool.js";
 
 const METHOD = "connectionTool.execute";
 const paramsSchema = z
   .object({
     name: z.enum([
-      ...SERVICE_TOOLS.map((tool) => toolAction(tool.name)),
+      ...SERVICE_TOOLS.map((tool) => tool.name),
       "core:source_records_query",
       "core:source_record_detail",
       GMAIL_WATCH_ACTION,

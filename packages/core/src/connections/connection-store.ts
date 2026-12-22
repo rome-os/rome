@@ -11,7 +11,7 @@ import type { ConnectionId, GrantCustody, SecretRecord } from "./types.js";
 /**
  * Connections as the registry keeps them: the repository, plus the copies of a
  * credential that a consumer outside Rome's process reads (a kind's
- * `custody`: GitHub's token file and shell auth, Shopify's token file). The
+ * `custody`: GitHub's token file and shell auth). The
  * registry only decides what to save; each committed save brings the copies
  * in step with it, so they never run ahead of the database.
  *

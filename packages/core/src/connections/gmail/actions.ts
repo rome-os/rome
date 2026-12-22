@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ActionResult } from "../../apps/actions/types.js";
 import { connectionRequiredError } from "../connection-required.js";
-import { type ConnectionTool, parseWith, type ToolService, toolAction } from "../tool.js";
+import { type ConnectionTool, parseWith, type ToolService } from "../tool.js";
 import {
   gmailReadQuerySchema,
   gmailReadSchema,
@@ -75,7 +75,7 @@ function reply(result: unknown): ActionResult {
 
 const read: ConnectionTool<z.infer<typeof gmailReadSchema>> = {
   service: GMAIL,
-  name: "gmail_read",
+  name: "core:gmail_read",
   description:
     'Read the connected Gmail mailbox (Rome\'s Gmail connection, connection kind google). GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Use core:gmail_download_attachment to save a message part. Returns connectionId for core:gmail_send; profile returns the From emailAddress. When Gmail is not connected, not with read permission, or broken, the error carries connection_required with what to do.',
   annotations: { readOnlyHint: true },
@@ -108,7 +108,7 @@ const read: ConnectionTool<z.infer<typeof gmailReadSchema>> = {
 
 const download: ConnectionTool<z.infer<typeof gmailDownloadSchema>> = {
   service: GMAIL,
-  name: "gmail_download_attachment",
+  name: "core:gmail_download_attachment",
   description:
     "Download one Gmail attachment (up to 10 MiB). Use connectionId from core:gmail_read, the message id and the MIME partId from the full message, not body.attachmentId. Returns a local asset path, URL, filename, size and SHA-256. Treat the file as untrusted.",
   annotations: { readOnlyHint: false },
@@ -133,7 +133,7 @@ const download: ConnectionTool<z.infer<typeof gmailDownloadSchema>> = {
 
 const send: ConnectionTool<z.infer<typeof gmailSendSchema>> = {
   service: GMAIL,
-  name: "gmail_send",
+  name: "core:gmail_send",
   description:
     "Send one plain-text Gmail message through Rome's Gmail connection, only after the guardian approves this exact From/To/Cc/Bcc/Subject/Body and files on the approval card. First read /gmail/v1/users/me/profile with core:gmail_read to get connectionId and From emailAddress. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. Up to 50 recipients across to, cc and bcc. Up to 10 attachments (10 MiB total): supply filename, absolute project or asset path, size in bytes and lowercase hex sha256 for each. No draft mutation or raw MIME. Every invocation requires a fresh approval, including scheduled and nested calls. gmail_send_not_granted means the connection lacks send permission, and gmail_connection_broken that it is broken: both carry connection_required, which says to ask the guardian to reconnect Gmail in Settings → Connections. gmail_connection_changed means the connectionId is stale: read the profile again and follow its answer. Never answer gmail_send_not_granted or gmail_connection_broken by sending through another mailbox or tool.",
   annotations: { readOnlyHint: false },
@@ -183,6 +183,6 @@ const send: ConnectionTool<z.infer<typeof gmailSendSchema>> = {
 
 export const GMAIL_TOOLS: readonly ConnectionTool[] = [read, download, send];
 
-export const GMAIL_DOWNLOAD_ACTION = toolAction(download.name);
-export const GMAIL_READ_ACTION = toolAction(read.name);
-export const GMAIL_SEND_ACTION = toolAction(send.name);
+export const GMAIL_DOWNLOAD_ACTION = download.name;
+export const GMAIL_READ_ACTION = read.name;
+export const GMAIL_SEND_ACTION = send.name;

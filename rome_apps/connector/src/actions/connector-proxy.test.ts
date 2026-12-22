@@ -1,6 +1,5 @@
 import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import * as shopifyProxyModule from "../api/shopify-proxy.js" with { rstest: "importActual" };
 
 // Composio is reached through core's `core:composio` action; fake its proxy op
 // so the response mapping can be exercised as a black box (given an upstream
@@ -15,16 +14,6 @@ const githubProxyCall = rs.fn();
 rs.mock("../api/github-proxy.js", () => ({
   readGithubOAuthToken: () => readGithubOAuthToken(),
   githubProxyCall: (args: unknown) => githubProxyCall(args),
-}));
-
-// Shopify is likewise brokered by Rome's own integration — fake the token read
-// and the HTTP call, keeping the real GraphQL error detection.
-const readShopifyOAuthToken = rs.fn();
-const shopifyProxyCall = rs.fn();
-rs.mock("../api/shopify-proxy.js", () => ({
-  ...shopifyProxyModule,
-  readShopifyOAuthToken: () => readShopifyOAuthToken(),
-  shopifyProxyCall: (args: unknown) => shopifyProxyCall(args),
 }));
 
 const { createAction } = await import("./connector-proxy/index.js");
@@ -362,115 +351,41 @@ describe("connector_proxy when core refuses the Composio call", () => {
       error: "Composio proxy call failed: Slow down.",
     });
   });
+});
 
-  it("routes an unconnected Shopify (no token) to its native connect card", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce(null);
-    const result = await run({
-      toolkit: "shopify",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
+describe("Shopify through core", () => {
+  const input = {
+    toolkit: "shopify",
+    path: "/admin/api/2026-10/graphql.json",
+    method: "POST",
+    body: { query: "{ shop { name } }" },
+  };
+
+  it("hands the call to core and returns its reply in the proxy's shape", async () => {
+    const reply = { status: 200, data: { data: { shop: { name: "Acme" } } }, headers: { a: "b" } };
+    runAction.mockResolvedValueOnce({
+      status: "ok",
+      data: { ...reply, connectionId: "shopify-1" },
     });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toContain('connect_service tool with {"kind":"shopify"}');
-    expect(result.error).not.toMatch(/can.t be connected from here/);
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
+    expect(await run({ ...input, host: "acme.myshopify.com", query: { a: 1 } })).toEqual({
+      status: "ok",
+      data: reply,
+    });
+    expect(runAction).toHaveBeenCalledWith("system:call_shopify", {
+      path: input.path,
+      method: "POST",
+      body: input.body,
+      host: "acme.myshopify.com",
+      query: { a: 1 },
+    });
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 
-  it("proxies Shopify to the connected store with its token, bypassing Composio", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    let received: unknown;
-    shopifyProxyCall.mockImplementation(async (args: unknown) => {
-      received = args;
-      return { status: 200, data: { data: { shop: { name: "Acme" } } }, headers: {} };
-    });
-    const result = await run({
-      toolkit: "shopify",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-      body: { query: "{ shop { name } }" },
-    });
-    expect(received).toMatchObject({
-      token: { accessToken: "shpat_live" },
-      endpoint: "https://acme.myshopify.com/admin/api/2026-10/graphql.json",
-      method: "POST",
-    });
-    expect(result).toMatchObject({ status: "ok", data: { status: 200 } });
-  });
-
-  it("refuses to send a store's token to a different store", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    const result = await run({
-      toolkit: "shopify",
-      host: "other.myshopify.com",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-    });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/acme\.myshopify\.com/);
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
-  });
-
-  it("refuses an off-provider host for Shopify before sending the token", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    const result = await run({
-      toolkit: "shopify",
-      host: "evil.example.com",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-    });
-    expect(result.status).toBe("error");
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
-  });
-
-  it("refuses a Shopify REST Admin API call before sending the token", async () => {
-    for (const [path, method] of [
-      ["/admin/api/2026-10/products.json", "GET"],
-      ["/admin/api/2026-10/products/1.json", "PUT"],
-      ["/admin/api/2026-10/graphql.json", "GET"],
-    ] as const) {
-      readShopifyOAuthToken.mockResolvedValueOnce({
-        accessToken: "shpat_live",
-        shop: "acme.myshopify.com",
-      });
-      const result = await run({ toolkit: "shopify", path, method });
-      expect(result.status).toBe("error");
-      if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-      expect(result.error).toMatch(/^Refusing to proxy: /);
-      expect(result.error).toMatch(/GraphQL Admin API/);
-    }
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
-  });
-
-  it("fails closed when Shopify returns GraphQL errors inside a 200", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    shopifyProxyCall.mockResolvedValueOnce({
-      status: 200,
-      data: { errors: [{ message: "Access denied for orders field." }] },
-      headers: {},
-    });
-    const result = await run({
-      toolkit: "shopify",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-      body: { query: "{ orders(first: 1) { nodes { id } } }" },
-    });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/Access denied/);
+  it("returns core's error as it is, and never falls back to Composio", async () => {
+    const refusal = { status: "error", error: "shopify_not_connected: connection_required {}" };
+    runAction.mockResolvedValueOnce(refusal);
+    expect(await run(input)).toEqual(refusal);
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 });
 

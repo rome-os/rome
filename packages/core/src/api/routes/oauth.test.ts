@@ -139,11 +139,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(grant?.profile).toMatchObject({ login: "octocat", scopes: ["repo", "read:org"] });
     // Custody ran off the grant transition (not the route), driven by the grant's
     // secret material + non-secret profile.
-    expect(syncProviderTokenFile).toHaveBeenCalledWith(
-      "github",
-      { accessToken: "gho_redeemed" },
-      { login: "octocat", scopes: ["repo", "read:org"] },
-    );
+    expect(syncProviderTokenFile).toHaveBeenCalledWith("github", { accessToken: "gho_redeemed" });
     expect(syncGithubShellIntegrationForProvider).toHaveBeenCalledWith(
       "github",
       { accessToken: "gho_redeemed" },
