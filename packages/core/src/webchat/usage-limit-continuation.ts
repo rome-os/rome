@@ -114,6 +114,8 @@ export interface UsageLimitContinuationOptions {
   runner: ContinuationRunner;
   /** Who a continuation acts for: the person whose turn it continues. Absent, no one. */
   actorOf?: (turn: ErroredTurn["turn"]) => Promise<SessionActor | undefined>;
+  /** Whether the turn held several people's input. Absent, it did not. */
+  severalPeopleOf?: (turn: ErroredTurn["turn"]) => boolean;
   /**
    * A stopped turn is about to run again, as its continuation. What its end
    * settled as failed works again, until the continuation ends.
@@ -154,6 +156,7 @@ export function startUsageLimitContinuation(options: UsageLimitContinuationOptio
         if (!available(provider)) return;
         attempted.add(turn.messageId);
         const actor = await options.actorOf?.(turn);
+        const severalPeople = options.severalPeopleOf?.(turn) === true;
         let dropped = false;
         const outcome = await runner.runAndReport(
           {
@@ -174,6 +177,7 @@ export function startUsageLimitContinuation(options: UsageLimitContinuationOptio
             // At the tier of the turn it carries on (docs/design/access.md).
             tierSource: { continues: turn.turnId },
             ...(actor ? { actor } : {}),
+            ...(severalPeople ? { severalPeople: true as const } : {}),
             shouldRun: () => {
               const run = !stopped && available(provider) && repo.canContinueAfterUsageLimit(turn);
               if (!run) dropped = true;

@@ -24,6 +24,8 @@ export interface BackendTurnOptions {
   pushLevel?: NotifyLevel;
   /** Who the turn acts for: the person whose routine or action woke it. Absent, no one. */
   actor?: SessionActor;
+  /** The turn carries on one that held several people's input (SendTurnOptions.severalPeople). */
+  severalPeople?: true;
   /** Where the turn's tier comes from, as the agent context's `TierSource`
    *  names it (docs/design/access.md). Absent, from `actor`. */
   tierSource?: "actor" | "rome" | "event" | { readonly continues: string | null };

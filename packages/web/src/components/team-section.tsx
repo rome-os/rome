@@ -22,6 +22,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
+import { GitHubPanel, useGitHubLinkOutcome, useTeamGitHub } from "@/components/team-github";
 import { PlatformPanels } from "@/components/team-platforms";
 import { SlackPanels, useTeamSlack } from "@/components/team-slack";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
@@ -78,6 +79,8 @@ export function TeamSection() {
   const team = useTeam();
   const discord = useTeamDiscord();
   const slack = useTeamSlack();
+  const github = useTeamGitHub();
+  useGitHubLinkOutcome();
   const identity = useDashboardIdentity();
   const expiresIn = useExpiresIn();
   const { copy } = useCopyFeedback();
@@ -215,6 +218,9 @@ export function TeamSection() {
             {guardianRow}
             {emails.map((email) => {
               const signedIn = joinedSet.has(email);
+              const mine = email.toLowerCase() === myEmail;
+              // A member's own line also shows whose name their commits carry.
+              const githubHere = mine && github.data?.member === true;
               return (
                 <TeamRow
                   key={email}
@@ -222,16 +228,17 @@ export function TeamSection() {
                   name={email}
                   detail={signedIn ? undefined : t("team.members.notSignedInHint")}
                   below={
-                    platformsOn && (
-                      <PlatformPanels mine={email.toLowerCase() === myEmail}>
+                    (platformsOn || githubHere) && (
+                      <PlatformPanels mine={mine}>
+                        {githubHere && <GitHubPanel github={github.data} />}
                         <DiscordPanel
                           discord={discord.data}
-                          mine={email.toLowerCase() === myEmail}
+                          mine={mine}
                           account={discordNames[email]}
                         />
                         <SlackPanels
                           slack={slack.data}
-                          mine={email.toLowerCase() === myEmail}
+                          mine={mine}
                           accountIn={(workspace) => workspace.members[email]}
                         />
                       </PlatformPanels>

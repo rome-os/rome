@@ -7,6 +7,7 @@ import { registerAgentNameAction } from "../../app-host/agent-name-action.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
+import { COMMIT_CREDIT_KEY } from "../../commit-credit/choices.js";
 import { Hono } from "hono";
 import { settingsRoutes } from "./settings.js";
 import { createTestDb, buildTestDeps, type TestDb, type TestDeps } from "../../test/helpers.js";
@@ -430,6 +431,18 @@ describe("Settings API", () => {
     const res = await putSettings(app, { [OUTLOOK_WATCHES_KEY]: [] });
     expect(res.status).toBe(400);
     expect(await deps.settingsRepo.get(OUTLOOK_WATCHES_KEY)).toEqual(stored);
+  });
+
+  it("keeps the team's commit credit choices out of the generic read and write", async () => {
+    const stored = { declined: ["person-mei"], asked: ["person-mei"] };
+    await deps.settingsRepo.set(COMMIT_CREDIT_KEY, stored);
+    const read = await (await app.request("/settings")).text();
+    expect(read).not.toContain(COMMIT_CREDIT_KEY);
+    expect(read).not.toContain("person-mei");
+
+    const res = await putSettings(app, { [COMMIT_CREDIT_KEY]: {} });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get(COMMIT_CREDIT_KEY)).toEqual(stored);
   });
 
   // A guardianTimezone change must re-target floating routines.

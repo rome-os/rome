@@ -815,6 +815,21 @@
       "disconnectTitle": "中斷你的 Slack 帳號連線？",
       "disconnectBody": "Rome 將不再認得這個 Slack 帳號是你的。之後可以重新連線。",
       "disconnectBodyIn": "Rome 將不再認得你在 {{workspace}} 的 Slack 帳號是你的。之後可以重新連線。"
+    },
+    "github": {
+      "connect": "在提交上署我的 GitHub 名字",
+      "notConnected": "Rome 替你做的提交目前署名為 Rome",
+      "declined": "提交上不署你的名字",
+      "decline": "不署我的名字",
+      "disconnect": "不再在提交上署我的 GitHub 名字",
+      "disconnectTitle": "不再在提交上署你的 GitHub 名字？",
+      "disconnectBody": "之後 Rome 替你做的提交將署名為 Rome，已經做好的提交仍保留你的名字。之後可以重新連線 GitHub。",
+      "connectFailed": "無法開啟 GitHub，請重試。",
+      "declineFailed": "沒能儲存，請重試。",
+      "linked": "Rome 替你做的提交現在會署你的 GitHub 名字。",
+      "taken": "這個 GitHub 帳號在這個 Rome 上已經屬於別人。",
+      "failed": "沒能確認你的 GitHub 帳號，請重試。",
+      "wrong_person": "這個 GitHub 頁面是別人開啟的，請重新連線 GitHub。"
     }
   },
   "aiTools": {

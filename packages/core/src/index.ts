@@ -341,7 +341,7 @@ import {
 } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
-import { continuationActor } from "./webchat/continuation-actor.js";
+import { continuationActor, continuationHasSeveralPeople } from "./webchat/continuation-actor.js";
 import { TaskChecks } from "./concierge/task-checks.js";
 import { registerTaskRunAction, TaskSchedules } from "./concierge/task-schedule.js";
 import { turnDownApprovals } from "./concierge/approval-expiry.js";
@@ -370,7 +370,16 @@ import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
-import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
+import {
+  guardianPerson,
+  ownBrowserPerson,
+  sessionPerson,
+  visitorPerson,
+} from "./access/session-person.js";
+import { commitCreditChoices } from "./commit-credit/choices.js";
+import { githubAccounts } from "./commit-credit/github-accounts.js";
+import { romeCloudGitHubLink } from "./commit-credit/rome-cloud.js";
+import { commitCredit } from "./commit-credit/wiring.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
 import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
@@ -1695,9 +1704,44 @@ async function main() {
       .talker;
     return talker ? talkerChannelSurface(talker) : null;
   };
+  // Who the commits each turn makes name: the member who asked, when they
+  // showed their GitHub account, else Rome; the guardian keeps this Rome's own
+  // identity (docs/adrs/commit-author-follows-who-asked.md).
+  const commitCreditWired = commitCredit({
+    root: join(getProfileDir(), "git-identity"),
+    accounts: githubAccounts(db, accountProfilesRepo),
+    choices: commitCreditChoices(settingsRepo),
+    cloud: romeCloudGitHubLink(),
+    origin: () => getConfiguredInstanceOrigin() ?? null,
+    personOfAccount: async (accountId) => {
+      const email = (await new VisitorProfilesRepository(db).getMany([accountId])).get(
+        accountId,
+      )?.email;
+      return email ? ((await visitorPerson(db, email))?.id ?? null) : null;
+    },
+    participants: async (runtimeSessionId, turnId) => {
+      const people: string[] = [];
+      for (const sender of webchatRepo.getRuntimeTurnPromptSenders(runtimeSessionId, turnId)) {
+        const actor = await actorOfOwner(db, sender);
+        const id = actor && (await sessionPerson(db, actor));
+        if (id) people.push(id);
+      }
+      return people;
+    },
+    nameOf: async (personId) => (await createIdentity(db).person(personId))?.name ?? null,
+    hasMembers: async () =>
+      (await createAccess(db).members()).some((member) => member.role !== "guardian"),
+    member: async () => {
+      const personId = await ownBrowserPerson(db, await currentSessionActor());
+      if (!personId) return null;
+      return (await createAccess(db).roleOf(personId)) === "guardian" ? null : personId;
+    },
+    requester: requestRomeCloudAccount,
+  });
   const openingFor = sessionOpeningFor({
     channelSurface,
     connectionKindOfChannel,
+    gitConfigFor: commitCreditWired.gitConfigFor,
   });
   const turnTiers = drizzleTurnTiers(db);
   const agentSessionManager = createSessions(
@@ -1748,6 +1792,8 @@ async function main() {
       subagentSessions: (manager, parentLink, inherited) =>
         subagentSessions(manager, parentLink, webchatRepo, inherited),
       turnMiddleware,
+      turnActs: commitCreditWired.turnActs,
+      forkToolEnv: commitCreditWired.forkToolEnv,
       sessionSettings: new ChatSessionSettings({
         webchatRepo,
         follow: (saved) =>
@@ -1777,6 +1823,7 @@ async function main() {
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
+        commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
         // A repeating check fires in its owner's zone, as their task schedules
@@ -2032,11 +2079,17 @@ async function main() {
       concierge.switchForModelLimit(chatId, failure, agentName),
     creditsUsable: () => codexLoginChoice.creditsUsable(),
     held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
-    // A recovery turn acts for the chat's owner, as a continuation does for its turn's.
-    actorOf: async (chatId) => {
+    // A recovery turn acts for whom its failed turn did, as a continuation
+    // does; a turn with no message on record acts for the chat's owner.
+    actorOf: async (chatId, failedTurn) => {
+      const turn = failedTurn ? { sessionId: chatId, turnId: failedTurn } : null;
+      if (turn && webchatRepo.getTurnPromptSenders(turn).length > 0)
+        return continuationActor(db, webchatRepo, turn);
       const chat = await webchatRepo.getSession(chatId);
       return chat ? actorOfOwner(db, conciergeOwnerOf(chat)) : undefined;
     },
+    severalPeopleOf: (chatId, failedTurn) =>
+      continuationHasSeveralPeople(webchatRepo, { sessionId: chatId, turnId: failedTurn }),
     // A newer message in the chat answers instead of a card's resumed turn.
     movedOnSince: (chatId, since) => webchatRepo.chatMovedOnSince(chatId, since),
     // A card still the chat's newest message is rewritten in place on a repeat refusal.
@@ -3490,6 +3543,7 @@ async function main() {
       speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,
+      teamGitHubRoutes: commitCreditWired.routes,
       teamInviteDelivery: teamInviteDelivery({
         send: (mail) => mailProvider.send(mail),
         provision: () => mailProvider.provision(),
@@ -3723,12 +3777,15 @@ async function main() {
   // Each continuation acts for the person whose turn it continues.
   const continuationActorOf = (turn: { sessionId: string; turnId: string }) =>
     continuationActor(db, webchatRepo, turn);
+  const continuationSeveralPeople = (turn: { sessionId: string; turnId: string }) =>
+    continuationHasSeveralPeople(webchatRepo, turn);
   void continueInterruptedTurns(
     endedTurns,
     webchatRepo,
     backendTurnRunner,
     Date.now(),
     continuationActorOf,
+    continuationSeveralPeople,
   ).catch((error) => {
     log.warn("restart continuations failed", { error: String(error) });
   });
@@ -3739,6 +3796,7 @@ async function main() {
     repo: webchatRepo,
     runner: backendTurnRunner,
     actorOf: continuationActorOf,
+    severalPeopleOf: continuationSeveralPeople,
     // A Concierge turn a limit stopped shows its messages failed; run again,
     // they work again until the continuation ends. A provider card in the
     // chat settles once the continued turn succeeds.
