@@ -17,6 +17,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { FormRowSkeleton } from "@/components/form-row-skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { fetchJson } from "@/lib/fetch-json";
 import {
   isRecapAudioSpeed,
@@ -75,6 +77,11 @@ export function SpokenRecapsRows() {
     },
   });
   const settings = query.data;
+  const extraRows = useRememberedCount(
+    "spoken-recaps-rows",
+    settings && (settings.enabled ? (settings.createAudio ? 3 : 2) : 0),
+    0,
+  );
   const busy = mutation.isPending;
   const disabled = !settings?.enabled || busy;
   const error = mutation.error ?? query.error;
@@ -98,8 +105,6 @@ export function SpokenRecapsRows() {
         {t("advanced.spokenRecaps.retry")}
       </Button>
     </span>
-  ) : query.isPending ? (
-    t("advanced.spokenRecaps.loading")
   ) : busy ? (
     t("advanced.spokenRecaps.saving")
   ) : (
@@ -123,6 +128,8 @@ export function SpokenRecapsRows() {
           />
         </FormRowControl>
       </FormRow>
+      {query.isPending &&
+        Array.from({ length: extraRows }, (_, index) => <FormRowSkeleton key={index} />)}
       {settings?.enabled && (
         <>
           <FormRow>

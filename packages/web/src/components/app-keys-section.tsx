@@ -191,9 +191,18 @@ function KeysRow<T extends KeyRowItem>({ spec }: { spec: KeysRowSpec<T> }) {
   const count = keysQuery.data?.length;
 
   const summary =
-    count === undefined
-      ? tk("summary")
-      : `${count === 0 ? tk("noKeysYet") : tk("keyCount", { count })} · ${tk("summary")}`;
+    count === undefined ? (
+      keysQuery.isPending ? (
+        // Holds the count's place, so the line wraps as it will once it loads.
+        <>
+          <Skeleton className="inline-block h-3 w-10 align-middle" /> · {tk("summary")}
+        </>
+      ) : (
+        tk("summary")
+      )
+    ) : (
+      `${count === 0 ? tk("noKeysYet") : tk("keyCount", { count })} · ${tk("summary")}`
+    );
 
   return (
     <>

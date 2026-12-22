@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
@@ -232,12 +233,32 @@ export function ConnectionsSection({
     if (from !== null && selectedRouteRef.current === from) select(viewRoute(view));
   };
 
+  // The loading grids draw as many tiles as each list last held.
+  const listed = !loading && !error;
+  const skeletonLists = {
+    attention: useRememberedCount(
+      "connections.attention",
+      listed ? connectedKinds.length - workingKinds.length : undefined,
+      0,
+    ),
+    connected: useRememberedCount(
+      "connections.connected",
+      listed ? workingKinds.length : undefined,
+      2,
+    ),
+    available: useRememberedCount(
+      "connections.available",
+      listed
+        ? kinds.filter((kind) => kind.accounts.length === 0 && kind.origin === "rome").length
+        : undefined,
+      8,
+    ),
+  };
+
   return (
     <Measure className="space-y-6">
       <Section>
-        {loading ? (
-          <ConnectionsSkeleton label={t("connections.loading")} />
-        ) : error ? (
+        {!loading && error ? (
           <Alert variant="destructive">
             <CircleAlert aria-hidden />
             <AlertTitle>{t("connections.errorTitle")}</AlertTitle>
@@ -255,7 +276,7 @@ export function ConnectionsSection({
               </Button>
             </AlertDescription>
           </Alert>
-        ) : kinds.length === 0 ? (
+        ) : !loading && kinds.length === 0 ? (
           <EmptyState className="rounded-8 border border-dashed border-border bg-surface/50">
             <EmptyStateIcon>
               <Unplug aria-hidden />
@@ -296,12 +317,15 @@ export function ConnectionsSection({
                 </Button>
               ) : null}
             </div>
-            {nothingMatches ? (
+            {loading ? (
+              <ConnectionsSkeleton label={t("connections.loading")} lists={skeletonLists} />
+            ) : null}
+            {!loading && nothingMatches ? (
               <p className="rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui text-muted-foreground">
                 {t("connections.search.noMatch.all", { query: query.trim() })}
               </p>
             ) : null}
-            {shownAttention.length > 0 ? (
+            {!loading && shownAttention.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="attention-heading">
                 <h3 id="attention-heading" className="text-section text-foreground">
                   {t("connections.sections.attention")}
@@ -311,7 +335,7 @@ export function ConnectionsSection({
                 </ListCollection>
               </section>
             ) : null}
-            {shownConnected.length > 0 ? (
+            {!loading && shownConnected.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="connected-heading">
                 <h3 id="connected-heading" className="text-section text-foreground">
                   {t("connections.sections.connected", { count: workingKinds.length })}
@@ -321,7 +345,7 @@ export function ConnectionsSection({
                 </ListCollection>
               </section>
             ) : null}
-            {shownAvailable.length > 0 || showMore ? (
+            {!loading && (shownAvailable.length > 0 || showMore) ? (
               <section className="flex flex-col gap-2" aria-labelledby="add-heading">
                 <h3 id="add-heading" className="text-section text-foreground">
                   {t("connections.sections.add")}
@@ -416,22 +440,30 @@ function MoreServices({
   );
 }
 
-/** The loading lists, shaped like the loaded ones: the search box, then each
- *  list's heading over its grid of cards. */
-function ConnectionsSkeleton({ label }: { label: string }) {
+/** The three lists while they load: each heading over its grid of tiles. */
+function ConnectionsSkeleton({
+  label,
+  lists,
+}: {
+  label: string;
+  lists: { attention: number; connected: number; available: number };
+}) {
   return (
     <div className="flex flex-col gap-5" role="status" aria-label={label}>
-      <Skeleton className="h-9 w-full" />
-      {[6, 4].map((cards) => (
-        <div key={cards} className="flex flex-col gap-2">
-          <Skeleton className="h-5 w-32" />
-          <div className={TILE_GRID}>
-            {Array.from({ length: cards }, (_, index) => (
-              <Skeleton key={index} className="h-13.5" />
-            ))}
+      {Object.entries(lists).map(([list, tiles]) =>
+        tiles > 0 ? (
+          <div key={list} className="flex flex-col gap-2">
+            <div className="text-section">
+              <Skeleton className="inline-block h-3.5 w-32 align-middle" />
+            </div>
+            <div className={TILE_GRID}>
+              {Array.from({ length: tiles }, (_, index) => (
+                <Skeleton key={index} className="h-16 rounded-[var(--control-r-md)]" />
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        ) : null,
+      )}
     </div>
   );
 }

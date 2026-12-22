@@ -25,6 +25,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { FormRowSkeleton } from "@/components/form-row-skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useVoiceConversationInfo } from "@/hooks/use-voice-conversation-info";
 import { fetchJson } from "@/lib/fetch-json";
 import { patchQueries } from "@/lib/query-client";
@@ -66,6 +68,14 @@ export function VoiceConversationRows() {
       patchQueries<VoiceConversationSettings>(client, settingsKey, () => settings),
   });
   const sample = useSample(i18n.language.startsWith("zh") ? "zh" : "en");
+  const rows = useRememberedCount(
+    "voice-conversation-rows",
+    info.isPending ? undefined : info.data?.available ? 2 : 0,
+    0,
+  );
+  if (info.isPending) {
+    return Array.from({ length: rows }, (_, index) => <FormRowSkeleton key={index} description />);
+  }
   if (!info.data?.available) return null;
 
   const settings = mutation.isPending ? mutation.variables : query.data;

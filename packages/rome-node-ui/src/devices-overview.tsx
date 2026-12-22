@@ -30,6 +30,8 @@ export interface NodeDevicesProps {
   manage?: NodeDeviceManage;
   /** True while the host reads `devices`. */
   loading?: boolean;
+  /** How many placeholder cards to draw while `loading`. At least one. */
+  loadingCount?: number;
   /** The host's link action, under the cards, and setup content when there are no devices. */
   setup?: { action: ReactNode; empty: ReactNode };
 }
@@ -216,11 +218,19 @@ function DeviceCard({
  * Stands in for the cards and the link action while the host reads the devices, in the same grid
  * and at the same heights, so the page draws once without jumping.
  */
-function DevicesSkeleton({ label, action }: { label: string; action: boolean }) {
+function DevicesSkeleton({
+  label,
+  action,
+  count,
+}: {
+  label: string;
+  action: boolean;
+  count: number;
+}) {
   return (
     <div role="status" aria-label={label} className="flex flex-col gap-6">
       <div className="grid gap-2 @xl:grid-cols-2 @6xl:grid-cols-3">
-        {[0, 1].map((index) => (
+        {Array.from({ length: Math.max(1, count) }, (_, index) => (
           <Card key={index} className="gap-0 py-0">
             <span className="flex items-center gap-3 p-3">
               <Skeleton className="size-9 shrink-0" />
@@ -297,6 +307,7 @@ export function NodeDevices({
   thisDevice,
   manage,
   loading = false,
+  loadingCount = 2,
   setup,
 }: NodeDevicesProps) {
   const m = messagesFor(locale);
@@ -353,7 +364,7 @@ export function NodeDevices({
         <p className="text-aux text-muted-foreground">{m.statsUnavailable}</p>
       )}
 
-      {!ready && <DevicesSkeleton label={m.loading} action={Boolean(setup)} />}
+      {!ready && <DevicesSkeleton label={m.loading} action={Boolean(setup)} count={loadingCount} />}
 
       {ready && listed.length === 0 && setup?.empty}
 

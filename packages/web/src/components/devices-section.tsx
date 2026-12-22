@@ -10,6 +10,7 @@ import { DeviceConnectionCards, LinkDeviceMenu } from "@/components/device-conne
 import { SettingsGroup } from "@/components/settings-group";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useDeviceManage } from "@/hooks/use-device-manage";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { StatusIndicator } from "@/lib/connection-status";
@@ -69,6 +70,11 @@ export function DevicesSection() {
   const thisDevice = useThisDevice(() => void query.refetch());
   const manage = useDeviceManage();
 
+  const loading = !data || thisDevice === undefined;
+  const listed =
+    devices.length + Number(!!thisDevice && !devices.some(({ id }) => id === thisDevice.id));
+  const loadingCount = useRememberedCount("devices", loading ? undefined : listed, 2);
+
   // While the first read is pending, the devices page shows placeholder cards.
   if (!unavailable)
     return (
@@ -84,7 +90,8 @@ export function DevicesSection() {
           empty: <DeviceConnectionCards />,
         }}
         // The order is set when the cards first draw, so they wait to learn which is this computer.
-        loading={!data || thisDevice === undefined}
+        loading={loading}
+        loadingCount={loadingCount}
       />
     );
 

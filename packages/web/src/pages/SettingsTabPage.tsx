@@ -100,6 +100,8 @@ import {
   ADVANCED_EASTER_EGG_INITIAL_SEQUENCE,
   advanceAdvancedEasterEggSequence,
 } from "@/lib/advanced-easter-egg";
+import { Skeleton } from "@/components/ui/skeleton";
+import { FormRowSkeleton } from "@/components/form-row-skeleton";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
@@ -107,6 +109,7 @@ import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
 import { RelayOwnerFailuresList, type RelayOwnerFailures } from "@/components/relay-owner-failures";
 import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useTheme } from "@/hooks/use-theme";
 import { useVoiceInputInfo } from "@/hooks/use-voice-input-info";
 import { StatusIndicator } from "@/lib/connection-status";
@@ -259,9 +262,7 @@ export default function SettingsPage() {
 
   return (
     <Page>
-      {tabNeedsSettings && loading ? (
-        <p className="text-ui text-muted-foreground">{t("page.loading")}</p>
-      ) : tabNeedsSettings && loadError ? (
+      {tabNeedsSettings && loadError ? (
         <Measure>
           <Card>
             <CardContent className="flex flex-col items-start gap-3">
@@ -307,7 +308,11 @@ export default function SettingsPage() {
             </Measure>
           )}
           {activeTab === "Advanced" && (
-            <AdvancedSection settings={settings} onSave={saveSettings} saving={saving} />
+            <AdvancedSection
+              settings={loading ? null : settings}
+              onSave={saveSettings}
+              saving={saving}
+            />
           )}
         </>
       )}
@@ -602,6 +607,44 @@ function FavorRequestRow({
   );
 }
 
+function FavorsSkeleton() {
+  return (
+    <Section className="gap-8" aria-busy>
+      <span role="status" className="sr-only">
+        Loading favors...
+      </span>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {["Balance", "Earned", "Spent"].map((label) => (
+          <Card key={label}>
+            <CardContent>
+              <p className="text-ui text-muted-foreground">{label}</p>
+              <p className="mt-2 text-title">
+                <Skeleton className="inline-block h-4 w-16 align-middle" />
+              </p>
+              <p className="mt-1 text-aux">
+                <Skeleton className="inline-block h-3 w-24 align-middle" />
+              </p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <Section className="gap-1">
+        <h3 className="text-section text-foreground">Recharge</h3>
+        <div className="grid gap-2 py-4 sm:grid-cols-2">
+          <Skeleton className="h-[var(--control-h-md)]" />
+          <Skeleton className="h-[var(--control-h-md)]" />
+        </div>
+      </Section>
+      <Section className="gap-1">
+        <h3 className="text-section text-foreground">Awaiting your payment decision</h3>
+        <p className="py-4 text-ui">
+          <Skeleton className="inline-block h-3.5 w-56 max-w-full align-middle" />
+        </p>
+      </Section>
+    </Section>
+  );
+}
+
 function FavorsSection() {
   const { t } = useTranslation("settings");
   const query = useQuery({
@@ -670,9 +713,7 @@ function FavorsSection() {
     }
   }
 
-  if (query.isLoading) {
-    return <p className="text-ui text-muted-foreground">Loading favors...</p>;
-  }
+  if (query.isLoading) return <FavorsSkeleton />;
 
   if (query.isError || !query.data) {
     return (
@@ -874,7 +915,8 @@ function AdvancedSection({
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  /** Null while they load. Only the controls that show one wait for them. */
+  settings: SettingsData | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -945,7 +987,8 @@ function SettingsToggleRow({
   title: string;
   description?: string;
   label: string;
-  checked: boolean;
+  /** Null while the value loads. */
+  checked: boolean | null;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
@@ -957,13 +1000,17 @@ function SettingsToggleRow({
         {description && <FormRowDescription>{description}</FormRowDescription>}
       </FormRowHeading>
       <FormRowControl>
-        <Switch
-          id={id}
-          aria-label={label}
-          checked={checked}
-          onCheckedChange={onChange}
-          disabled={disabled}
-        />
+        {checked === null ? (
+          <Skeleton className="h-4.5 w-8 rounded-full" />
+        ) : (
+          <Switch
+            id={id}
+            aria-label={label}
+            checked={checked}
+            onCheckedChange={onChange}
+            disabled={disabled}
+          />
+        )}
       </FormRowControl>
     </FormRow>
   );
@@ -974,7 +1021,7 @@ function DeveloperSettingsSection({
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1040,19 +1087,19 @@ function TierModelMappingsRow({
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(false);
   const [mappings, setMappings] = useState(() =>
-    normalizeTierModelMappings(settings.tierModelMappings),
+    normalizeTierModelMappings(settings?.tierModelMappings),
   );
 
   // Each opening starts from what is saved, not from edits left unsaved.
   function openSheet() {
-    setMappings(normalizeTierModelMappings(settings.tierModelMappings));
+    setMappings(normalizeTierModelMappings(settings?.tierModelMappings));
     setOpen(true);
   }
 
@@ -1084,7 +1131,13 @@ function TierModelMappingsRow({
         </FormRowHeading>
         <FormRowControl>
           {/* Reopening during a save would copy the settings from before it. */}
-          <Button type="button" variant="outline" size="sm" onClick={openSheet} disabled={saving}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openSheet}
+            disabled={saving || settings === null}
+          >
             {t("advanced.tierModelMappings.edit")}
           </Button>
         </FormRowControl>
@@ -1306,12 +1359,22 @@ function VoiceSection() {
   // Whether Rome Cloud can serve voice input changes, so ask again each time
   // Settings opens. The microphone row shows this answer rather than asking again.
   const info = useVoiceInputInfo({ refetchOnMount: "always" });
-  if (!info.isError && !info.data?.available) return null;
+  const shown = useRememberedCount(
+    "voice-settings",
+    info.isPending ? undefined : info.isError || info.data.available ? 1 : 0,
+    // Rome Cloud offers voice to some accounts only.
+    0,
+  );
+  if (shown === 0) return null;
 
   return (
     <SettingsGroup title={t("voice.title")}>
       <FormRows>
-        <VoiceInputRow info={info.data} failed={info.isError} />
+        {info.isPending ? (
+          <FormRowSkeleton description />
+        ) : (
+          <VoiceInputRow info={info.data} failed={info.isError} />
+        )}
         <VoiceConversationRows />
         <VoiceTermsRow />
       </FormRows>
@@ -1338,15 +1401,17 @@ function AiToolUsageAdvancedSection({
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const [enabled, setEnabled] = useState(settings.showAiToolUsage ?? true);
+  // The guardian's own choice here, over the saved one.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const enabled = settings && (chosen ?? settings.showAiToolUsage ?? true);
 
   function toggle(next: boolean) {
-    setEnabled(next);
+    setChosen(next);
     void onSave({ showAiToolUsage: next });
   }
 
@@ -1450,7 +1515,7 @@ function AccessControlSection({
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1464,7 +1529,7 @@ function AccessControlSection({
           title={t("advanced.feedback.agentReports.title")}
           description={t("advanced.feedback.agentReports.description")}
           label={t("advanced.feedback.agentReports.toggleLabel")}
-          checked={settings["feedback.agentReportsEnabled"] ?? true}
+          checked={settings && (settings["feedback.agentReportsEnabled"] ?? true)}
           onChange={(enabled) => void onSave({ "feedback.agentReportsEnabled": enabled })}
           disabled={saving}
         />
