@@ -694,7 +694,7 @@ internal fun TopicActionDialogs(actions: TopicActions) {
         }
         is TopicActions.Ask.Restore -> RetireDialog(
             stringResource(R.string.unarchive_chat_title, name),
-            asking(stringResource(R.string.unarchive_chat_moved), ask.moved.map { stringResource(R.string.following_item, it.label, it.target) }),
+            asking(stringResource(R.string.unarchive_chat_moved), ask.moved.map { stringResource(R.string.following_item, it.name) }),
             close,
         ) {
             TextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = false) }) { Text(stringResource(R.string.keep_in_chat)) }
@@ -705,7 +705,7 @@ internal fun TopicActionDialogs(actions: TopicActions) {
 
 @Composable
 private fun workItems(work: ConciergeChatWork): List<String> =
-    work.follows.map { stringResource(R.string.following_item, it.label, it.target) } +
+    work.follows.map { stringResource(R.string.following_item, it.name) } +
         work.openTasks.map { stringResource(R.string.open_task_item, it.title) }
 
 /** `lead`, the items (five, then "and N more"), and the question. */

@@ -3665,12 +3665,12 @@
         }
       }
     },
-    "Following %@ · %@" : {
+    "Following %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关注 %@ · %@"
+            "value" : "关注 %@"
           }
         }
       }

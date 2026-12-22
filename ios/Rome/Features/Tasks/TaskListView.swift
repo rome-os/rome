@@ -229,7 +229,7 @@ struct TaskListView: View {
         case .follow(let follow):
             TaskListPlainRow(
                 symbol: "dot.radiowaves.left.and.right",
-                title: follow.target,
+                title: follow.title,
                 line: pending.map(TaskListWords.pending) ?? TaskListWords.follow(follow, now: now),
                 created: item.createdAt,
                 dimmed: follow.state != "active",
@@ -274,7 +274,7 @@ struct TaskListConfirm: Identifiable {
     var title: String {
         switch item {
         case .routine(let routine): return String(localized: "Delete “\(routine.name)”?")
-        case .follow(let follow): return String(localized: "Unfollow \(follow.target)?")
+        case .follow(let follow): return String(localized: "Unfollow \(follow.title)?")
         case .task(let task): return String(localized: "Stop “\(task.task.title)”?")
         case .check(let check): return String(localized: "Cancel the reminder “\(check.check.name)”?")
         case .brief: return ""

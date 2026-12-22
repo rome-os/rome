@@ -2,6 +2,7 @@ package cc.romeos.mobile.agent
 
 import cc.romeos.mobile.chat.FileOpening
 import cc.romeos.mobile.net.ChatOutput
+import cc.romeos.mobile.net.ConciergeChatWork
 import cc.romeos.mobile.net.PendingCheck
 import cc.romeos.mobile.net.RoutineTrigger
 import cc.romeos.mobile.net.TaskDto
@@ -59,6 +60,13 @@ class AgentModelTest {
     @Test fun aFollowIsNamedByItsTarget() {
         val follow = TaskRow.Follow("github", "GitHub", "rome-os/rome", "active", emptyList(), null, null)
         assertEquals("rome-os/rome", TaskRows.title(follow))
+    }
+
+    @Test fun aFollowWithNoTargetIsNamedByItsService() {
+        val calendar = TaskRow.Follow("calendar", "Calendar", "", "active", emptyList(), null, null)
+        assertEquals("Calendar", TaskRows.title(calendar))
+        assertEquals("Calendar", ConciergeChatWork.Follow("calendar", "Calendar", "").name)
+        assertEquals("Gmail · me@example.com", ConciergeChatWork.Follow("gmail", "Gmail", "me@example.com").name)
     }
 
     @Test fun thumbnailAddressesCarryTheWidth() {

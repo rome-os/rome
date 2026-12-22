@@ -107,7 +107,10 @@ data class ConciergeChatWork(
     val movedFollows: List<Follow> = emptyList(),
 ) {
     @Serializable
-    data class Follow(val source: String = "", val label: String = "", val target: String = "")
+    data class Follow(val source: String = "", val label: String = "", val target: String = "") {
+        /** "Gmail · me@example.com", or the source alone when it has no target, as iPhone Calendar. */
+        val name: String get() = if (target.isEmpty()) label else "$label · $target"
+    }
 
     @Serializable
     data class OpenTask(val id: String = "", val title: String = "")
