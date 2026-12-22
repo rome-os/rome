@@ -1053,6 +1053,9 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     expect(chat.largeModelSelection).toBe("openai/gpt-6.3-astra");
     const [fresh] = await h.failures.cards();
     expect(fresh?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-5[1m]" });
+    await h.failures.switchCard(fresh!.messageId, { kind: "provider", provider: "anthropic" });
+    expect(h.picked).toEqual([{ chatId: "chat", selection: "anthropic/claude-opus-5-5[1m]" }]);
+    expect(chat.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
   });
 
   it("making the provider the default goes ahead whatever model the button named", async () => {

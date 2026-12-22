@@ -44,7 +44,7 @@ import {
 import type { SessionActor } from "../access/session-actor.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
-import type { ChatProviders } from "./chat-providers.js";
+import { selectionOfModel, type ChatProviders } from "./chat-providers.js";
 import { type ConciergeOwner, conciergeOwnerOf, GUARDIAN_OWNER } from "./owner.js";
 import { isConciergeChat, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import type { WebChatRepository } from "./repository.js";
@@ -957,7 +957,9 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     const provider = providerOfDefault(change.provider);
     if (ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)) {
       const stored = chat.largeModelSelection;
-      const selection = ownersPickOn(stored, provider);
+      const accepted =
+        advertised && !change.makeDefault ? selectionOfModel(advertised, provider) : null;
+      const selection = accepted ?? ownersPickOn(stored, provider);
       // Still the owner's, in one transition with its hold, so its subagents follow.
       if (selection !== stored) await deps.chats.pick(chatId, selection);
       return;
