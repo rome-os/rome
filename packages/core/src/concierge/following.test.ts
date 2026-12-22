@@ -2247,7 +2247,11 @@ describe("collected mail", () => {
     expect(s.triaged.flat()).toEqual(["email", "email"]);
     expect(keys(s)).toEqual([]);
     await s.following().unfollow("google", ME);
+    // One person's follow is enough for the mailbox's mail to be read.
+    expect(await s.core.followed("google", ME)).toBe(true);
+    expect(await s.core.followed("google", "another@example.com")).toBe(false);
     await s.following().unfollow("google", ME, "visitor:other");
+    expect(await s.core.followed("google", ME)).toBe(false);
     expect(await mail(s, "unfollowed")).toBe(0);
     s.stop();
     rs.useRealTimers();

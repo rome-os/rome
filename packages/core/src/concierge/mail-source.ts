@@ -1,6 +1,6 @@
 // The connected mailboxes as something the Concierge can follow, answered in
-// this process by their watches (connections/mail-watch.ts). Core collects their
-// mail whether or not anyone follows it.
+// this process by their watches (connections/mail-watch.ts). They
+// announce new mail whether or not anyone follows it.
 
 import type { MailWatch } from "../connections/mail-watch.js";
 import type { ActionOutcome, WatchProvider, WatchSource } from "./watch-sources.js";

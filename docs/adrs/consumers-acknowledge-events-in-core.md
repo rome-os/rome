@@ -14,7 +14,7 @@ Collecting mail must not lose an event that reached Rome, whether a worker is fr
 Core owns acknowledgments for events that must survive a restart. A consumer registers a named [subscription](../design/events.md) with `Events.subscribe`.
 Before routines and waits receive an event, one transaction stores its payload in `events` and adds one `event_deliveries` row per matching subscription. A failed write fails the publish so the producer can try again.
 A row stays until the handler answers `taken` or `rejected`. A failure or `not_yet` schedules a retry with exponential backoff and jitter, capped at one hour. The collector reads one message at a time per topic. A failed read releases the slot while the message waits to retry.
-Mail uses one subscription per topic, `core:mail:<topic>`. The collector stores the metadata before answering `taken`.
+Mail uses one subscription per topic, `core:mail:<topic>`. The collector hands the mail to Following, which stores it, before answering `taken`.
 
 ## Alternatives
 

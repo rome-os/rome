@@ -382,7 +382,7 @@ describe("ConnectionsSection — several accounts", () => {
   it.each([
     "google",
     "microsoft",
-  ] as const)("says in a %s row's confirm that the mail Rome collected is deleted", (kind) => {
+  ] as const)("says in a %s row's confirm that the mail stays in the mailbox", (kind) => {
     const mailbox = (id: string, email: string) =>
       connection({
         connectionKind: kind,
@@ -398,7 +398,8 @@ describe("ConnectionsSection — several accounts", () => {
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
     const confirm = screen.getAllByRole("dialog").at(-1)!;
-    expect(within(confirm).getByText(/mail Rome collected from it is deleted/)).toBeTruthy();
+    expect(within(confirm).getByText(/mail itself stays in your mailbox/)).toBeTruthy();
+    expect(within(confirm).queryByText(/deleted/)).toBeNull();
   });
 
   it("says a disconnect failed and offers it again when the request never reaches Rome", async () => {

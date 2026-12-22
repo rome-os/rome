@@ -1,14 +1,11 @@
-// Collects every connected mailbox: takes each new mail's event, reads the mail
-// through its connection, stores its metadata, and hands it on to Following.
-// Contract: docs/architecture/source-records.md.
+// Brings new mail to Following: takes each new mail's event and, when someone
+// follows the mailbox, reads the mail through its connection and hands it on.
+// Keeps no copy of it. Contract: docs/architecture/mail-collection.md.
 
-import type { Following } from "../concierge/following.js";
+import type { Following } from "./following.js";
 import { MAIL_TOPICS } from "../connections/mail-watch.js";
 import { type Connections, pullOf } from "../connections/pull-actions.js";
-import {
-  sourceRecordKey,
-  type SourceRecordsRepository,
-} from "../db/repositories/source-records.js";
+import { mailKey } from "../connections/mail-search.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
 import type { Event } from "../events/events.js";
 import { createLogger } from "../logger.js";
@@ -21,17 +18,16 @@ const NOT_KEPT = ["spam", "deleted"];
 
 export interface MailCollectorDeps {
   connections: Connections;
-  records: Pick<SourceRecordsRepository, "put">;
-  /** Hands on a stored mail. When it throws, the mail is delivered, stored and handed on again. */
-  send: Following["send"];
+  /** When its `send` throws, the mail is delivered, read and handed on again. */
+  following: Pick<Following, "followed" | "send">;
 }
 
 /**
- * Collects the mail that `event` names. Taken only once it is stored and handed
- * on. A failure throws, and the event is delivered again later.
+ * Collects the mail that `event` names. Taken once Following has it, or when
+ * nobody follows the mailbox. A failure throws, and the event is delivered again later.
  */
 export async function collectMail(
-  { connections, records, send }: MailCollectorDeps,
+  { connections, following }: MailCollectorDeps,
   event: Event,
 ): Promise<DeliveryAnswer> {
   const kind = event.topic === MAIL_TOPICS.google ? "google" : "microsoft";
@@ -39,6 +35,8 @@ export async function collectMail(
   if (typeof messageId !== "string" || typeof emailAddress !== "string" || !emailAddress.trim())
     return "rejected";
   const account = emailAddress.trim().toLowerCase();
+  // Routines and event waits get the event itself, so this decides nothing for them.
+  if (!(await following.followed(kind, account))) return "taken";
   const connection = connections.all().find((c) => c.connectionKind === kind && c.state());
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (!connection) return "not_yet";
@@ -46,7 +44,7 @@ export async function collectMail(
     log.info("mail not collected", { kind, reason });
     return "rejected";
   };
-  // An earlier connection's mail, whose records went when it was disconnected.
+  // Its mailbox was disconnected since, which ended what Rome does with its mail.
   if (connection.createdAt > event.publishedAt) return notCollected("of an earlier connection");
   const pull = await pullOf(connections, connection.id);
   if (!pull) return "not_yet";
@@ -61,25 +59,10 @@ export async function collectMail(
   if (!mail) return notCollected("gone");
   const { id, state, item } = mail;
   if (state.some((is) => NOT_KEPT.includes(is))) return notCollected("spam or deleted");
-  const { at, title, summary, url } = item;
-  const { from, thread, byYou = false, addressedTo = "other" } = item.hints;
+  const { title, summary, url } = item;
+  const { from, byYou = false, addressedTo = "other" } = item.hints;
   const labels = [...state, ...item.hints.labels];
-  records.put({
-    source: kind,
-    account,
-    connectionId: connection.id,
-    messageId: id,
-    threadId: thread ?? null,
-    actorName: from ?? "",
-    subject: title,
-    excerpt: summary,
-    url: url ?? null,
-    byYou,
-    addressedTo,
-    labels,
-    occurredAt: new Date(at || event.publishedAt),
-  });
-  await send(kind, [
+  await following.send(kind, [
     {
       id: `${kind}:${account}:${id}`,
       kind: "New mail",
@@ -92,7 +75,7 @@ export async function collectMail(
       addressedTo,
       byYou,
       labels,
-      recordKey: sourceRecordKey(connection.id, id),
+      recordKey: mailKey(connection.id, id),
     },
   ]);
   return "taken";

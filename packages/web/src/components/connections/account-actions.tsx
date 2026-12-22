@@ -12,14 +12,14 @@ import { disconnectAccount } from "@/lib/connections-api";
  *  states before it disconnects. */
 export type DisconnectCost = "chats" | "mail" | "access";
 
-/** Kinds whose disconnect deletes the mail Rome collected from the mailbox. */
+/** Kinds whose account is a mailbox. */
 const MAIL_KINDS = new Set(["google", "microsoft"]);
 
 /**
  * The cost of disconnecting an account of `kind`. Rome stops answering in
  * the chats of an account an agent is linked to (they keep their history); a
- * mailbox loses the mail Rome collected; any other account only stops
- * working for Rome.
+ * mailbox keeps its mail, and Rome only stops reaching it; any other account
+ * only stops working for Rome.
  */
 export function disconnectCost(kind: string, link: AccountLink | null | undefined): DisconnectCost {
   if (link) return "chats";
