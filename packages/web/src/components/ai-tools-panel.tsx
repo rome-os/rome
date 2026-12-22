@@ -27,7 +27,6 @@ import {
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { SettingsGroup } from "@/components/settings-group";
 import {
-  DefaultProviderReadError,
   LabeledCheckbox,
   MakeDefaultProviderButton,
   OwnerPicksNote,
@@ -71,13 +70,12 @@ import {
   useDismissDefaultProviderNote,
   useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
-import { FetchJsonError, type FetchJsonOptions, fetchJson } from "@/lib/fetch-json";
+import { fetchJson } from "@/lib/fetch-json";
 import {
+  onAiToolsMayHaveChanged,
   usePatchAiToolsStatus,
   useReadAiToolsStatus,
-  useStartAiToolsStatusRefresh,
 } from "@/hooks/use-ai-tools-status";
-import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
@@ -100,21 +98,9 @@ const CodexDeviceLoginModal = lazy(() =>
 // ── Section: AI Tools ──────────────────────────────────
 
 const AI_TOOL_ACTION_BUTTON_CLASS = "rounded-8 bg-surface-elevated hover:bg-surface-hover";
-const AI_TOOLS_EDIT_TIMEOUT_MS = 30_000;
-
-function fetchAiToolsWithDeadline<T>(
-  url: string,
-  options: Omit<FetchJsonOptions, "signal">,
-  controller = new AbortController(),
-) {
-  const deadline = window.setTimeout(() => controller.abort(), AI_TOOLS_EDIT_TIMEOUT_MS);
-  return fetchJson<T>(url, { ...options, signal: controller.signal }).finally(() =>
-    window.clearTimeout(deadline),
-  );
-}
 
 export interface AIToolStatus {
-  loggedIn?: boolean;
+  loggedIn: boolean;
   email?: string;
   authMethod?: string;
   authMode?: string;
@@ -161,25 +147,6 @@ export interface AnthropicCompatibleConfiguredSummary {
   updatedAt: string;
   needsReauth?: boolean;
   env?: Record<string, string>;
-}
-
-function readAnthropicProviderOptions(controller?: AbortController) {
-  return fetchAiToolsWithDeadline<{
-    providers?: AnthropicCompatibleProviderSummary[];
-    configured?: AnthropicCompatibleConfiguredSummary | null;
-  }>(
-    "/api/ai-tools/anthropic-compatible-providers",
-    {
-      fallback: "Failed to load API providers",
-    },
-    controller,
-  );
-}
-
-function withoutProviderEnv(configured: AnthropicCompatibleConfiguredSummary | null | undefined) {
-  if (!configured) return null;
-  const { env: _env, ...summary } = configured;
-  return summary;
 }
 
 type AnthropicEnvEditorMode = "json" | "fields";
@@ -833,37 +800,17 @@ export function AiToolsPanel({
   const [logoutProvider, setLogoutProvider] = useState<LogoutProvider | null>(null);
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
-  const [checkingAnthropicProviderRemoval, setCheckingAnthropicProviderRemoval] = useState(false);
-  const removalVerification = useRef<AbortController | null>(null);
   const [removeAnthropicProviderOpen, setRemoveAnthropicProviderOpen] = useState(false);
-  const [removeAnthropicProviderError, setRemoveAnthropicProviderError] = useState<string | null>(
-    null,
-  );
   // The logout dialog's "Move existing chats too", checked each time a dialog opens.
   const [logoutMovesExisting, setLogoutMovesExisting] = useState(true);
   useEffect(() => {
     if (logoutProvider || removeAnthropicProviderOpen) setLogoutMovesExisting(true);
   }, [logoutProvider, removeAnthropicProviderOpen]);
-  useEffect(
-    () => () => {
-      const pending = removalVerification.current;
-      removalVerification.current = null;
-      pending?.abort();
-    },
-    [],
-  );
   const [toolStatus, setToolStatus] = useState<AIToolStatusMap>({});
   const [anthropicProviders, setAnthropicProviders] = useState<
     AnthropicCompatibleProviderSummary[]
   >([]);
-  const [providerListStatus, setProviderListStatus] = useState<"loading" | "ready" | "failed">(
-    "loading",
-  );
-  const providerListRequest = useRef(0);
-  // A status response can omit the summary. An explicit null reports no saved key.
   const [configuredAnthropicProvider, setConfiguredAnthropicProvider] =
-    useState<AnthropicCompatibleConfiguredSummary | null>();
-  const [editableAnthropicProvider, setEditableAnthropicProvider] =
     useState<AnthropicCompatibleConfiguredSummary | null>(null);
   const [selectedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
@@ -875,25 +822,13 @@ export function AiToolsPanel({
   const [savingAnthropicProvider, setSavingAnthropicProvider] = useState(false);
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
-  const [statusRefreshFailed, setStatusRefreshFailed] = useState(false);
-  const prerendering = useSettingsPrerender();
-  const refreshDefaultOnReveal = useRef(prerendering);
-  const retryStatusOnReveal = useRef(
-    prerendering || document.documentElement.dataset.romeSettingsPrerender === "open",
-  );
-  const retryCreditsOnReveal = useRef(prerendering);
   // The credits row waits for the first successful status only, since its
   // state depends on the ChatGPT login; a later re-read keeps it in place.
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>();
-  const [creditsReadFinished, setCreditsReadFinished] = useState(false);
-  const creditsRequest = useRef(0);
-  const appliedCreditsRequest = useRef(0);
-  const defaultDecision = useDefaultProvider({ refreshOnMount: true });
-  const defaultProvider = defaultDecision.data;
-  const waitingForDefault = !defaultDecision.isSuccess || defaultDecision.fetchStatus !== "idle";
+  const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>(null);
+  const { data: defaultProvider } = useDefaultProvider();
   const invalidateDefaultProvider = useInvalidateDefaultProvider();
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
@@ -901,32 +836,33 @@ export function AiToolsPanel({
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
   const fetchRomeCredits = useCallback(async () => {
-    const request = ++creditsRequest.current;
     const credits = await readRomeCredits();
-    if (credits !== undefined && request > appliedCreditsRequest.current) {
-      appliedCreditsRequest.current = request;
-      setRomeCredits(credits);
-    }
-    if (request === creditsRequest.current) setCreditsReadFinished(true);
+    if (credits !== undefined) setRomeCredits(credits);
+  }, []);
+
+  const fetchAnthropicProviders = useCallback(async () => {
+    const res = await fetch("/api/ai-tools/anthropic-compatible-providers");
+    const data = (await res.json()) as {
+      providers?: AnthropicCompatibleProviderSummary[];
+      configured?: AnthropicCompatibleConfiguredSummary | null;
+    };
+    const providers = Array.isArray(data.providers) ? data.providers : [];
+    setAnthropicProviders(providers);
+    setConfiguredAnthropicProvider(data.configured ?? null);
+    setSelectedAnthropicProvider(
+      (current) => current || data.configured?.provider || providers[0]?.id || "",
+    );
   }, []);
 
   const readAiToolsStatus = useReadAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
-  const startStatusRefresh = useStartAiToolsStatusRefresh();
   const statusRequest = useRef(0);
 
   // `shared` takes a read made a moment ago, such as the chat card's probe
   // just before it mounted this panel; every other read asks the instance.
   const fetchStatus = useCallback(
-    async ({
-      shared = false,
-      reportFailure = false,
-      refreshDefault = true,
-    }: {
-      shared?: boolean;
-      reportFailure?: boolean;
-      refreshDefault?: boolean;
-    } = {}) => {
+    async ({ shared = false }: { shared?: boolean } = {}) => {
+      // A read from before the page was shown must not replace the one that follows it.
       const request = ++statusRequest.current;
       setLoadingStatus(true);
       try {
@@ -941,14 +877,23 @@ export function AiToolsPanel({
           ...(data.codex ? { codex: data.codex } : {}),
         });
         setStatusLoaded(true);
-        setStatusRefreshFailed(false);
         // A sign-in or sign-out changes which providers can be the default.
-        if (refreshDefault) void invalidateDefaultProvider();
-        if (data.anthropicCompatible !== undefined) {
-          setConfiguredAnthropicProvider(data.anthropicCompatible);
-        }
+        void invalidateDefaultProvider();
+        setConfiguredAnthropicProvider((current) => {
+          const next = data.anthropicCompatible ?? null;
+          if (
+            next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
+            current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
+          ) {
+            return {
+              ...next,
+              env: current.env,
+            };
+          }
+          return next;
+        });
       } catch {
-        if (reportFailure && request === statusRequest.current) setStatusRefreshFailed(true);
+        /* ignore */
       } finally {
         if (request === statusRequest.current) setLoadingStatus(false);
       }
@@ -956,13 +901,11 @@ export function AiToolsPanel({
     [invalidateDefaultProvider, readAiToolsStatus],
   );
 
-  function refreshAfterAccountChange() {
-    window.dispatchEvent(new Event("rome:ai-tools-changed"));
-    return readAiToolsStatus({ fresh: false }).catch(() => {});
-  }
-
-  useEffect(() => {
+  const readAll = useCallback(() => {
     fetchStatus({ shared: true }).catch(() => {
+      /* ignore */
+    });
+    fetchAnthropicProviders().catch(() => {
       /* ignore */
     });
     if (fetchesRomeCredits) {
@@ -970,92 +913,30 @@ export function AiToolsPanel({
         /* ignore */
       });
     }
-  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits]);
+  }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
 
   useEffect(() => {
-    const refresh = () =>
-      void fetchStatus({ shared: true, reportFailure: true, refreshDefault: false });
-    window.addEventListener("rome:ai-tools-changed", refresh);
-    window.addEventListener("rome:ai-tools-status-refreshed", refresh);
-    return () => {
-      window.removeEventListener("rome:ai-tools-changed", refresh);
-      window.removeEventListener("rome:ai-tools-status-refreshed", refresh);
-    };
-  }, [fetchStatus]);
+    readAll();
+    return onAiToolsMayHaveChanged(readAll);
+  }, [readAll]);
 
   useEffect(() => {
-    if (prerendering || !refreshDefaultOnReveal.current) return;
-    refreshDefaultOnReveal.current = false;
-    void invalidateDefaultProvider({ cancelInFlight: true });
-  }, [invalidateDefaultProvider, prerendering]);
-
-  useEffect(() => {
-    if (prerendering || loadingStatus || refreshPending || !retryStatusOnReveal.current) return;
-    retryStatusOnReveal.current = false;
-    const unread = [toolStatus.claude, toolStatus.codex].some(
-      (status) => status !== undefined && status.loggedIn === undefined,
-    );
-    if (!statusLoaded || unread) void fetchStatus();
-  }, [fetchStatus, loadingStatus, prerendering, refreshPending, statusLoaded, toolStatus]);
-
-  useEffect(() => {
-    if (
-      prerendering ||
-      !fetchesRomeCredits ||
-      !creditsReadFinished ||
-      !retryCreditsOnReveal.current
-    )
-      return;
-    retryCreditsOnReveal.current = false;
-    if (fetchedRomeCredits === undefined) void fetchRomeCredits();
-  }, [creditsReadFinished, fetchesRomeCredits, fetchedRomeCredits, fetchRomeCredits, prerendering]);
-
-  useEffect(() => {
-    if (
-      prerendering ||
-      loadingStatus ||
-      refreshPending ||
-      anthropicProviderDialogOpen ||
-      configuredAnthropicProvider !== undefined
-    )
-      return;
-    let active = true;
-    void readAnthropicProviderOptions()
-      .then(({ configured }) => {
-        if (active) {
-          setConfiguredAnthropicProvider((current) =>
-            current === undefined ? withoutProviderEnv(configured) : current,
-          );
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [
-    anthropicProviderDialogOpen,
-    configuredAnthropicProvider,
-    loadingStatus,
-    prerendering,
-    refreshPending,
-  ]);
-
-  useEffect(() => {
-    if (refreshPending) return;
     const interval = window.setInterval(() => {
       void fetchStatus();
       if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
     }, AI_TOOLS_STATUS_REFRESH_MS);
     return () => window.clearInterval(interval);
-  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits, refreshPending]);
+  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits]);
 
-  function handleTerminalClose(authenticated: boolean) {
+  function handleTerminalClose() {
     setTerminalPreset(null);
-    if (authenticated) void refreshAfterAccountChange();
-    else void fetchStatus();
+    // Re-fetch status in case the user just logged in
+    fetchStatus().catch(() => {
+      /* ignore */
+    });
   }
 
-  function resetCustomEnvEditor(configured: AnthropicCompatibleConfiguredSummary | null) {
+  function resetCustomEnvEditor(configured = configuredAnthropicProvider) {
     const entries = configuredCustomEnvEntries(configured);
     setAnthropicEnvEntries(entries);
     setAnthropicEnvJson(serializeAnthropicEnvEntries(entries));
@@ -1063,61 +944,31 @@ export function AiToolsPanel({
     setAnthropicEnvError(null);
   }
 
-  async function fetchAnthropicProviders() {
-    const request = ++providerListRequest.current;
-    const summaryAtStart = configuredAnthropicProvider;
-    setProviderListStatus("loading");
-    try {
-      const data = await readAnthropicProviderOptions();
-      if (request !== providerListRequest.current) return;
-      const configured = data.configured ?? null;
-      const providers = Array.isArray(data.providers) ? data.providers : [];
-      setAnthropicProviders(providers);
-      setEditableAnthropicProvider(configured);
-      const summary = withoutProviderEnv(configured);
-      setConfiguredAnthropicProvider((current) => {
-        if (current === summaryAtStart) return summary;
-        if (current?.updatedAt && summary?.updatedAt && summary.updatedAt > current.updatedAt) {
-          return summary;
-        }
-        return current;
-      });
-      setSelectedAnthropicProvider(configured?.provider ?? providers[0]?.id ?? "");
-      resetCustomEnvEditor(configured);
-      setProviderListStatus("ready");
-      if (
-        summaryAtStart === undefined ||
-        summary?.provider !== summaryAtStart?.provider ||
-        summary?.updatedAt !== summaryAtStart?.updatedAt
-      ) {
-        void refreshAfterAccountChange();
-      }
-    } catch {
-      if (request === providerListRequest.current) setProviderListStatus("failed");
-    }
-  }
-
   function openAnthropicProviderDialog() {
     setAnthropicProviderMessage("");
-    setSelectedAnthropicProvider("");
+    setSelectedAnthropicProvider(
+      configuredAnthropicProvider?.provider || anthropicProviders[0]?.id || "",
+    );
+    resetCustomEnvEditor();
     setAnthropicProviderDialogOpen(true);
-    void fetchAnthropicProviders();
   }
 
   function closeAnthropicProviderDialog() {
-    providerListRequest.current++;
     setAnthropicProviderDialogOpen(false);
-    setEditableAnthropicProvider(null);
     setAnthropicApiKey("");
     setAnthropicProviderMessage("");
-    resetCustomEnvEditor(null);
+    setAnthropicEnvError(null);
   }
 
   function handleAnthropicProviderChange(provider: string) {
     setSelectedAnthropicProvider(provider);
     setAnthropicProviderMessage("");
     if (provider === CUSTOM_ANTHROPIC_PROVIDER_ID) {
-      resetCustomEnvEditor(editableAnthropicProvider);
+      resetCustomEnvEditor(
+        configuredAnthropicProvider?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
+          ? configuredAnthropicProvider
+          : null,
+      );
     }
   }
 
@@ -1169,38 +1020,21 @@ export function AiToolsPanel({
   }
 
   async function handleRefresh() {
-    const request = statusRequest.current;
-    const isCurrentRefresh = startStatusRefresh();
-    const isCurrent = () => request === statusRequest.current && isCurrentRefresh();
-    const fallback = t("aiTools.refreshFailed");
     setRefreshPending(true);
     setRefreshError(null);
     if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
     try {
-      const data = await fetchAiToolsWithDeadline<{
-        claude: AIToolStatus & {
-          anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
-        };
+      const res = await fetch("/api/ai-tools/refresh", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as {
+        claude: AIToolStatus;
         codex: AIToolStatus;
-      }>("/api/ai-tools/refresh", { method: "POST", fallback });
-      if (!isCurrent()) return;
-      // Core can return just quotaExhausted for a provider with no account report.
-      const hasToolStates = [data?.claude, data?.codex].every(
-        (status) =>
-          typeof status?.loggedIn === "boolean" ||
-          (status?.loggedIn === undefined && typeof status?.quotaExhausted === "boolean"),
-      );
-      if (!hasToolStates) throw new Error(fallback);
-      const anthropicCompatible = data.claude?.anthropicCompatible;
-      // /refresh nests the summary, while shared status readers expect it at the top level.
-      patchAiToolsStatus({
-        claude: data.claude,
-        codex: data.codex,
-        ...(anthropicCompatible === undefined ? {} : { anthropicCompatible }),
-      });
-      void invalidateDefaultProvider({ cancelInFlight: true });
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
+      setToolStatus({ claude: data.claude, codex: data.codex });
+      patchAiToolsStatus({ claude: data.claude, codex: data.codex });
     } catch (error) {
-      if (isCurrent()) setRefreshError(error instanceof FetchJsonError ? error.message : fallback);
+      setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
     } finally {
       setRefreshPending(false);
     }
@@ -1227,7 +1061,7 @@ export function AiToolsPanel({
       setLogoutProvider(null);
       // A logout of the default may pin the open chats: they read themselves again.
       emitSessionsChanged();
-      await refreshAfterAccountChange();
+      await fetchStatus();
     } catch {
       setLogoutError(fallbackError);
     } finally {
@@ -1279,10 +1113,10 @@ export function AiToolsPanel({
       const data = (await res.json()) as {
         configured?: AnthropicCompatibleConfiguredSummary | null;
       };
-      setConfiguredAnthropicProvider(withoutProviderEnv(data.configured));
+      setConfiguredAnthropicProvider(data.configured ?? null);
       setAnthropicApiKey("");
-      await refreshAfterAccountChange();
-      closeAnthropicProviderDialog();
+      await fetchStatus();
+      setAnthropicProviderDialogOpen(false);
     } catch (error) {
       setAnthropicProviderMessage(
         error instanceof Error ? error.message : t("aiTools.otherProviders.saveFailedFallback"),
@@ -1292,41 +1126,9 @@ export function AiToolsPanel({
     }
   }
 
-  async function verifyAnthropicProviderRemoval() {
-    const request = statusRequest.current;
-    const controller = new AbortController();
-    removalVerification.current?.abort();
-    removalVerification.current = controller;
-    const isCurrent = () =>
-      removalVerification.current === controller && request === statusRequest.current;
-    setCheckingAnthropicProviderRemoval(true);
-    setRemoveAnthropicProviderError(null);
-    try {
-      const status = await fetchAiToolsWithDeadline<{
-        anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
-      }>("/api/ai-tools/status", { fallback: t("aiTools.refreshFailed") }, controller);
-      if (!isCurrent()) return;
-      const summary =
-        status.anthropicCompatible === undefined
-          ? withoutProviderEnv((await readAnthropicProviderOptions(controller)).configured)
-          : status.anthropicCompatible;
-      if (!isCurrent()) return;
-      setConfiguredAnthropicProvider(summary);
-      patchAiToolsStatus({ ...status, anthropicCompatible: summary });
-      setRemoveAnthropicProviderOpen(summary !== null);
-    } catch {
-      if (isCurrent()) setStatusRefreshFailed(true);
-    } finally {
-      if (removalVerification.current === controller) {
-        removalVerification.current = null;
-        setCheckingAnthropicProviderRemoval(false);
-      }
-    }
-  }
-
   async function clearAnthropicProviderCredentials() {
     setSavingAnthropicProvider(true);
-    setRemoveAnthropicProviderError(null);
+    setAnthropicProviderMessage("");
     try {
       const res = await fetch("/api/ai-tools/anthropic-compatible-credentials", {
         method: "DELETE",
@@ -1341,11 +1143,13 @@ export function AiToolsPanel({
       setConfiguredAnthropicProvider(null);
       setRemoveAnthropicProviderOpen(false);
       emitSessionsChanged();
-      await refreshAfterAccountChange();
+      await fetchStatus();
     } catch (error) {
-      setRemoveAnthropicProviderError(
+      setAnthropicProviderMessage(
         error instanceof Error ? error.message : t("aiTools.otherProviders.removeFailedFallback"),
       );
+      setRemoveAnthropicProviderOpen(false);
+      setAnthropicProviderDialogOpen(true);
     } finally {
       setSavingAnthropicProvider(false);
     }
@@ -1426,22 +1230,6 @@ export function AiToolsPanel({
       <PanelSection>
         {showHeader && <DefaultProviderNote state={defaultProvider} />}
         <div className="flex flex-col gap-3">
-          {statusRefreshFailed && (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="alert" className="text-ui text-destructive">
-                {t("aiTools.refreshFailed")}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loadingStatus || refreshPending}
-                onClick={() => void fetchStatus({ reportFailure: true })}
-              >
-                {t("page.retry")}
-              </Button>
-            </div>
-          )}
           {showRomeCredits && romeCredits && statusLoaded && noAccountLoggedIn && (
             <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
               <RomeCreditsRow
@@ -1547,17 +1335,14 @@ export function AiToolsPanel({
                   <Button
                     variant="outline"
                     className={AI_TOOL_ACTION_BUTTON_CLASS}
-                    disabled={refreshPending || checkingAnthropicProviderRemoval}
                     onClick={openAnthropicProviderDialog}
                   >
                     {t("aiTools.otherProviders.changeProvider")}
                   </Button>
                   <Button
                     variant="ghost"
-                    onClick={() => void verifyAnthropicProviderRemoval()}
-                    disabled={
-                      savingAnthropicProvider || refreshPending || checkingAnthropicProviderRemoval
-                    }
+                    onClick={() => setRemoveAnthropicProviderOpen(true)}
+                    disabled={savingAnthropicProvider}
                     className={destructiveGhost}
                   >
                     {t("common.remove")}
@@ -1572,7 +1357,6 @@ export function AiToolsPanel({
                       variant="outline"
                       className={AI_TOOL_ACTION_BUTTON_CLASS}
                       title={t("aiTools.otherProviders.apiProvidersTooltip")}
-                      disabled={refreshPending}
                       onClick={openAnthropicProviderDialog}
                     >
                       {t("aiTools.otherProviders.apiKey")}
@@ -1645,7 +1429,6 @@ export function AiToolsPanel({
                       variant="outline"
                       className={AI_TOOL_ACTION_BUTTON_CLASS}
                       title={t("aiTools.otherProviders.apiProvidersTooltip")}
-                      disabled={refreshPending}
                       onClick={openAnthropicProviderDialog}
                     >
                       {t("aiTools.otherProviders.apiKey")}
@@ -1746,16 +1529,6 @@ export function AiToolsPanel({
           </DialogHeader>
           <DialogBody className="space-y-4">
             <DialogDescription>{t("aiTools.otherProviders.dialogDescription")}</DialogDescription>
-            {providerListStatus === "failed" && (
-              <div className="space-y-2">
-                <p role="alert" className="text-ui text-destructive">
-                  {t("page.loadFailedFallback")}
-                </p>
-                <Button type="button" size="sm" onClick={() => void fetchAnthropicProviders()}>
-                  {t("page.retry")}
-                </Button>
-              </div>
-            )}
             <div
               className={
                 selectedProvider?.kind === "custom"
@@ -1770,7 +1543,6 @@ export function AiToolsPanel({
                 <Select
                   value={selectedAnthropicProvider}
                   onValueChange={handleAnthropicProviderChange}
-                  disabled={providerListStatus !== "ready"}
                 >
                   <SelectTrigger id={`${uid}-anthropic-provider`} className="w-full">
                     <SelectValue placeholder={t("aiTools.otherProviders.providerPlaceholder")} />
@@ -1802,7 +1574,7 @@ export function AiToolsPanel({
                     value={anthropicApiKey}
                     onChange={(event) => setAnthropicApiKey(event.target.value)}
                     placeholder={
-                      editableAnthropicProvider?.hasApiKey
+                      configuredAnthropicProvider?.hasApiKey
                         ? t("aiTools.otherProviders.apiKeyPlaceholderReplace")
                         : t("aiTools.otherProviders.apiKeyPlaceholderNew")
                     }
@@ -1939,10 +1711,10 @@ export function AiToolsPanel({
                 </p>
               </div>
             )}
-            {editableAnthropicProvider?.needsReauth && (
+            {configuredAnthropicProvider?.needsReauth && (
               <p className="text-ui text-warning-fg">
                 {t("aiTools.otherProviders.needsApiKeyUpdate", {
-                  providerName: editableAnthropicProvider.providerName,
+                  providerName: configuredAnthropicProvider.providerName,
                 })}
               </p>
             )}
@@ -1959,7 +1731,6 @@ export function AiToolsPanel({
             <Button
               onClick={() => void saveAnthropicProviderCredentials()}
               disabled={
-                providerListStatus !== "ready" ||
                 !selectedAnthropicProvider ||
                 (selectedProvider?.kind !== "custom" && !anthropicApiKey.trim()) ||
                 savingAnthropicProvider
@@ -1988,7 +1759,7 @@ export function AiToolsPanel({
               }}
               onConnected={() => {
                 setChatgptModalOpen(false);
-                void refreshAfterAccountChange();
+                void fetchStatus();
               }}
             />
           </Suspense>
@@ -2004,7 +1775,7 @@ export function AiToolsPanel({
               }}
               onConnected={() => {
                 setDeviceLoginModalOpen(false);
-                void refreshAfterAccountChange();
+                void fetchStatus();
               }}
             />
           </Suspense>
@@ -2018,12 +1789,11 @@ export function AiToolsPanel({
             description={logoutError ?? logoutDescription}
             confirmLabel={t("aiTools.logOut")}
             destructive
-            confirmDisabled={logoutPending || waitingForDefault}
+            confirmDisabled={logoutPending}
             onConfirm={() => void handleLogout()}
             onCancel={() => setLogoutProvider(null)}
           >
-            {moveCheckbox(logoutOutcomeNow, logoutPending || waitingForDefault)}
-            <DefaultProviderReadError decision={defaultDecision} />
+            {moveCheckbox(logoutOutcomeNow, logoutPending)}
           </RomeConfirmDialog>
         )}
 
@@ -2044,17 +1814,11 @@ export function AiToolsPanel({
               .join(" ")}
             confirmLabel={t("common.remove")}
             destructive
-            confirmDisabled={savingAnthropicProvider || waitingForDefault}
+            confirmDisabled={savingAnthropicProvider}
             onConfirm={() => void clearAnthropicProviderCredentials()}
             onCancel={() => setRemoveAnthropicProviderOpen(false)}
           >
-            {removeAnthropicProviderError && (
-              <p role="alert" className="text-ui text-destructive">
-                {removeAnthropicProviderError}
-              </p>
-            )}
-            {moveCheckbox(removeOutcome, savingAnthropicProvider || waitingForDefault)}
-            <DefaultProviderReadError decision={defaultDecision} />
+            {moveCheckbox(removeOutcome, savingAnthropicProvider)}
           </RomeConfirmDialog>
         )}
       </PanelSection>
@@ -2079,7 +1843,7 @@ export function AiToolsPanel({
             variant="ghost"
             size="sm"
             onClick={() => void handleRefresh()}
-            disabled={refreshPending || checkingAnthropicProviderRemoval}
+            disabled={refreshPending}
             className="text-muted-foreground"
           >
             {refreshPending ? (

@@ -34,49 +34,28 @@ export interface ProviderOutage {
   since: string;
 }
 
-const DEFAULT_PROVIDER_QUERY_KEY = ["ai-tools", "default"] as const;
-const DEFAULT_PROVIDER_READ_TIMEOUT_MS = 15_000;
+export const DEFAULT_PROVIDER_QUERY_KEY = ["ai-tools", "default"] as const;
 const PROVIDER_OUTAGES_QUERY_KEY = ["ai-tools", "provider-outages"] as const;
 
 /** The default provider and signed-in providers; null where the instance has none. */
-export function useDefaultProvider({ refreshOnMount = false }: { refreshOnMount?: boolean } = {}) {
+export function useDefaultProvider() {
   return useQuery<DefaultProviderState | null>({
     queryKey: DEFAULT_PROVIDER_QUERY_KEY,
     staleTime: 30_000,
-    refetchOnMount: refreshOnMount ? "always" : true,
-    queryFn: async ({ signal }) => {
-      const fallback = "Failed to load the default provider";
-      const request = new AbortController();
-      const cancel = () => request.abort(signal.reason);
-      signal.addEventListener("abort", cancel, { once: true });
-      const deadline = window.setTimeout(
-        () => request.abort(new Error(fallback)),
-        DEFAULT_PROVIDER_READ_TIMEOUT_MS,
-      );
-      try {
-        const { defaultProvider } = await fetchJson<{
-          defaultProvider: DefaultProviderState | null;
-        }>("/api/ai-tools/default", { signal: request.signal, fallback });
-        return defaultProvider;
-      } finally {
-        window.clearTimeout(deadline);
-        signal.removeEventListener("abort", cancel);
-      }
-    },
+    queryFn: async ({ signal }) =>
+      (
+        await fetchJson<{ defaultProvider: DefaultProviderState | null }>("/api/ai-tools/default", {
+          signal,
+          fallback: "Failed to load the default provider",
+        })
+      ).defaultProvider,
   });
 }
 
 /** Read the default provider again, after a sign-in or sign-out changed what it can be. */
 export function useInvalidateDefaultProvider() {
   const qc = useQueryClient();
-  return useCallback(
-    async ({ cancelInFlight = false }: { cancelInFlight?: boolean } = {}) => {
-      const filters = { queryKey: DEFAULT_PROVIDER_QUERY_KEY };
-      if (cancelInFlight) await qc.cancelQueries(filters);
-      await qc.invalidateQueries(filters);
-    },
-    [qc],
-  );
+  return useCallback(() => qc.invalidateQueries({ queryKey: DEFAULT_PROVIDER_QUERY_KEY }), [qc]);
 }
 
 /**

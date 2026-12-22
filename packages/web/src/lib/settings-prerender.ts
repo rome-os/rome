@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-const OPEN_EVENT = "rome:settings-open";
+export const SETTINGS_OPEN_EVENT = "rome:settings-open";
+/** The native app changed an AI account while this document was open. */
+export const AI_TOOLS_CHANGED_EVENT = "rome:ai-tools-changed";
 export const HOST_CLOSE_SETTINGS_EVENT = "rome:host-close-settings";
 let waiting = false;
 
@@ -36,7 +38,7 @@ export function prepareSettingsPrerender(): void {
   document.documentElement.dataset.romeSettingsPrerender = "waiting";
   document.documentElement.dataset.romeSettingsPrerenderRouting = "1";
   window.addEventListener(
-    OPEN_EVENT,
+    SETTINGS_OPEN_EVENT,
     () => {
       waiting = false;
       document.documentElement.dataset.romeSettingsPrerender = "open";
@@ -47,7 +49,7 @@ export function prepareSettingsPrerender(): void {
 }
 
 export function afterSettingsPrerender(run: () => void): void {
-  if (waiting) window.addEventListener(OPEN_EVENT, run, { once: true });
+  if (waiting) window.addEventListener(SETTINGS_OPEN_EVENT, run, { once: true });
   else run();
 }
 
@@ -75,8 +77,8 @@ export function settingsNavigation(state: unknown) {
 }
 
 function subscribe(onOpen: () => void): () => void {
-  window.addEventListener(OPEN_EVENT, onOpen);
-  return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  window.addEventListener(SETTINGS_OPEN_EVENT, onOpen);
+  return () => window.removeEventListener(SETTINGS_OPEN_EVENT, onOpen);
 }
 
 export function useSettingsPrerender(): boolean {

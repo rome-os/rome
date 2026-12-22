@@ -296,43 +296,20 @@ it("rereads the settings map on reveal without invalidating Favors", async () =>
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });
 
-it("reads fresh AI status on returning to General after a native logout on Connections", async () => {
-  const connected = { codex: { loggedIn: true } };
-  const loggedOut = { codex: { loggedIn: false } };
-  const stale = Promise.withResolvers<Response>();
-  let reads = 0;
-  const { client } = openPhoneSettings("/settings/general?romePrerender=1", {
-    reply(url) {
-      if (url !== "/api/ai-tools/status") return;
-      reads++;
-      if (reads === 2) return stale.promise;
-      return Response.json(reads === 1 ? connected : loggedOut);
-    },
+it.each([
+  "rome:settings-open",
+  "rome:ai-tools-changed",
+])("reads fresh AI status on General after %s arrives on Connections", async (event) => {
+  let status = { codex: { loggedIn: true } };
+  const { client } = openPhoneSettings("/settings/connections", {
+    reply: (url) => (url === "/api/ai-tools/status" ? Response.json(status) : undefined),
   });
   await screen.findByLabelText("Settings section");
-  expect(await readAiToolsStatus(client, { fresh: false })).toEqual(connected);
-  const previous = readAiToolsStatus(client, { fresh: true });
+  expect(await readAiToolsStatus(client, { fresh: false })).toEqual({ codex: { loggedIn: true } });
 
-  act(() => {
-    window.dispatchEvent(new Event("rome:settings-open"));
-    window.dispatchEvent(
-      new CustomEvent("rome:host-navigate", { detail: { path: "/settings/connections" } }),
-    );
-  });
-  expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/connections");
-  act(() => window.dispatchEvent(new Event("rome:ai-tools-changed")));
-  stale.resolve(Response.json(connected));
-  await previous;
-  expect(reads).toBe(2);
-
-  act(() =>
-    window.dispatchEvent(
-      new CustomEvent("rome:host-navigate", { detail: { path: "/settings/general" } }),
-    ),
-  );
-  expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/general");
-  expect(await readAiToolsStatus(client, { fresh: false })).toEqual(loggedOut);
-  expect(reads).toBe(3);
+  status = { codex: { loggedIn: false } };
+  act(() => window.dispatchEvent(new Event(event)));
+  expect(await readAiToolsStatus(client, { fresh: false })).toEqual({ codex: { loggedIn: false } });
 });
 
 it("waits for the saved draft if prepared Settings closes before drafts load", async () => {

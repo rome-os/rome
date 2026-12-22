@@ -17,8 +17,8 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-function renderWithQueries(ui: ReactElement, client = new QueryClient()) {
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+function renderWithQueries(ui: ReactElement) {
+  return render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 }
 
 const state = (signedIn: DefaultProviderState["signedIn"]): DefaultProviderState => ({
@@ -94,26 +94,6 @@ describe("the change-default dialog", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Make default" }));
     await waitFor(() => expect(puts).toEqual([{ provider: "openai", moveExisting: true }]));
-  });
-
-  it("shows Retry after a failed read and enables confirmation after it succeeds", async () => {
-    const current = {
-      ...state({ anthropic: true, openai: true, rome_credits: false }),
-      followingChats: 2,
-    };
-    rs.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ defaultProvider: current }));
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    renderWithQueries(<DefaultProviderControl provider="openai" state={current} />, client);
-
-    await userEvent.click(screen.getByRole("button", { name: "Set as default" }));
-    const confirm = screen.getByRole("button", { name: "Make default" });
-    expect(confirm.hasAttribute("disabled")).toBe(true);
-    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
-
-    expect(await screen.findByRole("checkbox", { name: "Move existing chats too" })).toBeTruthy();
-    expect(confirm.hasAttribute("disabled")).toBe(false);
   });
 });
 
