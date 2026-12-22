@@ -18,7 +18,7 @@ struct ProviderFailurePart: Hashable, Sendable {
         let modelName: String?
         /// Whether the stopped turn ran again; a card written before the
         /// server sent it reads as true.
-        let continued: Bool?
+        var continued: Bool?
 
         init(by: String, provider: DefaultModelProvider? = nil, model: String? = nil, modelName: String? = nil, continued: Bool? = nil) {
             self.by = by

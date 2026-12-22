@@ -195,6 +195,10 @@ import Testing
         #expect(ProviderOutageNotice.links(["t-1"]) == "[Task](#rome-task=t-1)")
         // Every task ran again: one line, which says nothing about each task's turn.
         #expect(drawn.last == .notice(id: "m:0", text: "Recovered"))
+        // Settled by a switch to a model newer than the app: by the server's name.
+        settled["resolved"] = ["by": "switched", "model": "next-b", "modelName": "Next B", "continued": true]
+        let switched = rows([ChatMessage(id: "m", sessionId: "s", role: "assistant", content: content([settled]), createdAt: Self.created)])
+        #expect(switched.last == .notice(id: "m:0", text: "Switched to Next B"))
     }
 
     // MARK: Pressing a button
