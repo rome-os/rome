@@ -145,6 +145,8 @@ fun Composer(
     stopping: Boolean = false,
     /** A reply chain is in focus: a send with no reply picked goes to it. */
     inThread: Boolean = false,
+    /** The topic chat's name, which the empty field shows; null for the main Chat and a chat with no name yet. */
+    chatName: String? = null,
     compactEditing: Boolean = false,
     onSent: () -> Unit,
 ) {
@@ -388,19 +390,25 @@ fun Composer(
                         decorator = TextFieldDecorator { inner ->
                             Box {
                                 if (text.isEmpty()) {
-                                    Text(
-                                        stringResource(
-                                            when {
-                                                finishing -> R.string.transcribing
-                                                listening -> R.string.listening
-                                                inThread -> R.string.message_in_thread
-                                                else -> R.string.message
-                                            },
-                                        ),
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                                        color = MaterialTheme.colorScheme.outline,
-                                        maxLines = 1,
-                                    )
+                                    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
+                                    if (chatName != null && !listening && !inThread) {
+                                        NamedPlaceholder(chatName, style)
+                                    } else {
+                                        Text(
+                                            stringResource(
+                                                when {
+                                                    finishing -> R.string.transcribing
+                                                    listening -> R.string.listening
+                                                    inThread -> R.string.message_in_thread
+                                                    !store.concierge -> R.string.reply_to_task
+                                                    else -> R.string.message
+                                                },
+                                            ),
+                                            style = style,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 inner()
                             }
