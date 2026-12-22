@@ -658,7 +658,7 @@ export function startServiceFollows(
     const moved: { from: Follow; source: WatchSource; target: string }[] = [];
     let next = stored;
     for (const old of followsIn(stored)) {
-      if (sources.some((s) => s.source === old.source)) continue;
+      if (core.registered.has(old.source) || sources.some((s) => s.source === old.source)) continue;
       const source = sources.find((s) => replacedBy(s).includes(old.source));
       // Until it reads an account, a source with no target cannot say which one to follow.
       if (!source || (source.target === null && !source.account)) continue;
@@ -774,7 +774,9 @@ export function startServiceFollows(
         ? undefined
         : read.retired.find((r) => r.source === follow.source);
     const stored = await readStored();
-    const ending = followsIn(stored).filter((follow) => retiredOf(follow));
+    const ending = followsIn(stored).filter(
+      (follow) => !core.registered.has(follow.source) && retiredOf(follow),
+    );
     if (ending.length === 0) return;
     // An ended follow still says where the items it already kept go. Stored
     // first: a routine left behind finds no follow and does nothing.

@@ -750,8 +750,8 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
 
   const moveToMainChat = async (chatId: string, to: string | null = null, archived = false) => {
     const stored = await readStored();
-    const moved = everySetting(stored).filter(([, setting]) => setting.chat === chatId).length;
-    if (moved > 0) {
+    const moving = everySetting(stored).filter(([, setting]) => setting.chat === chatId);
+    if (moving.length > 0) {
       await writeStored(
         withSettings(stored, (setting) =>
           setting.chat === chatId
@@ -761,7 +761,8 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
       );
     }
     await deps.items.moveToMainChat(chatId, to);
-    return moved;
+    // An ended one moves for what it is owed, and is no follow to speak of.
+    return moving.filter(([, setting]) => !setting.ended).length;
   };
 
   const restoreToChat: Following["restoreToChat"] = async (chatId, mainChat, owner, moveBack) => {
@@ -773,7 +774,7 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
       marked += 1;
       const { movedFrom: _, ...unmarked } = setting;
       if (!moveBack || setting.chat !== mainChat) return unmarked;
-      moved += 1;
+      if (!setting.ended) moved += 1;
       return { ...unmarked, chat: chatId };
     });
     if (marked > 0) await writeStored(next);
@@ -786,9 +787,9 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     // Before the items are looked up, so one forgotten by now counts as new.
     deps.items.forgetTriaged(new Date(now() - KEEP_DELIVERED_MS));
     let received = 0;
-    // What core itself sends is the guardian's, whoever else has a setting by that name.
-    const everyone = registered.has(source) ? [GUARDIAN_OWNER] : Object.keys(follows);
-    for (const person of owner ? [owner] : everyone) {
+    for (const person of owner ? [owner] : Object.keys(follows)) {
+      // What core itself sends is the guardian's, whoever else has a setting by that name.
+      if (registered.has(source) && person !== GUARDIAN_OWNER) continue;
       for (const item of items) {
         const target = item.target ?? "";
         const setting = settingOfItem(follows, person, { source, target });

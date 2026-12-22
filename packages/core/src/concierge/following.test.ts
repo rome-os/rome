@@ -2957,6 +2957,8 @@ describe("always-on mail collector", () => {
     expect(guardianFollows(s).filter((follow) => !follow.ended)).toMatchObject([
       { source: "google", target: "me@example.com", chat: "calendar" },
     ]);
+    expect(await s.following().moveToMainChat("calendar", null, true)).toBe(1);
+    expect(await s.following().restoreToChat("calendar", null, GUARDIAN_OWNER, true)).toBe(1);
     s.stop();
   });
 
@@ -3304,6 +3306,16 @@ describe("a source that core sends from", () => {
     // A setting they have by that name, from a service Rome had, takes nothing either.
     const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
     s.settings.set(FOLLOW_SETTINGS_KEY, { guardian, "visitor:ann": guardian });
+    expect(await s.core.send("calendar", [meeting("10:00")])).toBe(1);
+    expect(await s.core.send("calendar", [meeting("10:00")], "visitor:ann")).toBe(0);
+    s.stop();
+  });
+
+  it("goes on when a provider retires a source of the same name", async () => {
+    const retires = [{ source: "calendar", label: "Old calendar" }];
+    const s = await start({ catalog: { ...NOTHING, retires } });
+    await s.restore();
+    expect(s.said).toEqual([]);
     expect(await s.core.send("calendar", [meeting("10:00")])).toBe(1);
     s.stop();
   });
