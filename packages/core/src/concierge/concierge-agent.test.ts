@@ -229,6 +229,26 @@ describe("the Concierge agent", () => {
     );
   });
 
+  it("alerts to a mail, and reminds of it, with what the mail asks and by when", () => {
+    const rule = line("- Alert or remind the guardian about a mail");
+    for (const text of [
+      "so that they need not open it",
+      "Read it in full first",
+      "every single thing it asks of them, and by when",
+      "counted from when the mail was sent",
+      "When the mail gives no time, never make one up",
+      "When it cannot be read, or its body is `truncated`, tell what you know and say that you could not read the rest",
+    ])
+      expect(rule).toContain(text);
+    // An alert in a chat on a connection has no publisher prompt, so its rule points here.
+    expect(section("## Event messages")).toContain(
+      "Read a mail before you tell it (see Looking up mail)",
+    );
+    expect(line("- Telling the guardian something at a later time")).toContain(
+      "for a mail, what it asks and by when, with its `record_key` (see Looking up mail)",
+    );
+  });
+
   it("keeps every reminder its own: words by `defer`, once or again and again, work by a scheduled task", () => {
     const rule = line("- Telling the guardian something at a later time");
     expect(rule).toContain("is yours, never a task's: pick by whether that time needs work");
