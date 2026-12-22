@@ -9,6 +9,7 @@ import {
   type AgentRunnerInterface,
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
+import { createMailReadsRepository } from "../../db/repositories/mail-reads.js";
 import { createRunsRepository } from "../../db/repositories/runs.js";
 import { chatReadsOf, heardSince } from "../../lib/chat-lines.js";
 import { DREAM_WINDOW_HOURS } from "../../lib/dream-routine.js";
@@ -20,6 +21,7 @@ import {
   sweepCheckouts,
 } from "../../lib/checkouts.js";
 import { agentReview } from "../../lib/checkout-review.js";
+import { beginMail, MailPull, mailWaits } from "../../lib/mail.js";
 import { profileMemoryDir } from "../../lib/memory-dir.js";
 import { type FileChange, MAX_CHANGE_CHARS } from "../../lib/changes.js";
 import { RunRecorder, keepRunAlive } from "../../lib/run-recorder.js";
@@ -41,6 +43,8 @@ export interface DreamDeps {
   carrierDir?: string;
   /** The profile's memory directory. Tests point it at a fixed path. */
   memoryDir?: string;
+  /** Reads the guardian's mail. Tests replace it. */
+  mail?: MailPull;
   /** Removes spare git checkouts after the practice agent. Tests replace it. */
   sweep?: (appsDir: string) => Promise<SweepReport>;
 }
@@ -155,6 +159,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
   const { agentRunner, appContext } = deps;
   const carrierDir = deps.carrierDir ?? userSkillsCarrierDir();
   const memoryDir = deps.memoryDir ?? profileMemoryDir();
+  const mail = deps.mail ?? new MailPull(appContext);
   const sweep =
     deps.sweep ??
     ((appsDir: string) =>
@@ -195,13 +200,14 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
       // list.
       const hasRecentActivity = async () => {
         if (await chatInWindow(windowHours)) return true;
-        const result = await appContext.runAction("core:source_records_query", {
-          since: new Date(Date.now() - windowHours * 3_600_000).toISOString(),
-          limit: 1,
-        });
-        if (result.status !== "ok")
-          throw new Error(result.status === "error" ? result.error : "Mail activity read failed");
-        return ((result.data as { records?: unknown[] } | undefined)?.records?.length ?? 0) > 0;
+        try {
+          return await mailWaits(mail, createMailReadsRepository(appContext.db), windowHours);
+        } catch (err) {
+          // Mail that cannot be read is no reason to dream. A later dream reads
+          // it, from where the last one stopped.
+          log.warn("dream could not look for mail", { error: String(err) });
+          return false;
+        }
       };
       if (typeof args.runId !== "string" && !(await hasRecentActivity())) {
         log.info("dream skipped, no chat or mail in window", { windowHours });
@@ -281,6 +287,12 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
           `${String(now.getUTCDate()).padStart(2, "0")}.md`,
         );
         const appsDir = dirname(carrierDir);
+        const mailReads = createMailReadsRepository(appContext.db);
+        try {
+          await beginMail(mail, mailReads, runId, windowHours);
+        } catch (err) {
+          log.warn("dream could not list the mailboxes", { error: String(err), runId });
+        }
 
         // Two agents. The memory agent reads every source, Rome's account
         // chats included, and keeps memory. The practice agent reads the
@@ -289,12 +301,13 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
         const memoryPrompt = [
           `Today is ${now.toISOString()}. Dream over the past ${windowHours} hours.`,
           "",
-          `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations, dream:get_account_chats, dream:get_source_records, and dream:get_action_logs.`,
+          `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations, dream:get_account_chats, dream:get_mail, and dream:get_action_logs.`,
           `- Memory directory: ${memoryDir}`,
           `- Today's journal entry: ${journalPath}`,
         ].join("\n");
         const memoryStopped = await runAgent("dream", "Memory agent", memoryPrompt, memoryRecorder);
         if (memoryStopped) return memoryStopped;
+        mailReads.learned(runId);
 
         // The practice agent's skills staging copy, and its baseline for the
         // apps diff: a copy of the apps outside staging, taken after the

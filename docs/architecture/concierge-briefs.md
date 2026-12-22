@@ -73,7 +73,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-Mail collection and Dream reads follow the [source-record contract](source-records.md). Brief candidates still come from owner-scoped follow items. This feature adds no urgent polling and infers no mail read/replied state.
+Mail collection follows the [source-record contract](source-records.md). Brief candidates still come from owner-scoped follow items. This feature adds no urgent polling and infers no mail read/replied state.
 
 
 ## Review hardening

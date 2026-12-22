@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
  * Dream data model: one row per run of the `dream` or `dream:skill_review` action,
@@ -50,10 +50,27 @@ export function createAppDbSchema(tablePrefix: string = "dream") {
     (t) => [index(`${tablePrefix}__run_changes_run_idx`).on(t.runId, t.seq)],
   );
 
-  return { runs, runChanges };
+  const mailReads = sqliteTable(
+    `${tablePrefix}__mail_reads`,
+    {
+      runId: text("run_id").notNull(),
+      /** The mailbox's kind and address, which outlive its connection. */
+      mailbox: text("mailbox").notNull(),
+      /** The run reads mail received from here on. */
+      since: integer("since", { mode: "timestamp_ms" }).notNull(),
+      /** The run read all mail received before this. Null until it did. */
+      until: integer("until", { mode: "timestamp_ms" }),
+      /** Null until the run's agent finished with the mail. */
+      learnedAt: integer("learned_at", { mode: "timestamp_ms" }),
+    },
+    (t) => [primaryKey({ columns: [t.runId, t.mailbox] })],
+  );
+
+  return { runs, runChanges, mailReads };
 }
 
 const defaultSchema = createAppDbSchema();
 
 export const runs = defaultSchema.runs;
 export const runChanges = defaultSchema.runChanges;
+export const mailReads = defaultSchema.mailReads;

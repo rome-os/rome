@@ -26,7 +26,7 @@ Gmail's tabs, such as Promotions, are labels that the person can change, so `rea
 
 A mailbox lists received mail, in the inbox or outside it. It leaves out sent mail, drafts, spam and deleted mail. A mail that moves while the pages are read may be listed twice.
 
-Two limits hold for Outlook. Mail in a folder inside Deleted Items, Junk or Sent Items is still listed, because only the folder that holds the mail is checked. A full text names no attachments.
+Three limits hold for Outlook. Mail in a folder inside Deleted Items, Junk or Sent Items is still listed, because only the folder that holds the mail is checked. A full text names no attachments. A personal account can send and receive as an `outlook_…@outlook.com` address that its profile does not name, and mail from or to that address does not count as from or to the person.
 
 ## Background reads leave room for new mail
 
