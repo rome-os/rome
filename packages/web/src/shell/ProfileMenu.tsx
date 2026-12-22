@@ -258,7 +258,7 @@ export function ProfileMenu({
             side="top"
             align="start"
             // Grant access beside the switch needs room to keep the row on one line.
-            className={needsGrant ? "w-80" : "w-56"}
+            className={needsGrant ? "w-80" : "w-60"}
             onCloseAutoFocus={() => {
               refocused.current = true;
             }}
