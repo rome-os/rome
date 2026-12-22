@@ -177,16 +177,17 @@ export class ActionExecutionsRepository {
     });
   }
 
-  /** The arguments of each run of `actionNames` that began after `since` and succeeded. */
+  /** The arguments of each run of `actionNames` that began at `since` or later and succeeded. */
   async argsOfSucceeded(actionNames: string[], since: Date): Promise<unknown[]> {
     const rows = await this.db
       .select({ args: actionExecutions.args })
       .from(actionExecutions)
       .where(
         and(
-          // Says no more than the next line, but has an index.
+          // Says no more than the next line, but has an index. Both are kept in
+          // whole seconds, so a run begun in the same second counts.
           gte(actionExecutions.finishedAt, since),
-          gt(actionExecutions.startedAt, since),
+          gte(actionExecutions.startedAt, since),
           inArray(actionExecutions.actionName, actionNames),
           eq(actionExecutions.status, "success"),
         ),
