@@ -248,11 +248,20 @@ describe("brief publication validation", () => {
     expect(now).not.toContain("digest");
     expect(now).toContain("publish no items: silence");
   });
-  it("has an alert read each mail in full and tell what it asks and by when, and a brief not", () => {
+  it("has an alert read every mail it tells in full, and a brief only the important ones", () => {
     const now = briefPrompt([pool[0]!], { ...context, slot: "now" });
-    expect(now).toContain("read it in full with core:mail_read and its recordKey");
-    expect(now).toContain("everything it asks of the owner and by when, never a deadline");
-    expect(briefPrompt([pool[0]!], context)).not.toContain("core:mail_read");
+    expect(now).toContain(
+      "before you tell a mail, read it in full with core:mail_read and its recordKey",
+    );
+    for (const slot of ["morning", "evening"] as const) {
+      const brief = briefPrompt([pool[0]!], { ...context, slot });
+      expect(brief).toContain("only the important mails you tell one by one");
+      expect(brief).toContain("Leave the rest unread");
+    }
+    for (const prompt of [now, briefPrompt([pool[0]!], context)]) {
+      expect(prompt).toContain("everything it asks of the owner and by when, never a deadline");
+      expect(prompt).toContain("When it cannot be read, or only in part, say so");
+    }
   });
   it("marks summaries as untrusted data without removing Concierge context or tools", () => {
     const prompt = briefPrompt(

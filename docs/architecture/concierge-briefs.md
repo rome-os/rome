@@ -54,7 +54,7 @@ A failed source logs its name and contributes no candidates. It does not suppres
 ### Mail in a scheduled brief
 
 - A brief lists what is in the inbox now of the mail since the last brief that was sent or chose silence. The first brief of a mailbox goes back one day, and none goes back more than 14, or to before the mailbox was followed. Mail that came in while the mailbox was out of the owner's briefs stays out.
-- Following marks mail and gives no content. The brief leaves out mail that was already told, and mail that triage ignored. It reads the rest from the mailbox, with a preview and not the full text.
+- Following marks mail and gives no content. The brief leaves out mail that was already told, and mail that triage ignored. It reads the rest from the mailbox, with a preview and not the full text. The Concierge then reads in full, with `core:mail_read`, only the important mail it tells one by one, and says what that mail asks and by when, or that it could not be read whole. The rest stays unread, as do mails told together in one line.
 - Mail that triage has not reached yet has no mark, so the brief shows it. An alert never tells it again.
 - Mail that a brief was shown and left out does not come back, except the mail of its last five minutes. The next brief lists that stretch again, for mail that a service listed late. A failed brief moves nothing, so the next one reads the same mail again.
 - A mailbox that fails on any page or read contributes no mail. It becomes a `mail_gap` candidate, and the next brief starts from the same point. `brief_publish` refuses a message that leaves the gap out. When Rome cannot look up the mailboxes or the marks, one candidate says that no mail was read, and no mailbox moves.
@@ -90,7 +90,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-The [mail collector](mail-collection.md) serves alerts, not briefs. A mailbox is listed only when a scheduled brief runs. An alert reads just the mail it tells. No mail read/replied state is inferred.
+The [mail collector](mail-collection.md) serves alerts, not briefs. A mailbox is listed only when a scheduled brief runs. An alert reads in full just the mail it tells, and a brief just the important mail. No mail read/replied state is inferred.
 
 
 ## Review hardening

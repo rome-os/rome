@@ -230,7 +230,9 @@ describe("the Concierge agent", () => {
   });
 
   it("alerts to a mail, and reminds of it, with what the mail asks and by when", () => {
-    const rule = line("- Alert or remind the guardian about a mail");
+    const rule = line(
+      "- Alert or remind the guardian about a mail, or tell an important one in a brief",
+    );
     for (const text of [
       "so that they need not open it",
       "Read it in full first",
