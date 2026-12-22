@@ -220,6 +220,63 @@ private let twoTurns = [
         #expect(share.error != nil)
     }
 
+    private static let threeFiles = [
+        ChatShareFile(id: "f1", name: "plan.md", size: 10),
+        ChatShareFile(id: "f2", name: "budget.csv", size: 20),
+        ChatShareFile(id: "f3", name: "notes.md", reason: "memory"),
+    ]
+
+    @Test func theLinkCarriesEveryFileThatCanGoButTheOnesTakenOff() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .success(Self.threeFiles)
+        let store = await chat(backend, twoTurns)
+        let share = store.share
+        share.begin(turn: "t1")
+        #expect(share.listingFiles)
+        for _ in 0..<50 where share.listingFiles { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(share.includedFiles.map(\.id) == ["f1", "f2"] && share.refusedFiles == 1)
+        share.toggle(Self.threeFiles[1])
+        share.toggle(Self.threeFiles[2])
+        #expect(share.includedFiles.map(\.id) == ["f1"])
+        // Another turn picked lists again, and keeps what was taken off.
+        share.toggle("t2")
+        await share.create()
+        #expect(backend.shareFilesListed == [["t1"], ["t1", "t2"]])
+        #expect(backend.shareRequests.first?.files == ["f1"])
+    }
+
+    @Test func anInstanceWithoutFilesStillShares() async {
+        let backend = FakeBackend()
+        let store = await chat(backend, twoTurns)
+        store.share.begin(turn: "t1")
+        await store.share.create()
+        #expect(!store.share.filesFailed && store.share.outgoing != nil)
+        #expect(backend.shareRequests.first?.files == [])
+    }
+
+    @Test func aFileThatChangedStaysInShareModeAndListsAgain() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .success(Self.threeFiles)
+        backend.shareAnswer = .failure(.server(status: 422, message: nil))
+        let store = await chat(backend, twoTurns)
+        store.share.begin(turn: "t1")
+        await store.share.create()
+        #expect(store.share.outgoing == nil && store.share.isSelecting && store.share.error != nil)
+        for _ in 0..<50 where store.share.listingFiles { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.shareFilesListed.count == 2)
+    }
+
+    @Test func aFailedFileListSaysSoAndCancelClearsIt() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .failure(.network)
+        let store = await chat(backend, twoTurns)
+        store.share.begin(turn: "t1")
+        for _ in 0..<50 where store.share.listingFiles { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(store.share.filesFailed)
+        store.share.cancel()
+        #expect(!store.share.filesFailed && store.share.files.isEmpty)
+    }
+
     /// Settings lists every link at once, whatever chat it came from, even
     /// before the instance has named the main chat.
     @Test func settingsListsEveryLink() async {
@@ -453,11 +510,12 @@ final class ShareRequestRecorder: URLProtocol, @unchecked Sendable {
 
     @Test func aShareSendsTheTurnsAndTheAgentsNameButNoTitle() async throws {
         ShareRequestRecorder.reset()
-        let link = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1", "t2"], agentName: "Milo")
+        let link = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1", "t2"], files: ["f1"], agentName: "Milo")
         #expect(link.url == "/share/tok1")
         let body = try lastBody()
         #expect(body["turnIds"] as? [String] == ["t1", "t2"])
         #expect(body["agentName"] as? String == "Milo")
+        #expect(body["files"] as? [String] == ["f1"])
         // The instance names the share after the first turn.
         #expect(body["title"] == nil)
         // Turns only: never a chat's saved tiles, such as a project's files.
@@ -466,7 +524,7 @@ final class ShareRequestRecorder: URLProtocol, @unchecked Sendable {
 
     @Test func anUnknownAgentNameIsLeftOut() async throws {
         ShareRequestRecorder.reset()
-        _ = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1"], agentName: nil)
+        _ = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1"], files: [], agentName: nil)
         let body = try lastBody()
         #expect(body.keys.sorted() == ["layout", "turnIds"])
     }

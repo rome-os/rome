@@ -1252,6 +1252,26 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
     var known: Bool { kind == nil || kind == "chat" || kind == "file" }
 }
 
+/// One file the picked turns' messages link to
+/// (`POST /chat/sessions/:id/share/files`).
+struct ChatShareFile: Codable, Identifiable, Hashable, Sendable {
+    /// Names the file when the link is made.
+    let id: String
+    var name: String
+    var fileKind: String? = nil
+    /// In bytes; nil for a file that cannot go with a link.
+    var size: Int64? = nil
+    /// Why it cannot go with a link; nil when it can.
+    var reason: String? = nil
+
+    /// What it previews as: the server's kind, else what its name says.
+    var previewKind: FileKind { fileKind.flatMap(FileKind.init(rawValue:)) ?? FileKind(name: name) }
+}
+
+struct ChatShareFiles: Codable, Sendable {
+    var files: [ChatShareFile]
+}
+
 // MARK: - Team
 
 /// `GET /dashboard-access`: the people of this Rome's team (its members), by

@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "A shared chat's link carries the files its messages link to",
+      "pr": 0,
+      "server": "#4021"
+    }
+  ]
 }

@@ -1,6 +1,84 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%lld can't be shared" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个不能分享"
+          }
+        }
+      }
+    },
+    "%lld files go with the link" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file goes with the link"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files go with the link"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链接会带上 %lld 个文件"
+          }
+        }
+      }
+    },
+    "A file changed. Check the files and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有文件发生了变化。请查看文件后重试。"
+          }
+        }
+      }
+    },
+    "A folder can't go with the link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹不能随链接分享"
+          }
+        }
+      }
+    },
+    "A link made now carries none." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在创建的链接不会带任何文件。"
+          }
+        }
+      }
+    },
+    "Anyone with the link can open a copy of each file as it is now." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何拿到链接的人都能打开这些文件此刻的副本。"
+          }
+        }
+      }
+    },
     "Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file don't reach the copy." : {
       "localizations" : {
         "zh-Hans" : {
@@ -17,6 +95,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制分享链接"
+          }
+        }
+      }
+    },
+    "Couldn't check the files" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查文件"
           }
         }
       }
@@ -41,6 +129,46 @@
         }
       }
     },
+    "Files in this chat can't be shared" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个对话里的文件不能分享"
+          }
+        }
+      }
+    },
+    "In Rome's memory, which is never shared" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记忆里的文件不会分享"
+          }
+        }
+      }
+    },
+    "Larger than 100 MB" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超过 100 MB"
+          }
+        }
+      }
+    },
+    "Leads outside the projects folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指向项目文件夹之外"
+          }
+        }
+      }
+    },
     "Link copied" : {
       "localizations" : {
         "zh-Hans" : {
@@ -57,6 +185,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已分享最新版本，链接已复制"
+          }
+        }
+      }
+    },
+    "May hold passwords or keys" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能含有密码或密钥"
+          }
+        }
+      }
+    },
+    "Not in Rome's project files, such as a file on your computer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不在 Rome 的项目文件里，例如只在你电脑上的文件"
+          }
+        }
+      }
+    },
+    "Rome can't tell which file this is a copy of" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 无法确定这是哪个文件的副本"
           }
         }
       }
@@ -121,6 +279,16 @@
         }
       }
     },
+    "The file is gone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件已不存在"
+          }
+        }
+      }
+    },
     "The link stops working for everyone who has it, and its copy is deleted. Sharing the file again makes a new link." : {
       "localizations" : {
         "zh-Hans" : {
@@ -147,6 +315,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "分享 %@ 的最新版本？"
+          }
+        }
+      }
+    },
+    "This file can't be shared" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个文件不能分享"
           }
         }
       }
