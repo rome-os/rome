@@ -47,6 +47,7 @@ import { readTimeline } from "./timeline.js";
 import { SlackMemberChannels } from "./channels.js";
 import { compareTs } from "./timeline-order.js";
 import { inWorkspace, type SlackAppWebApi, type SlackChannel, SlackWorkspace } from "./web-api.js";
+import { CredentialRejected } from "../../errors.js";
 import type { Message } from "../../message.js";
 import { type PrivateMessageOptions, PrivateMessageRefused } from "../../types.js";
 
@@ -336,11 +337,25 @@ export class SlackAppAdapter {
     runtime.runFork(Scope.close(this.#scope, Exit.void));
   }
 
-  /** Runs `effect` until it ends or the adapter stops. */
+  /** Runs `effect` until it ends or the adapter stops. A token Slack refused
+   *  reads as a refused credential. */
   #run<A>(effect: Effect.Effect<A, unknown, SlackServices>): Promise<A> {
     if (this.#stopped) return Promise.reject(new Error(STOPPED));
-    return this.#fork(effect).catch((error: unknown) => {
+    const credentialed = Effect.mapError(effect, (error) =>
+      error instanceof SlackCredentialRefused
+        ? new CredentialRejected({ grant: "bot", cause: error })
+        : error,
+    );
+    return this.#fork(credentialed).catch((error: unknown) => {
       throw this.#stopped ? new Error(STOPPED) : error;
+    });
+  }
+
+  /** Runs `effect` in the background until it ends or the adapter stops. */
+  fork(effect: Effect.Effect<void, never, SlackServices>): void {
+    if (this.#stopped) return;
+    this.#fork(effect).catch((error: unknown) => {
+      if (!this.#stopped) log.warn("slack app work failed", { error: describe(error) });
     });
   }
 
@@ -387,114 +402,115 @@ export class SlackAppAdapter {
    * message. Never throws: the link is answered 200 either way, and a direct
    * message Slack refuses is only logged.
    */
-  private accountLinked(link: SlackAppAccountLink) {
-    const handle = this.config.accountLinked;
-    return Effect.gen({ self: this }, function* () {
+  private accountLinked = Effect.fn("SlackApp.accountLinked")(
+    function* (this: SlackAppAdapter, link: SlackAppAccountLink) {
+      const handle = this.config.accountLinked;
       if (!handle) return log.warn("slack account link dropped: nothing takes it");
       const answer = yield* Effect.tryPromise(() => handle(link));
       if (!answer) return;
       const channel = yield* SlackWorkspace.use((slack) => slack.openDirectMessage(link.userId));
       yield* SlackWorkspace.use((slack) => slack.postMessage({ channel, markdown: answer }));
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.sync(() =>
-          log.warn("slack account link: could not finish", { error: describe(error) }),
-        ),
+    },
+    Effect.catch((error) =>
+      Effect.sync(() =>
+        log.warn("slack account link: could not finish", { error: describe(error) }),
       ),
-    );
-  }
+    ),
+  );
 
-  private readEvent(payload: SlackAppDeposit, eventId: string) {
-    return Effect.gen({ self: this }, function* () {
-      const event = payload.event;
-      // A direct message arrives as `message` in an `im`. In a group the app
-      // hears only what mentions it, as `app_mention`; Slack sends no other
-      // group message, and one that came anyway is neither answered nor kept.
-      const direct = event.type === "message" && event.channel_type === "im";
-      const mention =
-        event.type === "app_mention" &&
-        event.channel_type !== "im" &&
-        typeof event.channel === "string" &&
-        !event.channel.startsWith("D");
-      if (event.type !== "message" && event.type !== "app_mention") {
-        // Slack retries and the relay delivers at least once.
-        if (this.dedup.checkAndRecord(eventId)) return NOTHING;
-        return { messages: [], events: [() => this.#run(this.handleSignal(payload))] };
-      }
-      if (!direct && !mention) return NOTHING;
-      if (!event.channel || !event.ts) return NOTHING;
-      const wire: SlackWireMessage = { ...event, ts: event.ts };
-      // Slack sends the app an event for each of its own posts. Those are
-      // matched on the bot's own user from the install, not on any bot id, so
-      // another bot that mentions the app is still heard. Its own post is never
-      // handed over.
-      if (event.user === this.config.botUserId) return NOTHING;
-      // A bot or workflow that mentions the app posts as a bot_message, often
-      // with no user: the bot is its author. Only a mention is taken from one,
-      // since the app's own posts are told apart by their user.
-      if (!isSaid(event.subtype)) return NOTHING;
-      const author = event.user ?? (mention ? authorOf(event) : undefined);
-      if (!author || typeof event.text !== "string") return NOTHING;
-      const name = event.user ? yield* Cache.get(this.names, event.user) : {};
-      let said: ChannelMessage | null;
-      try {
-        said = slackMessage(this.context(event.channel), wire, name);
-      } catch (error) {
-        if (!(error instanceof SlackWorkspaceUnknown)) throw error;
-        // The mailbox delivers it again, and the directory is asked again.
-        log.info("slack app message held: author's workspace not known yet");
-        throw error;
-      }
-      if (!said) return NOTHING;
-      if (event.user) {
-        this.rememberWorkspace(event.user, said.senderId.slice(0, said.senderId.indexOf("/")));
-      }
+  private readEvent = Effect.fn("SlackApp.readEvent")(function* (
+    this: SlackAppAdapter,
+    payload: SlackAppDeposit,
+    eventId: string,
+  ) {
+    const event = payload.event;
+    // A direct message arrives as `message` in an `im`. In a group the app
+    // hears only what mentions it, as `app_mention`; Slack sends no other
+    // group message, and one that came anyway is neither answered nor kept.
+    const direct = event.type === "message" && event.channel_type === "im";
+    const mention =
+      event.type === "app_mention" &&
+      event.channel_type !== "im" &&
+      typeof event.channel === "string" &&
+      !event.channel.startsWith("D");
+    if (event.type !== "message" && event.type !== "app_mention") {
+      // Slack retries and the relay delivers at least once.
+      if (this.dedup.checkAndRecord(eventId)) return NOTHING;
+      return { messages: [], events: [() => this.#run(this.handleSignal(payload))] };
+    }
+    if (!direct && !mention) return NOTHING;
+    if (!event.channel || !event.ts) return NOTHING;
+    const wire: SlackWireMessage = { ...event, ts: event.ts };
+    // Slack sends the app an event for each of its own posts. Those are
+    // matched on the bot's own user from the install, not on any bot id, so
+    // another bot that mentions the app is still heard. Its own post is never
+    // handed over.
+    if (event.user === this.config.botUserId) return NOTHING;
+    // A bot or workflow that mentions the app posts as a bot_message, often
+    // with no user: the bot is its author. Only a mention is taken from one,
+    // since the app's own posts are told apart by their user.
+    if (!isSaid(event.subtype)) return NOTHING;
+    const author = event.user ?? (mention ? authorOf(event) : undefined);
+    if (!author || typeof event.text !== "string") return NOTHING;
+    const name = event.user ? yield* Cache.get(this.names, event.user) : {};
+    let said: ChannelMessage | null;
+    try {
+      said = slackMessage(this.context(event.channel), wire, name);
+    } catch (error) {
+      if (!(error instanceof SlackWorkspaceUnknown)) throw error;
+      // The mailbox delivers it again, and the directory is asked again.
+      log.info("slack app message held: author's workspace not known yet");
+      throw error;
+    }
+    if (!said) return NOTHING;
+    if (event.user) {
+      this.rememberWorkspace(event.user, said.senderId.slice(0, said.senderId.indexOf("/")));
+    }
 
-      const message: ChannelMessage = {
-        ...said,
-        ...(name.displayName ? { senderDisplayName: name.displayName } : {}),
-        ...(name.username ? { senderUsername: name.username } : {}),
-        ...(name.avatarUrl ? { senderAvatarUrl: name.avatarUrl } : {}),
-        raw: payload,
-        // A thread lives inside its conversation's chat. The reply finds the
-        // thread from the id of the message it answers.
-        ...(event.thread_ts ? { replyTo: { messageId: event.thread_ts } } : {}),
-        // A reply in a thread is read with the thread's earlier messages, which
-        // the conversation's chat does not hold.
-        // In a direct message the app hears every reply, so only a thread in a
-        // group is read.
-        ...(!direct && event.thread_ts && event.thread_ts !== event.ts
-          ? { inThread: `${event.channel}:${event.thread_ts}` as ChatId }
-          : {}),
-      };
-      // Only Slack's answer about the author tells that they are of the
-      // workspace: the workspace a message names, or the app's own when Slack
-      // has not answered, proves nothing. A post through an app is a bot's.
-      const installationId = payload.rome_installation_id;
-      const installation =
-        event.user &&
-        event.bot_id === undefined &&
-        isOfWorkspace(name, this.config.teamId) &&
-        typeof installationId === "string" &&
-        installationId
-          ? installationId
-          : undefined;
-      // Connections tells the mailbox the message was received only once Chats
-      // has it on record (docs/design/connections.md).
-      // Read, not yet recorded: a refused message is read again on each resend.
-      log.info("message read", { chatId: message.chatId });
-      return {
-        messages: [
-          messageOf(
-            message,
-            slackSenderId(this.config.teamId, this.config.botUserId),
-            event.bot_id !== undefined,
-            installation,
-          ),
-        ],
-      };
-    });
-  }
+    const message: ChannelMessage = {
+      ...said,
+      ...(name.displayName ? { senderDisplayName: name.displayName } : {}),
+      ...(name.username ? { senderUsername: name.username } : {}),
+      ...(name.avatarUrl ? { senderAvatarUrl: name.avatarUrl } : {}),
+      raw: payload,
+      // A thread lives inside its conversation's chat. The reply finds the
+      // thread from the id of the message it answers.
+      ...(event.thread_ts ? { replyTo: { messageId: event.thread_ts } } : {}),
+      // A reply in a thread is read with the thread's earlier messages, which
+      // the conversation's chat does not hold.
+      // In a direct message the app hears every reply, so only a thread in a
+      // group is read.
+      ...(!direct && event.thread_ts && event.thread_ts !== event.ts
+        ? { inThread: `${event.channel}:${event.thread_ts}` as ChatId }
+        : {}),
+    };
+    // Only Slack's answer about the author tells that they are of the
+    // workspace: the workspace a message names, or the app's own when Slack
+    // has not answered, proves nothing. A post through an app is a bot's.
+    const installationId = payload.rome_installation_id;
+    const installation =
+      event.user &&
+      event.bot_id === undefined &&
+      isOfWorkspace(name, this.config.teamId) &&
+      typeof installationId === "string" &&
+      installationId
+        ? installationId
+        : undefined;
+    // Connections tells the mailbox the message was received only once Chats
+    // has it on record (docs/design/connections.md).
+    // Read, not yet recorded: a refused message is read again on each resend.
+    log.info("message read", { chatId: message.chatId });
+    return {
+      messages: [
+        messageOf(
+          message,
+          slackSenderId(this.config.teamId, this.config.botUserId),
+          event.bot_id !== undefined,
+          installation,
+        ),
+      ],
+    };
+  });
 
   /**
    * An event that is not a message: the app removed or its token revoked. The
@@ -534,7 +550,7 @@ export class SlackAppAdapter {
     );
   }
 
-  send(named: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
+  async send(named: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
     refuseAttachments("slack", message);
     const text = textToSend("slack", message).trim();
     const replyTo = replyToShaped("slack", message.replyToMessageId, SLACK_MESSAGE_ID);
@@ -562,7 +578,7 @@ export class SlackAppAdapter {
    *  Slack shows such a message in a thread only once the thread has replies.
    *  Slack refuses it for a member who is not in the chat, which reads as
    *  {@link PrivateMessageRefused}. */
-  sendOnlyTo(
+  async sendOnlyTo(
     named: ChatId,
     accountId: string,
     text: string,
@@ -625,36 +641,34 @@ export class SlackAppAdapter {
   private historyPage = (channelId: string, bounds: { latest?: string }) =>
     this.readGate.run(this.fetchPage(channelId, bounds.latest));
 
-  private fetchPage(channelId: string, latest: string | undefined) {
-    return Effect.gen({ self: this }, function* () {
-      const page = yield* SlackWorkspace.use((slack) =>
-        slack.conversationHistory({
-          channel: channelId,
-          ...(latest ? { latest } : {}),
-          limit: HISTORY_PAGE,
-        }),
-      );
-      const wires = page.messages.filter(inTimeline);
-      const names = yield* this.namesOf(wires);
-      const messages: Array<{ ts: string; message: ChannelMessage }> = [];
-      for (const wire of wires) {
-        const message = slackMessage(
-          this.context(channelId),
-          wire,
-          this.memberOf(wire.user, names),
-        );
-        if (message) messages.push({ ts: wire.ts, message });
-      }
-      return { messages, hasMore: page.hasMore, oldest: page.messages.at(-1)?.ts };
-    });
-  }
+  private fetchPage = Effect.fn("SlackApp.fetchPage")(function* (
+    this: SlackAppAdapter,
+    channelId: string,
+    latest: string | undefined,
+  ) {
+    const page = yield* SlackWorkspace.use((slack) =>
+      slack.conversationHistory({
+        channel: channelId,
+        ...(latest ? { latest } : {}),
+        limit: HISTORY_PAGE,
+      }),
+    );
+    const wires = page.messages.filter(inTimeline);
+    const names = yield* this.namesOf(wires);
+    const messages: Array<{ ts: string; message: ChannelMessage }> = [];
+    for (const wire of wires) {
+      const message = slackMessage(this.context(channelId), wire, this.memberOf(wire.user, names));
+      if (message) messages.push({ ts: wire.ts, message });
+    }
+    return { messages, hasMore: page.hasMore, oldest: page.messages.at(-1)?.ts };
+  });
 
   /**
    * The messages of a chat's timeline within `read`'s bounds, newest first.
    * Replies inside a thread are not in it. Rejects naming the chat when the
    * app may not read it.
    */
-  readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
+  async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
     // A broadcast reply's id names its thread too, as `<thread ts>:<ts>`; its
     // place in the timeline is its own ts.
     const bound = (field: "olderThan" | "newerThan", id: string | undefined) => {
@@ -694,49 +708,48 @@ export class SlackAppAdapter {
    * longer thread is read on with `newerThan`, each page asking Slack from
    * there, until a read comes back empty.
    */
-  private readThread(channelId: string, threadTs: string, read: TalkHistoryRead) {
+  private readThread = Effect.fn("SlackApp.readThread")(function* (
+    this: SlackAppAdapter,
+    channelId: string,
+    threadTs: string,
+    read: TalkHistoryRead,
+  ) {
     const oldest = read.newerThan;
-    return Effect.gen({ self: this }, function* () {
-      const page = yield* this.repliesGate.run(
-        SlackWorkspace.use((slack) =>
-          slack.conversationReplies({
-            channel: channelId,
-            ts: threadTs,
-            limit: HISTORY_PAGE,
-            ...(oldest ? { oldest } : {}),
-          }),
-        ),
+    const page = yield* this.repliesGate.run(
+      SlackWorkspace.use((slack) =>
+        slack.conversationReplies({
+          channel: channelId,
+          ts: threadTs,
+          limit: HISTORY_PAGE,
+          ...(oldest ? { oldest } : {}),
+        }),
+      ),
+    );
+    const wires = page.messages.filter((wire) => isSaid(wire.subtype));
+    const names = yield* this.namesOf(wires);
+    const messages: ChannelMessage[] = [];
+    for (const wire of wires) {
+      if (!withinRead(wire.ts, read)) continue;
+      const message = slackMessage(this.context(channelId), wire, this.memberOf(wire.user, names));
+      if (message) messages.push(message);
+    }
+    // A page Slack goes on from that held nothing Rome reads, such as only
+    // file shares with no text, must not read as the thread's end.
+    const lastRaw = page.messages.at(-1)?.ts;
+    if (messages.length === 0 && page.nextCursor && lastRaw) {
+      return yield* cannot(
+        `Slack's page of thread ${channelId}:${threadTs} held only messages Rome does not read, such as files with no text, and the thread goes on. Read on with newerThan=${lastRaw}, which conversations.replies takes as its cursor.`,
       );
-      const wires = page.messages.filter((wire) => isSaid(wire.subtype));
-      const names = yield* this.namesOf(wires);
-      const messages: ChannelMessage[] = [];
-      for (const wire of wires) {
-        if (!withinRead(wire.ts, read)) continue;
-        const message = slackMessage(
-          this.context(channelId),
-          wire,
-          this.memberOf(wire.user, names),
-        );
-        if (message) messages.push(message);
-      }
-      // A page Slack goes on from that held nothing Rome reads, such as only
-      // file shares with no text, must not read as the thread's end.
-      const lastRaw = page.messages.at(-1)?.ts;
-      if (messages.length === 0 && page.nextCursor && lastRaw) {
-        return yield* cannot(
-          `Slack's page of thread ${channelId}:${threadTs} held only messages Rome does not read, such as files with no text, and the thread goes on. Read on with newerThan=${lastRaw}, which conversations.replies takes as its cursor.`,
-        );
-      }
-      messages.sort((a, b) => compareTs(tsOfId(b.messageId), tsOfId(a.messageId)));
-      // A read on from a message answers the messages just after it, whatever
-      // bounds it above.
-      const below =
-        read.newerThan === undefined && (read.olderThan !== undefined || read.until !== undefined);
-      return below
-        ? messages.slice(0, read.limit)
-        : messages.slice(Math.max(0, messages.length - read.limit));
-    });
-  }
+    }
+    messages.sort((a, b) => compareTs(tsOfId(b.messageId), tsOfId(a.messageId)));
+    // A read on from a message answers the messages just after it, whatever
+    // bounds it above.
+    const below =
+      read.newerThan === undefined && (read.olderThan !== undefined || read.until !== undefined);
+    return below
+      ? messages.slice(0, read.limit)
+      : messages.slice(Math.max(0, messages.length - read.limit));
+  });
 
   /** The channels the app is a member of, by name. */
   channels(): Promise<SlackChannel[]> {

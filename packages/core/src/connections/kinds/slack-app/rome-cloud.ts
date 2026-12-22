@@ -133,32 +133,33 @@ export function romeCloudSlackApp(
     });
 
   // A Slack page Rome Cloud signs a link to for this instance.
-  const slackLink = (path: string, body?: Record<string, string>) =>
-    Effect.gen(function* () {
-      const origin = getRomeCloudOrigin();
-      if (!origin) return yield* refuse("not_enrolled", undefined, 0);
-      const data = (yield* request({
-        url: new URL(path, origin),
-        method: "POST",
-        fetchImpl,
-        ...(body ? { body } : {}),
-      })) as { url?: unknown } | null;
-      if (!isString(data?.url) || !data.url.startsWith("https://slack.com/")) {
-        return yield* refuse("invalid_response", undefined, 200);
-      }
-      return data.url;
-    });
+  const slackLink = Effect.fn("SlackCloud.slackLink")(function* (
+    path: string,
+    body?: Record<string, string>,
+  ) {
+    const origin = getRomeCloudOrigin();
+    if (!origin) return yield* refuse("not_enrolled", undefined, 0);
+    const data = (yield* request({
+      url: new URL(path, origin),
+      method: "POST",
+      fetchImpl,
+      ...(body ? { body } : {}),
+    })) as { url?: unknown } | null;
+    if (!isString(data?.url) || !data.url.startsWith("https://slack.com/")) {
+      return yield* refuse("invalid_response", undefined, 200);
+    }
+    return data.url;
+  });
 
   return {
-    connect: (depositUrl) =>
-      Effect.gen(function* () {
-        const data = (yield* worker("/v1/connect", "POST", { depositUrl })) as Record<
-          string,
-          unknown
-        > | null;
-        if (!isString(data?.depositKey)) return yield* refuse("invalid_response", undefined, 200);
-        return { depositKey: data.depositKey, workspaces: workspacesOf(data.workspaces) };
-      }),
+    connect: Effect.fn("SlackCloud.connect")(function* (depositUrl: string) {
+      const data = (yield* worker("/v1/connect", "POST", { depositUrl })) as Record<
+        string,
+        unknown
+      > | null;
+      if (!isString(data?.depositKey)) return yield* refuse("invalid_response", undefined, 200);
+      return { depositKey: data.depositKey, workspaces: workspacesOf(data.workspaces) };
+    }),
     disconnect: () => worker("/v1/connect", "DELETE").pipe(Effect.asVoid),
     workspaces: () =>
       worker("/v1/workspaces", "GET").pipe(

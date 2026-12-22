@@ -14,7 +14,7 @@
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { Clock, Effect } from "effect";
+import { Effect, Schedule } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -24,6 +24,7 @@ import {
   romeCloudUnavailable,
   SlackCredentialRefused,
   SlackRefused,
+  type SlackUnreachable,
 } from "./errors.js";
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
@@ -138,38 +139,30 @@ export interface SlackAppSetupDeps {
 
 /** The workspace bound to this instance since `before` was listed: a new one,
  *  or one bound again by approving the app once more. */
-function approved(
+const approved = Effect.fn("SlackApp.approved")(function* (
   cloud: SlackAppCloud,
   before: SlackAppWorkspace[],
   approval: { pollMs: number; limitMs: number },
 ) {
   const boundAt = new Map(before.map((workspace) => [workspace.teamId, workspace.boundAt]));
-  return Effect.gen(function* () {
-    const until = (yield* Clock.currentTimeMillis) + approval.limitMs;
-    const poll = Effect.suspend(() => cloud.workspaces()).pipe(
-      Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
-      Effect.catchIf(
-        (error) => !(error instanceof RomeCloudUnavailable),
-        (error) => {
-          log.warn("slack app setup could not list workspaces; asking again", {
-            error: describe(error),
-          });
-          return Effect.succeed(undefined);
-        },
-      ),
-      Effect.delay(approval.pollMs),
-      // A poll asked before the deadline counts, however late it is answered.
-      Effect.flatMap((added) =>
-        Clock.currentTimeMillis.pipe(Effect.map((now) => ({ added, late: now >= until }))),
-      ),
-      Effect.repeat({ until: ({ added, late }) => added !== undefined || late }),
-    );
-    const { added } = yield* poll;
-    if (!added)
-      return yield* cannot("Slack was not added. Press Connect again when you are ready.");
-    return added;
+  const askAgain = (error: SlackRefused | SlackUnreachable) => {
+    log.warn("slack app setup could not list workspaces; asking again", {
+      error: describe(error),
+    });
+    return Effect.succeed(undefined);
+  };
+  const poll = Effect.suspend(() => cloud.workspaces()).pipe(
+    Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
+    Effect.catchTags({ SlackRefused: askAgain, SlackUnreachable: askAgain }),
+  );
+  // A poll asked before the deadline counts, however late it is answered.
+  const added = yield* Effect.repeat(poll, {
+    schedule: Schedule.spaced(approval.pollMs).pipe(Schedule.upTo({ duration: approval.limitMs })),
+    until: (workspace) => workspace !== undefined,
   });
-}
+  if (!added) return yield* cannot("Slack was not added. Press Connect again when you are ready.");
+  return added;
+});
 
 /**
  * Connect, as one coroutine: tell the Worker where this instance's mailbox is,
@@ -252,18 +245,6 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
       },
     };
   };
-}
-
-/** Runs a call to Slack; a token Slack refused reads as a refused credential. */
-async function slackCall<T>(call: () => Promise<T>): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    if (error instanceof SlackCredentialRefused) {
-      throw new CredentialRejected({ grant: "bot", cause: error });
-    }
-    throw error;
-  }
 }
 
 /** Give access through the setup only. Without the guardian the grant cannot
@@ -420,49 +401,48 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               adapter.setDepositKey(depositKey);
             }
           };
-          // Ended by stop: nothing is asked after it, and a late answer is
-          // dropped.
-          const life = new AbortController();
-          const refresh = async () => {
-            const depositUrl = await deps.depositUrl();
-            if (!depositUrl || life.signal.aborted) return;
-            try {
-              const connected = await runSlackEffect(deps.cloud.connect(depositUrl), life.signal);
-              if (life.signal.aborted) return;
-              if (!holds(connected.workspaces)) {
-                routeFault(
-                  new SlackCredentialRefused({
-                    code: "app_uninstalled",
-                    message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
-                  }),
-                  "credential",
-                );
-                return;
-              }
-              if (connected.depositKey === depositKey) return;
-              depositKey = connected.depositKey;
-              adapter.setDepositKey(depositKey);
-              void kit.privateState.save({ depositKey }).catch((error: unknown) => {
-                log.warn("could not keep the new Slack key; the next start asks again", {
-                  error: describe(error),
-                });
+          // Runs in the adapter's scope, so stop ends it: nothing is asked
+          // after it, and a late answer is dropped.
+          const refresh = Effect.gen(function* () {
+            const depositUrl = yield* Effect.promise(() => deps.depositUrl());
+            if (!depositUrl) return;
+            const connected = yield* deps.cloud.connect(depositUrl);
+            if (!holds(connected.workspaces)) {
+              return routeFault(
+                new SlackCredentialRefused({
+                  code: "app_uninstalled",
+                  message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
+                }),
+                "credential",
+              );
+            }
+            if (connected.depositKey === depositKey) return;
+            depositKey = connected.depositKey;
+            adapter.setDepositKey(depositKey);
+            void kit.privateState.save({ depositKey }).catch((error: unknown) => {
+              log.warn("could not keep the new Slack key; the next start asks again", {
+                error: describe(error),
               });
-            } catch (error) {
-              if (life.signal.aborted) return;
-              // This Rome's own token refused, or not linked: its link to
-              // Rome Cloud, retried, never Slack needing approval again.
-              if (error instanceof RomeCloudUnavailable) {
+            });
+          }).pipe(
+            // This Rome's own token refused, or not linked: its link to Rome
+            // Cloud, retried, never Slack needing approval again.
+            Effect.catchTag("RomeCloudUnavailable", (error) =>
+              Effect.sync(() => {
                 log.warn("Rome Cloud did not take this Rome's token for Slack", {
                   error: describe(error),
                 });
                 routeFault(romeCloudUnavailable(), "transport");
-                return;
-              }
-              log.warn("slack connect on start failed; keeping the newest key known", {
-                error: describe(error),
-              });
-            }
-          };
+              }),
+            ),
+            Effect.catch((error) =>
+              Effect.sync(() =>
+                log.warn("slack connect on start failed; keeping the newest key known", {
+                  error: describe(error),
+                }),
+              ),
+            ),
+          );
 
           // Refused once, the app takes no reaction until its grant is built
           // again, as when the workspace approves the app again, so a failure
@@ -471,7 +451,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           let reactionsRefused = false;
           const reacting = async (react: () => Promise<void>) => {
             try {
-              await slackCall(react);
+              await react();
             } catch (error) {
               if (error instanceof SlackRefused && REACTIONS_REFUSED.has(error.code)) {
                 if (!reactionsRefused) {
@@ -508,26 +488,25 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void cached.then(refresh);
+              void cached.then(() => adapter.fork(refresh));
             },
             stop() {
-              life.abort();
               unregister?.();
               unregister = null;
               releaseMailbox?.();
               releaseMailbox = null;
               adapter.stop();
             },
-            send: (chatId, message) => slackCall(() => adapter.send(chatId, message)),
+            send: (chatId, message) => adapter.send(chatId, message),
             history: {
-              read: (chatId, read) => slackCall(() => adapter.readHistory(chatId, read)),
+              read: (chatId, read) => adapter.readHistory(chatId, read),
             },
             // The channels the app is a member of, by name, for chat settings
             // and for an agent that names a channel.
             directory: {
               async listConversations(input) {
                 const query = input.query?.replace(/^#/, "").toLocaleLowerCase();
-                const channels = await slackCall(() => adapter.channels());
+                const channels = await adapter.channels();
                 const page = directoryPage(
                   channels.filter(
                     (channel) => !query || channel.name.toLocaleLowerCase().includes(query),
@@ -551,12 +530,12 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               return reactionsRefused ? undefined : reactions;
             },
             directMessaging: {
-              chatFor: (senderId) => slackCall(() => adapter.directConversationFor(senderId)),
+              chatFor: (senderId) => adapter.directConversationFor(senderId),
             },
             // Slack's own "Only visible to you" message, in the chat it answers.
             privateMessaging: {
               sendOnlyTo: (chatId, accountId, text, options) =>
-                slackCall(() => adapter.sendOnlyTo(chatId, accountId, text, options)),
+                adapter.sendOnlyTo(chatId, accountId, text, options),
             },
           };
         },

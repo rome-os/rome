@@ -35,36 +35,33 @@ export class SlackMemberChannels {
   /** The channels the app is a member of, sorted by name. Fails with
    *  {@link REAPPROVE_FOR_CHANNELS} where the token holds no channel scope,
    *  and fails on a listing longer than it reads. */
-  list(): Effect.Effect<SlackChannel[], SlackReadError | SlackAppCannot, SlackWorkspace> {
-    const self = this;
-    return Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      if (self.cached && now - self.cached.at < MEMBER_CHANNELS_TTL_MS) {
-        return self.cached.channels;
-      }
-      const slack = yield* SlackWorkspace;
-      const channels: SlackChannel[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const listed = yield* slack
-          .memberChannels({ limit: PAGE, ...(cursor ? { cursor } : {}) })
-          .pipe(Effect.catchIf(isMissingScope, () => Effect.fail(cannot(REAPPROVE_FOR_CHANNELS))));
-        channels.push(...listed.channels);
-        cursor = listed.nextCursor;
-        if (!cursor) break;
-      }
-      // A part of the listing would read as the whole, and a channel past it
-      // as one the app is not a member of.
-      if (cursor) {
-        return yield* cannot(
-          `Rome's Slack app is a member of more than ${PAGE * MAX_PAGES} channels, too many to list: name a channel by its id.`,
-        );
-      }
-      channels.sort((a, b) => a.name.localeCompare(b.name));
-      self.cached = { at: now, channels };
-      return channels;
-    });
-  }
+  list = Effect.fn("SlackMemberChannels.list")(function* (this: SlackMemberChannels) {
+    const now = yield* Clock.currentTimeMillis;
+    if (this.cached && now - this.cached.at < MEMBER_CHANNELS_TTL_MS) {
+      return this.cached.channels;
+    }
+    const slack = yield* SlackWorkspace;
+    const channels: SlackChannel[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const listed = yield* slack
+        .memberChannels({ limit: PAGE, ...(cursor ? { cursor } : {}) })
+        .pipe(Effect.catchIf(isMissingScope, () => Effect.fail(cannot(REAPPROVE_FOR_CHANNELS))));
+      channels.push(...listed.channels);
+      cursor = listed.nextCursor;
+      if (!cursor) break;
+    }
+    // A part of the listing would read as the whole, and a channel past it
+    // as one the app is not a member of.
+    if (cursor) {
+      return yield* cannot(
+        `Rome's Slack app is a member of more than ${PAGE * MAX_PAGES} channels, too many to list: name a channel by its id.`,
+      );
+    }
+    channels.sort((a, b) => a.name.localeCompare(b.name));
+    this.cached = { at: now, channels };
+    return channels;
+  });
 
   /**
    * `chatId` with a channel's name in it, such as `#news` or
@@ -74,30 +71,28 @@ export class SlackMemberChannels {
    * `fresh` reads it again whatever its age, as a send does: a renamed
    * channel's old name may now be another channel's.
    */
-  resolve(
+  resolve = Effect.fn("SlackMemberChannels.resolve")(function* (
+    this: SlackMemberChannels,
     chatId: string,
     { fresh = false }: { fresh?: boolean } = {},
-  ): Effect.Effect<ChatId, SlackReadError | SlackAppCannot, SlackWorkspace> {
-    if (!chatId.startsWith("#")) return Effect.succeed(chatId as ChatId);
-    const self = this;
-    return Effect.gen(function* () {
-      const separator = chatId.indexOf(":");
-      const name = (separator === -1 ? chatId.slice(1) : chatId.slice(1, separator)).toLowerCase();
-      const rest = separator === -1 ? "" : chatId.slice(separator);
-      const now = yield* Clock.currentTimeMillis;
-      if (fresh || (self.cached && now - self.cached.at >= RELIST_AFTER_MS)) self.cached = null;
-      const named = (yield* self.list()).filter((channel) => channel.name === name);
-      if (named.length === 0) {
-        return yield* cannot(
-          `Rome's Slack app is not a member of a channel named #${name}. Someone in Slack can add it with /invite, or name the channel by its id.`,
-        );
-      }
-      if (named.length > 1) {
-        return yield* cannot(
-          `Rome's Slack app is a member of ${named.length} channels named #${name} (${named.map((channel) => channel.id).join(", ")}): name one by its id.`,
-        );
-      }
-      return `${named[0]?.id}${rest}` as ChatId;
-    });
-  }
+  ) {
+    if (!chatId.startsWith("#")) return chatId as ChatId;
+    const separator = chatId.indexOf(":");
+    const name = (separator === -1 ? chatId.slice(1) : chatId.slice(1, separator)).toLowerCase();
+    const rest = separator === -1 ? "" : chatId.slice(separator);
+    const now = yield* Clock.currentTimeMillis;
+    if (fresh || (this.cached && now - this.cached.at >= RELIST_AFTER_MS)) this.cached = null;
+    const named = (yield* this.list()).filter((channel) => channel.name === name);
+    if (named.length === 0) {
+      return yield* cannot(
+        `Rome's Slack app is not a member of a channel named #${name}. Someone in Slack can add it with /invite, or name the channel by its id.`,
+      );
+    }
+    if (named.length > 1) {
+      return yield* cannot(
+        `Rome's Slack app is a member of ${named.length} channels named #${name} (${named.map((channel) => channel.id).join(", ")}): name one by its id.`,
+      );
+    }
+    return `${named[0]?.id}${rest}` as ChatId;
+  });
 }
