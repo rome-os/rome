@@ -113,19 +113,36 @@ final class DrawerEdgeTests: XCTestCase {
         XCTAssertFalse(waitForDrawer(app, open: true, timeout: 2))
     }
 
+    /// The top of each message by its id, once the list has stopped moving.
+    /// Read in one snapshot: asked one by one, a message can leave the list
+    /// between two questions, which fails the test.
+    @MainActor
+    private func settledMessages(_ app: XCUIApplication) throws -> [String: CGFloat] {
+        let list = app.collectionViews["transcript"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 30))
+        var last: [String: CGFloat] = [:]
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            let cells = try list.snapshot().children.filter { $0.elementType == .cell && !$0.identifier.isEmpty }
+            let now = Dictionary(cells.map { ($0.identifier, $0.frame.minY.rounded()) }, uniquingKeysWith: { first, _ in first })
+            if !now.isEmpty, now == last { return now }
+            last = now
+            Thread.sleep(forTimeInterval: 0.7)
+        }
+        XCTFail("the messages never came to rest")
+        return last
+    }
+
     /// An up and down drag at the edge scrolls the messages, as anywhere on them.
     @MainActor
     func testADragUpOrDownAtTheEdgeScrollsTheMessages() throws {
         let app = try launch(demo: "long-chat")
-        let cells = app.collectionViews["transcript"].cells
-        let id = try XCTUnwrap(cells.allElementsBoundByIndex.last { $0.isHittable }?.identifier, "no message on screen")
-        XCTAssertFalse(id.isEmpty)
-        // By its id: its place among the cells changes as older ones come in.
-        let message = cells[id].firstMatch
-        let before = message.frame.minY
+        let before = try settledMessages(app)
         swipe(app, from: CGPoint(x: 8, y: app.frame.height * 0.35), to: CGPoint(x: 8, y: app.frame.height * 0.6))
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(!message.exists || message.frame.minY > before + 60, "the drag did not scroll the messages")
+        let after = try settledMessages(app)
+        let moves = before.compactMap { id, y in after[id].map { $0 - y } }
+        // None left: the drag took them all off the screen.
+        XCTAssertTrue(moves.allSatisfy { $0 > 60 }, "the drag did not scroll the messages: \(moves)")
         XCTAssertFalse(drawerIsOpen(app))
     }
 
