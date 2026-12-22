@@ -182,7 +182,7 @@ export function makeEmailSetup(deps: {
 }): SetupFn {
   return async (interact, ctx) => {
     interact.show({
-      title: "Setting up email",
+      title: "Setting up your Rome Email",
       body: ["Provisioning your Rome email address…"],
       progress: true,
     });
@@ -193,7 +193,7 @@ export function makeEmailSetup(deps: {
       credential,
       profile,
       summary: {
-        title: "Email connected",
+        title: "Your Rome Email is connected",
         body: [`Your agent's address is ${inbox.address}.`],
       },
     };
@@ -274,7 +274,7 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
   return {
     connectionKind: "email",
     needsRomeCloud: true,
-    label: "Email",
+    label: "Rome Email",
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",

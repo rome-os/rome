@@ -168,6 +168,27 @@ import UIKit
         #expect(store.pending.first?.images.count == 1)
     }
 
+    @Test func aStoredVideoStaysFirstWhenResentWithAPhoto() async {
+        let backend = FakeBackend()
+        backend.sendSucceeds = true
+        let clip = "0123456789abcdef0123456789abcdef.mov"
+        let picture = "fedcba9876543210fedcba9876543210.png"
+        let movie = Data([1, 2, 3])
+        backend.apiFiles = [
+            "/assets/\(clip)": movie,
+            "/assets/\(picture)": UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 4, height: 4)) },
+        ]
+        let text = "Use File 1\n\n- File 1: [video-1.mov](</api/assets/\(clip)>)\n- File 2: [photo-2.png](</api/assets/\(picture)>)"
+        backend.stored = [stored("in-7", inputState: "failed", text: text)]
+        let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
+        await store.reload()
+        store.retry("in-7:0")
+        for _ in 0..<200 where backend.sentInputIds.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.sentFiles.map(\.name) == ["video-1.mov", "photo-2.png"])
+        #expect(backend.sentFiles.map(\.mimeType) == ["video/quicktime", "image/png"])
+        #expect(backend.sentFiles.first?.data == movie)
+    }
+
     /// A resend the guardian then deletes brings the stored message back.
     @Test func deletingAResendShowsTheStoredMessageAgain() async {
         let backend = FakeBackend()

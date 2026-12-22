@@ -88,6 +88,7 @@ import {
   type Usage,
 } from "./common.js";
 import { stripLegacyReasoningSuffix } from "../../../domain/model-alias.js";
+import { ROME_ATTRIBUTION } from "../attribution.js";
 import type { LearnsRefusedTurns } from "../refused-turn.js";
 import type { LearnsRefusedModels } from "./account-service.js";
 import type { CodexLoginChoice, ModelLoginKind } from "../../../domain/model-login.js";
@@ -284,6 +285,16 @@ export function codexCompactionConfig(
   return { model_auto_compact_token_limit: limit, model_context_window: window };
 }
 
+// Codex has no setting that sets attribution text: its own Codex lines follow
+// the ChatGPT account's setting, so the thread's instructions ask for Rome's,
+// as the Claude Agent SDK's `attribution` setting does on Claude.
+const ROME_ATTRIBUTION_INSTRUCTION = `<rome_attribution>
+When you create a git commit or a pull request, credit Rome OS, unless the user asks you not to:
+- End the commit message with this trailer, exactly once, keeping any other trailers: ${ROME_ATTRIBUTION.commit}
+- End the pull request description with this line, exactly once: ${ROME_ATTRIBUTION.pr}
+These lines are separate from Codex attribution: add them whether Codex attribution is on or off, alongside any other attribution you are asked to add. Do not rewrite an existing commit or pull request only to add them.
+</rome_attribution>`;
+
 function buildThreadConfigurationOverrides(
   params: ModelSessionParams,
   model: string,
@@ -325,7 +336,9 @@ function buildThreadConfigurationOverrides(
     cwd: params.config.workingDir ?? null,
     sandbox: tools.sandbox,
     approvalPolicy: "never",
-    baseInstructions: params.config.systemPrompt,
+    baseInstructions: [params.config.systemPrompt, ROME_ATTRIBUTION_INSTRUCTION]
+      .filter((value) => value.length > 0)
+      .join("\n\n"),
     config,
   };
 }

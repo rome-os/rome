@@ -328,6 +328,49 @@ describe("ClaudeAccount", () => {
     expect(changed).toHaveBeenCalledTimes(2);
   });
 
+  it("withholds a model the provider refused, from this login only", async () => {
+    let status = { loggedIn: true, authMethod: "oauth", email: "a@x", accountType: "pro" };
+    const logout = rs.fn(async () => {});
+    const account = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => status,
+      readUsage: async () => usage(10),
+      logout,
+    });
+    const changed = rs.fn();
+    account.onChanged(changed);
+    await account.report();
+
+    account.refusedTurn({ kind: "model", model: "claude-fable-5-1[1m]" });
+    expect(changed).toHaveBeenCalledTimes(1);
+    await expect(account.report()).resolves.toMatchObject({
+      state: "available",
+      account: { modelsDenied: ["claude-fable-5-1[1m]"] },
+    });
+
+    // Another organization, plan or account may run it.
+    const inOrg = account;
+    status = { ...status, orgId: "org-b" } as typeof status;
+    expect((await inOrg.report()).account.modelsDenied).toBeUndefined();
+    inOrg.refusedTurn({ kind: "model", model: "claude-fable-5-1[1m]" });
+    status = { ...status, accountType: "max" };
+    expect((await account.report()).account.modelsDenied).toBeUndefined();
+    status = { ...status, accountType: "pro" };
+    expect((await account.report()).account.modelsDenied).toBeUndefined();
+
+    // A refusal seen before any read belongs to the login read next.
+    const fresh = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => status,
+      readUsage: async () => usage(10),
+      logout,
+    });
+    fresh.refusedTurn({ kind: "model", model: "claude-fable-5-1[1m]" });
+    expect((await fresh.report()).account.modelsDenied).toEqual(["claude-fable-5-1[1m]"]);
+    await fresh.revoke();
+    expect((await fresh.report()).account.modelsDenied).toBeUndefined();
+  });
+
   describe("stored credential", () => {
     const credential = { provider: "deepseek", apiKey: "k", updatedAt: "2026-11-07" } as const;
     const settings = () => {

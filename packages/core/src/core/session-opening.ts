@@ -45,6 +45,11 @@ export interface SessionOpeningDeps {
   /** The connection kind behind a channel id. When absent, every channel id reads as
    *  its own connection kind, which holds only where no connection kind has a second channel. */
   connectionKindOfChannel?: ConnectionKindOfChannel;
+  /** The global git config of the chat with this continuity key, which Rome
+   *  rewrites for each turn's author. It never throws: a config it could not
+   *  make yet is made, or fails the turn, when the turn names its author.
+   *  Absent, the tools read the user's own. */
+  gitConfigFor?: (continuityKey: string) => string;
 }
 
 /** What an opener states for the session it opens under `continuityKey`. */
@@ -71,6 +76,7 @@ export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
         openingChannel,
       });
     }
+    const gitConfig = deps.gitConfigFor?.(continuityKey);
     return {
       drawsCards:
         !!openingChannel && surfaceOf(deps.channelSurface, openingChannel).interactiveCards,
@@ -79,7 +85,10 @@ export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
       // Shell tools such as the Discord CLI read it to act as that channel's
       // account. Set even when undefined, so a value Rome itself inherited
       // never leaks in.
-      toolEnv: { ROME_CHANNEL: keyChannel },
+      toolEnv: {
+        ROME_CHANNEL: keyChannel,
+        ...(gitConfig ? { GIT_CONFIG_GLOBAL: gitConfig } : {}),
+      },
       spanAttributes: keyChannel ? { "channel.name": keyChannel } : {},
     };
   };

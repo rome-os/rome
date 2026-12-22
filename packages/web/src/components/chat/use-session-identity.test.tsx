@@ -1,17 +1,18 @@
 // @rstest-environment jsdom
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { AgentCatalogGroup, ChatSession } from "@/lib/chat-types";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { setPresentationMode } from "@/lib/presentation-mode";
-import { useSessionIdentity } from "./use-session-identity";
+import { autoRowModel, useSessionIdentity } from "./use-session-identity";
 
 rs.mock("@/lib/chat-api", () => ({
   getSession: rs.fn(),
+  readSession: rs.fn(),
   listChatAgents: rs.fn(),
 }));
 
-import { getSession, listChatAgents } from "@/lib/chat-api";
+import { getSession, listChatAgents, readSession } from "@/lib/chat-api";
 
 const session: ChatSession = {
   id: "s1",
@@ -38,6 +39,11 @@ const groups: AgentCatalogGroup[] = [
     agents: [{ name: "replay", description: "" }],
   },
 ];
+
+beforeEach(() => {
+  // The same server answers both; only `getSession` shares a pending read.
+  rs.mocked(readSession).mockImplementation((id) => getSession(id));
+});
 
 afterEach(() => {
   window.localStorage.clear();
@@ -158,6 +164,73 @@ describe("useSessionIdentity model", () => {
   });
 });
 
+describe("useSessionIdentity's models from several sources", () => {
+  const on = (nextModel: string): ChatSession => ({ ...session, nextModel });
+  const opened = async () => {
+    rs.mocked(getSession).mockResolvedValue(on("opened"));
+    rs.mocked(listChatAgents).mockResolvedValue(groups);
+    const { result } = renderHook(() => useSessionIdentity("s1"));
+    await waitFor(() => expect(result.current.nextModel).toBe("opened"));
+    let answer!: (read: ChatSession) => void;
+    rs.mocked(readSession).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    act(() => void result.current.refreshModels());
+    return { result, answer };
+  };
+
+  it("shows what a refresh reads", async () => {
+    const { result, answer } = await opened();
+    await act(async () => answer(on("read")));
+    expect(result.current.nextModel).toBe("read");
+  });
+
+  it("drops a refresh from before a pick or Back to default that answered first", async () => {
+    const { result, answer } = await opened();
+    act(() => result.current.applySession(on("picked")));
+    await act(async () => answer(on("read")));
+    expect(result.current.nextModel).toBe("picked");
+  });
+
+  it("drops a refresh from before a later read, as after Chat settings saves a model", async () => {
+    const { result, answer } = await opened();
+    rs.mocked(getSession).mockResolvedValue(on("saved"));
+    act(() => emitSessionsChanged());
+    await waitFor(() => expect(result.current.nextModel).toBe("saved"));
+    await act(async () => answer(on("read")));
+    expect(result.current.nextModel).toBe("saved");
+  });
+});
+
+it("keeps a refresh's models when the chat's first read fails after it", async () => {
+  let fail!: (error: Error) => void;
+  rs.mocked(getSession).mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = reject;
+    }),
+  );
+  rs.mocked(listChatAgents).mockResolvedValue(groups);
+  const { result } = renderHook(() => useSessionIdentity("s1"));
+  rs.mocked(readSession).mockResolvedValueOnce({ ...session, nextModel: "claude-sonnet-5-5" });
+  await act(async () => result.current.refreshModels());
+  await act(async () => fail(new Error("offline")));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.nextModel).toBe("claude-sonnet-5-5");
+});
+
+it("reads the chat anew for each change, not a read an earlier one still waits for", async () => {
+  rs.mocked(getSession).mockResolvedValue(session);
+  rs.mocked(listChatAgents).mockResolvedValue(groups);
+  const { result } = renderHook(() => useSessionIdentity("s1"));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  rs.mocked(readSession).mockClear();
+  act(() => emitSessionsChanged());
+  act(() => emitSessionsChanged());
+  expect(readSession).toHaveBeenCalledTimes(2);
+});
+
 it("ignores an old session's pending model refresh after navigation", async () => {
   rs.mocked(getSession).mockResolvedValue({ ...session, model: "gpt-5.5" });
   rs.mocked(listChatAgents).mockResolvedValue(groups);
@@ -220,6 +293,38 @@ describe("the model the selector shows", () => {
     );
     expect(result.current.largeModelSelection).toBeNull();
     expect(result.current.pinnedModel).toBeNull();
+  });
+
+  it.each([
+    // On Auto: its next turn's model.
+    [{ followsDefault: true, nextModel: "gpt-6-luna" }, "gpt-6-luna"],
+    // On Auto with a model Rome stored: still its next turn's.
+    [
+      {
+        followsDefault: true,
+        largeModelSelection: "anthropic/claude-opus-5-6[1m]",
+        nextModel: "claude-opus-5-6[1m]",
+        autoModel: null,
+      },
+      "claude-opus-5-6[1m]",
+    ],
+    // On a model of its own: what Auto would run, not its next turn's.
+    [
+      {
+        followsDefault: false,
+        largeModelSelection: "openai/gpt-6-luna",
+        nextModel: "gpt-6-luna",
+        autoModel: "claude-opus-5-6[1m]",
+      },
+      "claude-opus-5-6[1m]",
+    ],
+    // An older server does not say.
+    [{ followsDefault: false, largeModelSelection: "openai/gpt-6-luna" }, null],
+    // Held on a provider with no model of its own: Auto is checked, and the
+    // next turn runs on the held provider, so the row names none.
+    [{ followsDefault: false, largeModelSelection: null, nextModel: "gpt-6-luna" }, null],
+  ])("names on the Auto row what the chat runs on Auto: %j", (fields, model) => {
+    expect(autoRowModel({ ...session, ...fields })).toBe(model);
   });
 
   it("takes the model the next turn runs from a read and from a pick", async () => {

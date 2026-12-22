@@ -778,10 +778,12 @@ export function ToolWorkspace({
           </ToolTasksContext.Provider>
         </div>
         {open && !compact && (
+          // Level with the shell's floating notices, which come later in the
+          // page and so paint over this line. Any higher and it cuts through them.
           <div
             {...edge.separatorProps}
             aria-label={t("chat.resizeTools")}
-            className="relative z-40 w-px shrink-0 cursor-col-resize touch-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-border-subtle after:transition-[width] hover:after:w-1 focus-visible:outline-ring/50 focus-visible:after:w-1 data-[resizing]:after:w-1"
+            className="relative z-30 w-px shrink-0 cursor-col-resize touch-none before:absolute before:inset-y-0 before:-inset-x-1 after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-border-subtle after:transition-[width] hover:after:w-1 focus-visible:outline-ring/50 focus-visible:after:w-1 data-[resizing]:after:w-1"
           />
         )}
         <Tabs

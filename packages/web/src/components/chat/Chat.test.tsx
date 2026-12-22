@@ -64,6 +64,7 @@ import {
 let agentRoleLabel = enChat.roles.agent;
 const t = (key: string) => (key === "roles.agent" ? agentRoleLabel : key);
 const mockUseSessionIdentity = rs.hoisted(() => rs.fn());
+const refreshModels = rs.hoisted(() => rs.fn(async () => {}));
 const appsPanel = rs.hoisted(() => ({ collapsed: true, setCollapsed: rs.fn() }));
 const mockUseChatTabStatus = rs.hoisted(() => rs.fn());
 const conciergeInsertText = rs.hoisted(() => rs.fn());
@@ -120,7 +121,7 @@ rs.mock("@/hooks/use-dashboard-identity", () => ({
 }));
 
 rs.mock("@/components/chat/use-session-identity", () => ({
-  useSessionIdentity: mockUseSessionIdentity,
+  useSessionIdentity: (id?: string | null) => ({ refreshModels, ...mockUseSessionIdentity(id) }),
 }));
 
 // The activity and the task list are tested on their own; here only what the
@@ -372,6 +373,8 @@ rs.mock("@/components/chat/ChatComposer", () => ({
     onStop?: () => void;
     onSend?: (snapshot: unknown, controls: unknown) => Promise<void>;
     streamError?: string | { message: string } | null;
+    taskRunsAt?: { effort?: string };
+    chatModelSelection?: { onChange: (next: string) => void };
   }) {
     renders.composer += 1;
     return (
@@ -379,6 +382,7 @@ rs.mock("@/components/chat/ChatComposer", () => ({
         data-testid="chat-composer"
         data-placeholder={props.placeholder ?? ""}
         data-streaming={props.isStreaming ? "true" : "false"}
+        data-chat-effort={props.taskRunsAt?.effort ?? ""}
       >
         {props.streamError ? (
           <div data-testid="stream-error">
@@ -388,6 +392,11 @@ rs.mock("@/components/chat/ChatComposer", () => ({
         {props.isStreaming && props.onStop ? (
           <button type="button" data-testid="stop-button" onClick={props.onStop} />
         ) : null}
+        <button
+          type="button"
+          data-testid="pick-auto"
+          onClick={() => props.chatModelSelection?.onChange("auto")}
+        />
         {props.onSend ? (
           <button
             type="button"
@@ -724,6 +733,20 @@ describe("a pinned chat", () => {
     });
     renderChat(<Chat sessionId="session-1" />);
     expect(await screen.findByTestId("pinned-model-hint")).toBeTruthy();
+  });
+});
+
+describe("a chat with its own effort", () => {
+  it("hands the composer the effort the chat stores, once it is read", async () => {
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "Lisbon flights",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      savedReasoningEffort: "medium",
+    });
+    renderChat(<Chat sessionId="task-1" />);
+    const composer = await screen.findByTestId("chat-composer");
+    await waitFor(() => expect(composer.dataset.chatEffort).toBe("medium"));
   });
 });
 
@@ -1578,8 +1601,14 @@ describe("Chat session events", () => {
     });
     expect(listSessionMessages).not.toHaveBeenCalled();
 
+    expect(refreshModels).not.toHaveBeenCalled();
+
     act(() => source.emitLifecycle("open", MockEventSource.OPEN));
     await waitFor(() => expect(listSessionMessages).toHaveBeenCalledOnce());
+    // A turn missed meanwhile may have changed what Auto runs, but none is
+    // known to have ended, so the tab says nothing is done.
+    await waitFor(() => expect(refreshModels).toHaveBeenCalledOnce());
+    expect(mockUseChatTabStatus.mock.lastCall?.[3]).toBe(0);
 
     rs.mocked(listSessionMessages).mockClear();
     act(() => source.emitLifecycle("error", MockEventSource.CLOSED));
@@ -1701,6 +1730,80 @@ describe("Chat history paging", () => {
       answerReopen({ messages: [userMessage(1), userMessage(3)], nextCursor: null }),
     );
     await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-3"]));
+  });
+
+  it("draws the pinned hint with the messages when a pinned chat opens again", async () => {
+    const identity = { sessionName: null, pinnedAgentMention: null, archivedAt: null };
+    const pinnedModel = {
+      by: "owner",
+      providerId: "anthropic",
+      selection: null,
+      model: "claude-opus-5-6",
+    };
+    let session1: Record<string, unknown> = { ...identity, pinnedModel };
+    mockUseSessionIdentity.mockImplementation((id: string) =>
+      id === "session-1" ? session1 : identity,
+    );
+    rs.mocked(listSessionMessagePage)
+      .mockResolvedValueOnce({ messages: [userMessage(1)], nextCursor: null })
+      .mockResolvedValueOnce({
+        messages: [{ ...userMessage(9), sessionId: "session-2" }],
+        nextCursor: null,
+      })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1"]));
+    switchTo(view, <Chat key="other" sessionId="session-2" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
+    expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
+
+    // The chat's own read has not answered yet.
+    session1 = { ...identity, loading: true, pinnedModel: null };
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(shownKeys()).toEqual(["user-1"]);
+    expect(screen.getByTestId("pinned-model-hint")).toBeTruthy();
+    const back = () =>
+      within(screen.getByTestId("pinned-model-hint")).getByRole<HTMLButtonElement>("button");
+    // The answer on its way would undo the change on screen.
+    expect(back().disabled).toBe(true);
+    session1 = { ...identity, loading: false, pinnedModel };
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(back().disabled).toBe(false);
+
+    // It follows the default by now: what the server says wins.
+    session1 = { ...identity, loading: false, pinnedModel: null };
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
+  });
+
+  it("shows a first opening's messages together with the pinned hint, once the chat is read", async () => {
+    const identity = { sessionName: null, pinnedAgentMention: null, archivedAt: null };
+    mockUseSessionIdentity.mockReturnValue({ ...identity, loading: true, pinnedModel: null });
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+      messages: [userMessage(1), userMessage(2)],
+      nextCursor: "c1",
+    });
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-2"]));
+    const visibility = () => getComputedStyle(screen.getAllByTestId("user-row")[0]!).visibility;
+    expect(visibility()).toBe("hidden");
+    // The page is merged already, so a live message lands after it.
+    act(() => {
+      for (const source of MockEventSource.instances) source.emit("message_insert", userMessage(3));
+    });
+    expect(shownKeys()).toEqual(["user-1", "user-2", "user-3"]);
+    // No one has seen it yet.
+    expect(markSessionRead).not.toHaveBeenCalled();
+
+    mockUseSessionIdentity.mockReturnValue({
+      ...identity,
+      loading: false,
+      pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
+    });
+    switchTo(view, <Chat key="first" sessionId="session-1" />);
+    expect(visibility()).toBe("visible");
+    await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("session-1"));
+    expect(screen.getByTestId("pinned-model-hint")).toBeTruthy();
   });
 
   it("replaces the cached messages, older pages too, with the newest page and its cursor", async () => {
@@ -2031,6 +2134,10 @@ describe("Chat turn poll", () => {
     );
     await flush();
     expect(rs.mocked(listSessionMessages).mock.calls.length).toBe(reads + 1);
+    // Its models too: a turn that ended may have changed what Auto runs. But a
+    // task's change of state sends this as well, so the tab says nothing is done.
+    expect(refreshModels).toHaveBeenCalledTimes(1);
+    expect(mockUseChatTabStatus.mock.lastCall?.[3]).toBe(0);
   });
 
   it.each([
@@ -2241,6 +2348,43 @@ describe("Chat turn stream lifecycle", () => {
           },
         }),
       );
+    it("reads the chat's models again after a turn, once a pick under way is stored", async () => {
+      mockUseSessionIdentity.mockReturnValue({
+        sessionName: null,
+        pinnedAgentMention: null,
+        archivedAt: null,
+        applySession: rs.fn(),
+      });
+      let answerPick!: () => void;
+      let endTurn!: () => void;
+      const fetched = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+        _url: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        if (init?.method !== "PATCH") throw new TypeError("not served here");
+        await new Promise<void>((resolve) => {
+          answerPick = resolve;
+        });
+        return Response.json({ id: "session-1" });
+      }) as typeof fetch);
+      rs.mocked(openTurnStream).mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          endTurn = resolve;
+        });
+        return doneStream();
+      });
+      renderChat(<Chat sessionId="session-1" />);
+      await waitFor(() => expect(endTurn).toBeDefined());
+      fireEvent.click(screen.getByTestId("pick-auto"));
+      await waitFor(() => expect(answerPick).toBeDefined());
+      await act(async () => endTurn());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(refreshModels).not.toHaveBeenCalled();
+      await act(async () => answerPick());
+      await waitFor(() => expect(refreshModels).toHaveBeenCalledTimes(1));
+      fetched.mockRestore();
+    });
+
     const droppingStreams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const droppingStream = () =>
       new Response(
@@ -2289,6 +2433,8 @@ describe("Chat turn stream lifecycle", () => {
         "turn-1",
       ]);
       expect(rs.mocked(listSessionMessages).mock.calls.length).toBeGreaterThan(reloadsBeforeDrop);
+      // The turn may have changed what Auto runs, however its end was learned.
+      expect(refreshModels).toHaveBeenCalledTimes(1);
     });
 
     it("passes each widget placement's id through, so the layout can skip a replay", async () => {
@@ -4287,7 +4433,10 @@ describe("Chat Concierge jump to a message", () => {
 
     it("waits for the newest page when the chat opens on cached messages without the match", async () => {
       const client = queries();
-      cacheChatMessages(client, "concierge", [message(1), message(2)]);
+      cacheChatMessages(client, "concierge", {
+        messages: [message(1), message(2)],
+        pinnedModel: null,
+      });
       let answer!: (page: { messages: ReturnType<typeof message>[]; nextCursor: null }) => void;
       rs.mocked(listSessionMessagePage).mockImplementationOnce(
         () => new Promise((resolve) => (answer = resolve)),

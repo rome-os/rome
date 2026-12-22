@@ -23,8 +23,13 @@
  * Deliberately fail-open: a parser miss (CLI reword) emits nothing and sends no
  * key, so the flow degrades to the modal's "sign-in URL never arrived" timeout
  * rather than doing the wrong thing. The matchers favour stable anchors over
- * completeness.
+ * completeness. When the code prompt shows with no link read, the watcher logs
+ * one warning with the host and path of the link it saw.
  */
+
+import { createLogger } from "../../../../logger.js";
+
+const log = createLogger("claude-login");
 
 export type ClaudeLoginEvent =
   | { type: "auth_url"; url: string }
@@ -44,14 +49,25 @@ export function stripAnsi(s: string): string {
     .replace(/\x1b/g, ""); // any stray ESC left over
 }
 
-// The subscription OAuth URL, served from the `/cai/` consumer-auth path.
-const AUTH_URL_PREFIX = "https://claude.com/cai/oauth/authorize?";
+// The subscription OAuth URL. CLI 2.1.354 prints a short claude.ai link that
+// carries one opaque token; earlier CLIs print the full OAuth request on the
+// `/cai/` consumer-auth path of claude.com.
+const AUTH_URL_PREFIXES = [
+  "https://claude.ai/oauth/authorize?",
+  "https://claude.com/cai/oauth/authorize?",
+] as const;
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // OSC-8 hyperlink: ESC ] 8 ; params ; <url> BEL/ST. When present, the target is
 // the only representation guaranteed to be unwrapped.
 const OSC_AUTH_URL = new RegExp(
-  `\\x1b\\]8;[^\\x07\\x1b;]*;(${AUTH_URL_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\x07\\x1b]+)(?:\\x07|\\x1b\\\\)`,
+  `\\x1b\\]8;[^\\x07\\x1b;]*;((?:${AUTH_URL_PREFIXES.map(escapeRegExp).join("|")})[^\\x07\\x1b]+)(?:\\x07|\\x1b\\\\)`,
 );
+
+function includesAuthUrl(text: string): boolean {
+  return AUTH_URL_PREFIXES.some((prefix) => text.includes(prefix));
+}
 
 // Characters permitted inside an OAuth URL. Newlines are intentionally excluded:
 // the plain TUI variant wraps long URLs across terminal rows, and
@@ -96,8 +112,11 @@ function leadingUrlRun(line: string): string {
 function isCompleteAuthUrl(candidate: string): boolean {
   try {
     const url = new URL(candidate);
+    if (url.protocol !== "https:") return false;
+    if (url.hostname === "claude.ai" && url.pathname === "/oauth/authorize") {
+      return url.search.length > 1;
+    }
     return (
-      url.protocol === "https:" &&
       url.hostname === "claude.com" &&
       url.pathname === "/cai/oauth/authorize" &&
       url.searchParams.has("client_id") &&
@@ -115,12 +134,13 @@ function extractOscAuthUrl(raw: string): string | null {
 }
 
 function extractPlainAuthUrl(text: string): string | null {
-  const start = text.indexOf(AUTH_URL_PREFIX);
-  if (start === -1) return null;
+  const starts = AUTH_URL_PREFIXES.map((prefix) => text.indexOf(prefix)).filter((i) => i !== -1);
+  if (starts.length === 0) return null;
+  const start = Math.min(...starts);
 
   // The TUI often emits CRCRLF for a rendered line ending. Collapse that to one
   // logical line break while preserving true blank lines as "\n\n" terminators.
-  const lines = text.slice(start).replace(/\r+\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const lines = text.slice(start).replace(/\r+\n/g, "\n").replace(/\r+/g, "\n").split("\n");
 
   let candidate = "";
   let sawTerminator = false;
@@ -130,9 +150,11 @@ function extractPlainAuthUrl(text: string): string | null {
 
     if (line === "") {
       // A blank line after any URL characters means the URL block is complete.
-      // If it is a trailing newline after a complete single-line URL, that is
-      // also safe to treat as complete; incomplete wrapped URLs fail validation.
-      if (candidate) sawTerminator = true;
+      // The empty piece after the output's last line break is no blank line: a
+      // chunk can end at a row end in the middle of a wrapped URL, and a short
+      // link's opaque token cannot tell a cut-off from a whole one. Wait for
+      // the output that follows.
+      if (candidate && index < lines.length - 1) sawTerminator = true;
       break;
     }
 
@@ -174,6 +196,26 @@ function extractAuthUrl(raw: string, text: string): string | null {
   return extractOscAuthUrl(raw) ?? extractPlainAuthUrl(text);
 }
 
+const ANY_OSC_URL = /\x1b\]8;[^\x07\x1b;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g;
+const ANY_PLAIN_URL = /https?:\/\/\S+/g;
+// A path segment this long may be a token, as in a short link's opaque id.
+const TOKEN_LIKE_SEGMENT = /[^/]{16,}/g;
+
+// Host and path of the last link in the output, the one printed above the
+// code prompt, for a log line. The query and any token-like path segment
+// never leave this function.
+function linkShape(raw: string, text: string): { host: string; path: string } | null {
+  const candidate =
+    [...raw.matchAll(ANY_OSC_URL)].at(-1)?.[1] ?? [...text.matchAll(ANY_PLAIN_URL)].at(-1)?.[0];
+  if (!candidate) return null;
+  try {
+    const url = new URL(candidate);
+    return { host: url.host, path: url.pathname.replace(TOKEN_LIKE_SEGMENT, "…") };
+  } catch {
+    return null;
+  }
+}
+
 export interface ClaudeLoginWatcher {
   push(chunk: string): void;
   dispose(): void;
@@ -193,6 +235,7 @@ export function createClaudeLoginWatcher(
   // URL) split across PTY chunks without per-chunk bookkeeping.
   let raw = "";
   let urlEmitted = false;
+  let missWarned = false;
   let errorsEmitted = 0;
   let latestText = "";
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -209,11 +252,7 @@ export function createClaudeLoginWatcher(
     // building a full terminal emulator.
     const tail = latestText.slice(-PROMPT_TAIL_LENGTH);
     const rawTail = raw.slice(-PROMPT_TAIL_LENGTH);
-    if (
-      PASTE_CODE_PROMPT.test(tail) ||
-      tail.includes(AUTH_URL_PREFIX) ||
-      rawTail.includes(AUTH_URL_PREFIX)
-    ) {
+    if (PASTE_CODE_PROMPT.test(tail) || includesAuthUrl(tail) || includesAuthUrl(rawTail)) {
       return null;
     }
     if (LOGIN_PROMPT.test(tail)) return "login";
@@ -280,6 +319,16 @@ export function createClaudeLoginWatcher(
           clearRetryTimer();
           emit({ type: "auth_url", url });
         }
+      }
+
+      // The CLI asks for the code only after it printed the sign-in link, so a
+      // visible prompt with no link read means the CLI changed the link's shape.
+      if (!urlEmitted && !missWarned && PASTE_CODE_PROMPT.test(latestText)) {
+        missWarned = true;
+        log.warn(
+          "Claude login asked for a code but no sign-in link was recognized",
+          linkShape(raw, latestText) ?? { host: null, path: null },
+        );
       }
 
       // Auto-advance the first-run wizard. Each screen pre-selects the option we

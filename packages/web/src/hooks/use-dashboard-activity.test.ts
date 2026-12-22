@@ -100,6 +100,16 @@ describe("watchDashboardActivity", () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it("reports nothing inside the Android app's web view", () => {
+    rs.spyOn(navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36 RomeAndroid/1.0.1",
+    );
+    const report = watch({ visible: true, focused: true });
+    window.dispatchEvent(new KeyboardEvent("keydown"));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it("reports activity in a browser whose user agent only resembles the app's", () => {
     rs.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 NotRomeiOS/1.0");
     const report = watch({ visible: true, focused: true });
@@ -158,16 +168,23 @@ describe("watchDashboardActivity", () => {
 });
 
 describe("inPhoneAppWebView", () => {
-  it("knows the phone app's web view by its marker", () => {
+  it("knows the phone apps' web views by their markers", () => {
     expect(
       inPhoneAppWebView(
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 RomeiOS/1.4.0",
+      ),
+    ).toBe(true);
+    expect(
+      inPhoneAppWebView(
+        "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36 RomeAndroid/1.0.1",
       ),
     ).toBe(true);
   });
 
   it("leaves Safari, other iOS browsers, other apps' web views and desktop browsers counting", () => {
     for (const userAgent of [
+      "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+      "Mozilla/5.0 (Linux; Android 16; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36 NotRomeAndroid/1.0",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.0.0 Mobile/15E148 Safari/604.1",

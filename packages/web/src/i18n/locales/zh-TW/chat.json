@@ -495,6 +495,13 @@
     }
   },
   "composer": {
+    "taskRunsAtHint": "由任務檔位決定，要改請告訴 Concierge",
+    "taskRunsAtDepthHint": "{{depth}}檔。要換檔請告訴 Concierge",
+    "taskDepth": {
+      "quick": "快速",
+      "standard": "標準",
+      "deep": "深入"
+    },
     "placeholderDefault": "今天我能幫你做點什麼?",
     "lockedByCard": "請先回答上方的卡片，再繼續。",
     "placeholderInThread": "在回覆串中傳送訊息",
@@ -824,7 +831,8 @@
       "microphone-blocked": "麥克風被停用了，請在瀏覽器的網站設定裡允許",
       "microphone-missing": "沒有找到麥克風",
       "microphone-failed": "麥克風沒能開啟",
-      "connection-lost": "和 Rome 的連線斷了，語音對話已結束"
+      "connection-lost": "和 Rome 的連線斷了，語音對話已結束",
+      "idle": "很久沒人說話，已自動結束通話"
     }
   },
   "voiceInput": {

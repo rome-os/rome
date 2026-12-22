@@ -202,14 +202,29 @@ describe("the model a kept chat stays on", () => {
       moveExisting: false,
     });
     // It ran the fast model, so it stays fast: never "strong" because it was kept.
-    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-5", by: "kept" });
+    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
+  });
+
+  it("keeps the strength of a retired model its session last ran on another provider", async () => {
+    const { providers, row } = await setup({
+      lastModel: { plain: { providerId: "openai", model: "gpt-5.6-luna" } },
+      // Its agent's tier alone would give the strong model.
+      tier: "large",
+    });
+    await providers.beforeDefaultChange({
+      from: "anthropic",
+      to: "openai",
+      by: "guardian",
+      moveExisting: false,
+    });
+    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
   });
 
   it("is its agent's tier when the session never ran a model", async () => {
     const fast = await setup({ lastModel: {}, tier: "medium" });
-    expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-5");
+    expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-6");
     const strong = await setup({ lastModel: {}, tier: "large" });
-    expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-6[1m]");
   });
   it("holds a chat with no model to carry on a compatible Claude on its tier, inventing no Claude model", async () => {
     const { providers, webchatRepo } = await setup({ compatible: true, lastModel: {} });
@@ -376,6 +391,17 @@ describe("an unchecked move keeps every existing chat", () => {
     // A chat that is not held stays unheld.
     await providers.pick("empty", "openai/gpt-6.1-sol");
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
+  });
+
+  it("Auto in a chat Rome picks a model for stores that model as Rome's choice", async () => {
+    const { providers, row, selected } = await setup({
+      romeModel: { fast: "anthropic/claude-opus-5-5[1m]" },
+    });
+    await providers.pick("fast", "openai/gpt-6.1-sol");
+    await providers.pick("fast", null);
+    expect(await row("fast")).toEqual({ selection: "anthropic/claude-opus-5-5[1m]", by: "auto" });
+    // The open session runs it next too, ahead of the model it last ran.
+    expect(selected.at(-1)).toEqual(["fast", "anthropic/claude-opus-5-5[1m]"]);
   });
 
   it("a pick on a chat on a connection moves the hold its platform conversation runs under", async () => {
@@ -678,11 +704,11 @@ describe("a pinned chat always reports it is pinned", () => {
 });
 
 it("does not match another provider or strip a context suffix when reversing an identity", () => {
-  expect(selectionOfModel("claude-opus-4-8[1m]", "anthropic")).toBe(
-    "anthropic/claude-opus-4-8[1m]",
+  expect(selectionOfModel("claude-opus-5-5[1m]", "anthropic")).toBe(
+    "anthropic/claude-opus-5-5[1m]",
   );
-  expect(selectionOfModel("claude-opus-4-8[1m]", "openai")).toBeNull();
-  expect(selectionOfModel("claude-opus-4-8", "anthropic")).toBeNull();
+  expect(selectionOfModel("claude-opus-5-5[1m]", "openai")).toBeNull();
+  expect(selectionOfModel("claude-opus-5-5", "anthropic")).toBeNull();
 });
 
 it.each([

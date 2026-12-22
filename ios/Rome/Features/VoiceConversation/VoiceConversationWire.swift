@@ -60,6 +60,8 @@ enum VoiceConversationStopReason: String, Sendable, Equatable {
     case chatRefused = "chat-refused"
     case timeLimit = "time-limit"
     case badRequest = "bad-request"
+    /// Rome hung up a call no one spoke on, after saying so: an `ended` with this reason.
+    case idle
     // The phone's.
     case microphoneBlocked = "microphone-blocked"
     case microphoneFailed = "microphone-failed"
@@ -75,6 +77,7 @@ enum VoiceConversationStopReason: String, Sendable, Equatable {
         case .chatRefused: String(localized: "This chat can't take a voice conversation")
         case .timeLimit: String(localized: "The voice conversation reached its time limit")
         case .badRequest: String(localized: "The voice conversation ended after an error")
+        case .idle: String(localized: "No one spoke for a while, so the voice conversation ended")
         case .microphoneBlocked: String(localized: "Microphone blocked. Allow it in Settings")
         case .microphoneFailed: String(localized: "The microphone could not start")
         case .connectionLost: String(localized: "Connection to Rome lost. The voice conversation ended")
@@ -82,9 +85,9 @@ enum VoiceConversationStopReason: String, Sendable, Equatable {
         }
     }
 
-    /// A call or another app kept the microphone: nothing went wrong, so the
-    /// line goes by itself once seen.
-    var endsWithoutFault: Bool { self == .interrupted }
+    /// A call or another app kept the microphone, or no one spoke: nothing
+    /// went wrong, so the line goes by itself once seen.
+    var endsWithoutFault: Bool { self == .interrupted || self == .idle }
 }
 
 /// A message from the instance on `/ws/voice-conversation`. The reply's
@@ -103,7 +106,9 @@ enum VoiceConversationServerMessage: Equatable, Sendable {
     /// The guardian spoke over the reply: drop what has not played.
     case clear
     case alive
-    case ended
+    /// The conversation ended: nil when the guardian ended it, `.idle` when
+    /// Rome hung up as no one spoke.
+    case ended(VoiceConversationStopReason?)
     case error(VoiceConversationStopReason)
 
     /// nil for anything the phone does not act on (`caption`) or does not
@@ -126,7 +131,9 @@ enum VoiceConversationServerMessage: Equatable, Sendable {
             self = .turn(text: text, inputId: inputId)
         case "clear": self = .clear
         case "alive": self = .alive
-        case "ended": self = .ended
+        case "ended":
+            // A reason added after this build ends it as the guardian's own end.
+            self = .ended(object["reason"] as? String == VoiceConversationStopReason.idle.rawValue ? .idle : nil)
         case "error":
             // A reason added after this build still ends the conversation.
             let reason = (object["reason"] as? String).flatMap(VoiceConversationStopReason.init(rawValue:)) ?? .badRequest

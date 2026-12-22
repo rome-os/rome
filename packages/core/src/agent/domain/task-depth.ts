@@ -5,10 +5,12 @@
 // docs/domains/agents.md#task-depth
 
 import {
+  CLAUDE_OPUS_SELECTIONS,
+  CLAUDE_SONNET_SELECTIONS,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
-  isModelSelectionId,
+  canonicalModelSelection,
   type ModelSelectionId,
 } from "./model-selection.js";
 import { firstAllowedSelection } from "./model-strength.js";
@@ -38,9 +40,9 @@ export interface TaskDepthRule {
  */
 export const TASK_DEPTH_RULES: Record<TaskDepthProvider, Record<TaskDepth, TaskDepthRule>> = {
   anthropic: {
-    quick: { models: ["anthropic/claude-sonnet-5-5"], effort: "medium" },
-    standard: { models: ["anthropic/claude-opus-5-5[1m]"], effort: "medium" },
-    deep: { models: ["anthropic/claude-opus-5-5[1m]"], effort: "high" },
+    quick: { models: CLAUDE_SONNET_SELECTIONS, effort: "medium" },
+    standard: { models: CLAUDE_OPUS_SELECTIONS, effort: "medium" },
+    deep: { models: CLAUDE_OPUS_SELECTIONS, effort: "high" },
   },
   openai: {
     quick: { models: CODEX_MEDIUM_SELECTIONS, effort: "medium" },
@@ -76,10 +78,10 @@ export function readTaskDepthOverrides(value: unknown): TaskDepthOverrides {
     for (const depth of TASK_DEPTHS) {
       const rule = depths[depth];
       if (!isRecord(rule)) continue;
+      // A retired model reads as its successor (docs/adrs/fixed-model-identities.md#retiring-a-model).
+      const selection = canonicalModelSelection(rule.model);
       const model =
-        isModelSelectionId(rule.model) && MODEL_SELECTIONS[rule.model].providerId === provider
-          ? rule.model
-          : undefined;
+        selection && MODEL_SELECTIONS[selection].providerId === provider ? selection : undefined;
       const effort = EFFORTS.find((e) => e === rule.effort);
       if (!model && !effort) continue;
       overrides[provider] = {
@@ -95,20 +97,27 @@ export function readTaskDepthOverrides(value: unknown): TaskDepthOverrides {
  * The model and effort of `depth` on `provider`: the guardian's own when set,
  * else Rome's, its model the first on its list that `allows`, or the list's
  * last when it allows none. Without `allows`, the list's first.
+ * On readback, a Claude task keeps the Opus or Sonnet version Rome stored for its depth.
  */
 export function selectionOfDepth(
   provider: TaskDepthProvider,
   depth: TaskDepth,
   allows?: (model: string) => boolean,
   overrides: TaskDepthOverrides = {},
+  stored?: ModelSelectionId | null,
 ): { model: ModelSelectionId; effort: ModelReasoningEffort } {
   const rule = TASK_DEPTH_RULES[provider][depth];
   const own = overrides[provider]?.[depth];
   // The guardian's own model holds only where the login may run it.
-  const ownModel =
-    own?.model && (!allows || allows(MODEL_SELECTIONS[own.model].model)) ? own.model : undefined;
+  const allowed = (id: ModelSelectionId) => !allows || allows(MODEL_SELECTIONS[id].model);
+  const ownModel = own?.model && allowed(own.model) ? own.model : undefined;
+  const saved =
+    provider === "anthropic" && stored && rule.models.includes(stored) && allowed(stored)
+      ? stored
+      : undefined;
   const model =
     ownModel ??
+    saved ??
     (allows
       ? firstAllowedSelection(rule.models, (m) => allows(m))
       : (rule.models[0] as ModelSelectionId));

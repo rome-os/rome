@@ -104,13 +104,13 @@ export interface ConciergeComposerProps {
    */
   voiceControlsHidden?: boolean;
   /**
-   * The chat's own model pick, and the model its next turn runs, which Auto
+   * The chat's own model pick, and the model it runs on Auto, which Auto's row
    * names. Unset hides the model row.
    */
   modelSelection?: {
     value: string;
     onChange: (next: string) => void;
-    nextModel?: string | null;
+    autoModel?: string | null;
   };
   /**
    * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`

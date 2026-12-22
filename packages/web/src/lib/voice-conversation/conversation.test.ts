@@ -374,6 +374,20 @@ describe("a voice conversation in the browser", () => {
     c.socket.say({ type: "error", reason: "chat-refused" });
     expect(c.ended).toEqual(["chat-refused"]);
 
+    // Rome hung up a call no one spoke on.
+    const idle = setup();
+    await settle();
+    idle.socket.open();
+    idle.socket.say({ type: "ended", reason: "idle" });
+    expect(idle.ended).toEqual(["idle"]);
+
+    // A reason this client does not know ends it as for none.
+    const later = setup();
+    await settle();
+    later.socket.open();
+    later.socket.say({ type: "ended", reason: "something-new" });
+    expect(later.ended).toEqual([null]);
+
     const blocked = setup("NotAllowedError");
     await settle();
     expect(blocked.ended).toEqual(["microphone-blocked"]);

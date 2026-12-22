@@ -258,7 +258,7 @@ describe("ConciergeComposer", () => {
       (await screen.findAllByRole("menuitemradio")).map((item) => item.textContent);
     expect(await names()).toEqual([
       "Auto (default provider)",
-      "Opus 5.5",
+      "Opus 5.6",
       "Sonnet 5.5",
       "GPT-6.3 Astra",
     ]);
@@ -303,16 +303,17 @@ describe("ConciergeComposer", () => {
   it.each([
     // Not read yet: a new chat's model.
     ["auto", undefined, "Auto (Opus 5.5)"],
-    // The chat's next turn runs Sonnet, as core says.
+    // On Auto the chat runs Sonnet, as core says.
     ["auto", "claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
     // Core cannot name it.
     ["auto", null, "Auto (default provider)"],
-    // The owner picked Luna: Auto would change what runs, so it names none.
-    ["openai/gpt-6-luna", "gpt-6-luna", "Auto (default provider)"],
-  ])("names the model Auto runs: picked %s, next %s", async (value, nextModel, row) => {
+    // The owner picked Luna: the row names what Auto would run instead.
+    ["openai/gpt-6-luna", "claude-opus-5-6[1m]", "Auto (Opus 5.6)"],
+    ["openai/gpt-6-luna", null, "Auto (default provider)"],
+  ])("names the model Auto runs: picked %s, on Auto %s", async (value, onAuto, row) => {
     autoModel = "claude-opus-5-5[1m]";
     renderComposer({
-      modelSelection: { value, onChange: rs.fn(), nextModel },
+      modelSelection: { value, onChange: rs.fn(), autoModel: onAuto },
     });
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     screen.getByRole("button", { name: "Add files or change the model" }).focus();

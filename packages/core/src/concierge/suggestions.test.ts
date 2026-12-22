@@ -340,6 +340,7 @@ describe("a press on the card", () => {
         owner: GUARDIAN_OWNER,
         title: "Daily health summary",
         schedule: { at: "09:00", report: "every_run", brief: "Sum up my health." },
+        depth: "quick",
       },
     ]);
   });

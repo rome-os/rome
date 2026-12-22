@@ -207,7 +207,8 @@ enum ViewerImage: Identifiable, Hashable {
         return false
     }
 
-    /// A name for the shared file, without its extension.
+    /// A name for the shared file. A file's own name keeps its extension,
+    /// which `SharedFile.fileName` does not add twice.
     var fileName: String {
         switch self {
         case .local, .stored: return String(localized: "Photo")
@@ -571,8 +572,7 @@ struct SharedFile: Identifiable {
 
     static func write(_ data: Data, name: String) -> SharedFile? {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shared-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let safeName = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ").prefix(80)
-        let url = folder.appending(path: "\(safeName.isEmpty ? "Image" : String(safeName)).\(fileExtension(data))")
+        let url = folder.appending(path: fileName(name, ext: fileExtension(data)))
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -585,11 +585,10 @@ struct SharedFile: Identifiable {
     /// A copy of the file at `url`, named for what it is.
     static func copy(_ url: URL, name: String) -> SharedFile? {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shared-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let safeName = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ").prefix(80)
         let ext = CGImageSourceCreateWithURL(url as CFURL, nil)
             .flatMap { CGImageSourceGetType($0) }
             .flatMap { UTType($0 as String)?.preferredFilenameExtension } ?? "jpg"
-        let target = folder.appending(path: "\(safeName.isEmpty ? "Image" : String(safeName)).\(ext)")
+        let target = folder.appending(path: fileName(name, ext: ext))
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: url, to: target)
@@ -597,6 +596,22 @@ struct SharedFile: Identifiable {
         } catch {
             return nil
         }
+    }
+
+    /// `name` as a file name ending in `ext`. A picture's own extension in
+    /// the name, as an Outputs file's `hotel.jpg` has, is not added again:
+    /// it stays when it is the same type (`hotel.jpg`, not `hotel.jpg.jpg`)
+    /// and gives way to `ext` when it is another.
+    static func fileName(_ name: String, ext: String) -> String {
+        var base = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ")
+        var own = ext
+        let given = (base as NSString).pathExtension
+        if !given.isEmpty, let type = UTType(filenameExtension: given.lowercased()), type.conforms(to: .image) {
+            base = (base as NSString).deletingPathExtension
+            if type == UTType(filenameExtension: ext.lowercased()) { own = given }
+        }
+        let short = base.prefix(80)
+        return "\(short.isEmpty ? "Image" : String(short)).\(own)"
     }
 
     /// From the bytes themselves: what the image is, not what its link says.

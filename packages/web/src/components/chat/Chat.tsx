@@ -216,7 +216,7 @@ import type {
   CreateTurnResponse,
   DoneEventData,
 } from "@/lib/chat-types";
-import { buildOptimisticUserText } from "@/lib/chat-helpers";
+import { buildOptimisticUserText, isReasoningEffort } from "@/lib/chat-helpers";
 import { isUpgradeUnderWay } from "@/lib/upgrade-under-way";
 import {
   parseSSEEvents,
@@ -634,13 +634,13 @@ export function Chat({
   const mainSessionId = sessionId || createdSessionId;
   const mainSessionIdRef = useRef(mainSessionId);
   const queryClient = useQueryClient();
-  // What this chat had loaded when it was last closed. It draws at once, and
-  // the newest page read on open takes its place.
+  // What this chat drew when it was last closed. It draws at once, and what is
+  // read on open takes its place.
   const [cachedAtOpen] = useState(() =>
     sessionId ? readCachedChatMessages(queryClient, sessionId) : undefined,
   );
   const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(() =>
-    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen]]) : new Map(),
+    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen.messages]]) : new Map(),
   );
   // Whether the newest page has come from the server, rather than only the
   // cached messages drawn while it was on its way.
@@ -687,7 +687,8 @@ export function Chat({
     end: endSessionStream,
   } = useStreamingSessions();
   const [streamError, setStreamError] = useState<string | ChatErrorNotice | null>(null);
-  // Turns in this chat the server reported finished (a terminal stream event).
+  // Turns in this chat the server reported finished (a terminal stream event,
+  // or a 404 for a stream it no longer keeps).
   // A dropped connection ends the local stream but not the turn, so it never
   // counts here.
   const [turnEnds, setTurnEnds] = useState(0);
@@ -743,6 +744,7 @@ export function Chat({
     sessionName,
     largeModelSelection: storedModelSelection,
     nextModel,
+    autoModel,
     isForkChat,
     pinnedAgentMention: identityAgentMention,
     archivedAt,
@@ -755,6 +757,9 @@ export function Chat({
     pinnedModel,
     canChangeSettings,
     applySession,
+    refreshModels,
+    savedReasoningEffort,
+    taskDepth,
   } = useSessionIdentity(mainSessionId);
   // A main chat, the signed-in person's or another owner's, is never archived
   // or deleted, so its menu offers neither.
@@ -762,16 +767,14 @@ export function Chat({
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
-  // What Auto names: the model the next turn runs, only while the chat
-  // follows the default. A chat held on a provider shows Auto with no model of
-  // its own, and picking Auto lets it go, so it names none.
-  const autoNextModel = pinnedModel ? null : nextModel;
   const chatModelValue =
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
     DEFAULT_LARGE_MODEL_SELECTION;
   // Counts model picks, so an answer to one a newer pick replaced is ignored.
   const pickGeneration = useRef(0);
+  // Settles once the latest pick has been answered and applied.
+  const pickSettled = useRef<Promise<void>>(Promise.resolve());
   const pickChatModel = useCallback(
     (next: string) => {
       if (!mainSessionId) return;
@@ -784,7 +787,7 @@ export function Chat({
       // Only the latest pick's answer counts: an earlier pick's that lands
       // last would put back what the server has since replaced.
       const pick = ++pickGeneration.current;
-      updateSessionModel(sessionId, next).then(
+      pickSettled.current = updateSessionModel(sessionId, next).then(
         (saved) => {
           if (pick !== pickGeneration.current) return;
           applySession(saved);
@@ -801,6 +804,10 @@ export function Chat({
     },
     [mainSessionId, chatModelValue, t, applySession],
   );
+  // The open chat's own effort, when it stores one, as a task chat stores its
+  // depth's: every turn runs at it, so the menu shows it and takes no pick.
+  // The guardian asks the Concierge for another depth instead.
+  const chatEffort = isReasoningEffort(savedReasoningEffort) ? savedReasoningEffort : undefined;
   // "Back to default": the chat follows the default again, so the model
   // selector reads Auto and the hint goes.
   const followedDefault = useCallback(
@@ -913,12 +920,33 @@ export function Chat({
     pinned: isAtBottom,
     setMessages,
   });
-  // On close, the chat keeps what it loaded for its next opening.
+  // The pin the transcript's last row names. An archived chat names none.
+  // Until the chat is read it is the one the row named at the last close, so
+  // the row draws with the cached messages instead of after them.
+  const shownPin = sessionLoading
+    ? (cachedAtOpen?.pinnedModel ?? null)
+    : isArchived
+      ? null
+      : (pinnedModel ?? null);
+  const shownPinRef = useRef(shownPin);
+  shownPinRef.current = shownPin;
+  // A first opening has no pin to draw yet, so its transcript stays out of
+  // sight until the chat is read, and the row shows with the messages. A read
+  // that fails settles too. A chat its draft created is on screen already.
+  const [openedUncached] = useState(Boolean(sessionId) && !cachedAtOpen);
+  const transcriptWaits = openedUncached && sessionLoading;
+  const transcriptWaitsRef = useRef(transcriptWaits);
+  transcriptWaitsRef.current = transcriptWaits;
+  // On close, the chat keeps what it draws for its next opening. One that
+  // never showed its transcript keeps nothing, since its pin is not known.
   useEffect(
     () => () => {
       const id = mainSessionIdRef.current;
-      if (!id || !loadedSessionsRef.current.has(id)) return;
-      cacheChatMessages(queryClient, id, messagesRef.current.get(id) ?? []);
+      if (!id || !loadedSessionsRef.current.has(id) || transcriptWaitsRef.current) return;
+      cacheChatMessages(queryClient, id, {
+        messages: messagesRef.current.get(id) ?? [],
+        pinnedModel: shownPinRef.current,
+      });
     },
     [queryClient],
   );
@@ -1214,8 +1242,9 @@ export function Chat({
   // usual.
   const location = useLocation();
   const searchJump = searchJumpOf(location.state, mainSessionId);
-  // Not before the newest page: a cached copy may not hold the message yet.
-  const firstPageShown = newestPageLoaded && displayMessages.length > 0;
+  // Not before the newest page: a cached copy may not hold the message yet. Nor
+  // out of sight, where the tint would fade before anyone sees it.
+  const firstPageShown = newestPageLoaded && displayMessages.length > 0 && !transcriptWaits;
   useEffect(() => {
     const scroller = scrollerEl;
     if (!searchJump || !scroller || !firstPageShown) return;
@@ -1437,8 +1466,9 @@ export function Chat({
     };
   }, []);
 
-  // A chat that changes while its tab is hidden stays unread, so the sidebar
-  // and other devices show it as new until the guardian comes back.
+  // A chat that changes while its tab is hidden, or before its transcript
+  // shows, stays unread, so the sidebar and other devices show it as new until
+  // the guardian sees it.
   const hiddenReadsRef = useRef(new Set<string>());
   const markSessionRead = useCallback(
     async (id: string) => {
@@ -1451,7 +1481,10 @@ export function Chat({
         // then would clear messages the guardian never saw.
         if (!isMountedRef.current || id !== mainSessionIdRef.current) return;
       }
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (
+        transcriptWaitsRef.current ||
+        (typeof document !== "undefined" && document.visibilityState === "hidden")
+      ) {
         hiddenReadsRef.current.add(id);
         return;
       }
@@ -1475,9 +1508,10 @@ export function Chat({
       hiddenReadsRef.current.clear();
       for (const id of ids) void markSessionRead(id);
     };
+    if (!transcriptWaits) flush();
     document.addEventListener("visibilitychange", flush);
     return () => document.removeEventListener("visibilitychange", flush);
-  }, [markSessionRead]);
+  }, [markSessionRead, transcriptWaits]);
 
   // A task chat open in the side pane's Chat tab, beside its Concierge chat.
   const inPane = useTaskChatInPane();
@@ -1590,7 +1624,7 @@ export function Chat({
       // as the history read on a first opening, so none stays stale.
       const cachedBeforeFetch =
         id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
-          ? new Set(cachedAtOpen.map((message) => message.id))
+          ? new Set(cachedAtOpen.messages.map((message) => message.id))
           : undefined;
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
@@ -2052,7 +2086,10 @@ export function Chat({
         controller = createTurnStreamController(turnId);
         try {
           const res = await openTurnStream(turnId, controller.signal);
-          if (res.status === 404) break;
+          if (res.status === 404) {
+            if (isReadVisibleSession(sessionId)) setTurnEnds((n) => n + 1);
+            break;
+          }
           if (res.ok && res.body) {
             if (shownError) {
               const cleared = shownError;
@@ -2115,6 +2152,7 @@ export function Chat({
       releaseTurnStreamController,
       loadMessages,
       endSessionStream,
+      isReadVisibleSession,
       streamingSessionsRef,
       t,
     ],
@@ -2174,10 +2212,15 @@ export function Chat({
       // A turn queued or ended with the chat still running is one to follow.
       if (event.running) kickTurnPoll();
       // The chat stopped: what its last turn left, such as an error, may have
-      // come after the last read, and no message event announces it.
-      else resyncSessionMessages(event.sessionId);
+      // come after the last read, and no message event announces it. A turn
+      // too short for this tab to follow ends here alone. `turnEnds` stays: a
+      // task's change of state sends this too, with no turn ended.
+      else {
+        resyncSessionMessages(event.sessionId);
+        void pickSettled.current.then(refreshModels);
+      }
     },
-    [kickTurnPoll, resyncSessionMessages],
+    [kickTurnPoll, resyncSessionMessages, refreshModels],
   );
   // Events missed while the stream was down may include a turn's start.
   const handleSessionEventsReconnect = useCallback(
@@ -2196,9 +2239,13 @@ export function Chat({
       resyncSessionMessages(sid);
       // A card on an older page than the reload reads how its approval stands.
       emitChatReconnected();
-      if (sid === mainSessionIdRef.current) kickTurnPoll();
+      if (sid === mainSessionIdRef.current) {
+        kickTurnPoll();
+        // A turn may have ended meanwhile. `turnEnds` stays: it says one did.
+        void pickSettled.current.then(refreshModels);
+      }
     },
-    [resyncSessionMessages, kickTurnPoll],
+    [resyncSessionMessages, kickTurnPoll, refreshModels],
   );
 
   // Shared lifecycle for "post a turn → attach SSE → consume" so both the
@@ -2728,7 +2775,7 @@ export function Chat({
   // A topic chat's draft, before its first send, shows the same empty state.
   const conciergeEmpty =
     concierge &&
-    (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0)) &&
+    (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0 && !transcriptWaits)) &&
     !displayedStreaming &&
     !voiceHeard;
   // A draft, or a blank Concierge chat with a greeting: the greeting and the
@@ -2743,10 +2790,11 @@ export function Chat({
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     // A chat on a connection changes its model in its Settings, by its owner.
-    mainSessionId && pinnedModel && !isArchived && !onConnection ? (
+    mainSessionId && shownPin && !onConnection ? (
       <PinnedModelHint
         sessionId={mainSessionId}
-        pinnedModel={pinnedModel}
+        pinnedModel={shownPin}
+        disabled={sessionLoading}
         onFollowed={followedDefault}
       />
     ) : null;
@@ -2755,10 +2803,8 @@ export function Chat({
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
     () =>
-      chatModelPickable
-        ? { value: chatModelValue, onChange: pickChatModel, nextModel: autoNextModel }
-        : undefined,
-    [chatModelPickable, chatModelValue, pickChatModel, autoNextModel],
+      chatModelPickable ? { value: chatModelValue, onChange: pickChatModel, autoModel } : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, autoModel],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -2992,6 +3038,20 @@ export function Chat({
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(outputsChatId) });
     }
   }, [turnEnds, outputsChatId, queryClient]);
+  // A turn changes what the chat's menus show: a task's may come with a new
+  // depth from the Concierge, and any turn moves the model its session last
+  // ran, which Auto keeps. Read them again, once a model pick under way is
+  // stored: its answer may come from before the turn ended.
+  useEffect(() => {
+    if (turnEnds === 0 || !mainSessionId) return;
+    let current = true;
+    void pickSettled.current.then(() => {
+      if (current) void refreshModels();
+    });
+    return () => {
+      current = false;
+    };
+  }, [turnEnds, mainSessionId, refreshModels]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
@@ -3439,10 +3499,13 @@ export function Chat({
                             blankTranscript
                           )
                         ) : (
-                          // The chat under a reply chain in focus stays as it is, out of sight.
+                          // The chat under a reply chain in focus stays as it is, out of
+                          // sight, as does one whose own read is still on its way.
                           <div
                             className="contents"
-                            style={chain.focus ? { visibility: "hidden" } : undefined}
+                            style={
+                              chain.focus || transcriptWaits ? { visibility: "hidden" } : undefined
+                            }
                           >
                             {hasOlder(mainSessionId) ? (
                               <div ref={olderSentinelRef} aria-hidden className="h-px shrink-0" />
@@ -3583,7 +3646,7 @@ export function Chat({
                 <div className="pointer-events-auto relative mx-auto max-w-5xl">
                   {/* Sits on the composer's top-right corner, clear of the
                       centered jump to latest. */}
-                  {mainSessionId && !chain.focus && (
+                  {mainSessionId && !chain.focus && !transcriptWaits && (
                     <div className="pointer-events-none absolute right-0 bottom-full mb-2">
                       {concierge ? (
                         <ConciergeCardJump
@@ -3675,7 +3738,7 @@ export function Chat({
                             ? {
                                 value: chatModelValue,
                                 onChange: pickChatModel,
-                                nextModel: autoNextModel,
+                                autoModel,
                               }
                             : undefined
                         }
@@ -3696,6 +3759,21 @@ export function Chat({
                         showProjectSelector={!mainSessionId}
                         showModelSelector={!mainSessionId || chatModelPickable}
                         chatModelSelection={composerModelSelection}
+                        // A chat whose depth set its effort shows what its turns run on;
+                        // one that stores none, such as a task on another agent, keeps
+                        // the menus, whose effort its turns run at.
+                        taskRunsAt={
+                          mainSessionId && !sessionLoading && chatEffort
+                            ? {
+                                effort: chatEffort,
+                                model: nextModel ? modelDisplayName(nextModel) : undefined,
+                                depth: taskDepth,
+                              }
+                            : undefined
+                        }
+                        // Until the chat is read, its own effort is unknown: no pick
+                        // may go to the dashboard's in its place.
+                        effortLocked={Boolean(mainSessionId) && sessionLoading}
                         initialProjectName={initialProjectName}
                         initialDeviceFolder={initialDeviceFolder}
                         initialAgentMention={initialAgentMention}
@@ -3722,7 +3800,7 @@ export function Chat({
               {centerDraftComposer && blankPage ? (
                 <div aria-hidden data-draft-center-spacer className="hidden flex-auto md:block" />
               ) : null}
-              {concierge && unread && mainSessionId && !chain.focus ? (
+              {concierge && unread && mainSessionId && !chain.focus && !transcriptWaits ? (
                 // Under the floating header, on the transcript's top-right corner.
                 <div className="pointer-events-none absolute top-[calc(var(--rome-concierge-header-offset)+0.5rem)] right-3 z-10 md:right-6">
                   <ConciergeUnreadPill
@@ -3734,7 +3812,7 @@ export function Chat({
                   />
                 </div>
               ) : null}
-              {concierge ? null : (
+              {concierge || transcriptWaits ? null : (
                 <ChatTimelineRail
                   scroller={scrollerEl}
                   content={contentEl}

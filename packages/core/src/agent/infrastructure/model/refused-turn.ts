@@ -6,7 +6,9 @@ export type RefusedTurn =
   /** The provider no longer accepts the credential. The adapter has persisted its marker. */
   | { kind: "credential" }
   /** The provider refused the turn for usage, until `until` when it said so. */
-  | { kind: "usage"; until?: string };
+  | { kind: "usage"; until?: string }
+  /** The provider refused `model` to this login: the login may not run it. */
+  | { kind: "model"; model: string };
 
 export interface LearnsRefusedTurns {
   refusedTurn(refusal: RefusedTurn): void;

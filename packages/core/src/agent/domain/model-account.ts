@@ -107,5 +107,11 @@ export interface ModelAccount {
   report(): Promise<ModelAccountReport>;
   /** Fires when the account's report may have changed; returns the unsubscribe. */
   onChanged(listener: () => void): () => void;
+  /**
+   * The models the provider refused to the login, known now, before the
+   * report that carries them: a retry right after a refusal must not ask for
+   * the model again. Absent where the plan alone says what it withholds.
+   */
+  modelsDeniedNow?(): readonly string[] | undefined;
   close(): void;
 }

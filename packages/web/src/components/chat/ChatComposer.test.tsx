@@ -1253,9 +1253,9 @@ describe("composer model picker in an open chat", () => {
     const trigger = await screen.findByRole("button", { name: "Model" });
     await waitFor(() => expect(trigger.textContent).toContain("GPT-6 Luna"));
     await user.click(trigger);
-    await user.click(await screen.findByRole("option", { name: /Opus 5\.5/ }));
+    await user.click(await screen.findByRole("option", { name: /Opus 5\.6/ }));
 
-    expect(onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+    expect(onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     // The chat stores its pick; the default for new chats is left alone.
     expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
       false,
@@ -1309,6 +1309,33 @@ describe("composer reasoning effort", () => {
     expect(trigger.textContent).toBe("Balanced");
     const saved = fetchSpy.mock.calls.find(([, init]) => init?.method === "PUT");
     expect(JSON.parse(String(saved?.[1]?.body))).toEqual({ webchatReasoningEffort: "medium" });
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
+  });
+
+  it("shows a task chat's model and effort as a plain label, and sends its effort", async () => {
+    stubCoarsePointer(false);
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    renderComposer(
+      {
+        onSend,
+        chatId: "task-1",
+        showModelSelector: true,
+        chatModelSelection: { value: "anthropic/claude-sonnet-5-5", onChange: rs.fn() },
+        taskRunsAt: { effort: "medium", depth: "standard" },
+      },
+      { settings: { webchatReasoningEffort: "high" } },
+    );
+
+    const label = document.querySelector("[data-task-runs-at]");
+    // The effort as the provider is asked for it, the depth by name in the hint.
+    expect(label?.textContent).toBe("Sonnet 5.5·medium");
+    expect(label?.getAttribute("title")).toBe("Standard depth. Ask the Concierge to change it.");
+    // No menus to open: neither shows as a button.
+    expect(screen.queryByRole("button", { name: "Reasoning effort" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Model" })).toBeNull();
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });

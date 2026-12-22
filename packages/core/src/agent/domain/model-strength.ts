@@ -4,6 +4,8 @@
 
 import {
   CODEX_LUNA_MODEL,
+  CLAUDE_OPUS_SELECTION,
+  CLAUDE_SONNET_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
@@ -56,7 +58,7 @@ export function selectionOfStrength(
   codexAccount?: ModelAccountReport["account"],
 ): ModelSelectionId {
   if (provider === "anthropic")
-    return strength === "fast" ? "anthropic/claude-sonnet-5-5" : "anthropic/claude-opus-5-5[1m]";
+    return strength === "fast" ? CLAUDE_SONNET_SELECTION : CLAUDE_OPUS_SELECTION;
   if (!codexAccount) {
     return strength === "fast" ? CODEX_MEDIUM_SELECTIONS[0] : CODEX_STRONG_SELECTIONS[0];
   }

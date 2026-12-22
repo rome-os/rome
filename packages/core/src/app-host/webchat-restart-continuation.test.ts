@@ -9,7 +9,7 @@ import {
   continueInterruptedTurns,
   RESTART_CONTINUATION_PROMPT,
 } from "../webchat/restart-continuation.js";
-import { continuationActor } from "../webchat/continuation-actor.js";
+import { continuationActor, continuationHasSeveralPeople } from "../webchat/continuation-actor.js";
 import { sendForCaller } from "./caller-notify.js";
 import { guardianAuth } from "../db/schema.js";
 
@@ -142,6 +142,9 @@ describe("startup restart continuation", () => {
     expect(repo.getTurnPromptSenders({ sessionId: "chat", turnId: "chat-turn" })).toEqual([
       "guardian",
     ]);
+    expect(continuationHasSeveralPeople(repo, { sessionId: "chat", turnId: "chat-turn" })).toBe(
+      false,
+    );
     await repo.recordUserInput(
       "chat-visitor-input",
       "chat",
@@ -154,6 +157,19 @@ describe("startup restart continuation", () => {
       turnId: "chat-turn",
       state: "consumed",
     });
+    await db.db.insert(sessions).values({
+      id: "chat-runtime",
+      agentName: "assistant:coder",
+      chatId: "chat",
+      createdAt: new Date(),
+      lastActiveAt: new Date(),
+      status: "active",
+    });
+    expect(repo.getRuntimeTurnPromptSenders("chat-runtime", "chat-turn").sort()).toEqual([
+      "guardian",
+      "visitor:acct-v",
+    ]);
+    expect(repo.getRuntimeTurnPromptSenders("other-runtime", "chat-turn")).toEqual([]);
     expect(repo.getTurnPromptSenders({ sessionId: "chat", turnId: "chat-turn" }).sort()).toEqual([
       "guardian",
       "visitor:acct-v",
@@ -161,6 +177,19 @@ describe("startup restart continuation", () => {
     expect(
       await continuationActor(db.db, repo, { sessionId: "chat", turnId: "chat-turn" }),
     ).toBeUndefined();
+    // Its commits name no one person either (docs/adrs/commit-author-follows-who-asked.md).
+    const turns = await repo.endInterruptedTurns(DAY);
+    const { agent, runner } = backend();
+    await continueInterruptedTurns(
+      turns,
+      repo,
+      runner,
+      Date.now(),
+      (turn) => continuationActor(db.db, repo, turn),
+      (turn) => continuationHasSeveralPeople(repo, turn),
+    );
+    expect(agent.calls[0]).toMatchObject({ severalPeople: true });
+    expect(agent.calls[0]).not.toHaveProperty("actor");
   });
 
   async function withActivity(startedAt: number, lastActivityAt: number, now: number) {

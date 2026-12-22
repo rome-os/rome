@@ -125,14 +125,14 @@ describe("resolveModel", () => {
       large,
       facts({ reports: reports(unauthorized) }),
       "anthropic",
-      "claude-opus-5-5[1m]",
+      "claude-opus-5-6[1m]",
     ],
     [
       "Claude before Rome credits",
       large,
       facts({ reports: reports(unauthorized), logins: { openai: credits() } }),
       "anthropic",
-      "claude-opus-5-5[1m]",
+      "claude-opus-5-6[1m]",
     ],
     [
       "Rome credits when no guardian account is logged in",
@@ -195,7 +195,7 @@ describe("resolveModel", () => {
       "openai",
       "gpt-5.3-codex",
     ],
-    ["the mock last", large, facts({ providers: ["mock"] }), "mock", "claude-opus-5-5[1m]"],
+    ["the mock last", large, facts({ providers: ["mock"] }), "mock", "claude-opus-5-6[1m]"],
   ])("resolves a tier to %s", (_name, request, given, providerId, model) => {
     expect(resolveModel(request, given)).toEqual({ ok: true, providerId, model });
   });
@@ -325,7 +325,7 @@ describe("resolveModel on the default provider", () => {
     expect(resolveModel(large, given)).toEqual({
       ok: true,
       providerId: "anthropic",
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
   });
 
@@ -454,6 +454,7 @@ describe("resolveModel on the default provider", () => {
       modelResolutionRequest("anthropic/claude-opus-5-5[1m]", undefined, { tier: "large" }),
     ).toMatchObject({
       kind: "exact",
+      model: "claude-opus-5-5[1m]",
       providerId: "anthropic",
     });
   });
@@ -582,5 +583,111 @@ describe("an unchecked move keeps every existing chat: a held session", () => {
         "anthropic",
       ),
     ).toEqual({ kind: "tier", tier: "large", providerId: "openai", ownAccount: true });
+  });
+});
+
+describe("a Claude model the provider refused to the login", () => {
+  const noFable: ModelAccountReport = {
+    ...available,
+    account: { ...available.account, modelsDenied: ["claude-fable-5-1[1m]"] },
+  };
+  const onClaude = (claude: ModelAccountReport, over: Partial<ModelResolutionFacts> = {}) =>
+    facts({ reports: reports(available, claude), defaultProvider: "anthropic", ...over });
+  const opus = { ok: true, providerId: "anthropic", model: "claude-opus-5-6[1m]" };
+
+  it("gives way to Opus when the guardian chose it for a tier", () => {
+    const tierModels = { anthropic: { large: "claude-fable-5-1[1m]" } };
+    expect(resolveModel(large, onClaude(noFable, { tierModels }))).toEqual(opus);
+    expect(resolveModel(large, onClaude(available, { tierModels }))).toEqual({
+      ...opus,
+      model: "claude-fable-5-1[1m]",
+    });
+  });
+
+  it("gives way to Opus when a chat or an agent names it", () => {
+    const ask = { kind: "exact", providerId: "anthropic", model: "claude-fable-5-1[1m]" } as const;
+    expect(resolveModel(ask, onClaude(noFable))).toEqual(opus);
+    expect(resolveModel(ask, facts({ reports: reports(available, noFable) }))).toEqual(opus);
+  });
+
+  it("runs Opus for a session pinned to it", () => {
+    const pin = { providerId: "anthropic" as const, model: "claude-fable-5-1[1m]" };
+    expect(resolveModel({ ...large, pin }, onClaude(noFable))).toEqual(opus);
+    expect(
+      resolveModel({ ...large, pin }, facts({ reports: reports(available, noFable) })),
+    ).toEqual(opus);
+  });
+
+  it("keeps a refused pin's strength, whatever the tier asks", () => {
+    const pin = { providerId: "anthropic" as const, model: "claude-fable-5-1[1m]" };
+    const tierModels = { anthropic: { large: "claude-haiku-5-5" } };
+    expect(resolveModel({ ...medium, pin }, onClaude(noFable))).toEqual(opus);
+    expect(resolveModel({ ...large, pin }, onClaude(noFable, { tierModels }))).toEqual(opus);
+  });
+
+  it("skips a refused Opus version even when the tier omits the context suffix", () => {
+    const model = "claude-opus-5-6";
+    const claude = { ...available, account: { ...available.account, modelsDenied: [model] } };
+    const tierModels = { anthropic: { large: model } };
+    expect(resolveModel(large, onClaude(claude, { tierModels }))).toEqual({
+      ...opus,
+      model: "claude-opus-5-5[1m]",
+    });
+  });
+
+  it("tries both versions of a model before switching a turn to the other model", () => {
+    const denied = (...modelsDenied: string[]): ModelAccountReport => ({
+      ...available,
+      account: { ...available.account, modelsDenied },
+    });
+    const sonnet = { ok: true, providerId: "anthropic", model: "claude-sonnet-5-6" };
+    expect(resolveModel(small, onClaude(denied("claude-haiku-5-5")))).toEqual(sonnet);
+    expect(resolveModel(medium, onClaude(denied("claude-sonnet-5-6")))).toEqual({
+      ...sonnet,
+      model: "claude-sonnet-5-5",
+    });
+    expect(
+      resolveModel(medium, onClaude(denied("claude-sonnet-5-6", "claude-sonnet-5-5"))),
+    ).toEqual(opus);
+    expect(resolveModel(large, onClaude(denied("claude-opus-5-6[1m]")))).toEqual({
+      ...opus,
+      model: "claude-opus-5-5[1m]",
+    });
+    expect(
+      resolveModel(large, onClaude(denied("claude-opus-5-6[1m]", "claude-opus-5-5[1m]"))),
+    ).toEqual(sonnet);
+  });
+
+  it("fails when the provider refused every stand-in too, and never moves to Codex", () => {
+    const none: ModelAccountReport = {
+      ...available,
+      account: {
+        ...available.account,
+        modelsDenied: [
+          "claude-fable-5-1[1m]",
+          "claude-opus-5-6[1m]",
+          "claude-opus-5-5[1m]",
+          "claude-sonnet-5-6",
+          "claude-sonnet-5-5",
+        ],
+      },
+    };
+    const ask = { kind: "exact", providerId: "anthropic", model: "claude-fable-5-1[1m]" } as const;
+    expect(resolveModel(ask, onClaude(none))).toEqual({
+      ok: false,
+      failure: { kind: "model_not_allowed", provider: "anthropic", model: "claude-fable-5-1[1m]" },
+    });
+    expect(resolveModel(large, onClaude(none))).toEqual({
+      ok: false,
+      failure: { kind: "model_not_allowed", provider: "anthropic", model: "claude-opus-5-6[1m]" },
+    });
+  });
+
+  it("still fails an exact Codex ask the plan does not allow", () => {
+    const ask = { kind: "exact", providerId: "openai", model: "gpt-6.3-astra" } as const;
+    expect(resolveModel(ask, facts({ reports: reports(noAstra, available) }))).toEqual({
+      ok: false,
+      failure: { kind: "model_not_allowed", provider: "openai", model: "gpt-6.3-astra" },
+    });
   });
 });

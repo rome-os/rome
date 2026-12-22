@@ -36,9 +36,10 @@ describe("ModelSelectorMenu", () => {
     // Curated set: auto + latest-generation flagship per family (GPT-6.3 Astra is
     // the newest OpenAI generation in the catalog).
     expect(names).toEqual(
-      expect.arrayContaining(["Auto (default provider)", "Opus 5.5", "GPT-6.3 Astra"]),
+      expect.arrayContaining(["Auto (default provider)", "Opus 5.6", "GPT-6.3 Astra"]),
     );
     // The long tail is folded away until the guardian expands or searches.
+    expect(names).not.toContain("Opus 5.5");
     expect(names).not.toContain("Sonnet 5.5");
     expect(names).not.toContain("Haiku 5.5");
     expect(screen.getByText(SHOW_ALL)).toBeTruthy();
@@ -63,6 +64,7 @@ describe("ModelSelectorMenu", () => {
     await waitFor(() =>
       expect(screen.getAllByRole("option").length).toBe(LARGE_MODEL_OPTIONS.length),
     );
+    expect(optionNames()).toContain("Opus 5.5");
     expect(optionNames()).toContain("Sonnet 5.5");
     // The show-all row is gone once everything is shown.
     expect(screen.queryByText(SHOW_ALL)).toBeNull();
@@ -108,15 +110,15 @@ describe("ModelSelectorMenu", () => {
     const props = baseProps();
     render(<ModelSelectorMenu {...props} />);
 
-    await user.click(screen.getByRole("option", { name: /Opus 5\.5/ }));
+    await user.click(screen.getByRole("option", { name: /Opus 5\.6/ }));
 
-    expect(props.onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+    expect(props.onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("names the model Auto runs in its row, and the default provider when it has no name", () => {
-    const { rerender } = render(<ModelSelectorMenu {...baseProps()} autoModelName="Opus 5.5" />);
-    expect(optionNames()[0]).toBe("Auto (Opus 5.5)");
+    const { rerender } = render(<ModelSelectorMenu {...baseProps()} autoModelName="Opus 5.6" />);
+    expect(optionNames()[0]).toBe("Auto (Opus 5.6)");
     rerender(<ModelSelectorMenu {...baseProps()} autoModelName={null} />);
     expect(optionNames()[0]).toBe("Auto (default provider)");
   });
@@ -137,7 +139,7 @@ describe("ModelSelectorMenu", () => {
     // Filter down to a non-curated model, then pick it — selection closes the menu.
     await user.type(screen.getByPlaceholderText("Search models…"), "sonnet");
     await waitFor(() => expect(optionNames()).toContain("Sonnet 5.5"));
-    await user.click(screen.getByRole("option", { name: /Sonnet/ }));
+    await user.click(screen.getByRole("option", { name: /Sonnet 5\.5/ }));
     expect(props.onChange).toHaveBeenCalledWith("anthropic/claude-sonnet-5-5");
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
 
@@ -150,7 +152,7 @@ describe("ModelSelectorMenu", () => {
     // Back to the curated rows + show-all — not the stale "sonnet" filter.
     const names = optionNames();
     expect(names).toEqual(
-      expect.arrayContaining(["Auto (default provider)", "Opus 5.5", "GPT-6.3 Astra"]),
+      expect.arrayContaining(["Auto (default provider)", "Opus 5.6", "GPT-6.3 Astra"]),
     );
     expect(names).not.toContain("Sonnet 5.5");
     expect(screen.getByText(SHOW_ALL)).toBeTruthy();
@@ -169,7 +171,7 @@ describe("ModelSelectorMenu sign-ins", () => {
     );
     const names = optionNames();
     expect(names).toContain("Auto (default provider)");
-    expect(names).toContain("Opus 5.5");
+    expect(names).toContain("Opus 5.6");
     expect(names).not.toContain("GPT-6.3 Astra");
   });
 
@@ -186,8 +188,8 @@ describe("ModelSelectorMenu sign-ins", () => {
 });
 
 it.each([
-  ["en", "anthropic/claude-opus-4-8[1m]", "Opus 4.8"],
-  ["zh-CN", "anthropic/claude-opus-4-8[1m]", "Opus 4.8"],
+  ["en", "anthropic/claude-opus-5-5[1m]", "Opus 5.5"],
+  ["zh-CN", "anthropic/claude-opus-5-5[1m]", "Opus 5.5"],
   ["en", "anthropic/claude-sonnet-5-5", "Sonnet 5.5"],
   ["zh-CN", "anthropic/claude-haiku-5-5", "Haiku 5.5"],
   ["en", "anthropic/claude-fable-5-1[1m]", "Fable 5.1"],

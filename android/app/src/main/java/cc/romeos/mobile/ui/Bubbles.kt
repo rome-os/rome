@@ -382,14 +382,18 @@ private fun FileChip(upload: Upload, selecting: Boolean, onLongClick: () -> Unit
     }
 }
 
-/** A quiet line: what only the web shows, or a card this app cannot answer. */
+/** A quiet line: what only the web shows, or a card this app cannot answer; with `onOpen`, an Open that shows it on the dashboard's page. */
 @Composable
-fun Line(text: String) {
+fun Line(text: String, onOpen: (() -> Unit)? = null) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(RomeIcons.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.size(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f, fill = false))
+        if (onOpen != null) {
+            Spacer(Modifier.size(4.dp))
+            androidx.compose.material3.TextButton(onClick = onOpen) { Text(stringResource(R.string.open)) }
+        }
     }
 }
 

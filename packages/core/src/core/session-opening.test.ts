@@ -52,4 +52,15 @@ describe("sessionOpeningFor", () => {
       spanAttributes: {},
     });
   });
+
+  it("gives each conversation's tools its own git config", async () => {
+    const withGit = sessionOpeningFor({
+      channelSurface: surfaces,
+      gitConfigFor: (key) => `/rome/git/${key}/config`,
+    });
+    expect((await withGit("webchat:chat-1")).toolEnv).toEqual({
+      ROME_CHANNEL: "webchat",
+      GIT_CONFIG_GLOBAL: "/rome/git/webchat:chat-1/config",
+    });
+  });
 });

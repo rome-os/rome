@@ -63,7 +63,7 @@ describe("ModelResolver", () => {
     });
     await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
       providerId: "anthropic",
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     current = "openai";
     await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
@@ -104,7 +104,7 @@ describe("ModelResolver", () => {
     };
     const r = resolver(
       loggedOut,
-      { tierModelMappings: { openai: { medium: "gpt-6-astra" } } },
+      { tierModelMappings: { openai: { medium: "gpt-6.3-astra" } } },
       true,
     );
     await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
@@ -112,7 +112,7 @@ describe("ModelResolver", () => {
       model: "gpt-6.3-astra",
     });
     await expect(r.resolve({ kind: "tier", tier: "medium" })).resolves.toMatchObject({
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
     });
     await expect(
       r.resolve({ kind: "exact", providerId: "openai", model: "gpt-6.1-sol" }),
@@ -196,7 +196,7 @@ describe("ModelResolver", () => {
     it("fails a configured tier model the gateway does not serve", async () => {
       const r = resolver(
         loggedOut,
-        { tierModelMappings: { openai: { medium: "gpt-6-astra" } } },
+        { tierModelMappings: { openai: { medium: "gpt-6.3-astra" } } },
         true,
         ["gpt-5.6-terra"],
       );
@@ -394,7 +394,7 @@ describe("ModelResolver", () => {
     await expect(
       r.resolve({ kind: "tier", tier: "medium", providerId: "anthropic" }),
     ).resolves.toMatchObject({
-      model: "claude-sonnet-5-5",
+      model: "claude-sonnet-5-6",
     });
   });
 
@@ -434,7 +434,7 @@ describe("ModelResolver", () => {
       resolver().resolve({ kind: "tier", tier: "large", providerId: "anthropic" }),
     ).resolves.toMatchObject({
       modelProvider: claude,
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     await expect(
       resolver().resolve({ kind: "tier", tier: "small", providerId: "anthropic" }),
@@ -497,10 +497,6 @@ describe("ModelResolver", () => {
       modelProvider: codex,
       model: "gpt-6.1-sol",
     });
-    await expect(resolver().resolve(selected("openai/gpt-6-sol"))).resolves.toMatchObject({
-      modelProvider: codex,
-      model: "gpt-6-sol",
-    });
 
     const unavailable = resolver({
       openai: reportOf("available", { ...RESTRICTED_PLAN }),
@@ -525,26 +521,26 @@ describe("ModelResolver", () => {
   });
 
   it("keeps explicit Astra/Sol/Luna exact and never falls back", async () => {
-    await expect(resolver().resolve(selected("openai/gpt-6-astra"))).resolves.toMatchObject({
+    await expect(resolver().resolve(selected("openai/gpt-6.3-astra"))).resolves.toMatchObject({
       modelProvider: codex,
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
     });
-    await expect(resolver().resolve(selected("openai/gpt-5.6-sol"))).resolves.toMatchObject({
+    await expect(resolver().resolve(selected("openai/gpt-6.2-sol"))).resolves.toMatchObject({
       modelProvider: codex,
-      model: "gpt-5.6-sol",
+      model: "gpt-6.2-sol",
     });
-    await expect(resolver().resolve(selected("openai/gpt-5.6-luna"))).resolves.toMatchObject({
+    await expect(resolver().resolve(selected("openai/gpt-6-luna"))).resolves.toMatchObject({
       modelProvider: codex,
-      model: "gpt-5.6-luna",
+      model: "gpt-6-luna",
     });
 
     const unavailable = resolver({
       openai: reportOf("available", { ...RESTRICTED_PLAN }),
     });
-    await expect(unavailable.resolve(selected("openai/gpt-5.6-sol"))).rejects.toThrow(
+    await expect(unavailable.resolve(selected("openai/gpt-6.2-sol"))).rejects.toThrow(
       "Selected model is unavailable",
     );
-    await expect(unavailable.resolve(selected("openai/gpt-6-astra"))).rejects.toThrow(
+    await expect(unavailable.resolve(selected("openai/gpt-6.3-astra"))).rejects.toThrow(
       "Selected model is unavailable",
     );
   });
@@ -566,7 +562,7 @@ describe("ModelResolver", () => {
       accounts: { read: () => value, refresh },
     });
 
-    await expect(r.resolve(selected("openai/gpt-5.6-sol"))).rejects.toMatchObject({
+    await expect(r.resolve(selected("openai/gpt-6.2-sol"))).rejects.toMatchObject({
       code: "model_provider_unavailable",
       provider: "openai",
       reason: "not_logged_in",
@@ -585,7 +581,7 @@ describe("ModelResolver", () => {
       accounts: fakeAccounts(() => value),
     });
 
-    await expect(r.resolve(selected("openai/gpt-5.6-sol"))).rejects.toMatchObject({
+    await expect(r.resolve(selected("openai/gpt-6.2-sol"))).rejects.toMatchObject({
       code: "model_provider_unavailable",
       provider: "openai",
       reason: "quota_exhausted",

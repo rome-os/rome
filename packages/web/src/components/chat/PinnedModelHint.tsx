@@ -65,10 +65,13 @@ export function backToDefaultBody(
 export function PinnedModelHint({
   sessionId,
   pinnedModel,
+  disabled = false,
   onFollowed,
 }: {
   sessionId: string;
   pinnedModel: PinnedModel;
+  /** While the chat is still being read: that answer would undo Back to default on screen. */
+  disabled?: boolean;
   /** The chat as the server returned it, now following the default. */
   onFollowed: (session: ChatSession) => void;
 }) {
@@ -99,7 +102,7 @@ export function PinnedModelHint({
       <button
         type="button"
         className="cursor-pointer rounded-4 underline underline-offset-2 outline-1 outline-offset-2 outline-transparent focus-visible:outline-solid focus-visible:outline-ring/50 disabled:cursor-default"
-        disabled={pending}
+        disabled={disabled || pending}
         onClick={() => setConfirming(true)}
       >
         {t("pinnedHint.backToDefault")}

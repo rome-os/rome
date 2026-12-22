@@ -44,6 +44,13 @@ const log = createLogger("claude-account");
 /** The auth methods the provider bills per use, so their usage has no limit. */
 const UNLIMITED_AUTH_METHODS = new Set(["stored-compatible", "environment"]);
 
+/** Who the status says is signed in, so models refused to one login never deny another. */
+function loginOf(status: ModelAccountStatus): string {
+  // An organization may withhold models another one of the same person allows.
+  const { orgId } = status as { orgId?: unknown };
+  return [status.authMethod, status.email, status.accountType, orgId].join("\u0000");
+}
+
 export interface ClaudeAccountOptions {
   settingsRepo?: Pick<SettingsRepository, "get" | "set" | "delete">;
   env?: NodeJS.ProcessEnv;
@@ -107,6 +114,11 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
   private refusal: UsageRefusal | undefined;
   /** The last report, so a limit still ahead survives a usage read that fails. */
   private last: ModelAccountReport | undefined;
+  /**
+   * The models the provider refused to a login, until another login is read
+   * or Rome restarts. The login is the first one read after the refusal.
+   */
+  private refusedModels: { login?: string; models: Set<string> } | undefined;
 
   constructor(options: ClaudeAccountOptions = {}) {
     this.options = options;
@@ -144,7 +156,36 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
       if (this.heldRefusal() && this.last) return this.last.account;
       throw err;
     });
-    return { ...base, usageLimited: !UNLIMITED_AUTH_METHODS.has(base.authMethod ?? "") };
+    // The provider withholds only the models it refused to this login.
+    const { modelsDenied: _denied, ...read } = base;
+    const modelsDenied = this.modelsRefusedTo(read);
+    return {
+      ...read,
+      usageLimited: !UNLIMITED_AUTH_METHODS.has(read.authMethod ?? ""),
+      ...(modelsDenied ? { modelsDenied } : {}),
+    };
+  }
+
+  modelsDeniedNow(): readonly string[] | undefined {
+    const refused = this.refusedModels;
+    if (!refused || refused.models.size === 0) return undefined;
+    const status = this.last?.account;
+    if (refused.login !== undefined && status && refused.login !== loginOf(status))
+      return undefined;
+    return [...refused.models];
+  }
+
+  /** The models the provider refused to the login `status` names, if any. */
+  private modelsRefusedTo(status: ModelAccountStatus): string[] | undefined {
+    const refused = this.refusedModels;
+    if (!refused) return undefined;
+    const login = loginOf(status);
+    refused.login ??= login;
+    if (refused.login !== login) {
+      this.refusedModels = undefined;
+      return undefined;
+    }
+    return [...refused.models];
   }
 
   private now(): number {
@@ -204,6 +245,7 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
   async revoke(): Promise<void> {
     await (this.options.logout ?? logoutClaude)();
     this.refusal = undefined;
+    this.refusedModels = undefined;
     this.emitChanged();
   }
 
@@ -219,12 +261,14 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
   async storeCredential(credential: StoredAnthropicCompatibleCredentials): Promise<void> {
     await this.settings().set(ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING, credential);
     await clearStoredAnthropicCompatibleAuthRevoked();
+    this.refusedModels = undefined;
     this.emitChanged();
   }
 
   async removeCredential(): Promise<void> {
     await this.settings().delete(ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING);
     await clearStoredAnthropicCompatibleAuthRevoked();
+    this.refusedModels = undefined;
     this.emitChanged();
   }
 
@@ -236,6 +280,19 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
   refusedTurn(refusal: RefusedTurn): void {
     if (refusal.kind === "usage") {
       this.refusal = usageRefusalAt(refusal, this.now());
+    }
+    if (refusal.kind === "model") {
+      // The login the last report names, when its status was read: the next
+      // read then keeps the refusal only while it still names that login.
+      if (!this.refusedModels) {
+        const status = this.last?.account;
+        this.refusedModels = {
+          ...(status?.loggedIn ? { login: loginOf(status) } : {}),
+          models: new Set(),
+        };
+      }
+      this.refusedModels.models.add(refusal.model);
+      log.info("Claude refused a model to this login", { model: refusal.model });
     }
     this.emitChanged();
   }

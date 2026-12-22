@@ -81,7 +81,7 @@ export function UpgradeDialog({
             {t("system.upgradeFailed", { message: upgrade.error })}
           </p>
         ) : null}
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
           <Button variant="outline" disabled={upgrade.pending} onClick={onClose}>
             {tFiles("dialog.cancel")}
           </Button>

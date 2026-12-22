@@ -9,7 +9,8 @@ import type { Transcriber, TranscriptionListener } from "../voice-input/transcri
 import type { SpeakerListener } from "../voice-output/speaker.js";
 import type { SpeakerSource, SpeakingChoice } from "../voice-output/speaker-source.js";
 import { createSpeakingChanges } from "../voice-output/speaking-settings.js";
-import type { ReplyTurn } from "./conversation.js";
+import { FAREWELL_LIMIT_MS, type ReplyTurn } from "./conversation.js";
+import { IDLE_FAREWELL, MUTED_HANG_UP_MS, TIME_LEFT, TIME_LEFT_WARNING_MS } from "./idle.js";
 import type { AddedMessage } from "./delivered-reply.js";
 import {
   attachVoiceConversationServer,
@@ -254,6 +255,73 @@ describe("voice conversation socket", () => {
     expect(audio).toEqual([4800]);
     expect(messages.at(-1)).toEqual({ type: "ended" });
     expect(mouth.closed()).toBe(true);
+  });
+
+  it("says a minute before the time limit that the call is nearly over", async () => {
+    const ear = standInTranscriber();
+    const mouth = standInSpeaker();
+    const { client, messages, closed } = await connect({
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+        }),
+      },
+      speaker: mouth.source,
+      canTalkIn: async () => true,
+      send: async () => replyOf("好的。"),
+      voiceTerms: async () => [],
+      maxConversationMs: TIME_LEFT_WARNING_MS + 100,
+    });
+
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => mouth.said.length === 1, "time left said");
+    expect(mouth.said).toEqual([TIME_LEFT.en]);
+    // The caption reaches the client over the socket after the line is said.
+    await until(() => messages.some((m) => m.type === "caption"), "caption");
+    expect(messages).toContainEqual({ type: "caption", text: TIME_LEFT.en });
+    client.send(JSON.stringify({ type: "stop" }));
+    await closed;
+  });
+
+  it("hangs up a call no one speaks on, telling the client why", async () => {
+    // The conversation's clock and timers are fake from its start; the socket's I/O is real.
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    // Lets the socket's I/O run, then moves the fake clock on.
+    const pass = async (ms: number) => {
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+      await rs.advanceTimersByTimeAsync(ms);
+    };
+    try {
+      const ear = standInTranscriber();
+      const mouth = standInSpeaker();
+      const { client, messages, closed } = await connect({
+        listening: {
+          open: async () => ({
+            ok: true,
+            source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+          }),
+        },
+        speaker: mouth.source,
+        canTalkIn: async () => true,
+        send: async () => replyOf("好的。"),
+        voiceTerms: async () => [],
+      });
+
+      client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+      for (let i = 0; i < 100 && !messages.some((m) => m.type === "ready"); i++) await pass(10);
+      expect(messages.some((m) => m.type === "ready")).toBe(true);
+      // Muted: no audio comes, so Rome does not ask, and hangs up after 10 minutes.
+      await pass(MUTED_HANG_UP_MS);
+      expect(mouth.said).toEqual([IDLE_FAREWELL.en]);
+      await pass(FAREWELL_LIMIT_MS);
+      for (let i = 0; i < 20; i++) await pass(0);
+      await closed;
+      expect(messages.at(-1)).toEqual({ type: "ended", reason: "idle" });
+      expect(mouth.closed()).toBe(true);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("ends at once, listening to nothing, when speaking is not set up", async () => {

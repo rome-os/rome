@@ -107,6 +107,7 @@ export function toWebchatSessionResponse(
     name: string;
     largeModelSelection?: string | null;
     largeModelSelectionBy?: string | null;
+    reasoningEffort?: string | null;
     projectName: string;
     projectPath?: string | null;
     deviceFolder?: StoredDeviceFolder | null;
@@ -147,6 +148,9 @@ export function toWebchatSessionResponse(
     // default kept. docs/domains/agents.md#pinned-chat
     followsDefault: pinnedModel === null,
     pinnedModel,
+    // The effort the chat stores, which every turn runs at whatever its message
+    // names, as a task chat stores its depth's. Null: the message's, else the dashboard's.
+    savedReasoningEffort: session.reasoningEffort ?? null,
     projectName: session.projectName,
     projectPath: session.projectPath ?? session.projectName,
     // The rules file read from the folder is the agent's, not the client's.

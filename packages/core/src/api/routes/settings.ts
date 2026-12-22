@@ -14,6 +14,7 @@ import {
   redactAnthropicCompatibleCredentialsSetting,
 } from "../../agent/index.js";
 import { RELAY_SETTING_KEY, redactRelaySetting } from "../../relay/settings.js";
+import { COMMIT_CREDIT_KEY } from "../../commit-credit/choices.js";
 import {
   GUARDIAN_TIMEZONE_SETTING_KEY,
   applyGuardianTimezoneWrite,
@@ -70,6 +71,10 @@ const GMAIL_PRIVATE_KEYS = [GMAIL_WATCHES_KEY];
 // gateway signs them with. Only core:outlook_watch reads or writes it.
 const OUTLOOK_PRIVATE_KEYS = [OUTLOOK_WATCHES_KEY];
 
+// Whom each member asked Rome to keep off commits, and whom it asked. Only
+// the member's own row in Settings → Team changes it.
+const COMMIT_CREDIT_PRIVATE_KEYS = [COMMIT_CREDIT_KEY];
+
 function redactSettingsForResponse(settings: Record<string, unknown>): Record<string, unknown> {
   const redacted = { ...settings };
   for (const key of [
@@ -78,6 +83,7 @@ function redactSettingsForResponse(settings: Record<string, unknown>): Record<st
     ...GITHUB_APP_PRIVATE_KEYS,
     ...GMAIL_PRIVATE_KEYS,
     ...OUTLOOK_PRIVATE_KEYS,
+    ...COMMIT_CREDIT_PRIVATE_KEYS,
   ])
     delete redacted[key];
   if (ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING in redacted) {
@@ -185,6 +191,11 @@ export function settingsRoutes(deps: ApiDeps): Hono {
     for (const key of GMAIL_PRIVATE_KEYS) {
       if (key in body) {
         return c.json({ error: `${key} is managed by core:gmail_watch, not /api/settings.` }, 400);
+      }
+    }
+    for (const key of COMMIT_CREDIT_PRIVATE_KEYS) {
+      if (key in body) {
+        return c.json({ error: `${key} is managed in Settings → Team, not /api/settings.` }, 400);
       }
     }
     for (const key of OUTLOOK_PRIVATE_KEYS) {

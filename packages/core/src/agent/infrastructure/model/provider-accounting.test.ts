@@ -58,7 +58,7 @@ describe("provider-accounting", () => {
     expect(impliedCostUsd).toBeCloseTo(73.5);
   });
 
-  it("calculates Anthropic Sonnet 5 costs using cache read and 5-minute cache write rates", () => {
+  it("prices Anthropic Sonnet 5 at its standard $2/$10 with cache reads at 0.1x", () => {
     const impliedCostUsd = calculateImpliedCostUsd("anthropic", "claude-sonnet-5", {
       inputTokens: 1_000_000,
       outputTokens: 1_000_000,
@@ -66,11 +66,39 @@ describe("provider-accounting", () => {
       cacheWriteTokens: 1_000_000,
     });
 
-    expect(impliedCostUsd).toBeCloseTo(22.05);
+    expect(impliedCostUsd).toBeCloseTo(14.7);
   });
 
-  it("prices Anthropic Sonnet 5.5 at $2/$10 with cache reads at $0.10 and 5-minute writes at 1.25x", () => {
-    const impliedCostUsd = calculateImpliedCostUsd("anthropic", "claude-sonnet-5-5", {
+  it("prices Anthropic Fable 5.2 at $8/$40 with cache reads at 0.025x", () => {
+    const impliedCostUsd = calculateImpliedCostUsd("anthropic", "claude-fable-5-2", {
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 1_000_000,
+    });
+
+    expect(impliedCostUsd).toBeCloseTo(58.2);
+  });
+
+  it.each([
+    "claude-opus-5-6",
+    "claude-opus-5-5[1m]",
+  ])("prices Anthropic %s at $4/$20 with cache reads at 0.05x", (model) => {
+    const impliedCostUsd = calculateImpliedCostUsd("anthropic", model, {
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 1_000_000,
+    });
+
+    expect(impliedCostUsd).toBeCloseTo(29.2);
+  });
+
+  it.each([
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-5",
+  ])("prices Anthropic %s at $2/$10 with cache reads at $0.10 and 5-minute writes at 1.25x", (model) => {
+    const impliedCostUsd = calculateImpliedCostUsd("anthropic", model, {
       inputTokens: 1_000_000,
       outputTokens: 1_000_000,
       cacheReadTokens: 1_000_000,

@@ -436,6 +436,15 @@ describe("voice conversation in the Concierge's message field", () => {
     );
   });
 
+  it("says when Rome hung up as no one spoke", async () => {
+    renderComposer(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    act(() => conversation.handlers?.onEnded("idle", ""));
+    expect(screen.getByRole("status").textContent).toBe(
+      "No one spoke for a while, so the voice conversation ended",
+    );
+  });
+
   it("says why in its own chat, not another, when it ended while that chat was away", async () => {
     const { rerender } = renderComposer(true);
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));

@@ -72,12 +72,22 @@ fun RomeMenu(
     label: String? = null,
     apart: List<MenuAction> = emptyList(),
     properties: PopupProperties = MenuDefaults.DefaultMenuProperties,
+) = RomeMenu(expanded, onDismiss, listOf(actions, apart), label, properties)
+
+/** [RomeMenu] with any number of groups, each apart from the one above it, as an app's menu groups its entries. Empty groups are left out. */
+@Composable
+fun RomeMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    groups: List<List<MenuAction>>,
+    label: String? = null,
+    properties: PopupProperties = MenuDefaults.DefaultMenuProperties,
 ) {
     val density = LocalDensity.current
     val position = remember(density) {
         AnchoredMenuPosition(gap = with(density) { MenuAnchorGap.roundToPx() }, margin = with(density) { MenuWindowMargin.roundToPx() })
     }
-    val groups = listOf(actions, apart).filter { it.isNotEmpty() }
+    val groups = groups.filter { it.isNotEmpty() }
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position, properties = properties) {
         groups.forEachIndexed { index, group ->
             if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
@@ -217,8 +227,13 @@ fun Modifier.notePress(point: PressPoint): Modifier = pointerInput(point) {
 
 /** A menu that opens where the element was pressed. Put it in the element's `Box`. */
 @Composable
-fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, apart: List<MenuAction> = emptyList()) {
+fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, apart: List<MenuAction> = emptyList()) =
+    PressMenu(point, expanded, onDismiss, listOf(actions, apart))
+
+/** [PressMenu] with any number of groups. */
+@Composable
+fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, groups: List<List<MenuAction>>) {
     Box(Modifier.offset { IntOffset(point.at.x.roundToInt(), point.at.y.roundToInt()) }) {
-        RomeMenu(expanded, onDismiss, actions, apart = apart)
+        RomeMenu(expanded, onDismiss, groups)
     }
 }

@@ -191,6 +191,7 @@ export function buildApp(
   api.route("/", publicAccessRoutes(deps));
   api.route("/", dashboardAccessRoutes(deps));
   api.route("/", teamInvitesRoutes(deps));
+  if (deps.teamGitHubRoutes) api.route("/", deps.teamGitHubRoutes);
   api.route("/", trustedInstallationsRoutes(deps));
   api.route("/", accountCodesRoutes(deps));
   api.route("/", aiToolsRoutes(deps));

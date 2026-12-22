@@ -22,6 +22,7 @@ jobs:
       web: ${{ steps.areas.outputs.web }}
       rest: ${{ steps.areas.outputs.rest }}
       lint: ${{ steps.areas.outputs.lint }}
+      claudeCode: ${{ steps.claude-code.outputs.changed }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,6 +34,20 @@ jobs:
         env:
           CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-changed-areas.mjs >> "$GITHUB_OUTPUT"
+      # A new Claude Code can print its sign-in differently, so the real sign-in
+      # runs only when the agent SDK or the image's Claude Code moves. A parent
+      # that cannot be read counts as a change.
+      - id: claude-code
+        run: |
+          versions() {
+            git show "$1:packages/core/package.json" "$1:scripts/docker/agent-tools/package.json" |
+              grep -E '"@anthropic-ai/claude-(agent-sdk|code)"'
+          }
+          if [ "$(versions HEAD^1)" = "$(versions HEAD)" ]; then
+            echo changed=false
+          else
+            echo changed=true
+          fi >> "$GITHUB_OUTPUT"
       # The rest suite normally runs this check. It needs only Node and Git.
       - if: steps.areas.outputs.iosMinimum != 'false'
         run: scripts/test-env.sh node --test ios/Tools/bump-minimum.test.mjs
@@ -268,6 +283,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:integration
+      # Reaches Anthropic. Fails when Rome's login watcher cannot read the
+      # sign-in link the bundled Claude Code prints.
+      - name: Real Claude sign-in
+        if: needs.scope.outputs.claudeCode == 'true'
+        run: pnpm --filter @rome/core test:claude-login
 
   # ──────────────────────────────────────────
   # Job 3b: Layout invariants — real-browser geometry over the mock-mode SPA.

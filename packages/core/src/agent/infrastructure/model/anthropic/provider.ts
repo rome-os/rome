@@ -29,6 +29,7 @@ import type {
 } from "../../../domain/model-port.js";
 import type { ModelLoginKind } from "../../../domain/model-login.js";
 import { ROME_TOOL_GROUPS, type RomeTools } from "../../../domain/rome-tools.js";
+import { ROME_ATTRIBUTION } from "../attribution.js";
 import { buildAgentAccounting } from "../provider-accounting.js";
 import type { LearnsRefusedTurns } from "../refused-turn.js";
 import { anthropicStop, claudeStoppedTurnResult } from "./stop.js";
@@ -51,6 +52,7 @@ import {
 import { ANTHROPIC_AUTH_REVOKED_CODE, isAnthropicAuthRevokedError } from "./auth-revoked.js";
 import { anthropicToolName, buildAnthropicMcpServers } from "./mcp-servers.js";
 import { anthropicUsageLimitReset, isAnthropicUsageLimitError } from "./usage-limit.js";
+import { isAnthropicModelRefusal } from "./model-refusal.js";
 import { createClaudeQueryProcess } from "./query-process.js";
 import { RunningCost } from "./running-cost.js";
 import { claudeLoginFrom } from "./login.js";
@@ -131,10 +133,7 @@ export function builtinGateHooks(gate: BuiltinToolGate, tools: RomeTools): HookC
 }
 
 export const CLAUDE_AGENT_SDK_SETTINGS = {
-  attribution: {
-    commit: "Co-Authored-By: Rome OS <noreply@romeos.cc>",
-    pr: "🤖 Generated with [Rome OS](https://github.com/rome-os/rome)",
-  },
+  attribution: ROME_ATTRIBUTION,
 } as const;
 
 // Tools whose call ends the turn (`RomeToolDefinition.endsTurn`): the turn
@@ -146,7 +145,7 @@ export const CLAUDE_AGENT_SDK_SETTINGS = {
 // ending in such a result as a finished turn, not an interrupted one, on
 // resume, so a tool's former names are listed too: a thread parked on a call
 // made before the rename still resumes as finished. Both behaviors are
-// undocumented CLI internals checked against agent SDK 0.3.293, so re-check
+// undocumented CLI internals checked against agent SDK 0.3.354, so re-check
 // them when bumping the SDK.
 function endsTurnToolNames(tools: RomeTools): string[] {
   return ROME_TOOL_GROUPS.flatMap((group) =>
@@ -1110,6 +1109,26 @@ export class AnthropicProvider implements ModelProvider {
                 account?.refusedTurn({ kind: "usage", until: anthropicUsageLimitReset(errorText) });
                 terminal = { type: "error", error: errorText, code: "usage_limit", accounting };
               } else if (
+                isAnthropicModelRefusal({
+                  text: errorText,
+                  providerError,
+                  httpStatus: (isResultSuccess(message) && message.api_error_status) || undefined,
+                })
+              ) {
+                // The login works and only its model is refused, even when
+                // Claude Code words it as a failed authentication. The account
+                // learns the model, so later turns resolve another one. A model
+                // the environment forces is not the one Rome asked for.
+                if (effectiveModel === model) account?.refusedTurn({ kind: "model", model });
+                terminal = {
+                  type: "error",
+                  error: errorText,
+                  code: "model_unavailable",
+                  provider: "anthropic",
+                  reason: "model_access_denied",
+                  accounting,
+                };
+              } else if (
                 isAnthropicAuthRevokedError(errors) ||
                 isAnthropicAuthRevokedError(errorText)
               ) {
@@ -1192,6 +1211,20 @@ export class AnthropicProvider implements ModelProvider {
             type: "error",
             error: err instanceof Error ? err.message : String(err),
             code: "usage_limit",
+          };
+          return;
+        }
+        // A model refusal thrown rather than returned is still not the credential.
+        const thrown = err instanceof Error ? err.message : String(err);
+        if (isAnthropicModelRefusal({ text: thrown })) {
+          running = false;
+          if (effectiveModel === model) account?.refusedTurn({ kind: "model", model });
+          yield {
+            type: "error",
+            error: thrown,
+            code: "model_unavailable",
+            provider: "anthropic",
+            reason: "model_access_denied",
           };
           return;
         }

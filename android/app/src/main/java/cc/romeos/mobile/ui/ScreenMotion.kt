@@ -20,12 +20,26 @@ import androidx.navigation3.ui.NavDisplay
  * page grows out of the header's avatar and back into it, as the iOS app zooms it ([AgentZoom]).
  * Task chats and Settings details slide over the page below. A back gesture reverses the
  * slide under the finger. Over the Agent page it reverses the zoom into the avatar.
+ *
+ * The drawer's pages (Chat, the topic chats, Search, Apps) are peers, not levels: one takes
+ * another's place without moving, and the drawer's slide is the only motion, as on iOS.
+ * Every screen names all three of its transitions, and the shell sets [none] as the default, so
+ * no change of screens, one that cuts into a running transition included, falls back to
+ * Navigation 3's own 700 ms cross-fade, through which the drawer under the page would show.
  */
 object ScreenMotion {
-    /** The Concierge chat: another chat takes its place without moving. */
+    /** No motion: the new screen is simply there. */
+    val none: ContentTransform get() = EnterTransition.None togetherWith ExitTransition.None
+
+    /** The Concierge chat: another chat, or a page of the drawer, takes its place without moving. */
     val chat = metadata {
-        put(NavDisplay.TransitionKey) { EnterTransition.None togetherWith ExitTransition.None }
+        put(NavDisplay.TransitionKey) { none }
+        put(NavDisplay.PopTransitionKey) { none }
+        put(NavDisplay.PredictivePopTransitionKey) { none }
     }
+
+    /** A page of the drawer over the chat (Search, Apps): in place, as a chat from the drawer is. Back returns to the chat. */
+    val drawerPage = chat
 
     /** The Agent page: its zoom moves it ([AgentZoom]); the screens only stay while it runs. */
     val agent = metadata {

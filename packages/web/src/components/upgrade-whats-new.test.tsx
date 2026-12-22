@@ -75,12 +75,12 @@ function renderNotes(
 }
 
 describe("UpgradeWhatsNew", () => {
-  it("names one release, with its date and highlights, never the raw entries", async () => {
+  it("shows the date and highlights without repeating the target version", async () => {
     const requested = backend(() => ({ status: 200, body: range() }));
     renderNotes("1.1.209", "1.1.210");
 
-    expect(await screen.findByRole("heading", { name: "What's new in 1.1.210" })).toBeTruthy();
-    expect(screen.getByText(/^Released /)).toBeTruthy();
+    expect(await screen.findByText(/^Released /)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What's new" })).toBeTruthy();
     expect(screen.getByText("Connect Freshdesk.")).toBeTruthy();
     expect(screen.getByText("Replies stay in their thread.")).toBeTruthy();
     expect(screen.queryByText(/add Freshdesk/i)).toBeNull();
@@ -121,7 +121,7 @@ describe("UpgradeWhatsNew", () => {
     renderNotes("1.1.205", "1.1.210");
 
     expect(
-      await screen.findByRole("heading", { name: "What's new: 1.1.205 → 1.1.210 (3 releases)" }),
+      await screen.findByRole("heading", { name: "What's new since 1.1.205 (3 releases)" }),
     ).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "See full changes on GitHub" }).getAttribute("href"),
@@ -197,7 +197,7 @@ describe("UpgradeWhatsNew", () => {
     renderNotes("1.1.180", "1.1.210");
 
     expect(
-      await screen.findByRole("heading", { name: "What's new: 1.1.209 → 1.1.210 (1 release)" }),
+      await screen.findByRole("heading", { name: "What's new since 1.1.209 (1 release)" }),
     ).toBeTruthy();
     expect(screen.getByText(/Notes for releases before 1\.1\.209 are not available/)).toBeTruthy();
   });
@@ -209,9 +209,7 @@ describe("UpgradeWhatsNew", () => {
     }));
     renderNotes("1.1.180", "1.1.210");
 
-    expect(
-      await screen.findByRole("heading", { name: "What's new up to 1.1.210 (1 release)" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "What's new (1 release)" })).toBeTruthy();
     expect(screen.getByText(/Notes for earlier releases are not available/)).toBeTruthy();
   });
 
@@ -244,8 +242,8 @@ describe("UpgradeWhatsNew", () => {
     expect(await screen.findByText("Connect Freshdesk.")).toBeTruthy();
 
     view.rerenderWith("1.1.209", "1.1.211");
-    const section = screen.getByRole("heading", { name: "What's new: 1.1.209 → 1.1.211" })
-      .parentElement?.parentElement as HTMLElement;
+    const section = screen.getByRole("heading", { name: "What's new" }).parentElement
+      ?.parentElement as HTMLElement;
     expect(within(section).getByRole("status", { name: "Loading what's new" })).toBeTruthy();
     expect(screen.queryByText("Connect Freshdesk.")).toBeNull();
   });

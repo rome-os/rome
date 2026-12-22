@@ -18,6 +18,7 @@ import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import {
   MODEL_CATALOG,
+  canonicalModelSelection,
   isModelSelectionId,
   type ModelSelectionId,
   type ReasoningEffort,
@@ -97,6 +98,7 @@ import { GUARDIAN_OWNER, ownerOf } from "../webchat/owner.js";
 import { PRIVATE_CHILD_TRIGGER_KIND } from "../webchat/privacy.js";
 import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
 import { isConciergeOnConnection } from "./on-connection.js";
+import { TASK_DEPTH_DESCRIPTION } from "./task-depth-copy.js";
 import {
   parseTaskSchedule,
   SCHEDULE_REPORTS,
@@ -253,13 +255,6 @@ const LEGACY_STRENGTH_DEPTHS = { fast: "quick", strong: "standard" } as const;
 
 /** What `chat_start` takes as `effort`. */
 const TASK_EFFORTS = ["low", "medium", "high"] as const satisfies readonly ReasoningEffort[];
-
-const DEPTH_DESCRIPTION =
-  "How much the task gets: a model and a reasoning effort Rome picks on the provider the chat runs on. " +
-  "quick: one lookup or one action whose inputs are all given, such as fetching a page or file to summarise it, checking a status, sending, posting, moving or unzipping something, or filing an issue from a settled conclusion. " +
-  "standard: everything else, such as bounded research, debugging, a comparison, code to a clear spec, a script or meeting notes, and whenever you are unsure. " +
-  "deep: the guardian asks for depth, thoroughness or deep work; a design or architecture across several parts; a feature or PR across modules; a broad review or audit; long production such as a video or many images; or a redo because an earlier result fell short. " +
-  "Defaults to standard.";
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -639,8 +634,7 @@ export async function buildConciergeTools(
 
   // The Concierge chat that owns task chat `chatId`, when another one than
   // this does.
-  const rowOwnedElsewhere = async (chatId: string) => {
-    const { chatId: here } = currentTurn();
+  const rowOwnedElsewhere = async (chatId: string, here = currentTurn().chatId) => {
     const found = await tasks.repo.getWithChat(chatId);
     return found && found.conciergeChat.id !== here ? found.conciergeChat : null;
   };
@@ -767,10 +761,13 @@ export async function buildConciergeTools(
     sender: TaskInputSender | undefined,
     chatId: string,
     text: string,
-    skillName?: string,
-    agentNote?: string,
+    skillName: string | undefined,
+    agentNote: string | undefined,
+    // The device the guardian asks from, read when the call came in, none
+    // included: a call that waited for the chat's start lock may run in a
+    // newer turn.
+    asking: ReturnType<typeof askingDeviceOf>,
   ) => {
-    const asking = askingDeviceOf(context.getThreadContext());
     if (asking) await webchatRepo.setAskingDevice(chatId, asking);
     const body = {
       text,
@@ -915,21 +912,27 @@ export async function buildConciergeTools(
     taskId: string,
     messageKey: string | undefined,
     send: () => Promise<void>,
+    turn: { chatId: string; turnId: string },
     { keepOnFailure = false }: { keepOnFailure?: boolean } = {},
   ) => {
     if (!messageKey) return send();
-    const target = { chatId: currentTurn().chatId, messageKey };
+    // The caller holds the chat's start lock, so the link moves, the input
+    // goes and any rollback happen before any start reads the link.
+    const { chatId, turnId } = turn;
+    const target = { chatId, messageKey };
     const before = await writeStatus("link", () => tasks.repo.linkMessage(taskId, target));
     try {
       await send();
     } catch (error) {
-      if (!keepOnFailure) {
-        if (before) {
-          await writeStatus("unlink", () => tasks.repo.unlinkMessage(taskId, target, before));
-        }
+      // A failed first start keeps its task, made for the message, failed.
+      if (keepOnFailure) service.noteTurnTask(chatId, turnId, taskId);
+      else if (before) {
+        await writeStatus("unlink", () => tasks.repo.unlinkMessage(taskId, target, before));
       }
       throw error;
     }
+    // Made for the message by this turn only once it holds the message.
+    service.noteTurnTask(chatId, turnId, taskId);
   };
 
   // Stops a task: Rome keeps it stopped, and its task chat's running work stops.
@@ -1140,11 +1143,14 @@ export async function buildConciergeTools(
 
   // Points task chat `taskChatId` to `messageId`, its start message. Answers
   // the row, or null.
-  const pointTaskTo = async (taskChatId: string, messageId: string) => {
-    const { chatId } = currentTurn();
+  const pointTaskTo = async (
+    taskChatId: string,
+    messageId: string,
+    chatId = currentTurn().chatId,
+  ) => {
     const task = await tasks.repo.findBySession(taskChatId);
     // A task another Concierge chat owns stays where it is.
-    if (!task || (await rowOwnedElsewhere(task.id))) return null;
+    if (!task || (await rowOwnedElsewhere(task.id, chatId))) return null;
     await tasks.repo.setSourceMessage(task.id, chatId, messageId);
     return task;
   };
@@ -1659,12 +1665,12 @@ export async function buildConciergeTools(
               "Exact catalog skill name to invoke on the first turn, with brief as its task.",
           },
           agent: { type: "string", description: 'Agent id. Defaults to "main".' },
-          depth: { type: "string", enum: TASK_DEPTHS, description: DEPTH_DESCRIPTION },
+          depth: { type: "string", enum: TASK_DEPTHS, description: TASK_DEPTH_DESCRIPTION },
           model: {
             type: "string",
             enum: TASK_MODELS,
             description:
-              "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
+              "An exact model ID, such as anthropic/claude-sonnet-5-6, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
           },
           effort: {
             type: "string",
@@ -1698,6 +1704,11 @@ export async function buildConciergeTools(
               "The message_id of the guardian message this task is for, from its <chat_thread> line, in this turn or an earlier one: the task starts at it. Required when this turn carries several guardian messages, its own or ones an interrupted turn handed on, or the task is for one from an earlier turn.",
           },
           schedule: SCHEDULE_PARAMETER,
+          otherWork: {
+            type: "boolean",
+            description:
+              "true only after chat_start was refused because an earlier turn made tasks for this guardian message, and you judged this start is other work than those.",
+          },
         },
       },
       handler: (input) =>
@@ -1707,16 +1718,11 @@ export async function buildConciergeTools(
           // who it acts for.
           const actor = context.getTurnActor?.();
           const turn = currentTurn();
-          // One request splits into one task per independent part, but a
-          // turn that starts many is merging or over-splitting.
-          // The slot is taken now, so starts called side by side count each
-          // other, and given back if this one does not start.
-          if (!service.reserveStart(turn)) {
-            throw new Error(
-              `Not started: this turn already started ${STARTS_PER_TURN_MAX} tasks. Keep dependent steps in one task, and send more work into a task you started with chat_send.`,
-            );
-          }
+          const asking = askingDeviceOf(context.getThreadContext());
+          let reserved = false;
           let started = false;
+          // The chat's start lock, once this start holds it.
+          let unlock: (() => void) | undefined;
           try {
             // Checked before anything starts, so a refusal leaves nothing behind.
             // Cut to fit instead of refused: a refused start loses the whole
@@ -1756,25 +1762,30 @@ export async function buildConciergeTools(
             const prompt = onConnection
               ? undefined
               : await promptFor(optionalString(args, "answers"), sourceMessageId);
-            const { chatId: conciergeChatId, turnId } = currentTurn();
+            // The turn this call came in, though a newer one may have begun since.
+            const { chatId: conciergeChatId, turnId } = turn;
             // A retry may rename the task: a start counts as failed before by
             // its title or its brief.
             // The title as given, not as cut, so two long titles that cut alike
             // stay two starts.
-            const startKeys = [requestedTitle, `brief:${brief}`];
-            const failedBefore = startKeys
-              .map((key) => service.failedStart(conciergeChatId, turnId, key))
-              .find((id) => id !== null);
-            if (failedBefore) {
-              throw new Error(
-                `Task chat ${failedBefore} already failed to start this turn and ended failed. Do not start it again; tell the guardian.`,
-              );
-            }
+            // Scoped to the guardian message, so a failed start for one
+            // never refuses another message's task of the same title.
+            const startKeys = [requestedTitle, `brief:${brief}`].map((key) =>
+              prompt ? JSON.stringify([prompt, key]) : key,
+            );
             // The task chat is the owner's, private to them as their Concierge is.
-            const requestedModel = optionalEnum(args, "model", [
-              ...TASK_MODELS,
-              ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
-            ]);
+            // A session that read the tool before a model retired may still
+            // name it: the task runs its successor.
+            const named = optionalString(args, "model");
+            const successor = named?.includes("/") ? canonicalModelSelection(named) : null;
+            const requestedModel = optionalEnum(
+              successor ? { ...args, model: successor } : args,
+              "model",
+              [
+                ...TASK_MODELS,
+                ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
+              ],
+            );
             const requestedDepth = optionalEnum(args, "depth", TASK_DEPTHS);
             const requestedEffort = optionalEnum(args, "effort", TASK_EFFORTS);
             // A depth's model is Rome's choice and follows the default; an
@@ -1788,6 +1799,19 @@ export async function buildConciergeTools(
             // runs as that agent is set up, on its own provider or model.
             const agentName = optionalString(args, "agent");
             const onMain = !agentName || isCoreMainAgentId(agentName);
+            // Every run of a scheduled task runs at the depth it starts with,
+            // so the default would decide it many times over.
+            if (
+              schedule &&
+              onMain &&
+              !requestedDepth &&
+              !legacyDepth &&
+              !(exactModel && requestedEffort)
+            ) {
+              throw new Error(
+                "Not started, nothing made: a scheduled task needs a depth, since every run uses it. Start it again with one.",
+              );
+            }
             const depth: TaskDepth | undefined =
               requestedDepth ?? legacyDepth ?? (onMain ? DEFAULT_TASK_DEPTH : undefined);
             // A Concierge chat pinned off the default keeps the task it starts
@@ -1822,6 +1846,90 @@ export async function buildConciergeTools(
                 "Pass project or deviceFolder, not both: a task works in one folder.",
               );
             }
+            // A guardian message starts each task once. Starts and follow-ups
+            // in one chat take its lock in turn, from reading which tasks the
+            // message has until the new task holds it, so a start called
+            // beside this one, or by a turn run again while this one is under
+            // way, sees what this one made. Taken after every refusal above,
+            // so no start waits on a fixable error.
+            // A start for no guardian message checks nothing, so it takes no lock.
+            // Who starts it, read before any wait: the turn may end meanwhile.
+            const starter = await starterHere(actor);
+            unlock = prompt ? await service.lockStarts(conciergeChatId) : undefined;
+            const startKey = JSON.stringify([
+              requestedTitle,
+              brief,
+              skill?.name ?? null,
+              agentName ?? null,
+              requestedModel ?? null,
+              requestedDepth ?? null,
+              requestedEffort ?? null,
+              deviceFolder ?? projectPath,
+              schedule,
+            ]);
+            const repeated = prompt
+              ? service.startedThisTurn(conciergeChatId, turnId, prompt, startKey)
+              : null;
+            if (repeated) {
+              const found = await tasks.repo.get(repeated);
+              return {
+                chatId: repeated,
+                link: taskLink(found?.title ?? title, repeated),
+                alreadyStarted:
+                  "Nothing new started: this same start already made this task for this guardian message.",
+              };
+            }
+            // Read under the lock, after a start that made its task, so a
+            // start beside one whose first input failed sees that failure.
+            const failedBefore = startKeys
+              .map((key) => service.failedStart(conciergeChatId, turnId, key))
+              .find((id) => id !== null);
+            if (failedBefore) {
+              throw new Error(
+                `Task chat ${failedBefore} already failed to start this turn and ended failed. Do not start it again; tell the guardian.`,
+              );
+            }
+            // Tasks an earlier turn made for this message that still work on
+            // it, as a turn cut short and run again finds them, are shown
+            // instead of a guess at which one this start repeats, until the
+            // Concierge says it is other work. A scheduled start links no
+            // message, so none is found for it.
+            const checksEarlier = prompt && !schedule && args.otherWork !== true;
+            const earlier =
+              checksEarlier && prompt
+                ? await service.earlierTasksFor(conciergeChatId, turnId, prompt)
+                : [];
+            if (earlier.length > 0) {
+              const status = await tasks.statusOf(earlier);
+              const lines = earlier.map(
+                (row) =>
+                  `- ${taskLink(row.title, row.id)} · ${status.get(row.id)?.status ?? "active"}`,
+              );
+              throw new Error(
+                [
+                  "Not started: an earlier turn already made these tasks for this guardian message, and they still work on it:",
+                  ...lines,
+                  "If this start is one of them, do not start it again. If it is other work, call chat_start again with otherWork: true.",
+                ].join("\n"),
+              );
+            }
+            // A Stop of the turn this start came from, while it waited for the
+            // lock, wins: nothing starts, as a send would refuse it.
+            if (sender?.isCurrent?.() === false) {
+              throw new Error(
+                "Not started: the turn this start came from was stopped while it waited.",
+              );
+            }
+            // One request splits into one task per independent part, but a
+            // turn that starts many is merging or over-splitting. The slot is
+            // taken only by a start that will make a chat, without waiting,
+            // so starts called side by side count each other.
+            if (!service.reserveStart(turn)) {
+              throw new Error(
+                `Not started: this turn already started ${STARTS_PER_TURN_MAX} tasks. Keep dependent steps in one task, and send more work into a task you started with chat_send.`,
+              );
+            }
+            reserved = true;
             const chatId = await service.dashboard.chats.startChat(
               {
                 agentName,
@@ -1831,7 +1939,7 @@ export async function buildConciergeTools(
                 ...(exactModel ? { modelBy: "owner" as const } : {}),
                 ...(effort ? { reasoningEffort: effort } : {}),
               },
-              await starterHere(actor),
+              starter,
             );
             // The first message would rename the chat, so it is named again once
             // that is sent. The task already runs, so a failure here must not read
@@ -1864,17 +1972,22 @@ export async function buildConciergeTools(
               });
               made = true;
               if (schedule) {
-                await service.deps.schedules?.set(
-                  { id: chatId, title, owner: await starterHere(actor) },
-                  schedule,
-                );
+                // A schedule sends nothing now, so no send checks its turn:
+                // a Stop while the chat was made refuses it here.
+                if (sender?.isCurrent?.() === false) {
+                  throw new Error(
+                    "The turn this start came from was stopped; nothing was scheduled.",
+                  );
+                }
+                await service.deps.schedules?.set({ id: chatId, title, owner: starter }, schedule);
               } else {
                 await sendLinked(
                   chatId,
                   prompt,
                   async () => {
-                    await sendInput(sender, chatId, brief, skill?.name);
+                    await sendInput(sender, chatId, brief, skill?.name, undefined, asking);
                   },
+                  { chatId: conciergeChatId, turnId },
                   { keepOnFailure: true },
                 );
               }
@@ -1921,6 +2034,7 @@ export async function buildConciergeTools(
               model: model ?? null,
               effort: effort ?? null,
             });
+            if (prompt) service.noteStarted(conciergeChatId, turnId, prompt, startKey, chatId);
             const link = taskLink(title, chatId);
             if (schedule) {
               const view = await service.deps.schedules?.of(chatId);
@@ -1934,7 +2048,8 @@ export async function buildConciergeTools(
             }
             return { chatId, link };
           } finally {
-            if (!started) service.releaseStart(turn);
+            if (reserved && !started) service.releaseStart(turn);
+            unlock?.();
           }
         }),
     },
@@ -1959,7 +2074,7 @@ export async function buildConciergeTools(
             type: "string",
             enum: TASK_DEPTHS,
             description:
-              "Moves the task to this depth from its next turn, by the rules of chat_start's depth: deep when the guardian finds its result not deep or careful enough, or the task says it is unsure. Leave it out to keep the depth it runs at.",
+              "Moves the task to this depth from its next turn; when to is in your instructions. A depth only goes up: pass a lower one only when the guardian asks. Leave it out to keep the depth it runs at.",
           },
           answers: {
             type: "string",
@@ -1971,10 +2086,14 @@ export async function buildConciergeTools(
       handler: (input) =>
         runTool("chat_send", input, async (args) => {
           const sender = context.captureTaskInput?.();
-          currentTurn();
+          // The turn this call came in, though a newer one may begin meanwhile.
+          const entryTurn = currentTurn();
+          const asking = askingDeviceOf(context.getThreadContext());
           const chatId = requireString(args, "chatId");
           const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
+          // Read before any lock wait, to tell a stop from before this call.
+          const stoppedBefore = task?.stoppedAt?.getTime() ?? null;
           const text = requireString(args, "text");
           const depth = optionalEnum(args, "depth", TASK_DEPTHS);
           // The guardian message whose words go on. It shows working while
@@ -1985,124 +2104,168 @@ export async function buildConciergeTools(
           const relayed = onConnection
             ? undefined
             : await relayedMessage(optionalString(args, "answers"));
-          // A send no person's message carries is the Concierge's own. To a
-          // task waiting on the guardian's answer, it answers for them, and
-          // the task's note records it once sent; an approval is the
-          // guardian's to give, so its note records none. In a turn that
-          // checks the task's result, it sends the result back for what is
-          // missing, at most SEND_BACK_MAX times per request. Any other send,
-          // such as a routine's or a deferred reminder's, counts as neither.
-          // New work from a person starts the count again.
-          const own = task && !relayed && !(await personWroteThisTurn());
-          let decided: string | null = null;
-          let sendBack: { taskId: string; request: string | null } | null = null;
-          if (task && !own) service.resetSendBacks(task.id);
-          if (task && own) {
-            const status = (await tasks.statusOf([task])).get(task.id);
-            if (status?.status === "needs_you") {
-              if (status.openWait?.kind !== "approval") {
-                decided = `${DECIDED_PREFIX}${new Date().toISOString().slice(0, 10)}): ${Array.from(text.replace(/\s+/g, " ").trim()).slice(0, DECIDED_NOTE_CHARS).join("")}`;
-              }
-            } else if (service.checksResult(currentTurn().chatId, task.id)) {
-              sendBack = { taskId: task.id, request: task.sourceMessageId?.toString() ?? null };
-              if (!service.countSendBack(sendBack.taskId, sendBack.request)) {
-                throw new Error(
-                  `Not sent: this request already went back to the task ${SEND_BACK_MAX} times. Tell the guardian the result there is, and in one clause what is still missing.`,
-                );
-              }
-            }
-          }
-          // New work for a task the guardian or you stopped takes it up again.
-          if (task) await tasks.repo.resume(task.id);
-          // A scheduled task's runs are no work for one message, but a
-          // follow-up is: it links and moves no start message (below).
-          const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
-          // Instructions of its chat that changed since the task read them
-          // ride this follow-up as a note only the task reads, as its session
-          // read them in its system prompt when it opened: the task chat shows
-          // only the Concierge's words.
-          const changed = await service.changedTaskInstructions(chatId);
-          // Before the send, so a turn that starts with it runs at the new
-          // depth. One it is steered into keeps the depth it started at.
-          const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
-          let landing: SendLanding | undefined;
-          const deliver = async () => {
-            landing = await sendInput(sender, chatId, text, undefined, changed?.section);
-          };
-          let waits: FollowUpWait | null = null;
+          // A follow-up that passes a guardian message on takes the chat's
+          // start lock before it decides anything about the task, so what it
+          // read still holds when it sends, and a start never reads a link it
+          // is moving.
+          const unlock = relayed ? await service.lockStarts(entryTurn.chatId) : undefined;
           try {
-            if (task) {
-              await sendLinked(task.id, relayed, deliver);
-              waits = waitsOf(chatId, landing);
-              // A scheduled task's later runs answer its own start message,
-              // so a follow-up moves none. One the task cannot read yet is
-              // what its results answer only once a turn of the task takes
-              // it, so the report of the turn ahead of it still answers the
-              // message before it. The newest follow-up wins either way.
-              if (relayed) {
-                service.dropFollowUps(task.id);
-                // Queued behind any turn, even one of the queue that may not
-                // take it, it waits until a turn of the task does. So does
-                // any follow-up to a scheduled task, which keeps its start
-                // message: the turn that takes it is the one that answers it.
-                if (landing && (landing.landed === "queued" || scheduled)) {
-                  if (!(await rowOwnedElsewhere(task.id))) {
-                    service.followUpWhenTaken(landing.inputId, {
-                      taskId: task.id,
-                      chatId: currentTurn().chatId,
-                      messageKey: relayed,
-                      moveStart: !scheduled,
-                    });
-                  }
-                } else if (!scheduled) await pointTaskTo(chatId, relayed);
-              }
-            } else {
-              await deliver();
-              waits = waitsOf(chatId, landing);
+            // A Stop of the turn this follow-up came from, while it waited,
+            // wins before anything about the task changes.
+            if (sender?.isCurrent?.() === false) {
+              throw new Error(
+                "Not sent: the turn this follow-up came from was stopped while it waited.",
+              );
             }
-          } catch (error) {
-            // Nothing reached the task: it went back no time, and keeps its depth.
-            if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
-            await moved?.undo().catch((undoError: unknown) =>
-              log.warn("failed to put back a task's depth", {
-                taskChatId: chatId,
-                error: undoError instanceof Error ? undoError.message : String(undoError),
-              }),
-            );
-            throw error;
-          }
-          if (depth && moved) {
-            log.info("concierge.task_depth", {
-              chatId: currentTurn().chatId,
-              taskChatId: chatId,
-              via: "chat_send",
-              depth,
-              asked: depth,
-              model: moved.model,
-              effort: moved.effort,
-            });
-          }
-          // The task read the instructions it was sent.
-          changed?.given();
-          if (task && decided) {
-            const now = (await tasks.repo.get(task.id)) ?? task;
-            await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
-            log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
-          }
-          // The line that tells the guardian which task took their message names it by this link.
-          const link = taskLink(chat.name, chatId);
-          if (waits) {
-            return {
-              sent: true,
-              link,
-              waits,
-              note:
-                waits.behind === "turn"
-                  ? "The task chat is in a turn this did not start and reads this only when that turn ends."
-                  : "The task chat is inside one tool call and reads this when that call returns.",
+            // A Stop or Done while it waited for the lock wins: nothing goes.
+            // One from before the call is taken up again below.
+            const stoppedAt = task ? (await tasks.repo.get(task.id))?.stoppedAt : null;
+            if (stoppedAt && stoppedAt.getTime() !== stoppedBefore) {
+              throw new Error(
+                "Not sent: the task was stopped while this follow-up waited. Tell the guardian, or start the work again if they ask.",
+              );
+            }
+            // A send no person's message carries is the Concierge's own. To a
+            // task waiting on the guardian's answer, it answers for them, and
+            // the task's note records it once sent; an approval is the
+            // guardian's to give, so its note records none. In a turn that
+            // checks the task's result, it sends the result back for what is
+            // missing, at most SEND_BACK_MAX times per request. Any other send,
+            // such as a routine's or a deferred reminder's, counts as neither.
+            // New work from a person starts the count again.
+            const own = task && !relayed && !(await personWroteThisTurn());
+            let decided: string | null = null;
+            let sendBack: { taskId: string; request: string | null } | null = null;
+            if (task && !own) service.resetSendBacks(task.id);
+            if (task && own) {
+              const status = (await tasks.statusOf([task])).get(task.id);
+              if (status?.status === "needs_you") {
+                if (status.openWait?.kind !== "approval") {
+                  decided = `${DECIDED_PREFIX}${new Date().toISOString().slice(0, 10)}): ${Array.from(text.replace(/\s+/g, " ").trim()).slice(0, DECIDED_NOTE_CHARS).join("")}`;
+                }
+              } else if (service.checksResult(currentTurn().chatId, task.id)) {
+                sendBack = { taskId: task.id, request: task.sourceMessageId?.toString() ?? null };
+                if (!service.countSendBack(sendBack.taskId, sendBack.request)) {
+                  throw new Error(
+                    `Not sent: this request already went back to the task ${SEND_BACK_MAX} times. Tell the guardian the result there is, and in one clause what is still missing.`,
+                  );
+                }
+              }
+            }
+            // New work for a task the guardian or you stopped takes it up again.
+            if (task) await tasks.repo.resume(task.id);
+            // A scheduled task's runs are no work for one message, but a
+            // follow-up is: it links and moves no start message (below).
+            const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
+            // Instructions of its chat that changed since the task read them
+            // ride this follow-up as a note only the task reads, as its session
+            // read them in its system prompt when it opened: the task chat shows
+            // only the Concierge's words.
+            const changed = await service.changedTaskInstructions(chatId);
+            // The depth this follow-up moved the task to, once its send landed.
+            const depthMove: { moved: Awaited<ReturnType<typeof service.setTaskDepth>> | null } = {
+              moved: null,
             };
+            let landing: SendLanding | undefined;
+            const deliver = async () => {
+              // Right before the send, under the chat's start lock when it
+              // links a message, so a turn that starts with it runs at the new
+              // depth and a follow-up queued behind this one sets its own after.
+              // One it is steered into keeps the depth it started at.
+              const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
+              try {
+                landing = await sendInput(
+                  sender,
+                  chatId,
+                  text,
+                  undefined,
+                  changed?.section,
+                  asking,
+                );
+              } catch (error) {
+                // Nothing reached the task: it keeps its depth.
+                await moved?.undo().catch((undoError: unknown) =>
+                  log.warn("failed to put back a task's depth", {
+                    taskChatId: chatId,
+                    error: undoError instanceof Error ? undoError.message : String(undoError),
+                  }),
+                );
+                throw error;
+              }
+              depthMove.moved = moved;
+            };
+            let waits: FollowUpWait | null = null;
+            try {
+              if (task) {
+                await sendLinked(task.id, relayed, deliver, entryTurn);
+                waits = waitsOf(chatId, landing);
+                // A scheduled task's later runs answer its own start message,
+                // so a follow-up moves none. One the task cannot read yet is
+                // what its results answer only once a turn of the task takes
+                // it, so the report of the turn ahead of it still answers the
+                // message before it. The newest follow-up wins either way.
+                if (relayed) {
+                  service.dropFollowUps(task.id);
+                  // Queued behind any turn, even one of the queue that may not
+                  // take it, it waits until a turn of the task does. So does
+                  // any follow-up to a scheduled task, which keeps its start
+                  // message: the turn that takes it is the one that answers it.
+                  if (landing && (landing.landed === "queued" || scheduled)) {
+                    if (!(await rowOwnedElsewhere(task.id, entryTurn.chatId))) {
+                      service.followUpWhenTaken(landing.inputId, {
+                        taskId: task.id,
+                        chatId: entryTurn.chatId,
+                        messageKey: relayed,
+                        moveStart: !scheduled,
+                      });
+                    }
+                  } else if (!scheduled) await pointTaskTo(chatId, relayed, entryTurn.chatId);
+                }
+              } else {
+                await deliver();
+                waits = waitsOf(chatId, landing);
+              }
+            } catch (error) {
+              // Nothing reached the task: it went back no time.
+              if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
+              throw error;
+            }
+            const { moved } = depthMove;
+            if (depth && moved) {
+              log.info("concierge.task_depth", {
+                chatId: entryTurn.chatId,
+                taskChatId: chatId,
+                via: "chat_send",
+                depth,
+                asked: depth,
+                model: moved.model,
+                effort: moved.effort,
+              });
+            }
+            // The task read the instructions it was sent.
+            changed?.given();
+            if (task && decided) {
+              const now = (await tasks.repo.get(task.id)) ?? task;
+              await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
+              log.info("concierge.decided", { chatId: entryTurn.chatId, taskChatId: chatId });
+            }
+            // The line that tells the guardian which task took their message names it by this link.
+            const link = taskLink(chat.name, chatId);
+            if (waits) {
+              return {
+                sent: true,
+                link,
+                waits,
+                note:
+                  waits.behind === "turn"
+                    ? "The task chat is in a turn this did not start and reads this only when that turn ends."
+                    : "The task chat is inside one tool call and reads this when that call returns.",
+              };
+            }
+            return { sent: true, link, note: "The task chat takes it as input." };
+          } finally {
+            unlock?.();
           }
-          return { sent: true, link, note: "The task chat takes it as input." };
         }),
     },
     {
@@ -2304,6 +2467,25 @@ export async function buildConciergeTools(
             // A changed schedule keeps the skill its runs were started with.
             if (schedule && kept?.skill) schedule.skill = kept.skill;
           }
+          // Checked before anything is written too, so a refused put-off changes nothing.
+          if (args.putOffUntil !== undefined && args.putOff !== true)
+            throw new Error("putOffUntil requires putOff true");
+          let putOff: { waitingSince: number | null; date: Date | null } | undefined;
+          if (args.putOff === true) {
+            const until = optionalString(args, "putOffUntil");
+            const date = until ? new Date(until) : null;
+            if (
+              date &&
+              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
+            )
+              throw new Error("putOffUntil must be an ISO date with a timezone");
+            const before = await tasks.repo.getWithChat(chatId);
+            const waiting = before ? (await tasks.statusOf([before.row])).get(chatId) : undefined;
+            if (waiting?.status !== "needs_you") {
+              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
+            }
+            putOff = { waitingSince: waiting.waitingSince ?? null, date };
+          }
           // A rename is the chat's: one name.
           if (name !== undefined) await webchatRepo.updateSessionName(chatId, name);
           // Touched even with only a rename, so the Tasks view hears the new name.
@@ -2329,21 +2511,7 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
-          if (args.putOffUntil !== undefined && args.putOff !== true)
-            throw new Error("putOffUntil requires putOff true");
-          if (args.putOff === true) {
-            if (status?.status !== "needs_you") {
-              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
-            }
-            const until = optionalString(args, "putOffUntil");
-            const date = until ? new Date(until) : null;
-            if (
-              date &&
-              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
-            )
-              throw new Error("putOffUntil must be an ISO date with a timezone");
-            await service.putOff(chatId, status.waitingSince ?? null, date);
-          }
+          if (putOff) await service.putOff(chatId, putOff.waitingSince, putOff.date);
           return {
             chatId,
             title: now?.chat.name ?? name ?? row.title,
@@ -2356,7 +2524,7 @@ export async function buildConciergeTools(
     {
       name: "chat_list",
       description:
-        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
+        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. chat_read reads any of them.' +
         (onConnection
           ? " Here it lists only the task chats started from this chat unless you pass here: false; then it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
           : ""),

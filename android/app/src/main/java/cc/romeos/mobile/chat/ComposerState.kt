@@ -31,6 +31,11 @@ internal class ComposerState(
             if (canEdit && value != text) textField.setTextAndPlaceCursorAtEnd(value)
         }
     var replyTo by mutableStateOf<Quote?>(null)
+    /** A text was put in from outside ([prefill]): the field takes the keyboard once, then [focusTaken]. */
+    var wantsFocus by mutableStateOf(false)
+        private set
+    /** A text put in before the draft was read: it goes after what the draft holds. */
+    private var waiting: String? = null
     val files = ComposerFiles(discard = { drafts?.discard(it) })
     val draft get() = Draft(text, files.picked, replyTo)
 
@@ -71,6 +76,10 @@ internal class ComposerState(
                         replace(live)
                         lastSnapshot = live
                     }
+                    waiting?.let {
+                        waiting = null
+                        prefill(it)
+                    }
                     scope.launch { snapshotFlow { draft }.collect(::save) }
                 }
                 // The live draft works offline. Only the server's first page can confirm a send.
@@ -106,6 +115,24 @@ internal class ComposerState(
             text = last
             true
         }
+    }
+
+    /**
+     * Puts a starting text (an app idea, a quote from an app) into the field, unsent, after what
+     * it holds, for the guardian to finish. Before the draft is read it waits for it.
+     */
+    fun prefill(value: String) {
+        if (!canEdit) {
+            waiting = waiting?.let { cc.romeos.mobile.apps.ComposerPrefill.merged(it, value) } ?: value
+            return
+        }
+        text = cc.romeos.mobile.apps.ComposerPrefill.merged(text, value)
+        wantsFocus = true
+    }
+
+    /** The field took the keyboard for the text put in: coming back to the chat later does not again. */
+    fun focusTaken() {
+        wantsFocus = false
     }
 
     fun takeBack(previous: Draft) {

@@ -11,7 +11,7 @@ export const KIND_LABELS: Record<string, string> = {
   linkedin: "LinkedIn",
   discord: "Discord (legacy)",
   discord_app: "Discord",
-  email: "Email",
+  email: "Rome Email",
   feishu: "Feishu",
   github: "GitHub",
   github_app: "GitHub (by repository)",

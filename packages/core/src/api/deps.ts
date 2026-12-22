@@ -301,6 +301,9 @@ export interface ApiDeps {
   /** Emails invite links from this Rome's own mailbox and tells the guardian
    *  who joined. Absent, invites can only be copied. */
   teamInviteDelivery?: TeamInviteDelivery;
+  /** The GitHub row of Settings → Team, where a member shows which GitHub
+   *  account the commits Rome makes for them name. Absent, there is none. */
+  teamGitHubRoutes?: Hono;
   /** The chats the guardian's phone app holds open on the live-events socket. */
   phoneWatching?: PhoneWatching;
   /** Where each listening session's speech becomes text, as Rome Cloud grants it. */

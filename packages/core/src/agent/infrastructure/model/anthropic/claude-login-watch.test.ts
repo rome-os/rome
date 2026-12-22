@@ -1,4 +1,10 @@
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+
+const warn = rs.hoisted(() => rs.fn());
+rs.mock("../../../../logger.js", () => ({
+  createLogger: () => ({ warn, info: rs.fn(), error: rs.fn(), debug: rs.fn() }),
+}));
+
 import {
   createClaudeLoginWatcher,
   stripAnsi,
@@ -23,6 +29,42 @@ afterEach(() => {
     watcher.dispose();
   }
   rs.useRealTimers();
+});
+
+describe("claude login watcher, when the code prompt shows with no link read", () => {
+  beforeEach(() => warn.mockClear());
+
+  it("warns once with the link's host and path, never its token", () => {
+    const { events, watcher } = collect();
+    const link = "https://claude.ai/sign-in/start?t=secret-token-123";
+    watcher.push(`\x1b]8;id=a1;${link}\x07${link}\x1b]8;;\x07\r\r\n`);
+    watcher.push("\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n");
+    watcher.push("\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n");
+    expect(events).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][1]).toEqual({ host: "claude.ai", path: "/sign-in/start" });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token");
+  });
+
+  it("masks a token-like path segment and reports the link above the prompt", () => {
+    const { watcher } = collect();
+    watcher.push("See https://docs.example.com/terms\r\r\n");
+    watcher.push("https://claude.ai/s/AbCdEfGh0123456789xyz\r\r\n\r\r\nPaste code here\r\n");
+    expect(warn.mock.calls[0][1]).toEqual({ host: "claude.ai", path: "/s/…" });
+  });
+
+  it("warns with no link when the output shows none", () => {
+    const { watcher } = collect();
+    watcher.push("Paste code here if prompted\r\n");
+    expect(warn.mock.calls[0][1]).toEqual({ host: null, path: null });
+  });
+
+  it("stays quiet when the link was read", () => {
+    const { events, watcher } = collect();
+    watcher.push(URL_OUTPUT);
+    expect(events).toEqual([{ type: "auth_url", url: URL }]);
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 // The real shapes printed by the `claude /login` first-run wizard (an Ink TUI):
@@ -362,5 +404,57 @@ describe("createClaudeLoginWatcher", () => {
         watcher.push(LOGIN_OUTPUT);
       }).not.toThrow();
     });
+  });
+});
+
+// CLI 2.1.354 prints a short claude.ai sign-in link with one opaque token, as
+// an OSC-8 hyperlink with words placed by column-absolute escapes.
+const SHORT_URL = "https://claude.ai/oauth/authorize?z-Ab3dEf6hIj9kLmN0pQrStUvWxYz_0123456789-abcd";
+const SHORT_URL_OUTPUT =
+  "Browser didn't open?\x1b[23GUse the URL\x1b[35Gbelow\x1b[41Gto\x1b[44Gsign\x1b[49Gin\x1b[52G" +
+  "\x1b[38;5;248m(c to copy)\r\x1b[2B" +
+  `\x1b]8;id=ibmvfj;${SHORT_URL}\x07${SHORT_URL}\x1b[39m\x1b]8;;\x07\r\r\n\r\r\n` +
+  "\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\x1b[18Gif\x1b[21Gprompted\r\r\n";
+
+describe("claude login watcher on the short sign-in link", () => {
+  it("surfaces the link from its hyperlink target", () => {
+    const { events, watcher } = collect();
+    watcher.push(SHORT_URL_OUTPUT);
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("surfaces the link when the terminal shows it as plain text", () => {
+    const { events, watcher } = collect();
+    watcher.push(
+      `Use the URL below to sign in\r\r\n${SHORT_URL}\r\r\n\r\r\nPaste code here if prompted\r\n`,
+    );
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("reads the link from the hyperlink target when the visible text is cut short", () => {
+    const { events, watcher } = collect();
+    watcher.push(
+      `\x1b]8;id=ibmvfj;${SHORT_URL}\x07${SHORT_URL.slice(0, 50)}\x1b]8;;\x07\r\r\n` +
+        "\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n",
+    );
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it.each([
+    "\r\r\n",
+    "\r",
+    "\r\r",
+  ])("waits out a plain link cut at a row end (%j) until the rest arrives", (rowEnd) => {
+    const { events, watcher } = collect();
+    watcher.push(`Use the URL below to sign in\r\r\n${SHORT_URL.slice(0, 60)}${rowEnd}`);
+    expect(events).toEqual([]);
+    watcher.push(`${SHORT_URL.slice(60)}\r\r\n\r\r\nPaste code here if prompted\r\n`);
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("ignores the link without its token", () => {
+    const { events, watcher } = collect();
+    watcher.push("https://claude.ai/oauth/authorize?\r\r\n\r\r\nPaste code here if prompted\r\n");
+    expect(events).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@ import {
   VOICE_CONVERSATION_SOCKET_PATH,
   type VoiceConversationClientMessage,
   type VoiceConversationState,
+  voiceConversationEndReasonSchema,
   voiceConversationServerMessageSchema,
   voiceConversationStopReasonSchema,
 } from "@rome/api-types/voice-conversation";
@@ -19,6 +20,8 @@ import { createPcmPlayer, type PcmPlayer } from "./player";
 /** Why a conversation ended without the guardian's end. */
 export const conversationStopReasonSchema = z.enum([
   ...voiceConversationStopReasonSchema.options,
+  // Rome hung up a call no one spoke on: nothing went wrong.
+  ...voiceConversationEndReasonSchema.options,
   "microphone-blocked",
   "microphone-missing",
   "microphone-failed",
@@ -30,7 +33,8 @@ export interface ConversationHandlers {
   /** Rome's state changed: listening, thinking or speaking. */
   onState(state: VoiceConversationState): void;
   /**
-   * Called once, last. `reason` is null when the guardian ended it. `unsent`
+   * Called once, last. `reason` is null when the guardian ended it, by End or
+   * by saying goodbye. `unsent`
    * is what Rome heard of the guardian's turn and never sent, as the turn had
    * not ended. It is empty when the turn began while Rome spoke or just after,
    * when it may be Rome's own voice, unless Rome stopped speaking for it.
@@ -281,7 +285,7 @@ export function startVoiceConversation(
         else if (data.type === "turn") turnSent(data.text, data.inputId);
         else if (data.type === "caption") captionNext(data.text);
         else if (data.type === "clear") dropUnplayed();
-        else if (data.type === "ended") finish(null);
+        else if (data.type === "ended") finish(data.reason ?? null);
         else if (data.type === "error") finish(data.reason);
       };
       socket.onclose = () => finish("connection-lost");

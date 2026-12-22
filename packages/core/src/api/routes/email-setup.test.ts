@@ -96,7 +96,7 @@ describe("makeEmailSetup (coroutine)", () => {
       },
       profile: { address: EMAIL_ADDRESS },
       summary: {
-        title: "Email connected",
+        title: "Your Rome Email is connected",
         body: [`Your agent's address is ${EMAIL_ADDRESS}.`],
       },
     });

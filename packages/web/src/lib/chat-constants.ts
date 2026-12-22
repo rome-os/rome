@@ -1,4 +1,5 @@
 import {
+  CLAUDE_OPUS_SELECTION,
   DEFAULT_REASONING_EFFORT,
   MODEL_CATALOG,
   REASONING_EFFORT_VALUES,
@@ -17,7 +18,7 @@ export const DEFAULT_LARGE_MODEL_SELECTION = "auto";
 // expands it or types to filter. Nothing in the client records which models a
 // guardian actually reaches for, so this list is hand-picked (see #180): the
 // automatic choice plus the latest-generation flagship of each provider family
-// — Claude Opus 5.5 and GPT-6.3 Astra (the newest OpenAI generation in the
+// — Claude Opus and GPT-6.3 Astra (the newest OpenAI generation in the
 // shared catalog). Every other model stays one "show all" click (or a few
 // keystrokes) away, and a deliberately pinned model is always shown too, so
 // nothing is stranded. Revisit this set once real usage data exists.
@@ -28,7 +29,7 @@ export const DEFAULT_LARGE_MODEL_SELECTION = "auto";
 // because option.id is a member of the same union.
 export const COMMON_LARGE_MODEL_IDS: ReadonlyArray<(typeof LARGE_MODEL_OPTIONS)[number]["id"]> = [
   "auto",
-  "anthropic/claude-opus-5-5[1m]",
+  CLAUDE_OPUS_SELECTION,
   "openai/gpt-6.3-astra",
 ];
 
