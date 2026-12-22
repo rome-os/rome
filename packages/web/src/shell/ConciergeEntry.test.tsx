@@ -254,15 +254,34 @@ describe("Older topic chats", () => {
     // 130 rows take seconds to draw on a busy machine.
   }, 15_000);
 
-  it("lists archived chats after the Older group under all", async () => {
+  it("puts archived chats under all in a collapsed Archived group after Older, remembered apart from it", async () => {
     const user = userEvent.setup();
     topic("recent");
     topic("old", { older: true });
     topic("archived", { archived: true });
+    const first = mount(null, "all");
+    expect(ids()).toEqual(["recent"]);
+    const older = screen.getByRole("button", { name: "Older · 1" });
+    const toggle = screen.getByRole("button", { name: "Archived · 1" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(older.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(toggle);
+    expect(ids()).toEqual(["recent", "archived"]);
+    first.unmount();
     mount(null, "all");
     expect(ids()).toEqual(["recent", "archived"]);
-    await user.click(screen.getByRole("button", { name: "Older · 1" }));
-    expect(ids()).toEqual(["recent", "old", "archived"]);
+  });
+
+  it("opens the Archived group for an archived chat opened from a link, and keeps the chat outside once it is unarchived", () => {
+    topic("recent");
+    topic("archived", { archived: true });
+    const list = mount("archived", "all");
+    const toggle = screen.getByRole("button", { name: "Archived · 1" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    state.chats[1] = { ...state.chats[1]!, archived: undefined, older: true };
+    list.update();
+    expect(screen.queryByRole("button", { name: /Archived|Older/ })).toBeNull();
+    expect(ids()).toEqual(["recent", "archived"]);
   });
 
   it("shows archived chats with no main chat and no pin", async () => {
@@ -270,7 +289,7 @@ describe("Older topic chats", () => {
     topic("archived", { archived: true });
     mount(null, "archived");
     expect(screen.queryByRole("link", { name: "Main chat" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Older|Archived ·/ })).toBeNull();
     expect(ids()).toEqual(["archived"]);
     await user.click(screen.getByRole("button", { name: "Actions for archived" }));
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Pin" })).toBeNull();
@@ -568,6 +587,7 @@ describe("A topic chat's row menu", () => {
     });
     mount(null, "all");
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Archived · 1" }));
     for (const id of ["Notes", "archived", "channel"]) {
       await openMenu(id);
       expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
