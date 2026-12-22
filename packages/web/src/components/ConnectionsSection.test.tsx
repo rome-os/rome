@@ -388,6 +388,7 @@ describe("ConnectionsSection — several accounts", () => {
         connectionKind: kind,
         connectsThrough: "sign-in",
         severalAccounts: true,
+        keepsMail: true,
         id,
         grants: { user: "authorized" },
         display: { user: grantDisplay({ displayName: email, email }) },

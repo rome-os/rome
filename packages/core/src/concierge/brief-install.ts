@@ -14,7 +14,7 @@ import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
-import { parseFollowRules, readFollowing, settingOfItem } from "./follow-settings.js";
+import { parseFollowRules, readFollowing, settingOfItem, accountsOf } from "./follow-settings.js";
 import { type BriefMailDeps, briefMailSettled } from "./brief-mail.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
@@ -109,6 +109,7 @@ export async function prepareConciergeBriefs(
             return {
               allowed: !!setting && !setting.off && setting[exit === "now" ? "now" : "digest"],
               preference: setting?.preference ?? null,
+              severalAccounts: !!setting && (accountsOf(setting)?.length ?? 0) > 1,
             };
           },
         },

@@ -74,13 +74,12 @@ function script(said: string, turn: string, done: string[], concierge: boolean):
     const alert = turn.split("\n").find((line) => line.startsWith('{"slot":"now"'));
     if (alert && done.length === 0) {
       const { candidates } = JSON.parse(alert) as {
-        candidates: { id: string; fingerprint: string; facts: string; target: string }[];
+        candidates: { id: string; fingerprint: string; facts: string; account?: string }[];
       };
-      // It says which mailbox when the prompt lists several, as Rome asks of it.
-      const several = said.split("\n").filter((line) => line.startsWith("- google · ")).length > 1;
+      // It says which mailbox when Rome names it.
       const lines = candidates.map(
-        ({ facts, target }, at) =>
-          `${several ? `你的 ${target} 收到新邮件` : "收到新邮件"}：[${facts}](item:${at + 1})`,
+        ({ facts, account }, at) =>
+          `${account ? `你的 ${account} 收到新邮件` : "收到新邮件"}：[${facts}](item:${at + 1})`,
       );
       return {
         call: "mcp__ask_user__brief_publish",

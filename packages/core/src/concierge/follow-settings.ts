@@ -201,6 +201,10 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
   return settings;
 }
 
+/** The accounts a source's setting follows: one with several names them all. */
+export const accountsOf = ({ target }: FollowSetting): string[] | undefined =>
+  target?.toLowerCase().split(", ");
+
 /**
  * The setting an item is under: the one of its own target, else its source's
  * when that takes every target or this one.
@@ -214,8 +218,7 @@ export function settingOfItem(
   const own = mine?.[`${item.source}:${item.target}`];
   if (own) return own;
   const setting = mine?.[item.source];
-  // A source with several accounts names them all.
-  const accounts = setting?.target?.toLowerCase().split(", ");
+  const accounts = setting && accountsOf(setting);
   return !accounts || accounts.includes(item.target.toLowerCase()) ? setting : undefined;
 }
 

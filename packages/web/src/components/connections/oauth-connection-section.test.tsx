@@ -394,14 +394,17 @@ describe("OAuthConnectionSection", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/api/connections/conn-github-2", expect.anything());
   });
 
-  it("warns that a mailbox's collected mail is deleted when Gmail or Outlook disconnects", () => {
+  it("warns that a mailbox's collected mail is deleted when it disconnects", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(
       async () => new Response("{}", { status: 200 }),
     );
     const github = githubCard("authorized", {
       display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
     });
-    renderSection({ ...github, service: "google" });
+    renderSection({
+      ...github,
+      slots: github.slots.map((slot) => ({ ...slot, keepsMail: true as const })),
+    });
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
     expect(within(dialog).getByText(/does not come back when you connect again/)).toBeTruthy();

@@ -43,6 +43,7 @@ function setup() {
     policy: { allowed: true, preference: null } as {
       allowed: boolean;
       preference: string | null;
+      severalAccounts?: boolean;
     },
   };
   const service = {
@@ -169,11 +170,12 @@ describe("feature-local proactive sources", () => {
     );
     const alert = () =>
       s.collect({ ...context, slot: "now", mailEventIds: ["failure", "spoof", "other"] });
-    expect((await alert()).map((item) => [item.id, item.source, item.target]).sort()).toEqual([
-      ["mail:failure", "uncertain_mail", "me"],
-      ["mail:spoof", "important_mail", "me"],
+    expect((await alert()).map((item) => [item.id, item.source, item.account]).sort()).toEqual([
+      ["mail:failure", "uncertain_mail", undefined],
+      ["mail:spoof", "important_mail", undefined],
     ]);
-    s.fixture.policy = { allowed: false, preference: "Only invoices" };
+    s.fixture.policy = { allowed: false, preference: "Only invoices", severalAccounts: true };
+    expect((await alert()).map((item) => item.account)).toEqual(["me", "me"]);
     expect((await alert()).every((r) => !r.allowed && r.preference === "Only invoices")).toBe(true);
   });
   it("gives a brief the live mail in its own words, and reads the mailbox once", async () => {

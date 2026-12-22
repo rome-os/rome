@@ -41,7 +41,12 @@ export interface BriefSourceDeps {
     target: string,
     owner: string,
     exit: BriefContext["slot"],
-  ): Promise<{ allowed: boolean; preference: string | null }>;
+  ): Promise<{
+    allowed: boolean;
+    preference: string | null;
+    /** The owner follows several accounts of the source. */
+    severalAccounts?: boolean;
+  }>;
   settings: Pick<SettingsRepository, "get" | "set">;
   /** The chats a provider failure stopped, by their unsettled cards. Absent, none is known. */
   stoppedChats?(): Promise<
@@ -155,7 +160,7 @@ export async function collectBriefSources(
       id: `mail:${mail.eventId}`,
       recordKey: sourceRecordKey(mail.connectionId, mail.id),
       source: "mail",
-      target: mail.address,
+      ...(policy.severalAccounts ? { account: mail.address } : {}),
       evidenceOnly,
       at: mail.at,
       title: mail.title.slice(0, 200) || "(no subject)",
@@ -191,7 +196,7 @@ export async function collectBriefSources(
               ? "important_mail"
               : "mail",
           kind: row.kind,
-          target: row.target,
+          ...(policy.severalAccounts ? { account: row.target } : {}),
           at: row.createdAt.getTime(),
           title: "Open",
           facts: row.line.slice(0, 700),
