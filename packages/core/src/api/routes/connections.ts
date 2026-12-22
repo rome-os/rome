@@ -38,6 +38,7 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
+import type { NotionPages } from "../../connections/notion/pages.js";
 import {
   connectionStatus,
   type ConnectionStatus,
@@ -176,6 +177,9 @@ export interface ConnectionView
   /** Rome's GitHub App (`github_app`) only: where to install it and pick
    *  repositories, and how many installations the connection reaches. */
   install?: GithubAppInstall;
+  /** A working Notion connection only: the pages shared with it. Absent
+   *  when Notion did not list them. */
+  notionPages?: NotionPages;
   /** How the connection stands and the step that fixes it. Null for a
    *  placeholder, and for a connection a disconnect kept with no access. */
   status: ConnectionStatus | null;
@@ -195,7 +199,10 @@ export interface ConnectionView
 
 /** A connection's view before the facts read from outside Rome join it, and
  *  its status with them. */
-type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking" | "communities">;
+type ConnectionViewBase = Omit<
+  ConnectionView,
+  "status" | "install" | "notionPages" | "checking" | "communities"
+>;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
@@ -447,7 +454,10 @@ async function placeholderViews(
  * account, so it lists no placeholders.
  */
 export async function listConnectionViews(
-  deps: Pick<ApiDeps, "connectionRegistry" | "setupManager" | "db" | "githubAppInstall">,
+  deps: Pick<
+    ApiDeps,
+    "connectionRegistry" | "setupManager" | "db" | "githubAppInstall" | "notionPages"
+  >,
   filter: { platform?: string; accountId?: string } = {},
 ): Promise<ConnectionView[]> {
   const registry = requireConnectionRegistry(deps as ApiDeps);
@@ -475,7 +485,25 @@ export async function listConnectionViews(
         a.label.localeCompare(b.label) ||
         (a.id ?? "").localeCompare(b.id ?? ""),
     ),
-    deps.githubAppInstall,
+    deps,
+  );
+}
+
+/** The views with each working Notion connection's shared pages, as Notion
+ *  lists them. Notion is asked only where the reader is given. */
+async function withNotionPages<T extends ConnectionViewBase>(
+  registry: ConnectionRegistry,
+  views: T[],
+  read: ApiDeps["notionPages"],
+): Promise<(T & { notionPages?: NotionPages })[]> {
+  if (!read) return views;
+  return Promise.all(
+    views.map(async (view) => {
+      if (view.connectionKind !== "notion" || view.state !== "working" || !view.id) return view;
+      const conn = registry.all().find((c) => c.id === view.id);
+      const pages = conn ? await read(conn) : null;
+      return pages ? { ...view, notionPages: pages } : view;
+    }),
   );
 }
 
@@ -485,7 +513,7 @@ export async function listConnectionViews(
 async function finishConnectionViews(
   registry: ConnectionRegistry,
   views: ConnectionViewBase[],
-  install: ApiDeps["githubAppInstall"],
+  reads: Pick<ApiDeps, "githubAppInstall" | "notionPages">,
 ): Promise<ConnectionView[]> {
   const talkerOf = (id: string | null) =>
     id ? registry.all().find((conn) => conn.id === id) : undefined;
@@ -495,7 +523,12 @@ async function finishConnectionViews(
     talkerOf(id)?.withTalker((t) => t.checking?.()) === true;
   const talkerCommunities = (id: string | null): Community[] =>
     talkerOf(id)?.withTalker((t) => t.communities?.()) || [];
-  return (await withGithubAppInstall(views, install)).map((view) => {
+  const read = await withNotionPages(
+    registry,
+    await withGithubAppInstall(views, reads.githubAppInstall),
+    reads.notionPages,
+  );
+  return read.map((view) => {
     // Settings first: reading them may start the talker's check, which this
     // same answer then reports.
     const settings = [
@@ -575,7 +608,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           agentOfKindIn(registry)(conn.connectionKind),
         ),
       ],
-      deps.githubAppInstall,
+      deps,
     );
     c.header("Cache-Control", "no-store");
     return c.json({ connection: { ...view, grantDetails: buildGrantDetails(conn, record) } });

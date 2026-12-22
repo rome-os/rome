@@ -796,6 +796,74 @@ describe("GET /connections, Rome's GitHub App", () => {
   });
 });
 
+describe("GET /connections, Notion's shared pages", () => {
+  const PAGES = { titles: ["Roadmap", "Meeting notes"], count: 2, more: false };
+
+  it("shows the pages on a working Notion connection, here and on the connection", async () => {
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...fixture.descriptor, connectionKind: "notion" });
+    registry.register({ ...fixture.descriptor, connectionKind: "github" });
+    const conn = await registry.connect("notion", "Acme");
+    await registry.giveGrant("notion", conn.id, "bot", fixture.botCredential());
+    const asked: string[] = [];
+    const notionPages = async (connection: { id: string }) => {
+      asked.push(connection.id);
+      return PAGES;
+    };
+    const app = makeApp(registry, { notionPages });
+
+    const { connections } = await (await app.request("/connections")).json();
+    const byKind = (kind: string) =>
+      connections.find((c: { connectionKind: string }) => c.connectionKind === kind);
+    expect(byKind("notion").notionPages).toEqual(PAGES);
+    expect(byKind("github").notionPages).toBeUndefined();
+    const { connection } = await (await app.request(`/connections/${conn.id}`)).json();
+    expect(connection.notionPages).toEqual(PAGES);
+    // Asked only of the Notion connection.
+    expect(asked).toEqual([conn.id, conn.id]);
+  });
+
+  it("shows no pages when Notion did not list them", async () => {
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...fixture.descriptor, connectionKind: "notion" });
+    const conn = await registry.connect("notion", "Acme");
+    await registry.giveGrant("notion", conn.id, "bot", fixture.botCredential());
+
+    const res = await makeApp(registry, { notionPages: async () => null }).request("/connections");
+
+    expect((await res.json()).connections[0].notionPages).toBeUndefined();
+  });
+
+  it("doesn't ask Notion for a broken connection", async () => {
+    const ledger = makeLedger();
+    const fixture = makeBotAll();
+    {
+      const setup = new ConnectionRegistry({ repository: ledger });
+      setup.register({ ...fixture.descriptor, connectionKind: "notion" });
+      const conn = await setup.connect("notion", "Acme");
+      await setup.giveGrant("notion", conn.id, "bot", fixture.botCredential());
+      await updateGrant(ledger, conn.id, (current) => ({
+        ...current,
+        state: "degraded",
+        degraded: { at: new Date("2026-07-13T00:00:00Z"), reason: "token revoked upstream" },
+      }));
+    }
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({ ...fixture.descriptor, connectionKind: "notion" });
+    await registry.load();
+    const notionPages = rs.fn(async () => PAGES);
+
+    const res = await makeApp(registry, { notionPages }).request("/connections");
+    const [notion] = (await res.json()).connections;
+
+    expect(notion.state).toBe("broken");
+    expect(notion.notionPages).toBeUndefined();
+    expect(notionPages).not.toHaveBeenCalled();
+  });
+});
+
 describe("GET /connections/:id", () => {
   it("returns the list shape plus per-grant detail, normalized to ISO strings", async () => {
     const registry = new ConnectionRegistry({

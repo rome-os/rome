@@ -18,6 +18,7 @@ import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
+import type { NotionPages } from "../connections/notion/pages.js";
 import type { ConnectionSource } from "./connection-source.js";
 import type { Person } from "../identity/identity.js";
 import type {
@@ -90,7 +91,7 @@ import type {
   ListChatSettingsInput,
 } from "@rome-os/app-runtime";
 import type { FavorService } from "../favors/index.js";
-import type { ConnectionRegistry, SetupManager } from "../connections/index.js";
+import type { Act, ConnectionRegistry, SetupManager } from "../connections/index.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
@@ -353,6 +354,10 @@ export interface ApiDeps {
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
+  /** The pages shared with a working Notion connection, shown on its view
+   *  in Settings. Agents read Notion themselves, so only the dashboard's
+   *  list is given it. */
+  notionPages?: (connection: { id: string; act: Act | null }) => Promise<NotionPages | null>;
   /** The card for a link in a chat, shown while the pointer rests on it. */
   linkPreviews?: LinkPreviews;
   /** Connections kept outside Connections, such as Composio's, listed

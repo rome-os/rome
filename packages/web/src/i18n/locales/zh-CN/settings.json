@@ -221,6 +221,16 @@
           "separator": "、"
         }
       },
+      "notion": {
+        "pages": {
+          "listed": "页面：{{names}}",
+          "listedMore": "页面：{{names}}，还有 {{more}} 个",
+          "listedUncounted": "页面：{{names}} 等",
+          "none": "还没有页面分享给 Rome",
+          "untitled": "未命名",
+          "separator": "、"
+        }
+      },
       "shopify": {
         "connect": "在 Shopify 中连接",
         "ownApp": "使用你自己的 Shopify 应用",
