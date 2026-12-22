@@ -1,6 +1,6 @@
 # One Concierge with several chats, not several Concierges
 
-- **Status**: Superseded for the digest by [A followed chat's digest goes to that chat](digest-to-the-chat-its-follow-reports-to.md)
+- **Status**: Accepted. The [daily brief](../architecture/concierge-briefs.md) has since replaced the digest
 - **Date**: 2026-11-05
 
 ## Context

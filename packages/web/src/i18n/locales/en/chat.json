@@ -146,10 +146,8 @@
         "waiting": "Waiting for {{what}}"
       },
       "follow": {
-        "digest": "Digest daily at {{times}}",
         "unavailable": "Not available",
-        "off": "Off",
-        "next": "next {{when}}"
+        "off": "Off"
       },
       "routine": {
         "paused": "Paused",
@@ -198,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "Unfollow {{target}}?",
-        "description": "Its alerts and digest entries stop coming here. To follow it again, ask the Concierge."
+        "description": "Its alerts stop coming here. To follow it again, ask the Concierge."
       },
       "stopScheduled": {
         "title": "Stop “{{name}}”?",

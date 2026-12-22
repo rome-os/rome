@@ -1,9 +1,9 @@
 // The Concierge's triage of events from what it follows: one fresh run of the
 // `concierge-triage` agent per batch marks each event important (it matters
-// to the guardian), digest (worth a line in the next summary) or ignore.
+// to the guardian), digest (can wait for the daily brief) or ignore.
 // Whether to tell the guardian an important event now is the Concierge's own
 // decision. Code judges nothing about relevance; it only makes sure every
-// event gets a decision, so an event the run missed lands in the digest
+// event gets a decision, so an event the run missed waits for the brief
 // rather than nowhere.
 
 import { textMessageContent, transcriptMessageId } from "../core/agent-trace-recorder.js";
@@ -107,7 +107,7 @@ export function buildTriagePrompt(input: TriageInput): string {
 
 /**
  * The decisions of a run, one per event in its order. An event the run gave
- * no valid decision for goes to the digest, so nothing is dropped unseen.
+ * no valid decision for becomes digest, so nothing is dropped unseen.
  */
 export function parseTriage(output: unknown, events: FollowEvent[]): TriageDecision[] {
   const items = (output as { items?: unknown } | null)?.items;
@@ -155,7 +155,7 @@ async function ensureTriageSession(store: TriageRecordStore): Promise<void> {
 }
 
 /**
- * Runs one fresh triage. A failed run sends every event to the digest. With a
+ * Runs one fresh triage. A failed run makes every event digest. With a
  * record store, the run's trace, its input and its decisions are kept in the
  * one triage session.
  */

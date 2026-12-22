@@ -1,7 +1,7 @@
 // A wait on a task's owner ends: a question card or an approval in its task
 // chat that nobody answered within the expiry (a day by default). The task
 // ends for no response, as its status already reads; Rome then turns down
-// the chat's approvals, tells the Concierge quietly, and has the next digest
+// the chat's approvals, tells the Concierge quietly, and has the next brief
 // list the task once. The card stays answerable. docs/domains/chats.md#task
 
 import type { ConciergeTasks, TaskStatusView } from "./tasks.js";

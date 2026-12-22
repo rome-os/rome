@@ -146,10 +146,8 @@
         "waiting": "等待 {{what}}"
       },
       "follow": {
-        "digest": "每天 {{times}} 彙總",
         "unavailable": "不可用",
-        "off": "已關閉",
-        "next": "下次 {{when}}"
+        "off": "已關閉"
       },
       "routine": {
         "paused": "已暫停",
@@ -198,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "取消追蹤 {{target}}？",
-        "description": "它的提醒和彙總將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
+        "description": "它的提醒將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
       },
       "stopScheduled": {
         "title": "停止「{{name}}」？",

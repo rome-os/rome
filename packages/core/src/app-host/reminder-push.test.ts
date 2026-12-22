@@ -183,16 +183,16 @@ describe("a reminder's push", () => {
       0,
       systemClock,
     );
-    const digest = (owner: string) =>
+    const brief = (owner: string) =>
       routines.create({
-        name: "Concierge digest at 09:00",
+        name: "Daily briefs",
         trigger: remindAt5.trigger,
-        actionName: "core:concierge_digest",
+        actionName: "core:concierge_brief",
         args: { owner },
         createdBy: { owner },
       });
-    await digestEngine.runNow(await digest("visitor:acct-v"));
-    await digestEngine.runNow(await digest("guardian"));
+    await digestEngine.runNow(await brief("visitor:acct-v"));
+    await digestEngine.runNow(await brief("guardian"));
     expect(fired).toEqual([
       { kind: "visitor", accountId: "acct-v", email: "v@example.com" },
       { kind: "guardian", userId: "seat-1", via: "loopback" },

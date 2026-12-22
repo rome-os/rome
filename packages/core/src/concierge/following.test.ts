@@ -1,23 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import type { ConciergeWatchCapability } from "@rome/api-types/concierge";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
-import { conciergeFollowInbox } from "../db/schema.js";
+import { conciergeFollowInbox, conciergeFollowItems } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import type { Routine } from "../routines/types.js";
 import { type FollowingDeps, type FollowItem, startFollowing } from "./following.js";
 import { FOLLOW_SETTINGS_KEY, type FollowSetting, type FollowSettings } from "./follow-settings.js";
 import {
   type ConciergeFollowing,
+  type ServiceFollowsDeps,
   startServiceFollows,
   validateRulesChange,
 } from "./service-follows.js";
 import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
-import type { ConciergeService, DigestTaskNotes } from "./service.js";
+import type { ConciergeService } from "./service.js";
 import { MAIL_TOPICS, type MailWatchStatus } from "../connections/mail-watch.js";
 import { mailWatchProvider } from "./mail-source.js";
 import {
@@ -227,8 +229,6 @@ function setup(
   ]);
   /** Each visitor's Concierge chat and its owner; any other chat is the guardian's. */
   const chatOwners = new Map<string, string>();
-  /** The task notes each chat's digest would list, until a digest that lists them runs to its end. */
-  const taskNotes = new Map<string, DigestTaskNotes>();
   /** The chat whose turn calls the follow actions. */
   const calling = { chat: null as string | null };
   /** Chats on a connection where the Concierge answers, such as a Discord channel. */
@@ -408,43 +408,44 @@ function setup(
       return { status: "ok", data: { released: false } };
     },
   });
-  const deps: FollowingDeps = {
-    timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
-    routines: {
-      create: async (data) => {
-        if (options.routineCreateFails?.on) throw new Error("routine store unavailable");
-        const id = `r${nextId++}`;
-        const { createdBy, ...stored } = data;
-        creators.set(data.key, createdBy);
-        routines.set(id, { ...stored, id, enabled: data.enabled ?? true, createdAt: new Date() });
-        return id;
+  const deps: FollowingDeps & Omit<ServiceFollowsDeps, "sources" | "connections" | "callingChat"> =
+    {
+      timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
+      routines: {
+        create: async (data) => {
+          if (options.routineCreateFails?.on) throw new Error("routine store unavailable");
+          const id = `r${nextId++}`;
+          const { createdBy, ...stored } = data;
+          creators.set(data.key, createdBy);
+          routines.set(id, { ...stored, id, enabled: data.enabled ?? true, createdAt: new Date() });
+          return id;
+        },
+        findByKey: async (key) => [...routines.values()].find((r) => r.key === key) ?? null,
+        findById: (async (id: string) => {
+          const r = routines.get(id);
+          return r
+            ? { ...r, key: r.key ?? null, managedBy: null, lastFiredAt: null, nextRunAt: null }
+            : null;
+        }) as unknown as ServiceFollowsDeps["routines"]["findById"],
+        listRoutines: async () => [...routines.values()],
+        deleteIfNoActiveRuns: async (id) => {
+          routines.delete(id);
+          return { status: "deleted", name: id };
+        },
+        update: async (id, data) => {
+          const r = routines.get(id);
+          if (r) routines.set(id, { ...r, ...data } as Routine);
+        },
       },
-      findByKey: async (key) => [...routines.values()].find((r) => r.key === key) ?? null,
-      findById: (async (id: string) => {
-        const r = routines.get(id);
-        return r
-          ? { ...r, key: r.key ?? null, managedBy: null, lastFiredAt: null, nextRunAt: null }
-          : null;
-      }) as unknown as FollowingDeps["routines"]["findById"],
-      listRoutines: async () => [...routines.values()],
-      deleteIfNoActiveRuns: async (id) => {
-        routines.delete(id);
-        return { status: "deleted", name: id };
+      routineEngine: {
+        activate: async (routine) => void active.add(routine.id),
+        deactivate: async (id) => void active.delete(id),
       },
-      update: async (id, data) => {
-        const r = routines.get(id);
-        if (r) routines.set(id, { ...r, ...data } as Routine);
-      },
-    },
-    routineEngine: {
-      activate: async (routine) => void active.add(routine.id),
-      deactivate: async (id) => void active.delete(id),
-    },
-    actions: { register: (action) => void actions.push(action) },
-    settings: settingsStore,
-    items,
-    agentRunner,
-  };
+      actions: { register: (action) => void actions.push(action) },
+      settings: settingsStore,
+      items,
+      agentRunner,
+    };
   const ownerOfChat = async (id: string | null | undefined) =>
     (id && chatOwners.get(id)) || GUARDIAN_OWNER;
   const service = {
@@ -474,11 +475,6 @@ function setup(
       [...liveChats.values()].filter(
         (chat) => (chatOwners.get(chat.id) ?? GUARDIAN_OWNER) === owner,
       ),
-    digestTaskNotes: async (chatId: string) =>
-      taskNotes.get(chatId) ?? { text: "", passive: [], noResponse: [], unstarted: [] },
-    markTaskNotesListed: async (notes: DigestTaskNotes) => {
-      for (const [chatId, held] of taskNotes) if (held === notes) taskNotes.delete(chatId);
-    },
     language: async () => options.language ?? null,
     sayAsRome: async (chatId: string, part: unknown) => {
       said.push([chatId, part]);
@@ -522,7 +518,6 @@ function setup(
     liveChats,
     connectionChats,
     chatOwners,
-    taskNotes,
     calling,
     turnChats,
     said,
@@ -558,24 +553,23 @@ const guardianFollows = (s: ReturnType<typeof setup>) =>
     ...setting,
   }));
 
-/** The keys of the follow routines (the digest routines aside). */
-const keys = (s: ReturnType<typeof setup>) =>
-  [...s.routines.values()]
-    .map((r) => r.key)
-    .filter((key) => !key?.startsWith("concierge-digest:"))
-    .sort();
+/** What triage kept and nothing delivered for good, oldest first. */
+const undelivered = async (s: Pick<ReturnType<typeof setup>, "testDb">, owner = GUARDIAN_OWNER) =>
+  s.testDb.db
+    .select()
+    .from(conciergeFollowItems)
+    .where(and(eq(conciergeFollowItems.ownerKey, owner), isNull(conciergeFollowItems.digestedAt)))
+    .orderBy(asc(conciergeFollowItems.createdAt));
+
+/** The keys of the follow routines. */
+const keys = (s: ReturnType<typeof setup>) => [...s.routines.values()].map((r) => r.key).sort();
 
 describe("routine names", () => {
-  it("names the digest and follow routines without the Concierge", async () => {
+  it("names the follow routines without the Concierge", async () => {
     const s = setup({});
     await s.following().follow({ source: "github", target: "acme/widgets" });
     const names = [...s.routines.values()].map((r) => r.name).sort();
-    expect(names).toEqual([
-      "Digest at 09:00",
-      "Digest at 18:00",
-      "Follow acme/widgets (GitHub)",
-      "Follow acme/widgets (GitHub)",
-    ]);
+    expect(names).toEqual(["Follow acme/widgets (GitHub)", "Follow acme/widgets (GitHub)"]);
   });
 });
 
@@ -638,7 +632,7 @@ describe("following_list", () => {
     const s = setup({ gmailStatus: "not_connected" });
     await s.following().follow({ source: "github", target: "acme/widgets" });
     const list = await s.following().list();
-    expect(list.rules).toEqual({ digestTimes: ["09:00", "18:00"], quietHours: null });
+    expect(list.rules).toEqual({ quietHours: null });
     // Every service, unfiltered, watchable first, in the connection model's words.
     expect(
       list.connectors.map((x) => [x.service, x.origin, x.state, x.capabilities.watch.state]),
@@ -711,8 +705,7 @@ describe("follow", () => {
       eventName: "provider:event:github.pull_request",
       filter: [{ field: "repository.full_name", equals: "acme/widgets" }],
     });
-    // Two follow routines, beside the two digest routines.
-    expect(s.active.size).toBe(4);
+    expect(s.active.size).toBe(2);
     const [follow] = watchIn(await s.following().list(), "github")!.follows!;
     expect(follow?.options.ignorePeople).toEqual(["dependabot"]);
     expect(follow?.preference).toBe("Only PRs that touch the billing code matter.");
@@ -891,10 +884,10 @@ describe("configure and unfollow", () => {
     const s = setup();
     await Promise.all([
       s.following().follow({ source: "github", target: "acme/widgets" }),
-      s.following().setRules({ digestTimes: ["08:00"] }),
+      s.following().setRules({ quietHours: { start: "22:00", end: "08:00" } }),
     ]);
     const list = await s.following().list();
-    expect(list.rules.digestTimes).toEqual(["08:00"]);
+    expect(list.rules.quietHours).toEqual({ start: "22:00", end: "08:00" });
     expect(watchIn(list, "github")?.follows?.map((f) => f.target)).toEqual(["acme/widgets"]);
   });
 
@@ -912,14 +905,11 @@ describe("configure and unfollow", () => {
     const s = setup();
     await s.following().setRules({ quietHours: { start: "22:00", end: "08:00" } });
     expect(await s.following().rules()).toEqual({
-      digestTimes: ["09:00", "18:00"],
       quietHours: { start: "22:00", end: "08:00" },
     });
-    expect(validateRulesChange({ digestTimes: ["18:30", "07:00", "07:00"] })).toEqual({
-      digestTimes: ["07:00", "18:30"],
-    });
-    expect(() => validateRulesChange({ digestTimes: [] })).toThrow(/1 to 6/);
-    expect(() => validateRulesChange({ digestTimes: ["7:00"] })).toThrow(/HH:mm/);
+    expect(() => validateRulesChange({ quietHours: { start: "7:00", end: "08:00" } })).toThrow(
+      /HH:mm/,
+    );
     // The old rate limit is no rule any more: it is ignored, not stored.
     expect(validateRulesChange({ maxTurnsPerHour: 4, minSpacingMinutes: 5 })).toEqual({});
   });
@@ -934,7 +924,6 @@ describe("the follow actions", () => {
       "core:concierge_following_list",
       "core:concierge_following_configure",
       "core:concierge_follow_event",
-      "core:concierge_digest",
     ]) {
       expect(s.action(name).config.visibility).toBe("explicit");
     }
@@ -967,13 +956,16 @@ describe("the follow actions", () => {
           source: "github",
           target: "acme/widgets",
           kinds: { your_pr_closed: false },
-          digestTimes: ["08:30"],
+          quietHours: { start: "22:00", end: "08:00" },
         },
         {} as never,
       ),
     ).toMatchObject({
       status: "ok",
-      data: { rules: { digestTimes: ["08:30"] }, follow: { target: "acme/widgets" } },
+      data: {
+        rules: { quietHours: { start: "22:00", end: "08:00" } },
+        follow: { target: "acme/widgets" },
+      },
     });
     expect(await configure.execute({}, {} as never)).toMatchObject({ status: "error" });
   });
@@ -1106,7 +1098,7 @@ describe("the follow pipeline", () => {
     s.stop();
   });
 
-  it("batches for five minutes, triages, tells important items and stores digest ones", async () => {
+  it("batches for five minutes, triages, tells important items and stores the others", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest", e3: "ignore" } });
     await s
@@ -1127,41 +1119,12 @@ describe("the follow pipeline", () => {
     expect(s.turns[0]).toContain("line for e1");
     expect(s.turns[0]).not.toContain("e2");
     expect(await s.items.owedToConcierge()).toEqual([]);
-    // The digest owes both kept items: the important one the Concierge had, and e2.
-    expect((await s.items.owedToDigest()).map((i) => i.eventId)).toEqual(["e1", "e2"]);
+    // Both kept items are stored: the important one the Concierge had, and e2.
+    expect((await undelivered(s)).map((i) => i.eventId)).toEqual(["e1", "e2"]);
     // A repeat of a stored event is not triaged again.
     await fire(s, "e1");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.triaged).toHaveLength(1);
-    s.stop();
-  });
-
-  it("gives every item to the next digest, important ones first, and offers each once", async () => {
-    rs.useFakeTimers();
-    const s = setup({ triage: { e3: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    for (const id of ["e1", "e2", "e3"]) await fire(s, id);
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect(s.turns).toHaveLength(1);
-    expect(s.turns[0]).toContain("line for e1");
-    expect(s.turns[0]).toContain("line for e2");
-    // The important ones are not offered again with the next batch.
-    await fire(s, "e4");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect(s.turns[1]).toContain("line for e4");
-    expect(s.turns[1]).not.toContain("line for e1");
-
-    const digest = await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(digest).toMatchObject({ status: "ok", data: { items: 4 } });
-    const turn = s.turns.at(-1)!;
-    expect(turn).toContain('delivery="digest"');
-    // Every item, told or not, with the important ones first and marked.
-    for (const id of ["e1", "e2", "e4"]) {
-      expect(turn).toMatch(new RegExp(`important="true"[^>]*>line for ${id}<`));
-    }
-    expect(turn.indexOf("line for e4")).toBeLessThan(turn.indexOf("line for e3"));
-    expect(turn).not.toMatch(/important="true"[^>]*>line for e3</);
-    expect(await s.items.owedToDigest()).toEqual([]);
     s.stop();
   });
 
@@ -1224,7 +1187,7 @@ describe("the follow pipeline", () => {
     expect(prompt).not.toContain("your_pr_closed");
     expect(prompt).not.toContain("your");
     expect(prompt).not.toContain("A different source's label");
-    expect(await s.items.owedToDigest()).toMatchObject([
+    expect(await undelivered(s)).toMatchObject([
       {
         kind: "Pull requests merged or closed",
         line: "Pull requests merged or closed: Fix it",
@@ -1233,26 +1196,6 @@ describe("the follow pipeline", () => {
     expect(s.turns[0]).toContain("Pull requests merged or closed: Fix it");
     expect(s.turns[0]).toContain('kind="Pull requests merged or closed"');
     expect(s.turns[0]).not.toContain("your_pr_closed");
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.turns.at(-1)).toContain('kind="Pull requests merged or closed"');
-    expect(s.turns.at(-1)).not.toContain("your_pr_closed");
-    s.stop();
-  });
-
-  it("counts a digest's overflow by kind", async () => {
-    rs.useFakeTimers();
-    const ids = Array.from({ length: 41 }, (_, i) => `closed-${i}`);
-    const s = setup({ triage: Object.fromEntries(ids.map((id) => [id, "digest" as const])) });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    for (const id of ids) await fire(s, id, { kind: "your_pr_closed", addressedTo: "other" });
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    const owed = await s.items.owedToDigest();
-    expect(owed).toHaveLength(41);
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.turns.at(-1)).toContain(
-      '<more source="github" kind="Pull requests merged or closed" count="36"/>',
-    );
-    expect(s.turns.at(-1)).not.toContain("your_pr_closed");
     s.stop();
   });
 
@@ -1277,12 +1220,10 @@ describe("the follow pipeline", () => {
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     const prompt = s.prompts[0]!;
     expect(prompt).toContain('"kind": "your_pr_closed"');
-    expect(await s.items.owedToDigest()).toMatchObject([
+    expect(await undelivered(s)).toMatchObject([
       { kind: "your_pr_closed", line: "your_pr_closed: Fix it" },
     ]);
     expect(s.turns[0]).toContain('kind="your_pr_closed"');
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.turns.at(-1)).toContain('kind="your_pr_closed"');
     s.stop();
   });
 
@@ -1322,37 +1263,26 @@ describe("the follow pipeline", () => {
     // The important turn failed: e1 is still owed to the Concierge.
     expect(s.turns).toHaveLength(1);
     expect((await s.items.owedToConcierge()).map((i) => i.eventId)).toEqual(["e1"]);
-    // So does the digest: nothing is marked digested.
-    expect(await s.action("core:concierge_digest").execute({}, {} as never)).toEqual({
-      status: "ok",
-      data: { items: 0 },
-    });
-    expect((await s.items.owedToDigest()).map((i) => i.eventId)).toEqual(["e1", "e2"]);
-    // Once turns run again, the retry delivers e1 and the digest takes both.
+    expect((await undelivered(s)).map((i) => i.eventId)).toEqual(["e1", "e2"]);
+    // Once turns run again, the retry delivers e1.
     s.turnFails.on = false;
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(await s.items.owedToConcierge()).toEqual([]);
-    expect(await s.action("core:concierge_digest").execute({}, {} as never)).toEqual({
-      status: "ok",
-      data: { items: 2 },
-    });
+    expect(s.turns.at(-1)).toContain("line for e1");
     s.stop();
   });
 
-  it("keeps each following turn's input in its trace, labelled", async () => {
+  it("labels an important turn's input and replies, and pushes with an alert", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
     await s.following().follow({ source: "github", target: "acme/widgets" });
     await fire(s, "e1");
     await fire(s, "e2");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.inputLabels).toEqual(["Following · important (1)", "Following · digest (2)"]);
+    expect(s.inputLabels).toEqual(["Following · important (1)"]);
     // The replies are labelled with where the turn came from.
-    expect(s.inputSources).toEqual([
-      { type: "following", name: expect.any(String) },
-      { type: "digest", name: null },
-    ]);
+    expect(s.inputSources).toEqual([{ type: "following", name: expect.any(String) }]);
+    expect(s.pushLevels).toEqual(["active"]);
     s.stop();
   });
 
@@ -1375,70 +1305,6 @@ describe("the follow pipeline", () => {
     expect(s.turns[0]).toContain("line for e2");
     expect(s.turns[0]).not.toContain("line for e1");
     expect(await s.items.owedToConcierge()).toEqual([]);
-    s.stop();
-  });
-
-  it("pushes an important turn's message with an alert and a digest's without one", async () => {
-    rs.useFakeTimers();
-    const s = setup({ triage: { e2: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await fire(s, "e1");
-    await fire(s, "e2");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.pushLevels).toEqual(["active", "passive"]);
-    s.stop();
-  });
-
-  it("hands the owed digest to the Concierge at a digest time, and an empty one when none is owed", async () => {
-    const s = setup({ triage: { e1: "digest" } });
-    const digest = s.action("core:concierge_digest");
-    expect(await digest.execute({}, {} as never)).toEqual({ status: "ok", data: { items: 0 } });
-    // Nothing new still makes one digest turn, so the guardian hears so.
-    expect(s.turns).toHaveLength(1);
-    expect(s.turns[0]).toContain('delivery="digest" count="0"');
-    s.turns.length = 0;
-    await s.items.add(
-      [
-        {
-          eventId: "e1",
-          source: "gmail",
-          kind: "new_mail",
-          target: "me@example.com",
-          decision: "digest",
-          reason: "cc",
-          line: "Ana cc'd you on the offsite plan",
-          url: null,
-        },
-      ],
-      new Date(),
-    );
-    expect(await digest.execute({}, {} as never)).toEqual({ status: "ok", data: { items: 1 } });
-    expect(s.turns[0]).toContain('delivery="digest" count="1"');
-    expect(s.turns[0]).toContain("Ana cc'd you on the offsite plan");
-    expect(await s.items.owedToDigest()).toEqual([]);
-    s.stop();
-  });
-
-  it("keeps one digest routine per digest time while anything is followed", async () => {
-    const s = setup();
-    const digestKeys = () =>
-      [...s.routines.values()]
-        .map((r) => r.key)
-        .filter((k) => k?.startsWith("concierge-digest:"))
-        .sort();
-    expect(digestKeys()).toEqual([]);
-    await s.following().follow({ source: "gmail" });
-    expect(digestKeys()).toEqual(["concierge-digest:09:00", "concierge-digest:18:00"]);
-    const routine = [...s.routines.values()].find((r) => r.key === "concierge-digest:09:00")!;
-    expect(routine).toMatchObject({
-      actionName: "core:concierge_digest",
-      trigger: { type: "schedule", localTime: "09:00", tzMode: "floating", rrule: "FREQ=DAILY" },
-    });
-    await s.following().setRules({ digestTimes: ["08:00"] });
-    expect(digestKeys()).toEqual(["concierge-digest:08:00"]);
-    await s.following().unfollow("gmail", "");
-    expect(digestKeys()).toEqual([]);
     s.stop();
   });
 });
@@ -1584,166 +1450,6 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  describe("digest per chat", () => {
-    /** One digest-class item in the calendar chat (e1) and one in the main chat (e2). */
-    const withItemsInTwoChats = async () => {
-      rs.useFakeTimers();
-      const s = setup({ triage: { e1: "digest", e2: "digest" } });
-      s.calling.chat = "calendar";
-      await s.following().follow({ source: "github", target: "acme/widgets" });
-      s.calling.chat = null;
-      await s.following().follow({ source: "github", target: "acme/other" });
-      await fire(s, "e1", "acme/widgets");
-      await fire(s, "e2", "acme/other");
-      await rs.advanceTimersByTimeAsync(5 * 60_000);
-      s.turnChats.length = 0;
-      s.turns.length = 0;
-      s.inputLabels.length = 0;
-      s.pushLevels.length = 0;
-      return s;
-    };
-    const digest = (s: ReturnType<typeof setup>) =>
-      s.action("core:concierge_digest").execute({}, {} as never);
-    /** The digest turn sent to one chat. */
-    const turnIn = (s: ReturnType<typeof setup>, chatId: string) =>
-      s.turns[s.turnChats.indexOf(chatId)] ?? "";
-
-    it("sends each chat the digest of its own follows, flat, and marks them all", async () => {
-      const s = await withItemsInTwoChats();
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 2 } });
-      expect([...s.turnChats].sort()).toEqual(["calendar", "concierge"]);
-      const calendar = turnIn(s, "calendar");
-      const main = turnIn(s, "concierge");
-      expect(calendar).toContain("line for e1");
-      expect(calendar).not.toContain("line for e2");
-      expect(calendar).toContain('delivery="digest" count="1"');
-      expect(main).toContain("line for e2");
-      expect(main).not.toContain("line for e1");
-      expect(main).toContain('delivery="digest" count="1"');
-      expect(calendar + main).not.toContain("<chat");
-      expect(s.inputLabels).toEqual(["Following · digest (1)", "Following · digest (1)"]);
-      expect(s.pushLevels).toEqual(["passive", "passive"]);
-      expect(await s.items.owedToDigest()).toEqual([]);
-      s.stop();
-    });
-
-    it.each([
-      ["a turn that does not run to its end", "ends"],
-      ["a turn that throws", "throws"],
-    ] as const)("leaves only that chat's items owed after %s", async (_name, how) => {
-      const s = await withItemsInTwoChats();
-      s.failingChats[how].add("calendar");
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 1 } });
-      expect([...s.turnChats].sort()).toEqual(["calendar", "concierge"]);
-      expect((await s.items.owedToDigest()).map((i) => i.eventId)).toEqual(["e1"]);
-      // The next digest brings only what is still owed, to the chat it belongs to.
-      s.failingChats[how].clear();
-      s.turnChats.length = 0;
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 1 } });
-      expect(s.turnChats).toEqual(["calendar"]);
-      expect(await s.items.owedToDigest()).toEqual([]);
-      s.stop();
-    });
-
-    it("sends the main chat one empty digest when nothing is owed, however many chats follow", async () => {
-      const s = await withItemsInTwoChats();
-      await digest(s);
-      s.turnChats.length = 0;
-      s.turns.length = 0;
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 0 } });
-      expect(s.turnChats).toEqual(["concierge"]);
-      expect(s.turns[0]).toContain('delivery="digest" count="0"');
-      s.stop();
-    });
-
-    it("sends the main chat no digest when only a topic chat has items", async () => {
-      rs.useFakeTimers();
-      const s = setup({ triage: { e1: "digest" } });
-      s.calling.chat = "calendar";
-      await s.following().follow({ source: "github", target: "acme/widgets" });
-      await fire(s, "e1", "acme/widgets");
-      await rs.advanceTimersByTimeAsync(5 * 60_000);
-      s.turnChats.length = 0;
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 1 } });
-      expect(s.turnChats).toEqual(["calendar"]);
-      s.stop();
-    });
-
-    /** A no-response note for task `id` in a chat's next digest. */
-    const noResponseNote = (id: string): DigestTaskNotes => ({
-      text: `<task_review>\n<ended_no_response task="${id}" title="Flights"/>\n</task_review>`,
-      noResponse: [id],
-    });
-
-    it("gives a chat with only task notes a digest turn that lists them", async () => {
-      const s = setup();
-      s.taskNotes.set("calendar", noResponseNote("t1"));
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 0 } });
-      // Something is owed in the calendar chat, so the main chat gets no empty digest.
-      expect(s.turnChats).toEqual(["calendar"]);
-      expect(turnIn(s, "calendar")).toContain('<ended_no_response task="t1"');
-      expect(s.taskNotes.size).toBe(0);
-      s.stop();
-    });
-
-    it("gives the main chat its task notes when only another chat has items", async () => {
-      rs.useFakeTimers();
-      const s = setup({ triage: { e1: "digest" } });
-      s.calling.chat = "calendar";
-      await s.following().follow({ source: "github", target: "acme/widgets" });
-      await fire(s, "e1", "acme/widgets");
-      await rs.advanceTimersByTimeAsync(5 * 60_000);
-      s.turnChats.length = 0;
-      s.turns.length = 0;
-      s.taskNotes.set("concierge", noResponseNote("t1"));
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 1 } });
-      expect([...s.turnChats].sort()).toEqual(["calendar", "concierge"]);
-      expect(turnIn(s, "concierge")).toContain('delivery="digest" count="0"');
-      expect(turnIn(s, "concierge")).toContain('<ended_no_response task="t1"');
-      s.stop();
-    });
-
-    it.each([
-      ["a turn that does not run to its end", "ends"],
-      ["a turn that throws", "throws"],
-    ] as const)("keeps a chat's task notes for the next digest after %s", async (_name, how) => {
-      const s = setup();
-      const note = noResponseNote("t1");
-      s.taskNotes.set("calendar", note);
-      s.failingChats[how].add("calendar");
-      await digest(s);
-      expect(s.taskNotes.get("calendar")).toBe(note);
-      s.failingChats[how].clear();
-      s.turnChats.length = 0;
-      await digest(s);
-      expect(s.turnChats).toContain("calendar");
-      expect(s.taskNotes.size).toBe(0);
-      s.stop();
-    });
-
-    it("sends exactly one empty digest, to the main chat, when nothing is owed and no chat has notes", async () => {
-      const s = setup();
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 0 } });
-      expect(s.turnChats).toEqual(["concierge"]);
-      expect(s.turns[0]).toContain('delivery="digest" count="0"');
-      expect(s.turns[0]).not.toContain("task_review");
-      s.stop();
-    });
-
-    it("sends an archived chat's items to the main chat, in its one digest", async () => {
-      const s = await withItemsInTwoChats();
-      s.liveChats.delete("calendar");
-      expect(await digest(s)).toEqual({ status: "ok", data: { items: 2 } });
-      expect(s.turnChats).toEqual(["concierge"]);
-      expect(s.turns[0]).toContain('delivery="digest" count="2"');
-      expect(s.turns[0]).toContain("line for e1");
-      expect(s.turns[0]).toContain("line for e2");
-      expect(s.inputLabels).toEqual(["Following · digest (2)"]);
-      expect(await s.items.owedToDigest()).toEqual([]);
-      s.stop();
-    });
-  });
-
   it("moves a retired chat's follows and owed items to the main chat", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e1: "digest" } });
@@ -1751,10 +1457,10 @@ describe("follows in several Concierge chats", () => {
     await s.following().follow({ source: "github", target: "acme/widgets" });
     await fire(s, "e1", "acme/widgets");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect((await s.items.owedToDigest()).map((i) => i.chatId)).toEqual(["calendar"]);
+    expect((await undelivered(s)).map((i) => i.chatId)).toEqual(["calendar"]);
     expect(await s.following().moveToMainChat("calendar")).toBe(1);
     expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "concierge", main: true });
-    expect((await s.items.owedToDigest()).map((i) => i.chatId)).toEqual([null]);
+    expect((await undelivered(s)).map((i) => i.chatId)).toEqual([null]);
     s.stop();
   });
 
@@ -1964,7 +1670,7 @@ describe("follows in several Concierge chats", () => {
     return s;
   };
 
-  it("tells a visitor's follow only to them, and digests it in their main chat at their times", async () => {
+  it("tells a visitor's follow only to them, in their main chat", async () => {
     rs.useFakeTimers();
     const s = withAnn(setup({ triage: { e1: "important", e2: "digest" } }));
     s.calling.chat = annMain;
@@ -1980,21 +1686,8 @@ describe("follows in several Concierge chats", () => {
     expect(s.turnChats).toEqual([annMain]);
     expect(s.turns.at(-1)).toContain("line for e1");
 
-    // Her digest routines are her own, and only her digest holds her items.
-    const digestKeys = [...s.routines.values()]
-      .map((r) => r.key)
-      .filter((k) => k?.startsWith("concierge-digest:"))
-      .sort();
-    expect(digestKeys).toEqual([
-      `concierge-digest:${annMain}:09:00`,
-      `concierge-digest:${annMain}:18:00`,
-    ]);
-    s.turnChats.length = 0;
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.turns.at(-1)).not.toContain("line for e2");
-    await s.action("core:concierge_digest").execute({ owner: ANN }, {} as never);
-    expect(s.turnChats.at(-1)).toBe(annMain);
-    expect(s.turns.at(-1)).toContain("line for e2");
+    expect((await undelivered(s, ANN)).map((i) => i.eventId)).toEqual(["e1", "e2"]);
+    expect(await undelivered(s)).toEqual([]);
     s.stop();
   });
 
@@ -2024,26 +1717,16 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  it("fixes a visitor's digest to their own zone, rebuilt when it changes, and floats the guardian's", async () => {
+  it("moves a visitor's schedules with their zone", async () => {
     const s = withAnn(setup());
     await s.following().follow({ source: "github", target: "acme/widgets" });
     s.calling.chat = annMain;
     await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
     s.calling.chat = null;
-    const triggerOf = (key: string) => [...s.routines.values()].find((r) => r.key === key)?.trigger;
     await s.following().setTimezone(ANN, "Asia/Shanghai");
-    expect(triggerOf(`concierge-digest:${annMain}:09:00`)).toMatchObject({
-      tzMode: "fixed",
-      tzid: "Asia/Shanghai",
-      localTime: "09:00",
-    });
+    await s.following().setTimezone(ANN, "Asia/Shanghai");
     await s.following().setTimezone(ANN, "Europe/Paris");
-    expect(triggerOf(`concierge-digest:${annMain}:09:00`)).toMatchObject({
-      tzMode: "fixed",
-      tzid: "Europe/Paris",
-    });
-    expect(triggerOf("concierge-digest:09:00")).toMatchObject({ tzMode: "floating" });
-    // Their scheduled tasks move with them; the guardian's float on their own.
+    // Told once for each change. The guardian's float on their own.
     expect(s.movedZones).toEqual([
       [ANN, "Asia/Shanghai"],
       [ANN, "Europe/Paris"],
@@ -2051,14 +1734,12 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  it("makes each digest act for the person whose Concierge it serves, and a follow watcher for no one", async () => {
+  it("makes a follow watcher act for no one", async () => {
     const s = withAnn(setup());
     await s.following().follow({ source: "github", target: "acme/widgets" });
     s.calling.chat = annMain;
     await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
     s.calling.chat = null;
-    expect(s.creators.get(`concierge-digest:${annMain}:09:00`)).toEqual({ owner: ANN });
-    expect(s.creators.get("concierge-digest:09:00")).toEqual({ owner: "guardian" });
     const watchers = [...s.creators].filter(([key]) => key?.startsWith("concierge-follow:"));
     expect(watchers.length).toBeGreaterThan(0);
     for (const [, creator] of watchers) expect(creator).toEqual({ kind: "anonymous" });
@@ -2079,7 +1760,7 @@ describe("follows in several Concierge chats", () => {
     await fire(s, "e1");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turnChats).toEqual([annMain]);
-    expect(await s.items.owedToDigest()).toEqual([]);
+    expect(await undelivered(s)).toEqual([]);
     s.stop();
   });
 
@@ -2094,8 +1775,8 @@ describe("follows in several Concierge chats", () => {
     await s.following().unfollow("github", "acme/widgets", ANN);
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turnChats).toEqual([annMain]);
-    expect((await s.items.owedToDigest(ANN)).map((i) => i.chatId)).toEqual([annMain]);
-    expect(await s.items.owedToDigest()).toEqual([]);
+    expect((await undelivered(s, ANN)).map((i) => i.chatId)).toEqual([annMain]);
+    expect(await undelivered(s)).toEqual([]);
     s.stop();
   });
 
@@ -2347,7 +2028,7 @@ describe("delivery", () => {
     s.stop();
   });
 
-  it("keeps an important item of a follow told only in the digest for the digest", async () => {
+  it("starts no turn for an important item of a follow told only in the brief", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
     await s.following().follow({
@@ -2359,24 +2040,22 @@ describe("delivery", () => {
     await fire(s, "e2");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.triaged).toEqual([["e1", "e2"]]);
-    // No important turn: the item waits for the digest, important first.
+    // No important turn: the brief reads the item itself.
     expect(s.turns).toEqual([]);
     expect(await s.items.owedToConcierge()).toEqual([]);
-    // Triage reads it as told only once the digest told it.
+    // Triage reads it as told only once a brief told it.
     const toldBefore = () => JSON.parse(s.prompts.at(-1)!.split("\n\n")[2]!).recentlyTold;
     await fire(s, "e3");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(toldBefore()).toEqual([]);
-    const digest = await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(digest).toMatchObject({ status: "ok", data: { items: 3 } });
-    expect(s.turns.at(-1)).toMatch(/line for e1[\s\S]*line for e2/);
+    await s.items.settledEvents(GUARDIAN_OWNER, ["e1", "e3"], new Date());
     await fire(s, "e4");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(toldBefore()).toHaveLength(2);
     s.stop();
   });
 
-  it("tells an important item of a follow with no digest at once, and delivers nothing else", async () => {
+  it("tells an important item of a follow left out of the brief at once, and delivers nothing else", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
     await s.following().follow({
@@ -2389,8 +2068,8 @@ describe("delivery", () => {
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turns).toHaveLength(1);
     expect(s.turns[0]).toContain("line for e1");
-    // Neither item is owed to the digest: e1 was told, e2 had nowhere to go.
-    expect(await s.items.owedToDigest()).toEqual([]);
+    // Neither item waits: e1 was told, e2 had nowhere to go.
+    expect(await undelivered(s)).toEqual([]);
     s.stop();
   });
 
@@ -2414,75 +2093,6 @@ describe("delivery", () => {
     expect(s.turns).toHaveLength(1);
     expect(s.turns[0]).toContain("Not classified:");
     expect(await s.items.owedToConcierge()).toEqual([]);
-    expect([...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"))).toEqual(
-      [],
-    );
-    s.stop();
-  });
-
-  it("keeps a held now-only item when its follow becomes digest-only", async () => {
-    rs.useFakeTimers();
-    rs.setSystemTime(new Date("2026-12-15T23:00:00Z"));
-    const s = setup();
-    await s.following().setRules({ quietHours: { start: "00:00", end: "23:59" } });
-    await s
-      .following()
-      .follow({ source: "github", target: "acme/widgets", delivery: { now: true, digest: false } });
-    await fire(s, "e1");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect(s.turns).toEqual([]);
-    expect((await s.items.owedToConcierge()).map((i) => i.eventId)).toEqual(["e1"]);
-    await s.following().configure({
-      source: "github",
-      target: "acme/widgets",
-      delivery: { now: false, digest: true },
-    });
-    await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(s.turns.at(-1)).toContain("line for e1");
-    s.stop();
-  });
-
-  it("removes digest schedules when only disabled owed items remain", async () => {
-    rs.useFakeTimers();
-    const s = setup({ triage: { e1: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await fire(s, "e1");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    await s
-      .following()
-      .configure({ source: "github", target: "acme/widgets", delivery: { digest: false } });
-    expect([...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"))).toEqual(
-      [],
-    );
-    s.stop();
-  });
-
-  it("schedules no digest for a person whose follows all have it off", async () => {
-    const s = setup();
-    await s.following().follow({ source: "gmail", delivery: { now: true, digest: false } });
-    const digests = () =>
-      [...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"));
-    expect(digests()).toEqual([]);
-    await s.following().configure({ source: "gmail", delivery: { digest: true } });
-    expect(digests().length).toBeGreaterThan(0);
-    s.stop();
-  });
-
-  it("leaves out of the digest the items a follow kept before its digest was turned off", async () => {
-    rs.useFakeTimers();
-    const s = setup({ triage: { e1: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await fire(s, "e1");
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect((await s.items.owedToDigest()).map((i) => i.eventId)).toEqual(["e1"]);
-    await s.following().configure({
-      source: "github",
-      target: "acme/widgets",
-      delivery: { digest: false },
-    });
-    const digest = await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(digest).toMatchObject({ status: "ok", data: { items: 0 } });
-    expect(await s.items.owedToDigest()).toEqual([]);
     s.stop();
   });
 });
@@ -2527,35 +2137,6 @@ describe("a retired source", () => {
     // A second check finds nothing left to end, and says nothing again.
     await s.restore();
     expect(s.said).toHaveLength(2);
-    s.stop();
-  });
-
-  it("keeps the digest of an owner whose last follow ended until their items are delivered", async () => {
-    rs.useFakeTimers();
-    const catalog = { current: sources() };
-    const s = setup({ catalogRef: catalog, triage: { e1: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await s.action("core:concierge_follow_event").execute(
-      {
-        source: "github",
-        target: "acme/widgets",
-        eventName: "provider:event:github.pull_request",
-        __triggerPayload: { keep: true, id: "e1" },
-      },
-      {} as never,
-    );
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    catalog.current = retired([{ source: "github", label: "GitHub" }]);
-    await s.restore();
-    const digests = () =>
-      [...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"));
-    // The follow is gone, but its item is still owed: the digest stays.
-    expect(digests().length).toBeGreaterThan(0);
-    const digest = await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(digest).toMatchObject({ status: "ok", data: { items: 1 } });
-    await rs.advanceTimersByTimeAsync(0);
-    expect(digests()).toEqual([]);
-    rs.useRealTimers();
     s.stop();
   });
 
@@ -2607,34 +2188,6 @@ describe("whether a source can be followed now", () => {
   });
 });
 
-it("cannot recreate a migrated owner's paused digest or bypass the new ledger through the legacy action", async () => {
-  const s = setup();
-  s.settings.set("conciergeBriefs", {
-    version: 1,
-    cutoff: Date.now(),
-    owners: {
-      guardian: {
-        phase: "active",
-        plan: {
-          status: "ready",
-          morning: { time: "09:00", enabled: false },
-          evening: { time: "18:00", enabled: false },
-        },
-        old: [],
-      },
-    },
-  });
-  await s.following().follow({ source: "gmail" });
-  await s.restore();
-  expect([...s.routines.values()].some((row) => row.key?.startsWith("concierge-digest:"))).toBe(
-    false,
-  );
-  const before = s.turns.length;
-  await s.action("core:concierge_digest").execute({ owner: "guardian" }, {} as never);
-  expect(s.turns.length).toBe(before);
-  s.stop();
-});
-
 it("explicitly revokes a retired backlog permission without touching another owner's snapshot", async () => {
   const s = setup();
   s.settings.set("conciergeRetiredDelivery", {
@@ -2648,74 +2201,6 @@ it("explicitly revokes a retired backlog permission without touching another own
   expect(s.settings.get(FOLLOW_SETTINGS_KEY)).toMatchObject({
     "visitor:ann": { "github:acme/widgets": { ended: true } },
   });
-  s.stop();
-});
-
-it("names on a follow row only the digest times that still run", async () => {
-  const s = setup();
-  s.calling.chat = "calendar";
-  await s.following().follow({ source: "gmail" });
-  s.calling.chat = null;
-  const old = [...s.routines.values()].filter((row) => row.key?.startsWith("concierge-digest:"));
-  const timing = async () =>
-    (await s.following().followsIn!("calendar", GUARDIAN_OWNER)).map((r) => [
-      r.digestTimes,
-      r.nextAt,
-    ]);
-  // An owner who kept an older schedule: their digest routines still run, at
-  // the times the routines say. One runs every week, which apps cannot call daily.
-  const next = Date.now() + 3_600_000;
-  const daily = old.find((row) => row.key === "concierge-digest:18:00")!;
-  daily.trigger = { ...daily.trigger, localTime: "19:30", rrule: "FREQ=DAILY;INTERVAL=1" } as never;
-  daily.nextRunAt = new Date(next);
-  const weekly = old.find((row) => row.key === "concierge-digest:09:00")!;
-  weekly.trigger = { ...weekly.trigger, rrule: "FREQ=WEEKLY;BYDAY=MO" } as never;
-  weekly.nextRunAt = new Date(next - 60_000);
-  s.settings.set("conciergeBriefs", {
-    version: 1,
-    cutoff: Date.now(),
-    owners: {
-      guardian: {
-        phase: "legacy",
-        plan: { status: "keep_legacy" },
-        old: old.map((row) => ({ id: row.id, key: row.key, enabled: true, trigger: row.trigger })),
-      },
-    },
-  });
-  expect(await timing()).toEqual([[["19:30"], next]]);
-  // The daily brief replaced the digest: its routines are gone, though the rules keep their times.
-  for (const row of old) s.routines.delete(row.id);
-  s.settings.set("conciergeBriefs", {
-    version: 1,
-    cutoff: Date.now(),
-    owners: { guardian: { phase: "active", plan: { status: "ready" }, old: [] } },
-  });
-  expect((await s.following().list()).rules.digestTimes).toEqual(["09:00", "18:00"]);
-  expect(await timing()).toEqual([[[], null]]);
-  s.stop();
-});
-
-it("does not let source synchronization reenable or change a frozen custom legacy schedule", async () => {
-  const s = setup();
-  await s.following().follow({ source: "gmail" });
-  const old = [...s.routines.values()].filter((row) => row.key?.startsWith("concierge-digest:"));
-  for (const row of old) row.enabled = false;
-  s.settings.set("conciergeBriefs", {
-    version: 1,
-    cutoff: Date.now(),
-    owners: {
-      guardian: {
-        phase: "legacy",
-        plan: { status: "keep_legacy" },
-        old: old.map((row) => ({ id: row.id, key: row.key, enabled: false, trigger: row.trigger })),
-      },
-    },
-  });
-  await s.restore();
-  expect(old.every((row) => !s.routines.get(row.id)?.enabled)).toBe(true);
-  await expect(s.following().setRules({ digestTimes: ["07:00"] })).rejects.toThrow(
-    "actual routines",
-  );
   s.stop();
 });
 
@@ -2976,13 +2461,13 @@ describe("collected mail", () => {
       await mail(before, "m1");
       await rs.advanceTimersByTimeAsync(5 * 60_000);
       expect(before.triaged).toEqual([["m1"]]);
-      expect(await before.items.owedToDigest()).toEqual([]);
+      expect(await undelivered(before)).toEqual([]);
       before.crash();
 
       const s = start({ ...options, after: before });
       await rs.advanceTimersByTimeAsync(5 * 60_000);
       expect(s.triaged).toEqual([["m1"]]);
-      expect((await s.items.owedToDigest()).map((item) => item.eventId)).toEqual(["m1"]);
+      expect((await undelivered(s)).map((item) => item.eventId)).toEqual(["m1"]);
       s.stop();
     });
 
@@ -3000,7 +2485,7 @@ describe("collected mail", () => {
       before.crash();
       closeModel(new Error("Rome is shutting down"));
       await rs.advanceTimersByTimeAsync(0);
-      expect(await before.items.owedToDigest()).toEqual([]);
+      expect(await undelivered(before)).toEqual([]);
 
       const s = start({ ...options, after: before });
       await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -3099,9 +2584,9 @@ describe("a source that core sends from", () => {
     expect(await before.core.send("calendar", [meeting("10:00")])).toBe(1);
     await batch();
     expect(before.triaged).toEqual([["calendar:standup:10:00"]]);
-    // In the digest only: no turn of its own.
+    // In the brief only: no turn of its own.
     expect(before.turns).toEqual([]);
-    expect(await before.items.owedToDigest()).toHaveLength(1);
+    expect(await undelivered(before)).toHaveLength(1);
 
     // Listed alone too when asked for as a service.
     for (const args of [{}, { service: "calendar" }]) {

@@ -30,7 +30,8 @@ afterEach(() => {
 async function setup(
   existing = false,
   chats: { id: string; owner: string }[] = [],
-  pausedDigest?: string,
+  /** The old digest times, and whether each is on. */
+  digests: Record<string, boolean> = {},
   digestTimes?: string[],
 ) {
   rs.useFakeTimers();
@@ -38,18 +39,18 @@ async function setup(
   const test = createTestDb();
   closes.push(test.close);
   const routines = new RoutinesRepository(test.db);
-  if (pausedDigest) {
+  for (const [localTime, enabled] of Object.entries(digests)) {
     await routines.create({
       name: "Digest",
-      key: `concierge-digest:${pausedDigest}`,
+      key: `concierge-digest:${localTime}`,
       actionName: "core:concierge_digest",
       args: {},
-      enabled: false,
+      enabled,
       createdBy: { kind: "anonymous" },
       trigger: {
         type: "schedule",
         rrule: "FREQ=DAILY",
-        localTime: pausedDigest,
+        localTime,
         tzid: "America/Los_Angeles",
         tzMode: "floating",
       },
@@ -237,14 +238,34 @@ describe("proactive brief installation and exits", () => {
       times: ["08:00"],
     });
   });
-  it("keeps a complex saved cadence paused until the guardian picks brief times", async () => {
+  it("keeps saved times that fit no brief paused, at the nearest brief times", async () => {
     const s = await setup(true, [], undefined, ["08:00", "11:00", "18:00"]);
-    await expect(s.service.briefSchedules!.configure("guardian", true)).rejects.toThrow(
-      "morning occurrence",
-    );
     expect(await s.service.briefSchedules!.configure("guardian", undefined)).toEqual({
       enabled: false,
-      times: ["08:00", "11:00", "18:00"],
+      times: ["08:00", "18:00"],
+    });
+    expect(await s.service.briefSchedules!.configure("guardian", true)).toEqual({
+      enabled: true,
+      times: ["08:00", "18:00"],
+    });
+  });
+  it.each<{ digests: Record<string, boolean>; says: string[] }>([
+    { digests: { "08:00": true, "13:00": true, "18:30": true }, says: ["改成了每天 08:00、18:30"] },
+    { digests: { "18:00": true }, says: ["改成了每天 09:00、18:00"] },
+    { digests: { "18:00": false }, says: ["简报保持暂停", "以后打开会在每天 09:00、18:00"] },
+  ])("tells the owner of $digests their new times, once", async ({ digests, says }) => {
+    const s = await setup(true, [], digests);
+    const told = () =>
+      s.sayAsRome.mock.calls.map(([, part]) => (part as { content: string }).content);
+    expect(told()).toHaveLength(1);
+    for (const words of says) expect(told()[0]).toContain(words);
+    await s.restart();
+    expect(told()).toHaveLength(1);
+  });
+  it("says that times which fit stay as they were", async () => {
+    const s = await setup(true, [], { "08:15": true, "19:30": true });
+    expect(s.sayAsRome.mock.calls[0]?.[1]).toMatchObject({
+      content: expect.stringContaining("仍按你的设置在 08:15、19:30 运行"),
     });
   });
   it("keeps an enabled schedule even with an old pause question on record", async () => {
@@ -303,7 +324,7 @@ describe("proactive brief installation and exits", () => {
     expect(s.sayAsRome).not.toHaveBeenCalled();
   });
   it("keeps a guardian digest without a creator and remembers its migration across plan loss", async () => {
-    const s = await setup(true, [], "08:00");
+    const s = await setup(true, [], { "08:00": false });
     const daily = () => s.routines.findByKey(briefRoutineKey("guardian"));
     expect(await daily()).toMatchObject({ enabled: false, trigger: { localTime: "08:00" } });
     expect(s.settings.get("conciergeBriefMigrationIntro:guardian")).toBe(true);
@@ -319,8 +340,8 @@ describe("proactive brief installation and exits", () => {
     expect(s.sayAsRome).not.toHaveBeenCalled();
     expect(await daily()).toMatchObject({ enabled: false, trigger: { localTime: "08:00" } });
   });
-  it("keeps a surviving evening routine paused without asking", async () => {
-    const s = await setup(true, [], "18:00");
+  it("keeps a surviving routine paused without asking", async () => {
+    const s = await setup(true, [], { "18:00": false });
     s.settings.delete("conciergeBriefs");
     s.settings.delete("conciergeBriefMigrationIntro:guardian");
     s.sayAsRome.mockClear();
@@ -330,7 +351,7 @@ describe("proactive brief installation and exits", () => {
     expect(s.settings.has("conciergeBriefPauseAsked:guardian")).toBe(false);
     expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
       enabled: false,
-      trigger: { localTime: "18:00" },
+      trigger: { localTime: "09:00", rrule: "FREQ=DAILY;BYHOUR=9,18" },
     });
   });
   it("keeps a requested pause across time changes and restarts without asking", async () => {
@@ -424,7 +445,7 @@ describe("proactive brief installation and exits", () => {
     await s.fire();
     expect(s.messages.size).toBe(1);
     expect(s.turns).toHaveLength(1);
-    expect(await s.mail.owedToDigest()).toEqual([]);
+    expect(await s.mail.undelivered("guardian", [mail!.eventId])).toEqual([]);
   });
 });
 
@@ -485,7 +506,7 @@ it("reads a mail an alert told again as putOff evidence, without telling it twic
     },
   ];
   await s.service.deliverImportant!([row!], "guardian", "main");
-  expect(await s.mail.owedToDigest("guardian")).toHaveLength(0);
+  expect(await s.mail.undelivered("guardian", [row!.eventId])).toEqual([]);
   s.pool.inbox = { deadline: new Date(Date.now() - 60000) };
   const waitingSince = Date.now() - 7200000;
   s.pool.tasks = [

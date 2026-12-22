@@ -439,22 +439,14 @@ export interface ConciergeQuietHours {
 
 /**
  * The guardian's rules for what the Concierge follows, across every source:
- * when the digest of less urgent events comes, and an optional quiet window.
+ * an optional quiet window.
  * How events are batched, and the cap on urgent turns, are fixed in code.
  */
 export interface ConciergeFollowRules {
-  /** When the digest goes to the Concierge each day, `HH:mm` in the guardian's timezone, sorted. */
-  digestTimes: string[];
   /** Urgent events wait until it ends. Off when null. */
   quietHours: ConciergeQuietHours | null;
 }
 
-export const CONCIERGE_FOLLOW_DEFAULT_RULES: ConciergeFollowRules = {
-  digestTimes: ["09:00", "18:00"],
-  quietHours: null,
-};
-/** The most digest times a day. */
-export const CONCIERGE_FOLLOW_MAX_DIGEST_TIMES = 6;
 /** The longest free-text preference a follow keeps. */
 export const CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH = 500;
 
@@ -530,7 +522,7 @@ export interface ConciergeFollowDto {
   preference: string | null;
   /**
    * Where its items go: `now`, an important one is told at once; `digest`,
-   * every one kept goes into the digest. One is always on.
+   * its mail goes into the daily brief. One is always on.
    */
   delivery: ConciergeFollowDelivery;
   /** The Concierge chat its alerts go to. */

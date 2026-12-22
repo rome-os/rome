@@ -2,13 +2,9 @@
 // for all of it. A source is an opaque name here: who sends its items, and
 // what it is, belongs to its sender.
 
-import {
-  CONCIERGE_FOLLOW_DEFAULT_RULES,
-  CONCIERGE_FOLLOW_MAX_DIGEST_TIMES,
-  type ConciergeFollowDelivery,
-  type ConciergeFollowRules,
-} from "@rome/api-types/concierge";
+import { type ConciergeFollowDelivery, type ConciergeFollowRules } from "@rome/api-types/concierge";
 import type { SettingsRepository } from "../db/repositories/settings.js";
+import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import { type ConciergeOwner, GUARDIAN_OWNER } from "../webchat/owner.js";
 import { parseQuietHours } from "./alerts.js";
@@ -67,24 +63,10 @@ export interface StoredFollowing extends ConciergeFollowRules {
   follows: FollowSettings;
 }
 
-const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
-
-/** Digest times as given, checked: 1 to 6 different `HH:mm`, sorted. Null when they do not fit. */
-export function parseDigestTimes(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const times = [...new Set(value)];
-  if (times.length === 0 || times.length > CONCIERGE_FOLLOW_MAX_DIGEST_TIMES) return null;
-  if (!times.every((t): t is string => typeof t === "string" && HHMM.test(t))) return null;
-  return times.sort();
-}
-
 /** The rules as stored, with the defaults for anything missing or out of bounds. */
 export function parseFollowRules(value: unknown): ConciergeFollowRules {
   const stored = recordOf(value);
-  return {
-    digestTimes: parseDigestTimes(stored.digestTimes) ?? CONCIERGE_FOLLOW_DEFAULT_RULES.digestTimes,
-    quietHours: parseQuietHours(stored.quietHours),
-  };
+  return { quietHours: parseQuietHours(stored.quietHours) };
 }
 
 const recordOf = (value: unknown): Record<string, unknown> =>
@@ -235,6 +217,19 @@ export async function readFollowing(
       ? parseSettings(follows)
       : settingsOfLegacyFollows(following, await settings.get<unknown>(RETIRED_KEY)),
   };
+}
+
+/** Where an owner is: the guardian's time zone setting, a visitor's reported zone, else the guardian's. */
+export async function timezoneOfOwner(
+  settings: Pick<SettingsRepository, "get">,
+  owner: ConciergeOwner,
+  stored?: StoredFollowing,
+): Promise<string> {
+  if (owner !== GUARDIAN_OWNER) {
+    const zone = (stored ?? (await readFollowing(settings))).people?.[owner]?.timezone;
+    if (zone) return zone;
+  }
+  return resolveGuardianTimezone(settings);
 }
 
 export type FollowStore = ReturnType<typeof createFollowStore>;

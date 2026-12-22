@@ -4,15 +4,15 @@ How an event from a service the guardian follows reaches the Concierge, and the 
 
 Following itself knows no service, connection or mail. A sender in Rome core gives it items with `send`, and it keeps, grades and delivers them. Three parts stand around it:
 
-- **Following** (`concierge/following.ts`) holds the inbox, triage, delivery, digests and each person's settings.
+- **Following** (`concierge/following.ts`) holds the inbox, triage, delivery and each person's settings.
 - **Service follows** (`concierge/service-follows.ts`) holds what the Concierge can follow at the connected services, and turns their events into items.
 - **The mail collector** (`concierge/mail-collector.ts`) reads each mail of a mailbox someone follows, and sends it to Following.
 
-The phone's calendar is a source core itself sends from: [calendar changes](../personal-data.md#calendar-changes) go straight to `send`, told at once and never in a digest.
+The phone's calendar is a source core itself sends from: [calendar changes](../personal-data.md#calendar-changes) go straight to `send`, told at once.
 
 `pnpm lint:imports` keeps the first from importing the others.
 
-Following grades individual events and tells the important ones. [Proactive briefs](concierge-briefs.md) read their mail from the mailbox, and take only marks from Following: what was told, and what triage ignored. A migrated owner uses the shared publication ledger for immediate mail and briefs. The digest path below applies only to an owner whose custom schedule cannot be mapped without changing their choices.
+Following grades individual events and tells the important ones. [Proactive briefs](concierge-briefs.md) read their mail from the mailbox, and take only marks from Following: what was told, and what triage ignored. Immediate mail and briefs share one publication ledger.
 
 ## Flow
 
@@ -43,19 +43,18 @@ flowchart TD
         Engine["Routine engine"]
         Mail["Mail collector<br/><i>core:mail, answers each mail</i>"]
         Follow["Follow routine<br/><i>one per followed event, not mail</i>"]
-        DigestRoutine["Digest routine<br/><i>at digest times</i>"]
         Others["Other consumers<br/><i>Code Review, defer</i>"]
         Services["Service follows<br/><i>makes an item of each event</i>"]
         subgraph Following["Following"]
             Inbox["Inbox<br/><i>stored on arrival,<br/>five-minute batches</i>"]
             Triage["Triage<br/><i>medium-tier model, no tools</i>"]
             Important["Important"]
-            Store["Follow items store<br/><i>owed to the digest</i>"]
+            Store["Follow items store<br/><i>what triage kept, and what was told</i>"]
             Ignore["Ignore<br/><i>logged with a reason</i>"]
         end
         Turn["Concierge turn<br/><i>quiet, triaged lines only</i>"]
     end
-    Chat["Concierge chat<br/><i>the follow's, for alerts and digest</i>"]
+    Chat["Concierge chat<br/><i>the follow's</i>"]
 
     GH --> Relay
     GM --> GG --> Relay
@@ -65,7 +64,6 @@ flowchart TD
     Relay --> Ingest --> Bus --> Engine
     Bus --> Mail
     Engine --> Follow
-    Engine --> DigestRoutine
     Engine --> Others
     Follow -. calls .-> Normalize
     Mail -. calls .-> Pull
@@ -77,8 +75,6 @@ flowchart TD
     Triage --> Ignore
     Important -- now --> Turn
     Important -- also --> Store
-    DigestRoutine -- reads --> Store
-    Store --> Turn
     Turn --> Chat
     Turn -. follow, unfollow .-> Catalog
     Turn -. follow, unfollow .-> Watch
@@ -87,7 +83,7 @@ flowchart TD
     classDef conn fill:#E1F5EE,stroke:#0F6E56,color:#085041
     classDef core fill:#EEEDFE,stroke:#534AB7,color:#3C3489
     class Catalog,Watch,Ingest,Normalize,MailWatch,Pull conn
-    class Bus,Engine,Mail,Follow,Services,DigestRoutine,Others,Inbox,Triage,Important,Store,Ignore,Turn core
+    class Bus,Engine,Mail,Follow,Services,Others,Inbox,Triage,Important,Store,Ignore,Turn core
 ```
 
 Solid lines carry an event. Dashed lines are calls to the connection: to normalize, to list what can be followed, and to subscribe.
@@ -113,7 +109,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 - **Nothing outside a service's kind names the service.** A service's events, how to subscribe, what a raw event means and how to reach the account come from the connection's watch provider. Service follows never branch on a service, and a new service is one more adapter in the connection's registry. [ADR](../adrs/watch-specifics-in-the-connection.md), [amended](../adrs/act-and-watch-live-in-core.md)
 - **A source can take over another one's follows.** Only a provider shipped with Rome may claim one: Connections' own providers, and until the Connector app is removed, that app. A provider an app made outside Rome declares never may. A watch section that lists a gone source in `replaces` gets that source's follows at the next follow check, after boot and then periodically: each keeps its chat, owner and preference, and the kinds and options the new source has. A source with no target follows the account it reads, so its follows wait until it reads one, take that account, and an owner keeps one. The old routines go and the new source's are made. Core's Gmail source (`google`) replaces Composio's Gmail (`gmail`). Raw event routines and `defer` waits on the old source's events are not rewritten.
-- **A provider ends follows only by saying so.** It lists a source no one may follow any more under `retires`, and keeps delivering its events for other consumers. At the next follow check, each follow of a retired source ends with its routines, and its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language: which follows ended, and that owed items still come in the next digest, which runs until nothing is owed. A source missing from a provider's list is never retired, since a provider that fails to answer lists none. Only a provider shipped with Rome may retire a source: Connections' own providers, and until the Connector app is removed, that app. Taking a source off the list lets it be followed again; its old follows do not come back.
+- **A provider ends follows only by saying so.** It lists a source no one may follow any more under `retires`, and keeps delivering its events for other consumers. At the next follow check, each follow of a retired source ends with its routines, and its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language: which follows ended. A source missing from a provider's list is never retired, since a provider that fails to answer lists none. Only a provider shipped with Rome may retire a source: Connections' own providers, and until the Connector app is removed, that app. Taking a source off the list lets it be followed again; its old follows do not come back.
 - **Service follows find watch providers through Connections, never by app name.** An app made outside Rome that still declares `watchProvider` is followed only if it owns all four actions it names, since they run as the Concierge. Core's own mail is such a provider, answered in the process (`concierge/mail-source.ts`). Not yet true: the sources that the Connector app watches are still found in its manifest. [ADR](../adrs/act-and-watch-live-in-core.md)
 - **The event bus carries the raw event.** The connection normalizes non-mail events when a follow routine asks, with that follow's account and kinds. Mail uses the [collector](mail-collection.md), core's `core:mail` consumer, which reads each mail of a followed mailbox through its connection and sends it to Following. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
 - **An event that names only ids is read in full by the connection,** such as a mail, through the connected account. For a follow routine, a failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered. Mail is tried again until it is collected.
@@ -124,16 +120,15 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 ### Triage decides importance, and the Concierge decides what to say
 
 - **Triage reads the item, the follow's choices as words, its preference and what was told recently.** It has no tools and answers important, digest or ignore per event. Its prompt states goals and names no service, labels are descriptions it weighs, not rules, and when unsure it answers digest.
-- **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now. The digest of a follow goes to the same chat.
+- **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now.
 - **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
-- **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the digest. With `digest` on, every kept item goes into the digest; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
-- **An unmapped custom schedule retains its digest path.** A digest runs at every digest time, and each chat with items gets its own. Every important and digest item of a follow with `digest` on goes into the next digest of its chat, told or not, important items first. A chat that is archived or gone hands its items to the main chat. A chat whose tasks have something to bring up again, such as one that ended for no response, gets a digest with them even when it has no items. A chat with nothing new and no such task gets no digest, and the main chat gets an empty one when nothing is new anywhere. The Concierge tells what is new: an item it already told is not news.
-- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events go to the digest. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again. A failed digest turn leaves only its chat's items, and what it had to say about its tasks, owed for the next digest.
+- **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the brief. With `digest` on, the [daily brief](concierge-briefs.md) reads the mailbox; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
+- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
 
 ### Limits apply to Concierge turns, not to events
 
-- **Important turns have an hourly cap,** past which important items wait for the digest. Quiet hours hold important turns until the window ends.
-- **The guardian changes following only through the Concierge in chat.** Follows, kinds, options, preferences, digest times and quiet hours have no other way to change.
+- **Important turns have an hourly cap,** past which important items wait for the brief. Quiet hours hold important turns until the window ends.
+- **The guardian changes following only through the Concierge in chat.** Follows, kinds, options, preferences and quiet hours have no other way to change.
 
 ### Text from outside Rome is data
 

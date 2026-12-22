@@ -270,8 +270,6 @@ describe("TaskSchedules", () => {
     expect(await checks.inChat("concierge")).toMatchObject([
       { taskId: "task-1", at: at(13, 4, 25), recurring: true },
     ]);
-    // A schedule's runs are no checks the Concierge put off.
-    expect(await checks.timesScheduled(["task-1"])).toEqual(new Map());
   });
 
   it("skips only the next run when its check is cancelled, then runs again", async () => {

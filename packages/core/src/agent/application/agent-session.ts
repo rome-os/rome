@@ -1921,7 +1921,7 @@ async function openSession(
       ...(skipsChatgptApps(setup.source.definition) || onConnection
         ? { chatgptApps: false as const }
         : {}),
-      // The Concierge runs alert and digest turns with limited tools in the
+      // The Concierge runs alert and brief turns with limited tools in the
       // same session, and so does a chat on a connection a community account's.
       ...(setup.source.definition.policy?.delegatesWork || onConnection
         ? { imageReader: false as const }

@@ -894,7 +894,7 @@ describe("Routines API", () => {
     expect(row).toBeDefined();
   });
 
-  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either, but not a legacy digest", async () => {
+  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either", async () => {
     const own = [
       {
         id: "follow",
@@ -918,9 +918,7 @@ describe("Routines API", () => {
       },
       { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
     ];
-    // An owner whose custom schedule stayed on the digest path keeps it as a routine.
-    const legacy = { id: "digest", key: "concierge-digest:21:30", name: "Digest at 21:30" };
-    for (const row of [...own, legacy, { id: "mine", key: null, name: "Water the plants" }]) {
+    for (const row of [...own, { id: "mine", key: null, name: "Water the plants" }]) {
       await testDb.db.insert(routines).values({
         ...row,
         enabled: true,
@@ -950,7 +948,6 @@ describe("Routines API", () => {
         .sort();
     expect(await listAs({ kind: "guardian", userId: "g", via: "cookie" })).toEqual([
       ["brief", "brief"],
-      ["digest", null],
       ["held", "brief"],
       ["mine", null],
     ]);
@@ -958,19 +955,9 @@ describe("Routines API", () => {
       await listAs({ kind: "visitor", accountId: "ann", email: "ann@example.com" } as SessionActor),
     ).toEqual([
       ["anonymous-brief", "brief"],
-      ["digest", null],
       ["mine", null],
       ["visitor-brief", "brief"],
     ]);
-    for (const enabled of [false, true]) {
-      const patch = await app.request("/routines/digest", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
-      });
-      expect(patch.status).toBe(200);
-      expect(((await patch.json()) as { enabled: boolean }).enabled).toBe(enabled);
-    }
 
     for (const { id } of own) {
       for (const body of [{ enabled: false }, { name: "Mine now" }]) {

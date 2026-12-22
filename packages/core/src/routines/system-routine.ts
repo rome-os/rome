@@ -1,9 +1,6 @@
 // Rome's own routines: the ones core makes to watch a follow's events and
 // run each owner's daily briefs. Each carries out a record kept elsewhere, so
-// none is the guardian's to pause, rename or delete as a routine. A digest
-// routine is not one of them: an owner whose custom schedule stayed on the
-// digest path when briefs came in pauses and resumes it as a routine, since
-// brief_configure only turns it off. The Routines page shows the daily briefs,
+// none is the guardian's to pause, rename or delete as a routine. The Routines page shows the daily briefs,
 // read-only, and leaves a follow's routines out. The Tasks list shows a follow
 // and the daily briefs as what they are.
 // docs/domains/chats.md#task-list
