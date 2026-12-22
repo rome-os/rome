@@ -110,7 +110,7 @@ export async function changeRoutine(
     return {
       status: "refused",
       error:
-        "This routine follows the Concierge's own records, which decide what it runs and when. Change a task's schedule with chat_update, a follow with core:concierge_following_configure, and briefs with brief_configure.",
+        "This routine follows the Concierge's own records, which decide what it runs and when. Change a task's schedule with chat_update, and briefs with brief_configure.",
     };
   }
 

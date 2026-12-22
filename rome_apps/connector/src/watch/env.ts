@@ -11,14 +11,6 @@ import type { ComposioEnv, WatchEnv } from "./types.js";
 function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
   const composio = new Composio(deps.appContext);
   return {
-    accounts: async () => {
-      const listed = await composio.accounts();
-      if (!listed.ready) return [];
-      return listed.accounts.map((account) => ({
-        toolkit: account.toolkit.toLowerCase(),
-        status: account.status.toUpperCase(),
-      }));
-    },
     // A check answers `active` only when every trigger is armed; arming
     // answers `created` when it armed any.
     async ensureTriggers(service, specs, dryRun) {

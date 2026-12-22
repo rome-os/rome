@@ -48,7 +48,7 @@ const runsLimit = z
 export const readRoutines = agentTool({
   name: "system:read_routines",
   description:
-    "See the guardian's routines, one routine, or one of its runs, as the Routines page shows them. Use it when someone asks what routines there are, what a routine does and when it runs, whether it ran, failed or is due, or why a run failed. With no id it lists every routine with what it runs, when, whether it is on and how its latest run went. With a routineId it returns that routine in full with its recent runs, newest first. With a routineId and a runId it returns that run with every action it ran. It also lists Rome's own routines, marked with what they carry out under `system` (collector, follow or brief): the Routines page leaves them out, and they are not paused, renamed or deleted as routines, so read them to tell why mail or a brief did not come",
+    "See the guardian's routines, one routine, or one of its runs, as the Routines page shows them. Use it when someone asks what routines there are, what a routine does and when it runs, whether it ran, failed or is due, or why a run failed. With no id it lists every routine with what it runs, when, whether it is on and how its latest run went. With a routineId it returns that routine in full with its recent runs, newest first. With a routineId and a runId it returns that run with every action it ran. It also lists Rome's own routines, which run the daily briefs, marked `brief` under `system`: they are not paused, renamed or deleted as routines, so read them to tell why a brief did not come",
   sideEffects: "read-only",
   input: z.object({
     routineId: routineId

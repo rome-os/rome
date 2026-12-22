@@ -16,7 +16,7 @@ Browse by surface:
 - [`host-execution.md`](host-execution.md) — How system actions delegate privileged jobs to a Linux host service and preserve its authorization boundary.
 - [`concierge.md`](concierge.md) — How one Concierge talks in its main and topic chats, hands work to task chats, and sends each result and alert to the chat that should hear it.
 - [`concierge-activity.md`](concierge-activity.md) — How Rome works out what each Concierge chat is doing from facts it holds, and tells only that chat's owner.
-- [`concierge-following.md`](concierge-following.md) — How an event from a followed service reaches the Concierge through its connection and triage, and the rules that keep service differences in the connection.
+- [`concierge-following.md`](concierge-following.md) — How an event from a followed mailbox, or from core itself, reaches the Concierge through triage, and the rules that keep service differences in the connection.
 - [`observability.md`](observability.md) — The OTEL → Collector → ClickHouse pipeline, required telemetry attributes, and the dev-vs-prod topology split.
 
 - [GitHub watch](github-watch.md) — How Rome hears of events on GitHub, how a consumer subscribes, and where GitHub posts.

@@ -4,7 +4,6 @@ import { createTestDb, type TestDb } from "../test/db.js";
 import { newTriggerError } from "./create.js";
 import { RESUME_SESSION_ACTION } from "./defer.js";
 import { pauseRetiredEventRoutines, retiredEventNotice } from "./retired-event-routines.js";
-import { FOLLOW_KEY_PREFIX } from "./synced-routine-key.js";
 import type { EventBusTrigger } from "./types.js";
 import { updateRoutine } from "./update.js";
 
@@ -28,8 +27,8 @@ afterEach(() => testDb.close());
 
 const create = (
   trigger: EventBusTrigger,
-  { actionName = "system:summon", key }: { actionName?: string; key?: string } = {},
-) => routines.create({ name: "Notion comments", trigger, actionName, args: {}, key });
+  { actionName = "system:summon" }: { actionName?: string } = {},
+) => routines.create({ name: "Notion comments", trigger, actionName, args: {} });
 const enabled = async (id: string) => (await routines.findById(id))?.enabled;
 
 describe("routines on a retired event", () => {
@@ -49,9 +48,8 @@ describe("routines on a retired event", () => {
     expect(await enabled(linear)).toBe(true);
   });
 
-  it("leaves a defer wait to its trigger and a follow's routine to its follow", async () => {
+  it("leaves a defer wait to its trigger", async () => {
     const wait = await create({ ...COMMENT, once: true }, { actionName: RESUME_SESSION_ACTION });
-    const follow = await create(COMMENT, { key: `${FOLLOW_KEY_PREFIX}notion:x:y` });
     await pauseRetiredEventRoutines({
       routines,
       tell: async () => {
@@ -59,7 +57,6 @@ describe("routines on a retired event", () => {
       },
     });
     expect(await enabled(wait)).toBe(true);
-    expect(await enabled(follow)).toBe(true);
   });
 
   it("keeps one whose owner could not be told, for the next boot", async () => {

@@ -39,8 +39,26 @@ export interface ClaimedEvent {
   publishAttempts: number;
 }
 
+/** Owed a publish, and due for an attempt at `now`. */
+const dueAt = (now: Date) =>
+  and(
+    isNull(emittedEvents.publishedAt),
+    lt(emittedEvents.publishAttempts, MAX_PUBLISH_ATTEMPTS),
+    or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
+  );
+
 export class EventsRepo {
   constructor(private readonly db: AppDbContext) {}
+
+  /** Whether any event is owed a publish and due for an attempt. */
+  async hasOwed(now: Date): Promise<boolean> {
+    const rows = await this.db.connection
+      .select({ eventId: emittedEvents.eventId })
+      .from(emittedEvents)
+      .where(dueAt(now))
+      .limit(1);
+    return rows.length > 0;
+  }
 
   /**
    * Returns true when the event was inserted; false when it was a no-op
@@ -76,11 +94,7 @@ export class EventsRepo {
    * UPDATE alone.
    */
   async claimNextUnpublished(now: Date): Promise<ClaimedEvent | null> {
-    const due = and(
-      isNull(emittedEvents.publishedAt),
-      lt(emittedEvents.publishAttempts, MAX_PUBLISH_ATTEMPTS),
-      or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
-    );
+    const due = dueAt(now);
     const oldest = this.db.connection
       .select({ eventId: emittedEvents.eventId })
       .from(emittedEvents)

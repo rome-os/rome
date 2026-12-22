@@ -1,0 +1,11 @@
+name: connector_publish_owed
+type: custom
+description: |
+  Publish the stored events that are still owed to Rome's event bus. The app
+  calls it itself, at start and then every minute while an event is owed.
+entry: ./index.ts
+visibility: explicit
+complexity: simple
+speed: fast
+reliability: high
+sideEffects: write

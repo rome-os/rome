@@ -42,7 +42,10 @@ export interface FollowSetting extends ConciergeFollowDelivery {
    * there: restoring that chat can move it back. Dropped once it moves again.
    */
   movedFrom?: string;
-  /** What a service's watch provider takes, kept for service-follows.ts alone. */
+  /**
+   * What a follow of a service other than a mailbox kept. None can be followed
+   * any more, so only one that service-follows.ts has yet to end or move has it.
+   */
   service?: { account: string; kinds: string[]; options: Record<string, unknown> };
 }
 
@@ -126,6 +129,32 @@ const parseSettings = (value: unknown): FollowSettings =>
 /** The mailboxes followed before {@link FOLLOW_SETTINGS_KEY}, whose options were guidance alone. */
 const MAILBOXES = new Set(["google", "microsoft"]);
 
+/** What triage reads of a mailbox while the person's own words say nothing. */
+export const MAIL_GUIDANCE = ["Mail sent to: Me, or with me in cc"];
+
+/**
+ * What a mail follow with options says without them: the ones the person chose
+ * go into their own words, and the default one stays guidance.
+ */
+export function wordsOfMailOptions(
+  preference: string | null,
+  options: Record<string, unknown>,
+): Pick<FollowSetting, "preference" | "guidance"> {
+  const directly = options.recipients === "to";
+  const senders = stringsOf(options.vipSenders).filter((sender) => sender.trim());
+  return {
+    preference:
+      [
+        preference,
+        directly ? "Mail sent to: Me directly" : null,
+        senders.length > 0 ? `Always tell me about these senders: ${senders.join(", ")}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n") || null,
+    ...(directly ? {} : { guidance: MAIL_GUIDANCE }),
+  };
+}
+
 /**
  * The follows kept before {@link FOLLOW_SETTINGS_KEY}, as settings. A
  * mailbox's options go into the person's own words, except the default one,
@@ -141,8 +170,6 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
     const mailbox = MAILBOXES.has(source);
     const kinds = stringsOf(f.kinds);
     const options = recordOf(f.options);
-    const directly = options.recipients === "to";
-    const senders = stringsOf(options.vipSenders).filter((sender) => sender.trim());
     const mine = (settings[wordsOf(f.owner) ?? GUARDIAN_OWNER] ??= {});
     const own = `${source}:${target}`;
     let named = mailbox || target === f.account ? source : own;
@@ -156,16 +183,9 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
       ...parseDelivery(f.delivery),
       ...(kinds.length === 0 ? { off: true } : {}),
       ...(ended ? { ended: true } : {}),
-      preference: mailbox
-        ? [
-            wordsOf(f.preference),
-            directly ? "Mail sent to: Me directly" : null,
-            senders.length > 0 ? `Always tell me about these senders: ${senders.join(", ")}` : null,
-          ]
-            .filter(Boolean)
-            .join("\n")
-        : f.preference,
-      guidance: mailbox && !directly ? ["Mail sent to: Me, or with me in cc"] : [],
+      ...(mailbox
+        ? wordsOfMailOptions(wordsOf(f.preference), options)
+        : { preference: f.preference }),
       target,
       chat: f.chat,
       createdAt: f.createdAt,

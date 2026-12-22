@@ -60,19 +60,11 @@ actions:
   - actions/connector-github-subscribe
   - actions/connector-github-unsubscribe
   - actions/connector-event-ensure
-  - actions/connector-watch-sources
-  - actions/connector-watch-ensure
-  - actions/connector-watch-normalize
-  - actions/connector-watch-release
+  - actions/connector-publish-owed
 
-# What this app's connections let Rome watch. Core discovers watch providers
-# from this declaration and never names the app; the Concierge's following
-# reads the connectors, kinds and options through `sources`.
-watchProvider:
-  sources: connector_watch_sources
-  ensure: connector_watch_ensure
-  normalize: connector_watch_normalize
-  release: connector_watch_release
+hooks:
+  # Publishes the stored events that are still owed to the bus.
+  - hooks/app-started
 
 # Events this app delivers on the bus. A `defer` on one of them calls
 # `ensureAction` to subscribe first.

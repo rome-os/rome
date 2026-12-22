@@ -11,6 +11,7 @@ import {
   isResolvedApp,
   type ResolvedApp,
 } from "./state.js";
+import { withoutSessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import { wrapHookSpan } from "../telemetry.js";
 import { loadAppHook } from "./hook-loader.js";
@@ -222,12 +223,16 @@ function dispatch(loaded: LoadedAppStartedHook): void {
     return;
   }
 
+  // The hook works for the app, not for whoever enabled it, and a timer it
+  // starts keeps this context.
   void Promise.resolve()
     .then(() =>
-      runWithHookInvocationContext(decision.nextContext, () =>
-        wrapHookSpan(APP_STARTED_HOOK_NAME, hookTelemetryAttrs(decision), async () => {
-          await loaded.hook.onAppStarted(structuredClone(loaded.event));
-        }),
+      withoutSessionActor(() =>
+        runWithHookInvocationContext(decision.nextContext, () =>
+          wrapHookSpan(APP_STARTED_HOOK_NAME, hookTelemetryAttrs(decision), async () => {
+            await loaded.hook.onAppStarted(structuredClone(loaded.event));
+          }),
+        ),
       ),
     )
     .catch((err: unknown) => {

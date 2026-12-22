@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import { parse as parseYaml } from "yaml";
-import { EVENT_ADAPTERS, adapterForEvent, retiredSources } from "./registry.js";
+import { EVENT_ADAPTERS, adapterForEvent } from "./registry.js";
 
 interface EventSource {
   events: string;
@@ -37,18 +37,8 @@ describe("the declared events", () => {
   });
 });
 
-describe("retired sources", () => {
-  it("lists every source as retired, with its label", () => {
-    expect(retiredSources()).toEqual([
-      { source: "googlecalendar", label: "Google Calendar" },
-      { source: "linear", label: "Linear" },
-      { source: "stripe", label: "Stripe" },
-      { source: "github", label: "GitHub" },
-      { source: "notion", label: "Notion" },
-    ]);
-  });
-
-  it("keeps a retired source's events reaching a defer", () => {
+describe("the adapter of an event", () => {
+  it("is the one whose source delivers it", () => {
     for (const { source, events } of EVENT_ADAPTERS)
       for (const event of events) expect(adapterForEvent(event)?.source).toBe(source);
   });
@@ -62,18 +52,13 @@ describe("retired sources", () => {
 describe("dispatch through the registry", () => {
   const read = (path: string) => readFile(fileURLToPath(new URL(path, import.meta.url)), "utf-8");
 
-  it("leaves the watch actions and the shared code naming no source", async () => {
+  it("leaves the event action and the shared code naming no source", async () => {
     const files = [
-      "../actions/connector-watch-sources/index.ts",
-      "../actions/connector-watch-ensure/index.ts",
-      "../actions/connector-watch-normalize/index.ts",
-      "../actions/connector-watch-release/index.ts",
       "../actions/connector-event-ensure/index.ts",
       "./env.ts",
       "./registry.ts",
       "./types.ts",
       "./shared/composio.ts",
-      "./shared/composio-services.ts",
     ];
     for (const file of files) {
       const code = (await read(file))
