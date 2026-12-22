@@ -8,6 +8,8 @@ Following itself knows no service, connection or mail. A sender in Rome core giv
 - **Service follows** (`concierge/service-follows.ts`) holds what the Concierge can follow at the connected services, and turns their events into items.
 - **The mail collector** (`source-records/collector.ts`) reads and stores each mail, then sends it to Following.
 
+The phone's calendar is a source core itself sends from: [calendar changes](../personal-data.md#calendar-changes) go straight to `send`, told at once and never in a digest.
+
 `pnpm lint:imports` keeps the first from importing the others.
 
 Following grades individual events and tells the important ones. [Proactive briefs](concierge-briefs.md) read their mail from the mailbox, and take only marks from Following: what was told, and what triage ignored. A migrated owner uses the shared publication ledger for immediate mail and briefs. The digest path below applies only to an owner whose custom schedule cannot be mapped without changing their choices.

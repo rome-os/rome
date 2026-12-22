@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import type { Item, Pull, PullAsk, PullWindow } from "../connections/pull.js";
+import type { Item, Pull, PullAsk, PullRead, PullWindow } from "../connections/pull.js";
+import { gmailPull } from "../connections/gmail/pull.js";
+import { GmailUsage } from "../connections/gmail/usage.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import { createTestDb } from "../test/db.js";
@@ -31,6 +33,10 @@ const itemOf = (id: string, at = NOW - HOUR): Item => ({
   hints: { from: "Ana <ana@x.io>", addressedTo: "direct", labels: [] },
 });
 
+/** What a read answers for these mails. */
+const readOf = (...items: Item[]): PullRead[] =>
+  items.map((item) => ({ id: item.id, version: item.version, state: [], item }));
+
 /** A mailbox that holds `ids`, newest first, as Gmail lists: ids alone, one page each. */
 function mailbox(pages: string[][], over: Partial<Pull> = {}) {
   const asks: (PullAsk & PullWindow)[] = [];
@@ -51,7 +57,7 @@ function mailbox(pages: string[][], over: Partial<Pull> = {}) {
     },
     read: async (ids) => {
       reads.push(...ids);
-      return ids.filter((id) => !id.startsWith("deleted")).map((id) => itemOf(id));
+      return readOf(...ids.filter((id) => !id.startsWith("deleted")).map((id) => itemOf(id)));
     },
     ...over,
   };
@@ -140,6 +146,44 @@ describe("the mail of a scheduled brief", () => {
     expect(mail.gaps).toEqual([]);
   });
 
+  it("reads a mail through Gmail's own pull", async () => {
+    const answers: Record<string, unknown> = {
+      "/profile": { emailAddress: "Me@x.io" },
+      "/messages": { messages: [{ id: "a" }] },
+      "/messages/a": {
+        id: "a",
+        threadId: "t",
+        labelIds: ["INBOX"],
+        internalDate: String(NOW - HOUR),
+        snippet: "The van comes at ten",
+        payload: {
+          headers: [
+            { name: "Subject", value: "Move on Friday" },
+            { name: "From", value: "Ana <ana@x.io>" },
+          ],
+        },
+      },
+    };
+    const pull = gmailPull(async (path, query) => {
+      const place = String(query?.q ?? "").startsWith("-in:inbox") ? {} : undefined;
+      return {
+        status: 200,
+        headers: {},
+        data: place ?? answers[path.replace("/gmail/v1/users/me", "")],
+      };
+    }, new GmailUsage());
+    const mail = await readBriefMail(setup({ google: pull }).deps, context);
+    expect(mail.gaps).toEqual([]);
+    expect(mail.mails).toMatchObject([
+      {
+        eventId: "google:me@x.io:a",
+        at: NOW - HOUR,
+        title: "Move on Friday",
+        summary: "The van comes at ten",
+      },
+    ]);
+  });
+
   it("asks for the follow by the address the mailbox names, not the grant's", async () => {
     const s = setup({ google: mailbox([[]]).pull });
     await readBriefMail(s.deps, context);
@@ -186,7 +230,7 @@ describe("the mail of a scheduled brief", () => {
   it("does not read what was in a mailbox before it was followed", async () => {
     const box = mailbox([["new", "before"]], {
       read: async (ids) =>
-        ids.map((id) => itemOf(id, id === "before" ? NOW - HOUR - 1 : NOW - HOUR)),
+        readOf(...ids.map((id) => itemOf(id, id === "before" ? NOW - HOUR - 1 : NOW - HOUR))),
     });
     const s = setup({ google: box.pull });
     // Read by an earlier brief, then unfollowed, and followed again an hour ago.
@@ -252,7 +296,7 @@ describe("the mail of a scheduled brief", () => {
     const box = mailbox([ids], {
       read: async (part) => {
         if (++calls > 1) throw new Error("HTTP 500");
-        return part.map((id) => itemOf(id));
+        return readOf(...part.map((id) => itemOf(id)));
       },
     });
     const mail = await readBriefMail(setup({ google: box.pull }).deps, context);

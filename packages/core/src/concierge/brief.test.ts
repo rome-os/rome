@@ -276,3 +276,12 @@ it("does not put the following day's facts into an evening brief held past midni
     ).map((item) => item.id),
   ).toEqual(["today"]);
 });
+
+it("calls an alert by its kind, not mail", () => {
+  const moved = candidate("a", { kind: "Calendar event changed", facts: "Moved to 3 PM" });
+  const alert = briefPrompt([moved], { ...context, slot: "now" });
+  expect(alert).toContain('"kind":"Calendar event changed"');
+  expect(alert).not.toContain("important_mail");
+  expect(alert).not.toContain("Important mail");
+  expect(briefPrompt([moved], context)).toContain('"source":"important_mail"');
+});

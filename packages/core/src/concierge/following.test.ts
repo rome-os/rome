@@ -3099,15 +3099,17 @@ describe("a source that core sends from", () => {
     expect(before.turns).toEqual([]);
     expect(await before.items.owedToDigest()).toHaveLength(1);
 
-    const own = async (s: ReturnType<typeof setup>) =>
-      (
-        (await s.action("core:concierge_following_list").execute({}, {} as never)) as {
-          data: { own?: unknown[] };
-        }
-      ).data.own;
-    expect(await own(before)).toMatchObject([
-      { source: "calendar", label: "Calendar", on: true, now: false, digest: true },
-    ]);
+    // Listed alone too when asked for as a service.
+    for (const args of [{}, { service: "calendar" }]) {
+      expect(
+        await before.action("core:concierge_following_list").execute(args, {} as never),
+      ).toMatchObject({
+        status: "ok",
+        data: {
+          own: [{ source: "calendar", label: "Calendar", on: true, now: false, digest: true }],
+        },
+      });
+    }
     await before.following().configure({ source: "calendar", preference: "Only with others." });
     await before.following().unfollow("calendar", "");
     before.crash();
