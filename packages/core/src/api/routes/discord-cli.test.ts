@@ -6,7 +6,7 @@ import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
 
 const SETUP_KEYS = {
-  new: "discord",
+  new: "discord_app",
   existing: "discord-1",
 } as const;
 
@@ -29,7 +29,7 @@ function appWith(
         execute || opts.activeSetup === "existing" || opts.botState
           ? ({
               find: (service: string) =>
-                service === "discord"
+                service === "discord_app"
                   ? [
                       {
                         id: "discord-1",
@@ -261,9 +261,9 @@ describe("Discord CLI loopback broker routes", () => {
           channelRecords: {
             byId: (id: string) =>
               ({
-                "discord-2": { connectionKind: "discord", connectionId: "conn-2" },
+                "discord-2": { connectionKind: "discord_app", connectionId: "conn-2" },
                 "telegram-1": { connectionKind: "telegram", connectionId: "conn-2" },
-                "discord-3": { connectionKind: "discord", connectionId: "conn-gone" },
+                "discord-3": { connectionKind: "discord_app", connectionId: "conn-gone" },
               })[id] as never,
           },
         },
@@ -284,43 +284,25 @@ describe("Discord CLI loopback broker routes", () => {
       expect(invoked).toEqual([expected]);
     });
 
-    it("acts as Rome's own bot when it is the only one, and for its own channels", async () => {
+    // A stored channel of the removed `discord` kind names no bot of today's.
+    it.each([
+      ["conn-old"],
+      [null],
+    ])("acts as Rome's bot for a channel the guardian's own Discord bot left (%s)", async (connectionId) => {
       const invoked: string[] = [];
-      const routes = discordCliRoutes(
-        {
-          connectionRegistry: {
-            find: (kind: string) =>
-              kind === "discord_app"
-                ? [bot("app-1", invoked)]
-                : kind === "discord"
-                  ? [bot("conn-1", invoked)]
-                  : [],
-          } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
-          channelRecords: {
-            byId: (id: string) =>
-              ({ "app-chat": { connectionKind: "discord_app", connectionId: "app-1" } })[
-                id
-              ] as never,
-          },
-        },
-        "127.0.0.1",
-      );
-      await routes.request("/_internal/discord/auth", {
-        headers: { "x-rome-channel": "app-chat" },
-      });
-      expect(invoked).toEqual(["app-1"]);
-
-      const onlyOwn: string[] = [];
       const response = await discordCliRoutes(
         {
           connectionRegistry: {
-            find: (kind: string) => (kind === "discord_app" ? [bot("app-1", onlyOwn)] : []),
+            find: (kind: string) => (kind === "discord_app" ? [bot("app-1", invoked)] : []),
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
+          channelRecords: {
+            byId: () => ({ connectionKind: "discord", connectionId }) as never,
+          },
         },
         "127.0.0.1",
-      ).request("/_internal/discord/auth");
+      ).request("/_internal/discord/auth", { headers: { "x-rome-channel": "discord" } });
       expect(response.status).toBe(200);
-      expect(onlyOwn).toEqual(["app-1"]);
+      expect(invoked).toEqual(["app-1"]);
     });
 
     it("never acts as another bot for a Discord channel whose bot is gone", async () => {
@@ -340,13 +322,13 @@ describe("Discord CLI loopback broker routes", () => {
         {
           setupManager: {
             activeFor: (idOrKind: string, grant: string) =>
-              idOrKind === "discord" && grant === "bot" ? "setup-1" : null,
+              idOrKind === "discord_app" && grant === "bot" ? "setup-1" : null,
           } as NonNullable<ApiDeps["setupManager"]>,
           connectionRegistry: {
             find: () => [bot("conn-1", invoked)],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
-            byId: () => ({ connectionKind: "discord", connectionId: null }) as never,
+            byId: () => ({ connectionKind: "discord_app", connectionId: null }) as never,
           },
         },
         "127.0.0.1",

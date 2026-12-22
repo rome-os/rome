@@ -507,10 +507,6 @@
     "zhCN": "断开失败。",
     "zhTW": "中斷連線失敗。"
   },
-  "settings:channels.discord.routing.addAllBound": {
-    "zhCN": "所有可见频道都已绑定 — 请在上方编辑现有行进行修改。",
-    "zhTW": "所有可見頻道都已綁定 — 請在上方編輯現有項目以修改。"
-  },
   "settings:channels.discordApp.disconnectConfirmBody": {
     "zhCN": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。",
     "zhTW": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。"

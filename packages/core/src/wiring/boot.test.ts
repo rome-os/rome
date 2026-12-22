@@ -33,13 +33,13 @@ describe("claimChannels", () => {
     await claimChannels(testDb.db, records, accounts, [
       { id: "c1", connectionKind: "feishu" },
       { id: "c2", connectionKind: "telegram" },
-      { id: "c3", connectionKind: "discord" },
+      { id: "c3", connectionKind: "discord_app" },
       { id: "c4", connectionKind: "email" },
     ]);
 
     expect(records.byConnection("c1")?.id).toBe("feishu");
     expect(records.byConnection("c2")?.id).toBe("telegram");
-    expect(records.byConnection("c3")?.id).toBe("discord");
+    expect(records.byConnection("c3")?.id).toBe("discord_app");
     // They answered as main before accounts took agents. An email account
     // takes no agent, and a recorded Connection already has its account.
     expect(accounts.added).toEqual(

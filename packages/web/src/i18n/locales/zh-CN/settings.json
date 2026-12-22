@@ -264,11 +264,6 @@
           "title": "你的领英"
         }
       },
-      "discord": {
-        "bot": {
-          "titleFallback": "智能体的 Discord 账号"
-        }
-      },
       "slack_app": {
         "bot": {
           "title": "Slack 里的 Rome"
@@ -700,43 +695,6 @@
     "telegramUser": {
       "fallbackName": "Telegram 用户",
       "disconnectFailedFallback": "断开 Telegram 用户账号失败。"
-    },
-    "discord": {
-      "title": "Discord",
-      "guardianLinked": "你的 Discord 账号已绑定为守护者。",
-      "botTokenLabel": "机器人 Token",
-      "botTokenPlaceholder": "在此粘贴你的机器人 Token",
-      "routing": {
-        "title": "频道路由",
-        "channelHeader": "频道",
-        "agentHeader": "Agent",
-        "main": "main（默认）",
-        "noBindings": "暂无频道绑定。在 Discord 目标频道里运行 /channel agent set <name>。",
-        "loading": "加载中…",
-        "save": "保存",
-        "clear": "清除",
-        "saving": "保存中…",
-        "saved": "已保存",
-        "saveError": "保存失败：",
-        "remove": "删除绑定",
-        "removing": "删除中…",
-        "removeConfirm": "确定删除此频道的绑定？可信发件人将回落到 main。",
-        "removeConfirmYes": "删除",
-        "removeConfirmNo": "取消",
-        "stale": "已保存，但列表可能已过期 — 请重新加载刷新。",
-        "addButton": "+ 新增绑定",
-        "addTitle": "新增 频道 → agent 绑定",
-        "addChannelPlaceholder": "选择 Discord 频道…",
-        "addAgentPlaceholder": "选择 agent…",
-        "addSubmit": "新增",
-        "adding": "新增中…",
-        "addCancel": "取消",
-        "addPickBoth": "请同时选择频道和 agent。",
-        "addAllBound": "所有可见频道都已绑定 — 请在上方编辑现有行进行修改。",
-        "addDiscordOffline": "Discord 未连接。请先在上方连接账号以填充列表。",
-        "suggestionsTitle": "应用建议",
-        "suggestionFromApp": "{{app}} 建议把某个 Discord 频道路由到"
-      }
     },
     "feishu": {
       "title": "飞书",

@@ -264,11 +264,6 @@
           "title": "Your LinkedIn"
         }
       },
-      "discord": {
-        "bot": {
-          "titleFallback": "Your agent's Discord account"
-        }
-      },
       "slack_app": {
         "bot": {
           "title": "Rome in your Slack"
@@ -700,43 +695,6 @@
     "telegramUser": {
       "fallbackName": "Telegram user",
       "disconnectFailedFallback": "Failed to disconnect Telegram user account."
-    },
-    "discord": {
-      "title": "Discord",
-      "guardianLinked": "Your Discord account is linked as guardian.",
-      "botTokenLabel": "Bot token",
-      "botTokenPlaceholder": "Paste your bot token here",
-      "routing": {
-        "title": "Channel routing",
-        "channelHeader": "Channel",
-        "agentHeader": "Agent",
-        "main": "main (default)",
-        "noBindings": "No channel bindings yet. In Discord, run /channel agent set <name> in the target channel.",
-        "loading": "Loading…",
-        "save": "Save",
-        "clear": "Clear",
-        "saving": "Saving…",
-        "saved": "Saved",
-        "saveError": "Failed to save: ",
-        "remove": "Remove binding",
-        "removing": "Removing…",
-        "removeConfirm": "Remove the binding for this channel? It will fall back to main on the trusted path.",
-        "removeConfirmYes": "Remove",
-        "removeConfirmNo": "Cancel",
-        "stale": "Saved, but the list may be out of date — reload to refresh.",
-        "addButton": "+ Add binding",
-        "addTitle": "Add a channel → agent binding",
-        "addChannelPlaceholder": "Pick a Discord channel…",
-        "addAgentPlaceholder": "Pick an agent…",
-        "addSubmit": "Add",
-        "adding": "Adding…",
-        "addCancel": "Cancel",
-        "addPickBoth": "Pick both a channel and an agent first.",
-        "addAllBound": "Every discoverable channel already has a binding — edit one above to rebind.",
-        "addDiscordOffline": "Discord isn't connected. Connect the account above to populate this list.",
-        "suggestionsTitle": "App suggestions",
-        "suggestionFromApp": "{{app}} suggests routing a Discord channel to"
-      }
     },
     "feishu": {
       "title": "Feishu",

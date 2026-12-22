@@ -57,11 +57,9 @@ describe("connection about", () => {
   });
 
   it("names a bot's account once it has a name", () => {
-    expect(kindAbout("discord", "en")?.lines[0]).toBe(
-      "Reply when people message this account in your servers",
-    );
-    expect(accountAbout("discord", { name: "Rome", handle: "@rome" }, "en")?.lines[0]).toBe(
-      "Reply when people message Rome in your servers",
+    expect(kindAbout("telegram", "en")?.lines[0]).toBe("Reply when people message this account");
+    expect(accountAbout("telegram", { name: "Rome", handle: "@rome" }, "en")?.lines[0]).toBe(
+      "Reply when people message Rome",
     );
     expect(kindAbout("telegram", "zh-CN")?.lines[0]).toBe("有人给这个账号发消息时自动回复");
     expect(accountAbout("telegram", { name: null, handle: "@rome_bot" }, "zh-CN")?.lines[0]).toBe(

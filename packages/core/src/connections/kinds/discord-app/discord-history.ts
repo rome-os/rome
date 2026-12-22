@@ -3,7 +3,7 @@
  * it holds messages Rome never heard. A thread is a chat of its own on
  * Discord, read by its own id, and a message a thread was opened from names
  * that thread. A message read here is described as the same message heard
- * live is (`DiscordAdapter.dispatchMessage`), so a reader can tell the two
+ * live is (`messageOf`, adapter.ts), so a reader can tell the two
  * are one. Contract: `TalkHistory` (connections/types.ts).
  */
 
@@ -75,8 +75,8 @@ export interface WireMessage {
   flags?: number;
 }
 
-/** What a read needs of Discord: a GET of a REST route. It rejects as
- *  discord.js does, with the HTTP `status` and Discord's `code` on the error. */
+/** What a read needs of Discord: a GET of a REST route. It rejects
+ *  with the HTTP `status` and, where Discord gave one, its `code` on the error. */
 export type DiscordGet = (route: `/${string}`, query?: URLSearchParams) => Promise<unknown>;
 
 export interface DiscordHistoryDeps {
@@ -91,9 +91,6 @@ export interface DiscordHistoryDeps {
    *  Discord answers a bot without it an empty history, not a refusal, so a
    *  read asks first. */
   readsHistoryIn?: (chat: WireChannel) => Promise<boolean | null>;
-  /** A guild member's nickname there, where known. Discord's REST history
-   *  carries no member, which a message heard live does. */
-  nicknameOf?: (guildId: string, userId: string) => string | undefined;
 }
 
 /** The lowest Discord id of a message said at `ms` or later. */
@@ -101,7 +98,7 @@ function idAt(ms: number): bigint {
   return (BigInt(ms) - DISCORD_EPOCH) << 22n;
 }
 
-/** The Discord error a refused request rejects with, as discord.js gives it. */
+/** What a refused request says of the refusal. */
 function refusal(err: unknown): { status?: number; code?: number } {
   if (typeof err !== "object" || err === null) return {};
   const { status, code } = err as { status?: unknown; code?: unknown };
@@ -240,7 +237,7 @@ export async function readDiscordHistory(
 }
 
 function toChannelMessage(
-  deps: Pick<DiscordHistoryDeps, "botId" | "textOf" | "nicknameOf">,
+  deps: Pick<DiscordHistoryDeps, "botId" | "textOf">,
   channel: WireChannel,
   message: WireMessage,
 ): ChannelMessage {
@@ -261,10 +258,7 @@ function toChannelMessage(
     ...(parent ? { parentChatId: parent as ChatId } : {}),
     senderId: message.author.id,
     senderDisplayName:
-      message.member?.nick ??
-      (channel.guild_id ? deps.nicknameOf?.(channel.guild_id, message.author.id) : undefined) ??
-      message.author.global_name ??
-      message.author.username,
+      message.member?.nick ?? message.author.global_name ?? message.author.username,
     senderUsername: message.author.username,
     // A thread-created message's content is the thread's name, said by no one.
     text:

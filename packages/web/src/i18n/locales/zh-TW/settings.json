@@ -264,11 +264,6 @@
           "title": "你的LinkedIn"
         }
       },
-      "discord": {
-        "bot": {
-          "titleFallback": "代理的 Discord 帳號"
-        }
-      },
       "slack_app": {
         "bot": {
           "title": "Slack 裡的 Rome"
@@ -700,43 +695,6 @@
     "telegramUser": {
       "fallbackName": "Telegram 使用者",
       "disconnectFailedFallback": "無法中斷 Telegram 使用者帳號的連線。"
-    },
-    "discord": {
-      "title": "Discord",
-      "guardianLinked": "你的 Discord 帳號已繫結為守護者。",
-      "botTokenLabel": "機器人 Token",
-      "botTokenPlaceholder": "在此貼上你的機器人 Token",
-      "routing": {
-        "title": "頻道路由",
-        "channelHeader": "頻道",
-        "agentHeader": "Agent",
-        "main": "main（預設）",
-        "noBindings": "暫無頻道繫結。在 Discord 目標頻道裡執行 /channel agent set <name>。",
-        "loading": "載入中…",
-        "save": "儲存",
-        "clear": "清除",
-        "saving": "儲存中…",
-        "saved": "已儲存",
-        "saveError": "儲存失敗：",
-        "remove": "刪除繫結",
-        "removing": "刪除中…",
-        "removeConfirm": "確定刪除此頻道的繫結？可信發件人將回落到 main。",
-        "removeConfirmYes": "刪除",
-        "removeConfirmNo": "取消",
-        "stale": "已儲存，但清單可能已過期 — 請重新載入重新整理。",
-        "addButton": "+ 新增繫結",
-        "addTitle": "新增 頻道 → agent 繫結",
-        "addChannelPlaceholder": "選擇 Discord 頻道…",
-        "addAgentPlaceholder": "選擇 agent…",
-        "addSubmit": "新增",
-        "adding": "新增中…",
-        "addCancel": "取消",
-        "addPickBoth": "請同時選擇頻道和 agent。",
-        "addAllBound": "所有可見頻道都已綁定 — 請在上方編輯現有項目以修改。",
-        "addDiscordOffline": "Discord 未連線。請先在上方連線帳號以填充清單。",
-        "suggestionsTitle": "應用程式建議",
-        "suggestionFromApp": "{{app}} 建議把某個 Discord 頻道路由到"
-      }
     },
     "feishu": {
       "title": "飛書",

@@ -283,7 +283,7 @@ describe("get_account_chats through Chats", () => {
         chat: {
           sessionId: "s1",
           threadName: "Server",
-          channel: { name: "discord", kind: "discord" },
+          channel: { name: "discord", kind: "discord_app" },
           chat: { platform: "discord", id: 1 },
         },
         lines: [

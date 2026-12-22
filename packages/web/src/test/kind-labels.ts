@@ -9,7 +9,6 @@ export const KIND_LABELS: Record<string, string> = {
   line: "LINE",
   whatsapp: "WhatsApp",
   linkedin: "LinkedIn",
-  discord: "Discord (legacy)",
   discord_app: "Discord",
   email: "Rome Email",
   feishu: "Feishu",

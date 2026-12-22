@@ -26,9 +26,9 @@ cases:
       - settings
     steps:
       - app.open:
-          path: /settings/connections/discord
+          path: /settings/connections/feishu
       - aiAct: >-
-          Scroll down in the Discord settings panel to "Chat rules". Open the row named
+          Scroll down in the Feishu settings panel to "Chat rules". Open the row named
           "can you see active chats?" once. Scroll its "Activation" controls into view.
       - aiAssert: >-
           The expanded row shows "Rome in this chat" enabled. In "Activation", the "Respond"

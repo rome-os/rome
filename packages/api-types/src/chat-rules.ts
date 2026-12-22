@@ -67,19 +67,6 @@ export const EMAIL_CHAT_RULES: KindChatRules = {
   fixed: WAKES_ON_EVERY_MESSAGE,
 };
 
-/** A self-created Discord bot offers every chat rule. */
-export const DISCORD_CHAT_RULES: KindChatRules = {
-  offers: [
-    "enabled",
-    "activation.mode",
-    "activation.botMessages",
-    "activation.whenOthersMentioned",
-    "replies.placement",
-    "routing.agentName",
-    "session.reset",
-  ],
-};
-
 /** A Feishu app offers every rule but the two on whose messages wake the
  *  agent: another bot's message and one addressed only to others wake it,
  *  as they did before kinds declared their rules. */

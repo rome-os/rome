@@ -1,11 +1,10 @@
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type * as connections from "../../../connections/message.js";
-import { DISCORD_USER, DiscordPeer } from "./discord.js";
 import type { Peer } from "./peer.js";
 import { TELEGRAM_CHAT, TelegramPeer } from "./telegram.js";
 
-export type Platform = "telegram" | "discord";
+export type Platform = "telegram";
 
 /**
  * A production adapter running against its platform's peer, with one
@@ -118,33 +117,7 @@ const telegram = () =>
     };
   });
 
-const discord = () =>
-  assemble(async (undo) => {
-    const peer = await DiscordPeer.start();
-    undo(() => peer.close());
-    const adapter = peer.createAdapter();
-    const heard = inbox(adapter, "discord");
-    undo(() => heard.assertTaken());
-    // Registered first, so an adapter that fails to start is still stopped.
-    undo(() => adapter.stop());
-    await adapter.start();
-    await peer.server.waitFor((e) => e.request.path.endsWith("/commands") && !!e.response);
-    // discord.js 14.26 drops a DM whose channel it has not cached, and READY
-    // caches none. Opening the DM caches it, so the user's first message
-    // reaches the adapter. Whether Discord's real DM events avoid this is
-    // unverified.
-    const conversation = (await adapter.directConversationFor(DISCORD_USER)) as ChatId;
-    return {
-      platform: "discord",
-      peer,
-      conversation,
-      send: (message) => adapter.send(conversation, message),
-      receive: (text) => heard.receive(() => peer.emitMessage(text)),
-    };
-  });
-
 /** Starts each platform's test channel, by platform name. */
 export const TEST_CHANNELS: Record<Platform, () => Promise<TestChannel>> = {
   telegram,
-  discord,
 };

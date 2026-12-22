@@ -31,11 +31,9 @@ type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> 
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
 
-/** The bots the CLI can act as: one the guardian brought, and Rome's own. */
-const DISCORD_KINDS = ["discord", DISCORD_APP_KIND];
-
+/** The bots the CLI can act as: Rome's own. */
 function discordBots(deps: DiscordCliRouteDeps): Connection[] {
-  return DISCORD_KINDS.flatMap((kind) => deps.connectionRegistry?.find(kind) ?? []);
+  return deps.connectionRegistry?.find(DISCORD_APP_KIND) ?? [];
 }
 
 export function discordCliRoutes(deps: DiscordCliRouteDeps, internalApiHost: string): Hono {
@@ -171,9 +169,10 @@ async function execute(
 }
 
 /** The bot backing the caller's Discord channel, resolved per request. A
- * Discord channel never acts as another bot, so one whose bot is missing or
- * locked is unavailable, and a released one stays so, since no later account
- * takes it back.
+ * `discord_app` channel never acts as another bot, so one whose bot is missing
+ * or locked is unavailable, and a released one stays so, since no later account
+ * takes it back. A channel the removed `discord` kind left counts as no Discord
+ * channel here.
  * A caller on no Discord channel gets the first bot that can act, so an
  * unfinished account never hides a live one. The channel is the caller's
  * claim, so this picks a bot rather than enforcing a boundary between them. */
@@ -183,7 +182,7 @@ function discordBotFor(
 ): { bot: Connection | undefined; candidates: Connection[] | null; includeNewAccount: boolean } {
   const bots = discordBots(deps);
   const record = channel ? deps.channelRecords?.byId(channel) : null;
-  if (record?.connectionKind && DISCORD_KINDS.includes(record.connectionKind)) {
+  if (record?.connectionKind === DISCORD_APP_KIND) {
     const own = bots.find((bot) => bot.id === record.connectionId);
     // A failure then describes the channel's own bot, not every Discord bot.
     return { bot: own, candidates: own ? [own] : [], includeNewAccount: false };
@@ -277,7 +276,7 @@ function hasActiveDiscordSetup(
 ): boolean {
   const manager = deps.setupManager;
   if (!manager) return false;
-  if (includeNewAccount && DISCORD_KINDS.some((kind) => manager.activeFor(kind, "bot"))) {
+  if (includeNewAccount && manager.activeFor(DISCORD_APP_KIND, "bot")) {
     return true;
   }
   return bots.some((connection) => Boolean(manager.activeFor(connection.id, "bot")));

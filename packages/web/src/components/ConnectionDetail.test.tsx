@@ -355,44 +355,6 @@ describe("ConnectionDetailBody — GitHub's other way under Advanced", () => {
   });
 });
 
-describe("ConnectionDetailBody — Discord's two kinds", () => {
-  const app = (grant: GrantState | null) =>
-    connection({
-      connectionKind: "discord_app",
-      ...(grant
-        ? { channel: "discord_app", grants: { bot: grant } }
-        : { id: null, grants: { bot: "unauthorized" } }),
-    });
-  const bot = (id: string | null, channel: string | null, name: string | null = null) =>
-    connection({
-      connectionKind: "discord",
-      id,
-      channel,
-      grants: { bot: id ? "authorized" : "unauthorized" },
-      display: { bot: name ? grantDisplay({ displayName: name }) : null },
-    });
-
-  beforeEach(() => {
-    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
-  });
-
-  it("shows only Rome's bot on its card, with no own bot under it", async () => {
-    renderBody(cardFor([app("authorized"), bot("b1", "discord", "Mochi")], "discord_app"));
-
-    expect(await screen.findByRole("button", { name: "Add server" })).toBeTruthy();
-    expect(screen.queryByText("Mochi")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Connect your own Discord bot" })).toBeNull();
-  });
-
-  it("shows an own bot on a card of its own", () => {
-    renderBody(cardFor([app(null), bot("b1", "discord", "Mochi")], "discord"));
-
-    expect(screen.getByText("Mochi")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Link Discord" })).toBeNull();
-  });
-});
-
 describe("ConnectionDetailBody — remaining channels", () => {
   const officialDiscord = (state: "authorized" | "degraded") =>
     cardFor(
@@ -438,22 +400,6 @@ describe("ConnectionDetailBody — remaining channels", () => {
     expect(screen.getByText("Reply when people message you on WhatsApp")).toBeTruthy();
     // The setup replaces the bespoke QR/pairing ceremony: the card
     // offers the generic Connect entry point until a setup is started.
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
-  });
-
-  it("discord: single bot-slot card, bullets, and the setup connect action", () => {
-    const discord = cardFor(
-      [connection({ connectionKind: "discord", grants: { bot: "unauthorized" } })],
-      "discord",
-    );
-    renderBody(discord);
-
-    expect(discord.slots.map((slot) => slot.key)).toEqual(["bot"]);
-    // Sole slot renders bare — no title echo of the dialog header.
-    expect(screen.queryByText("Your agent's Discord account")).toBeNull();
-    expect(screen.getByText("Reply when people message this account in your servers")).toBeTruthy();
-    // The token form is server-authored by the setup — before it
-    // starts, the card offers the connect action only.
     expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
   });
 

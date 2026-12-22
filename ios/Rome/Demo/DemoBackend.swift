@@ -1204,7 +1204,7 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts.
-    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi", "discord_app": "Rome"]
+    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord_app": "Rome"]
     /// Connected services whose access stopped working. Each one also has an
     /// account in `connected`, since only an account can be broken.
     private var brokenServices: Set<String> = ["google"]
@@ -1227,7 +1227,6 @@ final class DemoBackend: RomeBackend {
         ("feishu", "Feishu", "brand:feishu", "connection", "dashboard"),
         ("telegram", "Telegram", "brand:telegram", "connection", "dashboard"),
         ("line", "LINE", nil, "connection", "dashboard"),
-        ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
         ("discord_app", "Discord", nil, "connection", "dashboard"),
         ("linkedin", "LinkedIn", nil, "connection", "dashboard"),
         ("whatsapp", "WhatsApp", nil, "connection", "computer"),
@@ -1315,7 +1314,7 @@ final class DemoBackend: RomeBackend {
     /// asks for a form, which only the web draws.
     private func connectionKindsCall(method: String, apiPath: String) -> ConnectReply? {
         if method == "GET", apiPath == "/api/connections" {
-            return ConnectReply(ok: true, body: .object(["kinds": .array(Self.services.compactMap(demoKind))]))
+            return ConnectReply(ok: true, body: .object(["kinds": .array(Self.services.map(demoKind))]))
         }
         if method == "POST", apiPath.hasPrefix("/api/connections/"), apiPath.hasSuffix("/start") {
             let target = String(apiPath.dropFirst("/api/connections/".count).dropLast("/start".count))
@@ -1348,12 +1347,10 @@ final class DemoBackend: RomeBackend {
         return nil
     }
 
-    /// One demo service as `GET /api/connections` lists its kind. An own
-    /// Discord bot is listed only while it is connected, and offers no other.
-    private func demoKind(_ entry: (service: String, label: String, icon: String?, origin: String, kind: String)) -> JSONValue? {
+    /// One demo service as `GET /api/connections` lists its kind.
+    private func demoKind(_ entry: (service: String, label: String, icon: String?, origin: String, kind: String)) -> JSONValue {
         let composio = entry.origin == "composio"
         let kind = composio ? "composio:\(entry.service)" : entry.service
-        let retired = entry.service == "discord"
         func status(_ service: String) -> JSONValue {
             if brokenServices.contains(service) { return .object(["state": .string("broken"), "reason": .string("access-refused")]) }
             if let settings = Self.setupServices[service] { return .object(["state": .string("needs-setup"), "settings": settings]) }
@@ -1386,11 +1383,10 @@ final class DemoBackend: RomeBackend {
                 return .object(fields)
             }
         }
-        if retired && accounts.isEmpty { return nil }
         let severalAccounts = entry.service == "telegram"
         let connect: JSONValue = if entry.kind == "unavailable" {
             .object(["unavailable": .string(demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))])
-        } else if retired || (!accounts.isEmpty && !severalAccounts) {
+        } else if !accounts.isEmpty && !severalAccounts {
             .null
         } else {
             .object(["start": .string("/api/connections/\(kind)/start")])

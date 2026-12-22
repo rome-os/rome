@@ -45,12 +45,12 @@ const defaults = {
 
 function item(input: {
   id: string;
-  service?: "discord" | "feishu";
+  service?: "telegram" | "feishu";
   name: string;
   supportedFields?: string[];
   overrides?: object;
 }) {
-  const service = input.service ?? "discord";
+  const service = input.service ?? "telegram";
   return {
     availability: "online",
     source: input.overrides ? "configured" : "live",
@@ -127,8 +127,8 @@ function mockApi(options: { failPatch?: boolean; deferFirstPatch?: boolean } = {
 
 function renderPage() {
   return render(
-    <MemoryRouter initialEntries={["/settings/connections/discord"]}>
-      <ChatRulesSection connectionId="discord-1" />
+    <MemoryRouter initialEntries={["/settings/connections/telegram"]}>
+      <ChatRulesSection connectionId="telegram-1" />
     </MemoryRouter>,
   );
 }
@@ -165,9 +165,9 @@ describe("ChatRulesSection", () => {
         return ok({
           connections: [
             {
-              id: "discord-1",
-              connectionKind: "discord",
-              label: "Discord · Rome",
+              id: "telegram-1",
+              connectionKind: "telegram",
+              label: "Telegram · Rome",
               grants: {},
               display: {},
               capabilities: {
@@ -211,8 +211,8 @@ describe("ChatRulesSection", () => {
     }) as typeof fetch);
 
     render(
-      <MemoryRouter initialEntries={["/settings/connections/discord"]}>
-        <ChatRulesSection connectionId="discord-1" />
+      <MemoryRouter initialEntries={["/settings/connections/telegram"]}>
+        <ChatRulesSection connectionId="telegram-1" />
       </MemoryRouter>,
     );
     const user = userEvent.setup();
@@ -227,7 +227,7 @@ describe("ChatRulesSection", () => {
     expect(
       fetchMock.mock.calls.some(
         ([request]) =>
-          String(request).includes("connectionId=discord-1") &&
+          String(request).includes("connectionId=telegram-1") &&
           String(request).includes("changed=true"),
       ),
     ).toBe(true);
@@ -246,7 +246,7 @@ describe("ChatRulesSection", () => {
     // because they landed inside a single debounce window.
     await waitFor(() => expect(patchBodies).toHaveLength(1));
     expect(patchBodies[0]).toMatchObject({
-      ref: { connectionId: "discord-1", chatId: "engineering" },
+      ref: { connectionId: "telegram-1", chatId: "engineering" },
       set: {
         enabled: false,
         activation: { mode: "all" },
@@ -285,7 +285,7 @@ describe("ChatRulesSection", () => {
       if (url === "/api/connections") {
         return ok({
           connections: [
-            connection("discord", { agent: null }),
+            connection("telegram", { agent: null }),
             connection("feishu", { agent: "sales:agent" }),
           ],
         });
@@ -331,9 +331,9 @@ describe("ChatRulesSection", () => {
         return ok({
           connections: [
             {
-              id: "discord-1",
-              connectionKind: "discord",
-              label: "Discord · Rome",
+              id: "telegram-1",
+              connectionKind: "telegram",
+              label: "Telegram · Rome",
               grants: {},
               display: {},
               capabilities: {
@@ -389,9 +389,9 @@ describe("ChatRulesSection", () => {
         return ok({
           connections: [
             {
-              id: "discord-1",
-              connectionKind: "discord",
-              label: "Discord · Rome",
+              id: "telegram-1",
+              connectionKind: "telegram",
+              label: "Telegram · Rome",
               grants: {},
               display: {},
               capabilities: { chat: { state: "unlocked" } },
@@ -546,8 +546,8 @@ describe("ChatRulesSection", () => {
         return ok({
           connections: [
             {
-              id: "discord-1",
-              connectionKind: "discord",
+              id: "telegram-1",
+              connectionKind: "telegram",
               capabilities: { chat: { state: "unlocked" } },
               chatRules: ["activation.mode", "replies.placement", "session.reset"],
               chatRuleDefaults: defaults,
@@ -577,7 +577,7 @@ describe("ChatRulesSection", () => {
         return ok({
           connections: [
             {
-              id: "discord-1",
+              id: "telegram-1",
               connectionKind: "telegram",
               capabilities: { chat: { state: "unlocked" } },
               chatRules: ["session.reset"],
@@ -631,7 +631,7 @@ describe("ChatRulesSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Reset to defaults" }));
 
     await waitFor(() => expect(screen.queryByRole("heading", { name: /engineering/ })).toBeNull());
-    expect(resets).toEqual([{ ref: { connectionId: "discord-1", chatId: "engineering" } }]);
+    expect(resets).toEqual([{ ref: { connectionId: "telegram-1", chatId: "engineering" } }]);
     expect(screen.getByText("Every chat follows the defaults")).toBeTruthy();
   });
 

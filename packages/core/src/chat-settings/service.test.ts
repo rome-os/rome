@@ -18,13 +18,14 @@ import { placeIn } from "../chats/storage/place.js";
 import { ChatAddresses } from "../connections/chat-addresses.js";
 import { ChatSettingsRepository } from "./repository.js";
 import { ChatSettingsService } from "./service.js";
-import { type KindChatRules, WAKES_ON_EVERY_MESSAGE } from "./rules.js";
-import { DISCORD_CHAT_RULES, FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
+import { CHAT_RULE_NAMES, type KindChatRules, WAKES_ON_EVERY_MESSAGE } from "./rules.js";
+import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 
-/** The rules each kind declares, as its descriptor does. */
+/** The rules each kind declares, as its descriptor does. `discord` stands for
+ *  a kind that offers every rule. */
 const CHAT_RULES = {
-  discord: DISCORD_CHAT_RULES,
+  discord: { offers: CHAT_RULE_NAMES },
   feishu: FEISHU_CHAT_RULES,
   // A kind whose chat can be switched off and given its own agent, and that
   // wakes on every message it hears.

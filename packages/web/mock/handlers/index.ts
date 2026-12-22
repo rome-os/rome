@@ -1908,19 +1908,18 @@ const projectFileHandlers = fileBrowserHandlers({
 });
 
 const conversationDefaults: ChatSettings = CHAT_RULE_DEFAULTS;
+const feishuDefaults: ChatSettings = chatRuleDefaultsOf("feishu");
 
-const DISCORD_FIELDS: ChatSettingField[] = [
+const FEISHU_FIELDS: ChatSettingField[] = [
   "enabled",
   "activation.mode",
-  "activation.botMessages",
-  "activation.whenOthersMentioned",
   "replies.placement",
   "routing.agentName",
   "session.reset",
 ];
 
-/** A channel on the mock Discord bot, with any values a guardian set on it. */
-function discordChannel(
+/** A group on the mock Feishu app, with any values a guardian set on it. */
+function feishuGroup(
   chatId: string,
   displayName: string,
   containerName: string,
@@ -1932,15 +1931,15 @@ function discordChannel(
     source: configured ? "configured" : "live",
     snapshot: {
       conversation: {
-        ref: { connectionId: "discord-1", chatId: chatId as ChatId },
-        connectionKind: "discord",
-        service: "discord",
-        kind: "channel",
+        ref: { connectionId: "feishu-demo", chatId: chatId as ChatId },
+        connectionKind: "feishu",
+        service: "feishu",
+        kind: "group",
         displayName,
         containerName,
       },
-      supportedFields: DISCORD_FIELDS,
-      effective: mergeSettings(structuredClone(conversationDefaults), overrides),
+      supportedFields: FEISHU_FIELDS,
+      effective: mergeSettings(structuredClone(feishuDefaults), overrides),
       overrides: structuredClone(overrides),
       ...(configured
         ? {
@@ -1959,9 +1958,9 @@ const conversationSettings: { items: ChatSettingsListItem[] } = {
       source: "configured",
       snapshot: {
         conversation: {
-          ref: { connectionId: "discord-1", chatId: "engineering" as ChatId },
-          connectionKind: "discord",
-          service: "discord",
+          ref: { connectionId: "feishu-demo", chatId: "engineering" as ChatId },
+          connectionKind: "feishu",
+          service: "feishu",
           kind: "group",
           displayName: "can you see active chats?",
           containerName: "Rome",
@@ -1969,30 +1968,28 @@ const conversationSettings: { items: ChatSettingsListItem[] } = {
         supportedFields: [
           "enabled",
           "activation.mode",
-          "activation.botMessages",
-          "activation.whenOthersMentioned",
           "replies.placement",
           "routing.agentName",
           "session.reset",
         ],
-        effective: { ...conversationDefaults, activation: { ...conversationDefaults.activation } },
-        overrides: { activation: { botMessages: "ignore" } },
+        effective: structuredClone(feishuDefaults),
+        overrides: { activation: { mode: "mention" } },
         updatedAt: "2026-08-04T14:02:00.000Z",
         updatedBy: { kind: "guardian", displayName: "Mock Guardian" },
       },
     },
-    discordChannel("general", "general", "Rome", { activation: { mode: "all" } }),
-    discordChannel("launch", "launch-planning", "Rome", { routing: { agentName: "pm-assistant" } }),
-    discordChannel("random", "random", "Rome", { enabled: false }),
-    discordChannel("announcements", "announcements", "Rome"),
-    discordChannel("design", "design", "Rome"),
-    discordChannel("standup", "standup", "Rome"),
-    discordChannel("support", "customer-support", "Rome Community", {
+    feishuGroup("general", "general", "Rome", { activation: { mode: "all" } }),
+    feishuGroup("launch", "launch-planning", "Rome", { routing: { agentName: "pm-assistant" } }),
+    feishuGroup("random", "random", "Rome", { enabled: false }),
+    feishuGroup("announcements", "announcements", "Rome"),
+    feishuGroup("design", "design", "Rome"),
+    feishuGroup("standup", "standup", "Rome"),
+    feishuGroup("support", "customer-support", "Rome Community", {
       replies: { placement: "inline" },
     }),
-    discordChannel("welcome", "welcome", "Rome Community"),
-    discordChannel("feedback", "feedback", "Rome Community"),
-    discordChannel("showcase", "showcase", "Rome Community"),
+    feishuGroup("welcome", "welcome", "Rome Community"),
+    feishuGroup("feedback", "feedback", "Rome Community"),
+    feishuGroup("showcase", "showcase", "Rome Community"),
     {
       availability: "offline",
       source: "known",

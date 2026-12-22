@@ -19,12 +19,14 @@
  *   `/api/channels/*`, `/api/integrations/*`, `/api/connections*`, and
  *   `/api/setups/*` request while the page is mounted. Blocking clicks alone is
  *   NOT enough: some cards fetch on mount (the generic setup runner re-attaches
- *   to a discovered live setup, and Discord/Feishu poll their guardian-link
- *   state).
+ *   to a discovered live setup, and Feishu polls its guardian-link state).
  *
  * Together these guarantee the gallery can never read or mutate the
  * developer's active profile through the connection API, no matter what state
  * the fixtures put the ceremonies in.
+ *
+ * Rome's Discord bot is left out: its card reads the server list as it mounts,
+ * before the guard is in place.
  *
  * To cover a new service or state, extend the fixtures/`SCENARIOS` below.
  */
@@ -154,7 +156,6 @@ const emptyConnections: ApiConnection[] = [
   apiConnection("telegram", { bot: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("telegram_user", { session: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("whatsapp", { session: { state: "unauthorized" } }, { placeholder: true }),
-  apiConnection("discord", { bot: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("email", { inbox: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("feishu", { app: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection(
@@ -189,9 +190,6 @@ const connectedConnections: ApiConnection[] = [
     },
   }),
   apiConnection("whatsapp", { session: { state: "authorized" } }),
-  apiConnection("discord", {
-    bot: { state: "authorized", display: { handle: "rome-bot#1234" } },
-  }),
   apiConnection("email", {
     inbox: {
       state: "authorized",

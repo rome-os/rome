@@ -9,7 +9,6 @@ import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import {
   asChatSettings,
   chatRuleDefaults,
-  DISCORD_CHAT_RULES,
   EMAIL_CHAT_RULES,
   effectiveChatRules,
   FEISHU_CHAT_RULES,
@@ -20,7 +19,6 @@ import type { ChatSettings } from "@rome/api-types/chat-settings";
 
 // What each kind of connection offers: the declarations core runs on.
 const CHAT_RULES: Record<string, KindChatRules> = {
-  discord: DISCORD_CHAT_RULES,
   feishu: FEISHU_CHAT_RULES,
   telegram: SESSION_RESET_ONLY_CHAT_RULES,
   email: EMAIL_CHAT_RULES,
@@ -139,32 +137,6 @@ const ledger: LedgerEntry[] = [
       ...chatRuleFields(CHAT_RULES[service]),
     }),
   ),
-  {
-    id: "discord-1",
-    connectionKind: "discord",
-    connectsThrough: "setup",
-    label: "Discord · Rome",
-    state: "working",
-    status: { state: "working" },
-    grants: { bot: "authorized" },
-    display: {
-      bot: { displayName: "Rome", handle: "rome#4417", email: null, avatarUrl: null },
-    },
-    capabilities: {
-      chat: { state: "unlocked" },
-      act: { state: "unsupported" },
-      watch: { state: "unsupported" },
-    },
-    connect: null,
-    setups: {},
-    channel: "discord",
-    platform: "discord",
-    account: { platform: "discord", id: "100000000000000001" },
-    agent: MAIN_AGENT_ID,
-    link: "own_account",
-    severalAccounts: true,
-    ...chatRuleFields(CHAT_RULES.discord),
-  },
   {
     id: "discord-app-1",
     connectionKind: "discord_app",
@@ -407,9 +379,7 @@ export function talkConnections(service: string): ApiConnection[] {
 export function connectionKinds(): Kind[] {
   // Core lists the services Composio connects after its own kinds.
   return [
-    // Rome's own Discord bot replaced the guardian's own, which takes no new
-    // account.
-    ...kindsOf(connections.connections, { closed: ["discord"] }),
+    ...kindsOf(connections.connections),
     ...composioKindEntries(
       composioServices(
         composioCatalog.map((entry) => ({ toolkit: entry.slug, displayName: entry.name })),

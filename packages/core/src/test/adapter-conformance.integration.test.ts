@@ -6,15 +6,6 @@ import { channelOver, describeAdapterConformance } from "./kit/im/adapter-confor
 import { startFeishu } from "../connections/kinds/feishu/test-fakes.js";
 import { requestBarrier } from "./kit/im/peer.js";
 import {
-  DISCORD_CHANNEL,
-  DISCORD_DM,
-  DISCORD_SECOND_BOT_ID,
-  DISCORD_SECOND_TOKEN,
-  DISCORD_THREAD,
-  DISCORD_USER,
-  DiscordPeer,
-} from "./kit/im/discord.js";
-import {
   FEISHU_BOT,
   FEISHU_CHAT,
   FEISHU_P2P,
@@ -33,10 +24,6 @@ import {
 } from "./kit/im/telegram.js";
 
 // What Rome fails today, as each platform's gaps list it.
-const DISCORD_USER_ID =
-  "A Discord user id reads like a channel id, so a send to the person's id before Rome has heard them is recorded in a chat of its own, not in the direct message they answer in.";
-const DISCORD_DM_QUOTE =
-  "Discord's adapter quotes a message only in a guild channel; a reply in a direct message goes out as a plain message.";
 
 // Feishu: the app hears a person in their p2p chat (`oc_…`), and reaches
 // them there or at their open id (`ou_…`).
@@ -112,113 +99,6 @@ describeAdapterConformance(
     twoAccounts: true,
     threads: false,
     lookups: true,
-  },
-);
-
-// Discord: the bot hears a person in their DM channel, and reaches them there
-// or by their user id, which opens the DM. The person's first DM reaches the
-// bot with no DM opened before it; the peer's gateway frame for it is
-// synthetic until a recording covers it.
-describeAdapterConformance(
-  "Discord",
-  async () => {
-    const peer = await DiscordPeer.start({ guild: true });
-    const adapter = peer.createAdapter();
-    const channel = channelOver("discord", "00000000-0000-4000-8000-000000000002", adapter);
-    await adapter.start();
-    await peer.server.waitFor((e) => e.request.path.endsWith("/commands") && !!e.response);
-    // A second of Rome's accounts, a second bot in the guild. Discord gives a
-    // message one id whichever bot reads it.
-    const second = peer.createAdapter(DISCORD_SECOND_TOKEN);
-    /** The message the next lookup's reply answers. */
-    let replyTarget = "";
-    await second.start();
-    return {
-      account: { platform: "discord", id: "100000000000000001" },
-      channel,
-      direct: {
-        person: DISCORD_USER,
-        at: DISCORD_DM,
-        personWrites: (text) => peer.emitMessage(text).id,
-      },
-      // The guild's text channel is a group; a guild message names the bot.
-      group: {
-        at: DISCORD_CHANNEL,
-        personWrites: (text) => peer.emitMessage(text, DISCORD_CHANNEL).id,
-        // Rome's transcript shows the message as a person sees it, mention included.
-        shows: (text) => `@Rome ${text}`,
-        // A reply's author, which the adapter fetches to tell whether it
-        // replies to Rome's account.
-        lookup: {
-          hold: () => {
-            const barrier = requestBarrier();
-            replyTarget = peer.sayUnheard("earlier", DISCORD_CHANNEL).id;
-            peer.server.once({
-              method: "GET",
-              path: `/api/v10/channels/${DISCORD_CHANNEL}/messages/${replyTarget}`,
-              before: barrier.wait,
-            });
-            return barrier;
-          },
-          personWrites: (text) =>
-            peer.emitMessage(text, DISCORD_CHANNEL, { replyTo: replyTarget, referenceOnly: true })
-              .id,
-        },
-      },
-      thread: {
-        at: DISCORD_THREAD,
-        personWrites: (text) => peer.emitMessage(text, DISCORD_THREAD).id,
-        shows: (text) => `@Rome ${text}`,
-      },
-      second: {
-        account: { platform: "discord", id: DISCORD_SECOND_BOT_ID },
-        channel: channelOver("discord-2", "00000000-0000-4000-8000-000000000007", second),
-        bothHear: (text) => peer.emitMessage(text, DISCORD_CHANNEL, { mentionsEveryBot: true }).id,
-        alone: {
-          // The first account hears it first and records it, so the account
-          // it is for hears it on record already.
-          mentions: (text) =>
-            peer.emitMessage(text, DISCORD_CHANNEL, { names: "second", firstBotHearsFirst: true })
-              .id,
-          repliesTo: (messageId, text) =>
-            peer.emitMessage(text, DISCORD_CHANNEL, {
-              names: "nobody",
-              replyTo: messageId,
-              firstBotHearsFirst: true,
-            }).id,
-          addressesNeither: (text) =>
-            peer.emitMessage(text, DISCORD_CHANNEL, { names: "nobody", firstBotHearsFirst: true })
-              .id,
-        },
-      },
-      visible: (at) => peer.visible(at),
-      // Discord refuses a message to a channel it does not know.
-      refuseNextSend: () =>
-        peer.server.once({
-          method: "POST",
-          path: `/api/v10/channels/${DISCORD_DM}/messages`,
-          respond: { status: 404, body: { message: "Unknown Channel", code: 10003 } },
-        }),
-      stop: async () => {
-        await second.stop();
-        await adapter.stop();
-        await peer.close();
-        peer.server.assertClean();
-      },
-    };
-  },
-  {
-    directMessages: true,
-    romeWritesFirst: true,
-    groups: true,
-    twoAccounts: true,
-    oneOfTwoAccounts: true,
-    threads: true,
-    lookups: true,
-  },
-  {
-    romeWritesFirst: DISCORD_USER_ID,
-    quote: DISCORD_DM_QUOTE,
   },
 );
 
