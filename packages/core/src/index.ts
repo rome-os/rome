@@ -3547,6 +3547,7 @@ async function main() {
       dashboardAccessStore,
       visitorAllowListSync,
       teamGitHubRoutes: commitCreditWired.routes,
+      commitCreditCard: commitCreditWired,
       teamInviteDelivery: teamInviteDelivery({
         send: (mail) => mailProvider.send(mail),
         provision: () => mailProvider.provision(),

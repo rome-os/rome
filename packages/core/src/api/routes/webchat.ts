@@ -224,6 +224,11 @@ import {
   type ReplyResolution,
 } from "./webchat-reply.js";
 import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import {
+  ASK_COMMIT_CREDIT_TOOL,
+  COMMIT_CREDIT_CARD_ID,
+  commitCreditCardUi,
+} from "../../commit-credit/card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
 import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
 import {
@@ -747,6 +752,11 @@ const BUILTIN_CARDS: ReadonlyArray<{ componentId: string; emittedBy: (tool: stri
       componentId: LOCATION_CARD_ID,
       emittedBy: (tool) => tool === "share_location" || tool.endsWith("__share_location"),
     },
+    {
+      componentId: COMMIT_CREDIT_CARD_ID,
+      emittedBy: (tool) =>
+        tool === ASK_COMMIT_CREDIT_TOOL || tool.endsWith(`__${ASK_COMMIT_CREDIT_TOOL}`),
+    },
   ];
 
 /** Validate and shape a host-owned suspension a tool result may emit.
@@ -776,7 +786,9 @@ function buildBuiltinCard(
     const locationUi =
       suspension.componentId === LOCATION_CARD_ID
         ? locationCardUiFromProps(suspension.props)
-        : null;
+        : suspension.componentId === COMMIT_CREDIT_CARD_ID
+          ? commitCreditCardUi()
+          : null;
     return {
       type: "pending_interaction",
       toolUseId: msg.toolUseId,
@@ -979,7 +991,8 @@ async function findOpenSuspensions(
               part.render?.componentId === undefined) ||
             (builtin &&
               (part.render?.componentId === "connect-card" ||
-                part.render?.componentId === LOCATION_CARD_ID)),
+                part.render?.componentId === LOCATION_CARD_ID ||
+                part.render?.componentId === COMMIT_CREDIT_CARD_ID)),
         });
       } else if (part.type === "interaction_result" && typeof part.toolUseId === "string") {
         cards.delete(part.toolUseId);

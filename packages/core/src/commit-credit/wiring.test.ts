@@ -148,3 +148,90 @@ describe("an exact fork's tools' environment", () => {
     expect(env).toEqual({ GIT_CONFIG_GLOBAL: "/home/x/.gitconfig" });
   });
 });
+
+describe("the chat card that asks before a member's first commit", () => {
+  let root: string;
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  function wired() {
+    root = mkdtempSync(join(tmpdir(), "rome-commit-credit-"));
+    const accounts = new Map<
+      string,
+      { userId: string; login: string; name: null; avatarUrl: null }
+    >();
+    const credit = commitCredit({
+      root,
+      accounts: {
+        of: async (personId) => accounts.get(personId) ?? null,
+        linked: async (personId, account) => {
+          accounts.set(personId, { ...account, name: null, avatarUrl: null });
+          return "added";
+        },
+        unlinked: async () => false,
+      },
+      choices: {
+        declined: async () => false,
+        asked: async () => false,
+        decline: async () => {},
+        undecline: async () => {},
+        markAsked: async () => false,
+      },
+      cloud: {
+        linkUrl: async () => "https://cloud.example/github?state=s",
+        read: async () => ({
+          personId: "mei",
+          userId: "583231",
+          login: "octocat",
+          name: null,
+          avatarUrl: null,
+        }),
+      },
+      origin: () => "https://lab.romeos.cc",
+      personOfAccount: async (accountId) => accountId,
+      participants: async () => [],
+      nameOf: async () => null,
+      hasMembers: async () => true,
+      member: async () => "mei",
+      requester: async () => undefined,
+    });
+    const forwarded: { url: string; body: unknown; cookie: string | null }[] = [];
+    credit.answerCardsThrough(async (request) => {
+      forwarded.push({
+        url: new URL(request.url).pathname,
+        body: await request.json(),
+        cookie: request.headers.get("cookie"),
+      });
+      return new Response("{}");
+    });
+    return { credit, forwarded };
+  }
+
+  it("opens the page Settings → Team opens, and answers the card once the member is back", async () => {
+    const { credit, forwarded } = wired();
+    expect(await credit.card.linked()).toBe(false);
+    expect(await credit.card.start("msg-1")).toEqual({
+      url: "https://cloud.example/github?state=s",
+    });
+    const back = await credit.routes.request("/team/github/return?result=r", {
+      headers: { cookie: "rome_session=mei" },
+    });
+    expect(back.headers.get("location")).toBe("/settings/team?github=linked");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(forwarded).toEqual([
+      {
+        url: "/api/chat/widgets/msg-1/events",
+        body: { name: "check" },
+        cookie: "rome_session=mei",
+      },
+    ]);
+    expect(await credit.card.linked()).toBe(true);
+    expect(await credit.card.start("msg-2")).toEqual({ linked: true });
+  });
+
+  it("answers no card for a link started in Settings", async () => {
+    const { credit, forwarded } = wired();
+    await credit.routes.request("/team/github/return?result=r");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(forwarded).toEqual([]);
+  });
+});

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import type { SetupStartOutcome } from "../../connections/setup/start.js";
 import { type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
 import { connectCardUi } from "../../connections/connect-card.js";
+import { commitCreditCardUi, type CommitCreditCardPort } from "../../commit-credit/card.js";
 
 const button = (id: string, name: string, context?: unknown) => ({
   id,
@@ -59,6 +60,7 @@ function setup(
       state: { status: "awaiting-redirect", url: "https://cloud.example/authorize?state=s1" },
     },
   },
+  commitCredit?: CommitCreditCardPort,
 ) {
   const setups: SetupStartRequest[] = [];
   const forwarded: {
@@ -89,6 +91,7 @@ function setup(
           ? { id, agentName: "core:concierge", ownerKey: "guardian", triggerKind: null }
           : { id, agentName: null, ownerKey: null, triggerKind: null }) as never,
     },
+    ...(commitCredit ? { commitCredit } : {}),
     callerOwner: async () => caller,
     callerEmail: async () => (caller?.startsWith("visitor:") ? "member@example.test" : undefined),
     startSetup: async (request) => {
@@ -1179,5 +1182,66 @@ describe("an event on a connection's suggestion card", () => {
   it("refuses an event the card does not declare", async () => {
     const res = await fire({ name: "suggestion-other" });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("an event on the card that asks before a member's first commit", () => {
+  const card = {
+    type: "pending_interaction",
+    toolUseId: "k1",
+    appId: "core",
+    render: { kind: "inline", componentId: "commit-credit-card", ui: commitCreditCardUi() },
+  };
+  function port(linked = false) {
+    const started: string[] = [];
+    const credit: CommitCreditCardPort = {
+      start: async (widgetId) => {
+        started.push(widgetId);
+        return linked ? { linked: true } : { url: "https://cloud.example/github?state=s" };
+      },
+      linked: async () => linked,
+    };
+    return { credit, started };
+  }
+  const withCard = (credit: CommitCreditCardPort) =>
+    setup(
+      { m: { chatId: "c1", content: [card] } },
+      "visitor:mei",
+      undefined,
+      [],
+      [],
+      null,
+      undefined,
+      credit,
+    );
+
+  it("opens the page Settings → Team opens on Link GitHub, for the card pressed", async () => {
+    const { credit, started } = port();
+    const { fire, forwarded } = withCard(credit);
+    expect(await (await fire("m", { name: "connect" })).json()).toEqual({
+      open: "https://cloud.example/github?state=s",
+    });
+    expect(started).toEqual(["m"]);
+    expect(forwarded).toEqual([]);
+    const crossSite = await fire("m", { name: "connect" }, { "sec-fetch-site": "cross-site" });
+    expect(crossSite.status).toBe(403);
+  });
+
+  it("answers the agent once the member's account is linked, and on Not this time", async () => {
+    const notYet = withCard(port().credit);
+    expect((await notYet.fire("m", { name: "check" })).status).toBe(409);
+    expect(notYet.forwarded).toEqual([]);
+
+    const linked = withCard(port(true).credit);
+    await linked.fire("m", { name: "check" });
+    expect(linked.forwarded[0]?.body).toMatchObject({
+      parts: [{ toolUseId: "k1", output: { github: "linked" } }],
+    });
+
+    const skipped = withCard(port().credit);
+    await skipped.fire("m", { name: "dismiss" });
+    expect(skipped.forwarded[0]?.body).toMatchObject({
+      parts: [{ output: { github: "not_this_time", dismissed: true } }],
+    });
   });
 });

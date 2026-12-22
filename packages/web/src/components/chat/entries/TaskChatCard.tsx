@@ -380,12 +380,13 @@ function WaitingTaskCard({
     !approvalCard &&
     !!interaction?.part.render?.builtin &&
     interaction.part.render.componentId === "question-card";
-  // A card that connects a service the task needs: connected here, the task
-  // goes on in its chat.
+  // A card that connects a service the task needs, or the member's GitHub
+  // account its commits name: answered here, the task goes on in its chat.
   const connectUi =
     !approvalCard &&
     interaction?.part.render?.builtin &&
-    interaction.part.render.componentId === "connect-card" &&
+    (interaction.part.render.componentId === "connect-card" ||
+      interaction.part.render.componentId === "commit-credit-card") &&
     isWidgetUi(interaction.part.render.ui)
       ? interaction.part.render.ui
       : undefined;

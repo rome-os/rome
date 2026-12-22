@@ -8,6 +8,12 @@ import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { deviceConnectPath } from "../../connections/connect-card.js";
+import {
+  COMMIT_CREDIT_CARD_ID,
+  type CommitCreditCardPort,
+  LINKED_ANSWER,
+  NOT_THIS_TIME_ANSWER,
+} from "../../commit-credit/card.js";
 import type { SetupStartOutcome } from "../../connections/index.js";
 import { ASKING_DEVICE_HEADER, createLiveRoutes } from "../../connections/device/live-route.js";
 import type { DeviceConnection } from "../../connections/device/repository.js";
@@ -40,6 +46,10 @@ interface CoreIo {
   sameOrigin: boolean;
   /** The email of a member who sent the event; none for the guardian. */
   memberEmail: () => Promise<string | undefined>;
+  /** The message that holds the widget. */
+  widgetId: string;
+  /** What the card that asks before a member's first commit reads. */
+  commitCredit?: CommitCreditCardPort;
 }
 
 /** What a setup start names: as `POST /api/connections/:idOrKind/grants/:grant/setup` takes it. */
@@ -199,6 +209,30 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     },
     dismiss: async (context) => ({ answer: { kind: context.kind, dismissed: true } }),
   },
+  // Link GitHub opens the page Settings → Team opens; the member's return
+  // from it sends `check` for them (commit-credit/wiring.ts).
+  [COMMIT_CREDIT_CARD_ID]: {
+    connect: async (_context, io) => {
+      if (!io.sameOrigin) {
+        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+      }
+      if (!io.commitCredit) {
+        return Response.json({ error: "Link GitHub in Settings → Team." }, { status: 409 });
+      }
+      const started = await io.commitCredit.start(io.widgetId);
+      if ("url" in started) return { open: started.url };
+      if ("linked" in started) return { answer: LINKED_ANSWER };
+      return Response.json({ error: started.error }, { status: started.status });
+    },
+    check: async (_context, io) => {
+      if (await io.commitCredit?.linked()) return { answer: LINKED_ANSWER };
+      return Response.json(
+        { error: "Your GitHub account isn't linked yet. Finish on GitHub, then try again." },
+        { status: 409 },
+      );
+    },
+    dismiss: async () => ({ answer: NOT_THIS_TIME_ANSWER }),
+  },
   // Share carries the position the client read from the device; Not now declines.
   [LOCATION_CARD_ID]: {
     [SHARE_LOCATION_EVENT]: async (context, io) => {
@@ -290,6 +324,9 @@ export interface WidgetEventDeps {
    * answering the chat, or the refusal to send. Absent, a visitor answers no card.
    */
   admitVisitor?: (appId: string) => Promise<{ chatId: string } | Response>;
+  /** What the card that asks before a member's first commit reads. Absent,
+   *  its Link GitHub points to Settings → Team. */
+  commitCredit?: CommitCreditCardPort;
 }
 
 /**
@@ -418,6 +455,8 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
         },
         sameOrigin: isSameOriginMutationRequest(c.req.raw),
         memberEmail: callerEmail,
+        widgetId,
+        ...(deps.commitCredit ? { commitCredit: deps.commitCredit } : {}),
         connections: async () => {
           const res = await deps.forward(
             new Request(new URL("/api/connections", c.req.url), { headers }),
