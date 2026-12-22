@@ -1,6 +1,8 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.apps.AppPage
+import cc.romeos.mobile.apps.ChatApps
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
@@ -300,6 +302,54 @@ class AppsNavigationTest {
         space.openAppChat(habits, space.topPage()) { given = it }
         assertEquals(listOf("Chat"), space.stack())
         assertSame(space.current.value, given)
+        space.close()
+    }
+
+    @Test fun theAgentPageOfAnAppsChatOpensOverItAndATaskOverThat() = runBlocking {
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
+        val space = workspace()
+        space.load()
+        space.openApp(habits)
+        val app = space.topPage()
+        space.openAppChat(habits, app)
+        val chat = space.pages.value.last() as Screen.AppChat
+        // The chat's own tasks, not those of the chat on screen under the app.
+        waitFor { requests.any { it.url.encodedPath.endsWith("/chats/am/tasks") } }
+        space.openAppAgent(chat, AgentTab.Tasks)
+        // Another tab is the same page.
+        space.openAppAgent(chat, AgentTab.Outputs)
+        assertEquals(listOf("Chat", "Web", "AppChat", "AppAgent"), space.stack())
+        assertEquals(AgentTab.Outputs, space.agentTab.value)
+        assertNull(space.agentPage.value)
+        space.openTask("t1")
+        // Its header is under the task: nothing opens there.
+        space.openAppAgent(chat, AgentTab.Tasks)
+        assertEquals(listOf("Chat", "Web", "AppChat", "AppAgent", "Task"), space.stack())
+        space.back()
+        space.closeAppAgent(space.pages.value.last() as Screen.AppAgent)
+        assertSame(chat, space.pages.value.last())
+        // Its avatar: the app right under it, as it was.
+        space.openApp(habits)
+        assertEquals(listOf("Chat", "Web"), space.stack())
+        assertSame(app, space.topPage())
+        space.close()
+    }
+
+    @Test fun anAppChatsAvatarOpensTheAppAndItsChatButtonComesBack() = runBlocking {
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
+        me = 200
+        val space = workspace()
+        space.load()
+        // The guardian's apps are read at the open, for the header's name and tap.
+        waitFor { space.apps.value != null }
+        space.open("am")
+        val chat = space.current.value
+        space.openApp(ChatApps.of(space.chats.value.first { it.id == "am" }, space.apps.value)!!)
+        assertEquals(listOf("Chat", "Web"), space.stack())
+        assertEquals("$origin/full/apps/habits", space.topPage().url)
+        space.openAppChat(habits, space.topPage())
+        assertEquals(listOf("Chat"), space.stack())
+        assertSame(chat, space.current.value)
         space.close()
     }
 

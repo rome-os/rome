@@ -23,6 +23,14 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** The two lists of one chat's Agent page: its tasks, which light its header's dot too, and its outputs, read while the page shows. */
+class AgentLists(val tasks: TaskListStore, val outputs: OutputsStore) {
+    fun stop() {
+        tasks.stop()
+        outputs.stop()
+    }
+}
+
 /** A row's action, and what its row says while it runs. */
 enum class TaskAction { Stop, Done, Cancel, Unfollow, Pause, Resume, Delete }
 

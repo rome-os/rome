@@ -40,12 +40,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
+import cc.romeos.mobile.apps.ChatApps
 import cc.romeos.mobile.chat.AppChoice
+import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.SubcomposeAsyncImageContent
 import coil3.request.ImageRequest
 import coil3.svg.SvgDecoder
 import kotlinx.coroutines.launch
@@ -57,8 +61,12 @@ fun AppIcon(workspace: Workspace, appId: String, name: String, size: Dp) {
     val context = LocalContext.current
     // An app's icon is most often its `assets/icon.svg`.
     val request = remember(appId) {
+        val url = workspace.api.url("/apps/${InstanceApi.seg(appId)}/icon").toString()
         ImageRequest.Builder(context)
-            .data(workspace.api.url("/apps/${InstanceApi.seg(appId)}/icon").toString())
+            .data(url)
+            // Drawn once at another size, the icon stands in while this size is made: no letter flashes first.
+            .memoryCacheKey(url)
+            .placeholderMemoryCacheKey(url)
             .decoderFactory(SvgDecoder.Factory())
             .build()
     }
@@ -67,9 +75,23 @@ fun AppIcon(workspace: Workspace, appId: String, name: String, size: Dp) {
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier.size(size).clip(shape),
-        loading = { LetterTile(name, size) },
+        loading = { if (it.painter != null) SubcomposeAsyncImageContent() else LetterTile(name, size) },
         error = { LetterTile(name, size) },
     )
+}
+
+/**
+ * The app a Concierge chat goes by, its icon and name in place of the Agent's: an app chat's, or
+ * on a new topic chat's blank page the app picked there. Null for any other chat.
+ */
+@Composable
+fun chatApp(workspace: Workspace, store: ChatStore): InstalledApp? {
+    val picked by workspace.newApp.collectAsStateWithLifecycle()
+    val chats by workspace.chats.collectAsStateWithLifecycle()
+    val archived by workspace.archived.collectAsStateWithLifecycle()
+    val apps by workspace.apps.collectAsStateWithLifecycle()
+    if (store.blank) return picked
+    return ChatApps.of(chats.firstOrNull { it.id == store.sessionId } ?: archived.firstOrNull { it.id == store.sessionId }, apps)
 }
 
 @Composable
@@ -103,7 +125,7 @@ fun AppPicker(workspace: Workspace, onDismiss: () -> Unit, onPick: (InstalledApp
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var search by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { apps = runCatching { workspace.api.apps() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) { apps = workspace.readApps() ?: emptyList() }
     val context = LocalContext.current
     val recent = remember(workspace) { cc.romeos.mobile.apps.RecentApps.of(context, workspace.api.originUrl.host).ids() }
     val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() } }
