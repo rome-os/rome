@@ -32,7 +32,7 @@ flowchart TD
         DigestRoutine["Digest routine<br/><i>at digest times</i>"]
         Others["Other consumers<br/><i>Code Review, defer</i>"]
         subgraph Following["Concierge following"]
-            Batch["Batch<br/><i>five-minute window</i>"]
+            Inbox["Inbox<br/><i>stored on arrival,<br/>five-minute batches</i>"]
             Triage["Triage<br/><i>medium-tier model, no tools</i>"]
             Important["Important"]
             Store["Follow items store<br/><i>owed to the digest</i>"]
@@ -53,8 +53,8 @@ flowchart TD
     Engine --> Others
     Follow -. calls .-> Normalize
     Mail -. calls .-> Normalize
-    Follow --> Batch --> Triage
-    Mail --> Batch
+    Follow --> Inbox --> Triage
+    Mail --> Inbox
     Triage --> Important
     Triage --> Store
     Triage --> Ignore
@@ -69,7 +69,7 @@ flowchart TD
     classDef conn fill:#E1F5EE,stroke:#0F6E56,color:#085041
     classDef core fill:#EEEDFE,stroke:#534AB7,color:#3C3489
     class Catalog,Watch,Ingest,Normalize conn
-    class Bus,Engine,Mail,Follow,DigestRoutine,Others,Batch,Triage,Important,Store,Ignore,Turn core
+    class Bus,Engine,Mail,Follow,DigestRoutine,Others,Inbox,Triage,Important,Store,Ignore,Turn core
 ```
 
 Solid lines carry an event. Dashed lines are calls to the connection: to normalize, to list what can be followed, and to subscribe.
@@ -98,7 +98,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 - **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
 - **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the digest. With `digest` on, every kept item goes into the digest; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
 - **An unmapped custom schedule retains its digest path.** A digest runs at every digest time, and each chat with items gets its own. Every important and digest item of a follow with `digest` on goes into the next digest of its chat, told or not, important items first. A chat that is archived or gone hands its items to the main chat. A chat whose tasks have something to bring up again, such as one that ended for no response, gets a digest with them even when it has no items. A chat with nothing new and no such task gets no digest, and the main chat gets an empty one when nothing is new anywhere. The Concierge tells what is new: an item it already told is not news.
-- **A failure loses no event silently.** A failed triage run's events go to the digest. A failed batch is tried again with later batches and dropped with a warning only after three tries. A failed important turn leaves its items owed and is tried again. A failed digest turn leaves only its chat's items, and what it had to say about its tasks, owed for the next digest.
+- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events go to the digest. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again. A failed digest turn leaves only its chat's items, and what it had to say about its tasks, owed for the next digest.
 
 ### Limits apply to Concierge turns, not to events
 
@@ -115,6 +115,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 - **A following turn's input stays in its trace,** labelled, so the Concierge's session shows why it spoke or stayed silent. Other system turns keep no such block, and none of it appears in the chat.
 - **A follow routine's run history keeps no event payload,** only its size. The action still gets the whole event.
 - **An ignored event leaves one log line** with its source, kind and reason, never its content.
+- **The inbox keeps an event's text only until it is triaged.** The event's id stays for 30 days, so the same event delivered again is not triaged again.
 
 ### Subscriptions at the source are shared
 

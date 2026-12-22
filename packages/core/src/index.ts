@@ -2349,7 +2349,7 @@ async function main() {
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
   registerPullActions(actionRegistry, connectionRegistry);
-  startConciergeFollowing(concierge, {
+  const stopFollowing = startConciergeFollowing(concierge, {
     collectMail: (source, account, event, publishedAt) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
     deliveries: mailSubscriptions,
@@ -3881,6 +3881,8 @@ async function main() {
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
     shutdownLog.info("routine engine stopped");
+    // Before the model providers close, so a triage they cut off is not taken for a failed one.
+    stopFollowing();
     nodeDevices.close();
 
     if (internalApi) {
