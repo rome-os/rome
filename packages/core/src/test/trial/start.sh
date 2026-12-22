@@ -4,6 +4,13 @@
 # account. From the repository root, once `pnpm install`, `pnpm build:apps` and
 # `pnpm --filter rome-web build` have run:
 #   packages/core/src/test/trial/start.sh
+# Then open http://localhost:4600. The MCP server to add is
+# http://127.0.0.1:4701/mcp, and any bot token works for Telegram, such as 777:x.
+# What happens outside is made to happen with:
+#   curl localhost:4700/control/mail -H 'content-type: application/json' \
+#     -d '{"mailbox":"work","from":"Lena <lena@acme.example>","subject":"Sign today","body":"By five."}'
+#   curl localhost:4700/control/telegram -H 'content-type: application/json' -d '{"text":"Are you there?"}'
+#   curl localhost:4700/control/state   # what each mailbox and the bot sent
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 home="${TRIAL_HOME:-/tmp/rome-trial}"
