@@ -26,8 +26,10 @@ describe("TelegramUserLogin.submitPassword", () => {
       throw new Error("PASSWORD_HASH_INVALID");
     });
     const client = {
-      signInWithPassword: (app: ApiCredentials, params: UserPasswordAuthParams) =>
-        signInWithPassword({ invoke } as unknown as TelegramClient, app, params),
+      signInWithPassword: async (app: ApiCredentials, params: UserPasswordAuthParams) => {
+        expect(await params.password?.()).toBe("bad-password");
+        return signInWithPassword({ invoke } as unknown as TelegramClient, app, params);
+      },
     };
 
     const login = telegramUserLogin(
