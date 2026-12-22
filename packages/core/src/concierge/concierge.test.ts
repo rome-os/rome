@@ -11718,6 +11718,23 @@ describe("scheduled tasks", () => {
     expect(s.send).not.toHaveBeenCalled();
     const invalid = await s.tool("chat_update", { chatId: started.chatId, depth: "huge" });
     expect(invalid.isError).toBe(true);
+    // A refused put-off is refused before anything is written: the depth stays.
+    update.mockClear();
+    effort.mockClear();
+    const refused = await s.tool("chat_update", {
+      chatId: started.chatId,
+      depth: "deep",
+      putOffUntil: "2027-01-01T00:00:00Z",
+    });
+    expect(refused.isError).toBe(true);
+    const notWaiting = await s.tool("chat_update", {
+      chatId: started.chatId,
+      depth: "deep",
+      putOff: true,
+    });
+    expect(notWaiting.isError).toBe(true);
+    expect(update).not.toHaveBeenCalled();
+    expect(effort).not.toHaveBeenCalled();
     // A task no one chose a model for, as a suggested schedule started before
     // depths, takes the depth's model as Rome's.
     s.sessions.set(started.chatId, {

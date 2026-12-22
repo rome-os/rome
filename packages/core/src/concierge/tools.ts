@@ -2459,6 +2459,25 @@ export async function buildConciergeTools(
             // A changed schedule keeps the skill its runs were started with.
             if (schedule && kept?.skill) schedule.skill = kept.skill;
           }
+          // Checked before anything is written too, so a refused put-off changes nothing.
+          if (args.putOffUntil !== undefined && args.putOff !== true)
+            throw new Error("putOffUntil requires putOff true");
+          let putOff: { waitingSince: number | null; date: Date | null } | undefined;
+          if (args.putOff === true) {
+            const until = optionalString(args, "putOffUntil");
+            const date = until ? new Date(until) : null;
+            if (
+              date &&
+              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
+            )
+              throw new Error("putOffUntil must be an ISO date with a timezone");
+            const before = await tasks.repo.getWithChat(chatId);
+            const waiting = before ? (await tasks.statusOf([before.row])).get(chatId) : undefined;
+            if (waiting?.status !== "needs_you") {
+              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
+            }
+            putOff = { waitingSince: waiting.waitingSince ?? null, date };
+          }
           // A rename is the chat's: one name.
           if (name !== undefined) await webchatRepo.updateSessionName(chatId, name);
           // Touched even with only a rename, so the Tasks view hears the new name.
@@ -2496,21 +2515,7 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
-          if (args.putOffUntil !== undefined && args.putOff !== true)
-            throw new Error("putOffUntil requires putOff true");
-          if (args.putOff === true) {
-            if (status?.status !== "needs_you") {
-              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
-            }
-            const until = optionalString(args, "putOffUntil");
-            const date = until ? new Date(until) : null;
-            if (
-              date &&
-              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
-            )
-              throw new Error("putOffUntil must be an ISO date with a timezone");
-            await service.putOff(chatId, status.waitingSince ?? null, date);
-          }
+          if (putOff) await service.putOff(chatId, putOff.waitingSince, putOff.date);
           return {
             chatId,
             title: now?.chat.name ?? name ?? row.title,
