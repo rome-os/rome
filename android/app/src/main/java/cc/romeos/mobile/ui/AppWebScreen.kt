@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +53,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,10 +84,16 @@ import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.settings.Appearance
 import cc.romeos.mobile.settings.LanguageSync
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -104,7 +110,6 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
     val page = web.page
     val app = page.app
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val apps by workspace.apps.collectAsStateWithLifecycle()
     val account by workspace.account.collectAsStateWithLifecycle()
     val acting by workspace.appActions.acting.collectAsStateWithLifecycle()
@@ -161,13 +166,13 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
             target == null -> Unit
             action.opensDetails -> workspace.openPage(AppLinks.detailsUrl(workspace.api.session.origin, target.id))
             action.confirms -> confirming = action
-            else -> scope.launch {
-                // A new release, or the app turned on or off: the page shows it.
-                if (workspace.appActions.perform(action, target) && action.changesApp) web.reload()
+            else -> {
+                val write = workspace.appActions.perform(action, target)
+                // A new release, or the app turned on or off: the page shows it, under the app's chat too.
+                web.view.scope.launch { if (write.await() && action.changesApp) web.reload() }
             }
         }
     }
-    AppActionNotices(workspace.appActions)
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         WebHeader(
@@ -218,16 +223,17 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
                         .background(MaterialTheme.colorScheme.primary),
                 )
             }
+            // A write's failure says so here: the chat's notices are under this page.
+            AppActionNotices(workspace.appActions, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
         }
     }
     confirming?.let { action ->
         val target = current ?: return@let
         UninstallDialog(target, erase = action == AppAction.UninstallAndErase, onDismiss = { confirming = null }) {
             confirming = null
-            scope.launch {
-                // The app is gone: nothing is left to show.
-                if (workspace.appActions.perform(action, target)) workspace.closePage(page)
-            }
+            val write = workspace.appActions.perform(action, target)
+            // The app is gone: nothing is left to show.
+            web.view.scope.launch { if (write.await()) workspace.closePage(page) }
         }
     }
 }
@@ -339,7 +345,7 @@ internal class AppWeb(val page: AppPage, val view: AppWebView) {
     fun reload() {
         if (gone) return reopen()
         failed = false
-        if (view.url == null) view.start() else view.reload()
+        view.start(again = view.url != null)
     }
 }
 
@@ -383,17 +389,22 @@ internal class AppWebView(context: Context) : WebView(context) {
     /** What Ask Rome does with the selected text and the page it is on; null where the page takes none. */
     var onAskRome: ((String, String?) -> Unit)? = null
     private lateinit var web: AppWeb
+    private lateinit var session: InstanceSession
     private lateinit var origin: String
-    private lateinit var cookie: String
     private lateinit var language: String
+    private var secure = false
+    /** The view's own work (its loads, what follows an app write from its menu); it ends with the view. */
+    val scope = MainScope()
+    private var load: Job? = null
     private val main = Handler(Looper.getMainLooper())
     private val endWait = Runnable { web.appShown = true }
 
     fun setUp(web: AppWeb, workspace: Workspace) {
         this.web = web
         val api = workspace.api
+        session = api.session
         origin = InstanceApi.originOf(api.originUrl)
-        cookie = "${api.session.cookieName}=${api.session.token}; Path=/; HttpOnly; SameSite=Lax" + if (api.originUrl.isHttps) "; Secure" else ""
+        secure = api.originUrl.isHttps
         language = LanguageSync.code(Locale.getDefault().language)
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         settings.javaScriptEnabled = true
@@ -423,14 +434,33 @@ internal class AppWebView(context: Context) : WebView(context) {
         start()
     }
 
-    /** Loads the page with the session, after every other cookie is gone: the view holds this Rome's alone. */
-    fun start() {
-        val manager = CookieManager.getInstance()
-        manager.setAcceptCookie(true)
-        manager.setAcceptThirdPartyCookies(this, false)
-        manager.removeAllCookies {
-            manager.setCookie(origin, cookie) {
-                loadUrl(web.page.url, mapOf("Accept-Language" to if (language == "zh-CN") "zh-CN,zh;q=0.9" else "en"))
+    /**
+     * Loads the page with the session, after every other cookie is gone: the view holds this
+     * Rome's alone. A preview's session waits for the open, and its token then; `again` reloads
+     * the page shown, with the session's token as it is now.
+     */
+    fun start(again: Boolean = false) {
+        load?.cancel()
+        load = scope.launch {
+            try {
+                session.ready()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The Rome was not opened after all.
+                web.failed = true
+                web.progress = 1f
+                return@launch
+            }
+            val manager = CookieManager.getInstance()
+            manager.setAcceptCookie(true)
+            manager.setAcceptThirdPartyCookies(this@AppWebView, false)
+            val cookie = "${session.cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax" + if (secure) "; Secure" else ""
+            manager.removeAllCookies {
+                manager.setCookie(origin, cookie) {
+                    if (!scope.isActive) return@setCookie
+                    if (again) reload() else loadUrl(web.page.url, mapOf("Accept-Language" to if (language == "zh-CN") "zh-CN,zh;q=0.9" else "en"))
+                }
             }
         }
     }
@@ -441,6 +471,7 @@ internal class AppWebView(context: Context) : WebView(context) {
     }
 
     fun destroyQuietly() {
+        scope.cancel()
         main.removeCallbacks(endWait)
         onAskRome = null
         (parent as? ViewGroup)?.removeView(this)
@@ -494,6 +525,8 @@ internal class AppWebView(context: Context) : WebView(context) {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            // The main frame loads anew (back from an error, a link): the error it showed goes, unless its renderer died.
+            if (!web.gone) web.failed = false
             // A new page has not shown its app yet.
             if (web.waitsForApp) {
                 main.removeCallbacks(endWait)

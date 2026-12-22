@@ -3,7 +3,6 @@ package cc.romeos.mobile.chat
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -32,8 +31,8 @@ internal class ComposerState(
             if (canEdit && value != text) textField.setTextAndPlaceCursorAtEnd(value)
         }
     var replyTo by mutableStateOf<Quote?>(null)
-    /** Counts the texts put in from outside ([prefill]): the field takes the keyboard for each. */
-    var prefills by mutableIntStateOf(0)
+    /** A text was put in from outside ([prefill]): the field takes the keyboard once, then [focusTaken]. */
+    var wantsFocus by mutableStateOf(false)
         private set
     /** A text put in before the draft was read: it goes after what the draft holds. */
     private var waiting: String? = null
@@ -128,7 +127,12 @@ internal class ComposerState(
             return
         }
         text = cc.romeos.mobile.apps.ComposerPrefill.merged(text, value)
-        prefills += 1
+        wantsFocus = true
+    }
+
+    /** The field took the keyboard for the text put in: coming back to the chat later does not again. */
+    fun focusTaken() {
+        wantsFocus = false
     }
 
     fun takeBack(previous: Draft) {

@@ -4,6 +4,8 @@ import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -72,9 +74,9 @@ class AppActionsStoreTest {
         val store = store(backgroundScope)
         store.refresh()
         assertEquals(setOf("notes"), store.pinned.value)
-        assertTrue(store.perform(AppAction.Pin, habits))
+        assertTrue(store.perform(AppAction.Pin, habits).await())
         assertEquals(setOf("notes", "habits"), store.pinned.value)
-        assertTrue(store.perform(AppAction.Unpin, habits))
+        assertTrue(store.perform(AppAction.Unpin, habits).await())
         assertEquals(setOf("notes"), store.pinned.value)
         assertTrue(requests.none { it.startsWith("PUT /api/settings") })
     }
@@ -84,10 +86,10 @@ class AppActionsStoreTest {
         val store = store(backgroundScope)
         store.refresh()
         assertEquals(emptySet<String>(), store.pinned.value)
-        assertTrue(store.perform(AppAction.Pin, habits))
+        assertTrue(store.perform(AppAction.Pin, habits).await())
         assertEquals("""[{"type":"builtin","id":"memory"},{"type":"app","id":"habits"}]""", stored)
         assertEquals(setOf("habits"), store.pinned.value)
-        assertTrue(store.perform(AppAction.Unpin, habits))
+        assertTrue(store.perform(AppAction.Unpin, habits).await())
         assertEquals("""[{"type":"builtin","id":"memory"}]""", stored)
     }
 
@@ -102,7 +104,7 @@ class AppActionsStoreTest {
     @Test fun anUpgradeSendsItsSourceAndIsNoLongerOffered() = runTest {
         val store = store(backgroundScope)
         store.refresh()
-        assertTrue(store.perform(AppAction.Upgrade("1.1.0"), habits))
+        assertTrue(store.perform(AppAction.Upgrade("1.1.0"), habits).await())
         assertTrue(requests.any { it == """POST /api/apps {"source":{"mode":"appstore","id":"habits"}}""" })
         assertNull(store.upgrades.value["habits"])
         assertNull(store.acting.value)
@@ -113,7 +115,7 @@ class AppActionsStoreTest {
         writeCode = 500
         val store = store(backgroundScope)
         store.refresh()
-        assertFalse(store.perform(AppAction.Upgrade("1.1.0"), habits))
+        assertFalse(store.perform(AppAction.Upgrade("1.1.0"), habits).await())
         assertEquals(AppActionsStore.Failure(AppAction.Upgrade("1.1.0"), "Habits"), store.failure.value)
         assertNotNull(store.upgrades.value["habits"])
     }
@@ -123,21 +125,32 @@ class AppActionsStoreTest {
         list = """{"apps":[{"id":"habits","displayName":"Habits","version":"1.1.0","isEnabled":false}]}"""
         val store = store(backgroundScope)
         store.refresh()
-        assertTrue(store.perform(AppAction.Upgrade("1.1.0"), habits))
-        assertTrue(store.perform(AppAction.Disable, habits))
+        assertTrue(store.perform(AppAction.Upgrade("1.1.0"), habits).await())
+        assertTrue(store.perform(AppAction.Disable, habits).await())
         list = """{"apps":[]}"""
-        assertTrue(store.perform(AppAction.Uninstall, habits))
+        assertTrue(store.perform(AppAction.Uninstall, habits).await())
         // An erase is done only when the server says so: the app goes before its data.
-        assertFalse(store.perform(AppAction.UninstallAndErase, habits))
+        assertFalse(store.perform(AppAction.UninstallAndErase, habits).await())
         assertEquals(AppActionsStore.Failure(AppAction.UninstallAndErase, "Habits"), store.failure.value)
+    }
+
+    @Test fun aWriteAndTheReadAfterItOutliveTheScreenThatAsked() = runTest {
+        val store = store(backgroundScope)
+        val screen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        val write = store.perform(AppAction.Disable, habits)
+        screen.launch { write.await() }
+        screen.cancel()
+        assertTrue(write.await())
+        assertTrue(requests.any { it == """PATCH /api/apps/habits {"enabled":false}""" })
+        assertEquals(1, reloads)
     }
 
     @Test fun theWritesGoToTheirRoutes() = runTest {
         val store = store(backgroundScope)
-        assertTrue(store.perform(AppAction.Disable, habits))
-        assertTrue(store.perform(AppAction.Enable, habits))
-        assertTrue(store.perform(AppAction.UninstallAndErase, habits))
-        assertFalse(store.perform(AppAction.Details, habits))
+        assertTrue(store.perform(AppAction.Disable, habits).await())
+        assertTrue(store.perform(AppAction.Enable, habits).await())
+        assertTrue(store.perform(AppAction.UninstallAndErase, habits).await())
+        assertFalse(store.perform(AppAction.Details, habits).await())
         assertEquals(
             listOf(
                 """PATCH /api/apps/habits {"enabled":false}""",

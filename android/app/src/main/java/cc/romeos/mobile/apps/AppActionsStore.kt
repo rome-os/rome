@@ -6,7 +6,9 @@ import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,8 +105,14 @@ class AppActionsStore(
         }
     }
 
-    /** Runs a write of the menu on `app`; answers whether it went through. The details entries are the screen's to open. */
-    suspend fun perform(action: AppAction, app: InstalledApp): Boolean = when (action) {
+    /**
+     * Runs a write of the menu on `app`, and the read of the list after it, in the Rome's scope:
+     * leaving the screen that asked does not stop them. Answers whether it went through. The
+     * details entries are the screen's to open.
+     */
+    fun perform(action: AppAction, app: InstalledApp): Deferred<Boolean> = scope.async { act(action, app) }
+
+    private suspend fun act(action: AppAction, app: InstalledApp): Boolean = when (action) {
         AppAction.Pin, AppAction.Unpin -> setPinned(action == AppAction.Pin, app)
         is AppAction.Upgrade, AppAction.Disable, AppAction.Enable, AppAction.Uninstall, AppAction.UninstallAndErase -> {
             if (_acting.value != null) {

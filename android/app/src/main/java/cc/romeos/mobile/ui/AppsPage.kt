@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,6 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -107,43 +110,46 @@ fun AppsPage(workspace: Workspace, onMenu: () -> Unit, menuDot: Boolean) {
         when {
             action.opensDetails -> workspace.openPage(AppLinks.detailsUrl(workspace.api.session.origin, app.id))
             action.confirms -> confirming = app to action
-            else -> scope.launch { workspace.appActions.perform(action, app) }
+            else -> workspace.appActions.perform(action, app)
         }
     }
-    AppActionNotices(workspace.appActions)
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
-        PageHeader(onMenu, menuDot, stringResource(R.string.apps))
-        val list = all?.let(AppLinks::mine)
-        when {
-            list == null && failed -> Centered {
-                Text(stringResource(R.string.could_not_load_apps), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(6.dp))
-                Text(stringResource(R.string.check_network_hint), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(16.dp))
-                OutlinedButton(onClick = { load() }) { Text(stringResource(R.string.try_again)) }
-            }
-            list == null -> Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.TopCenter) {
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-            }
-            else -> Refreshable(onRefresh = load, modifier = Modifier.fillMaxSize()) {
-                if (list.isEmpty()) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 60.dp, bottom = 32.dp)) {
-                        AppGuide(onStart = workspace::startInChat)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+            PageHeader(onMenu, menuDot, stringResource(R.string.apps))
+            val list = all?.let(AppLinks::mine)
+            when {
+                list == null && failed -> Centered {
+                    Text(stringResource(R.string.could_not_load_apps), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(R.string.check_network_hint), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = { load() }) { Text(stringResource(R.string.try_again)) }
+                }
+                list == null -> Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.TopCenter) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                }
+                else -> Refreshable(onRefresh = load, modifier = Modifier.fillMaxSize()) {
+                    if (list.isEmpty()) {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 60.dp, bottom = 32.dp)) {
+                            AppGuide(onStart = workspace::startInChat)
+                        }
+                    } else {
+                        val recent = RecentApps.pick(recentIds, list)
+                        AppGrid(
+                            workspace = workspace,
+                            groups = if (recent.isEmpty()) listOf(R.string.my_apps to list) else listOf(R.string.recent to recent, R.string.my_apps to list),
+                            actions = workspace.appActions.takeIf { manages },
+                            onAction = run,
+                            onOpen = { workspace.openApp(it) },
+                            onNew = { showIdeas = true },
+                        )
                     }
-                } else {
-                    val recent = RecentApps.pick(recentIds, list)
-                    AppGrid(
-                        workspace = workspace,
-                        groups = if (recent.isEmpty()) listOf(R.string.my_apps to list) else listOf(R.string.recent to recent, R.string.my_apps to list),
-                        actions = workspace.appActions.takeIf { manages },
-                        onAction = run,
-                        onOpen = { workspace.openApp(it) },
-                        onNew = { showIdeas = true },
-                    )
                 }
             }
         }
+        // A write's failure says so here: the chat's notices are under this page.
+        AppActionNotices(workspace.appActions, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
     }
     if (showIdeas) {
         AppIdeasSheet(onDismiss = { showIdeas = false }) { prompt ->
@@ -154,7 +160,7 @@ fun AppsPage(workspace: Workspace, onMenu: () -> Unit, menuDot: Boolean) {
     confirming?.let { (app, action) ->
         UninstallDialog(app, erase = action == AppAction.UninstallAndErase, onDismiss = { confirming = null }) {
             confirming = null
-            scope.launch { workspace.appActions.perform(action, app) }
+            workspace.appActions.perform(action, app)
         }
     }
 }
@@ -207,11 +213,11 @@ internal fun appMenu(app: InstalledApp, store: AppActionsStore, onAction: (AppAc
     }
 }
 
-/** A failed write of an app's menu, said briefly. */
+/** A failed write of an app's menu, said briefly, at the bottom of the page that shows it. */
 @Composable
-internal fun AppActionNotices(store: AppActionsStore) {
+internal fun AppActionNotices(store: AppActionsStore, modifier: Modifier = Modifier) {
     val failure by store.failure.collectAsStateWithLifecycle()
-    val notices = LocalNotices.current
+    val notices = remember { SnackbarHostState() }
     val text = failure?.let {
         stringResource(
             when (it.action) {
@@ -231,6 +237,7 @@ internal fun AppActionNotices(store: AppActionsStore) {
             notices.showSnackbar(text)
         }
     }
+    SnackbarHost(notices, modifier)
 }
 
 /** The uninstall an app's menu asks about first, in the web dialog's words. */

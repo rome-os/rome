@@ -106,8 +106,9 @@ class Workspace(
     /**
      * The pages over the chat on screen and its Agent or Search page, bottom to top, each over the
      * one it was opened from: the Apps page, task chats, apps and dashboard pages full screen, an
-     * app's main chat. Back takes the top one off. A chat is one store wherever it shows: one
-     * already on the stack, the chat on screen included, is shown again rather than opened twice.
+     * app's main chat. A page opens on top ([push]) and only back takes it off: opening never cuts
+     * the stack, so back always walks through every page opened. A chat is one store wherever it
+     * shows, on the stack more than once too, the chat on screen included.
      */
     val pages: StateFlow<List<Screen>> = _pages.asStateFlow()
 
@@ -242,6 +243,7 @@ class Workspace(
                     readSessions()
                     readAgentName()
                     readVoiceInput()
+                    readAccount()
                 }
                 else -> Unit
             }
@@ -252,7 +254,19 @@ class Workspace(
         readSessions()
         readAgentName()
         readVoiceInput()
-        scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
+        readAccount()
+    }
+
+    private var accountRead: Job? = null
+
+    /**
+     * Reads who is signed in while it is unknown (iOS's `readRole`): at the open, and again on
+     * each reconnect and each return to the front until one read answers, so one failed read
+     * never leaves the guardian without Apps.
+     */
+    private fun readAccount() {
+        if (_account.value != null || accountRead?.isActive == true) return
+        accountRead = scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
     }
 
     /** The drawer or pinned list owns this loop only while it is visible. */
@@ -600,21 +614,33 @@ class Workspace(
         }
     }
 
-    /** Opens a task chat on top, or, when it is on the stack already, goes back to it there. */
+    /**
+     * Opens a task chat on top. One already on the stack is the same store, opened on top again:
+     * back still walks through the pages between.
+     */
     fun openTask(chatId: String) {
-        val pages = _pages.value
-        val at = pages.indexOfLast { it is Screen.Task && it.store.sessionId == chatId }
-        if (at >= 0) return setPages(pages.take(at + 1))
-        val store = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
-        setPages(pages + Screen.Task(store))
-        store.start(visibility = visibility(store))
+        val opened = { it: Screen -> it is Screen.Task && it.store.sessionId == chatId }
+        if (shownOrUnder(opened)) return
+        val held = _pages.value.firstOrNull(opened)?.chat
+        val store = held ?: ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+        push(Screen.Task(store))
+        if (held == null) store.start(visibility = visibility(store))
     }
 
-    /** Closes the topmost task chat, and whatever was opened over it. */
-    fun closeTask() {
-        val pages = _pages.value
-        val at = pages.indexOfLast { it is Screen.Task }
-        if (at >= 0) setPages(pages.take(at))
+    /** Puts `page` on top of the stack. */
+    private fun push(page: Screen) = setPages(_pages.value + page)
+
+    /**
+     * What opening a page does when it is on screen already, or right under the one on screen:
+     * nothing, or back to it (an app and its own chat, opened from each other in turn). Answers
+     * whether it did either; anything else opens on top.
+     */
+    private fun shownOrUnder(page: (Screen) -> Boolean): Boolean {
+        val stack = Screen.stack(_current.value, _agentPage.value != null, _search.value, _pages.value)
+        if (stack.lastOrNull()?.let(page) == true) return true
+        if (stack.size < 2 || !page(stack[stack.size - 2])) return false
+        back()
+        return true
     }
 
     /** Back from the screen on top of the stack ([Screen.stack]). */
@@ -640,12 +666,6 @@ class Workspace(
         if (old.any { it is Screen.Task } && next.none { it is Screen.Task }) refreshAgentTab(_agentPage.value)
     }
 
-    /** Takes `page` off the stack, with whatever was opened over it. */
-    private fun closeFrom(page: (Screen) -> Boolean) {
-        val at = _pages.value.indexOfFirst(page)
-        if (at >= 0) setPages(_pages.value.take(at))
-    }
-
     /** Reads the Rome's apps again; answers them, or null when the read failed. */
     suspend fun readApps(): List<InstalledApp>? =
         try {
@@ -665,17 +685,13 @@ class Workspace(
     }
 
     /**
-     * Opens `app` full screen, at `start` (a page of it a chat linked to) or its first page. The
-     * app already open, from its own chat, shows again as it was.
+     * Opens `app` full screen on top, at `start` (a page of it a chat linked to) or its first page.
+     * The app right under its own chat shows again as it was.
      */
     fun openApp(app: InstalledApp, start: String? = null) {
         if (_current.value == null) return
-        val pages = _pages.value
-        if (start == null) {
-            val at = pages.indexOfLast { it is Screen.Web && it.page.app?.id == app.id }
-            if (at >= 0) return setPages(pages.take(at + 1))
-        }
-        setPages(pages + Screen.Web(AppPage(app, start ?: AppLinks.fullUrl(api.session.origin, app))))
+        if (start == null && shownOrUnder { it is Screen.Web && it.page.app?.id == app.id }) return
+        push(Screen.Web(AppPage(app, start ?: AppLinks.fullUrl(api.session.origin, app))))
     }
 
     /**
@@ -699,16 +715,19 @@ class Workspace(
     /** Opens a page of the Rome (the dashboard's) full screen over what is on screen, in the app's web view, signed in. */
     fun openPage(url: String) {
         if (_current.value == null) return
-        setPages(_pages.value + Screen.Web(AppPage(null, url)))
+        push(Screen.Web(AppPage(null, url)))
     }
 
-    /** Closes a page full screen, and whatever was opened over it. */
-    fun closePage(page: AppPage) = closeFrom { it is Screen.Web && it.page === page }
+    /**
+     * Takes a page full screen off the stack: its Close, on top, is back. An app uninstalled from
+     * its page while something was opened over it goes from under that, which stays.
+     */
+    fun closePage(page: AppPage) = setPages(_pages.value.filterNot { it is Screen.Web && it.page === page })
 
     /**
-     * The app's chat button: its main chat over the app's page `from`, made on the server at its
-     * first open while the button turns. A chat already on the stack is the same store: the chat
-     * under the app, with nothing between, has the app close onto it.
+     * The app's chat button: its main chat on top, made on the server at its first open while the
+     * button turns; nothing once the app's page `from` has closed meanwhile. A chat already on the
+     * stack is the same store; the chat right under the app has the app close onto it.
      */
     fun openAppChat(app: InstalledApp, from: AppPage, then: (ChatStore) -> Unit = {}) {
         if (_appChatOpening.value != null) return
@@ -727,18 +746,12 @@ class Workspace(
 
     private fun showAppChat(app: InstalledApp, from: AppPage, chatId: String, then: (ChatStore) -> Unit) {
         val pages = _pages.value
-        // The app's page closed by now: nothing to open its chat over.
-        val at = pages.indexOfFirst { it is Screen.Web && it.page === from }
-        if (at < 0) return
-        val root = _current.value
-        if (root?.sessionId == chatId && at == 0 && _agentPage.value == null && _search.value == null) {
-            setPages(emptyList())
-            then(root)
-            return
-        }
-        val held = (pages.mapNotNull { it.chat } + listOfNotNull(root)).firstOrNull { it.concierge && it.sessionId == chatId }
+        // The app's page closed by now: its chat no longer opens.
+        if (pages.none { it is Screen.Web && it.page === from }) return
+        val held = (listOfNotNull(_current.value) + pages.mapNotNull { it.chat }).firstOrNull { it.concierge && it.sessionId == chatId }
+        if (held != null && shownOrUnder { it.chat === held }) return then(held)
         val store = held ?: ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
-        setPages(pages.take(at + 1) + Screen.AppChat(store, app))
+        push(Screen.AppChat(store, app))
         if (held == null) store.start(visibility = visibility(store))
         then(store)
     }
@@ -777,6 +790,7 @@ class Workspace(
             }
             pendingUpgrade = false
             refreshChats()
+            if (loaded) readAccount()
         } else {
             live.pause()
             // Drafts and the chats' newest messages are written before the app may be killed.
@@ -855,7 +869,12 @@ class Workspace(
         _chats.value = _chats.value.filter { it.id != chatId }
         // The next launch, offline too, no longer lists it.
         keepLaunch()
-        if (_current.value?.sessionId == chatId) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
+        if (_current.value?.sessionId != chatId) return
+        val main = _chats.value.firstOrNull { it.main } ?: return
+        // From the drawer over the Apps page, Search or a page: they stay, over the main Chat.
+        if (_search.value == null && _pages.value.isEmpty()) return open(main.id)
+        closeAgentPage()
+        replaceCurrent(ChatStore(main.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead), empty = false)
     }
 
     private var closed = false
@@ -865,6 +884,7 @@ class Workspace(
         watchFront.cancel()
         listRead?.cancel()
         voiceRead?.cancel()
+        accountRead?.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()

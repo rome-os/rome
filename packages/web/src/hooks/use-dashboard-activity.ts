@@ -16,10 +16,13 @@ import { LiveEventsClientContext } from "./use-live-events";
 
 const INPUT_EVENTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"] as const;
 
-/** The iOS app's web view names itself in the user agent as `RomeiOS/<version>`. */
-const PHONE_APP_WEB_VIEW = /\bRomeiOS\//;
+/**
+ * The phone apps' web views name themselves in the user agent: the iOS app's
+ * as `RomeiOS/<version>`, the Android app's as `RomeAndroid/<version>`.
+ */
+const PHONE_APP_WEB_VIEW = /\bRome(?:iOS|Android)\//;
 
-/** Whether the page runs in the iOS app's web view rather than a browser. */
+/** Whether the page runs in a phone app's web view rather than a browser. */
 export function inPhoneAppWebView(userAgent: string): boolean {
   return PHONE_APP_WEB_VIEW.test(userAgent);
 }
