@@ -224,6 +224,72 @@ describe("ProfileMenu", () => {
     expect(item.getAttribute("target")).toBe("_blank");
   });
 
+  describe("Switch Rome", () => {
+    const cloudGuardian: DashboardIdentity = {
+      kind: "guardian",
+      userId: "u1",
+      displayName: "Evan",
+      avatarUrl: null,
+      cloudDashboardUrl: "https://cloud.example.com/dashboard",
+    };
+
+    async function openAccountMenu(others: () => Response | Promise<Response>) {
+      const fetchSpy = mockIdentity(cloudGuardian);
+      const answer = fetchSpy.getMockImplementation();
+      fetchSpy.mockImplementation(async (input, init) =>
+        String(input) === "https://cloud.example.com/api/instances/others"
+          ? others()
+          : answer!(input, init),
+      );
+      renderMenu();
+      await waitFor(() =>
+        expect(fetchSpy).toHaveBeenCalledWith("https://cloud.example.com/api/instances/others", {
+          credentials: "include",
+        }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      await screen.findByRole("menuitem", { name: "Rome Cloud" });
+    }
+
+    it("sits right below Rome Cloud and opens Rome Cloud's own list in a frame", async () => {
+      await openAccountMenu(() => Response.json({ others: true }));
+      const item = await screen.findByRole("menuitem", { name: "Switch Rome" });
+      const names = screen.getAllByRole("menuitem").map((entry) => entry.textContent);
+      expect(names.indexOf("Switch Rome")).toBe(names.indexOf("Rome Cloud") + 1);
+
+      await userEvent.click(item);
+      const frame = (await screen.findByTitle("Switch Rome")) as HTMLIFrameElement;
+      const url = new URL(frame.src);
+      expect(url.origin + url.pathname).toBe("https://cloud.example.com/instances/switcher");
+      expect(url.searchParams.get("origin")).toBe(window.location.origin);
+      expect(screen.getByText("Loading your Romes…")).toBeTruthy();
+
+      const say = (type: string, origin = "https://cloud.example.com") =>
+        act(() => {
+          window.dispatchEvent(
+            new MessageEvent("message", { data: { type }, origin, source: frame.contentWindow }),
+          );
+        });
+      say("rome-switcher:ready", "https://evil.example.com");
+      expect(screen.queryByText("Loading your Romes…")).toBeTruthy();
+      say("rome-switcher:ready");
+      expect(screen.queryByText("Loading your Romes…")).toBeNull();
+      say("rome-switcher:close");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    });
+
+    it.each([
+      ["there is no other Rome", () => Response.json({ others: false })],
+      ["Rome Cloud has no such list yet", () => new Response("", { status: 404 })],
+      ["Rome Cloud cannot be reached", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ])("is left out, and the rest of the menu works, when %s", async (_, others) => {
+      await openAccountMenu(others);
+      expect(screen.queryByRole("menuitem", { name: "Switch Rome" })).toBeNull();
+      expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: "Log out" })).toBeTruthy();
+    });
+  });
+
   it("offers no Rome Cloud dashboard to a session with no Rome Cloud account", async () => {
     mockIdentity({ kind: "guardian", userId: "u1", displayName: "Evan", avatarUrl: null });
     renderMenu();
