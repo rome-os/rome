@@ -129,7 +129,7 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 | `topic_start`, `topic_update`, `brief_configure` | yes, as each allows: instructions and folders on a team member's own message, briefs in the owner's private chat | no | no |
 | `connect_service`, `share_location` | yes | no | no |
 | Skills and subagents | yes | no | no |
-| Actions | the agent's list | `system:fetch_channel_history` of this chat | that history read, `core:source_records_query`, `core:source_record_detail`, `core:concierge_following_list` |
+| Actions | the agent's list | `system:fetch_channel_history` of this chat | that history read, `core:mail_read`, `core:concierge_following_list` |
 | Follow changes, trusting a community | yes | no | no |
 | Personal data and devices | the guardian's own turn, or Rome's in the guardian's private chat | no | no |
 | Shell (`rome-node` included), `Edit`, `Write`, `Glob`, `Grep` | yes | no | no |

@@ -6,11 +6,13 @@ import {
   addressedTo,
   cleanText,
   headersOf,
+  inWindow,
   mailBody,
   mailLabels,
+  searchTerms,
   summaryOf,
 } from "../mail-item.js";
-import { PullFailed, PullOverLimit, type Item, type Pull } from "../pull.js";
+import { PullFailed, PullOverLimit, type Item, type Pull, type PullSearch } from "../pull.js";
 import type { OutlookResponse } from "./api.js";
 
 const BASE = "/v1.0/me";
@@ -32,8 +34,9 @@ const SELECT = [
   "inferenceClassification",
   "internetMessageHeaders",
 ].join(",");
-/** Folders whose mail is not received mail anyone kept. */
-const LEFT_OUT = ["sentitems", "deleteditems", "junkemail"];
+/** Folders whose mail nobody kept. */
+const NOT_KEPT = ["deleteditems", "junkemail"];
+const DAY_MS = 24 * 60 * 60_000;
 
 type Query = Record<string, string>;
 interface Recipient {
@@ -106,6 +109,33 @@ function itemOf(message: Message, me: string, body: boolean): Item {
   };
 }
 
+const secondOf = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString();
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Graph takes no `$filter` beside a `$search`, and the search knows only days, in
+ *  the mailbox's own time zone. So it asks for a day more on each side. */
+function queryOf({ words, from, thread, since, until }: PullSearch): Query {
+  const search = [words && searchTerms(words), from && `from:(${searchTerms(from)})`].filter(
+    Boolean,
+  );
+  if (search.length > 0) {
+    if (since !== undefined) search.push(`received>=${dayOf(since - DAY_MS)}`);
+    if (until !== undefined) search.push(`received<=${dayOf(until + DAY_MS)}`);
+    return { $search: `"${search.join(" ").replaceAll('"', '\\"')}"` };
+  }
+  return {
+    // Graph sorts only by what it filters on first.
+    $filter: [
+      `receivedDateTime ge ${secondOf(since ?? 0)}`,
+      until !== undefined && `receivedDateTime lt ${secondOf(until)}`,
+      thread && `conversationId eq '${thread.replaceAll("'", "''")}'`,
+    ]
+      .filter(Boolean)
+      .join(" and "),
+    $orderby: "receivedDateTime desc",
+  };
+}
+
 export function outlookPull(
   request: (path: string, query: Query, signal: AbortSignal) => Promise<OutlookResponse>,
   senderAddress: (profile: unknown) => string | null,
@@ -121,31 +151,35 @@ export function outlookPull(
   const me = async (signal: AbortSignal) =>
     (address ??= senderAddress(await get("", {}, signal))) ?? "";
   // A folder's id never changes. One the mailbox lacks has none.
-  let folders: { inbox: string; leftOut: (string | undefined)[] } | undefined;
+  let folders: { inbox: string; sent?: string; notKept: (string | undefined)[] } | undefined;
   const readFolders = async (signal: AbortSignal) => {
     const idOf = async (name: string) =>
       (await get<{ id: string }>(`/mailFolders/${name}`, { $select: "id" }, signal))?.id;
     // Graph takes four requests at a time from a mailbox, so these go in turn.
     const inbox = await idOf("inbox");
     if (!inbox) throw new PullFailed("Outlook", 404);
-    const leftOut: (string | undefined)[] = [];
-    for (const name of LEFT_OUT) leftOut.push(await idOf(name));
-    return { inbox, leftOut };
+    const sent = await idOf("sentitems");
+    const notKept: (string | undefined)[] = [];
+    for (const name of NOT_KEPT) notKept.push(await idOf(name));
+    return { inbox, sent, notKept };
   };
 
   return {
-    async list({ since, until, limit = PAGE, cursor, signal }) {
-      const at = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString();
+    async list(ask) {
+      const { limit = PAGE, cursor, signal } = ask;
       const mine = await me(signal);
-      const { inbox, leftOut } = (folders ??= await readFolders(signal));
+      const { inbox, sent, notKept } = (folders ??= await readFolders(signal));
+      const listed = ({ isDraft, parentFolderId, receivedDateTime }: Message) =>
+        !isDraft &&
+        !notKept.includes(parentFolderId) &&
+        (ask.find ? inWindow(Date.parse(receivedDateTime), ask.find) : parentFolderId !== sent);
       const page = await get<{ value?: Message[]; "@odata.nextLink"?: string }>(
         "/messages",
         cursor
           ? Object.fromEntries(new URLSearchParams(cursor))
           : {
               $select: SELECT,
-              $filter: `receivedDateTime ge ${at(since)} and receivedDateTime lt ${at(until)}`,
-              $orderby: "receivedDateTime desc",
+              ...queryOf(ask.find ?? ask),
               $top: String(Math.min(limit, PAGE)),
             },
         signal,
@@ -154,18 +188,17 @@ export function outlookPull(
       if (!page) throw new PullFailed("Outlook", 404);
       const next = page["@odata.nextLink"];
       return {
-        refs: (page.value ?? [])
-          .filter((message) => !message.isDraft && !leftOut.includes(message.parentFolderId))
-          .map((message) => ({
-            id: message.id,
-            version: "1",
-            state: [
-              ...(message.parentFolderId === inbox ? [] : ["not-in-inbox"]),
-              // Outlook's Focused Inbox put it under Other.
-              ...(message.inferenceClassification === "other" ? ["not-focused"] : []),
-            ],
-            item: itemOf(message, mine, false),
-          })),
+        refs: (page.value ?? []).filter(listed).map((message) => ({
+          id: message.id,
+          version: "1",
+          state: [
+            ...(message.parentFolderId === inbox ? [] : ["not-in-inbox"]),
+            ...(sent && message.parentFolderId === sent ? ["sent"] : []),
+            // Outlook's Focused Inbox put it under Other.
+            ...(message.inferenceClassification === "other" ? ["not-focused"] : []),
+          ],
+          item: itemOf(message, mine, false),
+        })),
         ...(next ? { next: new URL(next).search.slice(1) } : {}),
       };
     },

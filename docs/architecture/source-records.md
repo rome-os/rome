@@ -3,7 +3,7 @@
 ## Collection is independent of alert consent
 
 Every connected Gmail and Outlook mailbox is collected, even when nobody follows it.
-Turning alerts off does not stop collection, which mail lookups use. Disconnecting removes that connection's collected records.
+Turning alerts off does not stop collection. Disconnecting removes that connection's collected records.
 The collector stores metadata before handing the same normalized event to Following.
 Following's decisions, including ignore, never decide what the collector retains.
 The watch catalog declares collection capability, so Following does not branch on service names.
@@ -25,24 +25,14 @@ The raw provider event remains available to routines and event waits unchanged.
 A mail follow has no routine of its own. One made before is removed at the next follow check.
 Repeated mail uses a connection-scoped message key, and Following deduplicates by owner and event.
 
-## Metadata is bounded and full bodies are fresh reads
+## Metadata is bounded
 
 Each record contains provider identity, connection identity, message and thread identifiers, addressing, labels and timestamps.
 Provider text stays untrusted: subject has at most 200 characters, actor name 80 and provider excerpt 300.
 Collection never asks a model to summarize mail.
 Records have no time expiry. Each connection keeps at most 50,000, deleting the oldest first.
 
-Queries page by occurrence time and record key, with at most 200 records.
-Source, time, thread and addressing have indexes. Text search scans only the retained metadata, never message bodies.
-
-A detail read resolves the record's exact connection, never another mailbox.
-It reads one fresh message, converts HTML to plain text, marks the body untrusted and limits it to 20,000 characters.
-Outlook reads request immutable message IDs, which survive folder moves within the same mailbox.
-Moving mail to another mailbox or exporting and reimporting it can change even an immutable ID.
-[Microsoft documents the ID lifetime and compatible delta cursors](https://learn.microsoft.com/en-us/graph/outlook-immutable-id).
-It neither writes the body to the record nor caches it.
-Action execution records retain the record key and caller.
-The full tool output may persist in the turn trace. This accepted limit is not a promise that bodies never reach persistent storage.
+Nothing queries the records. Mail lookups and Dream read the mailbox itself ([Pull](pull.md)). Following names a mail by its record key, which `core:mail_read` takes to read that mail in full.
 
 ## Recovery uses provider change cursors
 

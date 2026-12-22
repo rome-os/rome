@@ -8,17 +8,12 @@ export const HISTORY_ACTION = "system:fetch_channel_history";
 /**
  * The actions a turn of each limited tier may call, by canonical name; it may
  * call no other. A community account's turn reads its own chat's history. A
- * turn an outside event started also reads the collected mail it tells of and
+ * turn an outside event started also reads the mail it tells of, by its key, and
  * what the Concierge follows.
  */
 export const LIMITED_TIER_ACTIONS: Readonly<Record<"community" | "event", readonly string[]>> = {
   community: [HISTORY_ACTION],
-  event: [
-    HISTORY_ACTION,
-    "core:source_records_query",
-    "core:source_record_detail",
-    "core:concierge_following_list",
-  ],
+  event: [HISTORY_ACTION, "core:mail_read", "core:concierge_following_list"],
 };
 
 /**

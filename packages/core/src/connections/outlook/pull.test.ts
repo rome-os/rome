@@ -74,6 +74,39 @@ describe("Outlook pull", () => {
     expect(request).toHaveBeenCalledTimes(7);
   });
 
+  it("searches with Graph's own search, and keeps to the exact time itself", async () => {
+    const { pull, request } = pullOf(() => ({
+      value: [
+        message("late", { receivedDateTime: "2026-12-20T12:00:00Z" }),
+        message("sent", { parentFolderId: "id-sentitems" }),
+        message("deleted", { parentFolderId: "id-deleteditems" }),
+        message("early", { receivedDateTime: "2026-12-20T08:59:59Z" }),
+      ],
+    }));
+    const find = {
+      words: 'offer "start date"',
+      from: "ana@x.io",
+      since: Date.parse("2026-12-20T09:00:00Z"),
+      until: Date.parse("2026-12-20T12:00:00Z"),
+    };
+    const { refs } = await pull.list({ find, limit: 10, signal });
+    expect(refs.map(({ id, state }) => [id, state])).toEqual([["sent", ["not-in-inbox", "sent"]]]);
+    const query = request.mock.calls.at(-1)?.[1];
+    expect(query?.$search).toBe(
+      '"offer \\"start date\\" from:(\\"ana@x.io\\") received>=2026-12-19 received<=2026-12-21"',
+    );
+    expect(query?.$filter).toBeUndefined();
+  });
+
+  it("lists a conversation by its id", async () => {
+    const { pull, request } = pullOf(() => ({ value: [message("a")] }));
+    await pull.list({ find: { thread: "t'1" }, signal });
+    expect(request.mock.calls.at(-1)?.[1]).toMatchObject({
+      $filter: "receivedDateTime ge 1970-01-01T00:00:00.000Z and conversationId eq 't''1'",
+      $orderby: "receivedDateTime desc",
+    });
+  });
+
   it("reads one mail's full text as plain text", async () => {
     const { pull } = pullOf(() =>
       message("a", { body: { contentType: "html", content: "<p>Hi</p><script>x</script>" } }),

@@ -166,10 +166,11 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // the mail credentials.
   "core:gmail_read",
   "core:gmail_download_attachment",
-  "core:source_records_query",
-  "core:source_record_detail",
-  // Pulling from a connection (connections/pull-actions.ts). Only main holds the
+  // Looking up mail, and pulling from a connection (connections/mail-search.ts,
+  // connections/pull-actions.ts). Only main holds the
   // credentials, and sees all of an account's use of its limit.
+  "core:mail_search",
+  "core:mail_read",
   "core:pull_sources",
   "core:pull_list",
   "core:pull_read",
