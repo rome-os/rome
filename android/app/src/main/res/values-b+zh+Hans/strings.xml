@@ -343,7 +343,7 @@
     <string name="archive_chat_has">这个聊天会被归档。其中有：</string>
     <string name="unarchive_chat_title">取消归档“%1$s”？</string>
     <string name="unarchive_chat_moved">这个聊天归档时，以下关注转到了 Chat：</string>
-    <string name="following_item">关注 %1$s · %2$s</string>
+    <string name="following_item">关注 %1$s</string>
     <string name="open_task_item">未完成的任务：%1$s</string>
     <plurals name="and_more">
         <item quantity="other">另有 %d 项</item>

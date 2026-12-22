@@ -394,7 +394,8 @@ enum TaskListWords {
         default: state = nil
         }
         let digest = item.digestTimes.isEmpty ? nil : String(localized: "Digest daily at \(list(item.digestTimes.map(clock)))")
-        return line(item.label, state, digest, item.nextAt.map { time($0, now: now) })
+        // The service is the title already when nothing else names the follow.
+        return line(item.target.isEmpty ? nil : item.label, state, digest, item.nextAt.map { time($0, now: now) })
     }
 
     /// "Daily at 9:00 AM and 6:00 PM · in 3 hr", or "… · Paused".

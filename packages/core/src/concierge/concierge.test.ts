@@ -8433,7 +8433,15 @@ describe("Concierge provider recovery", () => {
     expect(s.deps.webchatRepo.addBackendMessage).toHaveBeenLastCalledWith(
       CONCIERGE_CHAT,
       expect.any(String),
-      [expect.objectContaining({ type: "quota_switch", model: "gpt-5.6-terra", oneTurn: true })],
+      [
+        expect.objectContaining({
+          type: "quota_switch",
+          fromModelName: expect.stringMatching(/^GPT-/),
+          model: "gpt-5.6-terra",
+          modelName: "GPT-5.6 Terra",
+          oneTurn: true,
+        }),
+      ],
     );
     expect(s.sessions.get(CONCIERGE_CHAT)).toMatchObject({
       largeModelSelection: "openai/gpt-6-luna",

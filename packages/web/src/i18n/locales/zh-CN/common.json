@@ -61,7 +61,7 @@
     "topicChatDeleteEmpty": "这个对话会被永久删除。",
     "topicChatDeleteWithWork": "这个对话会被永久删除。其中有：",
     "topicChatDeleteMoves": "这个对话会被永久删除。它的关注和未完成的任务会转到 {{name}} 主对话。",
-    "topicChatDeleteFollow": "关注 {{source}} · {{target}}",
+    "topicChatDeleteFollow": "关注 {{name}}",
     "topicChatDeleteTask": "未完成的任务：{{title}}",
     "topicChatDeleteMore": "另有 {{count}} 项",
     "topicChatDeleteChoice": "如何处理它们？",

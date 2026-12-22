@@ -41,6 +41,13 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
         var providerId: String
         var selection: String?
         var model: String?
+        /// The model's name; absent from an older server.
+        var modelName: String?
+
+        /// The model as people say it; nil when the server names none.
+        var modelLabel: String? {
+            model.map { ModelNames.display($0, sent: modelName) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
     }
 
     /// The agent that answers a Concierge chat, a topic chat's included.
@@ -514,6 +521,9 @@ struct ConciergeChatWork: Codable, Hashable, Sendable {
         /// The source's name, as the connectors list shows it.
         var label: String
         var target: String
+
+        /// "Gmail · me@example.com", or the source alone when it has no target, as iPhone Calendar.
+        var name: String { target.isEmpty ? label : "\(label) · \(target)" }
     }
 
     struct OpenTask: Codable, Hashable, Sendable {

@@ -113,6 +113,8 @@ describe("a pinned chat always reports it is pinned, in the chat API", () => {
         by: "owner",
         providerId: "anthropic",
         selection: "anthropic/claude-haiku-5-5",
+        model: "claude-haiku-5-5",
+        modelName: "Haiku 5.5",
       },
     });
   });
@@ -129,7 +131,13 @@ describe("a pinned chat always reports it is pinned, in the chat API", () => {
     };
     expect(toWebchatSessionResponse(fork, 3, "openai")).toMatchObject({
       followsDefault: false,
-      pinnedModel: { by: "kept", providerId: "openai", selection: null, model: null },
+      pinnedModel: {
+        by: "kept",
+        providerId: "openai",
+        selection: null,
+        model: null,
+        modelName: null,
+      },
     });
   });
 

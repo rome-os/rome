@@ -107,7 +107,10 @@ data class ConciergeChatWork(
     val movedFollows: List<Follow> = emptyList(),
 ) {
     @Serializable
-    data class Follow(val source: String = "", val label: String = "", val target: String = "")
+    data class Follow(val source: String = "", val label: String = "", val target: String = "") {
+        /** "Gmail · me@example.com", or the source alone when it has no target, as iPhone Calendar. */
+        val name: String get() = if (target.isEmpty()) label else "$label · $target"
+    }
 
     @Serializable
     data class OpenTask(val id: String = "", val title: String = "")
@@ -226,7 +229,14 @@ data class ChatSession(
      * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
      */
     @Serializable
-    data class PinnedModel(val by: String = "kept", val providerId: String = "unknown", val selection: String? = null, val model: String? = null)
+    data class PinnedModel(
+        val by: String = "kept",
+        val providerId: String = "unknown",
+        val selection: String? = null,
+        val model: String? = null,
+        /** The model's name; absent from an older server. */
+        val modelName: String? = null,
+    )
 }
 
 /** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */

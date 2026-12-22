@@ -43,7 +43,7 @@ struct TopicDeletePrompt: Identifiable {
     /// `lead`, the chat's follows and open tasks (five, then "and N more"),
     /// and the question, as the delete and archive alerts ask it.
     static func asking(_ lead: String, about work: ConciergeChatWork) -> String {
-        let items = work.follows.map { String(localized: "Following \($0.label) · \($0.target)") }
+        let items = work.follows.map { String(localized: "Following \($0.name)") }
             + work.openTasks.map { String(localized: "Open task: \($0.title)") }
         return asking(lead, items: items)
     }
@@ -92,7 +92,7 @@ struct TopicRestorePrompt: Identifiable {
     var message: String {
         TopicDeletePrompt.asking(
             String(localized: "When this chat was archived, these follows moved to Chat:"),
-            items: moved.map { String(localized: "Following \($0.label) · \($0.target)") }
+            items: moved.map { String(localized: "Following \($0.name)") }
         )
     }
 }

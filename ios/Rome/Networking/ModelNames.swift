@@ -1,8 +1,10 @@
 import Foundation
 
 /// Display names for the concrete model ids the instance records, the table
-/// of the dashboard's `lib/model-display.ts`. An id missing here shows as it
-/// is, so a new model still reads truthfully until it gets a row.
+/// of `packages/api-types/src/models.ts`. The instance sends a model's name
+/// beside its id, so a model newer than this build still reads by name; the
+/// table names it when an older instance, or an older message, does not.
+/// `lint/fixed-model-identity.test.ts` checks that every model has a row.
 enum ModelNames {
     private static let names: [String: String] = [
         "claude-opus-5-6[1m]": "Opus 5.6",
@@ -29,7 +31,9 @@ enum ModelNames {
         "claude-fable-5[1m]": "Fable 5",
         "gpt-6.3-astra": "GPT-6.3 Astra",
         "gpt-6-astra": "GPT-6 Astra",
+        "gpt-6.2-sol": "GPT-6.2 Sol",
         "gpt-6.1-sol": "GPT-6.1 Sol",
+        "gpt-6.1-terra": "GPT-6.1 Terra",
         "gpt-6-sol": "GPT-6 Sol",
         "gpt-6-luna": "GPT-6 Luna",
         "gpt-5.6-sol": "GPT-5.6 Sol",
@@ -41,6 +45,10 @@ enum ModelNames {
         "gpt-5.3-codex": "GPT-5.3 Codex",
     ]
 
-    /// `claude-opus-5-5[1m]` is `Opus 5.5`; an unknown id comes back unchanged.
-    static func display(_ model: String) -> String { names[model] ?? model }
+    /// `claude-opus-5-5[1m]` is `Opus 5.5`, unless the instance sent a name.
+    /// An id neither side names comes back unchanged.
+    static func display(_ model: String, sent name: String? = nil) -> String {
+        if let name, !name.isEmpty { return name }
+        return names[model] ?? model
+    }
 }

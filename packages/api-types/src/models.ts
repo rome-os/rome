@@ -174,12 +174,16 @@ const HISTORICAL_MODEL_NAMES: Record<string, string> = {
   "gpt-5.3-codex": "GPT-5.3 Codex",
 };
 
-export function modelDisplayName(modelId: string): string {
+/** The name of a model Rome knows, else undefined. */
+export function knownModelName(modelId: string): string | undefined {
   return (
     MODEL_CATALOG.find((entry) => entry.modelId === modelId)?.name ??
-    HISTORICAL_MODEL_NAMES[modelId] ??
-    modelId
+    HISTORICAL_MODEL_NAMES[modelId]
   );
+}
+
+export function modelDisplayName(modelId: string): string {
+  return knownModelName(modelId) ?? modelId;
 }
 
 /** Read legacy choices only at input boundaries. Unknown choices never become Auto. */
