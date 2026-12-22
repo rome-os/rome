@@ -280,6 +280,17 @@ export class LinkedInInboxPoller {
       parseThreadSnapshot,
       { timeoutMs: SNAPSHOT_TIMEOUT_MS },
     );
+    // Finished even when stopped: the listing has moved the thread's watermark
+    // already, so a half-written snapshot would not be read again.
+    yield* Effect.uninterruptible(this.#storeSnapshot(row, messages));
+    yield* this.#syncThreadParticipants(row, cursor);
+  });
+
+  readonly #storeSnapshot = Effect.fnUntraced(function* (
+    this: LinkedInInboxPoller,
+    row: LinkedInInboxRow,
+    messages: ReturnType<typeof parseThreadSnapshot>,
+  ) {
     yield* mirror(() =>
       this.sink.upsertMessages(
         messages.map((m) => ({
@@ -307,7 +318,6 @@ export class LinkedInInboxPoller {
       }),
     );
     yield* this.#syncMessageProfiles(messages);
-    yield* this.#syncThreadParticipants(row, cursor);
   });
 
   readonly #syncMessageProfiles = Effect.fnUntraced(function* (

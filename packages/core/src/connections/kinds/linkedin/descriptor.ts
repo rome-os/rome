@@ -182,21 +182,20 @@ export function makeLinkedInSetup(deps: {
     Effect.orElseSucceed(() => null),
   );
   // A probe begun before the deadline counts, however late it is answered.
-  const awaitLogin = probe.pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced(LOGIN_POLL_INTERVAL_MS).pipe(
-        Schedule.upTo({ duration: LOGIN_WAIT_TIMEOUT_MS }),
+  const awaitLogin = Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + LOGIN_WAIT_TIMEOUT_MS;
+    const identity = yield* Effect.repeat(probe, {
+      schedule: Schedule.spaced(LOGIN_POLL_INTERVAL_MS),
+      while: (found) =>
+        Effect.map(Clock.currentTimeMillis, (now) => found === null && now < deadline),
+    });
+    if (identity) return identity;
+    return yield* Effect.fail(
+      new Error(
+        "Timed out waiting for the LinkedIn login. Open Rome's browser, finish signing in, then connect again.",
       ),
-      until: (identity) => identity !== null,
-    }),
-    Effect.filterOrFail(
-      (identity) => identity !== null,
-      () =>
-        new Error(
-          "Timed out waiting for the LinkedIn login. Open Rome's browser, finish signing in, then connect again.",
-        ),
-    ),
-  );
+    );
+  });
 
   return async (interact, ctx) => {
     let identity = await ctx.step("probe-session", (signal) => runEffect(probe, { signal }));

@@ -88,6 +88,36 @@ describe("connecting LinkedIn", () => {
     });
   });
 
+  it("counts the ten minutes from the start of the wait, slow probes included", async () => {
+    const minute = 60_000;
+    const time = clock();
+    let probes = 0;
+    const setup = createLinkedInDescriptor({
+      syncSink: {} as LinkedInSyncSink,
+      minIntervalMs: minute,
+      maxIntervalMs: minute,
+      // The check before the wait answers at once, each later probe in 90 s.
+      run: () =>
+        Effect.suspend(() => Effect.delay(Effect.succeed(signedOut), probes++ === 0 ? 0 : 90_000)),
+      openLoginTab: async () => true,
+      clock: time,
+    }).auth.setup;
+    const ctx = {
+      signal: new AbortController().signal,
+      step: (_name: string, work: (signal: AbortSignal) => Promise<unknown>) =>
+        work(new AbortController().signal),
+    } as unknown as SetupContext;
+    let ended = false;
+    const outcome = setup!({ show: () => {} } as unknown as SetupInteraction, ctx).catch(() => {
+      ended = true;
+    });
+    // Seven probes, 95 s apart, the last begun at 9:30 and answered at 11:00.
+    for (let s = 0; s < 660; s += 5) await advance(time, 5_000);
+    await outcome;
+    expect(ended).toBe(true);
+    expect(probes).toBe(8);
+  });
+
   it("stops asking once cancelled", async () => {
     const { time, cancel, outcome, probes } = connect(() => signedOut);
     await advance(time, 5_000);
@@ -165,6 +195,30 @@ describe("the LinkedIn talker", () => {
     expect(ended).toBe(1);
     await advance(time, 60 * 60_000);
     expect(asked).toBe(1);
+  });
+
+  it("finishes storing a thread it is stopped in the middle of", async () => {
+    let stored = () => {};
+    const synced: string[] = [];
+    const { time, talker, start } = talkerOn(
+      fakeOpencli(async (args) =>
+        args[1] === "inbox"
+          ? ok([{ thread_id: "t1", thread_url: "https://www.linkedin.com/messaging/thread/t1/" }])
+          : ok([{ thread_id: "t1", message_id: "m1" }]),
+      ),
+      {
+        getThreadCursors: async () => new Map(),
+        upsertThreads: async () => {},
+        upsertMessages: () => new Promise<void>((resolve) => (stored = resolve)),
+        markThreadSynced: async (threadId) => void synced.push(threadId),
+      },
+    );
+    start();
+    await advance(time, 0);
+    const stopped = talker.stop();
+    stored();
+    await stopped;
+    expect(synced).toEqual(["t1"]);
   });
 
   describe("sending a reply", () => {
