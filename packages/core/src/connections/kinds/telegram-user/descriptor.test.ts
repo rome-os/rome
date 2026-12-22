@@ -1,7 +1,7 @@
 // The Telegram-user descriptor. Layers under test:
 //   1. material round-trip (settings ⇄ SecretRecord, incl. apiId stringify +
 //      nullable username), descriptor shape, the route-driven session scheme
-//      (grant throws, renew "needs-fix") — pure.
+//      (grant throws, renewal refused) — pure.
 //   2. fault mapping — a fake TelegramUserAdapter (rs.mock) lets us drive a
 //      start rejection and a send failure; the real
 //      isTelegramUserSessionRejected classifier (imported unmocked) decides
@@ -15,6 +15,7 @@
 // transport seam (see telegram-user.test.ts), so we mock the adapter module and
 // pin the descriptor's own mapping arithmetic here.
 
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
 import { createTestDb } from "../../../test/db.js";
@@ -173,11 +174,11 @@ describe("telegram_user material round-trip", () => {
 });
 
 describe("telegram_user descriptor shape", () => {
-  it("session scheme: renew answers fix", async () => {
+  it("session scheme: only the guardian renews it", async () => {
     const scheme = makeTelegramUserDescriptor().auth;
-    expect(await scheme.renew({ material: {} as SecretRecord, expiresAt: "never" })).toBe(
-      "needs-fix",
-    );
+    await expect(
+      Effect.runPromise(scheme.renew({ material: {}, expiresAt: "never" })),
+    ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("exposes inbound media and returns an awaitable stop()", async () => {
@@ -423,7 +424,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
       fakeState.probeError = rpcError(undefined, "SESSION_REVOKED");
       await clock.advance(1000);
 
-      // renew answers "needs-fix", so one probe fault degrades. The status
+      // renewal is refused, so one probe fault degrades. The status
       // surface then reads needs-reconnect + reason off the ledger.
       expect(conn.auth.grants().session).toBe("degraded");
       expect(conn.isUnlocked("chat")).toBe(false);
@@ -431,7 +432,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
       expect(grant?.state).toBe("degraded");
       // The status surface reads `degradedReason` off this — a non-empty reason
       // naming the credential rejection (the registry's renew-once-then-degrade
-      // wording; a user session's renew can only answer "needs-fix").
+      // wording; a user session's renew can only be refused).
       expect(grant?.degraded?.reason).toContain("renewal refused");
       expect(grant?.degraded?.at).toBeInstanceOf(Date);
     } finally {

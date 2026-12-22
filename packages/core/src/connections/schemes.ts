@@ -2,17 +2,21 @@
 // `pasted` is for a credential the guardian pastes in a kind's setup;
 // `romeCloudOAuth` is the Rome Cloud-brokered OAuth scheme (GitHub/Slack).
 
+import { Effect } from "effect";
+import { CredentialRejected, RenewalUnavailable } from "./errors.js";
 import type { AuthScheme, Credential, SecretRecord } from "./types.js";
 
+/** The renewal of a credential only the guardian can replace: a pasted token,
+ *  a paired or signed-in session, an app's approval. */
+export const guardianOnly: AuthScheme["renew"] = () =>
+  Effect.fail(new CredentialRejected({ cause: new Error("the platform asks for a new sign-in") }));
+
 /** A credential the guardian pasted in the kind's setup, such as a bot
- *  token. Only the guardian can give a new one, so `renew` answers
- *  "needs-fix". */
+ *  token. */
 export function pasted(setup?: AuthScheme["setup"]): AuthScheme {
   return {
     ...(setup ? { setup } : {}),
-    async renew(): Promise<Credential | "needs-fix"> {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -30,21 +34,32 @@ export function pasted(setup?: AuthScheme["setup"]): AuthScheme {
  * `renew()`: when the provider is wired with `refresh` and the credential carries
  * a refresh token, Rome Cloud runs the provider's refresh (it holds the client
  * secret) and the renewed credential replaces this one. Otherwise the bundle can
- * only be re-authorized by the guardian, and `renew()` answers "needs-fix".
+ * only be re-authorized by the guardian, and the renewal is refused.
  * GitHub and Slack tokens don't expire, so a token whose `expiresAt` is `"never"`
  * never reaches `renew()` at all.
  */
 export function romeCloudOAuth(opts: {
-  /** Exchange a refresh token for a renewed credential through Rome Cloud. */
+  /** Exchange a refresh token for a renewed credential through Rome Cloud.
+   *  Rejects with `CredentialRejected` when the provider refused it. */
   refresh?: (refreshToken: string) => Promise<Credential>;
 }): AuthScheme {
   return {
-    async renew(cred: Credential): Promise<Credential | "needs-fix"> {
-      const refreshToken = cred.material.refreshToken;
+    renew(cred) {
+      const { refresh } = opts;
+      const { refreshToken } = cred.material;
       // Without a refresh path, a stale or refused bundle can only be replaced by
       // the guardian reconnecting.
-      if (!opts.refresh || !refreshToken) return "needs-fix";
-      return opts.refresh(refreshToken);
+      if (!refresh || !refreshToken) return guardianOnly(cred);
+      return Effect.tryPromise({
+        try: () => refresh(refreshToken),
+        catch: (cause) =>
+          cause instanceof CredentialRejected
+            ? cause
+            : new RenewalUnavailable({
+                message: cause instanceof Error ? cause.message : String(cause),
+                cause,
+              }),
+      });
     },
   };
 }

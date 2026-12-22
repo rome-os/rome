@@ -14,6 +14,7 @@
 // addressed by its agent id, so a rename or a reused name never moves a
 // conversation or an account. Cloud refuses a send to an agent no link allows as `not_reachable`.
 
+import { Effect } from "effect";
 import { type ChannelInboundMedia, type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
 import type * as connections from "../../message.js";
@@ -30,6 +31,7 @@ import {
 } from "./rome-cloud-agents.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -180,14 +182,13 @@ function agentsScheme(client: AgentMessagingClient): AuthScheme {
     // The instance token is the real credential and Cloud renews nothing here.
     // A token Cloud still refuses needs the guardian, so renewal only confirms
     // it works; returning it unchanged would rebuild a talker that faults again.
-    async renew(cred: Credential): Promise<Credential | "needs-fix"> {
-      try {
-        await client.agents();
-      } catch (err) {
-        if (isRejectedToken(err)) return "needs-fix";
-      }
-      return cred;
-    },
+    renew: (cred) =>
+      Effect.tryPromise({ try: () => client.agents(), catch: (error) => error }).pipe(
+        Effect.as(cred),
+        Effect.catch((error) =>
+          isRejectedToken(error) ? guardianOnly(cred) : Effect.succeed(cred),
+        ),
+      ),
     setup: makeAgentsSetup(client),
   };
 }

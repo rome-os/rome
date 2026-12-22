@@ -12,8 +12,8 @@
 // The same externality shapes renew(): the session may still be perfectly
 // valid in Chrome after a transient auth-shaped failure (LinkedIn checkpoint
 // interstitials look like auth walls), so renew re-probes whoami — a healthy
-// probe keeps the credential, and only a definite signed-out answer degrades
-// to "needs-fix".
+// probe keeps the credential, and only a definite signed-out answer is a
+// refusal.
 //
 // The inbox poller mirrors history without delivering inbound agent turns.
 // Replies use the same browser session and the shared send to an account.
@@ -36,6 +36,7 @@ import { LinkedInInboxPoller } from "./linkedin.js";
 import { linkedInMemberIdFromProfileUrl } from "./linkedin-sync.js";
 import type { LinkedInSyncSink } from "./linkedin-sync.js";
 import { CredentialRejected } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -137,20 +138,18 @@ function browserSessionCredential(): Credential {
 /**
  * The `session` scheme. Grant is driven by the setup below. renew()
  * re-probes the browser session: still signed in → the credential is still
- * good verbatim; definitely signed out → "needs-fix". A transient probe
+ * good verbatim; definitely signed out → refused. A transient probe
  * failure (Chrome restarting, CDP briefly unreachable) also keeps the
  * credential — degrading the grant on a probe blip would demand a pointless
  * re-login, and a genuinely dead session re-faults on the next poll tick.
  */
 export function linkedinSessionScheme(run: RunOpencli): AuthScheme {
   return {
-    renew: (cred: Credential): Promise<Credential | "needs-fix"> =>
-      Effect.runPromise(
-        whoami(run).pipe(
-          Effect.as(cred),
-          Effect.catch((error) =>
-            Effect.succeed(error instanceof OpencliAuthError ? ("needs-fix" as const) : cred),
-          ),
+    renew: (cred) =>
+      whoami(run).pipe(
+        Effect.as(cred),
+        Effect.catch((error) =>
+          error instanceof OpencliAuthError ? guardianOnly(cred) : Effect.succeed(cred),
         ),
       ),
   };

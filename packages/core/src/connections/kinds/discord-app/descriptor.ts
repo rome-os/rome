@@ -6,7 +6,8 @@ import { Cause, Clock, Effect, Fiber, Latch } from "effect";
 import { z } from "zod";
 import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
-import { CredentialRejected } from "../../errors.js";
+import { CredentialRejected, NotTakenBack } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
@@ -167,9 +168,7 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
 /** Access comes through the setup only. A refused token needs the setup again. */
 function discordAppScheme(): AuthScheme {
   return {
-    async renew() {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -195,13 +194,15 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     auth: scheme,
     // Every binding of this instance goes at the Worker, and the bot leaves
     // servers no other Rome uses.
-    async onDisconnect(_grant, { signal }) {
-      try {
-        await runDiscordApp(deps.cloud.disconnect(), signal);
-      } catch (error) {
-        throw new Error(`Discord's service did not let go of this Rome (${describe(error)})`);
-      }
-    },
+    onDisconnect: () =>
+      deps.cloud.disconnect().pipe(
+        Effect.mapError(
+          (error) =>
+            new NotTakenBack({
+              message: `Discord's service did not let go of this Rome (${error.message})`,
+            }),
+        ),
+      ),
     capabilities: {
       talker: {
         // Discord keeps every message of a chat, so a read finds the ones

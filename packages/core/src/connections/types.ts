@@ -22,7 +22,13 @@ import type {
   FinishesOn,
   NeededSetting,
 } from "@rome/api-types/connection-kinds";
-import type { CredentialRejected, Disconnected } from "./errors.js";
+import type { Effect } from "effect";
+import type {
+  CredentialRejected,
+  Disconnected,
+  NotTakenBack,
+  RenewalUnavailable,
+} from "./errors.js";
 import type { Message } from "./message.js";
 import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -253,11 +259,12 @@ export interface AuthScheme {
    * `./setup/types.ts`.
    */
   setup?: import("./setup/types.js").SetupFn;
-  /** Renew WITHOUT the guardian, if the scheme can; "needs-fix" is the honest
-   *  answer for pasted tokens and pairing sessions. Required, not optional.
-   *  Answer "needs-fix" or throw `CredentialRejected` only when the platform
-   *  refused; any other throw is retried and keeps the grant. */
-  renew(cred: Credential): Promise<Credential | "needs-fix">;
+  /** Renews without the guardian. `CredentialRejected` breaks the grant: the
+   *  platform refused, or only the guardian can give a new credential
+   *  (`guardianOnly` in schemes.ts). `RenewalUnavailable`, like a throw, says
+   *  nothing about the credential: it is retried and the grant is kept. An
+   *  interrupt ends it when its time is up. */
+  renew(cred: Credential): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
 }
 
 /** A live capability can remain unlocked while its provider transport is
@@ -517,20 +524,20 @@ export interface ConnectionDescriptor {
    * disconnects: revoke a token, release a binding. It runs before the
    * connection is deleted, with the grant's material and profile, and only for
    * a disconnect the guardian asked for, never when a grant degrades. A
-   * rejection on the last try does not stop the disconnect: the
+   * failure of the last try does not stop the disconnect: the
    * connection still ends, and the reason comes back to the guardian, since
    * the access may still be live at the platform. It is tried up to three
    * times, and runs again after a restart, so a run must finish what is left
    * and answer as done when the platform holds nothing of Rome's any more.
    * Omitted by kinds with nothing to take back.
-   * `signal` aborts when its try runs out of time, after which another try
-   * or the delete follows, so that run must change nothing more at the
-   * platform.
+   * An interrupt ends a try that runs out of time, after which another try
+   * or the delete follows, so an interrupted run must change nothing more at
+   * the platform.
    */
-  onDisconnect?(
-    grant: { material: SecretRecord; profile: ProfileRecord },
-    opts: { signal: AbortSignal },
-  ): Promise<void>;
+  onDisconnect?(grant: {
+    material: SecretRecord;
+    profile: ProfileRecord;
+  }): Effect.Effect<void, NotTakenBack>;
   /** True when Rome no longer offers this kind: Add lists no placeholder for
    *  it and a grant that would start a new connection of it is refused, while
    *  a connection already made keeps working until it is disconnected.

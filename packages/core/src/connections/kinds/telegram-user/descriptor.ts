@@ -17,7 +17,7 @@
 // reach `fault`:
 //   - a 401 / AUTH_KEY_UNREGISTERED / SESSION_REVOKED (at start, or observed by
 //     the in-epoch session probe) → CredentialRejected{ grant: "session" } →
-//     runtime renews once ("needs-fix"), then degrades.
+//     only a new sign-in fixes it, so the grant degrades.
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
 //
@@ -44,6 +44,7 @@ import {
   type TelegramUserSettings,
 } from "./telegram-user.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -132,14 +133,11 @@ export function telegramUserProfileFromSettings(
  * A setup-driven session scheme: grant runs
  * the interactive phone-code + optional 2FA login coroutine attached in
  * `makeTelegramUserDescriptor`, whose terminal return is the single
- * ledger write. `renew()` cannot refresh a user session without the guardian, so
- * it answers "needs-fix", driving the runtime's renew-once → degrade path.
+ * ledger write. Only the guardian can renew a user session, by signing in again.
  */
 function telegramUserSession(): AuthScheme {
   return {
-    async renew(): Promise<Credential | "needs-fix"> {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 

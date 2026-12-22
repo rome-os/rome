@@ -12,7 +12,8 @@ import type { ConnectOrigin } from "../connect-origins.js";
 import { GrantNotWanted } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { makePasteTalk } from "../test-fixtures.js";
+import { guardianOnly } from "../schemes.js";
+import { makePasteTalk, takesBackWith } from "../test-fixtures.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
 import { startConnectionSetup } from "./start.js";
@@ -74,7 +75,7 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
     service: "discord",
     grant: "bot",
     auth: {
-      renew: async () => "needs-fix" as const,
+      renew: guardianOnly,
       ...(setup ? { setup } : {}),
     },
     capabilities: {},
@@ -687,7 +688,7 @@ describe("SetupManager over the registry's mailbox", () => {
     });
     registry.register({
       ...descriptor,
-      onDisconnect: () => farewell,
+      onDisconnect: takesBackWith(() => farewell),
       auth: {
         ...descriptor.auth,
         setup: async (interact) => {

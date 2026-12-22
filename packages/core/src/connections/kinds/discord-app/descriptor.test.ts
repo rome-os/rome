@@ -149,10 +149,7 @@ describe("Rome's Discord bot connection", () => {
       chatRules: { offers: [] },
     });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
-    await descriptor.onDisconnect?.(
-      { material: {}, profile: {} },
-      { signal: new AbortController().signal },
-    );
+    await Effect.runPromise(descriptor.onDisconnect!({ material: {}, profile: {} }));
     expect(disconnect).toHaveBeenCalled();
   });
 

@@ -17,7 +17,8 @@ import type { ChatId } from "@rome-os/app-runtime";
 import { Effect, Schedule } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
-import { CredentialRejected, Disconnected } from "../../errors.js";
+import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import {
   cannot,
   RomeCloudUnavailable,
@@ -251,9 +252,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
  *  be renewed: a workspace the Worker let go needs the same sign-in again. */
 function slackAppScheme(): AuthScheme {
   return {
-    async renew() {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -306,18 +305,23 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    async onDisconnect(grant, { signal }) {
+    onDisconnect: Effect.fnUntraced(function* (grant) {
       const legacy = legacyBotToken(grant.material);
       if (legacy) {
-        const failed = await (deps.revokeLegacyToken ?? revokeLegacyBotToken)(legacy, signal);
+        const failed = yield* Effect.promise((signal) =>
+          (deps.revokeLegacyToken ?? revokeLegacyBotToken)(legacy, signal),
+        );
         if (failed) log.warn("Slack did not revoke a token Rome held before", { reason: failed });
       }
-      try {
-        await runSlackEffect(deps.cloud.disconnect(), signal);
-      } catch (error) {
-        throw new Error(`Rome's Slack service did not let go of this Rome (${describe(error)})`);
-      }
-    },
+      yield* deps.cloud.disconnect().pipe(
+        Effect.mapError(
+          (error) =>
+            new NotTakenBack({
+              message: `Rome's Slack service did not let go of this Rome (${error.message})`,
+            }),
+        ),
+      );
+    }),
     capabilities: {
       talker: {
         // Every read asks Slack (slack-app/timeline.ts).

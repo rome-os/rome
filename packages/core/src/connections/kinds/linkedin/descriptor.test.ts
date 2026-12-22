@@ -131,17 +131,19 @@ describe("connecting LinkedIn", () => {
 
 describe("renewing the LinkedIn session", () => {
   const renewOn = (answer: OpencliResult) =>
-    createLinkedInDescriptor({
-      syncSink: {} as LinkedInSyncSink,
-      minIntervalMs: 60_000,
-      maxIntervalMs: 60_000,
-      run: fakeOpencli(async () => answer),
-    }).auth.renew(cred);
+    Effect.runPromise(
+      createLinkedInDescriptor({
+        syncSink: {} as LinkedInSyncSink,
+        minIntervalMs: 60_000,
+        maxIntervalMs: 60_000,
+        run: fakeOpencli(async () => answer),
+      }).auth.renew(cred),
+    );
 
   it("needs a new sign-in only when the browser is signed out", async () => {
     expect(await renewOn(signedIn)).toBe(cred);
     expect(await renewOn(down)).toBe(cred);
-    expect(await renewOn(signedOut)).toBe("needs-fix");
+    await expect(renewOn(signedOut)).rejects.toBeInstanceOf(CredentialRejected);
   });
 });
 

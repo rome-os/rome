@@ -10,7 +10,8 @@
 
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./message.js";
-import { CredentialRejected, Disconnected } from "./errors.js";
+import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
+import { Effect } from "effect";
 import type {
   Actor,
   AuthScheme,
@@ -26,7 +27,7 @@ import type {
   Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
-import { pasted } from "./schemes.js";
+import { guardianOnly, pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
 
@@ -225,12 +226,46 @@ export function makeFakeActorFactory(): FakeActorFactory {
   };
 }
 
+// A kind's calls, faked by a promise
+
+/** The renewal of a platform that answers as `answer` does: a rejection with
+ *  `CredentialRejected` refuses, any other gives no answer. */
+export function renewsWith(answer: (cred: Credential) => Promise<Credential>): AuthScheme["renew"] {
+  return (cred) =>
+    Effect.tryPromise({
+      try: () => answer(cred),
+      catch: (error) =>
+        error instanceof CredentialRejected
+          ? error
+          : new RenewalUnavailable({ message: messageOf(error) }),
+    });
+}
+
+/** The disconnect operation of a platform that lets go once `answer`
+ *  resolves. */
+export function takesBackWith(
+  answer: (
+    grant: { material: SecretRecord; profile: ProfileRecord },
+    signal: AbortSignal,
+  ) => Promise<void>,
+): NonNullable<ConnectionDescriptor["onDisconnect"]> {
+  return (grant) =>
+    Effect.tryPromise({
+      try: (signal) => answer(grant, signal),
+      catch: (error) => new NotTakenBack({ message: messageOf(error) }),
+    });
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // Fake renewable AuthScheme
 
 /**
  * A headless AuthScheme that:
  * - renew(): returns fresh credentials `successCount` times (decrements each
- *   call), then returns "needs-fix" forever. Pass Infinity to always renew.
+ *   call), then is refused forever. Pass Infinity to always renew.
  */
 export interface FakeRenewableScheme extends AuthScheme {
   /** Number of remaining successful renewals (starts at the configured value). */
@@ -252,13 +287,14 @@ export function makeFakeRenewableScheme(opts?: { successCount?: number }): FakeR
       successCount = n;
     },
 
-    async renew(_cred): Promise<Credential | "needs-fix"> {
-      if (successCount <= 0) return "needs-fix";
-      successCount--;
-      const material: SecretRecord = { token: `renewed-${materialHistory.length}` };
-      materialHistory.push(material);
-      return { material, expiresAt: "never" };
-    },
+    renew: (cred) =>
+      Effect.suspend(() => {
+        if (successCount <= 0) return guardianOnly(cred);
+        successCount--;
+        const material: SecretRecord = { token: `renewed-${materialHistory.length}` };
+        materialHistory.push(material);
+        return Effect.succeed<Credential>({ material, expiresAt: "never" });
+      }),
   };
 
   return scheme;
@@ -392,7 +428,7 @@ export interface BotAllFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
-  botScheme: AuthScheme; // pasted — renew is always "needs-fix"
+  botScheme: AuthScheme; // pasted — only the guardian renews it
   /** Valid credential for the "bot" grant. */
   botCredential: () => Credential;
 }
@@ -431,7 +467,7 @@ export function makeBotAll(): BotAllFixture {
 
 // Descriptor: renewableAct (github-like)
 //
-// One grant "user" whose scheme renews N times then "needs-fix".
+// One grant "user" whose scheme renews N times, then is refused.
 // Used to test: renew-once-then-degrade, and re-authorize after degrade.
 
 export interface RenewableActFixture {
