@@ -15,10 +15,11 @@
 //   4. Discovery/re-attach: an in-flight login is reported as the grant's active
 //      setup through the generic SetupManager surface.
 
+import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
 import {
   TelegramUserAuthError,
-  type TelegramUserLoginHandle,
+  type TelegramUserLogin,
   type TelegramUserLoginOutcome,
   type TelegramUserSettings,
 } from "./telegram-user.js";
@@ -44,25 +45,31 @@ const ACCOUNT: TelegramUserSettings = {
   connectedAt: "2026-07-12T00:00:00.000Z",
 };
 
+type LoginStep<A> = Effect.Effect<A, TelegramUserAuthError>;
+
+/** A login client, and `open`, which opens it until its scope closes. */
 function makeLoginFake(
   opts: {
-    submitCode?: () => Promise<TelegramUserLoginOutcome>;
-    submitPassword?: (password: string) => Promise<TelegramUserSettings>;
+    submitCode?: () => LoginStep<TelegramUserLoginOutcome>;
+    submitPassword?: (password: string) => LoginStep<TelegramUserSettings>;
   } = {},
 ) {
-  const handle = {
-    sendCode: rs.fn(async () => ({ isCodeViaApp: true })),
+  const login = {
+    sendCode: rs.fn((_phoneNumber: string) => Effect.succeed({ isCodeViaApp: true })),
     submitCode: rs.fn(
       opts.submitCode ??
-        (async (): Promise<TelegramUserLoginOutcome> => ({
-          status: "connected",
-          account: ACCOUNT,
-        })),
+        ((): LoginStep<TelegramUserLoginOutcome> =>
+          Effect.succeed({ status: "connected", account: ACCOUNT })),
     ),
-    submitPassword: rs.fn(opts.submitPassword ?? (async () => ACCOUNT)),
-    stop: rs.fn(async () => {}),
-  } satisfies TelegramUserLoginHandle;
-  return handle;
+    submitPassword: rs.fn(
+      opts.submitPassword ?? ((): LoginStep<TelegramUserSettings> => Effect.succeed(ACCOUNT)),
+    ),
+  } satisfies TelegramUserLogin;
+  const stop = rs.fn();
+  const open = rs.fn((_apiId: number, _apiHash: string) =>
+    Effect.acquireRelease(Effect.succeed(login), () => Effect.sync(() => stop())),
+  );
+  return { ...login, stop, open };
 }
 
 const VALID_CREDS = {
@@ -88,20 +95,19 @@ async function waitForField(session: SetupSession, name: string): Promise<void> 
 describe("makeTelegramUserSetup", () => {
   it("prompts credentials, sends the code, then grants on a code-only login", async () => {
     const login = makeLoginFake();
-    const openLogin = rs.fn(() => login);
-    const fn = makeTelegramUserSetup({ openLogin });
+    const fn = makeTelegramUserSetup({ openLogin: login.open });
     const commit = rs.fn(async (_c: SetupGrant, _s: AbortSignal) => {});
     const session = new SetupSession({ fn, commit });
 
     await session.started();
     expect(session.state.status).toBe("awaiting-input");
     // The login client only opens once the guardian supplies credentials.
-    expect(openLogin).not.toHaveBeenCalled();
+    expect(login.open).not.toHaveBeenCalled();
 
     await session.provideInput(VALID_CREDS);
     // The phone number is normalized to `+digits` before it reaches the client.
     await rs.waitFor(() => expect(login.sendCode).toHaveBeenCalledWith("+15551234567"));
-    expect(openLogin).toHaveBeenCalledWith(12345, "hash-secret");
+    expect(login.open).toHaveBeenCalledWith(12345, "hash-secret");
     await rs.waitFor(() => {
       const state = session.state;
       if (state.status !== "awaiting-input") throw new Error("not awaiting the code");
@@ -131,19 +137,18 @@ describe("makeTelegramUserSetup", () => {
   it("prompts for the 2FA password when Telegram requires it, re-prompting on a wrong one", async () => {
     const login = makeLoginFake({
       submitCode: rs.fn(
-        async (): Promise<TelegramUserLoginOutcome> => ({
-          status: "password_required",
-          passwordHint: "the usual",
-        }),
+        (): LoginStep<TelegramUserLoginOutcome> =>
+          Effect.succeed({ status: "password_required", passwordHint: "the usual" }),
       ),
     });
     let attempts = 0;
-    login.submitPassword.mockImplementation(async () => {
+    login.submitPassword.mockImplementation(() => {
       attempts += 1;
-      if (attempts === 1) throw new TelegramUserAuthError("PASSWORD_HASH_INVALID");
-      return ACCOUNT;
+      return attempts === 1
+        ? Effect.fail(new TelegramUserAuthError("PASSWORD_HASH_INVALID"))
+        : Effect.succeed(ACCOUNT);
     });
-    const fn = makeTelegramUserSetup({ openLogin: () => login });
+    const fn = makeTelegramUserSetup({ openLogin: login.open });
     const commit = rs.fn(async () => {});
     const session = new SetupSession({ fn, commit });
 
@@ -177,10 +182,10 @@ describe("makeTelegramUserSetup", () => {
 
   it("re-prompts with the error on an invalid phone code", async () => {
     const login = makeLoginFake();
-    login.submitCode.mockImplementationOnce(async () => {
-      throw new TelegramUserAuthError("PHONE_CODE_INVALID");
-    });
-    const fn = makeTelegramUserSetup({ openLogin: () => login });
+    login.submitCode.mockImplementationOnce(() =>
+      Effect.fail(new TelegramUserAuthError("PHONE_CODE_INVALID")),
+    );
+    const fn = makeTelegramUserSetup({ openLogin: login.open });
     const commit = rs.fn(async () => {});
     const session = new SetupSession({ fn, commit });
 
@@ -204,8 +209,7 @@ describe("makeTelegramUserSetup", () => {
 
   it("re-prompts with the error on invalid credentials before opening the login client", async () => {
     const login = makeLoginFake();
-    const openLogin = rs.fn(() => login);
-    const fn = makeTelegramUserSetup({ openLogin });
+    const fn = makeTelegramUserSetup({ openLogin: login.open });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
 
@@ -218,15 +222,15 @@ describe("makeTelegramUserSetup", () => {
     if (rejected.state.status === "awaiting-input") {
       expect(rejected.state.error).toBe("API ID must be a positive integer.");
     }
-    expect(openLogin).not.toHaveBeenCalled();
+    expect(login.open).not.toHaveBeenCalled();
 
     await session.provideInput(VALID_CREDS);
-    await rs.waitFor(() => expect(openLogin).toHaveBeenCalledTimes(1));
+    await rs.waitFor(() => expect(login.open).toHaveBeenCalledTimes(1));
   });
 
   it("cancel mid-login stops the login client and runs no commit", async () => {
     const login = makeLoginFake();
-    const fn = makeTelegramUserSetup({ openLogin: () => login });
+    const fn = makeTelegramUserSetup({ openLogin: login.open });
     const commit = rs.fn(async () => {});
     const session = new SetupSession({ fn, commit });
 
@@ -250,7 +254,7 @@ describe("makeTelegramUserSetup", () => {
 // must be reported as the grant's active setup through the SetupManager.
 describe("Telegram-user setup discovery", () => {
   function makeRegistry(): SetupRegistry {
-    const descriptor = makeTelegramUserDescriptor({ openLogin: () => makeLoginFake() });
+    const descriptor = makeTelegramUserDescriptor({ openLogin: makeLoginFake().open });
     return {
       getDescriptor: (connectionKind) => (connectionKind === "telegram_user" ? descriptor : null),
       // Never reached in this test: the login parks at the code prompt and never

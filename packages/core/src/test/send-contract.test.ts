@@ -8,6 +8,7 @@
 // Each harness below builds an adapter over a fake of its platform's edge,
 // counts what reached that edge and reads back the text it got.
 
+import { settled } from "../connections/actor/talker.js";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -113,7 +114,7 @@ function telegramUser(): Harness {
     },
   });
   return {
-    send: (message) => adapter.send(CHAT, message),
+    send: (message) => settled(adapter.send(CHAT, message)),
     calls: () => sent.length,
     texts: () => sent.flatMap((params) => (params.file ? [] : [params.message ?? ""])),
   };
