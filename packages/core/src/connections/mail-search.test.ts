@@ -36,7 +36,14 @@ function answer(url: URL): Response {
       subject: "hey",
       body: { contentType: "html", content: "<p>Outlook <b>body</b></p>" },
     };
-    return Response.json(id === "messages" ? { value: [mail] } : { ...mail, id });
+    if (id !== "messages") return Response.json({ ...mail, id });
+    // The first page holds only deleted mail.
+    if (!url.searchParams.has("$skip"))
+      return Response.json({
+        value: [{ ...mail, id: "gone", parentFolderId: "id-deleteditems" }],
+        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/messages?$skip=1",
+      });
+    return Response.json({ value: [mail] });
   }
   if (id === "profile") return Response.json({ emailAddress: "me@x.io" });
   if (id === "messages") {
@@ -136,6 +143,12 @@ describe("mail search", () => {
       service: "Outlook",
       mails: [{ key: '["outlook","o1"]', subject: "hey", place: "sent" }],
     });
+  });
+
+  it("goes on past a page whose mails are all deleted", async () => {
+    const [mailbox] = await search({ connectionId: "outlook", words: "hey" });
+    expect(mailbox).toMatchObject({ mails: [{ subject: "hey" }] });
+    expect(mailbox?.next).toBeUndefined();
   });
 
   it("goes on after the last mail of the page before", async () => {

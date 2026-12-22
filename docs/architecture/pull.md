@@ -37,8 +37,9 @@ Each service searches with its own search, so the two differ a little.
 
 - Every word must match, as a whole word. `invoice` may find `invoices`, and `onboard` does not find `onboarding`.
 - Gmail lists ids only. Two more lists, of the inbox and of sent mail, tell where each match is.
-- Graph searches by whole days, so Rome compares the exact time itself. A page can then be empty and still have a next one.
+- Graph searches by whole days, so Rome compares the exact time itself. A page can then be empty and still have a next one, and a lookup goes on to a page that is not.
 - Graph gives a personal account's mail another id in a word search than in a list. It reads the mail as well, and it ends when the mail moves to another folder.
+- Graph [stops at 1,000 matches](https://learn.microsoft.com/en-us/graph/search-query-parameter) of a word or sender search. A shorter stretch of time reaches the older ones.
 - A word search in Outlook answers without the headers that name a mailing list.
 
 ## Background reads leave room for new mail
@@ -65,7 +66,7 @@ The Concierge and tasks look mail up with two actions, and both read the mailbox
 - When some matches could not be read, the answer has the ones that could, and says how many are missing.
 - A mail's key names its connection and its id, so no other mailbox answers for it. The `record_key` of a mail alert is the same key, and it lasts when Outlook moves the mail within the mailbox.
 - Rome stores no copy of what a lookup reads, but the tool's output may stay in the trace of the turn.
-- A turn that an outside event started may only read, not search ([Access](../design/access.md)).
+- A turn that an outside event started may use both ([Access](../design/access.md)).
 
 ## Actions
 

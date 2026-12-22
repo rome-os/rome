@@ -140,9 +140,13 @@ describe("romeToolPorts actions of a turn with limited tools (docs/design/access
   it("calls only its tier's few actions", async () => {
     expect(names("team")).toEqual(tierActions.map((a) => a.config.name));
     expect(names("community")).toEqual(["system:fetch_channel_history"]);
-    expect(names("event")).toEqual(["system:fetch_channel_history", "core:mail_read"]);
+    expect(names("event")).toEqual([
+      "system:fetch_channel_history",
+      "core:mail_search",
+      "core:mail_read",
+    ]);
     for (const tier of ["community", "event"] as const) {
-      for (const name of ["core:mail_search", "core:concierge_follow", "system:summon"]) {
+      for (const name of ["core:concierge_follow", "system:summon"]) {
         await expect(actions.run(at(tier), name, {})).rejects.toThrow(`Unknown action: ${name}`);
       }
     }

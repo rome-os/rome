@@ -93,7 +93,7 @@ describe("Outlook pull", () => {
     expect(refs.map(({ id, state }) => [id, state])).toEqual([["sent", ["not-in-inbox", "sent"]]]);
     const query = request.mock.calls.at(-1)?.[1];
     expect(query?.$search).toBe(
-      '"offer \\"start date\\" from:(\\"ana@x.io\\") received>=2026-12-19 received<=2026-12-21"',
+      '"(offer \\"start date\\") AND from:(\\"ana@x.io\\") AND received>=2026-12-19 AND received<=2026-12-21"',
     );
     expect(query?.$filter).toBeUndefined();
   });

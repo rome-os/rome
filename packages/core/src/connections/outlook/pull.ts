@@ -115,13 +115,17 @@ const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Graph takes no `$filter` beside a `$search`, and the search knows only days, in
  *  the mailbox's own time zone. So it asks for a day more on each side. */
 function queryOf({ words, from, thread, since, until }: PullSearch): Query {
-  const search = [words && searchTerms(words), from && `from:(${searchTerms(from)})`].filter(
-    Boolean,
-  );
-  if (search.length > 0) {
-    if (since !== undefined) search.push(`received>=${dayOf(since - DAY_MS)}`);
-    if (until !== undefined) search.push(`received<=${dayOf(until + DAY_MS)}`);
-    return { $search: `"${search.join(" ").replaceAll('"', '\\"')}"` };
+  if (words || from) {
+    // Side by side, two bounds on one property would mean either of them.
+    const search = [
+      words && `(${searchTerms(words)})`,
+      from && `from:(${searchTerms(from)})`,
+      since !== undefined && `received>=${dayOf(since - DAY_MS)}`,
+      until !== undefined && `received<=${dayOf(until + DAY_MS)}`,
+    ]
+      .filter(Boolean)
+      .join(" AND ");
+    return { $search: `"${search.replaceAll('"', '\\"')}"` };
   }
   return {
     // Graph sorts only by what it filters on first.
