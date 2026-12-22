@@ -48,7 +48,7 @@ export interface WhatsAppAuthStateHandle {
   readonly state: AuthenticationState;
   /** Saves the state as it is now, once every save under way has ended. */
   readonly save: Effect.Effect<void, WhatsAppSessionUnsaved>;
-  /** Saves key changes no save has carried yet, if any. */
+  /** Saves until every key change is carried, those made meanwhile included. */
   readonly flush: Effect.Effect<void, WhatsAppSessionUnsaved>;
   /** The current material, freshly serialized. */
   serialize(): WhatsAppAuthMaterial;
@@ -87,14 +87,16 @@ export function createWhatsAppAuthState(
   let changed = false;
   const oneAtATime = Semaphore.makeUnsafe(1);
   const flush = oneAtATime.withPermit(
-    Effect.suspend(() => {
-      if (!changed) return Effect.void;
-      changed = false;
-      return Effect.tapError(persist(serialize()), () =>
-        Effect.sync(() => {
-          changed = true;
-        }),
-      );
+    Effect.gen(function* () {
+      // Again while keys change during the write, so a stop leaves none unsaved.
+      while (changed) {
+        changed = false;
+        yield* Effect.tapError(persist(serialize()), () =>
+          Effect.sync(() => {
+            changed = true;
+          }),
+        );
+      }
     }),
   );
   const save = Effect.suspend(() => {

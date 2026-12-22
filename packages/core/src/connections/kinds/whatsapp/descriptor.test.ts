@@ -175,6 +175,35 @@ describe("whatsapp descriptor — the session as the capability's own state", ()
     expect(persist).toHaveBeenCalledTimes(1);
     expect(JSON.parse(persist.mock.calls[0]![0].keys).session.last).toBeTruthy();
   });
+
+  it("waits on stop for a key that changes during the last save", async () => {
+    const writes: Array<{ keys: string; land: () => void }> = [];
+    const { talker, socket } = startTalker(
+      runtimeKit(
+        (material) =>
+          new Promise((resolve) => {
+            writes.push({ keys: (material as { keys: string }).keys, land: resolve });
+          }),
+      ),
+    );
+    const { auth } = await socket();
+    void auth.keys.set({ session: { first: new Uint8Array([1]) } });
+    let stopped = false;
+    const stopping = Promise.resolve(talker.stop()).then(() => {
+      stopped = true;
+    });
+    await rs.waitFor(() => expect(writes).toHaveLength(1));
+    void auth.keys.set({ session: { last: new Uint8Array([2]) } });
+    writes[0]!.land();
+    await rs.waitFor(() => expect(writes).toHaveLength(2));
+    await flush();
+    expect(stopped).toBe(false);
+    expect(JSON.parse(writes[1]!.keys).session.last).toBeTruthy();
+
+    writes[1]!.land();
+    await stopping;
+    expect(writes).toHaveLength(2);
+  });
 });
 
 describe("whatsapp Talker fault mapping", () => {
