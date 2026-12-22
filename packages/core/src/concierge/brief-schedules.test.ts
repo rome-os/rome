@@ -376,9 +376,14 @@ describe("a digest whose times fit no brief", () => {
     expect([...s.active]).toEqual([brief!.id]);
   });
 
-  it("makes a schedule that is not daily a daily one", async () => {
+  it.each([
+    { rrule: "FREQ=WEEKLY;BYDAY=MO" },
+    { rrule: "FREQ=WEEKLY;BYDAY=MO", localTime: "8:00" },
+    { rrule: "FREQ=DAILY;INTERVAL=2" },
+    { rrule: "FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR" },
+  ])("makes a schedule that is not every day a daily one: $rrule", async (rule) => {
     const s = setup();
-    await s.digest("08:00", true, { rrule: "FREQ=WEEKLY;BYDAY=MO" });
+    await s.digest("08:00", true, rule);
     const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
     await s.schedules.apply();
     expect(state.owners.guardian).toMatchObject({ times: ["08:00"], timesChanged: true });
@@ -402,6 +407,31 @@ describe("a digest whose times fit no brief", () => {
       tzMode: "fixed",
       rrule: "FREQ=DAILY;BYHOUR=8",
     });
+  });
+
+  it("moves a visitor's old zone to the one they are in now, and on from there", async () => {
+    const s = setup();
+    await s.routines.create({
+      name: "Digest",
+      key: "concierge-digest:visitor:08:00",
+      actionName: "core:concierge_digest",
+      args: {},
+      enabled: true,
+      chatId: null,
+      createdBy: { owner: "visitor:ann" },
+      trigger: {
+        type: "schedule",
+        localTime: "08:00",
+        rrule: "FREQ=DAILY",
+        tzid: "Asia/Tokyo",
+        tzMode: "fixed",
+      },
+    });
+    await s.schedules.prepare([]);
+    await s.schedules.apply();
+    expect((await daily(s, "visitor:ann")).trigger).toMatchObject({ tzid: "America/Los_Angeles" });
+    await s.schedules.rezone("visitor:ann", "Europe/London");
+    expect((await daily(s, "visitor:ann")).trigger).toMatchObject({ tzid: "Europe/London" });
   });
 
   it("does not count the zone of a paused time", async () => {

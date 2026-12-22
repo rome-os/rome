@@ -48,6 +48,14 @@ function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
   }
 }
 
+/** Whether a rule fires every day: nothing in it but its clock times. */
+const everyDay = (rrule = ""): boolean =>
+  rrule
+    .toUpperCase()
+    .replace(/^RRULE:/, "")
+    .split(";")
+    .every((field) => /^(FREQ=DAILY|INTERVAL=1|(BYHOUR|BYMINUTE|BYSETPOS)=.*)$/.test(field));
+
 type OldRoutine = { id: string; key: string; enabled: boolean; trigger: unknown };
 interface OwnerMigration {
   phase: "planned" | "active";
@@ -132,10 +140,12 @@ export class ConciergeBriefSchedules {
     // Only the enabled rows count, or all of them when every one is paused.
     const enabled = rows.filter((row) => row.enabled);
     const counted = enabled.length ? enabled : rows;
-    const daily = counted.map(briefRoutineTimes);
     const before = [
       ...new Set(
-        counted.flatMap((row, i) => daily[i] ?? [(row.trigger as ScheduleTrigger).localTime]),
+        counted.flatMap(
+          (row) =>
+            briefRoutineTimes(row) ?? [(row.trigger as ScheduleTrigger).localTime.padStart(5, "0")],
+        ),
       ),
     ].sort();
     const times = fitBriefTimes(before);
@@ -145,7 +155,10 @@ export class ConciergeBriefSchedules {
       const trigger = row.trigger as ScheduleTrigger;
       return trigger.tzid === tzid && trigger.tzMode === tzMode;
     });
-    const same = oneZone && !daily.includes(null) && times.join() === before.join();
+    const same =
+      oneZone &&
+      counted.every((row) => everyDay((row.trigger as ScheduleTrigger).rrule)) &&
+      times.join() === before.join();
     return {
       ...base,
       times,
@@ -154,7 +167,8 @@ export class ConciergeBriefSchedules {
       ...(oneZone
         ? {
             trigger: { type: "schedule" as const, tzid, tzMode, ...dailyRuleForTimes(times) },
-            pinned: tzMode === "fixed" && (owner === "guardian" || tzid !== zone),
+            // Rome set a visitor's zone itself, so one that differs is only out of date.
+            pinned: tzMode === "fixed" && owner === "guardian",
           }
         : {}),
     };
