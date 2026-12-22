@@ -5,12 +5,7 @@
 // names every way it can fail.
 
 import { Context, Effect } from "effect";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-} from "effect/http";
+import { FetchHttpClient, HttpBody, HttpClient, type HttpClientResponse } from "effect/http";
 import { cloudBearer } from "../../../instance/instance-identity.js";
 import {
   RomeCloudUnavailable,
@@ -187,6 +182,7 @@ export function createSlackAppWebApi(
   }: { http?: HttpClient.HttpClient; bearer?: () => Promise<string | null> } = {},
 ): SlackAppWebApi {
   const origin = new URL(workerOrigin).origin;
+  const client = HttpClient.withScope(http);
 
   const send = Effect.fn("SlackWebApi.send")(function* (
     teamId: string,
@@ -195,42 +191,35 @@ export function createSlackAppWebApi(
   ) {
     const token = yield* Effect.promise(bearer);
     if (!token) return yield* romeCloudUnavailable();
-    const request = HttpClientRequest.post(`${origin}/v1/slack/${method}`).pipe(
-      HttpClientRequest.bearerToken(token),
-      HttpClientRequest.setHeader(SLACK_TEAM_HEADER, teamId),
-      HttpClientRequest.bodyJsonUnsafe(args),
+    return yield* Effect.gen(function* () {
+      const response = yield* client.post(`${origin}/v1/slack/${method}`, {
+        headers: { authorization: `Bearer ${token}`, [SLACK_TEAM_HEADER]: teamId },
+        body: HttpBody.jsonUnsafe(args),
+      });
+      // A wait Slack asks for is in the headers: the body is let go unread.
+      const body =
+        response.status === 429
+          ? null
+          : yield* response.json.pipe(Effect.orElseSucceed(() => null));
+      const answer: Answer = {
+        status: response.status,
+        retryAfterMs: retryAfterMs(response),
+        body: body as SlackApiResponse | null,
+      };
+      return answer;
+    }).pipe(
+      // The scope lets go of the response however the request ends, and the
+      // deadline covers reading its body.
+      Effect.scoped,
+      Effect.timeout(SLACK_API_TIMEOUT_MS),
+      Effect.mapError(
+        (cause) =>
+          new SlackUnreachable({
+            message: `Rome's Slack service did not answer (${cause.message}).`,
+            cause,
+          }),
+      ),
     );
-    // The deadline covers the answer's body too. Each request has its own
-    // scope, which lets go of the response however it ends.
-    return yield* HttpClient.withScope(http)
-      .execute(request)
-      .pipe(
-        Effect.flatMap((response) =>
-          // A wait Slack asks for is in the headers; the scope lets go of
-          // the body unread.
-          (response.status === 429 ? Effect.succeed(null) : response.json).pipe(
-            Effect.orElseSucceed(() => null),
-            Effect.map(
-              (body): Answer => ({
-                status: response.status,
-                retryAfterMs: retryAfterMs(response),
-                body: body as SlackApiResponse | null,
-              }),
-            ),
-          ),
-        ),
-        Effect.scoped,
-        // The Worker gets the headers it reads and no trace headers.
-        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-        Effect.timeout(SLACK_API_TIMEOUT_MS),
-        Effect.mapError(
-          (cause) =>
-            new SlackUnreachable({
-              message: `Rome's Slack service did not answer (${cause.message}).`,
-              cause,
-            }),
-        ),
-      );
   });
 
   const read = Effect.fn("SlackWebApi.read")(function* ({ status, body }: Answer) {

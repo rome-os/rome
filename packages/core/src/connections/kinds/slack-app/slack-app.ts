@@ -12,7 +12,7 @@
 // to a mention goes in a thread under it.
 
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
-import { Cache, Clock, Context, Effect, Exit, Fiber, FiberSet, Option, Scope } from "effect";
+import { Cache, Cause, Clock, Context, Effect, Exit, Fiber, FiberSet, Option, Scope } from "effect";
 import { createLogger } from "../../../logger.js";
 import { makeFiberRuntime } from "../../actor/fibers.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
@@ -55,19 +55,29 @@ const log = createLogger("slack-app");
 const runtime = makeFiberRuntime();
 const STOPPED = "Slack app adapter stopped.";
 
+/** A failure the adapter reports beside any call: its credential refused, or
+ *  Rome's services out of reach. */
+type Fault = { kind: "credential" | "transport"; cause: unknown };
+
 /** What the adapter's calls need: Slack's Web API in its workspace, through
  *  the Worker, and Rome Cloud. */
 type SlackServices = SlackWorkspace | SlackCloud;
 
 /** Runs effects with `services` as fibers of `scope`: closing it interrupts
- *  them. */
+ *  them. A failure is handed back as the fiber's result, so the set never
+ *  keeps it (and the request it holds) for the adapter's life. */
 function runnerIn(scope: Scope.Closeable, services: Context.Context<SlackServices>) {
-  return runtime.runSync(
+  const run = runtime.runSync(
     FiberSet.makeRuntimePromise<SlackServices, unknown, unknown>().pipe(
       Scope.provide(scope),
       Effect.provideContext(services),
     ),
   );
+  return async <A, E>(effect: Effect.Effect<A, E, SlackServices>): Promise<A> => {
+    const exit = await run(Effect.exit(effect));
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw Cause.squash(exit.cause);
+  };
 }
 
 const SLACK_MESSAGE_ID = /^\d+\.\d+(?::\d+\.\d+)?$/;
@@ -172,7 +182,7 @@ export interface SlackAppAdapterConfig {
   /** Asked whether it still holds the workspace for this instance when
    *  Slack reports the app removed. */
   cloud: SlackAppCloud;
-  onFault?: (fault: { kind: "credential" | "transport"; cause: unknown }) => void;
+  onFault?: (fault: Fault) => void;
   /** Hands on an account link the Worker deposited, and answers the words to
    *  send that account in a direct message, or null for none. The adapter
    *  never decides whose the account is. */
@@ -393,7 +403,7 @@ export class SlackAppAdapter {
     if (link === "invalid") return "rejected";
     if (link) {
       if (link.teamId !== this.config.teamId) return "not_mine";
-      return { messages: [], events: [() => this.#run(this.accountLinked(link))] };
+      return { messages: [], events: [() => this.accountLinked(link)] };
     }
     if (payload?.type !== "event_callback") return "rejected";
     if (payload.team_id !== this.config.teamId) return "not_mine";
@@ -406,18 +416,19 @@ export class SlackAppAdapter {
    * message. Never throws: the link is answered 200 either way, and a direct
    * message Slack refuses is only logged.
    */
-  private accountLinked = Effect.fn("SlackApp.accountLinked")(
-    function* (this: SlackAppAdapter, link: SlackAppAccountLink) {
-      const handle = this.config.accountLinked;
-      if (!handle) return log.warn("slack account link dropped: nothing takes it");
-      const answer = yield* Effect.tryPromise(() => handle(link));
-      if (!answer) return;
-      // The link is taken. The answer goes in the adapter's scope, so the
-      // link is acknowledged whether or not a stop cuts the answer short.
-      yield* Effect.forkIn(this.answerLink(link.userId, answer), this.#scope);
-    },
-    Effect.catch((error) => Effect.sync(() => logLinkFailure(error))),
-  );
+  private async accountLinked(link: SlackAppAccountLink): Promise<void> {
+    const handle = this.config.accountLinked;
+    if (!handle) return log.warn("slack account link dropped: nothing takes it");
+    // Outside the adapter's scope: a stop never cuts a link short once it is
+    // being taken, so the mailbox does not hand it over a second time.
+    let answer: string | null;
+    try {
+      answer = await handle(link);
+    } catch (error) {
+      return logLinkFailure(error);
+    }
+    if (answer) this.fork(this.answerLink(link.userId, answer));
+  }
 
   private answerLink(userId: string, answer: string) {
     return SlackWorkspace.use((slack) => slack.openDirectMessage(userId)).pipe(
@@ -446,7 +457,7 @@ export class SlackAppAdapter {
     if (event.type !== "message" && event.type !== "app_mention") {
       // Slack retries and the relay delivers at least once.
       if (this.dedup.checkAndRecord(eventId)) return NOTHING;
-      return { messages: [], events: [() => this.#run(this.handleSignal(payload))] };
+      return { messages: [], events: [() => this.removed(payload)] };
     }
     if (!direct && !mention) return NOTHING;
     if (!event.channel || !event.ts) return NOTHING;
@@ -531,31 +542,39 @@ export class SlackAppAdapter {
    * check that cannot reach the Worker reports the connection down, and the
    * restart checks again.
    */
-  private handleSignal(payload: SlackEventCallback) {
+  /** Reports the app's removal once Rome Cloud confirms the workspace is
+   *  gone. The report is made after the check, outside the adapter's scope:
+   *  it stops this adapter, which would otherwise cut its own event short. */
+  private async removed(payload: SlackEventCallback): Promise<void> {
+    const fault = await this.#run(this.removalFault(payload)).catch(() => null);
+    if (fault && !this.#stopped) this.config.onFault?.(fault);
+  }
+
+  private removalFault(
+    payload: SlackEventCallback,
+  ): Effect.Effect<Fault | null, never, SlackCloud> {
     const event = payload.event;
     const removed =
       event.type === "app_uninstalled" ||
       (event.type === "tokens_revoked" && !!event.tokens?.bot?.includes(this.config.botUserId));
-    if (!removed) return Effect.void;
-    const fault = this.config.onFault ?? (() => {});
+    if (!removed) return Effect.succeed(null);
     const { teamId, botUserId } = this.config;
-    return Effect.service(SlackCloud).pipe(
-      Effect.flatMap((cloud) => cloud.workspaces()),
+    return SlackCloud.use((cloud) => cloud.workspaces()).pipe(
       Effect.match({
-        onSuccess: (workspaces) => {
+        onSuccess: (workspaces): Fault | null => {
           if (workspaces.some((w) => w.teamId === teamId && w.botUserId === botUserId)) {
             log.info("slack app's workspace outlived a removal event", { event: event.type });
-            return;
+            return null;
           }
-          fault({
+          return {
             kind: "credential",
             cause: new SlackCredentialRefused({
               code: "app_uninstalled",
               message: "Rome's Slack app was removed from the workspace.",
             }),
-          });
+          };
         },
-        onFailure: (cause) => fault({ kind: "transport", cause }),
+        onFailure: (cause): Fault => ({ kind: "transport", cause }),
       }),
     );
   }
