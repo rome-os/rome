@@ -9,12 +9,6 @@ const composioProxy = rs.fn();
 // GitHub is brokered by Rome's own integration, not Composio — fake the direct
 // GitHub proxy (token read + HTTP call) so its branch is exercised as a black box
 // without a token file on disk or a live GitHub API.
-const readGithubOAuthToken = rs.fn();
-const githubProxyCall = rs.fn();
-rs.mock("../api/github-proxy.js", () => ({
-  readGithubOAuthToken: () => readGithubOAuthToken(),
-  githubProxyCall: (args: unknown) => githubProxyCall(args),
-}));
 
 const { createAction } = await import("./connector-proxy/index.js");
 
@@ -245,46 +239,39 @@ describe("connector_proxy response mapping", () => {
     expect(result).toMatchObject({ status: "ok", data: { data: { items: [] } } });
   });
 
-  it("routes an unconnected GitHub (no token) to its native connect card", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce(null);
-    const result = await run({ toolkit: "github", path: "/user", method: "GET" });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/settings/i);
-    expect(result.error).toContain('connect_service tool with {"kind":"github"}');
-    expect(result.error).not.toMatch(/can.t be connected from here/);
-    expect(githubProxyCall).not.toHaveBeenCalled();
+  it("hands a GitHub call to core, and answers as before", async () => {
+    runAction.mockResolvedValueOnce({
+      status: "ok",
+      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" }, connectionId: "c1" },
+    });
+    const result = await run({
+      toolkit: "github",
+      path: "/user",
+      method: "GET",
+      query: { page: 2 },
+    });
+    expect(runAction).toHaveBeenCalledWith("system:call_github", {
+      path: "/user",
+      method: "GET",
+      host: "api.github.com",
+      query: { page: 2 },
+    });
+    expect(result).toEqual({
+      status: "ok",
+      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" } },
+    });
   });
 
-  it("proxies GitHub directly with the OAuth token, bypassing Composio", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce("gho_token");
-    let received: unknown;
-    githubProxyCall.mockImplementation(async (args: unknown) => {
-      received = args;
-      return {
-        status: 200,
-        data: { login: "octocat" },
-        headers: { "x-ratelimit-remaining": "59" },
-      };
-    });
-    const result = await run({ toolkit: "github", path: "/user", method: "GET" });
-    expect(received).toMatchObject({
-      token: "gho_token",
-      endpoint: "https://api.github.com/user",
-      method: "GET",
-    });
-    expect(result).toMatchObject({
-      status: "ok",
-      data: { status: 200, data: { login: "octocat" } },
-    });
+  it("passes on core's word that GitHub is not connected", async () => {
+    const refusal = { status: "error", error: "github_not_connected: connection_required {}" };
+    runAction.mockResolvedValueOnce(refusal);
+    expect(await run({ toolkit: "github", path: "/user", method: "GET" })).toEqual(refusal);
   });
 
   it("fails closed when GitHub rejects the request (non-2xx -> action error)", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce("gho_token");
-    githubProxyCall.mockResolvedValueOnce({
-      status: 404,
-      data: { message: "Not Found" },
-      headers: {},
+    runAction.mockResolvedValueOnce({
+      status: "ok",
+      data: { status: 404, data: { message: "Not Found" }, headers: {} },
     });
     const result = await run({ toolkit: "github", path: "/repos/o/missing", method: "GET" });
     expect(result.status).toBe("error");
@@ -293,9 +280,7 @@ describe("connector_proxy response mapping", () => {
     expect(result.error).toMatch(/Not Found/);
   });
 
-  it("refuses an off-provider host for GitHub before reading the token", async () => {
-    // The host gate runs ahead of the token read, so a credential-exfil host can
-    // never reach the OAuth token regardless of connection state.
+  it("refuses an off-provider host for GitHub before core is asked", async () => {
     const result = await run({
       toolkit: "github",
       host: "evil.example.com",
@@ -305,7 +290,7 @@ describe("connector_proxy response mapping", () => {
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
     expect(result.error).toMatch(/Refusing to proxy/);
-    expect(readGithubOAuthToken).not.toHaveBeenCalled();
+    expect(runAction).not.toHaveBeenCalled();
   });
 
   it("routes Slack with no Slack app connected to Settings, not connector_connect", async () => {

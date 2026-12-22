@@ -163,7 +163,7 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
  * global git identity from the grant's `profile`, so commits show as the
  * connected user. This is GitHub's
  * provider-specific shell concern only; the on-disk token file the shell wrappers
- * and the connector read is owned separately by `provider-token-files.ts`
+ * read is owned separately by `provider-token-files.ts`
  * (`syncProviderTokenFile`), so the custody hook runs both.
  */
 export async function syncGithubShellIntegrationForProvider(

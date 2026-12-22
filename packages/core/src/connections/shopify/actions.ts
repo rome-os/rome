@@ -1,15 +1,9 @@
 import { z } from "zod";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
+import { type HttpCall, httpCallSchema, type HttpResponse } from "../http-call.js";
 import { type ConnectionTool, parseWith } from "../tool.js";
-import {
-  type ShopifyCall,
-  shopifyCallSchema,
-  shopifyEndpoint,
-  shopifyGraphqlError,
-  shopifyGraphqlOnlyRejection,
-  type ShopifyResponse,
-} from "./api.js";
+import { shopifyEndpoint, shopifyGraphqlError, shopifyGraphqlOnlyRejection } from "./api.js";
 
 const refused = (reason: string) => ({
   ok: false as const,
@@ -17,7 +11,7 @@ const refused = (reason: string) => ({
 });
 
 /** Pin a call to the connected store: a store's token opens only that store. */
-function toStore(call: ShopifyCall, profile: Record<string, unknown> | undefined) {
+function toStore(call: HttpCall, profile: Record<string, unknown> | undefined) {
   const shop = typeof profile?.login === "string" ? profile.login : "";
   if (!shop) return refused("the Shopify connection doesn't name its store. Reconnect Shopify.");
   const path = call.path.trim();
@@ -41,10 +35,10 @@ function toStore(call: ShopifyCall, profile: Record<string, unknown> | undefined
   return notGraphql ? refused(`${notGraphql}.`) : { ok: true as const, input };
 }
 
-const refusal = (status: number, call: ShopifyCall, answer: string) =>
+const refusal = (status: number, call: HttpCall, answer: string) =>
   `shopify API returned ${status} for ${call.method} ${shopifyEndpoint(call)}: ${answer}`;
 
-const callTool: ConnectionTool<ShopifyCall> = {
+const callTool: ConnectionTool<HttpCall> = {
   service: {
     kind: "shopify",
     label: "Shopify",
@@ -65,11 +59,11 @@ const callTool: ConnectionTool<ShopifyCall> = {
   // Agents reach it through connector:connector_proxy.
   visibility: "explicit",
   operation: "call",
-  inputSchema: z.toJSONSchema(shopifyCallSchema),
-  parse: parseWith(shopifyCallSchema, "Invalid Shopify call."),
+  inputSchema: z.toJSONSchema(httpCallSchema),
+  parse: parseWith(httpCallSchema, "Invalid Shopify call."),
   forAccount: toStore,
   reply(result, call) {
-    const { status, data } = result as ShopifyResponse;
+    const { status, data } = result as HttpResponse;
     if (status < 200 || status >= 300)
       return { status: "error", error: refusal(status, call, JSON.stringify(data)) };
     const graphqlError = shopifyGraphqlError(data);

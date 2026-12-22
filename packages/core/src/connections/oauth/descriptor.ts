@@ -9,8 +9,8 @@
 // Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
 // Outlook) so shell tools and apps cannot bypass send approval with a raw token.
 // Notion's Core-only Actor does the same for trashing and comments, and
-// Shopify's keeps a call to the store its token opens. GitHub keeps its
-// token-file consumers. All providers share the
+// Shopify's keeps a call to the store its token opens. GitHub's
+// token also goes to a file, for `gh` and `git`. All providers share the
 // registry's grant lifecycle.
 //
 // Grant names follow the grant table: grants are about grants, not
@@ -19,6 +19,7 @@
 // `store` grant. Notion mints one bot in a workspace → one `workspace` grant.
 
 import { z } from "zod";
+import { createGithubActor } from "../github/api.js";
 import { createGmailActor } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
 import { createShopifyActor } from "../shopify/api.js";
@@ -134,33 +135,13 @@ export const notionGrantProfileSchema = z
   .strict();
 export type NotionGrantProfile = z.infer<typeof notionGrantProfileSchema>;
 
-export const OAUTH_PROVIDER_PROFILE_SCHEMAS = {
-  github: githubGrantProfileSchema,
-  // Rome's GitHub App acts for the same GitHub user, so its profile is the same.
-  github_app: githubGrantProfileSchema,
-  google: googleGrantProfileSchema,
-  shopify: shopifyGrantProfileSchema,
-  microsoft: microsoftGrantProfileSchema,
-  notion: notionGrantProfileSchema,
-} as const;
-
-/** Any kind-specific OAuth grant profile, for OAuth-layer code that fans out
- *  per provider (e.g. the token-file serializer). */
+/** Any kind-specific OAuth grant profile, as an import returns it. */
 export type OAuthProviderGrantProfile =
   | GithubGrantProfile
   | GoogleGrantProfile
   | ShopifyGrantProfile
   | MicrosoftGrantProfile
   | NotionGrantProfile;
-
-/** Validate a record against `provider`'s own schema. Fail-closed: a value that
- *  doesn't match throws (ZodError) — callers never see a partial profile. */
-export function parseOAuthProviderProfile(
-  provider: OAuthProvider,
-  record: unknown,
-): OAuthProviderGrantProfile {
-  return OAUTH_PROVIDER_PROFILE_SCHEMAS[provider].parse(record);
-}
 
 /** The single grant each Rome Cloud-OAuth provider's descriptor declares. */
 export const OAUTH_PROVIDER_GRANTS: Record<OAuthProvider, GrantName> = {
@@ -260,10 +241,12 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
-/** Providers whose grant only a Core-only Actor may use, so approval-gated
- *  operations (mail sends, Notion trash and comments) and each service's call
- *  rules can't be bypassed. */
-const CORE_ONLY_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
+/** Each provider's Core-only Actor, so approval-gated operations (mail sends,
+ *  Notion trash and comments) and each service's call rules can't be bypassed.
+ *  GitHub's token also goes to its token file, for `gh` and `git`. */
+const CORE_ONLY_ACTORS: Record<OAuthProvider, (credential: Credential) => Actor> = {
+  github: createGithubActor,
+  github_app: createGithubActor,
   google: createGmailActor,
   microsoft: createOutlookActor,
   notion: createNotionActor,
@@ -403,8 +386,8 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. Google, Microsoft, Notion and Shopify use
- * Core-only Actors; GitHub keeps grant-state-driven token-file and shell custody.
+ * Build one Rome Cloud-OAuth grant. Each uses a Core-only Actor;
+ * GitHub also keeps grant-state-driven token-file and shell custody.
  *
  * `setupDeps` attaches the setup (the redirect cutover) to the
  * grant's scheme. Omitted in tests that exercise connection state only;
@@ -431,8 +414,6 @@ export function makeOAuthProviderDescriptor(
     ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    capabilities: CORE_ONLY_ACTORS[provider]
-      ? { actor: { build: CORE_ONLY_ACTORS[provider] } }
-      : {},
+    capabilities: { actor: { build: CORE_ONLY_ACTORS[provider] } },
   };
 }

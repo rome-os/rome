@@ -3,7 +3,7 @@
 // descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
 //
 //   1. Shape: one grant per provider (github/google `user`, shopify `store`),
-//      a Core-only Act for each but GitHub, whose token goes to its token file.
+//      a Core-only Act for each.
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
 //      authorized grant on load().
@@ -175,14 +175,6 @@ describe("OAuth profile revival", () => {
     expect(() => revive?.({ teamId: "T1" })).toThrow();
   });
 
-  it("gives Google, Microsoft and Notion a Core-only Actor and no other provider one", () => {
-    for (const provider of ["github", "google", "shopify", "microsoft", "notion"] as const) {
-      expect(Boolean(makeOAuthProviderDescriptor(provider).capabilities?.actor)).toBe(
-        provider !== "github",
-      );
-    }
-  });
-
   it("rejects reviving a stored record carrying keys outside the connectionKind's schema", () => {
     const github = makeOAuthProviderDescriptor("github").reviveProfile;
     expect(() => github?.({ login: "octocat", teamId: "T123" })).toThrow();
@@ -200,7 +192,7 @@ describe.each(
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a Core-only Actor for every provider but GitHub`, async () => {
+  it(`declares one \`${grant}\` grant and a Core-only Actor`, async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeOAuthProviderDescriptor(provider));
     const conn = await registry.connect(provider);
@@ -212,10 +204,7 @@ describe.each(
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },
-      act:
-        provider !== "github"
-          ? { state: "needs-auth", missingGrants: [grant] }
-          : { state: "unsupported" },
+      act: { state: "needs-auth", missingGrants: [grant] },
     });
   });
 
