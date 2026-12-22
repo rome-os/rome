@@ -1,5 +1,5 @@
 import { SourceRecordsRepository } from "./db/repositories/source-records.js";
-import { registerSourceRecordActions, collectMailRecord } from "./source-records/index.js";
+import { collectMailRecord } from "./source-records/index.js";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
@@ -296,6 +296,7 @@ import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
+import { registerMailActions } from "./connections/mail-search.js";
 import { registerPullActions } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { registerConnectionTools } from "./connections/tool.js";
@@ -2350,7 +2351,7 @@ async function main() {
       }),
     stoppedChats: () => providerFailures.cards(),
   });
-  registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
+  registerMailActions(actionRegistry, connectionRegistry);
   registerPullActions(actionRegistry, connectionRegistry);
   const watchSources = createWatchSources({
     // Every enabled app that declares `watchProvider`, read live so an install

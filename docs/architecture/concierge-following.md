@@ -153,4 +153,4 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 ## Mail collection outlives a follow
 
-Gmail and Outlook events belong to the [source collector](source-records.md), not to individual follows. Unfollowing stops alerts, not collection, and Dream reads the mailbox itself. The Concierge explains that distinction when turning alerts off.
+Gmail and Outlook events belong to the [source collector](source-records.md), not to individual follows. Unfollowing stops alerts, not collection, and lookups and Dream read the mailbox itself. The Concierge explains that distinction when turning alerts off.

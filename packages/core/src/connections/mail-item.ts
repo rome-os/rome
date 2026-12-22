@@ -3,7 +3,7 @@
 // normalizers (rome_apps/connector/src/watch/shared) apply the same rules to a
 // mail that arrives. An app cannot import core, so change both together.
 
-import type { ItemBody } from "./pull.js";
+import type { ItemBody, PullWindow } from "./pull.js";
 
 const SUMMARY_CHARS = 500;
 const BODY_CHARS = 20_000;
@@ -34,6 +34,29 @@ export function headersOf(raw: unknown): Map<string, string> {
     if (typeof name === "string" && typeof value === "string") out.set(name.toLowerCase(), value);
   }
   return out;
+}
+
+/** Words of a search as Gmail and Graph both take them, where each must match. A
+ *  phrase in double quotes stays one, and what either would read as an operator
+ *  is quoted, so that it is looked for as it is. */
+export function searchTerms(text: string): string {
+  return [...text.replace(/[“”]/g, '"').matchAll(/"([^"]*)"|[^\s"]+/g)]
+    .map(([word, phrase]) => ({ text: (phrase ?? word).replaceAll("\\", " "), whole: !phrase }))
+    .filter(({ text }) => /[\p{L}\p{N}]/u.test(text))
+    .map(({ text, whole }) =>
+      whole && /^[\p{L}\p{M}\p{N}]+$/u.test(text) && !/^(?:AND|OR|NOT|O?NEAR|AROUND)$/.test(text)
+        ? text
+        : `"${text}"`,
+    )
+    .join(" ");
+}
+
+/** Whether `at` lies in the window, which counts whole seconds. */
+export function inWindow(
+  at: number,
+  { since = 0, until = Number.POSITIVE_INFINITY }: Partial<PullWindow>,
+): boolean {
+  return at >= Math.floor(since / 1000) * 1000 && at < Math.floor(until / 1000) * 1000;
 }
 
 /** The bare addresses in a header such as `Ana <ana@x.io>, bo@y.io`, lower-cased. */

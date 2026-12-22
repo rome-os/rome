@@ -113,6 +113,20 @@ describe("pull actions", () => {
     expect(fetched).toEqual(ids(20));
   });
 
+  it("lets several background reads at once go no further than one", async () => {
+    gmailUsageOf(connectionId).add(3_300);
+    const all = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        run(PULL_READ_ACTION, { connectionId, ids: ids(10), body: true }),
+      ),
+    );
+    // 700 units are left, and ten full texts take 600.
+    expect(all.map((answer) => (answer as { data: { left: string[] } }).data.left.length)).toEqual([
+      0, 10, 10, 10, 10,
+    ]);
+    expect(fetched).toHaveLength(10);
+  });
+
   it("keeps what it read when Gmail refuses more", async () => {
     refuse = 10;
     const answer = await run(PULL_READ_ACTION, { connectionId, ids: ids(12) });

@@ -2927,6 +2927,41 @@ describe("always-on mail collector", () => {
     rs.useRealTimers();
   });
 
+  it("changes and unfollows mailboxes followed in the older form", async () => {
+    const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
+    const older = (target: string, createdAt: number) => ({
+      source: "google",
+      target,
+      account: target,
+      kinds: ["new_mail"],
+      options: { recipients: "to" },
+      preference: "x".repeat(500),
+      chat: null,
+      owner: "guardian",
+      createdAt,
+    });
+    s.settings.set("conciergeFollowing", {
+      follows: [older("old@example.com", 1), older("me@example.com", 2)],
+    });
+    // The options made the words longer than a person may write, and they come back unchanged.
+    const { preference } = (await s.core.store.read()).follows.guardian!.google!;
+    expect(preference!.length).toBeGreaterThan(500);
+    expect(
+      await s.following().configure({ source: "google", preference, delivery: { now: false } }),
+    ).toMatchObject({ preference, delivery: { now: false, digest: true } });
+    await expect(
+      s.following().configure({ source: "google", preference: `${preference}!` }),
+    ).rejects.toThrow("at most 500");
+
+    expect(await s.following().unfollow("google", "me@example.com")).toMatchObject({
+      removed: true,
+    });
+    expect(guardianFollows(s)).toHaveLength(1);
+    expect(await s.following().unfollow("google", "")).toMatchObject({ removed: true });
+    expect(guardianFollows(s)).toEqual([]);
+    s.stop();
+  });
+
   it("still delivers what a mailbox is owed as its follow said, after another one is followed", async () => {
     rs.useFakeTimers();
     const catalogRef = { current: mailCatalog() };

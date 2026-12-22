@@ -868,7 +868,11 @@ export function startServiceFollows(
     const next: FollowSetting = { ...before };
     if (change.preference !== undefined) {
       const preference = change.preference?.trim() ?? "";
-      if (preference.length > CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH) {
+      // One read from an older follow holds its options too and may be longer: kept as it is.
+      if (
+        preference !== before.preference &&
+        preference.length > CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH
+      ) {
         throw new Error(
           `preference must be at most ${CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH} characters`,
         );
@@ -1140,10 +1144,11 @@ export function startServiceFollows(
       }
       const stored = await readStored();
       const target = rawTarget.trim();
-      const existing = followsOf(stored, owner).find(
-        (f) =>
-          f.source === sourceName && (f.target === target || (!target && f.key === sourceName)),
-      );
+      const mine = followsOf(stored, owner).filter((f) => f.source === sourceName);
+      // With no target it is the source's own follow, else a mailbox left under its address.
+      const existing = target
+        ? mine.find((f) => f.target === target)
+        : (mine.find((f) => f.key === sourceName) ?? mine.find((f) => !f.setting.service));
       const followed = existing?.target ?? target;
       // What an ended follow kept is delivered no more either.
       const ended = Object.entries(stored.follows[owner] ?? {}).filter(

@@ -824,7 +824,7 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     await store.exclusive(async () => {
       const stored = await readStored();
       const mine = stored.follows[GUARDIAN_OWNER];
-      if (mine?.[source]) return;
+      if (mine?.[source] && !mine[source].ended) return;
       const setting: FollowSetting = { ...first, preference: null, chat: null, createdAt: now() };
       await writeStored({
         ...stored,
