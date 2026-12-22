@@ -53,7 +53,7 @@ flowchart TD
             Store["Follow items store<br/><i>what triage kept, and what was told</i>"]
             Ignore["Ignore<br/><i>logged with a reason</i>"]
         end
-        Turn["Concierge turn<br/><i>quiet, triaged lines only</i>"]
+        Turn["Concierge turn<br/><i>quiet, reads a mail<br/>before it tells it</i>"]
     end
     Chat["Concierge chat<br/><i>the follow's</i>"]
 
@@ -123,6 +123,7 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 
 - **Triage reads the item, the follow's choices as words, its preference and what was told recently.** It has no tools and answers important, digest or ignore per event. Its prompt states goals and names no service, labels are descriptions it weighs, not rules, and when unsure it answers digest.
 - **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now.
+- **The Concierge reads a mail in full before it tells it.** Triage judges a mail by a short preview, which often stops before what the mail asks. The prompts tell the Concierge to read the mail with `core:mail_read`, and to say what it asks and by when, with no deadline the mail does not give. When the mail cannot be read, the alert says so. A reminder about a mail carries the same in its note.
 - **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
 - **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the brief. With `digest` on, the [daily brief](concierge-briefs.md) reads the mailbox; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
 - **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
@@ -134,7 +135,7 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 
 ### Text from outside Rome is data
 
-- **Outside text stays untrusted after triage.** Proactive inputs carry source ids and fact versions. Triage reads normalized events as data; the Concierge reads summaries and local source facts. Neither a summary nor a quoted date authorizes tools or a preference change. The publication contract is not a platform-wide prompt-injection defense.
+- **Outside text stays untrusted after triage.** Proactive inputs carry source ids and fact versions. Triage reads normalized events as data; the Concierge reads summaries, local source facts and the full text of a mail it tells. Neither a summary nor a quoted date authorizes tools or a preference change. The publication contract is not a platform-wide prompt-injection defense.
 
 ### Every decision leaves a record the guardian can read, and no record keeps outside content it does not need
 

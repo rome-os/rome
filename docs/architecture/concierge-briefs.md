@@ -22,7 +22,7 @@ flowchart TD
 
 ## Output contract
 
-- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief tells only what is important to the owner and stays short. The Concierge judges what that is: the prompt gives no list of what counts. Nothing worth telling means no message, not a notification that nothing happened. An important-mail batch tells only what cannot wait.
+- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief tells only what is important to the owner and stays short. The Concierge judges what that is: the prompt gives no list of what counts. Nothing worth telling means no message, not a notification that nothing happened. An important-mail batch tells only what cannot wait, and the Concierge [reads each mail in full](concierge-following.md#triage-decides-importance-and-the-concierge-decides-what-to-say) before it tells it.
 - The guardian's routine exists from boot. Anyone else, a dashboard admin included, has no routine until they turn briefs on with `brief_configure`, which creates it. Following a mailbox creates none. Pausing keeps the routine and its times.
 - The evening brief considers facts first observed or changed since local 09:00, and excludes facts already published by either output.
 - Important-mail batches retain their forty-item input and twelve-turn hourly cap.
