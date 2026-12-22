@@ -19,7 +19,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   GithubChanges,
@@ -41,9 +41,9 @@ import { cn } from "@/lib/utils";
 /** How long a link's answer is used before it is asked again. */
 const PREVIEW_STALE_MS = 60_000;
 /** While GitHub works out whether a pull request can merge, its open card asks
- *  again this often, and stops after this many answers. */
+ *  again this often, and stops this long after it opened. */
 const CHECKING_REFETCH_MS = 2_000;
-const CHECKING_MAX_ANSWERS = 6;
+const CHECKING_FOR_MS = 12_000;
 
 /** A link to a page outside this Rome, which core may have a card for. */
 export function leavesRome(href: string | undefined): href is string {
@@ -104,6 +104,7 @@ export function LinkWithPreview(props: MarkdownLinkProps & { href: string }) {
 
 /** The card for `href`, drawn only when core has one. */
 function PreviewContent({ href, open }: { href: string; open: boolean }) {
+  const checkUntil = useMemo(() => (open ? Date.now() + CHECKING_FOR_MS : 0), [open]);
   // Enabled while open, so opening the card again reads a stale answer again.
   const { data } = useQuery({
     ...linkPreviewQuery(href),
@@ -111,7 +112,7 @@ function PreviewContent({ href, open }: { href: string; open: boolean }) {
     refetchInterval: ({ state }) => {
       const answer = state.data?.preview;
       const checking = answer?.kind === "github_pull" && answer.merge === "checking";
-      return checking && state.dataUpdateCount < CHECKING_MAX_ANSWERS ? CHECKING_REFETCH_MS : false;
+      return checking && Date.now() < checkUntil ? CHECKING_REFETCH_MS : false;
     },
   });
   const preview = data?.preview ?? null;

@@ -165,6 +165,34 @@ describe("LinkWithPreview", () => {
     expect(asked).toEqual([PULL, PULL]);
   });
 
+  it("stops asking twelve seconds after the card opened, and asks again once it reopens", async () => {
+    previews[PULL] = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "Join with the invited email",
+      status: "open",
+      author: null,
+      createdAt: "2026-12-16T02:30:25Z",
+      merge: "checking",
+    };
+    const link = renderLink(PULL, "rome#3444");
+    fireEvent.focus(link);
+    expect(await screen.findByText("Checking merge")).toBeTruthy();
+    const now = Date.now();
+    const clock = rs.spyOn(Date, "now").mockReturnValue(now + 13_000);
+    // The answer already waited for is the last one.
+    await waitFor(() => expect(asked).toHaveLength(2), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(asked).toHaveLength(2);
+
+    fireEvent.blur(link);
+    await waitFor(() => expect(screen.queryByText("Checking merge")).toBeNull());
+    fireEvent.focus(link);
+    await waitFor(() => expect(asked).toHaveLength(3), { timeout: 4_000 });
+    clock.mockRestore();
+  }, 15_000);
+
   it("reads a stale answer again when the card opens again", async () => {
     const opened: LinkPreview = {
       kind: "github_pull",

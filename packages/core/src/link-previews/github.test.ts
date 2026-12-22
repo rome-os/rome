@@ -282,6 +282,8 @@ describe("readGithubTarget", () => {
       expect(clean).toMatchObject({ checks: "passed", merge: undefined });
       const dirty = await read(() => graphql(states("DIRTY", null)), draft);
       expect(dirty.merge).toBe("conflicts");
+      const unknown = await read(() => graphql(states("UNKNOWN", null)), draft);
+      expect(unknown.merge).toBe("checking");
     });
 
     it("keeps what GitHub answered when the token may not read checks", async () => {

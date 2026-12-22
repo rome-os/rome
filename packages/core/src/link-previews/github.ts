@@ -177,7 +177,7 @@ async function readStanding(
   return {
     ...(checks ? { checks } : {}),
     // GitHub can answer that a draft is clean, though it merges no draft.
-    ...(merge && (!draft || merge === "conflicts") ? { merge } : {}),
+    ...(merge && (!draft || merge === "conflicts" || merge === "checking") ? { merge } : {}),
   };
 }
 

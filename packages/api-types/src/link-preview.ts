@@ -67,7 +67,8 @@ export interface GithubIssuePreview {
   /** For an open or draft pull request. Absent when it has no checks, and when
    *  GitHub did not say. */
   checks?: GithubChecks;
-  /** For an open pull request. A draft has it only for `conflicts`. Absent when
+  /** For an open pull request. A draft has it only for `conflicts` and
+   *  `checking`. Absent when
    *  GitHub did not say. */
   merge?: GithubMergeState;
 }
