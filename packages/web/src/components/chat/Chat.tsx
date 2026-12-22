@@ -1607,11 +1607,14 @@ export function Chat({
         ? new Set(localOptimisticMessageIdsRef.current.get(id) ?? [])
         : undefined;
       // The first page read after drawing the cached messages replaces them,
-      // as the history read on a first opening, so none stays stale.
+      // as the history read on a first opening, so none stays stale. A first
+      // opening drew none, so every row held once its page commits came later.
       const cachedBeforeFetch =
         id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
           ? new Set(cachedAtOpen.messages.map((message) => message.id))
-          : undefined;
+          : messagesRef.current.has(id)
+            ? undefined
+            : new Set<string>();
       // With nothing drawn yet, the messages wait for the chat's own read, so
       // the transcript's last row, which names its pin, draws with them. When
       // that read fails they draw without it.
@@ -1631,7 +1634,11 @@ export function Chat({
           onSessionNotFoundRef.current?.(id);
           return;
         }
-        await identityRead;
+        if (identityRead) {
+          await identityRead;
+          // A chat closed during the wait never showed its messages, so it is not read.
+          if (!isMountedRef.current) return;
+        }
         if (id === mainSessionIdRef.current) chain.onPage(page.messages);
         const newestMessages = page.messages;
         const restart =
@@ -1646,7 +1653,7 @@ export function Chat({
         else traceArchivedSessionsRef.current.delete(id);
         const dropMessageIds = localBeforeFetch;
         // A row sent while the page was on the way stays when the history starts over.
-        // So does one that came in live over the cached messages.
+        // So does one that came in live over the cached messages, or before the first.
         const keepMessageIds = new Set([
           ...[...(localOptimisticMessageIdsRef.current.get(id) ?? [])].filter(
             (messageId) => !localBeforeFetch?.has(messageId),
@@ -2774,6 +2781,7 @@ export function Chat({
       <PinnedModelHint
         sessionId={mainSessionId}
         pinnedModel={shownPin}
+        disabled={sessionLoading}
         onFollowed={followedDefault}
       />
     ) : null;

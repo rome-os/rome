@@ -1751,6 +1751,13 @@ describe("Chat history paging", () => {
     switchTo(view, <Chat key="again" sessionId="session-1" />);
     expect(shownKeys()).toEqual(["user-1"]);
     expect(screen.getByTestId("pinned-model-hint")).toBeTruthy();
+    const back = () =>
+      within(screen.getByTestId("pinned-model-hint")).getByRole<HTMLButtonElement>("button");
+    // The answer on its way would undo the change on screen.
+    expect(back().disabled).toBe(true);
+    session1 = { ...identity, loading: false, pinnedModel };
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(back().disabled).toBe(false);
 
     // It follows the default by now: what the server says wins.
     session1 = { ...identity, loading: false, pinnedModel: null };
@@ -1774,6 +1781,42 @@ describe("Chat history paging", () => {
 
     await act(async () => failRead(new Error("offline")));
     await waitFor(() => expect(shownKeys()).toEqual(["user-1"]));
+  });
+
+  it("keeps a message that arrives live while a first opening waits for the chat's own read", async () => {
+    let settleRead!: (value: unknown) => void;
+    mockReadSessionIdentity.mockImplementationOnce(
+      () => new Promise((resolve) => (settleRead = resolve)),
+    );
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+      messages: [userMessage(1), userMessage(2)],
+      nextCursor: "c1",
+    });
+    renderChat(<Chat sessionId="session-1" />);
+    await act(async () => {});
+    act(() => {
+      for (const source of MockEventSource.instances) source.emit("message_insert", userMessage(3));
+    });
+
+    await act(async () => settleRead([null, []]));
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-2", "user-3"]));
+  });
+
+  it("does not mark a chat read when it closes before its messages were drawn", async () => {
+    let settleRead!: (value: unknown) => void;
+    mockReadSessionIdentity.mockImplementationOnce(
+      () => new Promise((resolve) => (settleRead = resolve)),
+    );
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+      messages: [userMessage(1)],
+      nextCursor: null,
+    });
+    const view = renderChat(<Chat sessionId="session-1" />);
+    await act(async () => {});
+    view.unmount();
+
+    await act(async () => settleRead([null, []]));
+    expect(markSessionRead).not.toHaveBeenCalled();
   });
 
   it("replaces the cached messages, older pages too, with the newest page and its cursor", async () => {
