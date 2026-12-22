@@ -114,7 +114,7 @@ export function grantProfileFromBundle(
       const profile = shopifyGrantProfileSchema.parse(
         withScopes(pickRawKeys(account, ["subject", "displayName", "email", "login"])),
       );
-      // `login` is the store's domain: the token file's host and the proxy's
+      // `login` is the store's domain, the one host its token may go to and the call's
       // pin. Without it the grant would look connected and never be usable,
       // so the grant fails instead.
       if (!profile.login || normalizeShopifyShopDomain(profile.login) !== profile.login) {

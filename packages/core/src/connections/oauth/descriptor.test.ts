@@ -3,7 +3,7 @@
 // descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
 //
 //   1. Shape: one grant per provider (github/google `user`, shopify `store`),
-//      Gmail Act for Google, with other providers using their token-file paths.
+//      a Core-only Act for each but GitHub, whose token goes to its token file.
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
 //      authorized grant on load().
@@ -178,7 +178,7 @@ describe("OAuth profile revival", () => {
   it("gives Google, Microsoft and Notion a Core-only Actor and no other provider one", () => {
     for (const provider of ["github", "google", "shopify", "microsoft", "notion"] as const) {
       expect(Boolean(makeOAuthProviderDescriptor(provider).capabilities?.actor)).toBe(
-        provider === "google" || provider === "microsoft" || provider === "notion",
+        provider !== "github",
       );
     }
   });
@@ -200,20 +200,20 @@ describe.each(
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a Core-only Actor for Google, Microsoft and Notion`, async () => {
+  it(`declares one \`${grant}\` grant and a Core-only Actor for every provider but GitHub`, async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeOAuthProviderDescriptor(provider));
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
     expect(conn.auth.grants()).toEqual({ [grant]: "unauthorized" });
-    // A mail Actor is built only after authorization.
+    // An Actor is built only after authorization.
     expect(conn.act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },
       act:
-        provider === "google" || provider === "microsoft" || provider === "notion"
+        provider !== "github"
           ? { state: "needs-auth", missingGrants: [grant] }
           : { state: "unsupported" },
     });

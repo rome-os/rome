@@ -1,6 +1,5 @@
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { OAuthProviderGrantProfile, ShopifyGrantProfile } from "./descriptor.js";
 import type { SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import type { OAuthProvider } from "./oauth-providers.js";
@@ -18,10 +17,6 @@ const log = createLogger("provider-token-files");
  * connection store (`connection-store.ts`) drives `syncProviderTokenFile` /
  * `clearProviderTokenFile` after each committed save, so the atomic-write discipline
  * and the on-disk shape both live in exactly one place.
- *
- * The write is driven by the grant's own shape: the secret `material`
- * (`SecretRecord`) plus the non-secret service-owned profile — the Shopify
- * file needs the store's domain, which is profile, not material.
  */
 
 const DEFAULT_TOKEN_DIR = "/run/rome";
@@ -45,7 +40,7 @@ export function getProviderTokenFilePath(provider: OAuthProvider): string {
 }
 
 /**
- * Render a provider's grant material + profile to its on-disk contents, or `null`
+ * Render a provider's grant material to its on-disk contents, or `null`
  * when there is no usable credential (→ the file is cleared) or the provider
  * shares no file. The trailing newline keeps the `github` line byte-compatible
  * with what the shell wrapper and connector already strip on read.
@@ -53,28 +48,17 @@ export function getProviderTokenFilePath(provider: OAuthProvider): string {
  * On-disk shape per provider:
  * - `github` and `github_app`: a single bare access-token line
  *   (`material.accessToken`), in GitHub's one file.
- * - `shopify`: a JSON object `{ accessToken, shop }` — the hourly access token
- *   (`material.accessToken`, rewritten on each refresh) and the store's
- *   `.myshopify.com` domain, the Admin API host (`profile.login`). No file
- *   without both: a token alone can't say which store it opens.
  * - any other provider (e.g. `google`): no file consumer today → `null`.
  */
 function serializeProviderTokenFile(
   provider: OAuthProvider,
   material: SecretRecord,
-  profile: OAuthProviderGrantProfile,
 ): string | null {
   switch (provider) {
     case "github":
     case "github_app": {
       const accessToken = material.accessToken?.trim();
       return accessToken ? `${accessToken}\n` : null;
-    }
-    case "shopify": {
-      const accessToken = material.accessToken?.trim();
-      const shop = (profile as ShopifyGrantProfile).login;
-      if (!accessToken || !shop) return null;
-      return `${JSON.stringify({ accessToken, shop })}\n`;
     }
     default:
       return null;
@@ -116,10 +100,9 @@ async function unlinkIfPresent(path: string): Promise<void> {
 export async function syncProviderTokenFile(
   provider: OAuthProvider,
   material: SecretRecord,
-  profile: OAuthProviderGrantProfile,
 ): Promise<void> {
   const path = getProviderTokenFilePath(provider);
-  const contents = serializeProviderTokenFile(provider, material, profile);
+  const contents = serializeProviderTokenFile(provider, material);
   if (contents === null) {
     await unlinkIfPresent(path);
     return;

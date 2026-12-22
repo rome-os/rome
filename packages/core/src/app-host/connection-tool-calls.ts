@@ -1,7 +1,7 @@
 import { registerSourceRecordActions } from "../source-records/index.js";
 import { z } from "zod";
 import type { ActionRegistry, ActionResult } from "../apps/actions/types.js";
-import { callMain } from "../apps/actions/worker-rpc-client.js";
+import { callMain, isTransportUncertain } from "../apps/actions/worker-rpc-client.js";
 import type { WorkerRpcHandler } from "../apps/actions/worker-rpc.js";
 import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import { withForwardedApprovalId } from "../connections/approved-send.js";
@@ -13,13 +13,13 @@ import {
   registerOutlookWatchActionProxy,
 } from "../connections/outlook/watch.js";
 import { SERVICE_TOOLS } from "../connections/service-tools.js";
-import { registerConnectionTools, toolAction } from "../connections/tool.js";
+import { registerConnectionTools } from "../connections/tool.js";
 
 const METHOD = "connectionTool.execute";
 const paramsSchema = z
   .object({
     name: z.enum([
-      ...SERVICE_TOOLS.map((tool) => toolAction(tool.name)),
+      ...SERVICE_TOOLS.map((tool) => tool.name),
       "core:source_records_query",
       "core:source_record_detail",
       GMAIL_WATCH_ACTION,
@@ -41,19 +41,30 @@ export function registerConnectionToolProxies(
   actions: Pick<ActionRegistry, "register">,
   call: Call = callMain,
 ): void {
-  const forward = (name: string, args: Record<string, unknown>, approvalId?: string) =>
-    call(
-      METHOD,
-      { name, args, ...(approvalId ? { approvalId } : {}) },
-      {
-        // A tool may read before it writes: two 30-second requests. A Gmail
-        // upload also needs its profile read and file checks before it starts.
-        timeoutMs:
-          name === GMAIL_SEND_ACTION && Array.isArray(args.attachments)
-            ? GMAIL_UPLOAD_TIMEOUT_MS + 45_000
-            : 65_000,
-      },
-    );
+  const forward = async (name: string, args: Record<string, unknown>, approvalId?: string) => {
+    try {
+      return await call(
+        METHOD,
+        { name, args, ...(approvalId ? { approvalId } : {}) },
+        {
+          // A tool may read before it writes: two 30-second requests. A Gmail
+          // upload also needs its profile read and file checks before it starts.
+          timeoutMs:
+            name === GMAIL_SEND_ACTION && Array.isArray(args.attachments)
+              ? GMAIL_UPLOAD_TIMEOUT_MS + 45_000
+              : 65_000,
+        },
+      );
+    } catch (error) {
+      // An answer, not a throw: a routine runs a throw again, and main may have
+      // made the change already.
+      if (!isTransportUncertain(error)) throw error;
+      return {
+        status: "error" as const,
+        error: `${name} did not answer in time. A change's outcome is unknown: check the service before retrying.`,
+      };
+    }
+  };
   registerConnectionTools(actions, SERVICE_TOOLS, undefined, { forward });
   registerSourceRecordActions(actions, undefined, undefined, forward);
   registerGmailWatchActionProxy(actions, (args) => forward(GMAIL_WATCH_ACTION, args));

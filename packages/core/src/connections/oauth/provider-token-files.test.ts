@@ -35,9 +35,9 @@ describe("provider token files", () => {
 
   it("writes both GitHub connections to GitHub's one file", async () => {
     expect(getProviderTokenFilePath("github_app")).toBe(join(tempDir, "github-oauth-token"));
-    await syncProviderTokenFile("github_app", { accessToken: "ghu_one" }, { login: "octocat" });
+    await syncProviderTokenFile("github_app", { accessToken: "ghu_one" });
     expect(readFileSync(join(tempDir, "github-oauth-token"), "utf8")).toBe("ghu_one\n");
-    await syncProviderTokenFile("github_app", { accessToken: "ghu_two" }, { login: "octocat" });
+    await syncProviderTokenFile("github_app", { accessToken: "ghu_two" });
     expect(readFileSync(join(tempDir, "github-oauth-token"), "utf8")).toBe("ghu_two\n");
     await clearProviderTokenFile("github_app");
     expect(existsSync(join(tempDir, "github-oauth-token"))).toBe(false);
@@ -45,11 +45,10 @@ describe("provider token files", () => {
 
   it("resolves the path from the per-provider env override", () => {
     expect(getProviderTokenFilePath("github")).toBe(join(tempDir, "github-oauth-token"));
-    expect(getProviderTokenFilePath("shopify")).toBe(join(tempDir, "shopify-oauth-token"));
   });
 
   it("writes GitHub as a bare token line and trims whitespace", async () => {
-    await syncProviderTokenFile("github", { accessToken: " gho_test_token\n" }, {});
+    await syncProviderTokenFile("github", { accessToken: " gho_test_token\n" });
 
     const file = getProviderTokenFilePath("github");
     expect(readFileSync(file, "utf8")).toBe("gho_test_token\n");
@@ -57,38 +56,17 @@ describe("provider token files", () => {
     expect(statSync(file).mode & 0o777).toBe(0o640);
   });
 
-  it("writes Shopify as JSON carrying the access token and the store's domain", async () => {
-    // The token is secret material; the store's myshopify.com domain is the
-    // profile's `login`, which the connector uses as the Admin API host.
-    await syncProviderTokenFile(
-      "shopify",
-      { accessToken: "shpat_live", refreshToken: "shprt_live" },
-      { login: "acme.myshopify.com" },
-    );
-
-    // The refresh token stays in core: the connector never refreshes.
-    expect(JSON.parse(readFileSync(getProviderTokenFilePath("shopify"), "utf8"))).toEqual({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-  });
-
-  it("writes no Shopify file without the store's domain", async () => {
-    await syncProviderTokenFile("shopify", { accessToken: "shpat_live" }, {});
-    expect(existsSync(getProviderTokenFilePath("shopify"))).toBe(false);
-  });
-
   it("clears the file when the material carries no usable access token", async () => {
     const file = getProviderTokenFilePath("github");
     writeFileSync(file, "stale\n");
 
-    await syncProviderTokenFile("github", { accessToken: "  " }, {});
+    await syncProviderTokenFile("github", { accessToken: "  " });
     expect(existsSync(file)).toBe(false);
   });
 
   it("removes the file on disconnect (and tolerates a missing file)", async () => {
     const file = getProviderTokenFilePath("github");
-    await syncProviderTokenFile("github", { accessToken: "gho_test_token" }, {});
+    await syncProviderTokenFile("github", { accessToken: "gho_test_token" });
     expect(existsSync(file)).toBe(true);
 
     await clearProviderTokenFile("github");
@@ -97,8 +75,12 @@ describe("provider token files", () => {
     await expect(clearProviderTokenFile("github")).resolves.toBeUndefined();
   });
 
-  it("owns no file for a provider without a file consumer (google)", async () => {
-    await syncProviderTokenFile("google", { accessToken: "ya29.token" }, {});
-    expect(existsSync(getProviderTokenFilePath("google"))).toBe(false);
+  it.each([
+    "google",
+    "shopify",
+  ] as const)("owns no file for %s, whose token stays in core, and removes a stale one", async (provider) => {
+    writeFileSync(getProviderTokenFilePath(provider), "stale");
+    await syncProviderTokenFile(provider, { accessToken: "token" });
+    expect(existsSync(getProviderTokenFilePath(provider))).toBe(false);
   });
 });

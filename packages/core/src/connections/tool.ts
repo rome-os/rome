@@ -32,16 +32,20 @@ export type Parsed<Input> = { ok: true; input: Input } | { ok: false; error: str
  */
 export interface ConnectionTool<Input = unknown> {
   service: ToolService;
-  /** The action is `core:<name>`. */
+  /** The action it is called as, such as `core:gmail_read`. */
   name: string;
   description: string;
   /** May accept more than `parse` does, so that a call without a connection
    *  hears about the connection first. */
   inputSchema: Record<string, unknown>;
   annotations: { readOnlyHint: boolean };
+  /** `explicit` keeps it out of what agents are offered by default. */
+  visibility?: "explicit";
   /** What the connection's Act handle calls it. */
   operation: string;
   parse(args: unknown): Parsed<Input>;
+  /** Fits a parsed call to the connected account, such as the store its token opens, or refuses it. */
+  forAccount?(input: Input, profile: Record<string, unknown> | undefined): Parsed<Input>;
   /** The permission it needs. Absent, a working connection is enough. */
   permission?: {
     granted(scopes: readonly unknown[]): boolean;
@@ -54,7 +58,7 @@ export interface ConnectionTool<Input = unknown> {
   /** For a tool without approval that takes the `connectionId` it read from: the
    *  error when that is not the one connected. */
   connectionChanged?: string;
-  reply(result: unknown): ActionResult;
+  reply(result: unknown, input: Input): ActionResult;
   /** The error when the call threw, which may be after the service acted on it. */
   failed(error: unknown, input: Input): string;
 }
@@ -87,11 +91,6 @@ export interface ConnectionToolOptions {
 
 type Connections = Pick<ConnectionRegistry, "find" | "grantOf">;
 type Target = { status: "ok"; connection: Connection } | { status: "error"; error: string };
-
-/** The action a tool is called as. */
-export function toolAction(name: string): string {
-  return `core:${name}`;
-}
 
 /** A parse whose refusal is one fixed sentence. */
 export function parseWith<Input>(schema: z.ZodType<Input>, error: string) {
@@ -167,9 +166,8 @@ async function call(
   args: Record<string, unknown>,
 ): Promise<ActionResult> {
   const { service, approval } = tool;
-  const action = toolAction(tool.name);
   const approvalId = approval ? approvedSendId() : undefined;
-  if (forward) return forward(action, args, approvalId);
+  if (forward) return forward(tool.name, args, approvalId);
   if (!connections) return failure(`${service.label} service unavailable.`);
 
   let target: Target;
@@ -183,7 +181,7 @@ async function call(
       !approvalId ||
       !(await claimApproval?.(
         approvalId,
-        action,
+        tool.name,
         hashArgs(parsed.input as Record<string, unknown>),
       ))
     )
@@ -197,6 +195,11 @@ async function call(
     if (!parsed.ok) return failure(parsed.error);
     if (tool.connectionChanged && namedConnection(parsed.input) !== target.connection.id)
       return failure(tool.connectionChanged);
+    if (tool.forAccount) {
+      const profile = (await connections.grantOf(target.connection.id))?.profile;
+      parsed = tool.forAccount(parsed.input, profile);
+      if (!parsed.ok) return failure(parsed.error);
+    }
   }
 
   const { connection } = target;
@@ -205,7 +208,10 @@ async function call(
     // the approval was claimed replaces the handle, and the old one is dead.
     const { act } = connection;
     if (!act) throw new Error(`${service.label} stopped working before the call.`);
-    const reply = tool.reply(await act.invoke({ operation: tool.operation, input: parsed.input }));
+    const reply = tool.reply(
+      await act.invoke({ operation: tool.operation, input: parsed.input }),
+      parsed.input,
+    );
     if (reply.status !== "ok") return reply;
     return { status: "ok", data: { ...(reply.data as object), connectionId: connection.id } };
   } catch (error) {
@@ -224,7 +230,7 @@ export function registerConnectionTools(
     const { approval } = tool;
     actions.register({
       config: {
-        name: toolAction(tool.name),
+        name: tool.name,
         type: "system",
         description: tool.description,
         complexity: "simple",
@@ -232,6 +238,7 @@ export function registerConnectionTools(
         reliability: "high",
         sideEffects: tool.annotations.readOnlyHint ? "read-only" : "write",
         ...(approval ? { requiresApproval: true } : {}),
+        ...(tool.visibility ? { visibility: tool.visibility } : {}),
       },
       inputSchema: tool.inputSchema,
       ...(approval

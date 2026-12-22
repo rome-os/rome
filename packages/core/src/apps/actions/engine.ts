@@ -183,6 +183,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",
+  // The Shopify action (connections/shopify). Only main holds the store's token.
+  "system:call_shopify",
   // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
@@ -1163,7 +1165,11 @@ export class ActionEngine {
       actionEventObserver,
     );
 
-    if (appendToJournal) {
+    // Only the run's own calls get a row. A replay serves such a call from its row
+    // and never reaches what it called, whose row would sit in the replay order
+    // and make the run repeat the call.
+    const calledByRun = !parentStore || parentStore.executionId === store.journalId;
+    if (appendToJournal && calledByRun) {
       store.journal.push({
         sequence: store.nextSequence++,
         actionName: action.config.name,

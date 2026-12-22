@@ -365,6 +365,32 @@ describe("Approval flow integration", () => {
       expect((await journalOf(card)).some((e) => e.status === "diverged")).toBe(false);
     });
 
+    it("does not repeat an earlier call that called another action", async () => {
+      const inner = ok("written");
+      const exec = ok("done");
+      const engine = engineFor(
+        makeAction("inner", { execute: inner }),
+        makeAction("proxy", { execute: async () => callAction("inner", {}) }),
+        guarded("child", exec),
+        parentOf(async () => {
+          const written = await callAction("proxy", {});
+          const sent = await callAction("child", {});
+          return sent.status === "ok" ? { status: "ok", data: [written, sent] } : sent;
+        }),
+      );
+      const [card] = await recordCards(engine);
+
+      expect(await approveAndReplay(engine, card)).toMatchObject({
+        status: "ok",
+        data: [{ data: "written" }, { data: "done" }],
+      });
+      expect([inner, exec].map((fn) => fn.mock.calls.length)).toEqual([1, 1]);
+      expect((await journalOf(card)).map((e) => [e.actionName, e.status])).toEqual([
+        ["proxy", "completed"],
+        ["child", "completed"],
+      ]);
+    });
+
     it("keeps the approved call's own nested calls out of later sibling replays", async () => {
       const helper = ok();
       const [execB, execC] = [ok(), ok()];

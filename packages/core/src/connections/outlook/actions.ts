@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ActionResult } from "../../apps/actions/types.js";
 import { connectionRequiredError } from "../connection-required.js";
-import { type ConnectionTool, parseWith, type ToolService, toolAction } from "../tool.js";
+import { type ConnectionTool, parseWith, type ToolService } from "../tool.js";
 import { outlookReadSchema, outlookSendSchema, type OutlookResponse } from "./api.js";
 
 /** Microsoft reports Graph scopes either bare or with the Graph resource prefix. */
@@ -50,7 +50,7 @@ function reply(result: unknown): ActionResult {
 
 const read: ConnectionTool<z.infer<typeof outlookReadSchema>> = {
   service: OUTLOOK,
-  name: "outlook_read",
+  name: "core:outlook_read",
   description:
     "Read the mailbox of Rome's Outlook connection through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages, /v1.0/me/mailFolders/{id}/messages/delta. Query options: $select, $filter, $search, $top, $skip, $orderby, $count, and for the delta $deltatoken, $skiptoken and changeType. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs are not available. When Outlook is not connected, not with read permission, or broken, the error carries connection_required with what to do.",
   annotations: { readOnlyHint: true },
@@ -82,7 +82,7 @@ const read: ConnectionTool<z.infer<typeof outlookReadSchema>> = {
 
 const send: ConnectionTool<z.infer<typeof outlookSendSchema>> = {
   service: OUTLOOK,
-  name: "outlook_send",
+  name: "core:outlook_send",
   description:
     "Send one new plain-text message through Rome's Outlook connection, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /v1.0/me with core:outlook_read to get connectionId and the From address. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every invocation requires a fresh approval, including scheduled and nested calls. outlook_send_not_granted means the connection lacks send permission, and outlook_connection_broken that it is broken: both carry connection_required, which says to ask the guardian to reconnect Outlook in Settings → Connections. outlook_connection_changed means the connectionId is stale: read /v1.0/me again and follow its answer. Never answer an error by sending from another mailbox.",
   annotations: { readOnlyHint: false },
@@ -122,5 +122,5 @@ const send: ConnectionTool<z.infer<typeof outlookSendSchema>> = {
 
 export const OUTLOOK_TOOLS: readonly ConnectionTool[] = [read, send];
 
-export const OUTLOOK_READ_ACTION = toolAction(read.name);
-export const OUTLOOK_SEND_ACTION = toolAction(send.name);
+export const OUTLOOK_READ_ACTION = read.name;
+export const OUTLOOK_SEND_ACTION = send.name;
