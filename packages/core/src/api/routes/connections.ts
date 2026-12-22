@@ -489,22 +489,24 @@ export async function listConnectionViews(
   );
 }
 
-/** The views with each working Notion connection's shared pages, as Notion
- *  lists them. Notion is asked only where the reader is given. */
-async function withNotionPages<T extends ConnectionViewBase>(
+/** Each working Notion connection's shared pages by its id, as Notion lists
+ *  them. Notion is asked only where the reader is given. */
+async function notionPagesOf(
   registry: ConnectionRegistry,
-  views: T[],
+  views: ConnectionViewBase[],
   read: ApiDeps["notionPages"],
-): Promise<(T & { notionPages?: NotionPages })[]> {
-  if (!read) return views;
-  return Promise.all(
-    views.map(async (view) => {
-      if (view.connectionKind !== "notion" || view.state !== "working" || !view.id) return view;
-      const conn = registry.all().find((c) => c.id === view.id);
+): Promise<Map<string, NotionPages>> {
+  const found = new Map<string, NotionPages>();
+  if (!read) return found;
+  await Promise.all(
+    views.map(async ({ id, connectionKind, state }) => {
+      if (connectionKind !== "notion" || state !== "working" || !id) return;
+      const conn = registry.all().find((c) => c.id === id);
       const pages = conn ? await read(conn) : null;
-      return pages ? { ...view, notionPages: pages } : view;
+      if (pages) found.set(id, pages);
     }),
   );
+  return found;
 }
 
 /** The views with what the platforms tell of them, and each one's status
@@ -523,12 +525,14 @@ async function finishConnectionViews(
     talkerOf(id)?.withTalker((t) => t.checking?.()) === true;
   const talkerCommunities = (id: string | null): Community[] =>
     talkerOf(id)?.withTalker((t) => t.communities?.()) || [];
-  const read = await withNotionPages(
-    registry,
-    await withGithubAppInstall(views, reads.githubAppInstall),
-    reads.notionPages,
-  );
-  return read.map((view) => {
+  // GitHub and Notion are asked at once: neither waits on the other.
+  const [installed, notionPages] = await Promise.all([
+    withGithubAppInstall(views, reads.githubAppInstall),
+    notionPagesOf(registry, views, reads.notionPages),
+  ]);
+  return installed.map((base) => {
+    const pages = base.id ? notionPages.get(base.id) : undefined;
+    const view = pages ? { ...base, notionPages: pages } : base;
     // Settings first: reading them may start the talker's check, which this
     // same answer then reports.
     const settings = [

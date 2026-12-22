@@ -32,14 +32,13 @@ const PAGE_SIZE = 100;
  *  this many pages, sub-pages included, shows "and more". */
 const MAX_REQUESTS = 3;
 /** How long a listing waits: the connections list waits on it. A read that
- *  takes longer still finishes, and the next look shows it. */
+ *  takes longer still finishes, and the next look shows it; until then the
+ *  last answer stands. */
 const WAIT_MS = 2_000;
-/** How long shared pages stand. They change only when the guardian shares
- *  pages in Notion. */
-const FRESH_MS = 5 * 60_000;
-/** How long an empty answer stands: Notion's search lags a page shared just
- *  now, such as right after connecting. */
-const EMPTY_FRESH_MS = 15_000;
+/** How long an answer stands. Short, as the guardian changes the shared pages
+ *  by reconnecting, which keeps the connection's id, and Notion's search lags
+ *  a page shared just now. */
+const FRESH_MS = 15_000;
 
 const bareId = (id: unknown) =>
   typeof id === "string" ? id.replace(/-/g, "").toLowerCase() : null;
@@ -76,10 +75,14 @@ function found(result: unknown): Found | null {
 /** The shared ones among what the connection reaches: at the workspace's top,
  *  or under a page it does not reach. A page in a block, such as a column, is
  *  taken as inside a page it reaches, as reading the block's page would cost a
- *  call for each. */
+ *  call for each; when that leaves nothing, the pages in blocks are the shared
+ *  ones, as the connection reaches no page they could be in. */
 function shared(all: Found[]): Found[] {
   const reached = new Set(all.map((page) => page.id));
-  return all.filter((page) => !page.inBlock && (page.parent === null || !reached.has(page.parent)));
+  const roots = all.filter(
+    (page) => !page.inBlock && (page.parent === null || !reached.has(page.parent)),
+  );
+  return roots.length > 0 ? roots : all.filter((page) => page.inBlock);
 }
 
 async function listShared(act: Act): Promise<NotionPages | null> {
@@ -124,10 +127,10 @@ async function listShared(act: Act): Promise<NotionPages | null> {
 
 /**
  * Returns a reader of a Notion connection's shared pages, asked of Notion
- * through the connection's own actor and kept 5 minutes per connection, an
- * empty answer 15 seconds. A listing waits at most 2 seconds; an unanswered or
- * refused read is not kept, so the next look asks again. A refused token
- * reaches the connection as any other call's would.
+ * through the connection's own actor and kept 15 seconds per connection. A
+ * listing waits at most 2 seconds, then answers the connection's last answer;
+ * an unanswered or refused read is not kept, so the next look asks again. A
+ * refused token reaches the connection as any other call's would.
  */
 export function notionPages(
   options: NotionPagesOptions = {},
@@ -135,6 +138,8 @@ export function notionPages(
   const now = options.now ?? Date.now;
   const waitMs = options.waitMs ?? WAIT_MS;
   const kept = new Map<string, { at: number; pages: Promise<NotionPages | null> }>();
+  // Each connection's last answer, shown while a newer read is slow.
+  const last = new Map<string, NotionPages>();
 
   function read(id: string, act: Act): Promise<NotionPages | null> {
     const entry = kept.get(id);
@@ -143,10 +148,8 @@ export function notionPages(
     const fresh = { at: now(), pages };
     kept.set(id, fresh);
     void pages.then((answer) => {
-      if (kept.get(id) !== fresh) return;
-      if (answer === null) kept.delete(id);
-      // An empty answer is kept a short while.
-      else if (answer.count === 0) fresh.at = now() - (FRESH_MS - EMPTY_FRESH_MS);
+      if (answer) last.set(id, answer);
+      else if (kept.get(id) === fresh) kept.delete(id);
     });
     return pages;
   }
@@ -155,8 +158,8 @@ export function notionPages(
     for (const [key, entry] of kept) if (now() - entry.at >= FRESH_MS) kept.delete(key);
     if (!act) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), waitMs);
+    const late = new Promise<NotionPages | null>((resolve) => {
+      timer = setTimeout(() => resolve(last.get(id) ?? null), waitMs);
     });
     try {
       return await Promise.race([read(id, act), late]);

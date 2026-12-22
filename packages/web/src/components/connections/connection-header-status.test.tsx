@@ -181,12 +181,12 @@ describe("a setting the account needs", () => {
     expect(screen.getByText("Pages: Roadmap, Tasks, Notes, and more")).toBeTruthy();
     cleanup();
     notion({ titles: [], count: 0, more: false });
-    expect(screen.getByText("No pages shared with Rome yet")).toBeTruthy();
+    expect(screen.getByText("Rome found no shared pages")).toBeTruthy();
   });
 
   it("shows only the status when Notion did not list the pages", () => {
     render(<ConnectionHeaderStatus status={{ state: "working" }} />);
-    expect(screen.queryByText(/Pages:|No pages/)).toBeNull();
+    expect(screen.queryByText(/Pages:|no shared pages/)).toBeNull();
     expect(screen.getByText("Working")).toBeTruthy();
   });
 });

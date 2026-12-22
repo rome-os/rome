@@ -226,7 +226,7 @@
           "listed": "Pages: {{names}}",
           "listedMore": "Pages: {{names}}, and {{more}} more",
           "listedUncounted": "Pages: {{names}}, and more",
-          "none": "No pages shared with Rome yet",
+          "none": "Rome found no shared pages",
           "untitled": "Untitled",
           "separator": ", "
         }

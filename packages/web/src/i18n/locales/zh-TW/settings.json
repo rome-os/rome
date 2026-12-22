@@ -226,7 +226,7 @@
           "listed": "頁面：{{names}}",
           "listedMore": "頁面：{{names}}，還有 {{more}} 個",
           "listedUncounted": "頁面：{{names}} 等",
-          "none": "還沒有頁面分享給 Rome",
+          "none": "Rome 沒找到分享的頁面",
           "untitled": "未命名",
           "separator": "、"
         }

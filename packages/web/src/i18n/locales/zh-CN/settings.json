@@ -226,7 +226,7 @@
           "listed": "页面：{{names}}",
           "listedMore": "页面：{{names}}，还有 {{more}} 个",
           "listedUncounted": "页面：{{names}} 等",
-          "none": "还没有页面分享给 Rome",
+          "none": "Rome 没找到分享的页面",
           "untitled": "未命名",
           "separator": "、"
         }

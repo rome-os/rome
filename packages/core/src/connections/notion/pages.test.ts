@@ -83,21 +83,23 @@ describe("notionPages", () => {
     expect(bodies.map((body) => body.start_cursor)).toEqual([undefined, "c1", "c2"]);
   });
 
-  it("keeps the answer five minutes", async () => {
-    const { read, invoke, tick } = setup([listed([page(1, "A", TOP)])]);
-    await read();
-    tick(4 * 60_000);
-    await read();
-    expect(invoke).toHaveBeenCalledTimes(1);
-    tick(60_000);
-    await read();
-    expect(invoke).toHaveBeenCalledTimes(2);
+  it("names the pages in blocks when every page Rome reaches sits in one", async () => {
+    const { read } = setup([
+      listed([
+        page(1, "In a toggle", { type: "block_id", block_id: ID(97) }),
+        page(2, "Its sub-page", under(1)),
+      ]),
+    ]);
+    expect(await read()).toEqual({ titles: ["In a toggle"], count: 1, more: false });
   });
 
-  it("asks again soon when nothing is shared yet", async () => {
+  it("keeps the answer 15 seconds, so a reconnect's new pages show soon", async () => {
     const { read, invoke, tick } = setup([listed([]), listed([page(1, "A", TOP)])]);
     expect(await read()).toEqual({ titles: [], count: 0, more: false });
-    tick(15_000);
+    tick(14_000);
+    await read();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    tick(1_000);
     expect((await read())?.titles).toEqual(["A"]);
     expect(invoke).toHaveBeenCalledTimes(2);
   });
@@ -124,6 +126,28 @@ describe("notionPages", () => {
 
   it("answers nothing for a connection with no actor", async () => {
     expect(await notionPages()({ id: "notion-1", act: null })).toBeNull();
+  });
+
+  it("shows the last answer while a newer read is slow", async () => {
+    let clock = 0;
+    let answer: (value: unknown) => void = () => {};
+    let calls = 0;
+    const act: Act = {
+      operations: () => [],
+      invoke: () => {
+        calls++;
+        if (calls === 1) return Promise.resolve({ ...listed([page(1, "A", TOP)]), headers: {} });
+        return new Promise((resolve) => {
+          answer = resolve;
+        }) as never;
+      },
+    };
+    const read = notionPages({ now: () => clock, waitMs: 10 });
+    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["A"]);
+    clock += 15_000;
+    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["A"]);
+    answer({ ...listed([page(2, "B", TOP)]), headers: {} });
+    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["B"]);
   });
 
   it("stops waiting on a slow Notion, and shows the answer on the next look", async () => {
