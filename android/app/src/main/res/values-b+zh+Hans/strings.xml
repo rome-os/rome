@@ -827,8 +827,4 @@
     <string name="connect_connecting">连接中…</string>
     <string name="connect_check_failed">无法检查连接状态</string>
     <string name="connect_unavailable">无法在此连接</string>
-    <string name="connect_sign_in_cannot_start">无法在这里开始登录</string>
-    <string name="connect_sign_in_did_not_start">登录没有开始</string>
-    <string name="connect_sign_in_failed">登录失败</string>
-    <string name="connect_sign_in_timed_out">登录超时</string>
 </resources>

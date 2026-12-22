@@ -4,28 +4,33 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -33,6 +38,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardConnect
@@ -46,53 +52,75 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.ROME_CREDITS
 
 // The chat's cards that connect something, as iOS draws them (ConnectCardView, AIToolsCard):
-// the service's mark or a glyph, what to connect, and one action at the end.
+// the service's mark or a glyph, what to connect, and one action at the end. Sizes, weights and
+// colors are iOS's `CardScale` and `Palette`; the corner and the edge are those of every Android
+// chat card.
+
+/** iOS `CardScale`'s text: a title 16 medium, body 15, a caption 13, an action 14. */
+private object CardText {
+    val title @Composable get() = MaterialTheme.typography.titleMedium.copy(lineHeight = 20.sp)
+    val body @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
+    val caption @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
+    val action @Composable get() = MaterialTheme.typography.labelLarge
+}
 
 /** A compact card: a lead, its lines, and one action at the end. */
 @Composable
-private fun ConnectCardFrame(lead: @Composable () -> Unit, trailing: @Composable () -> Unit, lines: @Composable () -> Unit) {
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
+private fun ConnectCardFrame(
+    lead: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    lines: @Composable () -> Unit,
+) {
+    OutlinedCard(modifier = modifier.fillMaxWidth(), colors = chatCardColors()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             lead()
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) { lines() }
-            trailing()
+            // As on iOS, the action is as tall as it looks, so the card stays one line high.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) { trailing() }
         }
     }
 }
 
-/** A card's small action, filled for the one step it asks, tonal for a retry. */
+/** A card's capsule action, 32 high: filled for the one step it asks, quiet (iOS `fill`) for a retry. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CardAction(text: String, tonal: Boolean = false, onClick: () -> Unit) {
-    val padding = ButtonDefaults.contentPaddingFor(ButtonDefaults.ExtraSmallContainerHeight)
-    val modifier = Modifier.heightIn(min = ButtonDefaults.ExtraSmallContainerHeight)
-    if (tonal) {
-        FilledTonalButton(onClick = onClick, shapes = ButtonDefaults.shapes(), contentPadding = padding, modifier = modifier) {
-            Text(text, style = MaterialTheme.typography.labelLarge)
-        }
+private fun CardAction(text: String, weight: FontWeight, quiet: Boolean = false, onClick: () -> Unit) {
+    val colors = if (quiet) {
+        ButtonDefaults.buttonColors(containerColor = surfaceColors().fill, contentColor = MaterialTheme.colorScheme.onSurface)
     } else {
-        Button(onClick = onClick, shapes = ButtonDefaults.shapes(), contentPadding = padding, modifier = modifier) {
-            Text(text, style = MaterialTheme.typography.labelLarge)
-        }
+        ButtonDefaults.buttonColors()
+    }
+    Button(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(),
+        colors = colors,
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        modifier = Modifier.height(32.dp),
+    ) {
+        Text(text, style = CardText.action, fontWeight = weight, maxLines = 1)
     }
 }
 
 /** A faint state at the card's end: Connecting… with a spinner, or Connected with a tick. */
 @Composable
 private fun CardState(text: String, busy: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (busy) 8.dp else 5.dp)) {
         if (busy) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // iOS's Spinner: a faint track under the turning arc.
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = sub,
+                strokeWidth = 2.2.dp,
+                trackColor = sub.copy(alpha = 0.22f),
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+            )
         } else {
-            Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            Icon(RomeIcons.Check, contentDescription = null, tint = sub, modifier = Modifier.size(17.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = CardText.body, color = sub)
     }
 }
 
@@ -120,27 +148,32 @@ fun ConnectCard(row: TranscriptRow.Connect, workspace: Workspace) {
     }
     ConnectCardFrame(
         lead = { ServiceMark(workspace, row.part.label, row.part.iconUrl, row.part.iconDarkUrl, 32.dp) },
+        modifier = Modifier.padding(top = 4.dp),
         trailing = {
             when (phase) {
                 is CardConnect.Connected -> CardState(stringResource(R.string.connection_connected), busy = false)
                 CardConnect.Connecting -> CardState(stringResource(R.string.connect_connecting), busy = true)
                 else -> if (unavailable != null) {
-                    TextButton(onClick = {
-                        openInTab(context, InstanceApi.originOf(workspace.api.originUrl) + ChatCards.SETTINGS_CONNECTIONS)
-                    }) { Text(stringResource(R.string.settings)) }
+                    TextButton(
+                        onClick = { openInTab(context, InstanceApi.originOf(workspace.api.originUrl) + ChatCards.SETTINGS_CONNECTIONS) },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(stringResource(R.string.settings), style = CardText.body, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.tertiary)
+                    }
                 } else {
-                    CardAction(stringResource(if (phase is CardConnect.Failed) R.string.try_again else R.string.connect)) {
+                    CardAction(stringResource(if (phase is CardConnect.Failed) R.string.try_again else R.string.connect), FontWeight.Medium) {
                         cards.connect(row.part, row.key, row.sessionId)
                     }
                 }
             }
         },
     ) {
-        Text(row.part.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(row.part.label, style = CardText.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (subline != null) {
             Text(
                 subline.first,
-                style = MaterialTheme.typography.bodySmall,
+                style = CardText.caption,
                 color = if (subline.second) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -155,17 +188,14 @@ private fun failedWords(phase: CardConnect.Failed): String = phase.reason ?: str
         CardConnect.Why.Unavailable -> R.string.connect_unavailable
         CardConnect.Why.DidNotStart -> R.string.connection_did_not_start
         CardConnect.Why.CannotStartHere -> R.string.connection_cannot_start_here
-        CardConnect.Why.SignInCannotStart -> R.string.connect_sign_in_cannot_start
-        CardConnect.Why.SignInDidNotStart -> R.string.connect_sign_in_did_not_start
-        CardConnect.Why.SignInFailed -> R.string.connect_sign_in_failed
-        CardConnect.Why.SignInTimedOut -> R.string.connect_sign_in_timed_out
     },
 )
 
 /**
  * Chat's card to connect Claude or ChatGPT (`ai-tools-card`): Connect opens Settings at AI
  * Tools. As on the web and iOS, the card answers itself with `connected` once an account is
- * logged in, or Rome credits run chats, and the turn goes on.
+ * logged in, or Rome credits run chats, and the turn goes on. It decides on the status it reads
+ * when it shows, never on one read before, as iOS does.
  */
 @Composable
 fun AiToolsCard(row: TranscriptRow.AiTools, workspace: Workspace, store: ChatStore) {
@@ -178,27 +208,33 @@ fun AiToolsCard(row: TranscriptRow.AiTools, workspace: Workspace, store: ChatSto
     val answering = row.toolUseId in state.answering
     val failed = row.toolUseId in state.failed && !row.done && !answering
     val answer = { cards.answer(row.toolUseId, row.sessionId, credits = !loggedIn, then = store::refresh) }
-    // The status is read when the card shows; a login in Settings updates it.
-    LaunchedEffect(row.done) { if (!row.done) workspace.aiModel.refresh() }
-    LaunchedEffect(row.done, connected) { if (!row.done && connected && !answering && row.toolUseId !in state.failed) answer() }
+    // The status is read when the card shows, and a login in Settings updates it. Until that read
+    // is in, a status from before (a logged-out account still shown as in) does not answer.
+    var read by remember(row.toolUseId) { mutableStateOf(false) }
+    LaunchedEffect(row.done) {
+        if (row.done) return@LaunchedEffect
+        workspace.aiModel.refresh()
+        read = true
+    }
+    LaunchedEffect(row.done, connected, read) { if (read && !row.done && connected && !answering && row.toolUseId !in state.failed) answer() }
     ConnectCardFrame(
         lead = {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(30.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(9.dp)),
+                modifier = Modifier.size(30.dp).background(surfaceColors().fill, RoundedCornerShape(9.dp)),
             ) {
-                Icon(RomeIcons.Sparkles, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(RomeIcons.SparklesFill, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
             }
         },
         trailing = {
             when {
                 // The answer did not go through: nothing else sends it again.
-                failed && connected -> CardAction(stringResource(R.string.retry), tonal = true, onClick = answer)
-                !row.done && !answering && !connected -> CardAction(stringResource(R.string.connect), onClick = workspace::openAiTools)
+                failed && connected -> CardAction(stringResource(R.string.retry), FontWeight.SemiBold, quiet = true, onClick = answer)
+                !row.done && !answering && !connected -> CardAction(stringResource(R.string.connect), FontWeight.SemiBold, onClick = workspace::openAiTools)
             }
         },
     ) {
-        Text(stringResource(R.string.card_connect_ai), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.card_connect_ai), style = CardText.body)
         val line = when {
             failed -> stringResource(R.string.card_could_not_continue)
             row.done -> stringResource(R.string.ended_done)
@@ -208,7 +244,7 @@ fun AiToolsCard(row: TranscriptRow.AiTools, workspace: Workspace, store: ChatSto
         if (line != null) {
             Text(
                 line,
-                style = MaterialTheme.typography.bodySmall,
+                style = CardText.caption,
                 color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { stateDescription = line },
             )

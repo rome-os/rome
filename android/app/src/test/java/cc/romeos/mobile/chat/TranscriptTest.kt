@@ -4,6 +4,7 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.MessageSender
 import cc.romeos.mobile.net.TraceSummary
 import java.time.ZoneOffset
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -157,9 +158,8 @@ class TranscriptTest {
         val composio = """[{"type":"connect_card","service":"notion","label":"Notion",
             "connect":{"kind":"composio","path":"/api/apps/connector/connect","body":{"toolkit":"notion"},"needsLogin":true,"login":{"path":"/api/apps/connector/login/start"}}}]"""
         val entry = (rows(listOf(msg("a2", "assistant", composio))).single() as Row.Connect).part.connect as ConnectEntry.Composio
-        assertEquals("POST", entry.method)
-        assertEquals("POST" to "/api/apps/connector/login/start", entry.login)
-        assertTrue(entry.needsLogin)
+        // The old Composio sign-in's fields are left out: it connects as any Composio card.
+        assertEquals(ConnectEntry.Composio("POST", "/api/apps/connector/connect", Json.parseToJsonElement("""{"toolkit":"notion"}""")), entry)
         // A card without a service draws nothing.
         assertTrue(rows(listOf(msg("a3", "assistant", """[{"type":"connect_card","service":""}]"""))).isEmpty())
     }

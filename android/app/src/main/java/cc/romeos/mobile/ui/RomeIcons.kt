@@ -93,6 +93,8 @@ object RomeIcons {
     val Share @Composable get() = icon(R.drawable.ic_share)
     val Shield @Composable get() = icon(R.drawable.ic_verified_user)
     val Sparkles @Composable get() = icon(R.drawable.ic_auto_awesome)
+    /** Three filled stars drawn for the app, for the chat's AI tools card to read as iOS's `sparkles`. */
+    val SparklesFill @Composable get() = icon(R.drawable.ic_sparkles)
     val StopCircle @Composable get() = icon(R.drawable.ic_stop_circle)
     val Game @Composable get() = icon(R.drawable.ic_sports_esports)
     val Swap @Composable get() = icon(R.drawable.ic_swap_horiz)

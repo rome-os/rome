@@ -6,12 +6,15 @@ import cc.romeos.mobile.settings.ConnectBrowser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,8 +57,8 @@ sealed interface ConnectEntry {
     /** Rome Cloud's sign-in for the service, at `url`. */
     data class RomeOAuth(val url: String?, val available: Boolean, val unavailableReason: String?) : ConnectEntry
 
-    /** One call on this Rome that answers a link, after a Composio sign-in when `needsLogin`. */
-    data class Composio(val method: String, val path: String, val body: JsonElement, val needsLogin: Boolean, val login: Pair<String, String>?) : ConnectEntry
+    /** One call on this Rome that answers a link. A card saved with the old Composio sign-in's fields connects the same way. */
+    data class Composio(val method: String, val path: String, val body: JsonElement) : ConnectEntry
 
     /** The dashboard's Connections page is the only way in. */
     data object Dashboard : ConnectEntry
@@ -68,8 +71,6 @@ sealed interface ConnectEntry {
                 method = value.str("method") ?: "POST",
                 path = value.str("path").orEmpty(),
                 body = value["body"] ?: JsonObject(emptyMap()),
-                needsLogin = value.bool("needsLogin"),
-                login = value.obj("login")?.let { login -> login.str("path")?.let { (login.str("method") ?: "POST") to it } },
             )
             else -> Dashboard
         }
@@ -114,7 +115,7 @@ sealed interface CardConnect {
     /** [reason] is the server's; without one, [why] picks the words. */
     data class Failed(val reason: String? = null, val why: Why = Why.NotYet) : CardConnect
 
-    enum class Why { NotYet, CheckFailed, Unavailable, DidNotStart, CannotStartHere, SignInCannotStart, SignInDidNotStart, SignInFailed, SignInTimedOut }
+    enum class Why { NotYet, CheckFailed, Unavailable, DidNotStart, CannotStartHere }
 }
 
 /**
@@ -175,6 +176,8 @@ class ChatCards(
             } finally {
                 closePage()
             }
+            // Cancelled since, by the guardian's return or a new tap: the card is theirs now.
+            ensureActive()
             runs.remove(key)
             waits.remove(key)
             set(key, phase)
@@ -199,19 +202,28 @@ class ChatCards(
                 val now = list.firstOrNull { it.service == wait.service }
                 if (now?.working != true || _state.value.connects[key] != null) continue
                 set(key, CardConnect.Connected(now.account))
-                if (!wait.romeTells) tell(wait.chatId, wait.service)
+                if (!wait.told) tell(wait.chatId, wait.service)
             }
         }
     }
 
-    /** A run that sent the guardian to a page: what [returned] reads once they come back. */
-    private data class Wait(val service: String, val chatId: String, val romeTells: Boolean = false)
+    /**
+     * A run that sent the guardian to a page: what [returned] reads once they come back. [told]
+     * once the chat is told, or being told, by the Rome or the run: [returned] then tells it no more.
+     */
+    private data class Wait(val service: String, val chatId: String, val told: Boolean = false)
 
     /** Each waiting run's [Wait], by row key. */
     private val waits = mutableMapOf<String, Wait>()
 
     private suspend fun run(service: String, chatId: String, key: String): CardConnect {
-        val wait = Wait(service, chatId)
+        var wait = Wait(service, chatId)
+        // Nothing suspends between a check of the wait and its change: [returned] cannot come in between.
+        fun told() {
+            if (waits[key] !== wait) return
+            wait = wait.copy(told = true)
+            waits[key] = wait
+        }
         try {
             val fresh = readConnector(service) ?: return CardConnect.Failed(why = CardConnect.Why.CheckFailed)
             if (fresh.working) {
@@ -221,9 +233,9 @@ class ChatCards(
             waits[key] = wait
             // The saved entry only draws the card: a sign-in done since must not be undone.
             val started = start(fresh.connect ?: ConnectEntry.Dashboard, chatId)
-            // Nothing suspends between the page's opening and here: the guardian cannot have come back yet.
-            if (started.romeTells && waits[key] === wait) waits[key] = wait.copy(romeTells = true)
+            if (started.romeTells) told()
             if (started.connected) {
+                told()
                 tell(chatId, service)
                 return CardConnect.Connected(readConnector(service)?.account)
             }
@@ -232,7 +244,10 @@ class ChatCards(
                 val now = readConnector(service)
                 if (now?.working == true) {
                     // The Rome tells the chat of a connect its own start carried the chat on.
-                    if (!started.romeTells) tell(chatId, service)
+                    if (!started.romeTells) {
+                        told()
+                        tell(chatId, service)
+                    }
                     return CardConnect.Connected(now.account)
                 }
             }
@@ -276,10 +291,6 @@ class ChatCards(
             }
         }
         is ConnectEntry.Composio -> {
-            if (entry.needsLogin) {
-                val login = entry.login ?: throw refused(CardConnect.Why.SignInCannotStart)
-                signIn(login.first, login.second)
-            }
             val path = apiPath(entry.path) ?: throw refused(CardConnect.Why.CannotStartHere)
             val started = api.connectCall(entry.method, path, entry.body)
             if ((started.body as? JsonObject)?.bool("alreadyConnected") == true) {
@@ -296,29 +307,9 @@ class ChatCards(
         }
     }
 
-    /**
-     * Signs in to the service's broker first. The sign-in answers a link and a key; the completion
-     * call waits for the guardian to finish, so it is asked again while it says they have not.
-     */
-    private suspend fun signIn(method: String, path: String) {
-        val start = apiPath(path) ?: throw refused(CardConnect.Why.SignInCannotStart)
-        val started = api.connectCall(method, start)
-        val link = linkOf(started, origin)?.takeIf { started.ok } ?: throw refused(CardConnect.Why.SignInDidNotStart, errorOf(started))
-        openBrowser(link)
-        val cliKey = started.string("cliKey") ?: return
-        val complete = if (start.endsWith("/start")) start.removeSuffix("/start") + "/complete" else start
-        // As long as the whole wait for the service, as on the web.
-        repeat(((ATTEMPTS * INTERVAL) / SIGN_IN_POLL).toInt().coerceAtLeast(1)) {
-            val done = api.connectCall("POST", complete, JsonObject(mapOf("cliKey" to JsonPrimitive(cliKey))))
-            if (done.ok) return
-            if (done.string("error") != "login_not_authorized") throw refused(CardConnect.Why.SignInFailed, errorOf(done))
-            pause(SIGN_IN_POLL)
-        }
-        throw refused(CardConnect.Why.SignInTimedOut)
-    }
-
+    /** Tells the chat. A tell that started ends, even when the guardian comes back meanwhile: [returned] leaves it to this one. */
     private suspend fun tell(chatId: String, service: String) {
-        runCatching { api.serviceConnected(chatId, service) }
+        withContext(NonCancellable) { runCatching { api.serviceConnected(chatId, service) } }
     }
 
     private suspend fun readConnectors(): List<ConnectorState>? = try {
@@ -374,7 +365,6 @@ class ChatCards(
         /** The web's timings: a check every 2.5 seconds, about two minutes in all. */
         const val INTERVAL = 2_500L
         const val ATTEMPTS = 48
-        const val SIGN_IN_POLL = 1_000L
 
         /** Where an entry that needs the guardian's own page sends them. */
         const val SETTINGS_CONNECTIONS = "/settings/connections"
@@ -415,7 +405,7 @@ class ChatCards(
 
         /** The link a start call answers: the connector app says `authorizationUrl`, the entry's contract `redirectUrl`. */
         fun linkOf(reply: ConnectReply, origin: String): String? =
-            webUrl(reply.string("authorizationUrl") ?: reply.string("redirectUrl") ?: reply.string("loginUrl"), origin)
+            webUrl(reply.string("authorizationUrl") ?: reply.string("redirectUrl"), origin)
 
         /** The server's words for a refusal, when it gave any. */
         fun errorOf(reply: ConnectReply): String? = reply.string("message")?.takeIf { it.isNotEmpty() }

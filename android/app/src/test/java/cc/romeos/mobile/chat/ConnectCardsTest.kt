@@ -41,6 +41,8 @@ class ConnectCardsTest {
     private var closed = 0
     /** How long a run waits between its reads. */
     private var pauseMs = 0L
+    /** How long the server takes to answer that the chat was told. */
+    @Volatile private var tellMs = 0L
     private val single = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
     private val origin get() = "http://127.0.0.1:${server.port}"
@@ -51,6 +53,7 @@ class ConnectCardsTest {
                 val path = request.url.encodedPath
                 val query = request.url.encodedQuery?.let { "?$it" }.orEmpty()
                 calls += "${request.method} $path$query ${request.body?.utf8().orEmpty()}".trim()
+                if (path.endsWith("/service-connected")) Thread.sleep(tellMs)
                 val body = when (path) {
                     "/api/concierge/connectors" -> {
                         if (opened.isNotEmpty() && ++reads >= readsUntilWorking) working += listOf("github", "notion")
@@ -159,6 +162,20 @@ class ConnectCardsTest {
         assertEquals(CardConnect.Connected("ray"), cards.settled("k"))
         // The chat is told right after the card shows Connected.
         withTimeout(5_000) { while (calls.none { it == """POST /api/concierge/chats/c1/service-connected {"service":"notion"}""" }) delay(10) }
+    }
+
+    @Test fun comingBackWhileTheChatIsBeingToldTellsItOnce() = runOn { cards ->
+        readsUntilWorking = 1
+        pauseMs = 50
+        tellMs = 500
+        val told = """POST /api/concierge/chats/c1/service-connected {"service":"notion"}"""
+        cards.connect(card("notion"), "k", "c1")
+        // The run saw the service work and is telling the chat when the guardian comes back.
+        withTimeout(5_000) { while (calls.none { it == told }) delay(10) }
+        cards.returned()
+        assertEquals(CardConnect.Connected("ray"), cards.settled("k"))
+        delay(tellMs + 300)
+        assertEquals(1, calls.count { it == told })
     }
 
     @Test fun theAiCardAnswersWithAnInteractionResult() = runOn { cards ->
