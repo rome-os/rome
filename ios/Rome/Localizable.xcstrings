@@ -7533,6 +7533,16 @@
         }
       }
     },
+    "No one spoke for a while, so the voice conversation ended" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "很久没人说话，已自动挂断"
+          }
+        }
+      }
+    },
     "The voice conversation reached its time limit" : {
       "localizations" : {
         "zh-Hans" : {

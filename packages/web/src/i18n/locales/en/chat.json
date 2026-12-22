@@ -831,7 +831,8 @@
       "microphone-blocked": "Microphone blocked. Allow it in the browser's site settings",
       "microphone-missing": "No microphone found",
       "microphone-failed": "The microphone could not start",
-      "connection-lost": "Connection to Rome lost. The voice conversation ended"
+      "connection-lost": "Connection to Rome lost. The voice conversation ended",
+      "idle": "No one spoke for a while, so the voice conversation ended"
     }
   },
   "voiceInput": {

@@ -831,7 +831,8 @@
       "microphone-blocked": "麦克风被禁用了，请在浏览器的网站设置里允许",
       "microphone-missing": "没有找到麦克风",
       "microphone-failed": "麦克风没能打开",
-      "connection-lost": "和 Rome 的连接断了，语音对话已结束"
+      "connection-lost": "和 Rome 的连接断了，语音对话已结束",
+      "idle": "很久没人说话，已自动挂断"
     }
   },
   "voiceInput": {

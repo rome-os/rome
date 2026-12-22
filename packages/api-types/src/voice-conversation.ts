@@ -57,6 +57,13 @@ export const voiceConversationStopReasonSchema = z.enum([
 export type VoiceConversationStopReason = z.infer<typeof voiceConversationStopReasonSchema>;
 
 /**
+ * Why Rome ended a conversation itself, nothing having gone wrong. `idle`: no
+ * one spoke on it for a while, and Rome said it was hanging up.
+ */
+export const voiceConversationEndReasonSchema = z.enum(["idle"]);
+export type VoiceConversationEndReason = z.infer<typeof voiceConversationEndReasonSchema>;
+
+/**
  * The voices Settings offers for a voice conversation: English voices of the
  * speech provider's, three female and three male. `Iris` is the voice Rome
  * Cloud names, and the default.
@@ -120,7 +127,10 @@ export const VOICE_CONVERSATION_ALIVE_INTERVAL_MS = 1_000;
  * - `caption`: the next sentence of the reply, sent before its audio. Plain text, never HTML: show it as text.
  * - `clear`: the guardian spoke over the reply: drop the audio not played yet.
  * - `alive`: every `VOICE_CONVERSATION_ALIVE_INTERVAL_MS`.
- * - `ended` closes a conversation the client stopped. `error` closes one that stopped for `reason`.
+ * - `ended` closes a conversation the client stopped, or the guardian ended by
+ *   saying goodbye. With a `reason`, Rome ended it itself: `idle` when no one
+ *   spoke. A client that does not know the reason ends as for none.
+ * - `error` closes one that stopped for `reason`.
  */
 export const voiceConversationServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready"), sampleRate: z.number().int() }),
@@ -130,7 +140,11 @@ export const voiceConversationServerMessageSchema = z.discriminatedUnion("type",
   z.object({ type: z.literal("caption"), text: z.string() }),
   z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("alive") }),
-  z.object({ type: z.literal("ended") }),
+  z.object({
+    type: z.literal("ended"),
+    // A reason this client does not know ends the conversation as for none.
+    reason: voiceConversationEndReasonSchema.optional().catch(undefined),
+  }),
   z.object({ type: z.literal("error"), reason: voiceConversationStopReasonSchema }),
 ]);
 export type VoiceConversationServerMessage = z.infer<typeof voiceConversationServerMessageSchema>;

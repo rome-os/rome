@@ -34,6 +34,7 @@ import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import { createConversation, type ReplyTurn } from "./conversation.js";
 import type { AddedMessage } from "./delivered-reply.js";
+import { TIME_LEFT_WARNING_MS } from "./idle.js";
 import type { LateTask } from "./late-results.js";
 import type { OverSpeechJudge } from "./over-speech.js";
 
@@ -158,6 +159,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   let bytes = 0;
   let alive: ReturnType<typeof setInterval> | null = null;
   let limit: ReturnType<typeof setTimeout> | null = null;
+  let warning: ReturnType<typeof setTimeout> | null = null;
   // Each spoken turn's hold on the chat, until its reply is read.
   const following = new Set<() => void>();
   let chatId: string | null = null;
@@ -216,8 +218,8 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       if (!closed && ws.readyState === WebSocket.OPEN) ws.send(pcm, { binary: true });
     },
     fail: (reason) => close({ type: "error", reason }),
-    // The guardian said goodbye: as their own end, the client shows no fault.
-    end: () => close({ type: "ended" }),
+    // The guardian said goodbye, or no one spoke: the client shows no fault.
+    end: (reason) => close(reason ? { type: "ended", reason } : { type: "ended" }),
     ...(deps.judges
       ? {
           judge: (heard: string, saying: readonly string[], finished: boolean) =>
@@ -254,6 +256,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     stopWatching = null;
     if (alive) clearInterval(alive);
     if (limit) clearTimeout(limit);
+    if (warning) clearTimeout(warning);
     conversation.close();
     judge?.close();
     stream?.abort();
@@ -339,7 +342,12 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       },
     );
     for (const chunk of early.splice(0)) stream.sendAudio(chunk);
-    limit = setTimeout(() => fail("time-limit"), deps.maxConversationMs ?? MAX_CONVERSATION_MS);
+    const longest = deps.maxConversationMs ?? MAX_CONVERSATION_MS;
+    limit = setTimeout(() => fail("time-limit"), longest);
+    // Rome says a minute before the limit that the call is nearly over.
+    if (longest > TIME_LEFT_WARNING_MS) {
+      warning = setTimeout(() => conversation.timeNearlyUp(), longest - TIME_LEFT_WARNING_MS);
+    }
     log.info("voice conversation started", {
       sessionId: opened.source.romeCloudSessionId,
       sampleRate,
@@ -356,6 +364,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       if (!starting && !stream) return fail("bad-request");
       const chunk = toBytes(data);
       if (!accept(chunk)) return;
+      conversation.listened();
       if (stream) stream.sendAudio(chunk);
       else early.push(chunk);
       return;

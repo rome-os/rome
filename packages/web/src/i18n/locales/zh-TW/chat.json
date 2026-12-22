@@ -831,7 +831,8 @@
       "microphone-blocked": "麥克風被停用了，請在瀏覽器的網站設定裡允許",
       "microphone-missing": "沒有找到麥克風",
       "microphone-failed": "麥克風沒能開啟",
-      "connection-lost": "和 Rome 的連線斷了，語音對話已結束"
+      "connection-lost": "和 Rome 的連線斷了，語音對話已結束",
+      "idle": "很久沒人說話，已自動結束通話"
     }
   },
   "voiceInput": {
