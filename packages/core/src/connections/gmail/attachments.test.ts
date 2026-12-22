@@ -37,7 +37,10 @@ function file() {
 const request = rs.fn();
 function actions(scopes = ["gmail.readonly", "gmail.send"]) {
   const registry = new ActionRegistryImpl();
-  const act = createGmailActor({ material: { accessToken: "test-token" }, expiresAt: "never" });
+  const act = createGmailActor(
+    { material: { accessToken: "test-token" }, expiresAt: "never" },
+    { connectionId: "gmail" },
+  );
   registerConnectionTools(
     registry,
     GMAIL_TOOLS,

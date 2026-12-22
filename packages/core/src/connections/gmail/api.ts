@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import mime from "mime";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
-import type { Actor, Credential, SecretRecord } from "../types.js";
+import type { Actor, Credential, RuntimeKit, SecretRecord } from "../types.js";
 import {
   approvedBytes,
   downloadAttachment,
@@ -10,6 +10,10 @@ import {
   gmailDownloadSchema,
   GMAIL_UPLOAD_TIMEOUT_MS,
 } from "./attachments.js";
+import { gmailPull } from "./pull.js";
+import { gmailUnits, gmailUsageOf } from "./usage.js";
+
+export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
 // Gmail repeats these parameters for several values (`metadataHeaders=From&
@@ -199,7 +203,11 @@ async function sendRequest(input: GmailSendInput) {
 }
 
 /** A Core-only Actor: no appAccess, no token file, and no general-purpose authenticated proxy. */
-export function createGmailActor(credential: Credential): Actor {
+export function createGmailActor(
+  credential: Credential,
+  { connectionId }: Pick<RuntimeKit, "connectionId">,
+): Actor {
+  const usage = gmailUsageOf(connectionId);
   const lifetime = new AbortController();
   const material = async (): Promise<SecretRecord> => credential.material;
   const request = async (
@@ -207,6 +215,7 @@ export function createGmailActor(credential: Credential): Actor {
     query?: Record<string, string | number | boolean | string[] | undefined>,
     send?: { body: string; contentType: string; timeoutMs: number },
     json?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<GmailResponse> => {
     const url = new URL(`https://gmail.googleapis.com${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -219,6 +228,7 @@ export function createGmailActor(credential: Credential): Actor {
     const token = (await material()).accessToken;
     lifetime.signal.throwIfAborted();
     if (!token) throw new Error("Google access token is unavailable.");
+    usage.add(gmailUnits(path, query?.format));
     const response = await fetch(url, {
       method: send === undefined && json === undefined ? "GET" : "POST",
       headers: {
@@ -235,7 +245,11 @@ export function createGmailActor(credential: Credential): Actor {
       // The epoch checks above still prevent a retired Actor starting a send.
       signal:
         send === undefined
-          ? AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)])
+          ? AbortSignal.any([
+              lifetime.signal,
+              AbortSignal.timeout(30_000),
+              ...(signal ? [signal] : []),
+            ])
           : AbortSignal.timeout(send.timeoutMs),
     });
     if (response.status === 401)
@@ -323,6 +337,10 @@ export function createGmailActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(gmailWatchSchema),
       },
     ],
+    pull: gmailPull((path, query, signal) => {
+      const parsed = gmailReadSchema.parse({ path, query });
+      return request(parsed.path, parsed.query, undefined, undefined, signal);
+    }, usage),
     stop: () => lifetime.abort(),
     async invoke({ operation, input }) {
       if (operation === "read") {

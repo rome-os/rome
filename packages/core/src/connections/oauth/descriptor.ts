@@ -20,7 +20,7 @@
 
 import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
-import { createGmailActor } from "../gmail/api.js";
+import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
 import { createShopifyActor } from "../shopify/api.js";
 import { createOutlookActor } from "../outlook/api.js";
@@ -44,6 +44,7 @@ import type {
   GrantName,
   ProfileDisplay,
   ProfileRecord,
+  RuntimeKit,
 } from "../types.js";
 
 // Per-kind grant-profile schemas. Rome Cloud's redeem hands over a RAW JSON
@@ -244,13 +245,23 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
 /** Each provider's Core-only Actor, so approval-gated operations (mail sends,
  *  Notion trash and comments) and each service's call rules can't be bypassed.
  *  GitHub's token also goes to its token file, for `gh` and `git`. */
-const CORE_ONLY_ACTORS: Record<OAuthProvider, (credential: Credential) => Actor> = {
+const CORE_ONLY_ACTORS: Record<
+  OAuthProvider,
+  (credential: Credential, kit: Pick<RuntimeKit, "connectionId">) => Actor
+> = {
   github: createGithubActor,
   github_app: createGithubActor,
   google: createGmailActor,
   microsoft: createOutlookActor,
   notion: createNotionActor,
   shopify: createShopifyActor,
+};
+
+/** The providers whose Actor can pull. */
+const PULLS: Partial<
+  Record<OAuthProvider, NonNullable<ConnectionDescriptor["capabilities"]["actor"]>["pulls"]>
+> = {
+  google: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
 };
 
 /** Human-facing provider labels for the setup's success view. */
@@ -414,6 +425,8 @@ export function makeOAuthProviderDescriptor(
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    capabilities: { actor: { build: CORE_ONLY_ACTORS[provider] } },
+    capabilities: {
+      actor: { build: CORE_ONLY_ACTORS[provider], pulls: PULLS[provider] },
+    },
   };
 }

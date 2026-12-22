@@ -167,6 +167,13 @@ export function makeFakeActor(cred: Credential): FakeActor {
       state.invocations.push({ call, cred });
       return { ok: true };
     },
+    pull: {
+      async list() {
+        await actor.invoke({ operation: "pull" });
+        return { refs: [] };
+      },
+      read: async () => [],
+    },
     stop() {
       state.stopCount++;
     },
