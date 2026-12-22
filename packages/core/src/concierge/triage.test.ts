@@ -196,7 +196,7 @@ describe("the triage prompt", () => {
     }
     expect(prompt).toContain("Both are descriptions to weigh, not rules.");
     expect(prompt).not.toMatch(/\bMUST\b/);
-    expect(prompt).toContain("should usually go to the digest rather than vanish");
+    expect(prompt).toContain("should usually be digest rather than ignore");
     expect(prompt).toContain("usually needs no telling, unless something of theirs broke");
     expect(prompt).toContain("needs to act or answer soon");
     expect(prompt).toContain("they would not care");
