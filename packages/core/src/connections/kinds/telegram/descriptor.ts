@@ -21,6 +21,7 @@ import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
 import { pasted } from "../../schemes.js";
+import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -140,12 +141,10 @@ export function makeTelegramSetup(deps: {
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
 }): SetupFn {
-  return async (interact, ctx) => {
-    let error: string | undefined;
-    let token: string;
-    let identity: { botId: string; botUsername: string };
-    for (;;) {
-      ({ token } = await interact.prompt({
+  return Effect.fnUntraced(function* (interact) {
+    const { token, identity } = yield* askUntil(
+      interact,
+      {
         instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
         steps: [
           {
@@ -158,19 +157,12 @@ export function makeTelegramSetup(deps: {
         ],
         links: [{ label: "Open @BotFather", url: "https://t.me/BotFather" }],
         fields: [{ name: "token", label: "Telegram bot token", secret: true }],
-        ...(error ? { error } : {}),
-      }));
-      try {
-        // Thread the setup's abort signal into the probe so a cancel interrupts
-        // the in-flight validation rather than waiting for it to return.
-        identity = await deps.probeBotIdentity(token, ctx.signal);
-        break;
-      } catch (err) {
-        // A cancel that aborted the probe must unwind the setup, not re-prompt.
-        if (ctx.signal.aborted) throw err;
-        error = err instanceof Error ? err.message : "Invalid bot token.";
-      }
-    }
+      },
+      ({ token }) =>
+        promised((signal) => deps.probeBotIdentity(token, signal)).pipe(
+          Effect.map((identity) => ({ token, identity })),
+        ),
+    );
 
     const profile =
       telegramProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
@@ -185,7 +177,7 @@ export function makeTelegramSetup(deps: {
         ],
       },
     };
-  };
+  });
 }
 
 /**

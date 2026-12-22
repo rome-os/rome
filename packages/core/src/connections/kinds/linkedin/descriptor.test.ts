@@ -1,10 +1,9 @@
-import { driven, type DrivenTalker } from "../../test-fixtures.js";
+import { runSetup, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import type { Credential, StreamFault } from "../../types.js";
 import { createLinkedInDescriptor } from "./descriptor.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
@@ -45,11 +44,7 @@ describe("connecting LinkedIn", () => {
       openLoginTab,
       clock: time,
     }).auth.setup;
-    const ctx = {
-      signal: cancel.signal,
-      step: (_name: string, work: (signal: AbortSignal) => Promise<unknown>) => work(cancel.signal),
-    } as unknown as SetupContext;
-    const outcome = setup!({ show } as unknown as SetupInteraction, ctx).then(
+    const outcome = runSetup(setup!, { show }, { signal: cancel.signal }).then(
       (grant) => ({ grant }),
       (error: unknown) => ({ error }),
     );
@@ -103,13 +98,8 @@ describe("connecting LinkedIn", () => {
       openLoginTab: async () => true,
       clock: time,
     }).auth.setup;
-    const ctx = {
-      signal: new AbortController().signal,
-      step: (_name: string, work: (signal: AbortSignal) => Promise<unknown>) =>
-        work(new AbortController().signal),
-    } as unknown as SetupContext;
     let ended = false;
-    const outcome = setup!({ show: () => {} } as unknown as SetupInteraction, ctx).catch(() => {
+    const outcome = runSetup(setup!, { show: () => {} }).catch(() => {
       ended = true;
     });
     // Seven probes, 95 s apart, the last begun at 9:30 and answered at 11:00.

@@ -32,6 +32,7 @@ import type {
   Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
+import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
 import { guardianOnly, pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
@@ -641,6 +642,19 @@ export function updateGrant(
   next: (current: GrantValue) => GrantValue,
 ): Promise<void> {
   return repository.update(id, (current) => ({ ...current, grant: next(current.grant) }));
+}
+
+// A setup, run without a session
+
+/** Runs `setup` to its grant, for a guardian who answers as `interact` does.
+ *  `signal` cancels it. */
+export function runSetup(
+  setup: SetupFn,
+  interact: Partial<SetupInteraction> = {},
+  { signal, ...ctx }: Omit<SetupContext, "step"> & { signal?: AbortSignal } = {},
+): Promise<SetupGrant> {
+  const effect = setup(interact as SetupInteraction, { ...ctx, step: (_label, wait) => wait });
+  return Effect.runPromise(Effect.scoped(effect), { signal });
 }
 
 // A kind that reads its mailbox requests, driven as Connections drives it.

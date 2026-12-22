@@ -1,8 +1,8 @@
 import { createHmac } from "node:crypto";
 import QRCode from "qrcode";
 import { describe, expect, it, rs } from "@rstest/core";
-import { driven } from "../../test-fixtures.js";
-import type { SetupContext, SetupInteraction } from "../../setup/types.js";
+import { runSetup, driven } from "../../test-fixtures.js";
+import type { SetupInteraction } from "../../setup/types.js";
 import type { MailboxDelivery, MailboxRead } from "../../types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -79,18 +79,13 @@ function run(
   const cancel = new AbortController();
   const apis: FakeApi[] = [];
   const errors: (string | undefined)[] = [];
-  const interact = {
-    async prompt(form: { error?: string }) {
+  const prompt: SetupInteraction["prompt"] = (form) =>
+    Effect.sync(() => {
       errors.push(form.error);
       const next = answers.shift();
       if (!next) throw new Error("no more answers");
       return next;
-    },
-  } as unknown as SetupInteraction;
-  const ctx = {
-    signal: cancel.signal,
-    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) => fn(cancel.signal),
-  } as unknown as SetupContext;
+    });
   const setup = makeLineSetup({
     webhookUrl: async () => webhookUrl,
     apiOf: (credentials) => {
@@ -100,7 +95,12 @@ function run(
       return api;
     },
   });
-  return { result: setup(interact, ctx), apis, errors, cancel: () => cancel.abort() };
+  return {
+    result: runSetup(setup, { prompt }, { signal: cancel.signal }),
+    apis,
+    errors,
+    cancel: () => cancel.abort(),
+  };
 }
 
 describe("LINE setup", () => {

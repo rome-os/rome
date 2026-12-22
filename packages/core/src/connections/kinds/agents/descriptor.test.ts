@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { driven } from "../../test-fixtures.js";
+import { runSetup, driven } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
   type AgentMessageEnvelope,
@@ -370,13 +370,7 @@ describe("agents channel", () => {
 
   it("records the agent Cloud assigned when the guardian connects", async () => {
     const setup = makeAgentsSetup(fakeClient([]));
-    const grant = await setup(
-      { show: () => {} } as never,
-      {
-        step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) =>
-          fn(new AbortController().signal),
-      } as never,
-    );
+    const grant = await runSetup(setup, { show: () => {} });
     expect(grant.profile).toEqual(HOME);
     // The instance token is the credential, so the grant records the agent only in its profile.
     expect(grant.credential.material).toEqual({});

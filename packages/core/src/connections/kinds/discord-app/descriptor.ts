@@ -8,6 +8,7 @@ import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
+import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -28,8 +29,7 @@ import {
   DiscordAppAdapter,
   type DiscordAppAccountLink,
 } from "./adapter.js";
-import { DiscordAppCredentialRefused, isDiscordAppRefusal } from "./errors.js";
-import { runDiscordApp } from "./run.js";
+import { DiscordAppCredentialRefused } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -128,19 +128,13 @@ function withGrant<A, E>(effect: Effect.Effect<A, E>) {
 /** Connect, with no form: the Worker starts depositing into this instance's
  *  mailbox. The card then offers Add server. */
 export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
-  return async (_interact, ctx) => {
-    const depositUrl = await deps.depositUrl();
+  return Effect.fnUntraced(function* (_interact, ctx) {
+    const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
-      throw new Error("Rome can't receive Discord messages yet. Try again in a minute.");
-    let connected: Effect.Success<ReturnType<DiscordAppCloud["connect"]>>;
-    try {
-      connected = await ctx.step("discord-app-connect", () =>
-        runDiscordApp(deps.cloud.connect(depositUrl), ctx.signal),
+      return yield* Effect.fail(
+        new Error("Rome can't receive Discord messages yet. Try again in a minute."),
       );
-    } catch (error) {
-      if (isDiscordAppRefusal(error)) throw new Error(error.message);
-      throw error;
-    }
+    const connected = yield* ctx.step("discord-app-connect", deps.cloud.connect(depositUrl));
     return {
       credential: {
         material: {
@@ -159,7 +153,7 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
         body: ["Add Rome to a server you manage, then mention it there."],
       },
     };
-  };
+  });
 }
 
 /** Access comes through the setup only. A refused token needs the setup again. */

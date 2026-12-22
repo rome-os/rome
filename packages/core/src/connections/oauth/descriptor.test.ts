@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runSetup } from "../test-fixtures.js";
 // The Rome Cloud-OAuth connection-state descriptors (github/google/
 // shopify), exercised over a REAL ConnectionRegistry + drizzle grant ledger. This
 // descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
@@ -36,7 +38,7 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { ConnectionsRepository } from "../repository.js";
 import { ConnectionRegistry } from "../registry.js";
 import { CredentialRejected } from "../errors.js";
-import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
+import type { SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
 
@@ -275,20 +277,16 @@ describe.each(
 });
 
 describe("OAuth setup", () => {
-  const ctx: SetupContext = {
-    step: (_label, fn) => fn(new AbortController().signal),
-    signal: new AbortController().signal,
-  };
-
   function scriptedInteraction(answers: string[]) {
     const prompts: Array<SetupForm & { error?: string }> = [];
     const interact: SetupInteraction = {
-      prompt: async (form) => {
-        prompts.push(form);
-        return { shop: answers.shift() ?? "" };
-      },
+      prompt: (form) =>
+        Effect.sync(() => {
+          prompts.push(form);
+          return { shop: answers.shift() ?? "" };
+        }),
       show: () => {},
-      redirect: async () => ({ handoff: "handoff-code", state: "state-1" }),
+      redirect: () => Effect.succeed({ handoff: "handoff-code", state: "state-1" }),
     };
     return { interact, prompts };
   }
@@ -307,7 +305,7 @@ describe("OAuth setup", () => {
     const d = deps();
     const { interact, prompts } = scriptedInteraction(["acme.com", "https://Acme.myshopify.com/"]);
 
-    await makeOAuthProviderSetup("shopify", d)(interact, ctx);
+    await runSetup(makeOAuthProviderSetup("shopify", d), interact);
 
     expect(prompts).toHaveLength(2);
     expect(prompts[0].error).toBeUndefined();
@@ -321,7 +319,7 @@ describe("OAuth setup", () => {
     const d = deps();
     const { interact, prompts } = scriptedInteraction([]);
 
-    await makeOAuthProviderSetup("github", d)(interact, ctx);
+    await runSetup(makeOAuthProviderSetup("github", d), interact);
 
     expect(prompts).toHaveLength(0);
     expect(d.beginRedirect).toHaveBeenCalledWith(undefined);
@@ -331,7 +329,7 @@ describe("OAuth setup", () => {
     const d = { ...deps(), blockedBy: () => "GitHub (whole account) is connected." };
     const { interact } = scriptedInteraction([]);
 
-    await expect(makeOAuthProviderSetup("github_app", d)(interact, ctx)).rejects.toThrow(
+    await expect(runSetup(makeOAuthProviderSetup("github_app", d), interact)).rejects.toThrow(
       "GitHub (whole account) is connected.",
     );
     expect(d.beginRedirect).not.toHaveBeenCalled();
