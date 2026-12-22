@@ -298,6 +298,9 @@ export interface QuotaSwitchPart {
   type: "quota_switch";
   reason?: "quota" | "login" | "temporary" | "model_limit";
   fromModel?: string;
+  /** The names of `fromModel` and `model`, for an app older than the model. */
+  fromModelName?: string;
+  modelName?: string;
   from: "openai" | "anthropic";
   to: "openai" | "anthropic";
   model: string;
@@ -349,6 +352,8 @@ export interface ProviderFailureResolution {
   provider?: DefaultModelProvider;
   /** The model a model switch moved the chat to. */
   model?: string;
+  /** Its name, for an app older than the model. */
+  modelName?: string;
   /**
    * Whether the stopped turn ran again. The server always sends it on a
    * switched or recovered card; one written before it did reads as `true`.
@@ -383,6 +388,8 @@ export interface ProviderFailurePart {
    * ID. Absent on older cards, and for a provider whose model is not known.
    */
   alternativeModels?: Partial<Record<"anthropic" | "openai", string>>;
+  /** Their names, for an app older than a model. */
+  alternativeModelNames?: Partial<Record<"anthropic" | "openai", string>>;
   /** The chat the card is in, so its actions act there. */
   chatId: string;
   /** What the guardian has to do. Absent on cards written before it existed. */
@@ -391,8 +398,10 @@ export interface ProviderFailurePart {
   agentName?: string;
   /** The model the turn needed, for `capacity` and `model_unavailable`. */
   model?: string;
+  /** Its name, for an app older than the model. */
+  modelName?: string;
   /** For a `model` card: the model selection to switch to, on the same provider. */
-  replacement?: { selection: string; model: string };
+  replacement?: { selection: string; model: string; modelName?: string };
   /** "Use Rome credits": no AI account is logged in and a balance is left. */
   credits?: boolean;
   /** The provider's own error, behind "Details". */

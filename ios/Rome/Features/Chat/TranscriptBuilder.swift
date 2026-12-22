@@ -323,9 +323,10 @@ enum TranscriptBuilder {
                         rows.append(.providerFailure(id: id, part: failure, messageId: message.id))
                     }
                 case .providerOutage(let outage):
-                    if let settled = outage.settled {
+                    if var settled = outage.settled {
                         // The notice's tasks ran again: whether each continued is theirs to say.
-                        rows.append(.notice(id: id, text: ProviderFailureCopy.resolved(.init(by: settled.by, provider: settled.provider, model: settled.model, continued: false))))
+                        settled.continued = false
+                        rows.append(.notice(id: id, text: ProviderFailureCopy.resolved(settled)))
                     } else {
                         rows.append(.providerOutage(id: id, part: outage))
                     }

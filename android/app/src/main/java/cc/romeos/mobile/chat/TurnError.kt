@@ -71,8 +71,8 @@ sealed interface ModelSwitch {
             val from = value.str("from")
             val to = value.str("to")
             val reason = value.str("reason")
-            val toModel = ModelNames.display(model)
-            val fromModel = ModelNames.display(value.str("fromModel").orEmpty())
+            val toModel = ModelNames.display(model, value.str("modelName"))
+            val fromModel = ModelNames.display(value.str("fromModel").orEmpty(), value.str("fromModelName"))
             if (value.bool("oneTurn")) return OneTurn(toModel)
             // Within one provider, or with no provider named, the model limit is what ran out.
             if (from != null && (from == to || reason == "model_limit") && fromModel.isNotEmpty()) return ModelLimit(fromModel, toModel)
@@ -91,7 +91,11 @@ sealed interface ModelSwitch {
     }
 }
 
-/** A model id as people say it (iOS `ModelNames`): `claude-opus-5-5[1m]` is Opus 5.5. */
+/**
+ * A model id as people say it (iOS `ModelNames`): `claude-opus-5-5[1m]` is Opus 5.5. The server
+ * sends a model's name beside its id; the table names it when an older server does not.
+ * `lint/fixed-model-identity.test.ts` checks that every model has a row.
+ */
 object ModelNames {
     private val names = mapOf(
         "claude-opus-5-6[1m]" to "Opus 5.6",
@@ -118,7 +122,9 @@ object ModelNames {
         "claude-fable-5[1m]" to "Fable 5",
         "gpt-6.3-astra" to "GPT-6.3 Astra",
         "gpt-6-astra" to "GPT-6 Astra",
+        "gpt-6.2-sol" to "GPT-6.2 Sol",
         "gpt-6.1-sol" to "GPT-6.1 Sol",
+        "gpt-6.1-terra" to "GPT-6.1 Terra",
         "gpt-6-sol" to "GPT-6 Sol",
         "gpt-6-luna" to "GPT-6 Luna",
         "gpt-5.6-sol" to "GPT-5.6 Sol",
@@ -130,6 +136,6 @@ object ModelNames {
         "gpt-5.3-codex" to "GPT-5.3 Codex",
     )
 
-    /** An unknown id comes back unchanged. */
-    fun display(model: String): String = names[model] ?: model
+    /** The name the server sent, else the table's; an id neither names comes back unchanged. */
+    fun display(model: String, sent: String? = null): String = sent?.takeIf(String::isNotEmpty) ?: names[model] ?: model
 }

@@ -490,13 +490,13 @@ extension MessagePart {
         }
         let fromProvider = value["from"]?.string, toProvider = value["to"]?.string
         let reason = value["reason"]?.string
-        let toModel = ModelNames.display(model)
+        let toModel = ModelNames.display(model, sent: value["modelName"]?.string)
         // A model-limit swap that lasted this turn only: the next one tries
         // the chat's own model again.
         if value["oneTurn"]?.bool == true { return String(localized: "Used \(toModel) for this reply") }
         // Within one provider, or with no provider named, the model limit is what ran out.
         if fromProvider != nil, fromProvider == toProvider || reason == "model_limit" {
-            let fromModel = ModelNames.display(value["fromModel"]?.string ?? "")
+            let fromModel = ModelNames.display(value["fromModel"]?.string ?? "", sent: value["fromModelName"]?.string)
             if !fromModel.isEmpty { return String(localized: "\(fromModel) limit reached, switched to \(toModel)") }
         }
         if let from = name(fromProvider), let to = name(toProvider) {
@@ -504,7 +504,7 @@ extension MessagePart {
             case "login": return String(localized: "\(from) sign-in failed, switched to \(to)")
             case "temporary": return String(localized: "\(from) is temporarily unavailable, switched to \(to)")
             case "model_limit":
-                let fromModel = ModelNames.display(value["fromModel"]?.string ?? "")
+                let fromModel = ModelNames.display(value["fromModel"]?.string ?? "", sent: value["fromModelName"]?.string)
                 return String(localized: "\(fromModel) limit reached, switched to \(toModel)")
             default: return String(localized: "\(from) quota ran out, switched to \(to)")
             }

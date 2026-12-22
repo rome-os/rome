@@ -10,8 +10,7 @@ enum PinnedHint {
         guard let session, session.followsDefault == false else { return nil }
         let pin = session.pinnedModel
         let provider = pin.map { DefaultModelProvider(wire: $0.providerId).name }
-        let model = pin?.model.map(ModelNames.display).flatMap { $0.isEmpty ? nil : $0 }
-        if pin?.by == "owner", let name = model ?? provider {
+        if pin?.by == "owner", let name = pin?.modelLabel ?? provider {
             return String(localized: "You picked \(name)")
         }
         // A held fork names only its provider.
@@ -30,7 +29,7 @@ extension PinnedHint {
         let pin = session?.pinnedModel
         let to = provider.name
         if pin?.by == "owner" {
-            let name = pin?.model.map(ModelNames.display).flatMap { $0.isEmpty ? nil : $0 }
+            let name = pin?.modelLabel
                 ?? pin.map { DefaultModelProvider(wire: $0.providerId).name } ?? to
             return String(localized: "This chat stops using \(name) and follows your default, \(to), from its next reply.")
         }

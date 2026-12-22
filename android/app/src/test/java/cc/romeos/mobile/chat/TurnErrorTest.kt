@@ -37,6 +37,11 @@ class TurnErrorTest {
         assertEquals(ModelSwitch.SignInFailed("Claude", "Codex"), switch("""{"from":"anthropic","to":"openai","reason":"login","model":"gpt-5.5"}"""))
         assertEquals(ModelSwitch.Unavailable("Codex", "Claude"), switch("""{"from":"openai","to":"anthropic","reason":"temporary","model":"claude-opus-5"}"""))
         assertEquals(ModelSwitch.QuotaRanOut("Claude", "Codex"), switch("""{"from":"anthropic","to":"openai","model":"gpt-5.5"}"""))
+        // A model newer than the app reads by the name the server sends.
+        assertEquals(
+            ModelSwitch.ModelLimit("Next A", "Next B"),
+            switch("""{"from":"anthropic","to":"anthropic","fromModel":"next-a","fromModelName":"Next A","model":"next-b","modelName":"Next B"}"""),
+        )
         // An unknown model keeps its id; an unknown provider leaves only the model.
         assertEquals(ModelSwitch.Switched("future-model"), switch("""{"from":"x","to":"y","model":"future-model"}"""))
         assertNull(switch("""{"from":"anthropic","to":"openai"}"""))

@@ -1,4 +1,4 @@
-import { canonicalModelSelection } from "@rome/api-types/models";
+import { canonicalModelSelection, knownModelName } from "@rome/api-types/models";
 // What a dashboard chat shows when the provider its turn needed cannot run.
 // Rome never moves a chat to another provider on its own. It recovers by
 // itself only when no context is lost, no money is spent and nobody's pick is
@@ -650,16 +650,24 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       ...(failed.until ? { until: failed.until } : {}),
       followsDefault: !ownerPicked(chat),
       alternatives: ways,
-      ...(Object.keys(wayModels).length > 0 ? { alternativeModels: wayModels } : {}),
+      ...(Object.keys(wayModels).length > 0
+        ? {
+            alternativeModels: wayModels,
+            alternativeModelNames: Object.fromEntries(
+              Object.entries(wayModels).map(([way, id]) => [way, knownModelName(id)]),
+            ),
+          }
+        : {}),
       chatId,
       card,
       agentName,
-      ...(model ? { model } : {}),
+      ...(model ? { model, modelName: knownModelName(model) } : {}),
       ...(replacement
         ? {
             replacement: {
               selection: replacement.selectionId,
               model: MODEL_SELECTIONS[replacement.selectionId].model,
+              modelName: knownModelName(MODEL_SELECTIONS[replacement.selectionId].model),
             },
           }
         : {}),
@@ -980,15 +988,12 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     else await deps.chats.keep(chatId, provider, accepted);
   };
 
-  const switchResolution = (change: ProviderSwitch, continued: boolean) =>
-    change.kind === "model"
-      ? {
-          at: now().toISOString(),
-          by: "switched" as const,
-          model: MODEL_SELECTIONS[change.selection as keyof typeof MODEL_SELECTIONS]?.model,
-          continued,
-        }
-      : { at: now().toISOString(), by: "switched" as const, provider: change.provider, continued };
+  const switchResolution = (change: ProviderSwitch, continued: boolean) => {
+    const settled = { at: now().toISOString(), by: "switched" as const, continued };
+    if (change.kind !== "model") return { ...settled, provider: change.provider };
+    const model = MODEL_SELECTIONS[change.selection as keyof typeof MODEL_SELECTIONS]?.model;
+    return { ...settled, model, modelName: model && knownModelName(model) };
+  };
 
   /** What a resumed turn names as the provider that could not run it: the one that failed. */
   const failedName = (card: OpenProviderCard) => providerName(card.part.provider);

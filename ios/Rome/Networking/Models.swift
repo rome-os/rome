@@ -41,6 +41,13 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
         var providerId: String
         var selection: String?
         var model: String?
+        /// The model's name; absent from an older server.
+        var modelName: String?
+
+        /// The model as people say it; nil when the server names none.
+        var modelLabel: String? {
+            model.map { ModelNames.display($0, sent: modelName) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
     }
 
     /// The agent that answers a Concierge chat, a topic chat's included.
