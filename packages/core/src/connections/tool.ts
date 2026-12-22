@@ -168,6 +168,12 @@ function namedConnection(input: unknown): string | undefined {
   return (input as { connectionId?: string }).connectionId;
 }
 
+/** A call's own arguments, without the payload a routine adds to every fire. */
+function ownArgs(args: unknown): Record<string, unknown> {
+  const { __triggerPayload: _payload, ...own } = (args ?? {}) as Record<string, unknown>;
+  return own;
+}
+
 async function call(
   tool: ConnectionTool,
   connections: Connections | undefined,
@@ -182,7 +188,7 @@ async function call(
   let target: Target;
   let parsed: Parsed<unknown>;
   if (approval) {
-    parsed = tool.parse(args);
+    parsed = tool.parse(ownArgs(args));
     if (!parsed.ok) return failure(`${parsed.error} ${approval.untouched}`);
     target = await approvedFor(tool, approval, connections, namedConnection(parsed.input));
     if (target.status === "error") return target;
@@ -191,7 +197,11 @@ async function call(
       !(await claimApproval?.(
         approvalId,
         tool.name,
-        hashArgs(parsed.input as Record<string, unknown>),
+        // The approval keeps a routine's payload with the arguments it covers.
+        hashArgs({
+          ...(parsed.input as Record<string, unknown>),
+          ...("__triggerPayload" in args ? { __triggerPayload: args.__triggerPayload } : {}),
+        }),
       ))
     )
       return failure(
@@ -200,7 +210,7 @@ async function call(
   } else {
     target = await connected(tool, connections);
     if (target.status === "error") return target;
-    parsed = tool.parse(args);
+    parsed = tool.parse(ownArgs(args));
     if (!parsed.ok) return failure(parsed.error);
     if (tool.connectionChanged && namedConnection(parsed.input) !== target.connection.id)
       return failure(tool.connectionChanged);
@@ -254,7 +264,7 @@ export function registerConnectionTools(
       ...(approval
         ? {
             preview(args: unknown): PreviewPayload {
-              const parsed = tool.parse(args);
+              const parsed = tool.parse(ownArgs(args));
               return {
                 kind: "generic",
                 ...(parsed.ok ? approval.card(parsed.input) : approval.invalidCard),

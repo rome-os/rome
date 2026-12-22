@@ -76,12 +76,14 @@ function card(input: NotionWriteInput) {
     };
   }
   if (input.operation === "change_columns") {
+    // A database can hold several data sources, each with its own title and columns.
+    const target = input.target === "database" ? "Database" : "Data source";
     return {
       title: "Change Notion database columns",
-      summary: "Change these columns for every page in the database. Values in them can be lost.",
+      summary: `Change these columns for every page in the ${target.toLowerCase()}. Values in them can be lost.`,
       fields: [
-        { label: "Database", value: input.title || "(untitled)" },
-        { label: "Database ID", value: input.targetId },
+        { label: target, value: input.title || "(untitled)" },
+        { label: `${target} ID`, value: input.targetId },
         ...input.changes.map((change) => ({
           label: `Column "${change.column}"`,
           value: columnChange(change),

@@ -170,6 +170,7 @@ describe("Notion databases", () => {
       [{ " estimate": { number: {} } }, 'changes the type of the column "Estimate"'],
       [{ Priority: { select: { options: [{ name: "High" }] } } }, "(Low)"],
       [{ Priority: { select: { options: [] } } }, "(High, Low)"],
+      [{ Priority: { select: { options: [{ id: "o1", name: "Low" }] } } }, "(High, Low)"],
       [{ Project: { relation: { database_id: DASHED } } }, "relation column"],
       [{ Due: { date: {} }, Estimate: null }, 'removes the column "Estimate"'],
     ] as const) {

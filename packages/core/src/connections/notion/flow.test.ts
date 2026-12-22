@@ -301,6 +301,26 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     expect(Object.keys(notion.columns)).toEqual(["Due"]);
   });
 
+  it("makes a routine's column change after its approval, whatever fired it", async () => {
+    const { connection, cards, run } = await connectedRome();
+    const pending = await run(NOTION_WRITE_ACTION, {
+      operation: "change_columns",
+      connectionId: connection.id,
+      target: "database",
+      targetId: DATABASE,
+      title: "Tasks",
+      changes: [{ column: "Estimate", type: "number", change: "remove" }],
+      __triggerPayload: { scheduledTime: "2026-12-22T09:00:00.000Z" },
+    });
+    expect(pending.status).toBe("pending_approval");
+    expect(cards[0]).toMatchObject({ preview: { title: "Change Notion database columns" } });
+
+    await rome.repos.approvals.resolvePending(cards[0].approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(cards[0].approvalId);
+    expect(notion.columns).toEqual({});
+    expect(notion.calls.filter((call) => call.startsWith("PATCH"))).toHaveLength(1);
+  });
+
   it("refuses an approved comment once the page it named has changed", async () => {
     const { connection, cards, run } = await connectedRome();
     const comment = {

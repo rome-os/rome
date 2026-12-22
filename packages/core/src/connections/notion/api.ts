@@ -350,8 +350,10 @@ export function notionColumnLoss(columns: readonly NotionColumn[], properties: u
           (option) =>
             !kept.some(
               (keep) =>
-                (keep?.id !== undefined && keep.id === option.id) ||
-                (keep?.name !== undefined && looseName(keep.name) === looseName(option.name)),
+                // Everything the entry names must be this option, so one entry keeps one.
+                (keep?.id !== undefined || keep?.name !== undefined) &&
+                (keep.id === undefined || keep.id === option.id) &&
+                (keep.name === undefined || looseName(keep.name) === looseName(option.name)),
             ),
         )
       : [];
