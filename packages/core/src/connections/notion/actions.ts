@@ -122,9 +122,9 @@ const write: ConnectionTool<NotionWriteInput> = {
   operation: "write",
   inputSchema: z.toJSONSchema(notionWriteSchema),
   parse: parseWith(notionWriteSchema, "Invalid Notion change."),
-  connectionChanged:
-    "notion_connection_changed: No Rome-managed Notion connection has this connectionId. Read Notion again and use its connectionId.",
   approval: {
+    connectionChanged:
+      "notion_connection_changed: No Rome-managed Notion connection has this connectionId. Read Notion again and use its connectionId.",
     subject: "Notion change",
     untouched: "Nothing was changed.",
     card,

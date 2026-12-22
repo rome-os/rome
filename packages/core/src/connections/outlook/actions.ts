@@ -94,9 +94,9 @@ const send: ConnectionTool<z.infer<typeof outlookSendSchema>> = {
     code: "outlook_send_not_granted",
     detail: "It lacks permission to send mail.",
   },
-  connectionChanged:
-    "outlook_connection_changed: No Outlook connection has this connectionId. Read /v1.0/me again and send with its connectionId.",
   approval: {
+    connectionChanged:
+      "outlook_connection_changed: No Outlook connection has this connectionId. Read /v1.0/me again and send with its connectionId.",
     subject: "Outlook message",
     untouched: "Nothing was sent.",
     card: (input) => ({

@@ -145,9 +145,9 @@ const send: ConnectionTool<z.infer<typeof gmailSendSchema>> = {
     code: "gmail_send_not_granted",
     detail: "It lacks permission to read and send mail.",
   },
-  connectionChanged:
-    "gmail_connection_changed: No Gmail connection has this connectionId. Read /gmail/v1/users/me/profile again and send with its connectionId; if it answers gmail_not_connected, connect Gmail first.",
   approval: {
+    connectionChanged:
+      "gmail_connection_changed: No Gmail connection has this connectionId. Read /gmail/v1/users/me/profile again and send with its connectionId; if it answers gmail_not_connected, connect Gmail first.",
     subject: "Gmail message",
     untouched: "Nothing was sent.",
     card: (input) => ({

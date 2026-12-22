@@ -9,7 +9,7 @@ import type { ActionRegistry, ActionResult, PreviewPayload } from "../apps/actio
 import { approvedSendId } from "./approved-send.js";
 import { connectionRequiredError } from "./connection-required.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Act } from "./types.js";
+import type { Connection } from "./types.js";
 
 /** A service as its tools' errors name it. */
 export interface ToolService {
@@ -51,7 +51,8 @@ export interface ConnectionTool<Input = unknown> {
   };
   /** Present, every call needs the guardian's approval of its exact arguments. */
   approval?: ToolApproval<Input>;
-  /** Present, a call names the connection it read from: the error when that is no longer the one connected. */
+  /** For a tool without approval that takes the `connectionId` it read from: the
+   *  error when that is not the one connected. */
   connectionChanged?: string;
   reply(result: unknown): ActionResult;
   /** The error when the call threw, which may be after the service acted on it. */
@@ -61,6 +62,8 @@ export interface ConnectionTool<Input = unknown> {
 export interface ToolApproval<Input> {
   /** What one approval covers, such as `Gmail message`. */
   subject: string;
+  /** The error when no connection has the `connectionId` the arguments name. */
+  connectionChanged: string;
   /** Ends every error given before the service was called, such as `Nothing was sent.` */
   untouched: string;
   card(input: Input): {
@@ -83,7 +86,7 @@ export interface ConnectionToolOptions {
 }
 
 type Connections = Pick<ConnectionRegistry, "find" | "grantOf">;
-type Target = { status: "ok"; id: string; act: Act } | { status: "error"; error: string };
+type Target = { status: "ok"; connection: Connection } | { status: "error"; error: string };
 
 /** The action a tool is called as. */
 export function toolAction(name: string): string {
@@ -134,21 +137,22 @@ async function connected(tool: ConnectionTool, connections: Connections): Promis
   const missing = await missingPermission(tool, connections, found[0].id);
   if (missing) return failure(missing);
   if (!found[0].act) return failure(broken(tool));
-  return { status: "ok", id: found[0].id, act: found[0].act };
+  return { status: "ok", connection: found[0] };
 }
 
 /** The connection an approved call names, whatever else is connected by now. */
 async function approvedFor(
   tool: ConnectionTool,
+  approval: ToolApproval<unknown>,
   connections: Connections,
   connectionId: string | undefined,
 ): Promise<Target> {
   const found = connections.find(tool.service.kind).find((entry) => entry.id === connectionId);
-  if (!found) return failure(`${tool.connectionChanged} ${tool.approval?.untouched}`);
+  if (!found) return failure(`${approval.connectionChanged} ${approval.untouched}`);
   if (!found.act) return failure(broken(tool));
   const missing = await missingPermission(tool, connections, found.id);
   if (missing) return failure(missing);
-  return { status: "ok", id: found.id, act: found.act };
+  return { status: "ok", connection: found };
 }
 
 /** The connection a call names in its arguments, when the tool takes one. */
@@ -173,7 +177,7 @@ async function call(
   if (approval) {
     parsed = tool.parse(args);
     if (!parsed.ok) return failure(`${parsed.error} ${approval.untouched}`);
-    target = await approvedFor(tool, connections, namedConnection(parsed.input));
+    target = await approvedFor(tool, approval, connections, namedConnection(parsed.input));
     if (target.status === "error") return target;
     if (
       !approvalId ||
@@ -191,16 +195,19 @@ async function call(
     if (target.status === "error") return target;
     parsed = tool.parse(args);
     if (!parsed.ok) return failure(parsed.error);
-    if (tool.connectionChanged && namedConnection(parsed.input) !== target.id)
+    if (tool.connectionChanged && namedConnection(parsed.input) !== target.connection.id)
       return failure(tool.connectionChanged);
   }
 
+  const { connection } = target;
   try {
-    const reply = tool.reply(
-      await target.act.invoke({ operation: tool.operation, input: parsed.input }),
-    );
+    // Read here, not when the connection was checked: a credential renewal while
+    // the approval was claimed replaces the handle, and the old one is dead.
+    const { act } = connection;
+    if (!act) throw new Error(`${service.label} stopped working before the call.`);
+    const reply = tool.reply(await act.invoke({ operation: tool.operation, input: parsed.input }));
     if (reply.status !== "ok") return reply;
-    return { status: "ok", data: { ...(reply.data as object), connectionId: target.id } };
+    return { status: "ok", data: { ...(reply.data as object), connectionId: connection.id } };
   } catch (error) {
     return failure(tool.failed(error, parsed.input));
   }

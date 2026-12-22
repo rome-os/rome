@@ -152,6 +152,34 @@ describe("Outlook actions", () => {
     });
   });
 
+  it("sends once on the renewed credential when it is renewed while the approval is claimed", async () => {
+    const stale = rs.fn().mockRejectedValue(new Error("capability relocked"));
+    const renewed = rs.fn().mockResolvedValue({ status: 202, data: null, headers: {} });
+    const connection = { id: "microsoft-1", state: () => "working", act: { invoke: stale } };
+    const actions = new ActionRegistryImpl();
+    registerConnectionTools(
+      actions,
+      OUTLOOK_TOOLS,
+      {
+        grantOf: async () => ({ profile: { scopes: SCOPES } }),
+        find: () => [connection],
+      } as unknown as ConnectionRegistry,
+      {
+        claimApproval: async () => {
+          connection.act = { invoke: renewed };
+          return true;
+        },
+      },
+    );
+    expect(
+      await withForwardedApprovalId("test-approved", () =>
+        actions.get(OUTLOOK_SEND_ACTION)!.execute(message),
+      ),
+    ).toMatchObject({ status: "ok" });
+    expect(renewed).toHaveBeenCalledTimes(1);
+    expect(stale).not.toHaveBeenCalled();
+  });
+
   it("does not retry uncertain send outcomes, and reports provider errors", async () => {
     const { actions, invoke } = harness();
     invoke.mockRejectedValue(new Error("timeout"));
