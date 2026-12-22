@@ -208,6 +208,8 @@ describe("the model a kept chat stays on", () => {
   it("keeps the strength of a retired model its session last ran on another provider", async () => {
     const { providers, row } = await setup({
       lastModel: { plain: { providerId: "openai", model: "gpt-5.6-luna" } },
+      // Its agent's tier alone would give the strong model.
+      tier: "large",
     });
     await providers.beforeDefaultChange({
       from: "anthropic",
