@@ -37,6 +37,7 @@ export function TileConnect({
   again = false,
   label,
   prominent = false,
+  pageArrow = true,
   resume,
   onConnected,
   cancelOnLeave = false,
@@ -57,6 +58,9 @@ export function TileConnect({
   label?: string;
   /** Draws Connect as the page's main action. */
   prominent?: boolean;
+  /** Marks Connect with an arrow when a page opens once connecting is done.
+   *  The list turns it off, so its tiles all show the same button. */
+  pageArrow?: boolean;
   /** A setup still running from before, such as one started before a reload,
    *  to show again in place of Connect. */
   resume?: string;
@@ -304,7 +308,7 @@ export function TileConnect({
           }
         >
           {label ?? (again ? t("channels.reconnect") : t("common.connect"))}
-          {after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
+          {pageArrow && after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
       <Dialog open={dialog} onClose={stop} size="sm">
