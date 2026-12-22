@@ -369,10 +369,10 @@ export interface MailboxDelivery {
  *  removing Rome's app. */
 export interface MailboxContents {
   messages: Message[];
-  /** Run in order before the messages are delivered; a throw fails the
+  /** Run in order before the messages are delivered; a failure fails the
    *  request. A request answered `not_yet` or failed is sent again and every
    *  event runs again, so each must be safe to repeat. */
-  events?: Array<() => Promise<void>>;
+  events?: ReadonlyArray<Effect.Effect<void, Error>>;
 }
 
 /** A kind's reading of a mailbox request for one connection: `not_mine` when
@@ -381,12 +381,12 @@ export interface MailboxContents {
 export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
 /** A capability's own state, kept beside its grant: one per grant, which
- *  today only a talker keeps (WhatsApp's, Slack's and Discord's apps'). A
- *  capability that keeps one awaits its last save in stop(). */
+ *  today only a talker keeps (WhatsApp's, Slack's and Discord's apps'). */
 export interface PrivateState {
   /** What was last saved, or null. */
-  load(): Promise<SecretRecord | null>;
-  save(state: SecretRecord): Promise<void>;
+  readonly load: Effect.Effect<SecretRecord | null, Error>;
+  /** Interrupting it does not wait for the save, which goes on. */
+  save(state: SecretRecord): Effect.Effect<void, Error>;
 }
 
 /** The runtime services builders need, handed to build(). */
@@ -397,11 +397,17 @@ export interface RuntimeKit {
    *  it. It belongs to the grant they were built on, so a new grant starts
    *  without it, and a save once that grant is gone does nothing. */
   readonly privateState: PrivateState;
-  registerIngress(handler: (input: unknown) => Promise<unknown>): () => void;
-  /** Reads this connection's requests from the instance's relay mailbox.
+  /** Takes what is sent to this connection directly, until the scope closes. */
+  registerIngress(
+    handler: (input: unknown) => Effect.Effect<unknown, Error>,
+  ): Effect.Effect<void, never, Scope.Scope>;
+  /** Reads this connection's requests from the instance's relay mailbox, until
+   *  the scope closes.
    *  Connections runs what a request holds and delivers its messages through
    *  the live talker, answering the mailbox once Chats has recorded them. */
-  registerMailboxReader(read: (request: MailboxDelivery) => Promise<MailboxRead>): () => void;
+  registerMailboxReader(
+    read: (request: MailboxDelivery) => Effect.Effect<MailboxRead, Error>,
+  ): Effect.Effect<void, never, Scope.Scope>;
   // kit.webhook() lands in phase 6 — do not add it now.
 }
 

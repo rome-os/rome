@@ -35,7 +35,7 @@ import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
 import type { SetupFn } from "../../setup/types.js";
-import { CredentialRejected, Disconnected, GrantNotWanted } from "../../errors.js";
+import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type {
@@ -300,9 +300,6 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
           });
           deps.onAdapterBuilt?.(adapter);
 
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          let unregisterIngress: (() => void) | null = null;
-
           const features: TalkFeatures = {
             inboundMedia: {
               materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
@@ -310,12 +307,10 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
           };
           return {
             run: ({ deliver, rejected }) =>
-              promisedTransport({
-                rejected,
-                start(fault) {
-                  faultSink = fault;
-                  adapter.onInbound(async (msg) => deliver(msg));
-                  unregisterIngress = kit.registerIngress(async (input) => {
+              Effect.gen(function* () {
+                adapter.onInbound(async (msg) => deliver(msg));
+                yield* kit.registerIngress((input) =>
+                  promised(async () => {
                     const deposit = input as { rawBody?: unknown; signature?: unknown };
                     if (
                       typeof deposit.rawBody !== "string" ||
@@ -324,21 +319,22 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
                       throw new Error("Invalid email ingress payload");
                     }
                     return adapter.ingestInbound(deposit.rawBody, deposit.signature);
-                  });
-                  // start() only touches the network for the guardian-email best-
-                  // effort resolve (already try/catch'd inside EmailAdapter — never
-                  // rejects) and — defensively, should the grant material ever be
-                  // incomplete — the provisioning fallback. Either way, a rejection
-                  // here is a Rome Cloud connectivity problem, never a credential
-                  // problem: route it to Disconnected so the registry backs off and
-                  // retries instead of degrading the (perfectly valid) inbox grant.
-                  adapter.start().catch((err) => faultSink?.(new Disconnected(err)));
-                },
-                stop() {
-                  unregisterIngress?.();
-                  unregisterIngress = null;
-                  return adapter.stop();
-                },
+                  }),
+                );
+                return yield* promisedTransport({
+                  rejected,
+                  start(fault) {
+                    // start() only touches the network for the guardian-email best-
+                    // effort resolve (already try/catch'd inside EmailAdapter — never
+                    // rejects) and — defensively, should the grant material ever be
+                    // incomplete — the provisioning fallback. Either way, a rejection
+                    // here is a Rome Cloud connectivity problem, never a credential
+                    // problem: route it to Disconnected so the registry backs off and
+                    // retries instead of degrading the (perfectly valid) inbox grant.
+                    adapter.start().catch((err) => fault(new Disconnected(err)));
+                  },
+                  stop: () => adapter.stop(),
+                });
               }),
             send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
             ...features,

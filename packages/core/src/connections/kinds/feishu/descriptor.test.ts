@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { settled } from "../../actor/talker.js";
-import { driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import {
   type CardActionEvent,
@@ -268,12 +268,7 @@ describe("feishu inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const channel = new FakeLarkChannel();
     const talker = driven(
-      makeDescriptor(channel).capabilities.talker!.build(validCred(), {
-        connectionId: "feishu-test",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      }),
+      makeDescriptor(channel).capabilities.talker!.build(validCred(), fakeKit().kit),
     );
     const delivered: unknown[] = [];
     talker.start(
@@ -321,12 +316,7 @@ describe("feishu inbound delivery", () => {
 // Direct-Talker harness for the raw start()/fault() contract.
 function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: StreamFault[] } {
   const talker = driven(
-    makeDescriptor(channel).capabilities.talker!.build(validCred(), {
-      connectionId: "feishu-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    }),
+    makeDescriptor(channel).capabilities.talker!.build(validCred(), fakeKit().kit),
   );
   const faults: StreamFault[] = [];
   talker.start(

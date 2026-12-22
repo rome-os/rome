@@ -11,6 +11,7 @@
 // to the Worker, which holds the bot token and calls Slack's Web API; a reply
 // to a mention goes in a thread under it.
 
+import { promised } from "../../promised.js";
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Cache, Cause, Clock, Context, Effect, Exit, Fiber, FiberSet, Option, Scope } from "effect";
 import { createLogger } from "../../../logger.js";
@@ -403,7 +404,7 @@ export class SlackAppAdapter {
     if (link === "invalid") return "rejected";
     if (link) {
       if (link.teamId !== this.config.teamId) return "not_mine";
-      return { messages: [], events: [() => this.accountLinked(link)] };
+      return { messages: [], events: [promised(() => this.accountLinked(link))] };
     }
     if (payload?.type !== "event_callback") return "rejected";
     if (payload.team_id !== this.config.teamId) return "not_mine";
@@ -457,7 +458,7 @@ export class SlackAppAdapter {
     if (event.type !== "message" && event.type !== "app_mention") {
       // Slack retries and the relay delivers at least once.
       if (this.dedup.checkAndRecord(eventId)) return NOTHING;
-      return { messages: [], events: [() => this.removed(payload)] };
+      return { messages: [], events: [promised(() => this.removed(payload))] };
     }
     if (!direct && !mention) return NOTHING;
     if (!event.channel || !event.ts) return NOTHING;

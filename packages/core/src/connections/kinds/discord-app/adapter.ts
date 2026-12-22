@@ -197,7 +197,7 @@ export class DiscordAppAdapter {
       const raw = JSON.parse(new TextDecoder().decode(body));
       const link = accountLinkOf(raw);
       if (link === "invalid") return "rejected";
-      if (link) return { messages: [], events: [() => runDiscordApp(this.accountLinked(link))] };
+      if (link) return { messages: [], events: [this.accountLinked(link)] };
       // Worker v2 uses sender so a v1 instance refuses it instead of linking everyone as guardian.
       // Reading a v1 deposit here is safe: this adapter never says whose an account is.
       deposit = raw && typeof raw === "object" ? { ...raw, sender: raw.sender ?? raw.author } : raw;

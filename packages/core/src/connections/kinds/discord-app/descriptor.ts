@@ -240,13 +240,13 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             adapter = makeAdapter();
             return true;
           };
-          const useCached = async () => {
-            const cached = await kit.privateState
-              .load()
-              .then((state) => (state ? materialOf(state) : null))
-              .catch(() => null);
-            if (cached) use(cached);
-          };
+          const useCached = kit.privateState.load.pipe(
+            Effect.map((state) => {
+              const cached = state ? materialOf(state) : null;
+              if (cached) use(cached);
+            }),
+            catchFailure(() => Effect.void),
+          );
           // A refused token is told and the connection runs on: its mailbox
           // must be read until Connections, on hearing the fault, stops it.
           // The stop may come before `rejected` returns, and interrupts only
@@ -258,11 +258,15 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               const { depositKey, botId, botUsername } = yield* deps.cloud.connect(depositUrl);
               const next: DiscordAppMaterial = { depositKey, botId, botUsername };
               if (!use(next)) return;
-              void kit.privateState.save(next).catch((error: unknown) => {
-                log.warn("could not keep the new Discord key; the next start asks again", {
-                  error: describe(error),
-                });
-              });
+              yield* kit.privateState.save(next).pipe(
+                catchFailure((error) =>
+                  Effect.sync(() =>
+                    log.warn("could not keep the new Discord key; the next start asks again", {
+                      error: describe(error),
+                    }),
+                  ),
+                ),
+              );
             }).pipe(
               catchFailure((error) =>
                 Effect.sync(() => {
@@ -330,23 +334,18 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 Effect.sync(() => (running = true)),
                 () => Effect.sync(() => (running = checking = false)),
               );
-              const cached = useCached();
-              yield* Effect.acquireRelease(
-                Effect.sync(() =>
-                  kit.registerMailboxReader(async (request) => {
-                    // A frame read before the kept key is known would be
-                    // checked with an older one; the Worker's answer is not
-                    // waited for.
-                    await cached;
-                    return adapter.read(
-                      request.body ?? new Uint8Array(0),
-                      headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
-                    );
-                  }),
+              // A frame read before the kept key is known would be checked with
+              // an older one; the Worker's answer is not waited for.
+              const cached = yield* Effect.cached(useCached);
+              yield* kit.registerMailboxReader((request) =>
+                Effect.map(cached, () =>
+                  adapter.read(
+                    request.body ?? new Uint8Array(0),
+                    headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
+                  ),
                 ),
-                (unregister) => Effect.sync(unregister),
               );
-              yield* Effect.promise(() => cached);
+              yield* cached;
               yield* refresh(rejected);
               return yield* readServers.pipe(
                 Effect.andThen(Effect.timeoutOption(wake.await, SERVERS_REREAD_MS)),
