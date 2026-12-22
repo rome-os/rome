@@ -15,7 +15,6 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import cc.romeos.mobile.R
 
@@ -164,7 +163,7 @@ val LocalStatusColors = staticCompositionLocalOf<StatusColors> { error("Status c
 fun RomeTheme(content: @Composable () -> Unit) {
     val resources = LocalResources.current
     val dark = isSystemInDarkTheme()
-    val colors = remember(resources, LocalConfiguration.current) { RomeColors(resources, dark) }
+    val colors = remember(resources, dark) { RomeColors(resources, dark) }
     CompositionLocalProvider(LocalRomeColors provides colors, LocalStatusColors provides colors.status) {
         MaterialExpressiveTheme(
             colorScheme = colors.scheme,
