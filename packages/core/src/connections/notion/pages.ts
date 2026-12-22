@@ -128,8 +128,9 @@ async function listShared(act: Act): Promise<NotionPages | null> {
 /**
  * Returns a reader of a Notion connection's shared pages, asked of Notion
  * through the connection's own actor and kept 15 seconds per connection. A
- * listing waits at most 2 seconds, then answers the connection's last answer;
- * an unanswered or refused read is not kept, so the next look asks again. A
+ * listing waits at most 2 seconds; when Notion is slow or fails, it answers
+ * the connection's last answer. A failed read is not kept, so the next look
+ * asks again. A
  * refused token reaches the connection as any other call's would.
  */
 export function notionPages(
@@ -138,7 +139,7 @@ export function notionPages(
   const now = options.now ?? Date.now;
   const waitMs = options.waitMs ?? WAIT_MS;
   const kept = new Map<string, { at: number; pages: Promise<NotionPages | null> }>();
-  // Each connection's last answer, shown while a newer read is slow.
+  // Each connection's last answer, shown while a newer read is slow or fails.
   const last = new Map<string, NotionPages>();
 
   function read(id: string, act: Act): Promise<NotionPages | null> {
@@ -148,8 +149,10 @@ export function notionPages(
     const fresh = { at: now(), pages };
     kept.set(id, fresh);
     void pages.then((answer) => {
+      // A read a newer one replaced changes nothing.
+      if (kept.get(id) !== fresh) return;
       if (answer) last.set(id, answer);
-      else if (kept.get(id) === fresh) kept.delete(id);
+      else kept.delete(id);
     });
     return pages;
   }
@@ -158,11 +161,11 @@ export function notionPages(
     for (const [key, entry] of kept) if (now() - entry.at >= FRESH_MS) kept.delete(key);
     if (!act) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<NotionPages | null>((resolve) => {
-      timer = setTimeout(() => resolve(last.get(id) ?? null), waitMs);
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), waitMs);
     });
     try {
-      return await Promise.race([read(id, act), late]);
+      return (await Promise.race([read(id, act), late])) ?? last.get(id) ?? null;
     } finally {
       clearTimeout(timer);
     }

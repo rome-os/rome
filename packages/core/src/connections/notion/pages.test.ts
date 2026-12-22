@@ -150,6 +150,40 @@ describe("notionPages", () => {
     expect((await read({ id: "notion-1", act }))?.titles).toEqual(["B"]);
   });
 
+  it("shows the last answer when a newer read fails", async () => {
+    const { read, tick } = setup([
+      listed([page(1, "A", TOP)]),
+      { status: 429, data: { message: "rate limited" } },
+    ]);
+    expect((await read())?.titles).toEqual(["A"]);
+    tick(15_000);
+    expect((await read())?.titles).toEqual(["A"]);
+  });
+
+  it("keeps a newer answer when an older read finishes late", async () => {
+    let clock = 0;
+    const pending: ((value: unknown) => void)[] = [];
+    const act: Act = {
+      operations: () => [],
+      invoke: () =>
+        new Promise((resolve) => {
+          pending.push(resolve);
+        }) as never,
+    };
+    const read = notionPages({ now: () => clock, waitMs: 10 });
+    const look = () => read({ id: "notion-1", act });
+    await look();
+    clock += 15_000;
+    await look();
+    pending[1]?.({ ...listed([page(2, "New", TOP)]), headers: {} });
+    expect((await look())?.titles).toEqual(["New"]);
+    pending[0]?.({ ...listed([page(1, "Old", TOP)]), headers: {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    clock += 15_000;
+    // The next read is slow, so the last answer stands in.
+    expect((await look())?.titles).toEqual(["New"]);
+  });
+
   it("stops waiting on a slow Notion, and shows the answer on the next look", async () => {
     let answer: (value: unknown) => void = () => {};
     const act: Act = {
