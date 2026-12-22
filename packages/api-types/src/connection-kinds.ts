@@ -91,6 +91,9 @@ export interface AccountEntry {
   settingsToCheck?: NeededSetting[];
   /** How to open a chat with the account, where its platform has a link. */
   chatLink?: ChatLink;
+  /** Whether people can reach Rome in chats on the account; absent for one
+   *  that brings no messages. PUT `/api/connections/<id>/channel` changes it. */
+  channelOpen?: boolean;
   /** What the account lets the agent do, for a kind whose lines name the
    *  account, as "Reply when people message @rome_bot". A client shows it
    *  on the account's page instead of the kind's `about`. */

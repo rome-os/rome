@@ -660,8 +660,7 @@ async function main() {
     kindOf: (connectionId: string) => connectionKindOf(connectionRegistry)(connectionId),
     agentOfKind: (kind: string) => agentOfKindIn(connectionRegistry)(kind),
   };
-  // Rome listens to every account, since each one has its kind's agent.
-  const accountListening = new AccountListening();
+  const accountListening = new AccountListening(db);
   // The connection kind a channel name belongs to. Whatever is keyed by connection kind, such
   // as a descriptor or a channel policy, reads it.
   const connectionKindOfChannel = (name: string) => channelRecords.connectionKindOf(name);
@@ -3671,6 +3670,7 @@ async function main() {
       isCloudAuthEnabled,
       loginUsage: usageRecorder,
       connectionRegistry,
+      accountListening,
       setupManager,
       githubAppInstall: readGithubAppInstall,
       // The pages shared with Notion, on its card in Settings only.

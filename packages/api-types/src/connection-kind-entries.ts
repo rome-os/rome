@@ -23,6 +23,9 @@ export interface KindSource {
   id: string | null;
   connectionKind: string;
   kindLabel: string;
+  /** The service the connection reaches, for a kind whose connections reach
+   *  different ones: each service is a tile of its own. */
+  serviceName?: string;
   /** Null for a placeholder, and for a connection with no access. */
   status: ConnectionStatus | null;
   display: Record<
@@ -166,7 +169,10 @@ function startOf(view: KindSource, target: string): ConnectStart {
   return { start: startPath(target) };
 }
 
-function accountOf(view: KindSource & { id: string; status: ConnectionStatus }): AccountEntry {
+function accountOf(
+  view: KindSource & { id: string; status: ConnectionStatus },
+  channelOpen: boolean | undefined,
+): AccountEntry {
   const display = Object.values(view.display).find((entry) => entry !== null) ?? null;
   return {
     id: view.id,
@@ -177,6 +183,7 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     ...(view.checking ? { checking: true as const } : {}),
     ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
     ...(view.chatLink ? { chatLink: view.chatLink } : {}),
+    ...(channelOpen !== undefined ? { channelOpen } : {}),
     ...(view.communities?.length ? { communities: view.communities } : {}),
   };
 }
@@ -204,6 +211,8 @@ export interface KindRules {
   /** Where a kind is finished when not every client can; undefined, any
    *  client does. */
   finishesOn?: (kind: string) => FinishesOn | undefined;
+  /** Whether an account's channel is open; undefined where its kind has none. */
+  channelOpen?: (kind: string, id: string) => boolean | undefined;
 }
 
 /**
@@ -216,10 +225,33 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
   for (const view of views) {
     byKind.set(view.connectionKind, [...(byKind.get(view.connectionKind) ?? []), view]);
   }
-  const accountsOf = (kind: string) => (byKind.get(kind) ?? []).filter(hasAccess).map(accountOf);
+  const accountsOf = (kind: string) =>
+    (byKind.get(kind) ?? [])
+      .filter(hasAccess)
+      .map((view) => accountOf(view, rules.channelOpen?.(kind, view.id)));
   const entries = new Map<string, KindEntry>();
   for (const [kind, kindViews] of byKind) {
-    const accounts = accountsOf(kind);
+    // A kind that reaches several services is a tile per service connected,
+    // and one of its own that connects the next.
+    const services = new Map<string, KindSource[]>();
+    for (const view of kindViews)
+      if (view.serviceName && hasAccess(view))
+        services.set(view.serviceName, [...(services.get(view.serviceName) ?? []), view]);
+    for (const [service, views] of services) {
+      const slug = service.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const icon = serviceIconUrls(`glyph:${slug}`);
+      const own = views.filter(hasAccess).map((view) => accountOf(view, undefined));
+      entries.set(`${kind}:${slug}`, {
+        kind: `${kind}:${slug}`,
+        name: service,
+        icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
+        origin: "rome",
+        status: mostUrgent(own),
+        connect: rules.offers(kind) ? startOf(views[0]!, kind) : null,
+        accounts: own,
+      });
+    }
+    const accounts = services.size > 0 ? [] : accountsOf(kind);
     const offered =
       rules.offers(kind) && !rules.excludesOf(kind).some((other) => accountsOf(other).length > 0);
     if (!offered && accounts.length === 0) continue;

@@ -4,9 +4,12 @@
 // Vocabulary: docs/domains/chats.md#connected-account. Invariants:
 // docs/architecture/channels.md#an-accounts-agent.
 
+import { eq } from "drizzle-orm";
 import type { AgentCatalog } from "../../agent/index.js";
 import type { Account, ChatSettingsSnapshot } from "@rome-os/app-runtime";
 import { isCoreMainAgentId } from "../../apps/artifact-id.js";
+import type { DrizzleDb } from "../../db/index.js";
+import { closedChannels } from "../../db/schema.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { createLogger } from "../../logger.js";
 import type { InboundListening } from "./connection-ports.js";
@@ -85,16 +88,43 @@ export function byAccount(
 }
 
 /**
- * Which accounts Rome listens to, by connection id. Every account is, since
- * the kind of connection decides each account's agent. The inbound ports
- * still ask, until they stop reading it.
+ * Whether an account's channel is open, by connection id: every one is, until
+ * the guardian closes it. Rome neither hears nor records what reaches a closed
+ * one, and learns nothing of it when it opens again.
  */
 export class AccountListening implements InboundListening {
-  listens(_connectionId: string): boolean {
-    return true;
+  readonly #closed: Set<string>;
+  readonly #listeners: ((connectionId: string) => void)[] = [];
+
+  constructor(private readonly db: DrizzleDb) {
+    this.#closed = new Set(
+      db
+        .select()
+        .from(closedChannels)
+        .all()
+        .map((row) => row.connectionId),
+    );
   }
 
-  onChange(_listener: (connectionId: string) => void): void {}
+  listens(connectionId: string): boolean {
+    return !this.#closed.has(connectionId);
+  }
+
+  onChange(listener: (connectionId: string) => void): void {
+    this.#listeners.push(listener);
+  }
+
+  set(connectionId: string, open: boolean): void {
+    if (open === this.listens(connectionId)) return;
+    if (open) {
+      this.db.delete(closedChannels).where(eq(closedChannels.connectionId, connectionId)).run();
+      this.#closed.delete(connectionId);
+    } else {
+      this.db.insert(closedChannels).values({ connectionId }).run();
+      this.#closed.add(connectionId);
+    }
+    for (const listener of this.#listeners) listener(connectionId);
+  }
 }
 
 /**

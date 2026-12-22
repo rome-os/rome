@@ -107,6 +107,9 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   agents: {
     service: "agents",
   },
+  mcp: {
+    service: "mcp",
+  },
 };
 
 // ── ChannelConnectCard ──────────────────────────────────────────────────────

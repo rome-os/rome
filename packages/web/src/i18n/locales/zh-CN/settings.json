@@ -148,6 +148,12 @@
     "discordNote": "Rome 官方 Discord bot 和 Slack app 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”或“连接 Slack”。"
   },
   "connections": {
+    "channel": {
+      "title": "在这里和 Rome 聊天",
+      "open": "Rome 会看到并回复这个账号里的消息。",
+      "closed": "已关闭。Rome 看不到也不回复这里的消息，重新打开后也不会补看。",
+      "failed": "没有改成功，请重试。"
+    },
     "loading": "正在加载连接",
     "errorTitle": "无法加载连接",
     "emptyTitle": "暂无可用连接",
@@ -346,6 +352,16 @@
         "cancelled": "已取消"
       },
       "forms": {
+        "mcp": {
+          "address": {
+            "instructions": "粘贴 MCP 服务器的网址，例如 https://mcp.linear.app/mcp。",
+            "fields": { "url": { "label": "服务器网址" } }
+          },
+          "key": {
+            "instructions": "这个服务器不让 Rome 打开它的登录页。如果它提供访问密钥，请粘贴在这里。",
+            "fields": { "key": { "label": "访问密钥" } }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {

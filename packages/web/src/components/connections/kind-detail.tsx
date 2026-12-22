@@ -14,6 +14,7 @@ import {
   ConnectionHeaderStatus,
   SettingsList,
 } from "@/components/connections/connection-header-status";
+import { ChannelSwitch } from "@/components/connections/channel-switch";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Button } from "@/components/ui/button";
@@ -274,6 +275,7 @@ export function KindDetailPane({
     >
       {notice}
       {shown && <AccountGuide account={shown} kindName={kind.name} />}
+      {shown && <ChannelSwitch account={shown} onRefresh={onRefresh} onFlash={onFlash} />}
       {card ? (
         <ConnectionDetailBody
           key={card.route}

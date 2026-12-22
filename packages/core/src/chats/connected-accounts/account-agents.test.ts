@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelRecord } from "../../db/repositories/channel-records.js";
+import { ConnectionRegistry } from "../../connections/registry.js";
+import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
+import { makePasteTalk } from "../../connections/test-fixtures.js";
+import { createTestDb } from "../../test/db.js";
 import { buildAgent, testAccountLinkOf } from "../../test/helpers.js";
 import {
   AccountListening,
@@ -108,11 +112,24 @@ describe("byChannel", () => {
 });
 
 describe("AccountListening", () => {
-  it("listens to every account", () => {
-    const listening = new AccountListening();
-    for (const id of ["c-feishu-2", "c-telegram-user", "c-email"]) {
-      expect(listening.listens(id)).toBe(true);
-    }
+  it("listens to every account but the closed ones, across a restart", async () => {
+    const { db, close } = createTestDb();
+    const connections = new DrizzleConnectionsRepository(db);
+    const registry = new ConnectionRegistry({ repository: connections });
+    registry.register(makePasteTalk().descriptor);
+    const { id } = await registry.connect("fake-telegram");
+    const listening = new AccountListening(db);
+    const changed: string[] = [];
+    listening.onChange((connectionId) => changed.push(connectionId));
+    expect(listening.listens(id)).toBe(true);
+    listening.set(id, false);
+    listening.set(id, false);
+    expect(listening.listens(id)).toBe(false);
+    expect(new AccountListening(db).listens(id)).toBe(false);
+    listening.set(id, true);
+    expect(new AccountListening(db).listens(id)).toBe(true);
+    expect(changed).toEqual([id, id]);
+    close();
   });
 });
 

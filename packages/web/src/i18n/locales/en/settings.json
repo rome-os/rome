@@ -148,6 +148,12 @@
     "discordNote": "For Rome's own Discord bot and Slack app, connect your account with Connect Discord or Connect Slack under your name in Settings → Team. It needs no code."
   },
   "connections": {
+    "channel": {
+      "title": "Chat with Rome here",
+      "open": "Rome reads and answers messages in this account's chats.",
+      "closed": "Closed. Rome neither reads nor answers messages here, and will not go back to them later.",
+      "failed": "Could not change it. Try again."
+    },
     "loading": "Loading connections",
     "errorTitle": "Connections couldn't be loaded",
     "emptyTitle": "No connections available",
@@ -346,6 +352,16 @@
         "cancelled": "Cancelled"
       },
       "forms": {
+        "mcp": {
+          "address": {
+            "instructions": "Paste the address of the MCP server, such as https://mcp.linear.app/mcp.",
+            "fields": { "url": { "label": "Server address" } }
+          },
+          "key": {
+            "instructions": "This server does not let Rome open its sign-in page. If it gives out access keys, paste one here.",
+            "fields": { "key": { "label": "Access key" } }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {

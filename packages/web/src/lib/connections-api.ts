@@ -245,6 +245,18 @@ export async function disconnectAccount(accountId: string): Promise<TeardownResu
   return teardown(`/api/connections/${encodeURIComponent(accountId)}`);
 }
 
+/** Opens or closes an account's channel. Answers why it did not, or null. */
+export async function setChannelOpen(accountId: string, open: boolean): Promise<string | null> {
+  const response = await fetch(`/api/connections/${encodeURIComponent(accountId)}/channel`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ open }),
+  }).catch(() => null);
+  if (response?.ok) return null;
+  const payload = (await response?.json().catch(() => null)) as { error?: string } | null;
+  return payload?.error ?? "";
+}
+
 async function teardown(url: string): Promise<TeardownResult> {
   const response = await fetch(url, { method: "DELETE" }).catch(() => null);
   if (!response) return { ok: false, error: "Failed to disconnect." };

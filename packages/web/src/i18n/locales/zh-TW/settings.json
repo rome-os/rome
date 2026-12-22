@@ -148,6 +148,12 @@
     "discordNote": "Rome 官方 Discord bot 和 Slack app 的帳號不用驗證碼：在 設定 → 團隊 裡你的名字下面選擇「連線 Discord」或「連線 Slack」。"
   },
   "connections": {
+    "channel": {
+      "title": "在這裡和 Rome 聊天",
+      "open": "Rome 會看到並回覆這個帳號裡的訊息。",
+      "closed": "已關閉。Rome 看不到也不回覆這裡的訊息，重新開啟後也不會補看。",
+      "failed": "沒有改成功，請重試。"
+    },
     "loading": "正在載入連線",
     "errorTitle": "無法載入連線",
     "emptyTitle": "暫無可用連線",
@@ -346,6 +352,16 @@
         "cancelled": "已取消"
       },
       "forms": {
+        "mcp": {
+          "address": {
+            "instructions": "貼上 MCP 伺服器的網址，例如 https://mcp.linear.app/mcp。",
+            "fields": { "url": { "label": "伺服器網址" } }
+          },
+          "key": {
+            "instructions": "這個伺服器不讓 Rome 開啟它的登入頁。如果它提供存取金鑰，請貼在這裡。",
+            "fields": { "key": { "label": "存取金鑰" } }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {

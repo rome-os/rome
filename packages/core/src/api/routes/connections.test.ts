@@ -1154,6 +1154,36 @@ describe("DELETE /connections/:id", () => {
     expect(records.idOf(conn.id)).toBeNull();
   });
 
+  it("closes and opens an account's channel, and leaves the account connected", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalk();
+    registry.register(fixture.descriptor);
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
+    let open = true;
+    const accountListening = {
+      listens: () => open,
+      set: (_id: string, to: boolean) => (open = to),
+    };
+    const app = makeApp(registry, {
+      accountListening: accountListening as unknown as ApiDeps["accountListening"],
+    });
+    const put = (body: unknown, id = conn.id) =>
+      app.request(`/connections/${id}/channel`, {
+        method: "PUT",
+        headers: { ...SAME_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const account = async () =>
+      (await (await app.request("/connections")).json()).kinds[0].accounts[0];
+
+    expect(await account()).toMatchObject({ channelOpen: true });
+    expect((await put({ open: false })).status).toBe(200);
+    expect(await account()).toMatchObject({ channelOpen: false, status: { state: "working" } });
+    expect((await put({ open: "yes" })).status).toBe(400);
+    expect((await put({ open: true }, "nope")).status).toBe(404);
+  });
+
   it("answers a second disconnect of the same account as done", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalk();

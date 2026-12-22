@@ -1544,6 +1544,14 @@ export const connections = sqliteTable("connections", {
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
 });
 
+// The accounts whose channel the guardian closed. No row means open, so an
+// account connected again starts open.
+export const closedChannels = sqliteTable("closed_channels", {
+  connectionId: text("connection_id")
+    .primaryKey()
+    .references(() => connections.id, { onDelete: "cascade" }),
+});
+
 // One row per channel a Connection backs: Rome's presence on a platform, with
 // an id minted once and never changed. The first channel of a connection kind takes
 // the connection kind's name as its id, and later ones get an opaque id. A linkable

@@ -1317,6 +1317,13 @@
       "when": 1797951831151,
       "tag": "0188_connector_names",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "6",
+      "when": 1797952944753,
+      "tag": "0189_closed_channels",
+      "breakpoints": true
     }
   ]
 }

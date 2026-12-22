@@ -272,6 +272,7 @@ function buildConnectionView(
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
+  const serviceName = record?.profile && descriptor?.serviceOf?.(record.profile);
   const settingsToCheck =
     record?.profile && descriptor?.settingsToCheck
       ? descriptor.settingsToCheck(record.profile)
@@ -297,7 +298,8 @@ function buildConnectionView(
     id: conn.id,
     connectionKind: conn.connectionKind,
     label: conn.label,
-    kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
+    kindLabel: serviceName ?? descriptor?.label ?? conn.connectionKind,
+    ...(serviceName ? { serviceName } : {}),
     state: conn.state(),
     grants,
     display,
@@ -555,6 +557,12 @@ async function finishConnectionViews(
   });
 }
 
+/** Whether accounts of a kind bring messages people wrote to Rome. */
+const hasChannel = (descriptor: ConnectionDescriptor | null | undefined) => {
+  const talker = descriptor?.capabilities.talker;
+  return talker !== undefined && talker.receives !== false;
+};
+
 export function connectionsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -586,6 +594,8 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
         excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
         offers: (kind) => offersKind(registry, kind),
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
+        channelOpen: (kind, id) =>
+          hasChannel(registry.getDescriptor(kind)) ? deps.accountListening?.listens(id) : undefined,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(await otherKinds).flat(),
     ];
@@ -616,6 +626,20 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     );
     c.header("Cache-Control", "no-store");
     return c.json({ connection: { ...view, grantDetails: buildGrantDetails(conn, record) } });
+  });
+
+  app.put("/connections/:id/channel", async (c) => {
+    if (!isSameOriginMutationRequest(c.req.raw)) {
+      return c.json({ error: "Cross-site requests are not allowed." }, 403);
+    }
+    const registry = requireConnectionRegistry(deps);
+    const conn = findConnection(registry, c.req.param("id"));
+    if (!conn || !hasChannel(registry.getDescriptor(conn.connectionKind)))
+      return c.json({ error: "This connection has no channel." }, 404);
+    const body = await c.req.json<{ open?: unknown }>().catch(() => null);
+    if (typeof body?.open !== "boolean") return c.json({ error: "open must be a boolean." }, 400);
+    deps.accountListening?.set(conn.id, body.open);
+    return c.json({ ok: true });
   });
 
   app.delete("/connections/:id", async (c) => {

@@ -21,6 +21,7 @@ import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
 import type { NotionPages } from "../connections/notion/pages.js";
+import type { AccountListening } from "../chats/connected-accounts/account-agents.js";
 import type { ConnectionSource } from "./connection-source.js";
 import type { Person } from "../identity/identity.js";
 import type {
@@ -355,6 +356,8 @@ export interface ApiDeps {
   /** Use-side registry. Present but with zero registered descriptors in
    *  this phase — later phases register real integrations and route through it. */
   connectionRegistry?: ConnectionRegistry;
+  /** Which accounts' channels are open. */
+  accountListening?: Pick<AccountListening, "listens" | "set">;
   /** Grant-setup sessions. In-memory, created alongside the
    *  registry; drives the generic setup routes. Present only when the
    *  registry is. */
