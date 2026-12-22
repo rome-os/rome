@@ -6,7 +6,7 @@ import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-fol
 import { conciergeFollowInbox } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import type { Routine } from "../routines/types.js";
-import { type FollowingDeps, startFollowing } from "./following.js";
+import { type FollowingDeps, type FollowItem, startFollowing } from "./following.js";
 import { FOLLOW_SETTINGS_KEY, type FollowSetting, type FollowSettings } from "./follow-settings.js";
 import {
   type ConciergeFollowing,
@@ -2830,6 +2830,115 @@ describe("always-on mail collector", () => {
     rs.useRealTimers();
   });
 
+  it("tells mail held while its connection was broken once, after it is connected again", async () => {
+    rs.useFakeTimers();
+    const catalogRef = { current: mailCatalog() };
+    const s = setup({ catalogRef, collectMail: () => "record" });
+    await s.following().follow({ source: "google" });
+    const working = catalogRef.current;
+    const broken = mailCatalog();
+    broken.watch[0]!.status = "not_connected";
+    delete broken.watch[0]!.account;
+    catalogRef.current = broken;
+    await s.restore();
+    const event = mailEvent({ keep: true, id: "held", kind: "new_mail" });
+    expect(await mailConsumer(s)(event)).toBe("not_yet");
+    await rs.advanceTimersByTimeAsync(60 * 60_000);
+    expect(s.triaged).toEqual([]);
+
+    catalogRef.current = working;
+    const asked = s.kicks.length;
+    await s.restore();
+    // Connecting again asks for what waits at once, and a repeat adds nothing.
+    expect(s.kicks.length).toBe(asked + 1);
+    expect(await mailConsumer(s)(event)).toBe("taken");
+    expect(await mailConsumer(s)(event)).toBe("taken");
+    await rs.advanceTimersByTimeAsync(10 * 60_000);
+    expect(s.triaged).toEqual([["held"]]);
+    expect(s.turns).toHaveLength(1);
+    s.stop();
+    rs.useRealTimers();
+  });
+
+  it("goes on with a mailbox followed in the older form, and leaves another mailbox's mail out", async () => {
+    rs.useFakeTimers();
+    const catalogRef = { current: mailCatalog() };
+    const s = setup({ catalogRef, collectMail: () => "record" });
+    s.settings.set("conciergeFollowing", {
+      digestTimes: ["09:00", "18:00"],
+      quietHours: null,
+      follows: [
+        {
+          source: "google",
+          target: "me@example.com",
+          account: "me@example.com",
+          kinds: ["new_mail"],
+          options: {},
+          preference: "Not CI mail.",
+          chat: "calendar",
+          owner: "guardian",
+          createdAt: 1,
+        },
+      ],
+    });
+    await mailConsumer(s)(mailEvent({ keep: true, id: "m1", kind: "new_mail" }));
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.turnChats).toEqual(["calendar"]);
+    expect(JSON.parse(s.prompts[0]!.split("\n\n")[2]!).follows).toEqual([
+      {
+        source: "google",
+        target: "me@example.com",
+        options: ["Mail sent to: Me, or with me in cc"],
+        preference: "Not CI mail.",
+      },
+    ]);
+
+    // Connecting another mailbox tells nothing of it until it is followed, which keeps the words.
+    catalogRef.current = mailCatalog();
+    catalogRef.current.watch[0]!.account = "new@example.com";
+    await s.restore();
+    const other = (id: string) =>
+      mailEvent({ keep: true, id, kind: "new_mail", emailAddress: "new@example.com" });
+    await mailConsumer(s)(other("n1"));
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged).toEqual([["m1"]]);
+    expect(await s.following().follow({ source: "google" })).toMatchObject({
+      target: "new@example.com",
+      preference: "Not CI mail.",
+      chat: { id: "calendar" },
+    });
+    await mailConsumer(s)(other("n2"));
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged).toEqual([["m1"], ["n2"]]);
+
+    // Their own words take the place of the default line, which they may contradict.
+    await s.following().configure({ source: "google", preference: "Only mail to me, not cc." });
+    await mailConsumer(s)(other("n3"));
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(JSON.parse(s.prompts[2]!.split("\n\n")[2]!).follows).toEqual([
+      {
+        source: "google",
+        target: "new@example.com",
+        options: [],
+        preference: "Only mail to me, not cc.",
+      },
+    ]);
+    s.stop();
+    rs.useRealTimers();
+  });
+
+  it("has no options for a collected source, and turns it off by its kind", async () => {
+    const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
+    await s.following().follow({ source: "google" });
+    await expect(
+      s.following().configure({ source: "google", options: { recipients: "to" } }),
+    ).rejects.toThrow('google has no option "recipients"');
+    expect(
+      await s.following().configure({ source: "google", kinds: { new_mail: false } }),
+    ).toMatchObject({ state: "off" });
+    s.stop();
+  });
+
   describe("a restart before triage", () => {
     beforeEach(() => {
       rs.useFakeTimers();
@@ -3091,6 +3200,74 @@ describe("always-on mail collector", () => {
     expect(s.topics.has(MAIL_EVENT)).toBe(false);
     await s.following().follow({ source: "google", target: account });
     expect(keys(s).some((key) => key?.startsWith("concierge-follow:google:"))).toBe(true);
+    s.stop();
+  });
+});
+
+/** What a source in core, such as the phone's calendar, needs: no service, connection or mail is set up. */
+describe("a source that core sends from", () => {
+  beforeEach(() => {
+    rs.useFakeTimers();
+  });
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+  const NOTHING: ProviderSources = { services: [], watch: [] };
+  const start = async (
+    options: Parameters<typeof setup>[0] = {},
+    first = { now: true, digest: true },
+  ) => {
+    const s = setup({ catalog: NOTHING, ...options });
+    await s.core.register("calendar", "Calendar", first);
+    return s;
+  };
+  const meeting = (at: string): FollowItem => ({
+    id: `calendar:standup:${at}`,
+    kind: "Event moved",
+    title: `Standup, ${at}`,
+  });
+  const batch = () => rs.advanceTimersByTimeAsync(5 * 60_000);
+
+  it("is told as it asks at first, and as the guardian says after that", async () => {
+    const before = await start({}, { now: false, digest: true });
+    expect(await before.core.send("calendar", [meeting("10:00")])).toBe(1);
+    await batch();
+    expect(before.triaged).toEqual([["calendar:standup:10:00"]]);
+    // In the digest only: no turn of its own.
+    expect(before.turns).toEqual([]);
+    expect(await before.items.owedToDigest()).toHaveLength(1);
+
+    const own = async (s: ReturnType<typeof setup>) =>
+      (
+        (await s.action("core:concierge_following_list").execute({}, {} as never)) as {
+          data: { own?: unknown[] };
+        }
+      ).data.own;
+    expect(await own(before)).toMatchObject([
+      { source: "calendar", label: "Calendar", on: true, now: false, digest: true },
+    ]);
+    await before.following().configure({ source: "calendar", preference: "Only with others." });
+    await before.following().unfollow("calendar", "");
+    before.crash();
+
+    // Turned off stays off across a boot, and on again keeps the words.
+    const s = await start({ after: before }, { now: false, digest: true });
+    expect(await s.core.send("calendar", [meeting("11:00")])).toBe(0);
+    expect(await s.following().follow({ source: "calendar" })).toMatchObject({
+      state: "active",
+      preference: "Only with others.",
+      delivery: { now: false, digest: true },
+    });
+    expect(await s.core.send("calendar", [meeting("11:00")])).toBe(1);
+    s.stop();
+  });
+
+  it("is the guardian's alone", async () => {
+    const s = await start();
+    await expect(s.following().follow({ source: "calendar" }, "visitor:ann")).rejects.toThrow(
+      /cannot follow "calendar"/,
+    );
+    expect(await s.following().ownSources("visitor:ann")).toEqual([]);
     s.stop();
   });
 });

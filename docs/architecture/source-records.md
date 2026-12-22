@@ -4,7 +4,7 @@
 
 Every connected Gmail and Outlook mailbox is collected, even when nobody follows it.
 Turning alerts off does not stop collection, which mail lookups use. Disconnecting removes that connection's collected records.
-The collector stores metadata before handing the same normalized event to Following.
+The collector stores metadata before handing the same normalized event to Following's [service follows](concierge-following.md).
 Following's decisions, including ignore, never decide what the collector retains.
 The watch catalog declares collection capability, so Following does not branch on service names.
 

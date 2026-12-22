@@ -280,18 +280,12 @@ function attr(value: string): string {
 const text = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-type KindLabelLookup = (source: string, kind: string) => string | undefined;
-
-function itemTag(
-  item: ConciergeFollowItemRow,
-  markImportant = false,
-  kindLabel?: KindLabelLookup,
-): string {
+function itemTag(item: ConciergeFollowItemRow, markImportant = false): string {
   const attrs = [
     `source="${attr(item.source)}"`,
     `target="${attr(item.target)}"`,
     ...(item.recordKey ? [`record_key="${attr(item.recordKey)}"`] : []),
-    `kind="${attr(kindLabel?.(item.source, item.kind) ?? item.kind)}"`,
+    `kind="${attr(item.kind)}"`,
     ...(markImportant && item.decision === "important" ? ['important="true"'] : []),
     ...(item.url ? [`url="${attr(item.url)}"`] : []),
   ].join(" ");
@@ -329,12 +323,11 @@ export function renderImportantTurn(
   items: ConciergeFollowItemRow[],
   held: boolean,
   now: string,
-  kindLabel?: KindLabelLookup,
 ): string {
   return [
     `<external_events untrusted="true" delivery="important"${held ? ' held="quiet_hours"' : ""} now="${attr(now)}">`,
     FENCE_NOTE,
-    ...items.map((item) => itemTag(item, false, kindLabel)),
+    ...items.map((item) => itemTag(item)),
     "</external_events>",
   ].join("\n");
 }
@@ -345,24 +338,20 @@ export function renderImportantTurn(
  * lines of the rest per source and kind and counts the others, so the
  * conversation is not flooded.
  */
-export function renderDigestTurn(
-  items: ConciergeFollowItemRow[],
-  now: string,
-  kindLabel?: KindLabelLookup,
-): string {
+export function renderDigestTurn(items: ConciergeFollowItemRow[], now: string): string {
   return [
     `<external_events untrusted="true" delivery="digest" count="${items.length}" now="${attr(now)}">`,
     FENCE_NOTE,
-    ...digestLines(items, kindLabel),
+    ...digestLines(items),
     "</external_events>",
   ].join("\n");
 }
 
 /** The digest lines of one chat: important first, then a bounded few per source and kind. */
-function digestLines(items: ConciergeFollowItemRow[], kindLabel?: KindLabelLookup): string[] {
+function digestLines(items: ConciergeFollowItemRow[]): string[] {
   const important = items.filter((item) => item.decision === "important");
   const rest = items.filter((item) => item.decision !== "important");
-  const lines = important.map((item) => itemTag(item, true, kindLabel));
+  const lines = important.map((item) => itemTag(item, true));
   const groups = new Map<string, ConciergeFollowItemRow[]>();
   for (const item of rest) {
     const key = `${item.source}\u0000${item.kind}`;
@@ -374,11 +363,11 @@ function digestLines(items: ConciergeFollowItemRow[], kindLabel?: KindLabelLooku
     if (!first) continue;
     const room = items.length <= MAX_DIGEST_LINES ? group.length : DIGEST_LINES_PER_GROUP;
     const take = Math.min(room, Math.max(0, MAX_DIGEST_LINES - shown), group.length);
-    lines.push(...group.slice(0, take).map((item) => itemTag(item, false, kindLabel)));
+    lines.push(...group.slice(0, take).map((item) => itemTag(item)));
     shown += take;
     if (group.length > take) {
       lines.push(
-        `<more source="${attr(first.source)}" kind="${attr(kindLabel?.(first.source, first.kind) ?? first.kind)}" count="${group.length - take}"/>`,
+        `<more source="${attr(first.source)}" kind="${attr(first.kind)}" count="${group.length - take}"/>`,
       );
     }
   }

@@ -80,7 +80,11 @@ const oneKind = (items: readonly { kind: string }[]): string | null =>
  * outside Rome: triage judges them and never follows them.
  */
 export interface FollowItem {
-  /** Names this one thing for good: an id sent again is ignored. */
+  /**
+   * Names this one thing for good, among those of every source, so it starts
+   * with the source's name. An id sent again is ignored: a change worth telling
+   * is a thing of its own, with its own id.
+   */
   id: string;
   /** What it is, in a few words a person reads, such as "New mail". */
   kind: string;
@@ -109,6 +113,15 @@ export interface Following {
    * safe to send again. Answers how many were new to someone.
    */
   send(source: string, items: readonly FollowItem[], owner?: ConciergeOwner): Promise<number>;
+  /**
+   * Names a source that core itself sends from, which no service lists. The
+   * first time, it is turned on for the guardian, told as `first` says, so
+   * they can change it or turn it off as any follow. Call it at each boot,
+   * before the first `send`.
+   */
+  register(source: string, label: string, first: ConciergeFollowDelivery): Promise<void>;
+  /** The labels of the sources `register` named. */
+  registered: ReadonlyMap<string, string>;
   store: FollowStore;
   /** Makes the digest routines match who follows what, after a change of either. */
   syncDigest(): Promise<void>;
@@ -188,7 +201,7 @@ const everySetting = (stored: StoredFollowing): [ConciergeOwner, FollowSetting][
   );
 
 /** `stored` with each setting `change` answers another for changed. */
-export const withSettings = (
+const withSettings = (
   stored: StoredFollowing,
   change: (setting: FollowSetting, owner: ConciergeOwner) => FollowSetting,
 ): StoredFollowing => ({
@@ -203,6 +216,26 @@ export const withSettings = (
   ),
 });
 
+/** Turning Following's routines on and off, as their rows say. */
+export function routineControls(deps: Pick<FollowingDeps, "routines" | "routineEngine">) {
+  const reactivate = async (id: string) => {
+    await deps.routineEngine.deactivate(id);
+    const row = await deps.routines.findById(id);
+    if (row?.enabled) await deps.routineEngine.activate(toRoutine(row));
+  };
+
+  const removeRoutine = async (id: string) => {
+    const result = await deps.routines.deleteIfNoActiveRuns(id);
+    if (result.status === "active-runs") {
+      // A run is in flight; turn it off now, so it is gone for every later event.
+      await deps.routines.update(id, { enabled: false });
+    }
+    await deps.routineEngine.deactivate(id);
+  };
+
+  return { reactivate, removeRoutine };
+}
+
 /** Starts triage, delivery and the digests. */
 export function startFollowing(service: ConciergeService, deps: FollowingDeps): Following {
   const now = deps.now ?? (() => Date.now());
@@ -211,7 +244,6 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
   const outsideAction = AsyncLocalStorage.snapshot();
   const store = createFollowStore(deps.settings);
   const readStored = store.read;
-
   const writeStored = store.write;
 
   /** The setting a kept item is under, or undefined once its source is followed no more. */
@@ -650,20 +682,7 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
       log.warn("digest routines not synced", { error: messageOf(error) }),
     );
 
-  const reactivate = async (id: string) => {
-    await deps.routineEngine.deactivate(id);
-    const row = await deps.routines.findById(id);
-    if (row?.enabled) await deps.routineEngine.activate(toRoutine(row));
-  };
-
-  const removeRoutine = async (id: string) => {
-    const result = await deps.routines.deleteIfNoActiveRuns(id);
-    if (result.status === "active-runs") {
-      // A run is in flight; turn it off now, so it is gone for every later event.
-      await deps.routines.update(id, { enabled: false });
-    }
-    await deps.routineEngine.deactivate(id);
-  };
+  const { reactivate, removeRoutine } = routineControls(deps);
 
   deps.actions.register({
     config: {
@@ -796,12 +815,29 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return received;
   };
 
+  const registered = new Map<string, string>();
+  const register: Following["register"] = async (source, label, first) => {
+    registered.set(source, label);
+    await store.exclusive(async () => {
+      const stored = await readStored();
+      const mine = stored.follows[GUARDIAN_OWNER];
+      if (mine?.[source]) return;
+      const setting: FollowSetting = { ...first, preference: null, chat: null, createdAt: now() };
+      await writeStored({
+        ...stored,
+        follows: { ...stored.follows, [GUARDIAN_OWNER]: { ...mine, [source]: setting } },
+      });
+    });
+  };
+
   // Items and important ones owed from before a restart.
   batcher.resumeIn(BOOT_DELIVERY_DELAY_MS);
   delivery.deliverIn(BOOT_DELIVERY_DELAY_MS);
 
   return {
     send,
+    register,
+    registered,
     store,
     syncDigest,
     rules: async (owner = GUARDIAN_OWNER) => rulesOf(await readStored(), owner),
