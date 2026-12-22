@@ -2132,7 +2132,7 @@ export class ConciergeService {
   /**
    * The depth task chat `chatId` runs at from its next turn, read back from
    * the effort it stores and the model Rome chose for it, including a saved
-   * Opus version from the depth's list. Null when none matches or more
+   * Opus or Sonnet version from the depth's list. Null when none matches or more
    * than one does, as for a model its owner picked at medium effort.
    */
   async taskDepthOf(chatId: string): Promise<TaskDepth | null> {

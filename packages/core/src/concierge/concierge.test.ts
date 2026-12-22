@@ -8486,7 +8486,7 @@ describe("Concierge provider recovery", () => {
     const { s } = await prepared({ delay: async () => {} });
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       TOPIC_CHAT,
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
       "auto",
     );
     s.onBackendTurn(() => {
@@ -8508,7 +8508,7 @@ describe("Concierge provider recovery", () => {
     await s.settle();
     expect(s.backendTurns.at(-1)).toMatchObject({ threadId: TOPIC_CHAT });
     expect(s.sessions.get(TOPIC_CHAT)).toMatchObject({
-      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelection: "anthropic/claude-sonnet-5-6",
     });
     // The topic chat left Sonnet; the main chat may still move to it.
     expect(

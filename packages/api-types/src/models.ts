@@ -176,6 +176,7 @@ const HISTORICAL_MODEL_NAMES: Record<string, string> = {
   "claude-sonnet-4-6": "Sonnet 4.6",
   "claude-sonnet-4-5": "Sonnet 4.5",
   "claude-haiku-4-5": "Haiku 4.5",
+  "claude-fable-5-2": "Fable 5.2",
   "claude-fable-5-1": "Fable 5.1",
   "claude-fable-5[1m]": "Fable 5",
   "gpt-5.5": "GPT-5.5",
