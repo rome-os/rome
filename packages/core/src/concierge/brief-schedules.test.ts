@@ -434,6 +434,22 @@ describe("a digest whose times fit no brief", () => {
     expect((await daily(s, "visitor:ann")).trigger).toMatchObject({ tzid: "Europe/London" });
   });
 
+  it("passes over a digest that runs at no time of day", async () => {
+    const manual = { type: "manual" } as const;
+    const alone = setup();
+    await alone.routines.update(await alone.digest("09:00"), { trigger: manual });
+    await alone.schedules.prepare([]);
+    await alone.schedules.apply();
+    expect((await daily(alone)).enabled).toBe(false);
+    expect(await digestsLeft(alone)).toEqual([]);
+
+    const beside = setup();
+    await beside.routines.update(await beside.digest("09:00"), { trigger: manual });
+    await beside.digest("07:30");
+    const state = await beside.schedules.prepare([]);
+    expect(state.owners.guardian).toMatchObject({ times: ["07:30"], enabled: true });
+  });
+
   it("does not count the zone of a paused time", async () => {
     const s = setup();
     await s.digest("08:00", true, { tzid: "Asia/Tokyo", tzMode: "fixed" });
