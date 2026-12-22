@@ -177,7 +177,7 @@ export class ActionExecutionsRepository {
     });
   }
 
-  /** The arguments of each run of `actionNames` that began at `since` or later and succeeded. */
+  /** The arguments of each run of `actionNames` that began at `since` or later and succeeded, oldest first. */
   async argsOfSucceeded(actionNames: string[], since: Date): Promise<unknown[]> {
     const rows = await this.db
       .select({ args: actionExecutions.args })
@@ -191,7 +191,8 @@ export class ActionExecutionsRepository {
           inArray(actionExecutions.actionName, actionNames),
           eq(actionExecutions.status, "success"),
         ),
-      );
+      )
+      .orderBy(asc(actionExecutions.startedAt));
     return rows.map((row) => row.args);
   }
 
