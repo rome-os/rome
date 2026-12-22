@@ -60,56 +60,46 @@ describe("Gmail pull", () => {
   });
 
   it("searches kept mail of any age, and tells sent and archived mail from the inbox", async () => {
-    const request = rs.fn(async (_path: string, query?: Record<string, string | number>) => {
-      const q = String(query?.q);
-      const ids = q.startsWith("in:inbox")
-        ? ["b", "a"]
-        : q.startsWith("in:sent")
-          ? ["c", "a"]
-          : ["d", "c", "b", "a"];
-      return { status: 200, data: { messages: ids.map((id) => ({ id })) }, headers: {} };
+    const { pull, request } = pullOf({
+      "/messages": {
+        data: { messages: ["d", "gone", "c", "b"].map((id) => ({ id })), nextPageToken: "p2" },
+      },
+      "/messages/d": { data: message({ id: "d", labelIds: [], internalDate: "12000" }) },
+      "/messages/gone": 404,
+      "/messages/c": { data: message({ id: "c", labelIds: ["SENT"], internalDate: "11000" }) },
+      "/messages/b": { data: message({ id: "b", internalDate: "10500" }) },
     });
-    const pull = gmailPull(request, new GmailUsage());
     const find = { words: 'offer "start date" re:hi OR', from: "Ana ana@x.io", since: 10_500 };
-    const { refs, next } = await pull.list({ find, limit: 3, signal });
+    const { refs, next } = await pull.list({ find, limit: 4, cursor: "p1", signal });
     expect(refs.map(({ id, state }) => [id, state])).toEqual([
       ["d", ["not-in-inbox"]],
       ["c", ["not-in-inbox", "sent"]],
       ["b", []],
     ]);
-    expect(next).toBe("b");
-    const q = 'offer "start date" "re:hi" "OR" from:(Ana "ana@x.io") -in:drafts -in:chats after:9';
-    expect(request.mock.calls.map(([, query]) => query?.q)).toEqual([
-      q,
-      `in:inbox ${q}`,
-      `in:sent ${q}`,
-    ]);
-  });
-
-  it("pages a search on from the second of the last mail, past the mails before it", async () => {
-    const { pull, request } = pullOf({
-      "/messages/b": { data: message({ internalDate: "9500" }) },
-      "/messages": { data: { messages: [{ id: "x" }, { id: "b" }, { id: "a" }] } },
+    expect(refs[0]?.item).toMatchObject({ id: "d", title: "Hello there" });
+    expect(next).toBe("p2");
+    expect(request.mock.calls.find(([path]) => path.endsWith("/messages"))?.[1]).toEqual({
+      q: 'offer "start date" "re:hi" "OR" from:(Ana "ana@x.io") -in:drafts -in:chats after:9',
+      maxResults: 4,
+      pageToken: "p1",
     });
-    const page = await pull.list({ find: { words: "hi" }, cursor: "b", signal });
-    expect(page.refs.map(({ id }) => id)).toEqual(["a"]);
-    expect(page.next).toBeUndefined();
-    expect(request.mock.calls[1]?.[1]?.q).toBe("hi -in:drafts -in:chats before:10");
   });
 
   it("lists a conversation newest first, without its drafts and deleted mail", async () => {
     const messages = [
-      { id: "a", labelIds: ["SENT"], internalDate: "1000" },
-      { id: "b", labelIds: ["INBOX"], internalDate: "2000" },
-      { id: "c", labelIds: ["TRASH"], internalDate: "3000" },
-      { id: "d", labelIds: ["DRAFT"], internalDate: "4000" },
+      message({ id: "a", labelIds: ["SENT"], internalDate: "1000" }),
+      message({ id: "b", labelIds: ["INBOX"], internalDate: "2000" }),
+      message({ id: "c", labelIds: ["TRASH"], internalDate: "3000" }),
+      message({ id: "d", labelIds: ["DRAFT"], internalDate: "4000" }),
     ];
     const { pull } = pullOf({ "/threads/t1": { data: { messages } }, "/threads/none": 404 });
-    const { refs } = await pull.list({ find: { thread: "t1" }, signal });
-    expect(refs.map(({ id, state }) => [id, state])).toEqual([
-      ["b", []],
+    const first = await pull.list({ find: { thread: "t1" }, limit: 1, signal });
+    expect(first.refs.map(({ id, state }) => [id, state])).toEqual([["b", []]]);
+    const rest = await pull.list({ find: { thread: "t1" }, limit: 1, cursor: first.next, signal });
+    expect(rest.refs.map(({ id, state }) => [id, state])).toEqual([
       ["a", ["not-in-inbox", "sent"]],
     ]);
+    expect(rest.next).toBeUndefined();
     expect(await pull.list({ find: { thread: "none" }, signal })).toEqual({ refs: [] });
   });
 

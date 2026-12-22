@@ -98,6 +98,26 @@ describe("Outlook pull", () => {
     expect(query?.$filter).toBeUndefined();
   });
 
+  it("says when Graph ended a search at its maximum, whatever was left of it", async () => {
+    let link: string | undefined = "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=x";
+    const { pull, request } = pullOf(() => ({
+      value: Array.from({ length: 500 }, (_, n) =>
+        message(`m${n}`, { parentFolderId: "id-deleteditems" }),
+      ),
+      ...(link ? { "@odata.nextLink": link } : {}),
+    }));
+    const find = { words: "hi" };
+    const first = await pull.list({ find, signal });
+    expect(first.cutOff).toBeUndefined();
+    link = undefined;
+    expect(await pull.list({ find, cursor: first.next, signal })).toEqual({
+      refs: [],
+      cutOff: true,
+    });
+    expect(request.mock.calls.at(-1)?.[1]).toEqual({ $skiptoken: "x" });
+    expect((await pull.list({ find, signal })).cutOff).toBeUndefined();
+  });
+
   it("lists a conversation by its id", async () => {
     const { pull, request } = pullOf(() => ({ value: [message("a")] }));
     await pull.list({ find: { thread: "t'1" }, signal });

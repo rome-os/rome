@@ -40,7 +40,7 @@ export interface PullRef {
   version: string;
   /** What was so when it was listed and may change, such as `not-in-inbox` or `sent`. */
   state: string[];
-  /** Its content, from a service whose list carries it. */
+  /** Its content, from a service whose list carries it. A search always has it. */
   item?: Item;
 }
 
@@ -68,12 +68,19 @@ export type PullAsk = {
   signal: AbortSignal;
 } & ((PullWindow & { find?: undefined }) | { find: PullSearch });
 
+export interface PullPage {
+  refs: PullRef[];
+  next?: string;
+  /** The service stopped at its own maximum, so older matches may be missing. */
+  cutOff?: boolean;
+}
+
 export interface Pull {
   /** What came in from `since` to `until`, in no promised order, or what `find`
    *  matches, newest first and with what the person sent. One that moves while
    *  the pages are read may be listed twice. A page can be empty and still name
    *  a `next`. */
-  list(ask: PullAsk): Promise<{ refs: PullRef[]; next?: string }>;
+  list(ask: PullAsk): Promise<PullPage>;
   /** The content of each id, without the ones the service no longer has. */
   read(ids: readonly string[], signal: AbortSignal, opts?: { body?: boolean }): Promise<Item[]>;
   /**

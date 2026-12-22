@@ -1,5 +1,5 @@
 // Gmail's mail as Items. A list gives only ids, so each message is read by
-// itself, and more lists tell where it is. Contract: docs/architecture/pull.md.
+// itself. Contract: docs/architecture/pull.md.
 
 import { gmailBody } from "../mail-body.js";
 import {
@@ -19,6 +19,7 @@ import {
   type Item,
   type Pull,
   type PullAsk,
+  type PullPage,
   type PullRef,
   type PullSearch,
 } from "../pull.js";
@@ -28,6 +29,9 @@ import { FULL_MESSAGE_UNITS, MESSAGE_UNITS, type GmailUsage } from "./usage.js";
 const BASE = "/gmail/v1/users/me";
 /** As many as Gmail lists at once. */
 const PAGE = 500;
+/** A search reads each match, and Gmail refuses too many calls at the same time. */
+const SEARCH_PAGE = 100;
+const AT_ONCE = 10;
 
 /** The inbox comes first, then received mail that is outside it. The query each
  *  was found by tells its state, which a list of ids does not. */
@@ -56,6 +60,7 @@ const unescape = (text: unknown) =>
 interface Message {
   id?: string;
   threadId?: string;
+  labelIds?: string[];
   internalDate?: string;
   snippet?: string;
   payload?: Parameters<typeof gmailBody>[0] & { headers?: unknown };
@@ -124,96 +129,78 @@ export function gmailPull(
     (address ??= (
       await get<{ emailAddress: string }>("/profile", undefined, signal)
     )?.emailAddress.toLowerCase());
-  const refOf = (id: string, inInbox: boolean, sent: boolean): PullRef => ({
-    id,
-    version: "1",
-    state: [...(inInbox ? [] : ["not-in-inbox"]), ...(sent ? ["sent"] : [])],
-  });
-
-  /** The conversation newest first, with where each mail is. */
-  const conversation = async (
-    { thread = "", ...window }: PullSearch,
-    signal: AbortSignal,
-  ): Promise<PullRef[]> => {
-    const found = await get<{
-      messages?: { id: string; labelIds?: string[]; internalDate: string }[];
-    }>(
-      `/threads/${encodeURIComponent(thread)}`,
-      { format: "minimal", fields: "messages(id,labelIds,internalDate)" },
-      signal,
-    );
-    return (found?.messages ?? [])
-      .filter(
-        ({ labelIds = [], internalDate }) =>
-          inWindow(Number(internalDate), window) &&
-          !labelIds.some((label) => NOT_KEPT.includes(label)),
-      )
-      .map(({ id, labelIds = [] }) =>
-        refOf(id, labelIds.includes("INBOX"), labelIds.includes("SENT")),
-      )
-      .reverse();
+  /** A match with its content and where it is, or nothing when nobody kept it. */
+  const matchOf = (message: Message, mine: string, find: PullSearch): PullRef[] => {
+    const { id = "", labelIds = [], internalDate } = message;
+    if (!inWindow(Number(internalDate), find) || labelIds.some((label) => NOT_KEPT.includes(label)))
+      return [];
+    const state = [
+      ...(labelIds.includes("INBOX") ? [] : ["not-in-inbox"]),
+      ...(labelIds.includes("SENT") ? ["sent"] : []),
+    ];
+    return [{ id, version: "1", state, item: itemOf(id, message, mine, false) }];
   };
 
-  /** The newest matches up to `cursor`'s own second, with where each mail is. */
-  const matches = async (
-    { words, from, since, until }: PullSearch,
-    { cursor, signal }: PullAsk,
-  ): Promise<{ refs: PullRef[]; more: boolean }> => {
-    let before = until === undefined ? undefined : Math.floor(until / 1000);
-    if (cursor) {
-      const last = await get<Message>(
-        `/messages/${encodeURIComponent(cursor)}`,
-        { format: "minimal" },
+  const search = async (
+    find: PullSearch,
+    { limit = SEARCH_PAGE, cursor, signal }: PullAsk,
+  ): Promise<PullPage> => {
+    const mine = (await me(signal)) ?? "";
+    if (find.thread) {
+      const thread = await get<{ messages?: Message[] }>(
+        `/threads/${encodeURIComponent(find.thread)}`,
+        { format: "metadata" },
         signal,
       );
-      if (!last) throw new PullFailed("Gmail", 404);
-      before = Math.floor(Number(last.internalDate) / 1000) + 1;
+      const mails = (thread?.messages ?? [])
+        .flatMap((message) => matchOf(message, mine, find))
+        .reverse();
+      const start = Number(cursor ?? 0);
+      const end = start + limit;
+      return {
+        refs: mails.slice(start, end),
+        ...(end < mails.length ? { next: String(end) } : {}),
+      };
     }
+    const { words, from, since, until } = find;
     const q = [
       words && searchTerms(words),
       from && `from:(${searchTerms(from)})`,
       KEPT,
       // Gmail leaves out the second `after` names, and finds nothing after 0.
       since && since >= 2000 && `after:${Math.floor(since / 1000) - 1}`,
-      before !== undefined && `before:${before}`,
+      until !== undefined && `before:${Math.floor(until / 1000)}`,
     ]
       .filter(Boolean)
       .join(" ");
-    const listed = async (place: string) => {
-      const page = await get<{ messages?: { id: string }[]; nextPageToken?: string }>(
-        "/messages",
-        { q: place + q, maxResults: PAGE },
-        signal,
-      );
-      if (!page) throw new PullFailed("Gmail", 404);
-      return { ids: (page.messages ?? []).map(({ id }) => id), more: !!page.nextPageToken };
-    };
-    // The newest 500 in the inbox hold every inbox mail among the newest 500 of
-    // all, and the same goes for sent mail.
-    const [all, inbox, sent] = await Promise.all([
-      listed(""),
-      listed("in:inbox "),
-      listed("in:sent "),
-    ]);
-    const [inInbox, isSent] = [new Set(inbox.ids), new Set(sent.ids)];
-    return {
-      refs: all.ids.map((id) => refOf(id, inInbox.has(id), isSent.has(id))),
-      more: all.more,
-    };
+    const page = await get<{ messages?: { id: string }[]; nextPageToken?: string }>(
+      "/messages",
+      {
+        q,
+        maxResults: Math.min(limit, SEARCH_PAGE),
+        ...(cursor ? { pageToken: cursor } : {}),
+      },
+      signal,
+    );
+    if (!page) throw new PullFailed("Gmail", 404);
+    const ids = (page.messages ?? []).map(({ id }) => id);
+    const refs: PullRef[] = [];
+    for (let start = 0; start < ids.length; start += AT_ONCE) {
+      const read = ids
+        .slice(start, start + AT_ONCE)
+        .map((id) =>
+          get<Message>(`/messages/${encodeURIComponent(id)}`, { format: "metadata" }, signal),
+        );
+      for (const message of await Promise.all(read))
+        if (message) refs.push(...matchOf(message, mine, find));
+    }
+    return { refs, ...(page.nextPageToken ? { next: page.nextPageToken } : {}) };
   };
 
   return {
     async list(ask) {
       const { limit = PAGE, cursor, signal } = ask;
-      if (ask.find) {
-        const { refs, more } = ask.find.thread
-          ? { refs: await conversation(ask.find, signal), more: false }
-          : await matches(ask.find, ask);
-        const start = cursor ? refs.findIndex(({ id }) => id === cursor) + 1 : 0;
-        const page = refs.slice(start, start + limit);
-        const next = more || refs.length > start + limit ? page.at(-1)?.id : undefined;
-        return { refs: page, ...(next ? { next } : {}) };
-      }
+      if (ask.find) return search(ask.find, ask);
       const { since, until } = ask;
       const [, name = "inbox", pageToken] = /^(inbox|elsewhere):(.*)$/.exec(cursor ?? "") ?? [];
       const place = PLACES[name as keyof typeof PLACES];

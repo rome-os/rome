@@ -36,6 +36,9 @@ const SELECT = [
 ].join(",");
 /** Folders whose mail nobody kept. */
 const NOT_KEPT = ["deleteditems", "junkemail"];
+/** Graph ends a `$search` here, without a word:
+ *  https://learn.microsoft.com/en-us/graph/search-query-parameter */
+const SEARCH_MAX = 1000;
 const DAY_MS = 24 * 60 * 60_000;
 
 type Query = Record<string, string>;
@@ -177,10 +180,14 @@ export function outlookPull(
         !isDraft &&
         !notKept.includes(parentFolderId) &&
         (ask.find ? inWindow(Date.parse(receivedDateTime), ask.find) : parentFolderId !== sent);
+      // The cursor is Graph's own, with how many matches the pages before it held.
+      const rest = new URLSearchParams(cursor);
+      const before = Number(rest.get("seen"));
+      rest.delete("seen");
       const page = await get<{ value?: Message[]; "@odata.nextLink"?: string }>(
         "/messages",
         cursor
-          ? Object.fromEntries(new URLSearchParams(cursor))
+          ? Object.fromEntries(rest)
           : {
               $select: SELECT,
               ...queryOf(ask.find ?? ask),
@@ -190,7 +197,11 @@ export function outlookPull(
       );
       // Graph also answers 404 for a whole mailbox it cannot serve.
       if (!page) throw new PullFailed("Outlook", 404);
-      const next = page["@odata.nextLink"];
+      const link = page["@odata.nextLink"];
+      const next = link ? new URL(link).searchParams : undefined;
+      const seen = before + (page.value?.length ?? 0);
+      next?.set("seen", String(seen));
+      const searched = ask.find?.words || ask.find?.from;
       return {
         refs: (page.value ?? []).filter(listed).map((message) => ({
           id: message.id,
@@ -203,7 +214,8 @@ export function outlookPull(
           ],
           item: itemOf(message, mine, false),
         })),
-        ...(next ? { next: new URL(next).search.slice(1) } : {}),
+        ...(next ? { next: next.toString() } : {}),
+        ...(searched && !next && seen >= SEARCH_MAX ? { cutOff: true } : {}),
       };
     },
 

@@ -9,7 +9,7 @@ A connection that can pull has two operations, and every service answers them in
 - `list` answers what came in from one time to another, or what a [search](#a-search-covers-kept-mail-of-any-age) finds: each thing's id, its version and its state.
 - `read` answers the content of each id. A deleted thing is left out.
 
-A service whose list carries the content, such as Outlook, puts it on the list as well, and its reader needs no `read`. Gmail lists ids only, so each mail is read by itself.
+A service whose list carries the content, such as Outlook, puts it on the list as well, and its reader needs no `read`. Gmail lists ids only, so each mail is read by itself. A search answers with the content from both.
 
 Announcements of new things are separate. A [watch](../design/connections.md) says which thing arrived, and a connection can pull without one.
 
@@ -36,10 +36,10 @@ Three limits hold for Outlook. Mail in a folder inside Deleted Items, Junk or Se
 Each service searches with its own search, so the two differ a little.
 
 - Every word must match, as a whole word. `invoice` may find `invoices`, and `onboard` does not find `onboarding`.
-- Gmail lists ids only. Two more lists, of the inbox and of sent mail, tell where each match is.
+- Gmail lists ids only, so a search reads each match. The mail's labels tell where it is.
 - Graph searches by whole days, so Rome compares the exact time itself. A page can then be empty and still have a next one, and a lookup goes on to a page that is not.
 - Graph gives a personal account's mail another id in a word search than in a list. It reads the mail as well, and it ends when the mail moves to another folder.
-- Graph [stops at 1,000 matches](https://learn.microsoft.com/en-us/graph/search-query-parameter) of a word or sender search. A shorter stretch of time reaches the older ones.
+- Graph [stops at 1,000 matches](https://learn.microsoft.com/en-us/graph/search-query-parameter) of a word or sender search. Rome counts them and says that older ones may be missing. A shorter stretch of time reaches those.
 - A word search in Outlook answers without the headers that name a mailing list.
 
 ## Background reads leave room for new mail
@@ -63,7 +63,6 @@ The Concierge and tasks look mail up with two actions, and both read the mailbox
 | `core:mail_read` | one mail in full, by its key |
 
 - A mailbox that is broken, over its limit or not answering has an `error` in the answer, beside what the other mailboxes hold. When no mailbox could be searched, the whole search fails. A mailbox holds no match only when its entry has no mails, no `error` and no `next`.
-- When some matches could not be read, the answer has the ones that could, and says how many are missing.
 - A mail's key names its connection and its id, so no other mailbox answers for it. The `record_key` of a mail alert is the same key, and it lasts when Outlook moves the mail within the mailbox.
 - Rome stores no copy of what a lookup reads, but the tool's output may stay in the trace of the turn.
 - A turn that an outside event started may use both ([Access](../design/access.md)).

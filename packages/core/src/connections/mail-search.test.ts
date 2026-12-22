@@ -47,13 +47,11 @@ function answer(url: URL): Response {
   }
   if (id === "profile") return Response.json({ emailAddress: "me@x.io" });
   if (id === "messages") {
-    const q = url.searchParams.get("q") ?? "";
-    const label = q.startsWith("in:inbox") ? "INBOX" : q.startsWith("in:sent") ? "SENT" : null;
-    const before = Number(/before:(\d+)/.exec(q)?.[1] ?? Number.POSITIVE_INFINITY) * 1000;
+    const start = Number(url.searchParams.get("pageToken") ?? 0);
+    const end = start + Number(url.searchParams.get("maxResults"));
     return Response.json({
-      messages: gmail
-        .filter(({ at, labelIds }) => at < before && (!label || labelIds.includes(label)))
-        .map(({ id }) => ({ id })),
+      messages: gmail.slice(start, end).map(({ id }) => ({ id })),
+      ...(end < gmail.length ? { nextPageToken: String(end) } : {}),
     });
   }
   const found = gmail.find((mail) => mail.id === id);
@@ -61,6 +59,7 @@ function answer(url: URL): Response {
   return Response.json({
     id,
     threadId: "t1",
+    labelIds: found.labelIds,
     internalDate: String(found.at),
     snippet: "preview",
     payload: {
@@ -190,14 +189,29 @@ describe("mail search", () => {
     });
   });
 
-  it("keeps the mails it read, and counts the matches it could not", async () => {
+  it("says that a mailbox was not searched to the end when a match cannot be read", async () => {
     refuse = (url) =>
       url.pathname.endsWith("/g1") ? Response.json({}, { status: 429 }) : undefined;
-    const [mailbox] = await search({ connectionId: gmailId, words: "hey" });
-    expect(mailbox?.mails).toHaveLength(2);
-    expect(mailbox?.error).toBe(
-      "1 more matches could not be read: Gmail is over its request limit. Ask again in a minute.",
-    );
+    const [inGmail, inOutlook] = await search({ words: "hey" });
+    expect(inGmail?.mails).toBeUndefined();
+    expect(inGmail?.error).toBe("Gmail is over its request limit. Ask again in a minute.");
+    expect(inOutlook?.mails).toHaveLength(1);
+  });
+
+  it("keeps what Outlook found before its maximum, and says that more may be missing", async () => {
+    refuse = (url) =>
+      url.pathname.endsWith("/me/messages")
+        ? Response.json({
+            value: Array.from({ length: 1000 }, (_, n) => ({
+              id: `o${n}`,
+              parentFolderId: n ? "id-deleteditems" : "id-inbox",
+              receivedDateTime: "2026-11-06T04:07:00Z",
+            })),
+          })
+        : undefined;
+    const [mailbox] = await search({ connectionId: "outlook", words: "hey" });
+    expect(mailbox?.mails).toHaveLength(1);
+    expect(mailbox?.error).toContain("older ones may be missing");
   });
 
   it("refuses a search that a service could not take, before any call", async () => {
