@@ -11,6 +11,7 @@ import { ConciergeChats } from "./ConciergeEntry";
 
 // The topic chats as the server lists them, in its order.
 const state = rs.hoisted(() => ({
+  onMainMessage: () => {},
   chats: [] as ConciergeChatDto[],
   refresh: rs.fn(),
 }));
@@ -39,7 +40,9 @@ rs.mock("@/hooks/use-concierge", () => ({
 }));
 rs.mock("@/hooks/use-live-events", () => ({
   chatSessionTopic: (id: string) => id,
-  useLiveEvents: () => {},
+  useLiveEvents: (_topic: string, handlers: { message_insert: { fn: () => void } }) => {
+    state.onMainMessage = handlers.message_insert.fn;
+  },
 }));
 
 const OPEN_KEY = "rome-older-topic-chats-open";
@@ -485,4 +488,11 @@ it("tells the time since a chat last moved as of when its row is pointed at", as
   // The time stays out of the link's name.
   expect(screen.getByRole("link", { name: "quiet" })).toBeTruthy();
   expect(document.querySelector('[data-concierge-topic="timeless"] time')).toBeNull();
+});
+
+it("reads the main chat's time again when a message arrives in it", () => {
+  const invalidate = rs.spyOn(QueryClient.prototype, "invalidateQueries");
+  mount();
+  act(() => state.onMainMessage());
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: conciergeModule.CONCIERGE_CHATS_QUERY_KEY });
 });

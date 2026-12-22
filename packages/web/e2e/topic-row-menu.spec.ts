@@ -66,8 +66,30 @@ test("a chat's row shows when it last moved, beside its menu button", async ({ p
   const [timeBox, buttonBox] = [await time.boundingBox(), await button.boundingBox()];
   expect(timeBox!.x + timeBox!.width).toBeLessThanOrEqual(buttonBox!.x + 0.5);
 
+  // On the button the row keeps its fill, so the time is no patch of its own.
+  await button.hover();
+  const fill = (el: Element) => getComputedStyle(el).backgroundColor;
+  await expect
+    .poll(async () => (await row.locator("a").evaluate(fill)) === (await time.evaluate(fill)))
+    .toBe(true);
+
   // It stays while the menu is open, wherever the pointer goes.
   await button.click();
   await page.mouse.move(900, 600);
   await expect(time).toHaveCSS("opacity", "1");
+});
+
+test("focusing a chat's row from the keyboard shows its time and menu button together", async ({
+  page,
+}) => {
+  await page.goto("/message");
+  const row = page.locator('[data-concierge-topic="mock-topic-travel"]');
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await page.mouse.move(900, 600);
+  await page.locator("[data-concierge-section] a").first().focus();
+  await page.keyboard.press("Tab");
+  await expect(row.locator("a")).toBeFocused();
+  await expect(row.locator("time")).toHaveCSS("opacity", "1");
+  await expect(row.getByRole("button")).toHaveCSS("opacity", "1");
+  await expect(row.getByRole("button")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });

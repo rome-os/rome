@@ -38,6 +38,7 @@ import { archiveSession, deleteSession, pinSession } from "@/lib/chat-api";
 import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
 import {
+  CONCIERGE_CHATS_QUERY_KEY,
   CONCIERGE_SESSION_QUERY_KEY,
   unreadLabel,
   useConciergeChats,
@@ -113,7 +114,7 @@ function RowActivityTime({
     <time
       dateTime={activityAt}
       data-chat-activity-time
-      className={`pointer-events-none absolute pr-1.5 pl-6 text-aux [mask-image:linear-gradient(to_right,transparent,black_1.25rem)] whitespace-nowrap tabular-nums text-muted-foreground opacity-0 transition group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 group-has-[[data-state=open]]/topic:opacity-100 [@media(hover:none)]:hidden ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface"} ${className}`}
+      className={`pointer-events-none absolute pr-1 pl-6 text-aux [mask-image:linear-gradient(to_right,transparent,black_1.25rem)] whitespace-nowrap tabular-nums text-muted-foreground opacity-0 transition group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 group-has-[[data-state=open]]/topic:opacity-100 [@media(hover:none)]:hidden ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface"} ${className}`}
     >
       {text}
     </time>
@@ -141,10 +142,15 @@ export function ConciergeEntry({
   const recount = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: CONCIERGE_SESSION_QUERY_KEY });
   }, [queryClient]);
+  // The row's time comes from the Concierge's list, so a message reads it again too.
+  const onMessage = useCallback(() => {
+    recount();
+    void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
+  }, [queryClient, recount]);
   useLiveEvents(
     chatSessionTopic(chatId),
-    { message_insert: { schema: anyEvent, fn: recount } },
-    { onReconnect: recount },
+    { message_insert: { schema: anyEvent, fn: onMessage } },
+    { onReconnect: onMessage },
   );
   useSessionsChanged(recount);
   const count = active ? 0 : unread;
@@ -172,7 +178,7 @@ export function ConciergeEntry({
         activityAt={activityAt}
         now={clock.now}
         active={active}
-        className="right-1.5"
+        className="right-2"
       />
     </div>
   );
@@ -439,7 +445,8 @@ function ConciergeTopicEntry({
     >
       <Link
         to={`/chat/${chat.id}`}
-        className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : IDLE_CLASS}`}
+        // The menu button lies over the link, so the row fills by its own hover.
+        className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : `${IDLE_CLASS} group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface`}`}
         aria-current={active ? "page" : undefined}
         aria-label={
           count > 0 ? t("recentChats.topicChatUnread", { name, count, label }) : undefined
@@ -520,7 +527,7 @@ function ConciergeTopicEntry({
             label={t("recentChats.topicChatActions", { name })}
             icon={<Ellipsis aria-hidden />}
             // Filled with the row's own fill, so it hides the name under it.
-            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
+            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="end" className="min-w-[180px]">
