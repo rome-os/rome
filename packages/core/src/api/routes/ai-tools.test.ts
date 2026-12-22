@@ -356,6 +356,7 @@ describe("default provider API", () => {
         claudeCompatible: async () => Boolean(await deps.claudeAccount.storedCredential()),
         agent: () => undefined,
         storedModel: () => null,
+        autoSelection: () => null,
         sessionPin: async () => undefined,
         onRomeCredits: () => false,
         heldProvider: () => undefined,

@@ -744,6 +744,7 @@ export function Chat({
     sessionName,
     largeModelSelection: storedModelSelection,
     nextModel,
+    autoModel,
     isForkChat,
     pinnedAgentMention: identityAgentMention,
     archivedAt,
@@ -765,10 +766,6 @@ export function Chat({
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
-  // What Auto names: the model the next turn runs, only while the chat
-  // follows the default. A chat held on a provider shows Auto with no model of
-  // its own, and picking Auto lets it go, so it names none.
-  const autoNextModel = pinnedModel ? null : nextModel;
   const chatModelValue =
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
@@ -2762,10 +2759,8 @@ export function Chat({
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
     () =>
-      chatModelPickable
-        ? { value: chatModelValue, onChange: pickChatModel, nextModel: autoNextModel }
-        : undefined,
-    [chatModelPickable, chatModelValue, pickChatModel, autoNextModel],
+      chatModelPickable ? { value: chatModelValue, onChange: pickChatModel, autoModel } : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, autoModel],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -2999,23 +2994,28 @@ export function Chat({
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(outputsChatId) });
     }
   }, [turnEnds, outputsChatId, queryClient]);
-  // A task's turn may come with a new depth from the Concierge: read the chat
-  // again, so its menus show what its next turn runs.
-  const mayHaveOwnEffort = savedReasoningEffort !== null || isTaskChat;
+  // A task's turn may come with a new depth from the Concierge, and a turn on
+  // the chat's own model changes what Auto would run, since Auto keeps the
+  // model the session last ran on its provider: read the chat again, so its
+  // menus show what its next turn runs.
+  const turnMayChangeMenus =
+    savedReasoningEffort !== null || isTaskChat || storedModelSelection !== null;
   useEffect(() => {
-    if (turnEnds === 0 || !mainSessionId || !mayHaveOwnEffort) return;
-    // Only the latest read counts: an earlier one may answer after it.
+    if (turnEnds === 0 || !mainSessionId || !turnMayChangeMenus) return;
+    // Only the latest read counts: an earlier one may answer after it, and one
+    // from before a model pick would put back what the pick replaced.
     let current = true;
+    const pick = pickGeneration.current;
     readSession(mainSessionId).then(
       (session) => {
-        if (current && session) applySession(session);
+        if (current && session && pick === pickGeneration.current) applySession(session);
       },
       () => {},
     );
     return () => {
       current = false;
     };
-  }, [turnEnds, mainSessionId, mayHaveOwnEffort, applySession]);
+  }, [turnEnds, mainSessionId, turnMayChangeMenus, applySession]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
@@ -3699,7 +3699,7 @@ export function Chat({
                             ? {
                                 value: chatModelValue,
                                 onChange: pickChatModel,
-                                nextModel: autoNextModel,
+                                autoModel,
                               }
                             : undefined
                         }

@@ -378,6 +378,17 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
   });
 
+  it("Auto in a chat Rome picks a model for stores that model as Rome's choice", async () => {
+    const { providers, row, selected } = await setup({
+      romeModel: { fast: "anthropic/claude-opus-5-5[1m]" },
+    });
+    await providers.pick("fast", "openai/gpt-6.1-sol");
+    await providers.pick("fast", null);
+    expect(await row("fast")).toEqual({ selection: "anthropic/claude-opus-5-5[1m]", by: "auto" });
+    // The open session runs it next too, ahead of the model it last ran.
+    expect(selected.at(-1)).toEqual(["fast", "anthropic/claude-opus-5-5[1m]"]);
+  });
+
   it("a pick on a chat on a connection moves the hold its platform conversation runs under", async () => {
     const { providers, webchatRepo, row } = await setup({
       ran: { anthropic: ["discord_app:900"] },

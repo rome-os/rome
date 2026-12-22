@@ -1,4 +1,4 @@
-import { readModelSelectionInput } from "@rome/api-types/models";
+import { MODEL_CATALOG, readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
@@ -2438,6 +2438,8 @@ export const handlers = [
     found.followsDefault = true;
     found.pinnedModel = null;
     found.largeModelSelection = null;
+    found.nextModel = found.autoModel ?? found.nextModel;
+    found.autoModel = null;
     return HttpResponse.json(found);
   }),
   // The open chat's model picker. Kept in memory like the pin.
@@ -2450,7 +2452,20 @@ export const handlers = [
       );
       if (!id)
         return HttpResponse.json({ error: "A model selection is required" }, { status: 400 });
-      found.largeModelSelection = id === "auto" ? null : id;
+      const picked = MODEL_CATALOG.find((model) => model.id === id);
+      const onAuto = found.autoModel ?? found.nextModel;
+      found.largeModelSelection = picked?.id ?? null;
+      found.followsDefault = !picked;
+      found.pinnedModel = picked
+        ? {
+            by: "owner",
+            providerId: picked.providerId,
+            selection: picked.id,
+            model: picked.modelId,
+          }
+        : null;
+      found.nextModel = picked ? picked.modelId : onAuto;
+      found.autoModel = picked ? onAuto : null;
     } catch (error) {
       return HttpResponse.json({ error: String(error) }, { status: 400 });
     }

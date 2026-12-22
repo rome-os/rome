@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { AgentCatalogGroup, ChatSession } from "@/lib/chat-types";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { setPresentationMode } from "@/lib/presentation-mode";
-import { useSessionIdentity } from "./use-session-identity";
+import { autoRowModel, useSessionIdentity } from "./use-session-identity";
 
 rs.mock("@/lib/chat-api", () => ({
   getSession: rs.fn(),
@@ -220,6 +220,38 @@ describe("the model the selector shows", () => {
     );
     expect(result.current.largeModelSelection).toBeNull();
     expect(result.current.pinnedModel).toBeNull();
+  });
+
+  it.each([
+    // On Auto: its next turn's model.
+    [{ followsDefault: true, nextModel: "gpt-6-luna" }, "gpt-6-luna"],
+    // On Auto with a model Rome stored: still its next turn's.
+    [
+      {
+        followsDefault: true,
+        largeModelSelection: "anthropic/claude-opus-5-6[1m]",
+        nextModel: "claude-opus-5-6[1m]",
+        autoModel: null,
+      },
+      "claude-opus-5-6[1m]",
+    ],
+    // On a model of its own: what Auto would run, not its next turn's.
+    [
+      {
+        followsDefault: false,
+        largeModelSelection: "openai/gpt-6-luna",
+        nextModel: "gpt-6-luna",
+        autoModel: "claude-opus-5-6[1m]",
+      },
+      "claude-opus-5-6[1m]",
+    ],
+    // An older server does not say.
+    [{ followsDefault: false, largeModelSelection: "openai/gpt-6-luna" }, null],
+    // Held on a provider with no model of its own: Auto is checked, and the
+    // next turn runs on the held provider, so the row names none.
+    [{ followsDefault: false, largeModelSelection: null, nextModel: "gpt-6-luna" }, null],
+  ])("names on the Auto row what the chat runs on Auto: %j", (fields, model) => {
+    expect(autoRowModel({ ...session, ...fields })).toBe(model);
   });
 
   it("takes the model the next turn runs from a read and from a pick", async () => {

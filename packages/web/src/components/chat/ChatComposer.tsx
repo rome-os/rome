@@ -183,11 +183,11 @@ export interface ChatComposerProps {
   // An open chat's own model pick. When set, the picker shows and changes it,
   // and sends carry no selection: the chat stores it. A draft leaves it unset,
   // so the picker edits the default for new chats.
-  // `nextModel` is the model the chat's next turn runs, which Auto names.
+  // `autoModel` is the model the chat runs on Auto, which its row names.
   chatModelSelection?: {
     value: string;
     onChange: (next: string) => void;
-    nextModel?: string | null;
+    autoModel?: string | null;
   };
   // A task chat: its depth decides its model and effort, so they show as a
   // plain label in place of the menus, and sends carry `effort`, the chat's

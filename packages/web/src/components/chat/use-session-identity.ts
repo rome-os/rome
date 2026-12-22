@@ -23,6 +23,8 @@ export interface SessionIdentity {
    * cannot, undefined while unknown, as for a draft or from an older server.
    */
   nextModel: string | null | undefined;
+  /** The model the Auto row of the chat's model menu names (`autoRowModel`). */
+  autoModel: string | null | undefined;
   /** A fork chat promoted to a chat: it still runs on its branch. */
   isForkChat: boolean;
   /** Provider-reported effort of the session's last successful turn, or null when unknown. */
@@ -79,6 +81,19 @@ export function shownSelection(session: ChatSession | null | undefined): string 
   return session?.largeModelSelection ?? null;
 }
 
+/**
+ * The model the Auto row of a chat's model menu names: what the chat runs on
+ * Auto. A chat on a model of its own names the one picking Auto would run, and
+ * a chat on Auto its next turn's. A chat held on a provider with no model of
+ * its own shows Auto while its next turn runs there, so it names none.
+ * Undefined while unknown, as from an older server.
+ * docs/domains/agents.md#pinned-chat
+ */
+export function autoRowModel(session: ChatSession | null | undefined): string | null | undefined {
+  if (shownSelection(session) !== null) return session?.autoModel ?? null;
+  return session?.followsDefault === false ? null : session?.nextModel;
+}
+
 /** The pin a session reports, or null while it follows the default. */
 function pinnedModelOf(session: ChatSession | null | undefined) {
   return session?.followsDefault === false ? (session.pinnedModel ?? null) : null;
@@ -102,6 +117,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   const [model, setModel] = useState<string | null>(null);
   const [largeModelSelection, setLargeModelSelection] = useState<string | null>(null);
   const [nextModel, setNextModel] = useState<string | null | undefined>(undefined);
+  const [autoModel, setAutoModel] = useState<string | null | undefined>(undefined);
   const [isForkChat, setIsForkChat] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(null);
   const [savedReasoningEffort, setSavedReasoningEffort] = useState<string | null>(null);
@@ -128,6 +144,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       setModel(null);
       setLargeModelSelection(null);
       setNextModel(undefined);
+      setAutoModel(undefined);
       setIsForkChat(false);
       setReasoningEffort(null);
       setSavedReasoningEffort(null);
@@ -146,6 +163,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setModel(null);
     setLargeModelSelection(null);
     setNextModel(undefined);
+    setAutoModel(undefined);
     setIsForkChat(false);
     setReasoningEffort(null);
     setSavedReasoningEffort(null);
@@ -166,6 +184,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setModel(session?.model ?? null);
         setLargeModelSelection(shownSelection(session));
         setNextModel(session?.nextModel);
+        setAutoModel(autoRowModel(session));
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
         setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
@@ -202,6 +221,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setModel(null);
           setLargeModelSelection(null);
           setNextModel(undefined);
+          setAutoModel(undefined);
           setIsForkChat(false);
           setReasoningEffort(null);
           setSavedReasoningEffort(null);
@@ -242,6 +262,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setModel(session?.model ?? null);
         setLargeModelSelection(shownSelection(session));
         setNextModel(session?.nextModel);
+        setAutoModel(autoRowModel(session));
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
         setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
@@ -270,6 +291,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setModel(session.model ?? null);
     setLargeModelSelection(shownSelection(session));
     setNextModel(session?.nextModel);
+    setAutoModel(autoRowModel(session));
     setPinnedModel(pinnedModelOf(session));
     if (session.savedReasoningEffort !== undefined) {
       setSavedReasoningEffort(session.savedReasoningEffort);
@@ -283,6 +305,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     model,
     largeModelSelection,
     nextModel,
+    autoModel,
     isForkChat,
     reasoningEffort,
     savedReasoningEffort,

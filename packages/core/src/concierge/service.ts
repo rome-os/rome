@@ -1051,20 +1051,25 @@ export class ConciergeService {
   /**
    * The model `connectionTurnSetup` runs a turn of chat on a connection
    * `chat` on, read only: its owner's pick, else the strong model of the
-   * provider the chat runs on.
+   * provider the chat runs on: `held`, the one its conversation is held on,
+   * else the default's.
    */
-  connectionModel(chat: {
-    type?: string;
-    id: string;
-    sourceChannel?: string | null;
-    sourceThreadId?: string | null;
-    largeModelSelection?: string | null;
-    largeModelSelectionBy?: string | null;
-  }): ModelSelectionId | null {
+  connectionModel(
+    chat: {
+      type?: string;
+      id: string;
+      sourceChannel?: string | null;
+      sourceThreadId?: string | null;
+      largeModelSelection?: string | null;
+      largeModelSelectionBy?: string | null;
+    },
+    held: AccountedProviderId | null = this.deps.chatProviders?.heldProvider(
+      chatSessionKey(chat),
+    ) ?? null,
+  ): ModelSelectionId | null {
     // The owner's pick stays: only Auto (none picked) is Rome's to choose.
     const stored = chat.largeModelSelection;
     if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) return stored;
-    const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
     return this.taskModel("strong", held);
   }
 

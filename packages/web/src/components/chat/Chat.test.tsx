@@ -2257,6 +2257,25 @@ describe("Chat turn stream lifecycle", () => {
           },
         }),
       );
+    it("reads a chat on a model of its own again, since the turn may change what Auto runs", async () => {
+      const applySession = rs.fn();
+      mockUseSessionIdentity.mockReturnValue({
+        sessionName: null,
+        pinnedAgentMention: null,
+        archivedAt: null,
+        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        applySession,
+      });
+      const saved = { id: "session-1", autoModel: "claude-sonnet-5-5" };
+      const fetched = rs
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () => Response.json(saved));
+      rs.mocked(openTurnStream).mockImplementationOnce(async () => doneStream());
+      renderChat(<Chat sessionId="session-1" />);
+      await waitFor(() => expect(applySession).toHaveBeenCalledWith(saved));
+      fetched.mockRestore();
+    });
+
     const droppingStreams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const droppingStream = () =>
       new Response(
