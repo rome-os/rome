@@ -67,10 +67,7 @@ const FOLLOW_LABEL = "iPhone Calendar";
 
 /** Names the calendar as a source. Call it at boot once a phone has synced one. */
 export function registerCalendar(following: Pick<Following, "register">): Promise<void> {
-  return following.register(APPLE_CALENDAR.source, FOLLOW_LABEL, {
-    now: true,
-    digest: false,
-  });
+  return following.register(APPLE_CALENDAR.source, FOLLOW_LABEL);
 }
 
 /** One change Rome made to an event on a phone. */
