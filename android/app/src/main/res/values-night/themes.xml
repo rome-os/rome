@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Rome" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowBackground">@color/bg</item>
     </style>
-    <color name="page">#0B0907</color>
 </resources>
