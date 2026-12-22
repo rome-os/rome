@@ -525,7 +525,10 @@ struct UserImageTile: View {
         switch image {
         case .local(let photo):
             if let thumbnail = photo.thumbnail {
+                // An element of its own: with only a label, a finger exploring
+                // with VoiceOver does not find the picture.
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+                    .accessibilityElement()
                     .accessibilityLabel("Photo")
             } else {
                 attachmentLabel(nil)
@@ -533,6 +536,7 @@ struct UserImageTile: View {
         case .stored(let upload):
             if let loaded {
                 Image(decorative: loaded, scale: 1).resizable().scaledToFill()
+                    .accessibilityElement()
                     .accessibilityLabel("Photo")
             } else if !upload.isImage || (assetLoader == nil && apiLoader == nil) {
                 attachmentLabel(upload.name)
