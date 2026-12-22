@@ -1023,6 +1023,41 @@ describe("AI Tools provider presentation", () => {
     expect((await openEditor()).value).toContain("ep-two");
   });
 
+  it("fills the editor of a dialog opened before the saved environment is read", async () => {
+    const custom = { provider: "custom", providerName: "Custom", hasApiKey: true, updatedAt: "1" };
+    const status = Promise.withResolvers<Response>();
+    const list = Promise.withResolvers<Response>();
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return status.promise;
+      if (url === "/api/ai-tools/anthropic-compatible-providers") return list.promise;
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "API key" }));
+    await act(async () =>
+      status.resolve(
+        ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible" },
+          anthropicCompatible: custom,
+        }),
+      ),
+    );
+    const save = within(screen.getByRole("dialog")).getByRole("button", { name: /^Save/ });
+    expect(save.hasAttribute("disabled")).toBe(true);
+
+    await act(async () =>
+      list.resolve(
+        ok({
+          providers: [{ id: "custom", name: "Custom", kind: "custom" }],
+          configured: { ...custom, env: { ANTHROPIC_MODEL: "ep-one" } },
+        }),
+      ),
+    );
+    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    expect((editor as HTMLTextAreaElement).value).toContain("ep-one");
+  });
+
   it("waits for the environment before it offers to change a custom provider", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);

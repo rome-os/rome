@@ -858,10 +858,6 @@ export function AiToolsPanel({
   const suggestedAnthropicProvider =
     configuredAnthropicProvider?.provider || anthropicProviders[0]?.id || "";
   const selectedAnthropicProvider = pickedAnthropicProvider || suggestedAnthropicProvider;
-  // Held from the first one an open dialog shows, so a reread never moves a typed key to another provider.
-  if (anthropicProviderDialogOpen && !pickedAnthropicProvider && suggestedAnthropicProvider) {
-    setSelectedAnthropicProvider(suggestedAnthropicProvider);
-  }
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
   const [anthropicEnvEditorMode, setAnthropicEnvEditorMode] =
     useState<AnthropicEnvEditorMode>("json");
@@ -891,6 +887,18 @@ export function AiToolsPanel({
     setAnthropicEnvJson(serializeAnthropicEnvEntries(entries));
     setAnthropicEnvEditorMode("json");
     setAnthropicEnvError(null);
+  }
+
+  // Held from the first one an open dialog shows, so a reread never moves a typed key to another
+  // provider. A saved custom one is held once its environment is read, which then fills the editor.
+  if (
+    anthropicProviderDialogOpen &&
+    !pickedAnthropicProvider &&
+    suggestedAnthropicProvider &&
+    !customEnvUnread
+  ) {
+    setSelectedAnthropicProvider(suggestedAnthropicProvider);
+    resetCustomEnvEditor();
   }
 
   function openAnthropicProviderDialog() {
@@ -1677,6 +1685,7 @@ export function AiToolsPanel({
               onClick={() => void saveAnthropicProviderCredentials()}
               disabled={
                 !selectedAnthropicProvider ||
+                (!pickedAnthropicProvider && customEnvUnread) ||
                 (selectedProvider?.kind !== "custom" && !anthropicApiKey.trim()) ||
                 savingAnthropicProvider
               }
