@@ -167,6 +167,20 @@ import Testing
         #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
     }
 
+    @Test func aRenameSendsOnlyTheNameAndARefusedOneKeepsTheOldName() async {
+        let backend = FakeBackend()
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 0)]
+        let space = workspace(backend)
+        space.topics.refresh()
+        await settle()
+        backend.settingsError = APIError.server(status: 409, message: "archived")
+        #expect(await space.renameTopic("topic-1", to: "Kyoto trip") == false)
+        #expect(space.topics.chat("topic-1")?.name == "Trip")
+        #expect(await space.renameTopic("topic-1", to: "Kyoto trip"))
+        #expect(backend.calls.last == "save topic-1 name=Kyoto trip folders=- expected=- notes=- expectedNotes=- remove=-")
+        #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
+    }
+
     @Test func aSaveSendsOnlyTheFieldsItHolds() {
         let body = ChatSettingsUpdate(notes: "Be brief.", expectedNotes: "", removeDecisions: ["d1"]).body
         #expect(body == .object(["notes": .string("Be brief."), "expectedNotes": .string(""), "removeDecisions": .array([.string("d1")])]))

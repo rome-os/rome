@@ -1,7 +1,7 @@
 import XCTest
 
 /// The drawer's topic chat rows: no swipe actions, press and hold for Settings,
-/// Pin, Archive and Delete, on the demo data. A sideways drag never opens a
+/// Pin, Rename, Archive and Delete, on the demo data. A sideways drag never opens a
 /// chat, and the drawer still closes with a drag to the left, on a row or on
 /// the page beside it. Each check keeps a screenshot.
 final class DrawerSwipeTests: XCTestCase {
@@ -135,18 +135,36 @@ final class DrawerSwipeTests: XCTestCase {
     }
 
     @MainActor
-    func testPressAndHoldOffersSettingsPinArchiveAndDelete() {
+    func testPressAndHoldOffersSettingsPinRenameArchiveAndDelete() {
         let app = launch()
         openDrawer(app)
         let row = row(app, topic)
         let pin = openMenu(app, row, showing: "Pin")
         XCTAssertTrue(app.buttons["Settings"].exists)
-        XCTAssertFalse(app.buttons["Rename"].exists)
+        XCTAssertTrue(app.buttons["Rename"].exists)
         XCTAssertTrue(app.buttons["Archive"].exists)
         XCTAssertTrue(app.buttons["Delete"].exists)
         keep("press-and-hold-menu")
         pin.tap()
         waitFor("label == %@ AND value CONTAINS %@", firstRow(app), topic, "Pinned")
+    }
+
+    /// Rename asks for the name, the old one filled in, and the row shows the
+    /// new one.
+    @MainActor
+    func testRenameFromTheMenuRenamesTheRow() {
+        let app = launch()
+        openDrawer(app)
+        openMenu(app, row(app, topic), showing: "Rename").tap()
+        let alert = app.alerts["Rename chat"]
+        let field = alert.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        waitFor("value == %@", field, topic)
+        keep("rename-asks")
+        field.typeText(" 2")
+        alert.buttons["Rename"].tap()
+        XCTAssertTrue(row(app, "\(topic) 2").waitForExistence(timeout: 15))
+        keep("renamed-row")
     }
 
     /// Settings opens the chat's settings, its name filled in, and the row
