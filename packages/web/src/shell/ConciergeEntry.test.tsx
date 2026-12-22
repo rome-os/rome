@@ -11,6 +11,7 @@ import { ConciergeChats } from "./ConciergeEntry";
 
 // The topic chats as the server lists them, in its order.
 const state = rs.hoisted(() => ({
+  onMainMessage: () => {},
   chats: [] as ConciergeChatDto[],
   refresh: rs.fn(),
 }));
@@ -39,7 +40,9 @@ rs.mock("@/hooks/use-concierge", () => ({
 }));
 rs.mock("@/hooks/use-live-events", () => ({
   chatSessionTopic: (id: string) => id,
-  useLiveEvents: () => {},
+  useLiveEvents: (_topic: string, handlers: { message_insert: { fn: () => void } }) => {
+    state.onMainMessage = handlers.message_insert.fn;
+  },
 }));
 
 const OPEN_KEY = "rome-older-topic-chats-open";
@@ -467,4 +470,29 @@ it("labels another owner's topic and offers no Pin in its menu", async () => {
   await userEvent.setup().click(screen.getByRole("button", { name: /Release notes/ }));
   expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+});
+
+it("tells the time since a chat last moved as of when its row is pointed at", async () => {
+  const start = Date.parse("2026-12-22T20:00:00.000Z");
+  const clock = rs.spyOn(Date, "now").mockReturnValue(start);
+  topic("quiet", { activityAt: new Date(start - 2 * 60_000).toISOString() });
+  topic("timeless");
+  mount();
+  const row = document.querySelector('[data-concierge-topic="quiet"]') as HTMLElement;
+  const time = row.querySelector("time") as HTMLElement;
+  expect(time.textContent).toBe("2m");
+
+  clock.mockReturnValue(start + 3 * 60_000);
+  await userEvent.hover(row);
+  expect(time.textContent).toBe("5m");
+  // The time stays out of the link's name.
+  expect(screen.getByRole("link", { name: "quiet" })).toBeTruthy();
+  expect(document.querySelector('[data-concierge-topic="timeless"] time')).toBeNull();
+});
+
+it("reads the main chat's time again when a message arrives in it", () => {
+  const invalidate = rs.spyOn(QueryClient.prototype, "invalidateQueries");
+  mount();
+  act(() => state.onMainMessage());
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: conciergeModule.CONCIERGE_CHATS_QUERY_KEY });
 });

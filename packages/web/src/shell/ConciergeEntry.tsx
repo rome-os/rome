@@ -1,4 +1,5 @@
 import type { ConciergeChatDto } from "@rome/api-types/concierge";
+import { useTimestampSettings } from "@rome-os/ui/timestamp";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -37,13 +38,16 @@ import { archiveSession, deleteSession, pinSession } from "@/lib/chat-api";
 import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
 import {
+  CONCIERGE_CHATS_QUERY_KEY,
   CONCIERGE_SESSION_QUERY_KEY,
   unreadLabel,
+  useConciergeChats,
   useConciergeUnread,
   useRefreshTopicChats,
   useTopicChats,
 } from "@/hooks/use-concierge";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
+import { formatChatActivityTime } from "@/lib/chat-activity-time";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged, useSessionsChanged } from "@/lib/session-events";
 import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
@@ -79,29 +83,81 @@ function UnreadCorner({ count, label }: { count: number; label: string }) {
   );
 }
 
+/** The clock a row's time is told by, read again each time the row is pointed at or focused. */
+function useRowClock() {
+  const [now, setNow] = useState(() => Date.now());
+  const read = () => setNow(Date.now());
+  return { now, rowProps: { onPointerEnter: read, onFocus: read } };
+}
+
+/**
+ * When the chat last moved, at the end of its row while the row is pointed at,
+ * focused or has its menu open. It fades the name out into the row's own fill,
+ * which the menu button has too. A touch screen has no hover and shows none.
+ */
+function RowActivityTime({
+  activityAt,
+  now,
+  active,
+  className,
+}: {
+  activityAt: string | undefined;
+  now: number;
+  active: boolean;
+  className: string;
+}) {
+  const { i18n } = useTranslation("common");
+  const { timeZone } = useTimestampSettings();
+  const text = formatChatActivityTime(activityAt, { now, locale: i18n.language, timeZone });
+  if (text === null) return null;
+  return (
+    <time
+      dateTime={activityAt}
+      data-chat-activity-time
+      className={`pointer-events-none absolute pr-1 pl-6 text-aux [mask-image:linear-gradient(to_right,transparent,black_1.25rem)] whitespace-nowrap tabular-nums text-muted-foreground opacity-0 transition group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 group-has-[[data-state=open]]/topic:opacity-100 [@media(hover:none)]:hidden ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface"} ${className}`}
+    >
+      {text}
+    </time>
+  );
+}
+
 /**
  * The sidebar's main chat entry, with a badge counting the agent messages the
  * guardian has not read. A new message recounts, and a read in this tab clears
  * it; another tab or device catches up on its next message or reconnect. The open
  * chat reads what arrives, so the entry shows no badge while it is active.
  */
-export function ConciergeEntry({ chatId, active }: { chatId: string; active: boolean }) {
+export function ConciergeEntry({
+  chatId,
+  active,
+  activityAt,
+}: {
+  chatId: string;
+  active: boolean;
+  activityAt?: string;
+}) {
   const { t } = useTranslation("common");
   const queryClient = useQueryClient();
   const unread = useConciergeUnread(chatId);
   const recount = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: CONCIERGE_SESSION_QUERY_KEY });
   }, [queryClient]);
+  // The row's time comes from the Concierge's list, so a message reads it again too.
+  const onMessage = useCallback(() => {
+    recount();
+    void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
+  }, [queryClient, recount]);
   useLiveEvents(
     chatSessionTopic(chatId),
-    { message_insert: { schema: anyEvent, fn: recount } },
-    { onReconnect: recount },
+    { message_insert: { schema: anyEvent, fn: onMessage } },
+    { onReconnect: onMessage },
   );
   useSessionsChanged(recount);
   const count = active ? 0 : unread;
   const label = unreadLabel(count);
+  const clock = useRowClock();
   return (
-    <div className="mb-[var(--row-gap)] flex items-center">
+    <div className="group/topic relative mb-[var(--row-gap)] flex items-center" {...clock.rowProps}>
       <Link
         to={MAIN_CHAT_PATH}
         className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : IDLE_CLASS}`}
@@ -118,6 +174,12 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
         </span>
         <span className="flex-1 truncate">{t("recentChats.mainChat")}</span>
       </Link>
+      <RowActivityTime
+        activityAt={activityAt}
+        now={clock.now}
+        active={active}
+        className="right-2"
+      />
     </div>
   );
 }
@@ -213,6 +275,7 @@ export function ConciergeChats({
   const { t } = useTranslation("common");
   const navigate = useNavigate();
   const topics = useTopicChats(statusFilter, scope);
+  const mainChat = useConciergeChats().find((chat) => chat.main);
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
   // A reply in any topic chat, shown or not yet scrolled to, refetches the
   // list from the chat list's status stream, so no row subscribes on its own.
@@ -280,7 +343,11 @@ export function ConciergeChats({
   return (
     <section aria-label={t("recentChats.conciergeSection")} data-concierge-section>
       {statusFilter === "archived" ? null : (
-        <ConciergeEntry chatId={mainChatId} active={activeSessionId === mainChatId} />
+        <ConciergeEntry
+          chatId={mainChatId}
+          active={activeSessionId === mainChatId}
+          activityAt={mainChat?.activityAt}
+        />
       )}
       {visibleActive.map((chat) => renderTopic(chat))}
       {visibleArchived.length === 0 ? endMarker : null}
@@ -369,14 +436,17 @@ function ConciergeTopicEntry({
     onArchive: (stopWork) => void retire("archive", stopWork),
     onUnarchive: (moveBack) => void retire("unarchive", moveBack),
   });
+  const clock = useRowClock();
   return (
     <div
       className="group/topic relative mb-[var(--row-gap)] flex items-center"
       data-concierge-topic={chat.id}
+      {...clock.rowProps}
     >
       <Link
         to={`/chat/${chat.id}`}
-        className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : IDLE_CLASS}`}
+        // The menu button lies over the link, so the row fills by its own hover.
+        className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : `${IDLE_CLASS} group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface`}`}
         aria-current={active ? "page" : undefined}
         aria-label={
           count > 0 ? t("recentChats.topicChatUnread", { name, count, label }) : undefined
@@ -444,6 +514,12 @@ function ConciergeTopicEntry({
           {name}
         </span>
       </Link>
+      <RowActivityTime
+        activityAt={chat.activityAt}
+        now={clock.now}
+        active={active}
+        className="right-[calc(0.25rem+var(--control-h-sm))]"
+      />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton
@@ -451,7 +527,7 @@ function ConciergeTopicEntry({
             label={t("recentChats.topicChatActions", { name })}
             icon={<Ellipsis aria-hidden />}
             // Filled with the row's own fill, so it hides the name under it.
-            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
+            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="end" className="min-w-[180px]">
