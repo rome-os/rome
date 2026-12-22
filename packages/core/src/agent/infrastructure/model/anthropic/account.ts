@@ -82,7 +82,11 @@ function runClaude(args: string[], tolerate: "exit-with-output" | "nothing"): Pr
 async function readClaudeCliStatus(): Promise<ModelAccountStatus> {
   const output = (await runClaude(["auth", "status"], "exit-with-output")).trim();
   if (!output) throw new Error("claude auth status printed nothing");
-  let parsed: ModelAccountStatus & { subscriptionType?: unknown; apiProvider?: unknown };
+  let parsed: ModelAccountStatus & {
+    subscriptionType?: unknown;
+    planTier?: unknown;
+    apiProvider?: unknown;
+  };
   try {
     parsed = JSON.parse(output);
   } catch {
@@ -93,12 +97,16 @@ async function readClaudeCliStatus(): Promise<ModelAccountStatus> {
     ...parsed,
     loggedIn: needsReauth ? false : parsed.loggedIn,
     needsReauth: needsReauth || undefined,
+    // Ultra is the plan once named Max 20x. The CLI still reports it by that
+    // name, and only in planTier: its subscriptionType is "max", as for Max.
     accountType:
-      typeof parsed.subscriptionType === "string"
-        ? parsed.subscriptionType
-        : typeof parsed.apiProvider === "string"
-          ? parsed.apiProvider
-          : parsed.accountType,
+      parsed.planTier === "max_20x"
+        ? "ultra"
+        : typeof parsed.subscriptionType === "string"
+          ? parsed.subscriptionType
+          : typeof parsed.apiProvider === "string"
+            ? parsed.apiProvider
+            : parsed.accountType,
   };
 }
 
