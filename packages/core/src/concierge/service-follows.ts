@@ -1519,7 +1519,11 @@ function registerFollowingActions(
       try {
         const service = typeof args.service === "string" && args.service ? args.service : undefined;
         const owner = await callingOwner();
-        const own = service ? [] : await following.ownSources(owner);
+        const all = await following.ownSources(owner);
+        // Named as a service, it has no watch catalog to answer with: only its settings.
+        const named = all.filter(({ source }) => source === service);
+        if (named.length > 0) return { status: "ok", data: { own: named } };
+        const own = service ? [] : all;
         return {
           status: "ok",
           data: {
