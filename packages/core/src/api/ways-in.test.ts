@@ -39,6 +39,8 @@ describe("isPublicPath", () => {
     ["/api/setups/return", true],
     ["/api/setups/return/more", false],
     ["/api/healthy", false],
+    ["/api/app-api/connector/webhook", true],
+    ["/api/app-api/connector/webhooks", false],
     ["/api/settings", false],
   ])("%s", (path, expected) => {
     expect(isPublicPath(path)).toBe(expected);

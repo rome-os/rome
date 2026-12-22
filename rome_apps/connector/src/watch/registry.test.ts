@@ -4,9 +4,6 @@ import { describe, expect, it } from "@rstest/core";
 import { parse as parseYaml } from "yaml";
 import { EVENT_ADAPTERS, adapterForEvent, retiredSources } from "./registry.js";
 
-/** Adapters whose events are each declared by exact name. */
-const exact = EVENT_ADAPTERS.filter((a) => !a.events.some((pattern) => pattern.endsWith("*")));
-
 interface EventSource {
   events: string;
   types?: string[];
@@ -21,7 +18,7 @@ const declaredSources = async (): Promise<EventSource[]> => {
 describe("the declared events", () => {
   it("declares exactly the events each adapter can subscribe to by name", async () => {
     const sources = await declaredSources();
-    for (const watchable of exact) {
+    for (const watchable of EVENT_ADAPTERS) {
       const declared = sources.filter((s) => s.events.includes(`:${watchable.source}.`));
       const listened = watchable.events;
       expect({ source: watchable.source, events: declared.map((s) => s.events).sort() }).toEqual({
@@ -43,18 +40,22 @@ describe("the declared events", () => {
 describe("retired sources", () => {
   it("lists every source as retired, with its label", () => {
     expect(retiredSources()).toEqual([
-      { source: "github", label: "GitHub" },
       { source: "googlecalendar", label: "Google Calendar" },
       { source: "linear", label: "Linear" },
       { source: "stripe", label: "Stripe" },
+      { source: "github", label: "GitHub" },
       { source: "notion", label: "Notion" },
     ]);
   });
 
   it("keeps a retired source's events reaching a defer", () => {
     for (const { source, events } of EVENT_ADAPTERS)
-      for (const event of events)
-        expect(adapterForEvent(event.replaceAll("*", "workflow_run"))?.source).toBe(source);
+      for (const event of events) expect(adapterForEvent(event)?.source).toBe(source);
+  });
+
+  it("leaves GitHub's events to core", async () => {
+    expect(adapterForEvent("provider:event:github.workflow_run")).toBeUndefined();
+    expect((await declaredSources()).map((s) => s.events).join()).not.toContain("github");
   });
 });
 

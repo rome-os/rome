@@ -77,7 +77,10 @@ export interface RomeAppRuntimeServices {
   /** The `repositories` and `agentRunner` that app `appId` gets, in place of
    *  the shared ones. The host gives them so it can count that app's uses of
    *  deprecated app SDK symbols. Without it, every app gets the shared ones. */
-  forApp?(appId: string): Pick<RomeAppRuntimeServices, "repositories" | "agentRunner">;
+  forApp?(appId: string): Pick<RomeAppRuntimeServices, "repositories" | "agentRunner"> & {
+    /** Told of each action the app runs. */
+    onRunAction?(name: string): void;
+  };
   /** What this context's out-of-execution `runAction` does when every action
    * worker is busy (see ActionRunContext.whenWorkersBusy). Defaults to
    * `"fail"`. Set `"queue"` only for a context built for one caller that no
@@ -215,11 +218,13 @@ export function createRomeAppContext(
   services: RomeAppRuntimeServices,
 ): RomeAppContext {
   const log = createAppLogger(`app:${app.appId}`, app.appId);
+  const own = services.forApp?.(app.appId);
   const invokeActionResult = async (
     name: string,
     args: Record<string, unknown>,
     actionEventObserver?: ActionInvocationObserver,
   ): Promise<ActionResult> => {
+    own?.onRunAction?.(name);
     const wireArgs = toWireShape(args ?? {}, name, "args");
     let result: ActionResult;
     try {
@@ -287,6 +292,7 @@ export function createRomeAppContext(
   ): Promise<ActionResult | ActionDispatchReceipt> {
     if (!options.detached) return await invokeActionResult(name, args);
 
+    own?.onRunAction?.(name);
     const wireArgs = toWireShape(args ?? {}, name, "args");
     try {
       const store = actionExecutionContext.getStore();
@@ -326,7 +332,7 @@ export function createRomeAppContext(
     controller: undefined,
     db: createAppDbContext(app, services.db),
     log,
-    repositories: (services.forApp?.(app.appId) ?? services).repositories,
+    repositories: (own ?? services).repositories,
     favors: {
       async requestAction(input) {
         const requestContext = appApiRequestContext.getStore();

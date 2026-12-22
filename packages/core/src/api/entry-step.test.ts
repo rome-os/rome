@@ -164,6 +164,8 @@ describe("the dashboard's entry step", () => {
       "GET /api/visitor-chat/some-appid/events",
       "GET /api/visitor-chat/some-appid/messages",
       "GET /api/visitor-chat/some-appid/rest",
+      // GitHub signs it, and Rome checks that (connections/github/watch.ts).
+      "POST /api/app-api/connector/webhook",
       "POST /api/auth/cloud/native/complete",
       "POST /api/auth/cloud/native/start",
       "POST /api/auth/cloud/start",

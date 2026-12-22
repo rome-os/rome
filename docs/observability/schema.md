@@ -355,6 +355,7 @@ The host counts a use that reaches it at run time:
 | `hooks.channel-message` | declares a `channel-message` hook, once each time the host loads it |
 | `ChannelMessageHookDeps.unsafeTestOnlyBypassesInbox` | calls `deps.unsafeTestOnlyBypassesInbox()` in a channel message hook |
 | `repositories.guardianProfile.write` | calls it from an action, the app's API, a turn hook or an `app-started` hook |
+| `connector:connector_github_subscribe`, `connector:connector_github_unsubscribe` | runs the action, which only passes the call on to core. A call an agent makes itself is not counted |
 
 It cannot count a use that never reaches it:
 

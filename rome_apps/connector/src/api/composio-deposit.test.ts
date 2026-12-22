@@ -15,11 +15,15 @@ const TRIGGER_SLUG = "LINEAR_ISSUE_CREATED_TRIGGER";
 
 // A deposit as Rome Cloud's Composio gateway makes it: `{ id, event }`, signed
 // with the instance's deposit secret.
-function deposit(secret = DEPOSIT_SECRET, path = ["webhook", "composio"]): RomeAppApiRequest {
+function deposit(
+  secret = DEPOSIT_SECRET,
+  path = ["webhook", "composio"],
+  id = "evt_deposit_test",
+): RomeAppApiRequest {
   const body = JSON.stringify({
     id: "msg_deposit_test",
     event: {
-      id: "evt_deposit_test",
+      id,
       type: "composio.trigger.message",
       metadata: { trigger_slug: TRIGGER_SLUG },
       data: { title: "Fixture issue" },
@@ -104,6 +108,60 @@ describe("Composio deposits from Rome Cloud", () => {
     const response = await createApiHandler(ctx).handle(deposit(DEPOSIT_SECRET, ["webhook"]));
     expect(response.status).toBe(200);
     expect(await events.listEvents({ limit: 10 })).toHaveLength(1);
+  });
+
+  it("takes no path that names no service", async () => {
+    const response = await createApiHandler(ctx).handle(
+      deposit(DEPOSIT_SECRET, ["webhook", "nope"]),
+    );
+    expect(response.status).toBe(404);
+    expect(await events.listEvents({ limit: 10 })).toEqual([]);
+  });
+
+  it("acks a deposit while its publish still waits for a worker, then publishes it", async () => {
+    let finishPublish!: () => void;
+    runAction.mockImplementation((name: string) =>
+      name === "core:composio"
+        ? triggerType()
+        : new Promise((resolve) => {
+            finishPublish = () => resolve({ status: "ok" });
+          }),
+    );
+
+    const response = await createApiHandler(ctx).handle(deposit());
+    expect(response.status).toBe(200);
+    await rs.waitFor(() => expect(published()).toHaveLength(1));
+
+    finishPublish();
+    await rs.waitFor(() =>
+      expect(
+        sqlite.prepare("SELECT published_at FROM connector__emitted_events").get(),
+      ).toMatchObject({ published_at: expect.any(Number) }),
+    );
+  });
+
+  it("retries an event left unpublished on a deposit after its backoff", async () => {
+    let refusals = 1;
+    runAction.mockImplementation(async (name: string) => {
+      if (name === "core:composio") return triggerType();
+      if (refusals-- > 0) throw new Error("Action worker capacity reached (max 8 live workers)");
+      return { status: "ok" };
+    });
+
+    await createApiHandler(ctx).handle(deposit());
+    await rs.waitFor(() => expect(ctx.log.warn).toHaveBeenCalledOnce());
+    // Fast-forward past the backoff.
+    sqlite.prepare("UPDATE connector__emitted_events SET next_attempt_at = 0").run();
+    await createApiHandler(ctx).handle(deposit(DEPOSIT_SECRET, undefined, "evt_second"));
+
+    await rs.waitFor(() => expect(published()).toHaveLength(3));
+    await rs.waitFor(() =>
+      expect(
+        sqlite
+          .prepare("SELECT count(*) AS n FROM connector__emitted_events WHERE published_at IS NULL")
+          .get(),
+      ).toEqual({ n: 0 }),
+    );
   });
 
   it("drops a deposit signed with another secret without asking Composio", async () => {

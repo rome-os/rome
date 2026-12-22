@@ -45,6 +45,10 @@ const PUBLIC_API_PATHS = [
   // visitor, not on the team, of a shared app whose chat is on
   // (api/routes/visitor-chat.ts).
   "/api/visitor-chat/*",
+  // GitHub's webhooks from before Rome had a relay mailbox. The route checks
+  // GitHub's signature, and passes any other post on to the app, whose dispatch
+  // refuses it when the app is off (api/routes/app-api.ts).
+  "/api/app-api/connector/webhook",
 ];
 
 /**

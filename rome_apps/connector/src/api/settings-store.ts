@@ -2,18 +2,14 @@ import { eq } from "drizzle-orm";
 import type { AppDbContext } from "@rome-os/app-runtime";
 import { settings } from "../db/schema.js";
 
-// `githubWebhookSecret` is the HMAC secret for Rome's OWN GitHub webhook (no
-// Composio): `connector:connector_github_subscribe` mints it and registers it on the
-// repo/org hook, and the `/webhook` handler's GitHub branch verifies inbound
-// `X-Hub-Signature-256` against it. One secret per instance, shared by every
-// GitHub hook Rome registers.
-//
 // `composioDepositSecret` signs the trigger events Rome Cloud's Composio
 // gateway deposits for this instance (api/composio-webhook.ts).
 //
-// `googleHistory` and `microsoftDelta` belong to core, which reads them once to
-// go on from where the mail was read to (db/repositories/mail-watches.ts).
-export type SettingsKey = "githubWebhookSecret" | "composioDepositSecret";
+// Core owns three more keys, and reads each once to go on from it:
+// `googleHistory` and `microsoftDelta`, where the mail was read to
+// (db/repositories/mail-watches.ts), and `githubWebhookSecret`, the secret on
+// the GitHub webhooks this app made (db/repositories/github-webhooks.ts).
+export type SettingsKey = "composioDepositSecret";
 
 export class SettingsStore {
   constructor(private readonly db: AppDbContext) {}

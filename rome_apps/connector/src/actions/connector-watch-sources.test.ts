@@ -32,6 +32,11 @@ it("offers nothing to follow, and publishes the events still owed", async () => 
     } as unknown as AppActionRuntimeDeps;
     const result = await createAction({} as ActionConfig, deps).execute({});
     expect(result).toMatchObject({ status: "ok", data: { watch: [] } });
+    // A Rome that comes straight from a version whose follows could name GitHub
+    // still ends them, with a notice (concierge/service-follows.ts).
+    expect(result).toMatchObject({
+      data: { retires: expect.arrayContaining([{ source: "github", label: "GitHub" }]) },
+    });
     expect(published).toEqual([
       expect.objectContaining({
         id: "google:mei@example.com:m1",

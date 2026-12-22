@@ -5,14 +5,12 @@
 // repository through an installation of the app. Contract: rome-cloud
 // docs/github-gateway.md.
 
-import { z } from "zod";
-import type { ActionRegistry, ActionResult } from "../../apps/actions/types.js";
+import type { ActionResult } from "../../apps/actions/types.js";
 import { cloudBearer } from "../../instance/instance-identity.js";
 import { createLogger } from "../../logger.js";
 import { readGithubAccessTokenFile } from "../oauth/provider-token-files.js";
 import type { ConnectionRegistry } from "../registry.js";
 
-export const GITHUB_APP_WATCH_ACTION = "core:github_app_watch";
 /** Reserve the old settings key so the API cannot expose a pre-upgrade secret. */
 export const GITHUB_APP_WATCHES_KEY = "githubAppWatches";
 
@@ -21,27 +19,6 @@ const log = createLogger("github-app-watch");
 /** How long one call to the gateway may take; it reads GitHub twice. */
 const REQUEST_TIMEOUT_MS = 30_000;
 
-const watchSchema = z
-  .object({
-    repo: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "repo must be 'owner/name'"),
-    /** The relay mailbox address events go to, and the secret they are signed with,
-     *  as for a repository webhook. Not needed to check or to stop. */
-    depositUrl: z.string().url().optional(),
-    depositSecret: z.string().min(32).optional(),
-    /** Only check that the repository can be followed; record nothing. */
-    dryRun: z.boolean().optional(),
-    /** Stop receiving the repository's events. */
-    stop: z.boolean().optional(),
-  })
-  .strict()
-  .refine((value) => value.dryRun || value.stop || (value.depositUrl && value.depositSecret), {
-    message: "depositUrl and depositSecret are required to follow a repository.",
-  });
-
-/** A repository this Rome receives through the app, as last sent to the gateway. */
 export interface GithubAppWatch {
   repo: string;
   depositUrl: string;
@@ -60,21 +37,33 @@ export interface GithubAppWatchStore {
 export const GITHUB_APP_RENEW_INTERVAL_MS = 6 * 60 * 60_000;
 const GITHUB_APP_RENEW_DELAY_MS = 60_000;
 
-export interface GithubAppActionOptions {
+export interface GithubAppWatchDeps {
   /** The GitHub gateway Worker's origin (`config.githubGatewayUrl`). */
   gatewayUrl: string;
+  connections: Pick<ConnectionRegistry, "find">;
+  /** Keeps every repository that is followed, until it is stopped. */
+  watches: GithubAppWatchStore;
+  /** Where the gateway posts to; null while this Rome has no relay mailbox. */
+  endpointUrl(): Promise<string | null>;
+  /** The mailbox's URL with no name, which each kept watch records. */
+  mailboxUrl(): Promise<string | null>;
+  /** What the gateway signs its deposits with. */
+  secret(): string;
   fetchImpl?: typeof fetch;
   /** The guardian's GitHub App user access token, from GitHub's token file. */
   readToken?: () => Promise<string | null>;
   bearer?: () => Promise<string | null>;
-  /** Keeps every watch the action starts, and drops it when it stops. */
-  watches: GithubAppWatchStore;
 }
+
+const NOT_CONNECTED_CODE = "github_app_not_connected:";
+
+/** Whether GitHub is not connected by repository, so that repository webhooks apply. */
+export const notByRepository = (result: ActionResult): boolean =>
+  result.status === "error" && result.error.startsWith(NOT_CONNECTED_CODE);
 
 const NOT_CONNECTED: ActionResult = {
   status: "error",
-  error:
-    "github_app_not_connected: GitHub is not connected by repository. Use repository webhooks instead.",
+  error: `${NOT_CONNECTED_CODE} GitHub is not connected by repository. Use repository webhooks instead.`,
 };
 
 const BROKEN: ActionResult = {
@@ -100,34 +89,19 @@ function refusal(repo: string, status: number, body: Record<string, unknown> | n
   }
 }
 
-const WATCH_CONFIG = {
-  name: GITHUB_APP_WATCH_ACTION,
-  type: "system",
-  description:
-    "Receive, or stop receiving, a GitHub repository's events through Rome's GitHub App, without a repository webhook. Only when GitHub is connected by repository; github_app_not_connected means it is not, and repository webhooks apply. github_app_not_installed means the app is not installed on that repository: ask the guardian to install it there. The connector calls this when it follows a repository; agents normally use the connector's follow instead.",
-  complexity: "simple",
-  speed: "moderate",
-  reliability: "high",
-  sideEffects: "write",
-  // Signs what the gateway deposits: no record keeps it.
-  secretArgs: ["depositSecret"],
-} as const;
+export type GithubAppWatches = ReturnType<typeof createGithubAppWatches>;
 
 /**
- * Register `core:github_app_watch`, and return `renew`, which sends every kept
- * watch to the gateway again. A watch lasts a day at the gateway, and a
- * subscription or a wait made once must keep working, so every watch the action
- * starts is kept and renewed until it is stopped, as a repository webhook lasted
- * until it was removed.
+ * The repositories whose events come through Rome's GitHub App. A watch lasts a
+ * day at the gateway, and a subscription or a wait made once must keep working,
+ * so every one is kept and renewed until it is stopped, as a repository webhook
+ * lasts until it is removed.
  */
-export function registerGithubAppActions(
-  actions: Pick<ActionRegistry, "register">,
-  connections: Pick<ConnectionRegistry, "find">,
-  options: GithubAppActionOptions,
-): { renew: () => Promise<void> } {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const readToken = options.readToken ?? readGithubAccessTokenFile;
-  const bearer = options.bearer ?? cloudBearer;
+export function createGithubAppWatches(deps: GithubAppWatchDeps) {
+  const { watches } = deps;
+  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  const readToken = deps.readToken ?? readGithubAccessTokenFile;
+  const bearer = deps.bearer ?? cloudBearer;
 
   type Call =
     | { kind: "stop"; repo: string }
@@ -136,7 +110,7 @@ export function registerGithubAppActions(
 
   /** One call to the gateway, for the connected GitHub App grant. */
   async function call(input: Call): Promise<ActionResult> {
-    const github = connections.find("github_app").filter((c) => c.state() !== null);
+    const github = deps.connections.find("github_app").filter((c) => c.state() !== null);
     if (github.length === 0) return NOT_CONNECTED;
     // A broken grant is still the GitHub connection in use: it needs a reconnect,
     // not a switch to repository webhooks and the whole-account connection.
@@ -152,7 +126,7 @@ export function registerGithubAppActions(
     const { repo } = input;
     let response: Response;
     try {
-      response = await fetchImpl(new URL("/v1/watch", options.gatewayUrl), {
+      response = await fetchImpl(new URL("/v1/watch", deps.gatewayUrl), {
         method: input.kind === "stop" ? "DELETE" : "POST",
         headers: {
           Authorization: `Bearer ${instanceToken}`,
@@ -190,52 +164,53 @@ export function registerGithubAppActions(
     return next;
   };
 
-  actions.register({
-    config: WATCH_CONFIG,
-    inputSchema: z.toJSONSchema(watchSchema),
-    async execute(args) {
-      const parsed = watchSchema.safeParse(args);
-      if (!parsed.success) return { status: "error", error: parsed.error.issues[0].message };
-      const { repo, depositUrl, depositSecret, dryRun, stop } = parsed.data;
-      if (stop) {
-        return inTurn(async () => {
-          const result = await call({ kind: "stop", repo });
-          // Not connected by repository, nothing at the gateway is left to stop,
-          // and a later reconnect must not bring the repository back.
-          const gone =
-            result.status === "ok" ||
-            (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
-          if (gone) options.watches.remove(repo);
-          return result;
-        });
-      }
-      if (dryRun || !depositUrl || !depositSecret) return call({ kind: "check", repo });
-      return inTurn(async () => {
+  return {
+    /** Checks that the repository can be followed, and records nothing. */
+    check: (repo: string): Promise<ActionResult> => call({ kind: "check", repo }),
+
+    /** Follows the repository, and keeps it under GitHub's spelling. */
+    follow: (repo: string, depositUrl: string): Promise<ActionResult> =>
+      inTurn(async () => {
+        const depositSecret = deps.secret();
         const result = await call({ kind: "watch", repo, depositUrl, depositSecret });
         if (result.status === "ok") {
-          const canonical = (result.data as { repo?: unknown } | undefined)?.repo;
-          const watch = {
+          const canonical = (result.data as { repo?: unknown }).repo;
+          watches.put({
             repo: typeof canonical === "string" ? canonical : repo,
-            depositUrl,
+            // For an older Rome, after a downgrade: it renews with these, and takes
+            // GitHub's events on the mailbox's URL with no name.
+            depositUrl: (await deps.mailboxUrl()) ?? depositUrl,
             depositSecret,
-          };
-          options.watches.put(watch);
+          });
         }
         return result;
-      });
-    },
-  });
+      }),
 
-  return {
-    async renew() {
-      for (const repo of options.watches.keys()) {
+    stop: (repo: string): Promise<ActionResult> =>
+      inTurn(async () => {
+        const result = await call({ kind: "stop", repo });
+        // Not connected by repository, nothing at the gateway is left to stop,
+        // and a later reconnect must not bring the repository back.
+        if (result.status === "ok" || notByRepository(result)) watches.remove(repo);
+        return result;
+      }),
+
+    /** Sends every kept watch to the gateway again, with the URL and secret of now. */
+    async renew(): Promise<void> {
+      for (const key of watches.keys()) {
         await inTurn(async () => {
           // Only while still kept: a stop may have ended it since the list was read.
-          const watch = options.watches.get(repo);
-          if (!watch) return;
-          const result = await call({ kind: "watch", ...watch });
-          if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
-            log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
+          const repo = watches.get(key)?.repo;
+          const depositUrl = await deps.endpointUrl();
+          if (!repo || !depositUrl) return;
+          const result = await call({
+            kind: "watch",
+            repo,
+            depositUrl,
+            depositSecret: deps.secret(),
+          });
+          if (result.status === "error" && !notByRepository(result))
+            log.warn("github app watch not renewed", { repo, error: result.error });
         });
       }
     },
@@ -260,20 +235,4 @@ export function startGithubAppWatchRenewal(renew: () => Promise<void>): () => vo
     clearTimeout(first);
     clearInterval(every);
   };
-}
-
-/**
- * The same action in an action worker: the connector's actions run there, and
- * only main holds the GitHub connection and the kept watches, so each call is
- * handed to main (app-host/github-app-calls.ts).
- */
-export function registerGithubAppActionProxy(
-  actions: Pick<ActionRegistry, "register">,
-  forward: (args: Record<string, unknown>) => Promise<ActionResult>,
-): void {
-  actions.register({
-    config: WATCH_CONFIG,
-    inputSchema: z.toJSONSchema(watchSchema),
-    execute: (args) => forward(args as Record<string, unknown>),
-  });
 }

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import type { GithubAppWatch, GithubAppWatchStore } from "../../connections/github-app/actions.js";
+import type { GithubAppWatch, GithubAppWatchStore } from "../../connections/github-app/watch.js";
 import type { DrizzleDb } from "../index.js";
 import { watchState } from "../schema.js";
 

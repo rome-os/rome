@@ -75,28 +75,8 @@ watchProvider:
   release: connector_watch_release
 
 # Events this app delivers on the bus. A `defer` on one of them calls
-# `ensureAction` to subscribe first, and `system:search_event_catalog` lists `types`
-# before they are first emitted. `keys`: filter fields that pick the repo or org.
+# `ensureAction` to subscribe first.
 eventSources:
-  - events: "provider:event:github.*"
-    keys: [["repository.full_name"], ["organization.login"]]
-    types:
-      - push
-      - pull_request
-      - pull_request_review
-      - pull_request_review_comment
-      - issues
-      - issue_comment
-      - workflow_run
-      - workflow_job
-      - check_suite
-      - check_run
-      - status
-      - release
-      - create
-      - delete
-      - deployment_status
-    ensureAction: connector_event_ensure
   # The connected Google Calendar's primary calendar, through Composio's polling
   # triggers: a meeting about to start, an event created, changed or deleted
   # (with its attendees), and an attendee's reply. These and the Composio
