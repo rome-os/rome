@@ -159,8 +159,10 @@ final class FakeBackend: RomeBackend {
     /// The main chat's unread replies in the Concierge's list.
     var mainUnread = 0
 
+    var chatsFail = false
     func conciergeChats() async throws -> [ConciergeChat] {
         conciergeChatsFetches += 1
+        if chatsFail { throw APIError.network }
         // Each chat's times, from its row of the chat list, in the
         // instance's order.
         let topics = topicChats.map { chat in
@@ -237,12 +239,27 @@ final class FakeBackend: RomeBackend {
     }
 
     var pinFails = false
+    /// Holds a pin move's answer back.
+    var movePinGate: (@MainActor () async -> Void)?
     /// Pins as the server does: on the chat list's row.
     func pinChat(_ id: String, pinned: Bool) async throws {
         calls.append(pinned ? "pin \(id)" : "unpin \(id)")
         if pinFails { throw APIError.network }
         if let index = sessionRows.firstIndex(where: { $0.id == id }) {
             sessionRows[index].pinnedAt = pinned ? RomeDate.string(.now) : nil
+        }
+    }
+
+    func movePin(_ id: String, after: String?) async throws {
+        calls.append("move \(id) after \(after ?? "none")")
+        await movePinGate?()
+        if pinFails { throw APIError.network }
+        var pins = sessionRows.filter { $0.pinnedAt != nil }.sorted { $0.pinnedAt! > $1.pinnedAt! }
+        let times = pins.map(\.pinnedAt)
+        let moved = pins.remove(at: pins.firstIndex { $0.id == id }!)
+        pins.insert(moved, at: after.flatMap { above in pins.firstIndex { $0.id == above } }.map { $0 + 1 } ?? 0)
+        for (pin, time) in zip(pins, times) {
+            sessionRows[sessionRows.firstIndex { $0.id == pin.id }!].pinnedAt = time
         }
     }
 
