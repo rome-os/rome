@@ -399,6 +399,7 @@ describe("ConnectionsSection — several accounts", () => {
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
     const confirm = screen.getAllByRole("dialog").at(-1)!;
     expect(within(confirm).getByText(/mail itself stays in your mailbox/)).toBeTruthy();
+    expect(within(confirm).queryByText(/deleted/)).toBeNull();
   });
 
   it("says a disconnect failed and offers it again when the request never reaches Rome", async () => {

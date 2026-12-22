@@ -405,6 +405,7 @@ describe("OAuthConnectionSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
     expect(within(dialog).getByText(/mail itself stays in your mailbox/)).toBeTruthy();
+    expect(within(dialog).queryByText(/deleted/)).toBeNull();
   });
 
   it("offers only Connect before connecting Rome's GitHub App", () => {

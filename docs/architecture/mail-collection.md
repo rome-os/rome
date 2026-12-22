@@ -8,7 +8,7 @@ The collector first asks Following whether anyone follows the mailbox. When nobo
 
 The [mail watch](mail-watch.md) announces each new mail either way, so a routine or an event wait hears of it without a follow. Mail lookups and Dream read the mailbox themselves, followed or not ([Pull](pull.md)).
 
-Someone who starts to follow a mailbox hears of the mail that arrives from then on.
+Following is asked when the collector takes the event, not when the mail arrived. Starting to follow a mailbox fetches no older mail, but an event that still waited then is read.
 
 ## Collection acknowledges each mail
 
