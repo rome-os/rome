@@ -17,8 +17,8 @@ import type {
   SendInput,
   SendOptions,
 } from "@larksuiteoapi/node-sdk";
-import { LarkChannelError } from "@larksuiteoapi/node-sdk";
 import { FeishuAdapter, resolveMentions } from "./feishu.js";
+import { startFeishu } from "./test-fakes.js";
 
 // The official SDK's LarkChannel is the process edge here, played by a fake
 // through the adapter's createChannel seam. The fake captures the registered
@@ -87,12 +87,6 @@ class FakeLarkChannel {
     const handler = this.handlers.get("cardAction");
     if (!handler) throw new Error("no cardAction handler registered");
     await handler(makeCardAction(evt));
-  }
-
-  emitError(err: unknown): void {
-    const handler = this.handlers.get("error");
-    if (!handler) throw new Error("no error handler registered");
-    (handler as (e: unknown) => void)(err);
   }
 }
 
@@ -228,6 +222,7 @@ function pressedWith(openId: string, by: SettingsActor["kind"] = "guardian") {
 describe("FeishuAdapter", () => {
   let channel: FakeLarkChannel;
   let adapter: FeishuAdapter;
+  let stop: () => Promise<void>;
   let captured: ChannelMessage[];
 
   beforeEach(async () => {
@@ -240,7 +235,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (msg) => {
       captured.push(channelMessageOf(msg, "feishu"));
     });
-    await adapter.start();
+    stop = await startFeishu(adapter);
   });
 
   it("connects on start", () => {
@@ -453,7 +448,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (message) => {
       heard.push(message);
     });
-    await adapter.start();
+    await startFeishu(adapter);
     await channel.emit({
       chatType: "group",
       mentionedBot: true,
@@ -481,7 +476,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (msg) => {
       captured.push(channelMessageOf(msg, "feishu"));
     });
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -542,7 +537,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (msg) => {
       captured.push(channelMessageOf(msg, "feishu"));
     });
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({ chatType: "group", mentionedBot: false, content: "please check" });
 
@@ -572,7 +567,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (msg) => {
       captured.push(channelMessageOf(msg, "feishu"));
     });
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({ chatType: "group", mentionedBot: true, content: "@_user_1 hello" });
 
@@ -598,7 +593,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (msg) => {
       captured.push(channelMessageOf(msg, "feishu"));
     });
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -630,7 +625,7 @@ describe("FeishuAdapter", () => {
     adapter.onInbound(async (msg) => {
       captured.push(channelMessageOf(msg, "feishu"));
     });
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -668,7 +663,7 @@ describe("FeishuAdapter", () => {
     );
     // The adapter drops every message until an inbound handler is registered.
     adapter.onInbound(async () => {});
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -709,7 +704,7 @@ describe("FeishuAdapter", () => {
     );
     // The adapter drops every message until an inbound handler is registered.
     adapter.onInbound(async () => {});
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -750,7 +745,7 @@ describe("FeishuAdapter", () => {
     );
     // The adapter drops every message until an inbound handler is registered.
     adapter.onInbound(async () => {});
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -779,7 +774,7 @@ describe("FeishuAdapter", () => {
     );
     // The adapter drops every message until an inbound handler is registered.
     adapter.onInbound(async () => {});
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emit({
       chatType: "group",
@@ -858,7 +853,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await adapter.send("oc_chat" as ChatId, { text: "ok", replyToMessageId: "om_42" });
 
@@ -891,7 +886,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emitCardAction({
       action: {
@@ -954,7 +949,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emitCardAction({
       action: {
@@ -997,7 +992,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emitCardAction({
       action: {
@@ -1057,7 +1052,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emitCardAction({
       action: {
@@ -1094,7 +1089,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emitCardAction({
       action: {
@@ -1129,7 +1124,7 @@ describe("FeishuAdapter", () => {
       },
       () => channel as unknown as LarkChannel,
     );
-    await adapter.start();
+    await startFeishu(adapter);
 
     await channel.emitCardAction({
       action: {
@@ -1164,25 +1159,8 @@ describe("FeishuAdapter", () => {
   });
 
   it("disconnects on stop", async () => {
-    await adapter.stop();
+    await stop();
     expect(channel.connected).toBe(false);
-  });
-});
-
-describe("FeishuAdapter fault surfacing", () => {
-  it("forwards long-connection error events through onFault", async () => {
-    const channel = new FakeLarkChannel();
-    const faults: unknown[] = [];
-    const adapter = new FeishuAdapter(
-      { appId: "cli_test", appSecret: "secret", onFault: (err) => faults.push(err) },
-      () => channel as unknown as LarkChannel,
-    );
-    await adapter.start();
-
-    const err = new LarkChannelError("permission_denied", "revoked");
-    channel.emitError(err);
-
-    expect(faults).toEqual([err]);
   });
 });
 

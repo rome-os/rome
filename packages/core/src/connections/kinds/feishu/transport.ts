@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
@@ -10,20 +11,23 @@ export interface Endpoint {
   params?: Record<string, string | number | undefined>;
   data?: Record<string, unknown>;
 }
+/** Asks Feishu, and fails with whatever the SDK threw. Interrupted, it drops
+ *  the request. */
 export type FeishuRequest = (
   material: FeishuAppMaterial,
   endpoint: Endpoint,
-  signal: AbortSignal,
-) => Promise<unknown>;
+) => Effect.Effect<unknown, unknown>;
 export type FeishuDocumentRequest = (
   material: FeishuAppMaterial,
   documentId: string,
-  signal: AbortSignal,
-) => Promise<unknown>;
+) => Effect.Effect<unknown, unknown>;
+
+/** How an operation fails: the app's credential refused, or Feishu's answer. */
+export type FeishuCallError = CredentialRejected | ProviderOperationError;
 
 export function createFeishuRequest(): FeishuRequest {
   let cache: import("@larksuiteoapi/node-sdk").DefaultCache | undefined;
-  return async (material, endpoint, signal) => {
+  const send = async (material: FeishuAppMaterial, endpoint: Endpoint, signal: AbortSignal) => {
     const { Client, Domain, DefaultCache, defaultHttpInstance } = await import(
       "@larksuiteoapi/node-sdk"
     );
@@ -66,12 +70,14 @@ export function createFeishuRequest(): FeishuRequest {
       signal,
     });
   };
+  return (material, endpoint) =>
+    Effect.tryPromise({
+      try: (signal) => send(material, endpoint, signal),
+      catch: (error) => error,
+    });
 }
 
-export function responseError(
-  value: unknown,
-  documentRead = false,
-): ProviderOperationError | CredentialRejected {
+export function responseError(value: unknown, documentRead = false): FeishuCallError {
   const parsed = z.object({ code: z.number() }).safeParse(value);
   const code = parsed.success ? parsed.data.code : undefined;
   if (
@@ -105,8 +111,9 @@ export function responseError(
   return new ProviderOperationError("provider_unavailable", true);
 }
 
-export function mapRequestError(error: unknown, documentRead: boolean): never {
-  if (error instanceof CredentialRejected || error instanceof ProviderOperationError) throw error;
+/** What the SDK threw, as the failure it is. */
+export function requestFailure(error: unknown, documentRead: boolean): FeishuCallError {
+  if (error instanceof CredentialRejected || error instanceof ProviderOperationError) return error;
   // Axios errors can contain request headers. Expose only allowlisted reasons.
   const sizeFailure = z
     .object({
@@ -114,22 +121,22 @@ export function mapRequestError(error: unknown, documentRead: boolean): never {
       message: z.string().regex(/^maxContentLength size of \d+ exceeded$/),
     })
     .safeParse(error);
-  if (sizeFailure.success) throw new ProviderOperationError("provider_response_too_large");
+  if (sizeFailure.success) return new ProviderOperationError("provider_response_too_large");
   const response = z
     .object({ response: z.object({ status: z.number(), data: z.unknown() }) })
     .safeParse(error);
   if (response.success) {
     const mapped = responseError(response.data.response.data, documentRead);
     if (mapped instanceof CredentialRejected || mapped.reason !== "provider_unavailable")
-      throw mapped;
+      return mapped;
     if (documentRead && response.data.response.status === 401)
-      throw new CredentialRejected({ grant: "app" });
+      return new CredentialRejected({ grant: "app" });
     if (!documentRead) {
       if (response.data.response.status === 403)
-        throw new ProviderOperationError("provider_resource_denied");
+        return new ProviderOperationError("provider_resource_denied");
       if (response.data.response.status === 404)
-        throw new ProviderOperationError("provider_not_found");
+        return new ProviderOperationError("provider_not_found");
     }
   }
-  throw new ProviderOperationError("provider_unavailable", true);
+  return new ProviderOperationError("provider_unavailable", true);
 }

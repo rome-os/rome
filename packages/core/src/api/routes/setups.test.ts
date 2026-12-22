@@ -12,6 +12,7 @@ import { KIND_GATES } from "../kinds-on-trial.js";
 import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 
 // The OAuth provider descriptor's custody hook writes the tmpfs token file +
 // spawns `gh` off the terminal grant. This suite exercises the setup
@@ -36,6 +37,7 @@ import { makePasteTalk } from "../../connections/test-fixtures.js";
 import {
   createFeishuDescriptor,
   type FeishuPendingMaterial,
+  type FeishuSetupDeps,
 } from "../../connections/kinds/feishu/descriptor.js";
 import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
 import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js";
@@ -339,14 +341,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     return { app, registry, joined };
   }
 
-  interface FeishuFakes {
-    probeCredentials?: (m: FeishuPendingMaterial, signal?: AbortSignal) => Promise<void>;
-    registerAgentApp?: (opts: {
-      domain: "feishu" | "lark";
-      signal: AbortSignal;
-      onQrCode: (qr: { url: string; qrDataUrl: string | null; expiresAt: string | null }) => void;
-    }) => Promise<FeishuPendingMaterial>;
-  }
+  type FeishuFakes = Partial<Pick<FeishuSetupDeps, "probeCredentials" | "registerAgentApp">>;
 
   function feishuDeps(fakes: FeishuFakes) {
     // A fake LarkChannel keeps the Talk epoch built post-grant off the network.
@@ -361,11 +356,11 @@ describe("Feishu setup through the generic routes (#1607)", () => {
       chatSettings: {} as never,
       listAgents: () => [],
       createChannel: () => fakeLarkChannel as never,
-      probeCredentials: fakes.probeCredentials ?? (async () => {}),
+      probeCredentials: fakes.probeCredentials ?? (() => Effect.void),
       registerAgentApp:
         fakes.registerAgentApp ??
-        (async () => ({ appId: "cli_minted", appSecret: "minted", domain: "feishu" as const })),
-      fetchBotName: async () => null,
+        (() => Effect.succeed({ appId: "cli_minted", appSecret: "minted", domain: "feishu" })),
+      fetchBotName: () => Effect.succeed(null),
     });
   }
 
@@ -415,9 +410,12 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     const { app, registry } = feishuHarness({
       registerAgentApp: (opts) => {
         emitQr = opts.onQrCode;
-        return new Promise<FeishuPendingMaterial>((res) => {
-          resolveMinted = res;
-        });
+        return Effect.promise(
+          () =>
+            new Promise<FeishuPendingMaterial>((res) => {
+              resolveMinted = res;
+            }),
+        );
       },
     });
 
@@ -455,13 +453,14 @@ describe("Feishu setup through the generic routes (#1607)", () => {
   });
 
   it("cancel mid-agent-ready interrupts the wait and leaves zero durable state", async () => {
-    let stepSignal: AbortSignal | undefined;
+    let interrupted = false;
     const { app, registry, joined } = feishuHarness({
-      registerAgentApp: (opts) =>
-        new Promise<FeishuPendingMaterial>((_res, rej) => {
-          stepSignal = opts.signal;
-          opts.signal.addEventListener("abort", () => rej(new Error("aborted")), { once: true });
-        }),
+      registerAgentApp: () =>
+        Effect.onInterrupt(Effect.never, () =>
+          Effect.sync(() => {
+            interrupted = true;
+          }),
+        ),
     });
 
     const startRes = await app.request("/connections/feishu/grants/app/setup", {
@@ -481,7 +480,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     expect(((await cancelRes.json()) as { state: { status: string } }).state.status).toBe(
       "cancelled",
     );
-    expect(stepSignal?.aborted).toBe(true);
+    expect(interrupted).toBe(true);
     // Zero durable state: no connection minted, no joined write.
     expect(registry.find("feishu")).toHaveLength(0);
     expect(joined).not.toHaveBeenCalled();

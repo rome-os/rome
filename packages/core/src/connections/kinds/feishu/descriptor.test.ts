@@ -339,6 +339,7 @@ describe("feishu Talker fault mapping", () => {
     const h = buildTalker(channel);
     await flush();
     channel.emitError(new LarkChannelError("not_connected", "ws dropped"));
+    await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
@@ -349,9 +350,42 @@ describe("feishu Talker fault mapping", () => {
     const h = buildTalker(channel);
     await flush();
     channel.emitError(new LarkChannelError("permission_denied", "revoked"));
+    await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
     expect((h.faults[0] as CredentialRejected).grant).toBe("app");
+  });
+});
+
+describe("feishu Talker stop", () => {
+  it("closes the long connection and reports no fault", async () => {
+    const channel = new FakeLarkChannel();
+    const h = buildTalker(channel);
+    await flush();
+    expect(channel.connected).toBe(true);
+    await h.talker.stop();
+    expect(channel.connected).toBe(false);
+    expect(channel.handlers.size).toBe(0);
+    expect(h.faults).toEqual([]);
+  });
+
+  it("closes a connection that opens only after the stop, without waiting for it", async () => {
+    const channel = new FakeLarkChannel();
+    let opened!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    channel.connect = async () => {
+      await opening;
+      channel.connected = true;
+    };
+    const h = buildTalker(channel);
+    await flush();
+    await h.talker.stop();
+    opened();
+    await flush();
+    expect(channel.connected).toBe(false);
+    expect(h.faults).toEqual([]);
   });
 });
 
