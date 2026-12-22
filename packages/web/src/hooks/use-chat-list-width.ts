@@ -1,5 +1,5 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
-import { type PaneResize, usePaneResize } from "./use-pane-resize";
+import { useState, useSyncExternalStore } from "react";
+import type { PaneResizeOptions } from "./use-pane-resize";
 import { readStored, writeStored } from "@/lib/stored-preference";
 
 const WIDTH_KEY = "rome-sidebar-chats-width";
@@ -27,25 +27,24 @@ function windowMax(): number {
 }
 
 /**
- * The chat list's width in pixels, kept in this browser, and the edge that
- * changes it. A window too narrow for the kept width shows a narrower list
- * without changing what is kept.
+ * The chat list's width in pixels, kept in this browser, and what its edge
+ * passes to `usePaneResize` to change it. A window too narrow for the kept
+ * width shows a narrower list without changing what is kept.
  */
-export function useChatListWidth(): { width: number; edge: PaneResize } {
+export function useChatListWidth(): { width: number; resize: PaneResizeOptions } {
   const [kept, setKept] = useState(readWidth);
   const max = useSyncExternalStore(subscribeToWindowResize, windowMax);
   const width = Math.max(MIN_CHAT_LIST_WIDTH, Math.min(max, kept));
-  const save = useCallback((next: number) => writeStored(WIDTH_KEY, String(next)), []);
-  const edge = usePaneResize({
+  const resize: PaneResizeOptions = {
     size: width,
     min: MIN_CHAT_LIST_WIDTH,
     max,
     onResize: setKept,
-    onResizeEnd: save,
+    onResizeEnd: (next) => writeStored(WIDTH_KEY, String(next)),
     onReset: () => {
       setKept(DEFAULT_CHAT_LIST_WIDTH);
       writeStored(WIDTH_KEY, null);
     },
-  });
-  return { width, edge };
+  };
+  return { width, resize };
 }

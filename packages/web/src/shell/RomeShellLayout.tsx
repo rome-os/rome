@@ -36,6 +36,7 @@ import {
 import { SLIDE_MS, useSwipeSidebar } from "./use-swipe-sidebar";
 import { AppGrid } from "./AppGrid";
 import { APP_NAV } from "./builtin-nav";
+import { ChatListEdge } from "./ChatListEdge";
 import { ChatSearchHost } from "./ChatSearchHost";
 import { DesktopTitlebar } from "./DesktopTitlebar";
 import { ProfileMenu } from "./ProfileMenu";
@@ -219,7 +220,7 @@ export function RomeShellLayout() {
   const phoneChatList = !isDesktop && onChat && chatListOpen && !hideSidebar;
   const sidebarShortcut = sidebarShortcutForPlatform();
   const railRem = railNames ? RAIL_NAMED_REM : RAIL_BARE_REM;
-  const { width: chatListWidth, edge: chatListEdge } = useChatListWidth();
+  const { width: chatListWidth, resize: chatListResize } = useChatListWidth();
   const sidebarWidth = hideSidebar
     ? "0px"
     : showChats
@@ -559,17 +560,7 @@ export function RomeShellLayout() {
       }
     />
   );
-  // The right edge of the chat list, docked or peeked.
-  const chatListResizer = (
-    <div
-      {...chatListEdge.separatorProps}
-      aria-label={t("sidebar.resizeChatList")}
-      data-chat-list-edge
-      className="group absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none outline-none"
-    >
-      <div className="mx-auto h-full w-0.5 bg-transparent transition-colors group-hover:bg-border-strong group-focus-visible:bg-ring/50 group-data-[resizing]:bg-border-strong" />
-    </div>
-  );
+  const chatListResizer = <ChatListEdge resize={chatListResize} />;
   const searchDialog = <ChatSearchHost />;
   // Height floor, not just flow: routed pages are lazy() behind a null
   // Suspense fallback, so without it the page collapses to zero for the frame

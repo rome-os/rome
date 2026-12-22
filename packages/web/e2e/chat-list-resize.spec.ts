@@ -61,8 +61,32 @@ test("a narrow window caps the list and a wide one gives the width back", async 
 
   await page.setViewportSize({ width: 800, height: 900 });
   await expect.poll(() => listWidth(page)).toBe(320);
+  // A click or a key that cannot move the edge does not replace what is kept.
+  await dragEdge(page, 0);
+  await page.mouse.up();
+  await edge(page).press("ArrowRight");
+  await page.reload();
+  await expect(edge(page)).toBeVisible({ timeout: 30_000 });
+  expect(await listWidth(page)).toBe(320);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect.poll(() => listWidth(page)).toBe(456);
+});
+
+test("a list closed in the middle of a drag leaves the next peek free to close", async ({
+  page,
+}) => {
+  await page.goto("/message");
+  await expect(edge(page)).toBeVisible({ timeout: 30_000 });
+  await dragEdge(page, 40);
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(edge(page)).toHaveCount(0);
+  await page.mouse.up();
+
+  await page.mouse.move(1, 500);
+  const peek = page.locator("[data-chat-peek]");
+  await expect(peek).toBeVisible();
+  await page.mouse.move(1200, 500);
+  await expect(peek).toHaveCount(0);
 });
 
 test("the peeked list resizes and stays open while its edge is dragged", async ({ page }) => {
