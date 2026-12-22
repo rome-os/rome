@@ -1279,6 +1279,16 @@
         }
       }
     },
+    "99+ new messages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "99+ 条新消息"
+          }
+        }
+      }
+    },
     "%lld readings" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1381,16 +1391,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "7 天额度已用 %lld%%"
-          }
-        }
-      }
-    },
-    "%lld+ new messages" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld+ 条新消息"
           }
         }
       }

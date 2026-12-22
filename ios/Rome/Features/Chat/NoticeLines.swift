@@ -79,8 +79,8 @@ struct UnreadPillButton: View {
                         Image(systemName: "arrow.up")
                             .romeFont(12, .semibold)
                         Group {
-                            if unread.more {
-                                Text("\(unread.count)+ new messages")
+                            if unread.capped {
+                                Text("99+ new messages")
                             } else {
                                 Text("\(unread.count) new messages")
                             }

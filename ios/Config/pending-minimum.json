@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "A Concierge chat's \"New messages\" line and its pill go by the unreadAtOpen GET /chat/sessions/:id gives, which instances send only from #3791. Against an older instance the chat shows no line, and nothing else changes",
+      "pr": 3801,
+      "server": "#3791"
+    }
+  ]
 }

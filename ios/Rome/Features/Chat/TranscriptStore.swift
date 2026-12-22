@@ -83,15 +83,15 @@ final class TranscriptStore {
     private(set) var stopped = false
     /// Bumps when a new message arrives, so the view can scroll or count it.
     private(set) var arrivals = 0
-    /// What was unread when the chat opened, as far as the loaded pages
-    /// show it. It stays while the chat is open, once read too. Nil when
-    /// nothing was unread, and until the read mark is known.
+    /// What was unread when the chat opened, as the server counted it. It
+    /// stays while the chat is open, once read too. Nil when nothing was
+    /// unread, until the server answers, and on an older instance.
     private(set) var unread: UnreadSummary? {
         didSet { if unread?.firstId != oldValue?.firstId { rebuildRows() } }
     }
     /// The first message that was unread when the chat opened: the rows put
-    /// "New messages" above it. Nil also while the unread run may reach into
-    /// an older page not loaded yet.
+    /// "New messages" above it. Nil also while it is on an older page not
+    /// loaded yet.
     var unreadFrom: String? { unread?.firstId }
     /// Whether the "N new messages" pill shows; one per open.
     let unreadPill = UnreadPill()
@@ -148,21 +148,15 @@ final class TranscriptStore {
     // An open of a Concierge chat (`beginOpen`) until it closes (`endOpen`).
     /// Reads the chat's read mark before the open marks it read.
     @ObservationIgnored private var openRead: Task<Void, Never>?
-    /// The read mark at open, in whole seconds; nil until read, or when none.
-    @ObservationIgnored private var openMark: Int?
-    /// The rows hold what the chat held at open: the first fetch since is in.
-    @ObservationIgnored private var openFetched = false
-    /// When the newest message the rows held at open was made, in whole
-    /// seconds; `Int.min` when they held none. Set with `openFetched`: a
-    /// message made after it arrived live, and is never unread.
-    @ObservationIgnored private var openedThrough = Int.min
-    /// What was unread at open, fixed once the read mark and the rows held at
-    /// open are both known.
-    @ObservationIgnored private var openUnread: UnreadAtOpen.Snapshot?
-    /// The longest a read waits for the read mark.
+    /// What the server counted unread at open; nil until it answers.
+    @ObservationIgnored private var openUnread: UnreadAtOpen?
+    /// The longest a read waits for what was unread.
     @ObservationIgnored var readMarkWait: Duration = .seconds(2)
     /// `start()` ran and no fetch has worked since.
     @ObservationIgnored private var needsFetch = true
+    /// How many times a newest page that shared nothing with the held
+    /// messages started the history over.
+    @ObservationIgnored private var historyStarts = 0
     private var resyncWork: Task<Void, Never>?
     private var resyncAgain = false
     /// What the next read in `refresh` asks besides the newest page. Asks
@@ -401,11 +395,7 @@ final class TranscriptStore {
             // The server wins over the copy kept on disk: a kept row the page
             // does not hold was deleted.
             mergeLatest(page, dropsUnlisted: fromCache)
-            // Replies a refetch brings count like live ones: the list marks
-            // the back-to-bottom button for a guardian reading further up.
-            if wasLoaded, page.messages.contains(where: { !known.contains($0.id) && !$0.isUser && !$0.isTrace }) {
-                arrivals += 1
-            }
+            if wasLoaded { countArrivals(in: page.messages[...], known: known) }
             if !pagingKnown || fromCache {
                 cursor = page.nextCursor
                 hasOlder = page.nextCursor != nil
@@ -416,11 +406,7 @@ final class TranscriptStore {
             readOnce = true
             loadWorked()
             needsFetch = false
-            if openRead != nil, !openFetched {
-                openFetched = true
-                openedThrough = UnreadAtOpen.newest(in: page.messages)
-                settleUnread()
-            }
+            summarizeUnread()
             lastReadWorked = true
             if readsTurns { await refreshRunning() }
         } catch let error as APIError {
@@ -521,30 +507,26 @@ final class TranscriptStore {
     }
 
     /// The chat opened: the main Chat came on screen after being left, or a
-    /// topic chat's screen appeared. Reads the chat's read mark before the
-    /// open marks it read, so the rows can show where the unread messages
-    /// start. `markRead` waits for it, at most `readMarkWait`. Once an open:
-    /// a second call does nothing until `endOpen()`.
+    /// topic chat's screen appeared. Asks the server what the chat has unread
+    /// before the open marks it read, so the rows can show where the unread
+    /// replies start. `markRead` waits for it, at most `readMarkWait`. Once an
+    /// open: a second call does nothing until `endOpen()`.
     func beginOpen() {
         guard kind == .concierge, openRead == nil else { return }
-        // A store that runs and fetched since it started is current; else
-        // what it holds waits for the next fetch.
-        openFetched = loaded && !needsFetch && !tokens.isEmpty
-        openedThrough = openFetched ? UnreadAtOpen.newest(in: messages) : .min
         let backend = backend
         let sessionId = sessionId
         let wait = readMarkWait
         openRead = Task { [weak self] in
-            let read = Task { await backend.readMark(sessionId: sessionId) }
+            let read = Task { await backend.unreadAtOpen(sessionId: sessionId) }
             let timer = Task {
                 try? await Task.sleep(for: wait)
                 read.cancel()
             }
-            let mark = await read.value
+            let unread = await read.value
             timer.cancel()
             guard let self, !Task.isCancelled else { return }
-            self.openMark = RomeDate.parse(mark).map { UnreadAtOpen.second($0) }
-            self.settleUnread()
+            self.openUnread = unread
+            self.summarizeUnread()
         }
     }
 
@@ -561,44 +543,62 @@ final class TranscriptStore {
     func endOpen() {
         openRead?.cancel()
         openRead = nil
-        openMark = nil
-        openFetched = false
-        openedThrough = .min
         openUnread = nil
         unread = nil
         unreadPill.reset()
     }
 
-    /// Fixes what was unread at open, once the read mark and the rows held
-    /// at open are both known.
-    private func settleUnread() {
-        guard openUnread == nil, openFetched, let openMark else { return }
-        openUnread = UnreadAtOpen.Snapshot(mark: openMark, through: openedThrough)
-        summarizeUnread()
-    }
-
     private func summarizeUnread() {
-        unread = openUnread.flatMap { UnreadAtOpen.summary(in: messages, at: $0, hasOlder: hasOlder) }
-        // No line drawn yet, the run going on into an older page: the pill
-        // shows as for a line above the screen.
+        // Until the catch-up read is in, a new reply missing from the rows
+        // would pass for one on an older page.
+        unread = needsFetch ? nil : openUnread.flatMap { UnreadSummary(of: $0, in: messages, hasOlder: hasOlder) }
+        // No line drawn yet, its message on an older page: the pill shows as
+        // for a line above the screen.
         if let unread, unread.firstId == nil { unreadPill.dividerAbove(true) }
     }
 
-    /// The pill was tapped: older pages come in until the line is drawn,
-    /// then the transcript brings it to the top. A run that cannot be
-    /// found says so briefly.
+    /// The pill was tapped: one read reaches down from the newest message to
+    /// the first unread reply, wherever it is, then the transcript brings the
+    /// line to the top.
     func revealUnread() async {
-        guard unread != nil else { return }
-        var stalled = 0
-        // The chat closing ends the search: `endOpen()` drops `unread`.
-        while unread != nil, unreadFrom == nil, hasOlder, stalled < 2 {
-            let before = messages.count
-            await loadOlder()
-            if messages.count == before {
-                stalled += 1
-                try? await Task.sleep(for: .milliseconds(150))
-            } else {
-                stalled = 0
+        guard unread != nil, let open = openRead else { return }
+        if unreadFrom == nil, let first = openUnread?.firstId {
+            // The pill is gone once tapped, so a read gets one more try when it
+            // failed, or when a reload that found a gap started the history
+            // over meanwhile (its answer would be older than what is held).
+            var page: MessagePage?
+            for attempt in 0..<2 where page == nil {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(300)) }
+                let starts = historyStarts
+                let read = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
+                // The chat closed, or opened again, meanwhile: the line is gone.
+                guard openRead == open else { return }
+                if historyStarts == starts { page = read }
+            }
+            if let page {
+                let known = Set(messages.map(\.id))
+                let newest = messages.last { !$0.isTrace }?.id
+                // A held row keeps its copy: live events may have changed it,
+                // such as a card settled, since the server read the page.
+                let held = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { kept, _ in kept })
+                let fresh = MessagePage(messages: page.messages.map { held[$0.id] ?? $0 }, nextCursor: page.nextCursor)
+                // From the newest down past the reply, so no gap opens above what is held.
+                let starts = historyStarts
+                mergeLatest(fresh)
+                if historyStarts != starts {
+                    // It shared nothing with what was held: count it whole, as a reload does.
+                    countArrivals(in: page.messages[...], known: known)
+                } else if let at = newest.flatMap({ id in page.messages.firstIndex { $0.id == id } }) {
+                    // Only what follows the held newest is new; the rest is older history.
+                    countArrivals(in: page.messages[(at + 1)...], known: known)
+                }
+                // Rows it left above keep their own cursor.
+                let oldest = messages.first { !$0.isTrace }?.id
+                if oldest != nil, oldest == page.messages.first(where: { !$0.isTrace })?.id {
+                    cursor = page.nextCursor
+                    hasOlder = page.nextCursor != nil
+                }
+                summarizeUnread()
             }
         }
         guard unread != nil else { return }
@@ -608,6 +608,15 @@ final class TranscriptStore {
         }
         jumpTarget = TranscriptRow.unreadDivider.id
         jumps += 1
+    }
+
+    /// Replies a read brings count like live ones: the list marks the
+    /// back-to-bottom button for a guardian reading further up, and a chat
+    /// on screen reads them.
+    private func countArrivals(in read: ArraySlice<ChatMessage>, known: Set<String>) {
+        if read.contains(where: { !known.contains($0.id) && !$0.isUser && !$0.isTrace }) {
+            arrivals += 1
+        }
     }
 
     /// New replies came in, or the list appeared: read, if the chat shows.
@@ -645,6 +654,10 @@ final class TranscriptStore {
         if next != messages {
             takeShownApprovals(next)
             messages = next
+            // The first unread reply can come live after the open read it.
+            if let first = openUnread?.firstId, unread?.firstId != first, messages.contains(where: { $0.id == first }) {
+                summarizeUnread()
+            }
         }
         let stored = Set(messages.map(\.id))
         if pending.contains(where: { stored.contains($0.id) }) {
@@ -679,6 +692,7 @@ final class TranscriptStore {
               let at = messages.firstIndex(where: { $0.id == anchor.id })
         else {
             if !messages.isEmpty, page.nextCursor != nil {
+                historyStarts += 1
                 commit(page.messages)
                 cursor = page.nextCursor
                 hasOlder = true
@@ -1838,50 +1852,30 @@ final class TranscriptStore {
     }
 }
 
-/// What was unread when a Concierge chat opened, by the server's rule: an
-/// agent message is unread when it was made after the chat's read mark. Both
-/// times are whole seconds, so a message in the mark's own second is read.
-enum UnreadAtOpen {
-    static func second(_ date: Date) -> Int { Int(date.timeIntervalSince1970.rounded(.down)) }
+/// The unread replies of a chat at open, placed among its loaded pages.
+struct UnreadSummary: Equatable, Sendable {
+    /// The first one; nil while it is on an older page.
+    var firstId: String?
+    /// How many the server counted, at most `cap`.
+    var count: Int
 
-    /// The read mark at open, and when the newest message the chat held then
-    /// was made: a message made after it arrived live, and is never unread.
-    struct Snapshot: Equatable {
-        let mark: Int
-        let through: Int
-    }
+    /// Where the server stops counting (`CONCIERGE_UNREAD_CAP`).
+    static let cap = 100
 
-    /// When the newest message of `messages` was made, `Int.min` for none.
-    /// A trace is no message: it comes with the page of its turn.
-    static func newest(in messages: [ChatMessage]) -> Int {
-        messages.filter { !$0.isTrace }.map { second($0.date) }.max() ?? .min
-    }
-
-    /// The unread messages of `messages`, which are in time order, the chat
-    /// draws: how many, and the first; nil when none is drawn. While older
-    /// pages remain and the oldest loaded message is unread, the run may
-    /// start on an older page: no first until it loads, and the count is a
-    /// lower bound.
-    static func summary(in messages: [ChatMessage], at open: Snapshot, hasOlder: Bool) -> UnreadSummary? {
-        let drawn = messages.filter {
-            let at = second($0.date)
-            return $0.role == "assistant" && at > open.mark && at <= open.through
-                && TranscriptBuilder.isReply($0, parts: $0.parts)
-        }
-        guard let first = drawn.first else { return nil }
-        let more = hasOlder && messages.first { !$0.isTrace }.map { second($0.date) > open.mark } == true
-        return UnreadSummary(firstId: more ? nil : first.id, count: drawn.count, more: more)
-    }
+    /// The server stopped counting: the pill says "99+".
+    var capped: Bool { count >= Self.cap }
 }
 
-/// The unread messages of a chat at open, as far as its loaded pages show them.
-struct UnreadSummary: Equatable, Sendable {
-    /// The first one the chat draws; nil while the run may start on an older page.
-    var firstId: String?
-    /// How many the chat draws among the loaded messages.
-    var count: Int
-    /// More wait on an older page: the count reads "N+".
-    var more: Bool
+extension UnreadSummary {
+    /// Where the server's count puts the line among `messages`; nil when
+    /// nothing was unread, or when its first reply is neither loaded nor on
+    /// an older page, so no jump could find it.
+    init?(of open: UnreadAtOpen, in messages: [ChatMessage], hasOlder: Bool) {
+        guard open.count > 0 else { return nil }
+        let loaded = open.firstId.map { id in messages.contains { $0.id == id } } ?? false
+        guard loaded || hasOlder else { return nil }
+        self.init(firstId: loaded ? open.firstId : nil, count: open.count)
+    }
 }
 
 /// When the "N new messages" pill shows. It appears once the unread line is

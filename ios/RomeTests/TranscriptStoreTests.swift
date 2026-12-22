@@ -124,6 +124,34 @@ final class FakeBackend: RomeBackend {
         return page
     }
 
+    /// The messages the pill's reads reached down to, in order.
+    var throughReads: [String] = []
+    /// How many reads that reach down to a message fail before one works.
+    var throughFailures = 0
+    /// Runs inside a read that reaches down to a message.
+    var duringThroughFetch: (() async -> Void)?
+    func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage {
+        throughReads.append(through)
+        if throughFailures > 0 {
+            throughFailures -= 1
+            throw APIError.notFound
+        }
+        let page: MessagePage
+        if servedPages.isEmpty, messagesError == nil, let index = stored.firstIndex(where: { $0.id == through }) {
+            // As the server does: five messages of context above the target.
+            let start = min(max(0, index - 5), max(0, stored.count - limit))
+            page = MessagePage(messages: Array(stored[start...]), nextCursor: start > 0 ? stored[start].id : nil)
+        } else {
+            page = try await messages(sessionId: sessionId, before: nil, limit: limit)
+        }
+        // The hook runs after the page was read, as a change on the server would.
+        if let hook = duringThroughFetch {
+            duringThroughFetch = nil
+            await hook()
+        }
+        return page
+    }
+
     /// Set, the active turns cannot be read.
     var activeTurnsError: APIError?
 
@@ -512,13 +540,13 @@ final class FakeBackend: RomeBackend {
     /// The chats marked read, in order.
     var reads: [String] = []
     func markRead(sessionId: String) async { reads.append(sessionId) }
-    /// The chat's read mark, as `GET /chat/sessions/:id` gives it, and how
-    /// many reads had gone out each time it was asked for.
-    var readMarkValue: String?
+    /// What the chat had unread, as `GET /chat/sessions/:id` gives it, and
+    /// how many reads had gone out each time it was asked for.
+    var unreadValue: UnreadAtOpen?
     var readsBeforeMark: [Int] = []
-    func readMark(sessionId: String) async -> String? {
+    func unreadAtOpen(sessionId: String) async -> UnreadAtOpen? {
         readsBeforeMark.append(reads.count)
-        return readMarkValue
+        return unreadValue
     }
     /// The chats the list holds.
     var sessionRows: [ChatSession] = []
@@ -847,15 +875,10 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.brief?.id == "m0")
     }
 
-    /// The read mark at `seconds` past the base time of `chatMessage`.
-    private func readMark(at seconds: TimeInterval) -> String {
-        RomeDate.string(Date(timeIntervalSince1970: 1_800_000_000 + seconds))
-    }
-
     @Test func theUnreadLineIsReadBeforeTheChatIsMarkedReadAndOutlivesIt() async {
         let backend = FakeBackend()
         backend.stored = (0..<4).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
-        backend.readMarkValue = readMark(at: 1)
+        backend.unreadValue = UnreadAtOpen(count: 2, firstId: "m2")
         let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
         store.beginOpen()
         store.markRead()
@@ -880,7 +903,7 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
     @Test func aMessageThatArrivesLiveWhileTheChatOpensIsNeverUnread() async {
         let backend = FakeBackend()
         backend.stored = [chatMessage(0, role: "user"), chatMessage(1)]
-        backend.readMarkValue = readMark(at: 1)
+        backend.unreadValue = UnreadAtOpen(count: 0, firstId: nil)
         backend.duringNewestFetch = {
             backend.bus.emit(LiveTopic.chat("task"), .messageInsert(chatMessage(5)))
         }
@@ -896,33 +919,176 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         store.stop()
     }
 
-    @Test func thePillPagesOlderMessagesInUntilTheLineIsDrawnThenGoesToIt() async {
+    @Test func theLineComesWithAFirstUnreadReplyThatArrivesLive() async {
+        let backend = FakeBackend()
+        backend.stored = [chatMessage(0, role: "user"), chatMessage(1)]
+        // The server counted a reply that the newest page did not hold yet.
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m5")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        store.markRead()
+        store.start()
+        for _ in 0..<100 where backend.reads.isEmpty || !store.loaded {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unread == nil)
+
+        backend.bus.emit(LiveTopic.chat("task"), .messageInsert(chatMessage(5)))
+        for _ in 0..<100 where store.unreadFrom == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unreadFrom == "m5")
+        store.stop()
+    }
+
+    @Test func thePillReadsDownToTheLineThenGoesToIt() async {
         let backend = FakeBackend()
         backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
-        backend.readMarkValue = readMark(at: 5)
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
         let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
         store.beginOpen()
         await store.reload()
         for _ in 0..<100 where store.unread == nil {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        // The newest page is all unread, and older pages remain.
-        #expect(store.unread == UnreadSummary(firstId: nil, count: 40, more: true))
+        // The first unread reply is on an older page.
+        #expect(store.unread == UnreadSummary(firstId: nil, count: 54))
         #expect(!store.rows.contains(.unreadDivider))
         #expect(store.unreadPill.phase == .shown)
 
         let jumps = store.jumps
+        let arrivals = store.arrivals
         await store.revealUnread()
-        #expect(store.unread == UnreadSummary(firstId: "m6", count: 54, more: false))
+        #expect(backend.throughReads == ["m6"])
+        // Older history is not news.
+        #expect(store.arrivals == arrivals)
+        #expect(store.unread == UnreadSummary(firstId: "m6", count: 54))
         #expect(store.rows.contains(.unreadDivider))
         #expect(store.jumps == jumps + 1)
         #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
     }
 
+    @Test func thePillsReadKeepsALiveChangeToAHeldRow() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        store.start()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // A held row changes live while the read is out; the read has the old copy.
+        let content = String(data: try! JSONSerialization.data(withJSONObject: [["type": "text", "content": "edited"]]), encoding: .utf8)!
+        let edited = ChatMessage(id: "m30", sessionId: "task", role: "assistant", content: content, createdAt: chatMessage(30).createdAt)
+        backend.duringThroughFetch = {
+            backend.bus.emit(LiveTopic.chat("task"), .messageInsert(edited, rewritten: true))
+            for _ in 0..<100 where store.messages.first(where: { $0.id == "m30" })?.content != content {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        await store.revealUnread()
+        #expect(store.unreadFrom == "m6")
+        #expect(store.messages.first { $0.id == "m30" }?.content == content)
+        store.stop()
+    }
+
+    @Test func thePillReadsAgainWhenAReloadStartsTheHistoryOver() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        store.unreadPill.tapped()
+        // While the read is out, the chat moves on past anything held.
+        backend.duringThroughFetch = {
+            backend.stored += (60..<110).map { chatMessage($0) }
+            await store.reload()
+        }
+        let jumps = store.jumps
+        await store.revealUnread()
+        // The first answer predates the reload; the second one is used.
+        #expect(backend.throughReads == ["m6", "m6"])
+        #expect(store.unreadFrom == "m6")
+        #expect(store.jumps == jumps + 1)
+        #expect(store.messages.first?.id == "m1")
+        #expect(store.messages.last?.id == "m109")
+        await store.loadOlder()
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
+    }
+
+    @Test func thePillStillJumpsWhenAnOlderPageComesInDuringItsRead() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // The list pages older history in on its own while the read is out.
+        backend.duringThroughFetch = { await store.loadOlder() }
+        let jumps = store.jumps
+        await store.revealUnread()
+        #expect(store.unreadFrom == "m6")
+        #expect(store.jumps == jumps + 1)
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
+    }
+
+    @Test func thePillTriesAFailedReadOnceMore() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        backend.throughFailures = 1
+        let jumps = store.jumps
+        await store.revealUnread()
+        #expect(backend.throughReads == ["m6", "m6"])
+        #expect(store.unreadFrom == "m6")
+        #expect(store.jumps == jumps + 1)
+    }
+
+    @Test func thePillFindsAReplyNewerThanTheNewestPage() async {
+        let backend = backendWithLongChat()
+        // The server counted a reply after the newest page was read.
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m50")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unread == UnreadSummary(firstId: nil, count: 1))
+
+        backend.stored.append(chatMessage(50))
+        let olderReads = backend.pageLimits.count
+        let arrivals = store.arrivals
+        await store.revealUnread()
+        #expect(store.unreadFrom == "m50")
+        // It came with the read, not live: it still counts as arrived.
+        #expect(store.arrivals == arrivals + 1)
+        #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
+        // No older page was read looking for it.
+        #expect(backend.pageLimits.count == olderReads)
+        // The held older rows keep their place in the paging.
+        await store.loadOlder()
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
+    }
+
     @Test func comingBackFromTheBackgroundOpensTheChatAgain() async {
         let backend = FakeBackend()
         backend.stored = [chatMessage(0, role: "user"), chatMessage(1)]
-        backend.readMarkValue = readMark(at: 1)
+        backend.unreadValue = UnreadAtOpen(count: 0, firstId: nil)
         let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
         store.beginOpen()
         store.markRead()
@@ -933,9 +1099,10 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.unreadFrom == nil)
 
         // A reply comes while the app is away; back in front, the read waits
-        // for the read mark, and the catch-up read brings the reply.
+        // for what is unread, and the catch-up read brings the reply.
         store.leftForBackground()
         backend.stored.append(chatMessage(2))
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m2")
         store.chatShown()
         store.markRead()
         await store.reload()
@@ -947,28 +1114,63 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         store.stop()
     }
 
-    @Test func thePillsSearchStopsWhenTheChatCloses() async {
+    @Test func backFromTheBackgroundTheLineWaitsForTheCatchUpRead() async {
+        let backend = backendWithLongChat()
+        backend.unreadValue = UnreadAtOpen(count: 0, firstId: nil)
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        store.markRead()
+        await store.reload()
+        for _ in 0..<100 where backend.reads.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.hasOlder)
+
+        // Back in front, what is unread comes before the catch-up read: the
+        // new reply is missing from the rows but not on an older page.
+        store.leftForBackground()
+        backend.stored.append(chatMessage(50))
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m50")
+        store.chatShown()
+        store.markRead()
+        for _ in 0..<100 where backend.reads.count < 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unread == nil)
+        #expect(store.unreadPill.phase != .shown)
+
+        await store.reload()
+        #expect(store.unread == UnreadSummary(firstId: "m50", count: 1))
+    }
+
+    @Test func thePillsReadIsDroppedWhenTheChatReopens() async {
         let backend = FakeBackend()
         backend.stored = (0..<200).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
-        backend.readMarkValue = readMark(at: 5)
+        backend.unreadValue = UnreadAtOpen(count: 100, firstId: "m6")
         let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
         store.beginOpen()
         await store.reload()
         for _ in 0..<100 where store.unread == nil {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(store.unread?.more == true)
-        backend.duringOlderFetch = { store.endOpen() }
+        #expect(store.unread != nil && store.unreadFrom == nil)
+        // Closed and opened again while the read is out: its answer is dropped.
+        backend.duringThroughFetch = {
+            store.endOpen()
+            store.beginOpen()
+        }
+        let jumps = store.jumps
+        let held = store.messages.map(\.id)
         await store.revealUnread()
-        // One page went in, the one already asked for; no more were fetched.
-        #expect(store.messages.count == 80)
+        #expect(store.jumps == jumps)
+        #expect(store.messages.map(\.id) == held)
         #expect(store.notice == nil)
     }
 
     @Test func aTaskChatHasNoUnreadLine() async {
         let backend = FakeBackend()
         backend.stored = [chatMessage(0, role: "user"), chatMessage(1)]
-        backend.readMarkValue = readMark(at: 0)
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m1")
         let store = TranscriptStore(sessionId: "task", kind: .task, backend: backend)
         store.beginOpen()
         await store.reload()

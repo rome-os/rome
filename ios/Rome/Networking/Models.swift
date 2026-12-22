@@ -345,9 +345,16 @@ struct ConciergeSessionInfo: Codable, Sendable {
     var unread: Int
 }
 
-/// `GET /chat/sessions/:id`, the one field read from it.
-struct SessionReadMark: Decodable, Sendable {
-    var lastSeenActivityAt: String?
+/// `GET /chat/sessions/:id`, the one field read from it. Older instances send none.
+struct SessionUnread: Decodable, Sendable {
+    var unreadAtOpen: UnreadAtOpen?
+}
+
+/// What a chat had unread before this open marked it read, as the server
+/// counts it for every client: how many replies, and the first one's id.
+struct UnreadAtOpen: Decodable, Equatable, Sendable {
+    var count: Int
+    var firstId: String?
 }
 
 /// `POST /chat/sessions/:id/turns`.
