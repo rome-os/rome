@@ -150,7 +150,8 @@ export function createModelAccounts(options: CreateModelAccountsOptions): ModelA
       if (inFlight.get(provider) === pending) inFlight.delete(provider);
       if (closed) return succeeded;
       emit(provider, "refreshed", succeeded);
-      if (rereadAfter.delete(provider)) void refreshProvider(provider, account);
+      // Whoever waits for this read waits for the one that carries the change.
+      if (rereadAfter.delete(provider)) return refreshProvider(provider, account);
       return succeeded;
     });
     inFlight.set(provider, pending);

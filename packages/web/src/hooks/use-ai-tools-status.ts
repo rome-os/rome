@@ -45,6 +45,7 @@ export function useApiProviders<T>() {
         fallback: "Failed to load API providers",
       }),
     staleTime: 0,
+    refetchInterval: AI_TOOLS_REFETCH_MS,
     // The environment can hold a key, so it goes with the panel.
     gcTime: 0,
   });
