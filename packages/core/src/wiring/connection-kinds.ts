@@ -18,9 +18,7 @@ import {
 } from "../connections/oauth/rome-cloud-oauth.js";
 import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
 import type { ConnectionRegistry } from "../connections/index.js";
-import type { Commands } from "../connections/command.js";
 import { makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
-import { makeDiscordDescriptor } from "../connections/kinds/discord/descriptor.js";
 import { makeEmailDescriptor } from "../connections/kinds/email/descriptor.js";
 import { makeTelegramDescriptor } from "../connections/kinds/telegram/descriptor.js";
 import { makeTelegramUserDescriptor } from "../connections/kinds/telegram-user/descriptor.js";
@@ -41,8 +39,6 @@ export interface BuiltinConnectionDeps {
   settingsRepo: SettingsRepository;
   chatSettings: ChatSettingsPort;
   whatsAppSyncSink: WhatsAppSyncSink;
-  /** The commands a Discord Connection's bot offers. */
-  discordCommandsOf?: (connectionId: string) => Commands;
   /** Rome Cloud mail client for the Email adapter. */
   mailProvider: MailProvider;
   /** Optional email dep mirrored from index.ts (whoami resolver). */
@@ -69,12 +65,6 @@ export function registerBuiltinConnections(
   deps: BuiltinConnectionDeps,
 ): void {
   registry.register(makeTelegramDescriptor());
-  registry.register(
-    makeDiscordDescriptor({
-      chatSettings: deps.chatSettings,
-      ...(deps.discordCommandsOf ? { commandsOf: deps.discordCommandsOf } : {}),
-    }),
-  );
   registry.register(makeTelegramUserDescriptor());
   if (deps.slackApp) registry.register(makeSlackAppDescriptor(deps.slackApp));
   registry.register(

@@ -49,7 +49,7 @@ export interface SlotCardCopy {
  * Slots whose title is the connected identity. Before the identity is known
  * the title reads from `titleFallback` instead.
  */
-const IDENTITY_SLOTS = new Set(["telegram.bot", "line.bot", "discord.bot"]);
+const IDENTITY_SLOTS = new Set(["telegram.bot", "line.bot"]);
 
 /**
  * Resolve the full copy for one slot card. `identityKnown` selects the

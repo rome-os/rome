@@ -9,9 +9,9 @@ import type { ConnectionCard } from "../src/lib/connection-cards";
 import { accountAbout, kindAbout } from "@rome/api-types/connection-about";
 
 const notConnected: ConnectionCard = {
-  service: "discord",
-  kindLabel: "Discord (legacy)",
-  label: "Discord (legacy)",
+  service: "telegram",
+  kindLabel: "Telegram bot",
+  label: "Telegram bot",
   kind: "channel",
   slots: [
     {
@@ -25,11 +25,11 @@ const notConnected: ConnectionCard = {
       activeSetupCid: null,
       link: "own_account",
       // What core says the kind does, as `GET /api/connections` answers it.
-      about: kindAbout("discord", "en"),
+      about: kindAbout("telegram", "en"),
     },
   ],
-  connect: { url: "/api/connections/discord/start", available: true, unavailableReason: null },
-  route: "discord",
+  connect: { url: "/api/connections/telegram/start", available: true, unavailableReason: null },
+  route: "telegram",
   agent: null,
   linkReported: false,
   link: "own_account",
@@ -40,11 +40,11 @@ const connected: ConnectionCard = {
   slots: [
     {
       ...notConnected.slots[0],
-      connectionId: "storybook-discord",
+      connectionId: "storybook-telegram",
       state: "working",
       status: { state: "working" },
       identity: "Rome Bot",
-      about: accountAbout("discord", { name: "Rome Bot", handle: null }, "en"),
+      about: accountAbout("telegram", { name: "Rome Bot", handle: null }, "en"),
     },
   ],
 };

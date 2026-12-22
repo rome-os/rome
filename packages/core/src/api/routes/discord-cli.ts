@@ -31,11 +31,9 @@ type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> 
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
 
-/** The bots the CLI can act as: one the guardian brought, and Rome's own. */
-const DISCORD_KINDS = ["discord", DISCORD_APP_KIND];
-
+/** The bots the CLI can act as: Rome's own. */
 function discordBots(deps: DiscordCliRouteDeps): Connection[] {
-  return DISCORD_KINDS.flatMap((kind) => deps.connectionRegistry?.find(kind) ?? []);
+  return deps.connectionRegistry?.find(DISCORD_APP_KIND) ?? [];
 }
 
 export function discordCliRoutes(deps: DiscordCliRouteDeps, internalApiHost: string): Hono {
@@ -183,7 +181,7 @@ function discordBotFor(
 ): { bot: Connection | undefined; candidates: Connection[] | null; includeNewAccount: boolean } {
   const bots = discordBots(deps);
   const record = channel ? deps.channelRecords?.byId(channel) : null;
-  if (record?.connectionKind && DISCORD_KINDS.includes(record.connectionKind)) {
+  if (record?.connectionKind === DISCORD_APP_KIND) {
     const own = bots.find((bot) => bot.id === record.connectionId);
     // A failure then describes the channel's own bot, not every Discord bot.
     return { bot: own, candidates: own ? [own] : [], includeNewAccount: false };
@@ -277,7 +275,7 @@ function hasActiveDiscordSetup(
 ): boolean {
   const manager = deps.setupManager;
   if (!manager) return false;
-  if (includeNewAccount && DISCORD_KINDS.some((kind) => manager.activeFor(kind, "bot"))) {
+  if (includeNewAccount && manager.activeFor(DISCORD_APP_KIND, "bot")) {
     return true;
   }
   return bots.some((connection) => Boolean(manager.activeFor(connection.id, "bot")));

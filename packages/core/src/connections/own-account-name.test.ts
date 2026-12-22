@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@rstest/core";
-import { reviveDiscordProfile } from "./kinds/discord/descriptor.js";
 import { reviveFeishuProfile } from "./kinds/feishu/descriptor.js";
 import { ownAccountNames } from "./own-account-name.js";
 import type { ProfileDisplay, ProfileRecord } from "./types.js";
@@ -15,7 +14,7 @@ function registry(
   mentionedBy?: "handle" | "displayName",
 ) {
   return {
-    all: () => [{ id: "conn-1", connectionKind: "discord" }],
+    all: () => [{ id: "conn-1", connectionKind: "telegram" }],
     grantOf: async () => (profile ? { profile } : null),
     getDescriptor: () => ({ reviveProfile: revive, mentionedBy }),
   } as unknown as Parameters<typeof ownAccountNames>[0];
@@ -40,11 +39,6 @@ describe("ownAccountNames", () => {
     expect(
       await ownAccountNames(registry(profile, reviveFeishuProfile, "displayName"))("conn-1"),
     ).toBe("Rome");
-  });
-
-  it("names a Discord account by its bot's username", async () => {
-    const profile = { botId: "1", botUsername: "Rome" };
-    expect(await ownAccountNames(registry(profile, reviveDiscordProfile))("conn-1")).toBe("Rome");
   });
 
   it("answers null for an unknown connection or a profile that names nothing", async () => {

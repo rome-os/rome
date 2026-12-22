@@ -52,8 +52,6 @@ describe("slotCardCopy", () => {
       ["telegram", slot("bot"), false],
       ["telegram_user", slot("bot"), false],
       ["whatsapp", slot("bot"), false],
-      ["discord", slot("bot", { identity: "@dbot" }), true],
-      ["discord", slot("bot"), false],
       ["feishu", slot("bot"), false],
       ["email", slot("bot"), false],
       ["github", slot("user"), false],

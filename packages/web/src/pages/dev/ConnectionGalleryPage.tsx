@@ -154,7 +154,7 @@ const emptyConnections: ApiConnection[] = [
   apiConnection("telegram", { bot: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("telegram_user", { session: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("whatsapp", { session: { state: "unauthorized" } }, { placeholder: true }),
-  apiConnection("discord", { bot: { state: "unauthorized" } }, { placeholder: true }),
+  apiConnection("discord_app", { bot: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("email", { inbox: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection("feishu", { app: { state: "unauthorized" } }, { placeholder: true }),
   apiConnection(
@@ -189,8 +189,8 @@ const connectedConnections: ApiConnection[] = [
     },
   }),
   apiConnection("whatsapp", { session: { state: "authorized" } }),
-  apiConnection("discord", {
-    bot: { state: "authorized", display: { handle: "rome-bot#1234" } },
+  apiConnection("discord_app", {
+    bot: { state: "authorized", display: { displayName: "Rome" } },
   }),
   apiConnection("email", {
     inbox: {

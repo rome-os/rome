@@ -120,7 +120,6 @@ test("the main bundle loads no chat channel SDK at startup", async (t) => {
   for (const sdk of [
     "jsdom",
     "turndown",
-    "discord.js",
     "telegram",
     "@larksuiteoapi/node-sdk",
     "@whiskeysockets/baileys",

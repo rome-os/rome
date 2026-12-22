@@ -204,3 +204,9 @@ The Concierge on a connection has the same instructions, tools and actions as on
 ### Alternatives
 
 - **Keep instructions of its own on a connection.** Rejected by the guardian: two prompts drift apart, and one agent should have one setup.
+
+## Amendment (2026-12-22): the guardian's own Discord bot is removed
+
+Rome's Discord bot is Rome's only connection to Discord. Rome does not offer `discord`, a Discord bot the guardian made in Discord's developer portal and connected by pasting its token. A stored `discord` Connection stays in the store, as a stored `slack_bot` one does in the 2026-11-21 amendment: its Connection, its grant, which holds the bot token, its channel records, chats, messages, connected accounts and chat rules are all kept. Boot skips it with a warning, and nothing lists it, starts it, sends through it, or counts it as Discord being connected. The token is not revoked at Discord: the guardian resets it there.
+
+Three things go with it. An agent hears a server's message only when it mentions Rome's bot, no chat rule can be set on a Discord chat, and Discord offers none of Rome's slash commands.

@@ -138,9 +138,9 @@ describe("answerUnknownSenders", () => {
     expect(sent[0]?.text).not.toContain("code");
   });
 
-  it("keeps the code for an account on a guardian's own Discord bot", async () => {
-    const { tell, sent } = harness({ kind: "discord", connectsOnTeam: true });
-    await tell({ ...message(), sender: { platform: "discord", id: "100000000000000001" } });
+  it("keeps the code for an account on a bot the guardian made", async () => {
+    const { tell, sent } = harness({ kind: "telegram", connectsOnTeam: true });
+    await tell(message());
     expect(sent[0]?.text).toBe(unknownSenderAnswer(LINK));
   });
 

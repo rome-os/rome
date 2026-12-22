@@ -1,4 +1,4 @@
-// A Connection of a Slack or WeChat kind Rome no longer offers stays in the
+// A Connection of a Slack, WeChat or Discord kind Rome no longer offers stays in the
 // store, with its grant, channel record and connected account, as the personal
 // WeChat removal left its own. The registry skips a stored Connection whose kind is not
 // registered, and every other surface reads Connections through the registry,
@@ -31,7 +31,7 @@ import type { Logger } from "../logger.js";
 import { createTestDbFile, type TestDb } from "./db.js";
 
 /** The old kinds, each with the platform and account its stored grant
- *  reached. The Slack bot and the WeChat bot were chat connections, with a
+ *  reached. The Slack, WeChat and Discord bots were chat connections, with a
  *  channel and a connected account; the Slack sign-in acted for the guardian
  *  and had neither. */
 const OLD = [
@@ -48,6 +48,13 @@ const OLD = [
     platform: "slack",
     account: "U_GUARDIAN",
     chats: false,
+  },
+  {
+    id: "conn-old-discord",
+    kind: "discord",
+    platform: "discord",
+    account: "100000000000000001",
+    chats: true,
   },
   { id: "conn-old-wechat", kind: "wechat", platform: "wechat", account: "wx-bot", chats: true },
 ];

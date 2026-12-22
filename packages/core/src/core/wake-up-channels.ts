@@ -6,7 +6,6 @@ const WAKE_UP_CHANNELS = new Set([
   "telegram",
   "telegram_user",
   "whatsapp",
-  "discord",
   // Rome's own Slack and Discord apps, where the Concierge answers.
   "slack_app",
   "discord_app",

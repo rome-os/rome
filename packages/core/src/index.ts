@@ -539,7 +539,6 @@ import {
 import {
   ChatSettingsRepository,
   ChatSettingsService,
-  chatCommands,
   heardUnlessSwitchedOff,
   settingsKindOf,
 } from "./chat-settings/index.js";
@@ -2876,20 +2875,6 @@ async function main() {
       ["upsertContacts", "upsertChats"],
       refreshWhatsAppProfiles,
     ),
-    // A Discord bot's slash commands read and change its chats' rules.
-    discordCommandsOf: (connectionId) =>
-      entrance.commands(
-        "discord",
-        chatCommands({
-          connectionId,
-          service: "discord",
-          settings: chatSettings,
-          chatStop,
-          listAgents: () => agentLoader.list().map((agent) => agent.name),
-          hasAgent: (name) => agentLoader.find(name) !== undefined,
-          accountAgent: () => accountAgentOf(connectionId) ?? null,
-        }),
-      ),
     mailProvider,
     // Keep the system prompt's "our own inbox address" ref pointed at the
     // current email epoch (birth, relock/re-authorize, Disconnected rebuild).

@@ -4,7 +4,7 @@
 // channel connects through the generic setup surface
 // (`/api/connections/:idOrKind/start` + `/api/setups/:cid/input`); the
 // bespoke `/api/channels/*` connect/verify-status routes are gone. These tests
-// cover the shared frame once (via Discord) plus the per-service config
+// cover the shared frame once (via Telegram) plus the per-service config
 // variations, the generic chat settings link, and Feishu's registered
 // QR renderer.
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
@@ -68,14 +68,14 @@ const AWAITING_INPUT = {
     status: "awaiting-input",
     step: 1,
     form: {
-      instructions: "Paste the bot token from the Discord Developer Portal.",
-      fields: [{ name: "token", label: "Discord bot token", secret: true }],
+      instructions: "Paste the bot token from BotFather.",
+      fields: [{ name: "token", label: "Telegram bot token", secret: true }],
     },
   },
 };
 
 /** Route the fetch mock by URL: setup start/input, grant revoke, and the
- *  auxiliary endpoints DiscordChannelRouting hits on mount (all empty). */
+ *  auxiliary endpoints the card hits on mount (all empty). */
 function stubFetch(overrides: (url: string, init?: RequestInit) => Response | null = () => null) {
   return rs
     .spyOn(globalThis, "fetch")
@@ -102,14 +102,13 @@ function stubFetch(overrides: (url: string, init?: RequestInit) => Response | nu
 
 it.each([
   "telegram",
-  "discord",
   "feishu",
 ])("%s connection alone does not claim the guardian is paired", (service) => {
   stubFetch();
   const config = CHANNEL_CONFIGS[service];
   renderCard(
     <ChannelConnectCard
-      name="Discord bot"
+      name="Telegram bot"
       config={config}
       slot={connected("bot", "Rome Bot")}
       role="primary"
@@ -124,8 +123,8 @@ it("renews a degraded account in place instead of only offering Disconnect", asy
   const fetchMock = stubFetch();
   renderCard(
     <ChannelConnectCard
-      name="Discord bot"
-      config={CHANNEL_CONFIGS.discord}
+      name="Telegram bot"
+      config={CHANNEL_CONFIGS.telegram}
       slot={{
         ...connected("bot", "@rome_helper"),
         state: "broken",
@@ -137,9 +136,9 @@ it("renews a degraded account in place instead of only offering Disconnect", asy
   );
   expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Reconnect Discord bot" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect Telegram bot" }));
 
-  await waitFor(() => expect(screen.getByLabelText("Discord bot token")).toBeTruthy());
+  await waitFor(() => expect(screen.getByLabelText("Telegram bot token")).toBeTruthy());
   expect(
     fetchMock.mock.calls.some(([url]) => String(url).includes("/connections/conn-1/start")),
   ).toBe(true);
@@ -155,8 +154,8 @@ it("offers Reconnect again when a renewed account degrades a second time", async
   const card = (slot: ConnectionSlot) => (
     <MemoryRouter>
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={slot}
         role="primary"
         onRefresh={() => {}}
@@ -165,16 +164,16 @@ it("offers Reconnect again when a renewed account degrades a second time", async
   );
   const { rerender } = render(card(degraded));
 
-  fireEvent.click(screen.getByRole("button", { name: "Reconnect Discord bot" }));
-  const token = await screen.findByLabelText("Discord bot token");
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect Telegram bot" }));
+  const token = await screen.findByLabelText("Telegram bot token");
   fireEvent.change(token, { target: { value: "new-token" } });
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
-  await waitFor(() => expect(screen.queryByLabelText("Discord bot token")).toBeNull());
+  await waitFor(() => expect(screen.queryByLabelText("Telegram bot token")).toBeNull());
 
   rerender(card(connected("bot", "@rome_helper")));
   rerender(card(degraded));
 
-  expect(await screen.findByRole("button", { name: "Reconnect Discord bot" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Reconnect Telegram bot" })).toBeTruthy();
 });
 
 it("drops an earlier setup failure once the account reads working", async () => {
@@ -197,8 +196,8 @@ it("drops an earlier setup failure once the account reads working", async () => 
   const card = (slot: ConnectionSlot) => (
     <MemoryRouter>
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={slot}
         role="primary"
         onRefresh={() => {}}
@@ -206,7 +205,7 @@ it("drops an earlier setup failure once the account reads working", async () => 
     </MemoryRouter>
   );
   const { rerender } = render(card(degraded));
-  fireEvent.click(screen.getByRole("button", { name: "Reconnect Discord bot" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect Telegram bot" }));
   expect(await screen.findByText("Bad token.")).toBeTruthy();
 
   // A refresh finds it working before this card hears the retry finish.
@@ -215,21 +214,21 @@ it("drops an earlier setup failure once the account reads working", async () => 
   await waitFor(() => expect(screen.queryByText("Bad token.")).toBeNull());
 });
 
-// ── Shared frame (via Discord) ──────────────────────────────────────────────
+// ── Shared frame (via Telegram) ──────────────────────────────────────────────
 
 describe("ChannelConnectCard — shared frame", () => {
   it("renders the unconnected card with the connect action and no Disconnect", () => {
     stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={unconnected("bot")}
         role="primary"
         onRefresh={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: "Connect Discord bot" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Telegram bot" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
   });
 
@@ -237,8 +236,8 @@ describe("ChannelConnectCard — shared frame", () => {
     stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={connected("bot", "@rome_helper")}
         role="primary"
         onRefresh={() => {}}
@@ -259,8 +258,8 @@ describe("ChannelConnectCard — shared frame", () => {
 
     const { container } = renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={{
           ...connected("bot", "@rome_helper"),
           display: { displayName: null, handle: "@rome_helper", email: null, avatarUrl },
@@ -285,26 +284,26 @@ describe("ChannelConnectCard — shared frame", () => {
     const onRefresh = rs.fn();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={unconnected("bot")}
         role="primary"
         onRefresh={onRefresh}
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Discord bot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
 
     // The generic start route was hit (never the bespoke /api/channels/connect).
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/connections/discord/start",
+        "/api/connections/telegram/start",
         expect.objectContaining({ method: "POST" }),
       ),
     );
     expect(fetchMock).not.toHaveBeenCalledWith("/api/channels/connect", expect.anything());
 
-    const field = await screen.findByLabelText("Discord bot token");
+    const field = await screen.findByLabelText("Telegram bot token");
     fireEvent.change(field, { target: { value: "bot-token-123" } });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
 
@@ -330,8 +329,8 @@ describe("ChannelConnectCard — shared frame", () => {
     );
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={{ ...unconnected("bot"), activeSetupCid: "live-cid" }}
         role="primary"
         onRefresh={() => {}}
@@ -349,8 +348,8 @@ describe("ChannelConnectCard — shared frame", () => {
     const card = (activeSetupCid: string | null) => (
       <MemoryRouter>
         <ChannelConnectCard
-          name="Discord bot"
-          config={CHANNEL_CONFIGS.discord}
+          name="Telegram bot"
+          config={CHANNEL_CONFIGS.telegram}
           slot={{ ...unconnected("bot"), activeSetupCid }}
           role="primary"
           onRefresh={() => {}}
@@ -362,7 +361,7 @@ describe("ChannelConnectCard — shared frame", () => {
 
     rerender(card("live-cid"));
 
-    expect(await screen.findByLabelText("Discord bot token")).toBeTruthy();
+    expect(await screen.findByLabelText("Telegram bot token")).toBeTruthy();
   });
 
   it("keeps a live setup the guardian cancelled from taking over the next Connect", async () => {
@@ -375,19 +374,19 @@ describe("ChannelConnectCard — shared frame", () => {
     );
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={{ ...unconnected("bot"), activeSetupCid: "live-cid" }}
         role="primary"
         onRefresh={() => {}}
       />,
     );
-    await screen.findByLabelText("Discord bot token");
+    await screen.findByLabelText("Telegram bot token");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 
     // The list has not refreshed, so the card still names the cancelled setup.
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
-    fireEvent.change(await screen.findByLabelText("Discord bot token"), {
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Telegram bot" }));
+    fireEvent.change(await screen.findByLabelText("Telegram bot token"), {
       target: { value: "bot-token-123" },
     });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
@@ -417,8 +416,8 @@ describe("ChannelConnectCard — shared frame", () => {
     const card = (activeSetupCid: string | null) => (
       <MemoryRouter>
         <ChannelConnectCard
-          name="Discord bot"
-          config={CHANNEL_CONFIGS.discord}
+          name="Telegram bot"
+          config={CHANNEL_CONFIGS.telegram}
           slot={{ ...unconnected("bot"), activeSetupCid }}
           role="primary"
           onRefresh={() => {}}
@@ -426,15 +425,15 @@ describe("ChannelConnectCard — shared frame", () => {
       </MemoryRouter>
     );
     const { rerender } = render(card(null));
-    fireEvent.click(screen.getByRole("button", { name: "Connect Discord bot" }));
-    await screen.findByLabelText("Discord bot token");
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
+    await screen.findByLabelText("Telegram bot token");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
-    await screen.findByLabelText("Discord bot token");
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Telegram bot" }));
+    await screen.findByLabelText("Telegram bot token");
 
     // A list read from before the cancel names the first setup only now.
     rerender(card("cid-a"));
-    fireEvent.change(screen.getByLabelText("Discord bot token"), {
+    fireEvent.change(screen.getByLabelText("Telegram bot token"), {
       target: { value: "bot-token-123" },
     });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
@@ -461,8 +460,8 @@ describe("ChannelConnectCard — shared frame", () => {
     const card = (activeSetupCid: string | null) => (
       <MemoryRouter>
         <ChannelConnectCard
-          name="Discord bot"
-          config={CHANNEL_CONFIGS.discord}
+          name="Telegram bot"
+          config={CHANNEL_CONFIGS.telegram}
           slot={{ ...unconnected("bot"), activeSetupCid }}
           role="primary"
           onRefresh={() => {}}
@@ -473,7 +472,7 @@ describe("ChannelConnectCard — shared frame", () => {
     // Found by a later refresh, as when the guardian comes back to the page.
     rerender(card("live-cid"));
 
-    const link = await screen.findByRole("link", { name: "Continue in Discord bot" });
+    const link = await screen.findByRole("link", { name: "Continue in Telegram bot" });
     expect(link.getAttribute("href")).toBe("https://slack.test/ok");
     expect(open).not.toHaveBeenCalled();
   });
@@ -484,15 +483,15 @@ describe("ChannelConnectCard — shared frame", () => {
     );
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={{ ...unconnected("bot"), activeSetupCid: "slow-cid" }}
         role="primary"
         onRefresh={() => {}}
       />,
     );
 
-    const connect = await screen.findByRole("button", { name: "Connect Discord bot" });
+    const connect = await screen.findByRole("button", { name: "Connect Telegram bot" });
     expect(connect.hasAttribute("disabled")).toBe(true);
   });
 
@@ -501,8 +500,8 @@ describe("ChannelConnectCard — shared frame", () => {
     const onRefresh = rs.fn();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
-        config={CHANNEL_CONFIGS.discord}
+        name="Telegram bot"
+        config={CHANNEL_CONFIGS.telegram}
         slot={connected("bot", "@rome_helper")}
         role="primary"
         onRefresh={onRefresh}
@@ -529,14 +528,14 @@ describe("ChannelConnectCard — config variations", () => {
     for (const cfg of Object.values(CHANNEL_CONFIGS)) {
       const { unmount } = renderCard(
         <ChannelConnectCard
-          name="Discord bot"
+          name="Telegram bot"
           config={cfg}
           slot={unconnected("bot")}
           role="primary"
           onRefresh={() => {}}
         />,
       );
-      const label = cfg.connectLabelKey ? "Link Discord" : "Connect Discord bot";
+      const label = cfg.connectLabelKey ? "Link Discord" : "Connect Telegram bot";
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
       unmount();
     }
@@ -546,7 +545,7 @@ describe("ChannelConnectCard — config variations", () => {
     stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.discord_app}
         slot={unconnected("bot")}
         role="primary"
@@ -574,7 +573,7 @@ describe("ChannelConnectCard — config variations", () => {
     const fetchMock = stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.email}
         slot={{ ...connected("inbox", "agent@rome.computer"), link: null }}
         role="primary"
@@ -596,7 +595,7 @@ describe("ChannelConnectCard — config variations", () => {
     stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.email}
         slot={{ ...connected("inbox", "agent@rome.computer"), link: null }}
         role="primary"
@@ -611,7 +610,7 @@ describe("ChannelConnectCard — config variations", () => {
     stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.telegram_user}
         slot={{ ...connected("session", null), link: "delegate" }}
         role="secondary"
@@ -625,7 +624,7 @@ describe("ChannelConnectCard — config variations", () => {
     stubFetch();
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.discord_app}
         slot={{
           ...connected("bot", null),
@@ -669,7 +668,7 @@ describe("ChannelConnectCard — custom components", () => {
     );
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.feishu}
         slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
         role="primary"
@@ -718,7 +717,7 @@ describe("ChannelConnectCard — custom components", () => {
     );
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.feishu}
         slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
         role="primary"
@@ -756,7 +755,7 @@ describe("ChannelConnectCard — custom components", () => {
     });
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.feishu}
         slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
         role="primary"
@@ -765,7 +764,7 @@ describe("ChannelConnectCard — custom components", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("button", { name: "Connect Discord bot" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Connect Telegram bot" })).toBeTruthy();
     expect(screen.queryByTestId("setup-cancelled")).toBeNull();
   });
 
@@ -791,7 +790,7 @@ describe("ChannelConnectCard — custom components", () => {
     });
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.feishu}
         slot={{
           ...connected("app", "Rome Bot"),
@@ -803,9 +802,9 @@ describe("ChannelConnectCard — custom components", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Discord bot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Telegram bot" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("button", { name: "Reconnect Discord bot" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Reconnect Telegram bot" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
     expect(screen.queryByTestId("setup-cancelled")).toBeNull();
   });
@@ -838,7 +837,7 @@ describe("Link Discord: one click connects and opens Discord's page", () => {
   const card = (onRefresh = () => {}) =>
     renderCard(
       <ChannelConnectCard
-        name="Discord bot"
+        name="Telegram bot"
         config={CHANNEL_CONFIGS.discord_app}
         slot={unconnected("bot")}
         role="primary"

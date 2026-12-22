@@ -7,7 +7,6 @@ import type { Attachment, ChannelMessage } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
 import type { Message as ChatsMessage } from "../chats/storage/message.js";
 import type { Talker } from "../connections/types.js";
-import type { DiscordAdapter } from "../connections/kinds/discord/discord.js";
 import type { EmailAdapter } from "../connections/kinds/email/email.js";
 import type { FeishuAdapter } from "../connections/kinds/feishu/feishu.js";
 import type { TelegramAdapter } from "../connections/kinds/telegram/telegram.js";
@@ -69,7 +68,6 @@ holds<Equals<ReturnType<typeof addressing>, Addressed>>();
 holds<Equals<Addressed, "rome" | "others" | "nobody">>();
 
 // (h) Every kind hands over the connection's message, and so does a Talker.
-holds<Equals<InboundOf<DiscordAdapter>, Message>>();
 holds<Equals<InboundOf<EmailAdapter>, Message>>();
 holds<Equals<InboundOf<FeishuAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramAdapter>, Message>>();

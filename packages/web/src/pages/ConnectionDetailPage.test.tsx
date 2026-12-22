@@ -222,45 +222,6 @@ it("opens GitHub's whole-account route at Rome's GitHub App, under Advanced", as
   expect(locations.at(-1)).toBe("/settings/connections/github_app");
 });
 
-it("opens an own Discord bot at its own route", async () => {
-  mockApi([
-    connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
-    connection({
-      connectionKind: "discord",
-      id: "b1",
-      channel: "discord",
-      grants: { bot: "authorized" },
-      display: { bot: { displayName: "Mochi", handle: null, email: null, avatarUrl: null } },
-    }),
-  ]);
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  const locations: string[] = [];
-
-  render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/connections/discord"]}>
-        <Routes>
-          <Route
-            path="/settings/connections/:serviceId"
-            element={
-              <>
-                <LocationCapture onLocation={(p) => locations.push(p)} />
-                <ConnectionDetailPage />
-              </>
-            }
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-
-  expect(await screen.findByText("Mochi")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Link Discord" })).toBeNull();
-  expect(locations.at(-1)).toBe("/settings/connections/discord");
-});
-
 describe("ConnectionDetailPage — load failure", () => {
   it("stays on the detail route and retries the connections request", async () => {
     let connectionRequests = 0;
@@ -561,9 +522,9 @@ describe("ConnectionDetailPage — Shopify install return", () => {
 describe("ConnectionDetailPage — chat rules", () => {
   const chatting = (chatRules: ApiConnection["chatRules"]) =>
     connection({
-      connectionKind: "discord",
-      id: "discord-1",
-      channel: "discord",
+      connectionKind: "telegram",
+      id: "telegram-1",
+      channel: "telegram",
       grants: { bot: "authorized" },
       capabilities: {
         chat: { state: "unlocked" },
@@ -575,14 +536,14 @@ describe("ConnectionDetailPage — chat rules", () => {
 
   it("lists the connection's chat rules on its page", async () => {
     mockApi([chatting(["enabled", "activation.mode", "session.reset"])]);
-    renderDetail("discord");
+    renderDetail("telegram");
     expect(await screen.findByRole("heading", { name: "Chat rules" })).toBeTruthy();
     await waitFor(() =>
       expect(
         (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.some(
           ([request]) =>
             String(request).startsWith("/api/chat-settings?") &&
-            String(request).includes("connectionId=discord-1"),
+            String(request).includes("connectionId=telegram-1"),
         ),
       ).toBe(true),
     );
@@ -590,7 +551,7 @@ describe("ConnectionDetailPage — chat rules", () => {
 
   it("shows no chat rules where the kind offers none, as an official app", async () => {
     mockApi([chatting([])]);
-    renderDetail("discord");
+    renderDetail("telegram");
     expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Chat rules" })).toBeNull();
   });

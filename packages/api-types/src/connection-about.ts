@@ -150,11 +150,6 @@ const ABOUT: Readonly<Record<string, Written>> = {
     "zh-CN": { lines: ["保持同步你的领英收件箱副本", "阅读并总结你的领英聊天"] },
     "zh-TW": { lines: ["保持同步你的LinkedIn收件匣副本", "閱讀並總結你的LinkedIn聊天"] },
   },
-  discord: namedBot({
-    en: " in your servers",
-    "zh-CN": "在你的服务器里",
-    "zh-TW": "在你的伺服器裡",
-  }),
   slack_app: {
     en: {
       lines: [

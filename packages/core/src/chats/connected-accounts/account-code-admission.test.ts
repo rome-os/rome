@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
-import { discordInboundText } from "../../connections/kinds/discord/discord.js";
+import { discordInboundText } from "../../connections/kinds/discord-app/discord-text.js";
 import type { ConnectionRegistry } from "../../connections/registry.js";
 import {
   ACCOUNT_CODE_LIFETIME_MS,

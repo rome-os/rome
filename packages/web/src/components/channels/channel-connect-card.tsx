@@ -84,9 +84,6 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   linkedin: {
     service: "linkedin",
   },
-  discord: {
-    service: "discord",
-  },
   feishu: {
     service: "feishu",
   },

@@ -57,7 +57,9 @@ describe("a connection's message", () => {
   const files = sourceFiles(CONNECTIONS);
 
   it("reads the connection sources", () => {
-    expect(files.some((path) => path.endsWith(join("kinds", "discord", "discord.ts")))).toBe(true);
+    expect(files.some((path) => path.endsWith(join("kinds", "telegram", "telegram.ts")))).toBe(
+      true,
+    );
   });
 
   it("catches a decision however it is spelled, and not in a comment", () => {

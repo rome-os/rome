@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
-import { discordInboundText, normalizeDiscordMessageText } from "./discord.js";
+import { discordInboundText } from "./discord-text.js";
 
-describe("Discord message text", () => {
-  it("removes the bot mention before command recognition", () => {
-    expect(normalizeDiscordMessageText("  <@123> /stop  ", "123")).toBe("/stop");
-    expect(normalizeDiscordMessageText("<@!123> /STOP", "123")).toBe("/STOP");
-  });
-
+describe("discordInboundText", () => {
   it("shows every user mention as the name a person sees, Rome's own included", () => {
     const names: Record<string, string> = { "123": "Rome", "456": "Grace" };
     const nameOf = (id: string) => names[id];

@@ -125,7 +125,6 @@ const ORDER = [
   "whatsapp",
   "linkedin",
   "discord_app",
-  "discord",
   "email",
   "feishu",
   "slack_app",

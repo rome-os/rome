@@ -23,12 +23,9 @@ A case no capture covers yet answers with `source: "synthetic"`, and the peer's 
 | Peer | Client | Recorded | Synthetic |
 |---|---|---|---|
 | `TelegramPeer` | grammy 1.40.0 | send, edit, reply, edit of a missing message | `getMe`, `getUpdates`, `deleteWebhook`, `sendChatAction`; every HTML send and edit, parsed as Telegram parses it; send to an unknown chat; empty or too-long text; reply to a missing message; edit with unchanged text; edit of a user's message |
-| `DiscordPeer` | discord.js 14.26.2 | create, read, edit, reply, read of a missing message, all in a guild text channel | gateway frames; `GET /gateway/bot`, `/users/@me`, command registration, channel lookup, a user's id read as an unknown channel, DM creation; edit of a missing message; empty or too-long content; reply to a message elsewhere; edit of a user's message; a create whose enforced nonce made a message already; whitespace dropped from a message's edges |
 | `FeishuPeer` | @larksuiteoapi/node-sdk 1.68.0 | post create, reply that opens a thread, edit, a post with one Markdown element, read of a missing message, all in a group | the tenant token, and a refused one; a request without the token; reply to a recalled message; edit of a user's message; an edit past the 20th; content over 30 KB; the long connection's endpoint, the bot's identity, its frames and pushed events; a send to a person's open id |
 
 The Feishu peer models the long connection the adapter hears users over: the endpoint the SDK asks for its WebSocket URL, the bot's identity, and the `pbbp2` frames (`feishu-ws.ts`): pings, and `im.message.receive_v1` events pushed to the app, which it acknowledges. Those answers are synthetic. A Markdown element shows its source: Feishu parses it into styled runs, which the peer does not.
-
-The Discord peer's `MESSAGE_CREATE` frames are synthetic. discord.js 14.26.2 builds no channel for a DM it has not cached, so Rome's adapter caches a partial DM channel from the raw event before discord.js handles it, and a person's first DM reaches it with no DM opened first. A recorded DM gateway event would confirm the frame's shape.
 
 ## Conformance
 
@@ -42,7 +39,6 @@ A peer is stricter than the platform, never looser, so a wrong id or reference f
 
 - A request no route models is answered 418, which no platform uses and no SDK retries, and recorded in `server.errors`. `server.assertClean()` throws on it.
 - A reply must point at a message in the same conversation. An edit must name an existing message.
-- `DiscordPeer` opens a DM only with the one user it models. A DM with anyone else is unmodeled, so a wrong recipient fails the test.
 - `PeerServer.fetch` reaches only the peer's own origin.
 
 ## Faults

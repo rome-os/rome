@@ -12,14 +12,12 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { ChannelType } from "discord.js";
 import type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { FakeTelegramApi } from "./kit/fake-telegram.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { MailProvider, SendMailInput } from "../connections/kinds/email/rome-cloud-mail.js";
 import type { LarkChannel } from "@larksuiteoapi/node-sdk";
-import { DiscordAdapter } from "../connections/kinds/discord/discord.js";
 import { EmailAdapter } from "../connections/kinds/email/email.js";
 import { FeishuAdapter } from "../connections/kinds/feishu/feishu.js";
 import { TelegramAdapter } from "../connections/kinds/telegram/telegram.js";
@@ -138,27 +136,6 @@ function feishu(): Harness {
   };
 }
 
-function discord(): Harness {
-  const sent: Array<{ content?: string; files?: unknown[] }> = [];
-  const channel = {
-    id: "discord-dm-1",
-    type: ChannelType.DM,
-    isTextBased: () => true,
-    isThread: () => false,
-    send: async (input: { content?: string; files?: unknown[] }) => {
-      sent.push(input);
-      return { id: `${sent.length}` };
-    },
-  };
-  const adapter = new DiscordAdapter({ botToken: "test-token" });
-  Object.assign(adapter, { client: { channels: { fetch: async () => channel } } });
-  return {
-    send: (message) => adapter.send(channel.id as ChatId, message),
-    calls: () => sent.length,
-    texts: () => sent.flatMap((input) => (input.files ? [] : [input.content ?? ""])),
-  };
-}
-
 function whatsapp(): Harness {
   const { sockets, openSocket } = fakeWhatsApp({ id: "15550000000@s.whatsapp.net" });
   const adapter = new WhatsAppAdapter({ syncSink: noSync, openSocket });
@@ -236,14 +213,6 @@ const SUBJECTS: readonly Subject[] = [
     shows: [],
     attachments: "none",
     unanswerable: ["", "abc", "om_ bad", "oc_chat"],
-  },
-  {
-    channel: "discord",
-    make: discord,
-    shows: [],
-    attachments: "files",
-    urls: true,
-    unanswerable: ["", "abc", "12a", "123456789012345678901"],
   },
   {
     channel: "whatsapp",

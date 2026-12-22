@@ -19,8 +19,6 @@ const TODAY: Record<
   }
 > = {
   telegram: { linksReply: true, longText: [4096, 904] },
-  // Discord quotes the message natively where no thread is opened on it, as in a DM.
-  discord: { linksReply: true, longText: [2000, 2000, 1000] },
 };
 
 describe.each(platforms)("%s", (platform) => {

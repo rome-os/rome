@@ -12,7 +12,6 @@
 
 import { describe, expect, it } from "@rstest/core";
 import type { ConnectionDescriptor, ProfileRecord } from "./types.js";
-import { makeDiscordDescriptor } from "./kinds/discord/descriptor.js";
 import { makeEmailDescriptor } from "./kinds/email/descriptor.js";
 import { createFeishuDescriptor } from "./kinds/feishu/descriptor.js";
 import { makeTelegramDescriptor } from "./kinds/telegram/descriptor.js";
@@ -50,19 +49,6 @@ const CASES: ChannelCase[] = [
       avatarUrl: undefined,
     },
     sparse: { record: { botId: "42" }, expect: { handle: undefined } },
-  },
-  {
-    connectionKind: "discord",
-    descriptor: makeDiscordDescriptor({ chatSettings: stub }),
-    grant: "bot",
-    full: { botId: "999", botUsername: "rome" },
-    expectedDisplay: {
-      displayName: undefined,
-      handle: "rome",
-      email: undefined,
-      avatarUrl: undefined,
-    },
-    sparse: { record: { botId: "999" }, expect: { handle: undefined } },
   },
   {
     connectionKind: "feishu",

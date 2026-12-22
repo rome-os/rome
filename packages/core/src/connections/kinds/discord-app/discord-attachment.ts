@@ -19,8 +19,7 @@ function discordAttachmentName(filename: string, title?: string | null): string 
   return ext && !title.toLowerCase().endsWith(ext.toLowerCase()) ? `${title}${ext}` : title;
 }
 
-/** One Discord attachment, as discord.js and Discord's REST API both carry
- *  its fields. */
+/** One Discord attachment, in the fields read here. */
 export interface DiscordAttachmentFields {
   url: string;
   name?: string | null;

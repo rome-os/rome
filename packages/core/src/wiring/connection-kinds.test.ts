@@ -73,7 +73,6 @@ describe("kinds finished on the web", () => {
         .map((descriptor) => descriptor.connectionKind)
         .sort();
     expect(finishedOn("web")).toEqual([
-      "discord",
       "discord_app",
       "feishu",
       "linkedin",
@@ -179,7 +178,6 @@ describe("registerBuiltinConnections", () => {
     expect(links).toEqual({
       feishu: "own_account",
       telegram: "own_account",
-      discord: "own_account",
       slack_app: "own_account",
       discord_app: "own_account",
       telegram_user: "delegate",
@@ -267,18 +265,6 @@ function everyKind(): Map<string, ConnectionDescriptor> {
  *  kinds declared their rules: the table in chat-settings/support.ts and
  *  `chatRules` in participation/wake-gate/load.ts as they stood. */
 const BEFORE_OFFERED = new Map<string, readonly ChatSettingField[]>([
-  [
-    "discord",
-    [
-      "enabled",
-      "activation.mode",
-      "activation.botMessages",
-      "activation.whenOthersMentioned",
-      "replies.placement",
-      "routing.agentName",
-      "session.reset",
-    ],
-  ],
   [
     "feishu",
     ["enabled", "activation.mode", "replies.placement", "routing.agentName", "session.reset"],

@@ -81,7 +81,6 @@
     "better-sqlite3": "^13.0.3",
     "chokidar": "^5.0.0",
     "croner": "^10.0.1",
-    "discord.js": "^14.26.2",
     "dompurify": "^3.4.11",
     "dotenv": "^17.3.1",
     "drizzle-orm": "^0.45.1",

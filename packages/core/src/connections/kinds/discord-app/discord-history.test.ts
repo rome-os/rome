@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { discordInboundText } from "./discord.js";
+import { discordInboundText } from "./discord-text.js";
 import {
   type DiscordGet,
   type WireChannel,
@@ -178,23 +178,6 @@ describe("readDiscordHistory", () => {
     await expect(
       readDiscordHistory({ ...deps(get), readsHistoryIn: async () => true }, CHAT, { limit: 5 }),
     ).resolves.toEqual([]);
-  });
-
-  it("names a sender by their nickname in the guild, as a message heard live does", async () => {
-    const { get } = discord({
-      [CHAT]: { channel: { ...textChannel, guild_id: "300" }, messages: [said(1)] },
-    });
-
-    const page = await readDiscordHistory(
-      {
-        ...deps(get),
-        nicknameOf: (guild, user) => (guild === "300" ? `nick of ${user}` : undefined),
-      },
-      CHAT,
-      { limit: 5 },
-    );
-
-    expect(page[0]?.senderDisplayName).toBe("nick of 200000000000000001");
   });
 
   it("names each mentioned user by their own name, as a message heard live does", async () => {
