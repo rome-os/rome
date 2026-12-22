@@ -3860,7 +3860,7 @@ export class WebChatRepository {
 
   /**
    * Saves a new link. False, and nothing saved, when `sourceKey` names a file
-   * that already has a live link.
+   * that already has a live link, or the chat is gone.
    */
   async createSharedChat(input: {
     id: string;
@@ -3872,23 +3872,32 @@ export class WebChatRepository {
     kind?: SharedChatKind;
     sourceKey?: string | null;
   }): Promise<boolean> {
-    const rows = await this.db
-      .insert(sharedChats)
-      .values({
-        id: input.id,
-        sessionId: input.sessionId,
-        title: input.title,
-        snapshot: input.snapshot,
-        layout: input.layout,
-        projectPath: input.projectPath ?? null,
-        kind: input.kind ?? "chat",
-        sourceKey: input.sourceKey ?? null,
-        createdAt: new Date(),
-        revokedAt: null,
-      })
-      .onConflictDoNothing()
-      .returning({ id: sharedChats.id });
-    return rows.length > 0;
+    return this.db.transaction((tx) => {
+      const chat = tx
+        .select({ id: romeSessions.id })
+        .from(romeSessions)
+        .where(eq(romeSessions.id, input.sessionId))
+        .get();
+      if (!chat) return false;
+      const rows = tx
+        .insert(sharedChats)
+        .values({
+          id: input.id,
+          sessionId: input.sessionId,
+          title: input.title,
+          snapshot: input.snapshot,
+          layout: input.layout,
+          projectPath: input.projectPath ?? null,
+          kind: input.kind ?? "chat",
+          sourceKey: input.sourceKey ?? null,
+          createdAt: new Date(),
+          revokedAt: null,
+        })
+        .onConflictDoNothing()
+        .returning({ id: sharedChats.id })
+        .all();
+      return rows.length > 0;
+    });
   }
 
   /** The live link of the file `sourceKey` names, or null. */

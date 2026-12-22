@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
-import { basename, join, relative, resolve, sep } from "node:path";
-import { fileLinksIn, isAssetFile } from "@rome/api-types/chat-file-links";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { isAssetFile } from "@rome/api-types/chat-file-links";
 import { describeFile } from "@rome/api-types/file-kinds";
 import type { ChatShareFile, ChatShareFileRefusal } from "@rome/api-types/shares";
 import {
@@ -19,6 +19,7 @@ import { assetUrlsIn } from "../chats/outputs/trace-outputs.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../paths.js";
+import { fileLinksIn } from "./message-file-links.js";
 import {
   type ChatShareFileCopy,
   removeCopies,
@@ -152,13 +153,13 @@ export class ChatShareFiles {
     turnIds: ReadonlySet<string>,
     host: string | undefined,
   ): Promise<LinkedFile[]> {
+    /** Each link's label where it reads as the file's name, else "". */
     const links = new Map<string, string>();
     for (const message of chat.messages) {
       if (message.role === "trace" || !message.turnId || !turnIds.has(message.turnId)) continue;
       for (const { label, file } of fileLinksIn(message.content, host)) {
         const path = assetUrlOf(file) ?? file;
-        // Named by the first label that reads as a file name.
-        if (!links.get(path)) links.set(path, FILE_NAME.test(label) ? label : "");
+        if (!links.get(path)) links.set(path, namesFile(label, path) ? label : "");
         // The page looks a file up by its link as written.
         if (path !== file && !links.has(file)) links.set(file, "");
       }
@@ -166,11 +167,16 @@ export class ChatShareFiles {
     if (links.size === 0) return [];
     const assets = [...links.keys()].filter(isAssetFile);
     if (assets.length > 0) this.readBack(chat);
-    const attached = new Set(
-      chat.messages.flatMap((message) =>
-        message.role === "user" ? assetUrlsIn(message.content) : [],
-      ),
-    );
+    // What the owner attached anywhere in the chat, by the name it was
+    // uploaded with: the store keeps only its extension.
+    const attached = new Map<string, string>();
+    for (const message of chat.messages) {
+      if (message.role !== "user") continue;
+      for (const url of assetUrlsIn(message.content)) attached.set(url, attached.get(url) ?? "");
+      for (const { label, file } of fileLinksIn(message.content, host)) {
+        if (attached.get(file) === "") attached.set(file, basename(label));
+      }
+    }
     const shown = await this.outputs.shownCopies(assets);
 
     const files = new Map<string, LinkedFile>();
@@ -212,20 +218,24 @@ export class ChatShareFiles {
   }
 
   /**
-   * Stored file `url`: an upload, a copy the agent showed, or a file an action
-   * saved. A copy of a memory file is memory's.
+   * Stored file `url`: an upload of this chat, or a copy the agent showed,
+   * whose record names the file it copied. A copy of a memory file is
+   * memory's, so one with no record may not be shared.
    */
   private async asset(
     url: string,
     label: string,
     record: { name: string; refused: ChatShareFileRefusal | null } | undefined,
-    attached: ReadonlySet<string>,
+    attached: ReadonlyMap<string, string>,
   ) {
-    const name = record?.name || label || basename(url);
+    const name = attached.get(url) || record?.name || label || basename(url);
+    const origin = record ? record.refused : "unknown_source";
     const refused =
-      record?.refused === "unknown_source" && attached.has(url)
-        ? null
-        : (record?.refused ?? (isSensitiveName(name) ? "sensitive" : null));
+      origin && !(origin === "unknown_source" && attached.has(url))
+        ? origin
+        : isSensitiveName(name)
+          ? "sensitive"
+          : null;
     return {
       key: url,
       name,
@@ -258,8 +268,11 @@ export class ChatShareFiles {
   }
 }
 
-/** A name with an extension, as a link's label or a file gives it. */
-const FILE_NAME = /^[^/\\]+\.[A-Za-z0-9]{1,8}$/;
+/** Whether link label `label` is a name for `file`: one with the file's own extension. */
+function namesFile(label: string, file: string): boolean {
+  const extension = extname(file).toLowerCase();
+  return !/[/\\]/.test(label) && extension !== "" && extname(label).toLowerCase() === extension;
+}
 
 /** The stored file a link names, by its URL or by its path on the instance, else null. */
 function assetUrlOf(link: string): string | null {

@@ -130,8 +130,9 @@ export function ShareBar({
     gcTime: 0,
   });
   const files = useMemo(
-    () => (selectedTurnIds.length > 0 ? (filesQuery.data ?? []) : []),
-    [selectedTurnIds.length, filesQuery.data],
+    // A failed read keeps the list before, whose files no one can see or take off.
+    () => (selectedTurnIds.length > 0 && !filesQuery.isError ? (filesQuery.data ?? []) : []),
+    [selectedTurnIds.length, filesQuery.isError, filesQuery.data],
   );
   const [leftFiles, setLeftFiles] = useState<ReadonlySet<string>>(new Set());
   const includedFiles = useMemo(

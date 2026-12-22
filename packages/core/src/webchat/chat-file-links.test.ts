@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
-import { fileLinksIn, fileOfChatLink } from "@rome/api-types/chat-file-links";
+import { fileOfChatLink } from "@rome/api-types/chat-file-links";
+import { fileLinksIn } from "./message-file-links.js";
 
 const ASSET = "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.png";
 
@@ -32,20 +33,58 @@ describe("fileOfChatLink", () => {
 });
 
 describe("fileLinksIn", () => {
-  it("reads pictures fences and leaves out code", () => {
-    const text = [
-      "[b](</projects/a/b (1).md>) `[no](/projects/a/no.md)`",
-      "```pictures grid",
-      `![Map](${ASSET}) note`,
-      "```",
-      "```",
-      "[no](/projects/a/no.md)",
-      "```",
-    ].join("\n");
-    const content = JSON.stringify([{ type: "text", content: text }]);
-    expect(fileLinksIn(content)).toEqual([
-      { label: "b", file: "/projects/a/b (1).md" },
-      { label: "Map", file: ASSET },
+  const files = (...lines: string[]) =>
+    fileLinksIn(JSON.stringify([{ type: "text", content: lines.join("\n") }])).map(
+      ({ label, file }) => [label, file],
+    );
+
+  it("reads links, pictures and pictures fences, and leaves out code", () => {
+    expect(
+      files(
+        "[b](</projects/a/b (1).md>) `[no](/projects/a/no.md)` ``[no](/projects/a/no.md)``",
+        "```pictures grid",
+        `![Map](${ASSET}) note`,
+        "```",
+        "Then [between](/projects/a/between.md).",
+        "```pictures",
+        "![Two](/projects/a/two.png)",
+        "```",
+        "- [after](/projects/a/after.md)",
+        "~~~md",
+        "[no](/projects/a/no.md)",
+        "~~~",
+      ),
+    ).toEqual([
+      ["b", "/projects/a/b (1).md"],
+      ["Map", ASSET],
+      ["between", "/projects/a/between.md"],
+      ["Two", "/projects/a/two.png"],
+      ["after", "/projects/a/after.md"],
+    ]);
+  });
+
+  it("reads a link with spaces, a table's link, and both ends of a linked picture", () => {
+    expect(
+      files(
+        "See [plan](/projects/a/my plan.md).",
+        "",
+        "| File |",
+        "| --- |",
+        "| [cell](/projects/a/cell.csv) |",
+        "",
+        "[![cover](/projects/a/cover.png)](/projects/a/report.pdf)",
+      ).map(([, file]) => file),
+    ).toEqual([
+      "/projects/a/my plan.md",
+      "/projects/a/cell.csv",
+      "/projects/a/report.pdf",
+      "/projects/a/cover.png",
+    ]);
+  });
+
+  it("reads an old message's plain text, and an upload's escaped name", () => {
+    expect(fileLinksIn(`- File 1: [a \\[1\\].png](<${ASSET}>)`)).toEqual([
+      { label: "a [1].png", file: ASSET },
     ]);
   });
 });

@@ -1,6 +1,7 @@
 // The files a chat message links on the instance, as every reader of the link
 // names them: core, which finds them when a chat is shared, and the share page,
-// which opens the copies the link carries by them.
+// which looks a link's copy up by them. A link made earlier keeps the names it
+// was made with, so a name read here must not change its form.
 // docs/domains/chats.md#share-link
 
 /** A stored file's address, `/api/assets/<id>.<ext>`. */
@@ -27,7 +28,8 @@ function decodeSegment(segment: string): string {
  * The file `href` names on the instance or on a computer, as one absolute path:
  * a project or memory route (`/projects/…`, `/memory/…`), a stored file
  * (`/api/assets/…`), or a local path. Null for a web page, an app, a dashboard
- * page or anything else. A picture's address names the file it loads. The path is the same however the link was escaped.
+ * page or anything else. A picture's address names the file it loads. The path
+ * is the same however the link was escaped.
  * `host` is the instance's own, whose absolute links are its paths too.
  */
 export function fileOfChatLink(href: string | undefined, host?: string): string | null {
@@ -75,44 +77,3 @@ export const MARKDOWN_LINK = new RegExp(
     String.raw`([ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\)`,
   "g",
 );
-
-/** Every Markdown link and picture in `markdown`: its label and where it points. */
-function markdownLinksIn(markdown: string): { label: string; href: string }[] {
-  return [...markdown.matchAll(MARKDOWN_LINK)].map((match) => ({
-    label: match[1].replace(/^!?\[|\]$/g, "").replace(/\\(.)/g, "$1"),
-    href: match[2] ?? match[3],
-  }));
-}
-
-/** A fenced block, whose text shows as code. A `pictures` fence shows pictures. */
-const CODE_FENCE =
-  /^([ \t]*)(`{3,}|~{3,})(?![ \t]*pictures\b)[^\n]*\n(?:[\s\S]*?\n)?[ \t]*\2[`~]*[ \t]*$/gm;
-
-/** The Markdown a stored message shows: its text parts, or its raw text, without code. */
-function shownText(content: string): string {
-  let text = content;
-  try {
-    const parts: unknown = JSON.parse(content);
-    if (Array.isArray(parts)) {
-      text = parts
-        .map((part: { type?: unknown; content?: unknown } | null) =>
-          part?.type === "text" && typeof part.content === "string" ? part.content : "",
-        )
-        .join("\n\n");
-    }
-  } catch {
-    // An old message is its text.
-  }
-  return text.replace(CODE_FENCE, "").replace(/(?<!`)`[^`\n]+`(?!`)/g, "code");
-}
-
-/**
- * The files stored message `content` links or shows, in order, each with its
- * link's label. `host` is as in {@link fileOfChatLink}.
- */
-export function fileLinksIn(content: string, host?: string): { label: string; file: string }[] {
-  return markdownLinksIn(shownText(content)).flatMap(({ label, href }) => {
-    const file = fileOfChatLink(href, host);
-    return file ? [{ label, file }] : [];
-  });
-}

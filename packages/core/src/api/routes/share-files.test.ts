@@ -515,6 +515,40 @@ describe("File links", () => {
       ]);
     });
 
+    it("judges a stored file by its upload name, and refuses one of unknown origin", async () => {
+      const env = await storeAssetBytes(Buffer.from("KEY=1"), ".env");
+      const page = await storeAssetBytes(Buffer.from("png"), "cat.png");
+      const stray = await storeAssetBytes(Buffer.from("png"), "stray.png");
+      await say("u1", "user", `- File 1: [.env](<${env.url}>)\n- File 2: [cat.png](<${page.url}>)`);
+      await say(
+        "a1",
+        "assistant",
+        `[yours](${env.url}) ![v2.0](${page.url}) ![s](${stray.url})`,
+        "t2",
+      );
+
+      const files = await list(["t2"]);
+      expect(files.map(({ name, reason }) => [name, reason])).toEqual([
+        [".env", "sensitive"],
+        ["cat.png", null],
+        [stray.url.slice("/api/assets/".length), "unknown_source"],
+      ]);
+      const asked = await post("share", { turnIds: ["t2"], files: [files[0].id] });
+      expect(asked.status).toBe(422);
+      expect(copies()).toHaveLength(3);
+    });
+
+    it("makes no link once the chat is gone, and leaves no copy", async () => {
+      await say("a1", "assistant", "[Report](/projects/demo/report.txt)");
+      const create = deps.webchatRepo.createSharedChat.bind(deps.webchatRepo);
+      rs.spyOn(deps.webchatRepo, "createSharedChat").mockImplementation(async (input) => {
+        await deps.webchatRepo.deleteSession("chat-1");
+        return create(input);
+      });
+      expect((await shareChat(["report.txt"])).status).toBe(404);
+      expect(copies()).toEqual([]);
+    });
+
     it("opens the copies without signing in, and never says where they are kept", async () => {
       const upload = await storeAssetBytes(Buffer.from("png"), "cat.png");
       await say("u1", "user", `- File 1: [cat.png](<${upload.url}>)`);

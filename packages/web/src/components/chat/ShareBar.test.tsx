@@ -100,6 +100,26 @@ describe("ShareBar", () => {
     expect(screen.getByRole("button", { name: "Create link" })).toBeTruthy();
   });
 
+  it("sends no file once a later check fails", async () => {
+    rs.mocked(listShareFiles).mockResolvedValueOnce([
+      { id: "a", name: "plan.md", fileKind: "text", size: 2048, reason: null },
+    ]);
+    rs.mocked(listShareFiles).mockRejectedValue(new Error("down"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ShareBar sessionId="s" selectedTurnIds={["t1"]} agentName="Flint" onExit={() => {}} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("checkbox", { name: "plan.md" });
+    await client.refetchQueries({ queryKey: ["chat-share-files"] });
+    expect(await screen.findByText(/A link made now carries none/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+    await waitFor(() =>
+      expect(createShare).toHaveBeenCalledWith("s", expect.objectContaining({ files: [] })),
+    );
+  });
+
   it("revokes a link only once confirmed", async () => {
     rs.mocked(listShares).mockResolvedValue([
       { id: "old", url: "/share/old", title: "Plan", createdAt: new Date().toISOString() },

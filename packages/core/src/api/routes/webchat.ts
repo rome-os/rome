@@ -3972,8 +3972,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
 
     const id = generateShareToken();
+    let created: boolean;
     try {
-      await deps.webchatRepo.createSharedChat({
+      created = await deps.webchatRepo.createSharedChat({
         id,
         sessionId,
         title,
@@ -3984,6 +3985,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       await removeCopies(copies.files);
       throw error;
+    }
+    if (!created) {
+      // The chat was deleted while its files were copied.
+      await removeCopies(copies.files);
+      return c.json({ error: "Session not found" }, 404);
     }
     return c.json({ id, url: `/share/${id}`, title }, 201);
   });

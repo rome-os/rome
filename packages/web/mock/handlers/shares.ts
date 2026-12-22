@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
 import { describeFile } from "@rome/api-types/file-kinds";
-import { fileLinksIn } from "@rome/api-types/chat-file-links";
+import { fileOfChatLink, MARKDOWN_LINK } from "@rome/api-types/chat-file-links";
 import type { ChatShareFile, SharedChatFile, SharedFilePayload } from "@rome/api-types/shares";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 import type { SharedChatPayload } from "@/lib/chat-api";
@@ -31,8 +31,10 @@ function filesOf(messages: ChatMessage[], turnIds: ReadonlySet<string>) {
   const files = new Map<string, ChatShareFile>();
   for (const message of messages) {
     if (message.role === "trace" || !message.turnId || !turnIds.has(message.turnId)) continue;
-    for (const { label, file } of fileLinksIn(message.content, window.location.host)) {
-      if (files.has(file)) continue;
+    for (const [, bracketed, angled, bare] of message.content.matchAll(MARKDOWN_LINK)) {
+      const label = bracketed.replace(/^!?\[|\]$/g, "");
+      const file = fileOfChatLink(angled ?? bare, window.location.host);
+      if (!file || files.has(file)) continue;
       const own = file.slice(file.lastIndexOf("/") + 1);
       const name = file.startsWith("/api/") && /\.\w+$/.test(label) ? label : own;
       const reason = file.startsWith("/memory/") ? ("memory" as const) : null;
