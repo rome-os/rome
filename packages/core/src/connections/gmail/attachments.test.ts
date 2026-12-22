@@ -7,8 +7,9 @@ import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { getAssetsDir } from "../../paths.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, registerGmailActions } from "./actions.js";
+import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
 import { createGmailActor, gmailSendSchema } from "./api.js";
+import { registerConnectionTools } from "../tool.js";
 
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
@@ -37,15 +38,16 @@ const request = rs.fn();
 function actions(scopes = ["gmail.readonly", "gmail.send"]) {
   const registry = new ActionRegistryImpl();
   const act = createGmailActor({ material: { accessToken: "test-token" }, expiresAt: "never" });
-  registerGmailActions(
+  registerConnectionTools(
     registry,
+    GMAIL_TOOLS,
     {
       find: () => [{ id: "google-1", state: () => "working", act }],
       grantOf: async () => ({
         profile: { scopes: scopes.map((scope) => "https://www.googleapis.com/auth/" + scope) },
       }),
     } as unknown as ConnectionRegistry,
-    { claimApprovedSend: async () => true },
+    { claimApproval: async () => true },
   );
   return { send: registry.get(GMAIL_SEND_ACTION)!, save: registry.get(GMAIL_DOWNLOAD_ACTION)! };
 }

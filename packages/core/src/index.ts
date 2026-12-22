@@ -296,14 +296,14 @@ import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
-import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
+import { SERVICE_TOOLS } from "./connections/service-tools.js";
+import { registerConnectionTools } from "./connections/tool.js";
 import {
   GMAIL_WATCHES_KEY,
   type GmailWatch,
   registerGmailWatchAction,
   startGmailWatchRenewal,
 } from "./connections/gmail/watch.js";
-import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import {
   OUTLOOK_WATCHES_KEY,
   type OutlookWatch,
@@ -322,7 +322,6 @@ import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
-import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -404,9 +403,8 @@ import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
-import { mailWorkerCalls } from "./app-host/mail-calls.js";
+import { connectionToolWorkerCalls } from "./app-host/connection-tool-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
-import { notionWorkerCalls } from "./app-host/notion-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
@@ -2202,13 +2200,9 @@ async function main() {
     },
   });
 
-  registerGmailActions(actionRegistry, connectionRegistry, {
-    claimApprovedSend: (id, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, GMAIL_SEND_ACTION, argsHash),
-  });
-  registerOutlookActions(actionRegistry, connectionRegistry, {
-    claimApprovedSend: (id, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
+  registerConnectionTools(actionRegistry, SERVICE_TOOLS, connectionRegistry, {
+    claimApproval: (id, action, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, action, argsHash),
   });
   const gmailWatches = registerGmailWatchAction(actionRegistry, connectionRegistry, {
     gatewayUrl: config.googleGatewayUrl,
@@ -2231,10 +2225,6 @@ async function main() {
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
-  registerNotionActions(actionRegistry, connectionRegistry, {
-    claimApprovedSend: (id, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
-  });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
   registerComposioAction(actionRegistry, composioConnections);
@@ -3296,9 +3286,8 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...mailWorkerCalls(actionRegistry),
+      ...connectionToolWorkerCalls(actionRegistry),
       ...githubAppWorkerCalls(actionRegistry),
-      ...notionWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,

@@ -2,7 +2,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { OUTLOOK_READ_ACTION, OUTLOOK_SEND_ACTION, registerOutlookActions } from "./actions.js";
+import { OUTLOOK_READ_ACTION, OUTLOOK_SEND_ACTION, OUTLOOK_TOOLS } from "./actions.js";
+import { registerConnectionTools } from "../tool.js";
 
 const message = {
   connectionId: "microsoft-1",
@@ -15,13 +16,14 @@ const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
 function harness(entries?: unknown[], scopes = SCOPES) {
   const invoke = rs.fn().mockResolvedValue({ status: 200, data: { id: "me" }, headers: {} });
   const actions = new ActionRegistryImpl();
-  registerOutlookActions(
+  registerConnectionTools(
     actions,
+    OUTLOOK_TOOLS,
     {
       grantOf: async () => ({ profile: { scopes } }),
       find: () => entries ?? [{ id: "microsoft-1", state: () => "working", act: { invoke } }],
     } as unknown as ConnectionRegistry,
-    { claimApprovedSend: async () => true },
+    { claimApproval: async () => true },
   );
   return { actions, invoke };
 }

@@ -4,7 +4,8 @@ import { createTestDb } from "../../test/db.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
-import { GMAIL_READ_ACTION, registerGmailActions } from "./actions.js";
+import { GMAIL_READ_ACTION, GMAIL_TOOLS } from "./actions.js";
+import { registerConnectionTools } from "../tool.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),
@@ -65,7 +66,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       .mockResolvedValue(Response.json({ emailAddress: "guardian@example.com" }));
     rs.stubGlobal("fetch", fetch);
     const actions = new ActionRegistryImpl();
-    registerGmailActions(actions, registry);
+    registerConnectionTools(actions, GMAIL_TOOLS, registry);
     const read = actions.get(GMAIL_READ_ACTION)!;
     expect(await read.execute({ path: "/gmail/v1/users/me/profile" })).toMatchObject({
       status: "error",

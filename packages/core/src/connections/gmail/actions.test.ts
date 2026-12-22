@@ -1,8 +1,9 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { GMAIL_READ_ACTION, GMAIL_SEND_ACTION, registerGmailActions } from "./actions.js";
+import { GMAIL_READ_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
 import { withForwardedApprovalId } from "../approved-send.js";
+import { registerConnectionTools } from "../tool.js";
 
 const message = {
   connectionId: "google-1",
@@ -18,13 +19,14 @@ const GMAIL_SCOPES = [
 function harness(entries?: unknown[], scopes = GMAIL_SCOPES) {
   const invoke = rs.fn().mockResolvedValue({ status: 200, data: { id: "message-1" }, headers: {} });
   const actions = new ActionRegistryImpl();
-  registerGmailActions(
+  registerConnectionTools(
     actions,
+    GMAIL_TOOLS,
     {
       grantOf: async () => ({ profile: { scopes } }),
       find: () => entries ?? [{ id: "google-1", state: () => "working", act: { invoke } }],
     } as unknown as ConnectionRegistry,
-    { claimApprovedSend: async () => true },
+    { claimApproval: async () => true },
   );
   return { actions, invoke };
 }

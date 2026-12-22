@@ -4,7 +4,8 @@ import { createTestRome, type TestRome } from "../../test/kit/index.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { Actor } from "../types.js";
 import { createGmailActor } from "./api.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, registerGmailActions } from "./actions.js";
+import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
+import { registerConnectionTools } from "../tool.js";
 
 let rome: TestRome;
 afterEach(async () => {
@@ -25,8 +26,9 @@ const message = {
 };
 
 function register(invoke: Actor["invoke"]) {
-  registerGmailActions(
+  registerConnectionTools(
     rome.actionRegistry,
+    GMAIL_TOOLS,
     {
       grantOf: async () => ({
         profile: {
@@ -39,8 +41,8 @@ function register(invoke: Actor["invoke"]) {
       find: () => [{ id: "google-1", state: () => "working", act: { invoke } }],
     } as unknown as ConnectionRegistry,
     {
-      claimApprovedSend: (id, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, GMAIL_SEND_ACTION, argsHash),
+      claimApproval: (id, action, argsHash) =>
+        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
     },
   );
 }
