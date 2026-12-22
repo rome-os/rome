@@ -1149,10 +1149,12 @@ export class ConciergeService {
   /**
    * The memory a turn of `agentName` in chat `chatId`, or what is steered into
    * it, opens with: a Concierge turn's own chat's, a task's the chat's it was
-   * started from, and null for any other. It is read as each goes to the
-   * model, never while a message waits, so the turn has it as it is now.
+   * started from, and null for any other, a visitor chat's, which keeps no
+   * memory, included. It is read as each goes to the model, never while a
+   * message waits, so the turn has it as it is now.
    */
   async memoryHeader(agentName: string, chatId: string): Promise<string | null> {
+    if (agentName === APP_VISITOR_AGENT_ID) return null;
     if (isConciergeAgent(agentName)) return this.chatMemoryHeader(chatId);
     const task = await this.deps.tasks.repo.findBySession(chatId);
     if (!task) return null;

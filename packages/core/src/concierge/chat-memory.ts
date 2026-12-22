@@ -16,10 +16,16 @@ export const CHAT_MEMORY_DIR = "chats";
 /** The most of a chat's memory its header carries, in characters. */
 export const CHAT_MEMORY_MAX_CHARS = 16_000;
 
+const hashOf = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
+
 /** Where a chat's memory lives, from the memory folder's root, as the Memory page names it. */
 export function chatMemoryPath(chatId: string): string {
-  // A chat on a connection has colons in its id, which not every file system takes.
-  return `memory/${CHAT_MEMORY_DIR}/${chatId.replace(/[^A-Za-z0-9._-]/g, "_")}.md`;
+  const plain = chatId.replace(/[^A-Za-z0-9._-]/g, "_");
+  // A chat on a connection has colons in its id, which not every file system
+  // takes, and an id of any length: a hash tells apart two that read the same.
+  const name =
+    plain === chatId && plain.length <= 100 ? plain : `${plain.slice(0, 100)}-${hashOf(chatId)}`;
+  return `memory/${CHAT_MEMORY_DIR}/${name}.md`;
 }
 
 export interface ChatMemory {
@@ -65,9 +71,8 @@ export function chatMemoryBlock(chatId: string, text: string): string {
   const shown = cut
     ? `${chars.slice(0, CHAT_MEMORY_MAX_CHARS).join("")}\n(Cut here: the file goes on. Read the rest there.)`
     : text;
-  const revision = cut
-    ? ` revision="${createHash("sha256").update(text).digest("hex").slice(0, 12)}"`
-    : "";
-  // A closing tag in the file would end the header early.
-  return `${open}${revision}>\n${shown.replaceAll("</chat_memory", "&lt;/chat_memory")}\n</chat_memory>`;
+  const revision = cut ? ` revision="${hashOf(text)}"` : "";
+  // A tag in the file can neither end the header early nor pass for the turn's own message.
+  const sealed = shown.replace(/<(?=\/?\s*(?:chat_memory|current_message)\b)/gi, "&lt;");
+  return `${open}${revision}>\n${sealed}\n</chat_memory>`;
 }

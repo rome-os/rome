@@ -4639,6 +4639,8 @@ describe("Concierge tools", () => {
         '<chat_memory chat="topic-1" path="memory/chats/topic-1.md"/>',
       );
       expect(await s.service.memoryHeader("core:main", "plain-chat")).toBeNull();
+      // A visitor chat keeps no memory.
+      expect(await s.service.memoryHeader("core:app-visitor", CONCIERGE_CHAT)).toBeNull();
       // A message holds no copy, which would be old by the time it left the queue.
       expect(
         await s.service.turnHeader({ id: CONCIERGE_CHAT, name: "Concierge", main: true }),
