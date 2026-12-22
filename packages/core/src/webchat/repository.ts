@@ -208,29 +208,24 @@ interface ProviderUsageAmounts {
 
 const UNKNOWN_USAGE_PROVIDER = "unknown";
 
-function providerUsageAmountsSql(condition = sql`1`) {
-  const sum = (path: string) =>
-    sql`COALESCE(SUM(CASE WHEN ${condition} AND json_type(block, ${path}) IN ('integer', 'real') THEN json_extract(block, ${path}) ELSE 0 END), 0)`;
-  return {
-    cacheReadTokens: sum("$.accounting.usage.cacheReadTokens"),
-    cacheWriteTokens: sum("$.accounting.usage.cacheWriteTokens"),
-    costUsd: sum("$.accounting.costUsd"),
-    inputTokens: sum("$.accounting.usage.inputTokens"),
-    outputTokens: sum("$.accounting.usage.outputTokens"),
-  };
+const PROVIDER_USAGE_KEYS = [
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "costUsd",
+  "inputTokens",
+  "outputTokens",
+] as const satisfies ReadonlyArray<keyof ProviderUsageAmounts>;
+
+function providerUsageSumSql(path: string) {
+  return sql`COALESCE(SUM(CASE WHEN json_type(accounting, ${path}) IN ('integer', 'real') THEN json_extract(accounting, ${path}) ELSE 0 END), 0)`;
 }
 
-function readProviderUsageAmounts(
-  row: Record<string, unknown>,
-  prefix: string,
-): ProviderUsageAmounts {
-  return {
-    cacheReadTokens: Number(row[`${prefix}CacheReadTokens`] ?? 0),
-    cacheWriteTokens: Number(row[`${prefix}CacheWriteTokens`] ?? 0),
-    costUsd: Number(row[`${prefix}CostUsd`] ?? 0),
-    inputTokens: Number(row[`${prefix}InputTokens`] ?? 0),
-    outputTokens: Number(row[`${prefix}OutputTokens`] ?? 0),
-  };
+function emptyProviderUsage(): ProviderUsageAmounts {
+  return { cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
+}
+
+function addProviderUsage(target: ProviderUsageAmounts, row: ProviderUsageAmounts): void {
+  for (const key of PROVIDER_USAGE_KEYS) target[key] += Number(row[key]);
 }
 
 /**
@@ -268,7 +263,7 @@ function terminalAccountingBlocksSql(rowFilter: SQL) {
   `;
 }
 
-const terminalBlockProviderSql = sql`COALESCE(NULLIF(TRIM(json_extract(block, '$.accounting.provider')), ''), ${UNKNOWN_USAGE_PROVIDER})`;
+const accountingProviderSql = sql`COALESCE(NULLIF(TRIM(json_extract(accounting, '$.provider')), ''), ${UNKNOWN_USAGE_PROVIDER})`;
 
 function usageDayRangeSql(dayRanges: ProjectUsageDayRange[]) {
   const dateCase = sql`CASE ${sql.join(
@@ -3582,13 +3577,10 @@ export class WebChatRepository {
           }>)
         : [];
 
-    const providerTotals = await this.getProviderUsageTotals(
-      options.monthStart,
+    const { providerDays, providerTotals } = await this.getProviderUsage(
+      options,
       sessionScopeFilter,
     );
-    const providerDays = options.dayRanges
-      ? await this.getProviderUsageDayRangeTotals(options.dayRanges, sessionScopeFilter)
-      : [];
 
     const totals = totalsRows[0];
     return {
@@ -3640,64 +3632,58 @@ export class WebChatRepository {
     }>;
   }
 
-  private async getProviderUsageTotals(monthStart: Date, sessionScopeFilter: SQL) {
-    const isThisMonth = sql`created_at >= ${Math.floor(monthStart.getTime() / 1000)}`;
-    const total = providerUsageAmountsSql();
-    const month = providerUsageAmountsSql(isThisMonth);
-    const rows = (await this.db.all(sql`
-      SELECT
-        ${terminalBlockProviderSql} AS provider,
-        ${total.inputTokens} AS totalInputTokens,
-        ${total.outputTokens} AS totalOutputTokens,
-        ${total.cacheReadTokens} AS totalCacheReadTokens,
-        ${total.cacheWriteTokens} AS totalCacheWriteTokens,
-        ${total.costUsd} AS totalCostUsd,
-        ${month.inputTokens} AS monthInputTokens,
-        ${month.outputTokens} AS monthOutputTokens,
-        ${month.cacheReadTokens} AS monthCacheReadTokens,
-        ${month.cacheWriteTokens} AS monthCacheWriteTokens,
-        ${month.costUsd} AS monthCostUsd
-      FROM (${terminalAccountingBlocksSql(sessionScopeFilter)})
-      WHERE json_type(block, '$.accounting') = 'object'
-      GROUP BY 1
-      ORDER BY 1 ASC
-    `)) as Array<Record<string, unknown> & { provider: string }>;
-
-    return rows.map((row) => ({
-      month: readProviderUsageAmounts(row, "month"),
-      provider: row.provider,
-      total: readProviderUsageAmounts(row, "total"),
-    }));
-  }
-
-  private async getProviderUsageDayRangeTotals(
-    dayRanges: ProjectUsageDayRange[],
-    sessionScopeFilter: SQL,
-  ) {
-    if (dayRanges.length === 0) return [];
-
-    const { dateCase, dateFilter } = usageDayRangeSql(dayRanges);
-    const amounts = providerUsageAmountsSql();
-    const rows = (await this.db.all(sql`
+  /** Each provider's usage in total, this month and per day range. Parsing the
+   *  blocks is the cost, so one statement reads them, materialized to parse
+   *  each block once, and the three views are summed from its groups. */
+  private async getProviderUsage(options: ProjectUsageTotalsOptions, sessionScopeFilter: SQL) {
+    const dateCase = options.dayRanges?.length
+      ? usageDayRangeSql(options.dayRanges).dateCase
+      : sql`NULL`;
+    const rows = await this.db.all<
+      ProviderUsageAmounts & { date: string | null; inMonth: number; provider: string }
+    >(sql`
+      WITH accounted AS MATERIALIZED (
+        SELECT created_at, json_extract(block, '$.accounting') AS accounting
+        FROM (${terminalAccountingBlocksSql(sessionScopeFilter)})
+        WHERE json_type(block, '$.accounting') = 'object'
+      )
       SELECT
         ${dateCase} AS date,
-        ${terminalBlockProviderSql} AS provider,
-        ${amounts.inputTokens} AS dayInputTokens,
-        ${amounts.outputTokens} AS dayOutputTokens,
-        ${amounts.cacheReadTokens} AS dayCacheReadTokens,
-        ${amounts.cacheWriteTokens} AS dayCacheWriteTokens,
-        ${amounts.costUsd} AS dayCostUsd
-      FROM (${terminalAccountingBlocksSql(sql`AND (${dateFilter}) ${sessionScopeFilter}`)})
-      WHERE json_type(block, '$.accounting') = 'object'
-      GROUP BY 1, 2
-      ORDER BY 1 ASC, 2 ASC
-    `)) as Array<Record<string, unknown> & { date: string; provider: string }>;
+        created_at >= ${Math.floor(options.monthStart.getTime() / 1000)} AS inMonth,
+        ${accountingProviderSql} AS provider,
+        ${providerUsageSumSql("$.usage.inputTokens")} AS inputTokens,
+        ${providerUsageSumSql("$.usage.outputTokens")} AS outputTokens,
+        ${providerUsageSumSql("$.usage.cacheReadTokens")} AS cacheReadTokens,
+        ${providerUsageSumSql("$.usage.cacheWriteTokens")} AS cacheWriteTokens,
+        ${providerUsageSumSql("$.costUsd")} AS costUsd
+      FROM accounted
+      GROUP BY 1, 2, 3
+      ORDER BY 3 ASC, 1 ASC
+    `);
 
-    return rows.map((row) => ({
-      ...readProviderUsageAmounts(row, "day"),
-      date: row.date,
-      provider: row.provider,
-    }));
+    const totals = new Map<string, { month: ProviderUsageAmounts; total: ProviderUsageAmounts }>();
+    const days = new Map<string, ProviderUsageAmounts & { date: string; provider: string }>();
+    for (const row of rows) {
+      const { date, provider } = row;
+      const sums = totals.get(provider) ?? {
+        month: emptyProviderUsage(),
+        total: emptyProviderUsage(),
+      };
+      totals.set(provider, sums);
+      addProviderUsage(sums.total, row);
+      if (row.inMonth) addProviderUsage(sums.month, row);
+      if (date === null) continue;
+      const key = JSON.stringify([date, provider]);
+      const day = days.get(key) ?? { ...emptyProviderUsage(), date, provider };
+      days.set(key, day);
+      addProviderUsage(day, row);
+    }
+    return {
+      providerDays: [...days.values()].sort((a, b) =>
+        a.date === b.date ? 0 : a.date < b.date ? -1 : 1,
+      ),
+      providerTotals: Array.from(totals, ([provider, sums]) => ({ provider, ...sums })),
+    };
   }
 
   async getUsageTotals(options: ProjectUsageTotalsOptions) {

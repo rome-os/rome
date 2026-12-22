@@ -295,6 +295,17 @@ function rawStats(row: RawSessionStats): RawSessionStats {
   };
 }
 
+/** How often each value occurs, ordered by value with null first. */
+function countValues<T extends string | null>(values: T[]): Array<{ value: T; count: number }> {
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return Array.from(counts, ([value, count]) => ({ value, count })).sort((left, right) => {
+    if (left.value === null) return -1;
+    if (right.value === null) return 1;
+    return left.value < right.value ? -1 : 1;
+  });
+}
+
 /**
  * Where a session's messages are counted from: `legacy` counts the session's
  * own rows in `rome_agent_messages`; `chats` counts the messages said where
@@ -327,19 +338,21 @@ export class SessionQueryRepository {
     private readonly lines: SessionLines = "legacy",
   ) {}
 
-  /** `rows` with each session's message count read from Chats, counted in
-   *  one statement over just these sessions. */
-  private withChatsLineCounts<T extends { id: string; messageCount: number }>(rows: T[]): T[] {
-    if (rows.length === 0) return rows;
-    const counts = this.chatsMessageCountsOf(rows.map((row) => row.id));
-    return rows.map((row) => ({ ...row, messageCount: counts.get(row.id) ?? 0 }));
-  }
-
   /** How many messages each of sessions `ids` has in its transcript, read
    *  from Chats. */
   private chatsMessageCountsOf(ids: readonly string[]): Map<string, number> {
     const rows = this.db.all<{ id: string; count: number }>(chatsMessageCounts(ids));
     return new Map(rows.map((row) => [row.id, Number(row.count)]));
+  }
+
+  /** How many rows each of sessions `ids` has in `rome_agent_messages`. */
+  private async ownMessageCountsOf(ids: string[]): Promise<Map<string, number>> {
+    const rows = await this.db
+      .select({ id: romeAgentMessages.sessionId, count: count() })
+      .from(romeAgentMessages)
+      .where(inArray(romeAgentMessages.sessionId, ids))
+      .groupBy(romeAgentMessages.sessionId);
+    return new Map(rows.map((row) => [row.id, row.count]));
   }
 
   private runStats(scope: SessionQueryStorageScope) {
@@ -394,17 +407,6 @@ export class SessionQueryRepository {
 
   async querySessionPage(query: SessionPageStorageQuery) {
     const runStats = this.runStats(query.scope);
-    const messageCounts = this.db
-      .select({ sessionId: romeAgentMessages.sessionId, count: count().as("message_count") })
-      .from(romeAgentMessages)
-      .groupBy(romeAgentMessages.sessionId)
-      .as("session_query_message_counts");
-    // Read from Chats, the page is cut first and only its sessions count
-    // their lines, so the count is never taken over the whole table.
-    const messageCount =
-      this.lines === "chats"
-        ? sql<number>`0`.mapWith(Number)
-        : sql<number>`coalesce(${messageCounts.count}, 0)`.mapWith(Number);
     const predicates = [
       ...sessionPredicates(query.scope, query.search, query.searchAgentNames),
       isNotNull(runStats.sessionId),
@@ -420,16 +422,13 @@ export class SessionQueryRepository {
               ? runStats.error
               : romeSessions.activityAt;
     const primaryOrder = query.sort.direction === "asc" ? asc(sortValue) : desc(sortValue);
-    const page = this.db
+    // The run stats read every run in scope, so one statement computes them,
+    // and the page, the total and the facets all come from its rows.
+    const matched = await this.db
       .select({
-        ...getTableColumns(romeSessions),
+        id: romeSessions.id,
         type: romeSessionKind,
-        // Where the speaker stands, read from its chat. `channel` only
-        // finds the agent of the account it speaks as.
-        channel: speakerChannel,
-        placeKind,
-        placeName,
-        messageCount,
+        platform: romeSessions.chatPlatform,
         stats: {
           runCount: runStats.runCount,
           inputTokens: runStats.inputTokens,
@@ -446,43 +445,42 @@ export class SessionQueryRepository {
       })
       .from(romeSessions)
       .innerJoin(runStats, eq(runStats.sessionId, romeSessions.id))
-      .$dynamic();
-    const cut = await (this.lines === "chats"
-      ? page
-      : page.leftJoin(messageCounts, eq(messageCounts.sessionId, romeSessions.id))
-    )
       .where(and(...predicates))
-      .orderBy(primaryOrder, desc(romeSessions.createdAt), desc(romeSessions.id))
-      .limit(query.limit)
-      .offset(query.offset);
-    const rows = this.lines === "chats" ? this.withChatsLineCounts(cut) : cut;
-
-    const totalRows = await this.db
-      .select({ count: count() })
-      .from(romeSessions)
-      .innerJoin(runStats, eq(runStats.sessionId, romeSessions.id))
-      .where(and(...predicates));
-    const [typeRows, sourceRows] = await Promise.all([
-      this.db
-        .select({ value: romeSessionKind, count: count() })
-        .from(romeSessions)
-        .innerJoin(runStats, eq(runStats.sessionId, romeSessions.id))
-        .where(and(...predicates))
-        .groupBy(romeSessionKind)
-        .orderBy(asc(romeSessionKind)),
-      this.db
-        .select({ value: romeSessions.chatPlatform, count: count() })
-        .from(romeSessions)
-        .innerJoin(runStats, eq(runStats.sessionId, romeSessions.id))
-        .where(and(...predicates))
-        .groupBy(romeSessions.chatPlatform)
-        .orderBy(asc(romeSessions.chatPlatform)),
-    ]);
+      .orderBy(primaryOrder, desc(romeSessions.createdAt), desc(romeSessions.id));
+    const page = matched.slice(query.offset, query.offset + query.limit);
+    const sessions = await this.sessionsById(page.map((row) => row.id));
     return {
-      rows: rows.map((row) => ({ ...row, stats: rawStats(row.stats) })),
-      total: totalRows[0]?.count ?? 0,
-      facets: { types: typeRows, platforms: sourceRows },
+      rows: page.flatMap(({ id, stats }) => {
+        const session = sessions.get(id);
+        return session ? [{ ...session, stats: rawStats(stats) }] : [];
+      }),
+      total: matched.length,
+      facets: {
+        types: countValues(matched.map((row) => row.type)),
+        platforms: countValues(matched.map((row) => row.platform)),
+      },
     };
+  }
+
+  /** Sessions `ids` with where each speaker stands, read from its chat, and
+   *  its message count. `channel` only finds the agent of the account the
+   *  speaker speaks as. */
+  private async sessionsById(ids: string[]) {
+    const rows = await this.db
+      .select({
+        ...getTableColumns(romeSessions),
+        type: romeSessionKind,
+        channel: speakerChannel,
+        placeKind,
+        placeName,
+      })
+      .from(romeSessions)
+      .where(inArray(romeSessions.id, ids));
+    const counts =
+      this.lines === "chats" ? this.chatsMessageCountsOf(ids) : await this.ownMessageCountsOf(ids);
+    return new Map(
+      rows.map((row) => [row.id, { ...row, messageCount: counts.get(row.id) ?? 0 }] as const),
+    );
   }
 
   async queryRunAggregates(scope: SessionQueryStorageScope): Promise<RawSessionRunAggregate[]> {

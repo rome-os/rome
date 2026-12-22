@@ -1493,7 +1493,8 @@ export const routineRuns = sqliteTable(
     error: text("error"),
   },
   (table) => [
-    index("idx_routine_runs_routine_id").on(table.routineId),
+    // Covers the latest-run read, which must not reach `payload` in the row.
+    index("idx_routine_runs_latest").on(table.routineId, table.firedAt, table.id, table.status),
     index("idx_routine_runs_fired_at").on(table.firedAt),
     index("idx_routine_runs_status").on(table.status),
     index("idx_routine_runs_execution_id").on(table.executionId),
