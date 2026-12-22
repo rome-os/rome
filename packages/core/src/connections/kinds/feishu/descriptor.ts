@@ -18,7 +18,7 @@
 // auth failure (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" };
 // every other failure is a Disconnected. Stopping the Talker interrupts it.
 
-import { Cause, Data, Effect, Exit, Fiber } from "effect";
+import { Data, Effect } from "effect";
 import type {
   CardActionEvent,
   Domain,
@@ -40,10 +40,10 @@ import { feishuAppAccessGuidance } from "./documents.js";
 import { feishuRuntime } from "./run.js";
 import type { FeishuDocumentRequest, FeishuRequest } from "./transport.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { promised } from "../../promised.js";
 import { pasted } from "../../schemes.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
-import type { ChannelActivity } from "@rome-os/app-runtime";
-import type { ChatId, TalkDirectory, TalkFeatures } from "../../types.js";
+import type { ChatId, TalkActivity, TalkDirectory, TalkFeatures } from "../../types.js";
 import type {
   ConnectionDescriptor,
   ProfileDisplay,
@@ -527,16 +527,6 @@ export const registerFeishuAgentApp: FeishuSetupDeps["registerAgentApp"] = Effec
   },
 );
 
-/** What the framework is told about a connection that ended, or null when it
- *  was stopped. */
-function faultOf(cause: Cause.Cause<FeishuFault>): CredentialRejected | Disconnected | null {
-  if (Cause.hasInterruptsOnly(cause)) return null;
-  const error = Cause.squash(cause);
-  return error instanceof CredentialRejected || error instanceof Disconnected
-    ? error
-    : feishuFault(error);
-}
-
 /**
  * Build the Feishu descriptor. Repos + the agent lister are threaded in at
  * registration time; `deps.createChannel` is injectable so the fault-mapping
@@ -595,90 +585,76 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
             hasAgent: deps.hasAgent,
           };
           const adapter = new FeishuAdapter(config, createChannel);
-          const connection = Effect.scoped(Effect.flatten(adapter.open));
-          let running: Fiber.Fiber<never, FeishuFault> | null = null;
 
-          const activity: ChannelActivity = {
-            async begin(input) {
-              if (!input.messageId) return null;
-              const messageId = input.messageId;
-              const reactionId = await adapter.addProcessingReaction(messageId);
-              if (!reactionId) return null;
-              return {
-                update: async () => {},
-                finish: async () => adapter.removeProcessingReaction(messageId, reactionId),
-              };
-            },
+          const activity: TalkActivity = {
+            begin: ({ messageId }) =>
+              Effect.gen(function* () {
+                if (!messageId) return null;
+                const reactionId = yield* promised(() => adapter.addProcessingReaction(messageId));
+                if (!reactionId) return null;
+                return {
+                  update: () => Effect.void,
+                  finish: () =>
+                    promised(async () => adapter.removeProcessingReaction(messageId, reactionId)),
+                };
+              }),
           };
           const directory: TalkDirectory = {
-            async listConversations(input) {
-              const query = input.query?.toLocaleLowerCase();
-              const page = directoryPage(
-                adapter
-                  .listObservedConversations()
-                  .filter(
-                    (conversation) =>
-                      !query || conversation.displayName.toLocaleLowerCase().includes(query),
-                  )
-                  .sort((left, right) =>
-                    `${left.displayName}\0${left.id}`.localeCompare(
-                      `${right.displayName}\0${right.id}`,
+            listConversations: (input) =>
+              Effect.sync(() => {
+                const query = input.query?.toLocaleLowerCase();
+                const page = directoryPage(
+                  adapter
+                    .listObservedConversations()
+                    .filter(
+                      (conversation) =>
+                        !query || conversation.displayName.toLocaleLowerCase().includes(query),
+                    )
+                    .sort((left, right) =>
+                      `${left.displayName}\0${left.id}`.localeCompare(
+                        `${right.displayName}\0${right.id}`,
+                      ),
                     ),
-                  ),
-                input,
-              );
-              return {
-                conversations: page.items.map((conversation) => ({
-                  ref: {
-                    connectionId: kit.connectionId,
-                    chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
-                  },
-                  connectionKind: "feishu",
-                  service: "feishu",
-                  kind: conversation.kind,
-                  displayName: conversation.displayName,
-                })),
-                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-              };
-            },
+                  input,
+                );
+                return {
+                  conversations: page.items.map((conversation) => ({
+                    ref: {
+                      connectionId: kit.connectionId,
+                      chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
+                    },
+                    connectionKind: "feishu",
+                    service: "feishu",
+                    kind: conversation.kind,
+                    displayName: conversation.displayName,
+                  })),
+                  ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                };
+              }),
           };
           const features: TalkFeatures = {
             directMessaging: {
               // The account's own address names its direct chat.
-              async chatFor(address: string) {
-                const trimmed = address.trim();
-                return trimmed === "" ? null : (trimmed as ChatId);
-              },
+              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
             activity,
             directory,
           };
           return {
-            start(deliver, fault): void {
-              adapter.onInbound(async (msg) => deliver(msg));
-              running = feishuRuntime.runFork(connection);
-              // Told once the connection has ended, never from inside it: the
-              // registry answers a fault by stopping this Talker, which waits
-              // for the connection.
-              running.addObserver((exit) => {
-                const failed = Exit.isFailure(exit) ? faultOf(exit.cause) : null;
-                if (failed) fault(failed);
-              });
-            },
-            async stop(): Promise<void> {
-              if (running) await feishuRuntime.runPromise(Fiber.interrupt(running));
-            },
-            async send(chatId, msg) {
-              try {
-                return await adapter.send(chatId, msg);
-              } catch (err) {
+            run: ({ deliver }) =>
+              Effect.suspend(() => {
+                adapter.onInbound(async (msg) => deliver(msg));
+                return Effect.flatten(adapter.open);
+              }),
+            send: (chatId, msg) =>
+              promised(() => adapter.send(chatId, msg)).pipe(
                 // A tenant-access-token failure from send is a refused credential.
-                if (isFeishuAuthError(err)) {
-                  throw new CredentialRejected({ grant: "app", cause: err });
-                }
-                throw err;
-              }
-            },
+                Effect.mapError((error) =>
+                  isFeishuAuthError(error)
+                    ? new CredentialRejected({ grant: "app", cause: error })
+                    : error,
+                ),
+              ),
             ...features,
           };
         },

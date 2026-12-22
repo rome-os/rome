@@ -11,7 +11,8 @@
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
+import { runTalker, settled } from "./actor/talker.js";
 import type {
   Actor,
   AuthScheme,
@@ -19,11 +20,13 @@ import type {
   Credential,
   GrantCustody,
   GrantName,
+  LiveTalker,
   OperationCall,
   OperationResult,
   OutgoingMessage,
   ProfileRecord,
   SecretRecord,
+  StreamFault,
   Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
@@ -54,22 +57,22 @@ export function makeRecordingSleep(): RecordingSleep {
 // Fake Talker
 
 export interface FakeTalkerState {
-  /** The `deliver` callback passed to start(). Null until start() is called. */
+  /** Delivers a message. Null until the talker runs. */
   deliver: ((msg: connections.Message) => void) | null;
-  /** The `fault` callback passed to start(). Null until start() is called. */
+  /** Tells a fault. Null until the talker runs. A `Disconnected` ends it. */
   fault: ((err: CredentialRejected | Disconnected) => void) | null;
-  /** Every start() call is recorded here with the credential at the time. */
+  /** Every run is recorded here with the credential at the time. */
   starts: Array<{ cred: Credential }>;
   stopCount: number;
   sends: Array<{ address: ChatId; msg: OutgoingMessage }>;
   /** If set, the next send() call will throw this error (then clear). */
   nextSendError: Error | null;
-  /** If set, start() synchronously delivers these messages via the deliver
-   *  callback before returning — models a Talker flushing buffered inbound on
-   *  start. Used to prove onUnlocked fires before start() so a handler registered
-   *  synchronously in the callback catches the first delivery. */
+  /** If set, the talker delivers these messages as soon as it runs — models a
+   *  Talker flushing buffered inbound. Used to prove onUnlocked fires before the
+   *  talker runs so a handler registered synchronously in the callback catches
+   *  the first delivery. */
   flushOnStart: connections.Message[] | null;
-  /** Number of stop() drains awaited to completion. */
+  /** Number of stops awaited to completion. */
   stopResolved: number;
 }
 
@@ -81,10 +84,12 @@ export interface FakeTalker extends Talker {
 
 /** Options for makeFakeTalker. */
 export interface FakeTalkerOptions {
-  /** If true, stop() returns a promise that resolves on the next microtask AND
+  /** If true, stopping settles on the next microtask AND
    *  bumps state.stopResolved when it resolves — models grammy's async drain so
    *  awaitable-shutdown tests can prove stopAll() waits for it. */
   asyncStop?: boolean;
+  /** What stopping the talker waits for. */
+  stop?: () => Promise<void>;
 }
 
 export function makeFakeTalker(cred: Credential, opts?: FakeTalkerOptions): FakeTalker {
@@ -101,39 +106,91 @@ export function makeFakeTalker(cred: Credential, opts?: FakeTalkerOptions): Fake
 
   const talker: FakeTalker = {
     state,
-    start(deliver, fault) {
-      state.deliver = deliver;
-      state.fault = fault;
-      state.starts.push({ cred });
-      // Synchronously flush any buffered inbound (models a Talker that delivers
-      // from start()). This runs AFTER onUnlocked fired, so a handler registered
-      // synchronously in the callback is already wired.
-      if (state.flushOnStart) {
-        for (const msg of state.flushOnStart) deliver(msg);
-      }
-    },
-    stop() {
-      state.stopCount++;
-      if (opts?.asyncStop) {
-        return Promise.resolve().then(() => {
-          state.stopResolved++;
-        });
-      }
-    },
-    async send(address, msg) {
-      if (state.nextSendError !== null) {
-        const err = state.nextSendError;
-        state.nextSendError = null;
-        throw err;
-      }
-      state.sends.push({ address, msg });
-      return {
-        chatId: address,
-      } satisfies MessageReceipt;
-    },
+    run: ({ deliver, rejected }) =>
+      Effect.gen(function* () {
+        const lost = yield* Deferred.make<never, Disconnected>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            state.deliver = deliver;
+            state.fault = (fault) => {
+              if (fault instanceof CredentialRejected) rejected(fault);
+              else Deferred.doneUnsafe(lost, Effect.fail(fault));
+            };
+            state.starts.push({ cred });
+            // Flush any buffered inbound (models a Talker that delivers as
+            // soon as it runs). This is AFTER onUnlocked fired, so a handler
+            // registered synchronously in the callback is already wired.
+            for (const msg of state.flushOnStart ?? []) deliver(msg);
+          }),
+          () =>
+            Effect.promise(async () => {
+              state.stopCount++;
+              await opts?.stop?.();
+              if (!opts?.asyncStop) return;
+              await Promise.resolve();
+              state.stopResolved++;
+            }),
+        );
+        return yield* Deferred.await(lost);
+      }),
+    send: (address, msg) =>
+      Effect.suspend(() => {
+        if (state.nextSendError !== null) {
+          const err = state.nextSendError;
+          state.nextSendError = null;
+          return Effect.fail(err);
+        }
+        state.sends.push({ address, msg });
+        return Effect.succeed<MessageReceipt>({ chatId: address });
+      }),
   };
 
   return talker;
+}
+
+// A talker, driven from outside Effect
+
+type Answering<T> = T extends (...args: infer A) => Effect.Effect<infer R, infer _E>
+  ? (...args: A) => Promise<R>
+  : T extends (...args: never) => unknown
+    ? T
+    : T extends object
+      ? { [K in keyof T]: Answering<T[K]> }
+      : T;
+
+/** A talker whose calls answer promises, as `Connection.withTalker` gives them. */
+export type AnsweringTalker = Answering<LiveTalker>;
+
+/** A talker a test starts and stops, whose calls answer promises. */
+export type DrivenTalker = AnsweringTalker & {
+  start(deliver: (msg: connections.Message) => void, fault: (fault: StreamFault) => void): void;
+  stop(): Promise<void>;
+};
+
+/** `talker` as the registry drives it. */
+export function driven(talker: Talker): DrivenTalker {
+  let stop: (() => Promise<void>) | undefined;
+  const lifecycle: Pick<DrivenTalker, "start" | "stop"> = {
+    start(deliver, fault) {
+      stop = runTalker(talker, deliver, fault);
+    },
+    stop: async () => stop?.(),
+  };
+  return new Proxy(answering(talker) as unknown as DrivenTalker, {
+    get: (target, key) => Reflect.get(key in lifecycle ? lifecycle : target, key),
+  });
+}
+
+function answering<T extends object>(target: T): Answering<T> {
+  return new Proxy(target, {
+    get(_target, key) {
+      const value = Reflect.get(target, key) as unknown;
+      if (typeof value === "function") {
+        return (...args: unknown[]) => settled(value.apply(target, args) as unknown);
+      }
+      return typeof value === "object" && value !== null ? answering(value) : value;
+    },
+  }) as Answering<T>;
 }
 
 // Fake Actor

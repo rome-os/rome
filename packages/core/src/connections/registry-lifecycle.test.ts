@@ -832,15 +832,7 @@ describe("disconnect takes back access at the platform", () => {
       ...descriptor,
       capabilities: {
         talker: {
-          build(cred) {
-            const talker = makeFakeTalker(cred);
-            return {
-              ...talker,
-              stop() {
-                events.push("stopped");
-              },
-            };
-          },
+          build: (cred) => makeFakeTalker(cred, { stop: async () => void events.push("stopped") }),
         },
       },
       onDisconnect: takesBackWith(async () => {
@@ -918,7 +910,7 @@ describe("disconnect takes back access at the platform", () => {
     registry.register({
       ...descriptor,
       capabilities: {
-        talker: { build: (cred) => ({ ...makeFakeTalker(cred), stop }) },
+        talker: { build: (cred) => makeFakeTalker(cred, { stop }) },
         ...(actorStop
           ? { actor: { build: (cred) => ({ ...makeFakeActor(cred), stop: actorStop }) } }
           : {}),
@@ -1022,7 +1014,7 @@ describe("disconnect takes back access at the platform", () => {
       ...descriptor,
       capabilities: {
         talker: {
-          build: (cred) => ({ ...makeFakeTalker(cred), stop: () => new Promise(() => {}) }),
+          build: (cred) => makeFakeTalker(cred, { stop: () => new Promise(() => {}) }),
         },
       },
       onDisconnect: () => Effect.never,

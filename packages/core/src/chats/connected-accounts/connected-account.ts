@@ -21,11 +21,12 @@ import type {
   ChannelSend as AppChannelSend,
   ChatDescriptor,
   ChannelDirectMessaging,
+  ChatId,
 } from "@rome-os/app-runtime";
 import type { AddressBooks } from "../accounts/account-fold.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { AccountMessages, Messages } from "../history/messages.js";
-import type { TalkPrivateMessaging } from "../../connections/types.js";
+import type { PrivateMessageOptions } from "../../connections/types.js";
 
 /** Sending on a channel, as core's channels do it: the SDK's send port, typing
  *  indicator included, and a way to reach one account directly. */
@@ -44,7 +45,17 @@ export interface ChannelSend extends AppChannelSend {
    * It rejects as `direct` does when no Connection or live talker backs it,
    * and refuses blank text as `SendRefused` with reason `empty`.
    */
-  readonly privately?: TalkPrivateMessaging | null;
+  readonly privately?: PrivateSend | null;
+}
+
+/** Contract: `TalkPrivateMessaging` (connections/types.ts), as promises. */
+export interface PrivateSend {
+  sendOnlyTo(
+    chatId: ChatId,
+    accountId: string,
+    text: string,
+    options?: PrivateMessageOptions,
+  ): Promise<void>;
 }
 
 /**

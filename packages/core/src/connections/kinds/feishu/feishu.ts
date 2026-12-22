@@ -7,6 +7,7 @@ import type {
   HttpInstance,
   LarkChannel,
   LarkChannelError,
+  Logger,
   NormalizedMessage as LarkMessage,
 } from "@larksuiteoapi/node-sdk";
 import { isStopCommand } from "@rome-os/app-runtime";
@@ -165,6 +166,7 @@ export function createLarkChannel(config: FeishuConfig): LarkChannel {
     // carries the real wire-level payload (e.g. for media not surfaced in
     // the normal shape).
     includeRawEvent: true,
+    logger: secretFreeLogger(),
     loggerLevel: larkSdk().LoggerLevel.warn,
     policy: HEAR_EVERY_GROUP_MESSAGE,
   });
@@ -189,13 +191,25 @@ function limitedHttp(): HttpInstance {
     (error) => {
       if (!error?.config?.signal?.aborted) throw error;
       // The SDK sends a request again unless it knows the failure for a timeout.
-      // It also logs the error, so a new one keeps the app secret out of the log.
       throw Object.assign(new Error(`Feishu request timeout after ${REQUEST_TIMEOUT_MS} ms`), {
         code: "ETIMEDOUT",
       });
     },
   );
   return http;
+}
+
+/** The SDK's logger, with each error as its message alone. The error of a
+ *  failed token request holds that request, app secret included. */
+function secretFreeLogger(): Logger {
+  const { defaultLogger } = larkSdk();
+  const shown = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(shown) : value instanceof Error ? value.message : value;
+  return {
+    ...defaultLogger,
+    error: (...values) => defaultLogger.error(...values.map(shown)),
+    warn: (...values) => defaultLogger.warn(...values.map(shown)),
+  };
 }
 
 /**
@@ -290,9 +304,9 @@ export class FeishuAdapter {
 
   /** The long connection being opened, ended with the scope. The SDK can't
    *  give up on opening one, so one still being opened then is ended as soon
-   *  as it is up, with nobody waiting on it. Nor does a failure wait: ending
-   *  waits for the messages being handled, and one that hangs would keep the
-   *  failure from being told. */
+   *  as it is up, with nobody waiting on it. Nor does anyone wait after a
+   *  failure: ending waits for the messages being handled, and one that hangs
+   *  would keep Rome from shutting down. */
   private readonly connection = Effect.acquireRelease(
     Effect.forkDetach(
       Effect.tryPromise({ try: () => this.channel.connect(), catch: feishuFault }).pipe(

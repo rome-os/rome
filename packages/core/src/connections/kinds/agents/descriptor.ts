@@ -15,7 +15,7 @@
 // conversation or an account. Cloud refuses a send to an agent no link allows as `not_reachable`.
 
 import { Effect } from "effect";
-import { type ChannelInboundMedia, type ChatId, SendRefused } from "@rome-os/app-runtime";
+import { type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
 import type * as connections from "../../message.js";
 import { messageAsText, refuseUnshownParts } from "../../outbound/send-refusals.js";
@@ -31,6 +31,7 @@ import {
 } from "./rome-cloud-agents.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { promised, promisedTransport } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
@@ -41,6 +42,7 @@ import type {
   ProfileRecord,
   StreamFault,
   TalkFeatures,
+  TalkInboundMedia,
   Talker,
 } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -116,15 +118,16 @@ function hasData(message: AgentMessageEnvelope): boolean {
 }
 
 /** Saves a message's data as the JSON file its attachment names. */
-const inboundMedia: ChannelInboundMedia = {
-  async materialize(message) {
-    const envelope = message.raw as AgentMessageEnvelope | undefined;
-    const attachment = message.attachments.find((each) => each.mimeType === JSON_MIME);
-    if (!envelope || !attachment || !hasData(envelope)) return message.attachments;
-    return saveIncomingAttachmentPayloads(message, [
-      { attachment, data: Buffer.from(JSON.stringify(envelope.data, null, 2)) },
-    ]);
-  },
+const inboundMedia: TalkInboundMedia = {
+  materialize: (message) =>
+    promised(async () => {
+      const envelope = message.raw as AgentMessageEnvelope | undefined;
+      const attachment = message.attachments.find((each) => each.mimeType === JSON_MIME);
+      if (!envelope || !attachment || !hasData(envelope)) return message.attachments;
+      return saveIncomingAttachmentPayloads(message, [
+        { attachment, data: Buffer.from(JSON.stringify(envelope.data, null, 2)) },
+      ]);
+    }),
 };
 
 /** Whether Cloud refused the instance token itself, which no retry fixes: the
@@ -280,51 +283,56 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
   const features: TalkFeatures = {
     inboundMedia,
     directMessaging: {
-      async chatFor(channelUserId) {
+      chatFor: (channelUserId) => {
         const address = channelUserId.trim();
-        return isAgentId(address) ? (address as ChatId) : null;
+        return Effect.succeed(isAgentId(address) ? (address as ChatId) : null);
       },
     },
   };
   return {
-    start(deliver, fault) {
-      const current = ++generation;
-      void loop(current, deliver, fault);
-    },
-    stop() {
-      generation++;
-      cancelWait?.();
-    },
-    async send(chatId, msg) {
-      // Cloud carries text and data only. Refusing here keeps a partial send
-      // from being reported, and recorded, as if the files went too.
-      if (msg.attachments?.length) {
-        throw new SendRefused(
-          "attachment_unsupported",
-          "Agent messages carry text only; send the files another way.",
-        );
-      }
-      refuseUnshownParts("agents", msg);
-      if (!isAgentId(chatId)) {
-        throw new Error("Address an agent by its agent id (a UUID), not its name.");
-      }
-      const text = messageAsText(msg);
-      if (!text.trim()) throw new SendRefused("empty", "An agent message needs text.");
-      try {
-        const sent = await client.send({
-          to: chatId,
-          text,
-          ...(msg.replyToMessageId ? { inReplyTo: msg.replyToMessageId } : {}),
-        });
-        return { chatId, messageId: sent.messageId };
-      } catch (err) {
-        if (!isNotReachable(err)) throw err;
-        throw new Error(
-          "Rome Cloud can't deliver to this agent. It may no longer exist, or no link between your accounts lets this Rome reach it.",
-          { cause: err },
-        );
-      }
-    },
+    run: ({ deliver, rejected }) =>
+      promisedTransport({
+        rejected,
+        start(fault) {
+          const current = ++generation;
+          void loop(current, deliver, fault);
+        },
+        async stop() {
+          generation++;
+          cancelWait?.();
+        },
+      }),
+    send: (chatId, msg) =>
+      promised(async () => {
+        // Cloud carries text and data only. Refusing here keeps a partial send
+        // from being reported, and recorded, as if the files went too.
+        if (msg.attachments?.length) {
+          throw new SendRefused(
+            "attachment_unsupported",
+            "Agent messages carry text only; send the files another way.",
+          );
+        }
+        refuseUnshownParts("agents", msg);
+        if (!isAgentId(chatId)) {
+          throw new Error("Address an agent by its agent id (a UUID), not its name.");
+        }
+        const text = messageAsText(msg);
+        if (!text.trim()) throw new SendRefused("empty", "An agent message needs text.");
+        try {
+          const sent = await client.send({
+            to: chatId,
+            text,
+            ...(msg.replyToMessageId ? { inReplyTo: msg.replyToMessageId } : {}),
+          });
+          return { chatId, messageId: sent.messageId };
+        } catch (err) {
+          if (!isNotReachable(err)) throw err;
+          throw new Error(
+            "Rome Cloud can't deliver to this agent. It may no longer exist, or no link between your accounts lets this Rome reach it.",
+            { cause: err },
+          );
+        }
+      }),
     ...features,
   };
 }

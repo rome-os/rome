@@ -10,6 +10,7 @@
 //      leaves the inbox grant and the connection as they were.
 
 import { Effect } from "effect";
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -31,7 +32,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { ChatId, StreamFault, Talker } from "../../types.js";
+import type { ChatId, StreamFault } from "../../types.js";
 import {
   makeEmailDescriptor,
   type EmailDescriptorDeps,
@@ -172,24 +173,26 @@ function buildTalker(
   material: Partial<EmailInboxMaterial> = {},
   depsOverride: Partial<EmailDescriptorDeps> = {},
 ): {
-  talker: Talker;
+  talker: DrivenTalker;
   faults: StreamFault[];
   start: () => void;
   ingest: (rawBody: string, signature: string) => Promise<EmailInboundResult>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider, depsOverride));
   let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-  const talker = desc.capabilities.talker!.build(validCred(material), {
-    connectionId: "email-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: (handler) => {
-      ingress = handler;
-      return () => {
-        ingress = undefined;
-      };
-    },
-  });
+  const talker = driven(
+    desc.capabilities.talker!.build(validCred(material), {
+      connectionId: "email-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: (handler) => {
+        ingress = handler;
+        return () => {
+          ingress = undefined;
+        };
+      },
+    }),
+  );
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -269,15 +272,17 @@ describe("email Talker fault mapping", () => {
     const provider = makeProvider();
     const desc = makeEmailDescriptor(makeDeps(provider));
     let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "email-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: (handler) => {
-        ingress = handler;
-        return () => {};
-      },
-    });
+    const talker = driven(
+      desc.capabilities.talker!.build(validCred(), {
+        connectionId: "email-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: (handler) => {
+          ingress = handler;
+          return () => {};
+        },
+      }),
+    );
     const received: ChannelMessage[] = [];
     talker.start(
       (msg) => void received.push(channelMessageOf(msg, "email")),
@@ -317,21 +322,23 @@ describe("email Talker fault mapping", () => {
 
 /** A talker whose ingress and deliveries the test drives directly. */
 function buildDeliveringTalker(provider: MailProvider): {
-  talker: Talker;
+  talker: DrivenTalker;
   delivered: ChannelMessage[];
   ingest: (event: RomeMailEvent) => Promise<unknown>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider));
   let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-  const talker = desc.capabilities.talker!.build(validCred(), {
-    connectionId: "email-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: (handler) => {
-      ingress = handler;
-      return () => {};
-    },
-  });
+  const talker = driven(
+    desc.capabilities.talker!.build(validCred(), {
+      connectionId: "email-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: (handler) => {
+        ingress = handler;
+        return () => {};
+      },
+    }),
+  );
   const delivered: ChannelMessage[] = [];
   talker.start(
     (msg) => void delivered.push(channelMessageOf(msg, "email")),

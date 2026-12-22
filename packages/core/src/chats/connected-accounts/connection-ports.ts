@@ -20,14 +20,14 @@ import type {
   OutgoingMessage,
 } from "@rome-os/app-runtime";
 import { SendRefused } from "@rome-os/app-runtime";
+import type { Effect } from "effect";
 import type {
   Connection,
+  LiveTalker,
   TalkFeatureName,
   TalkHistoryRead,
-  TalkPrivateMessaging,
-  Talker,
 } from "../../connections/types.js";
-import type { ConnectionRegistry } from "../../connections/index.js";
+import { type ConnectionRegistry, settled } from "../../connections/index.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { createLogger } from "../../logger.js";
 import {
@@ -37,7 +37,12 @@ import {
   type OrderedAdmissionOptions,
 } from "./admission.js";
 import { channelMessageOf } from "./channel-message.js";
-import { AccountNotConnected, type AccountChats, type ChannelSend } from "./connected-account.js";
+import {
+  AccountNotConnected,
+  type AccountChats,
+  type ChannelSend,
+  type PrivateSend,
+} from "./connected-account.js";
 import { ChatBuffers } from "../../participation/conversation-buffer.js";
 import { markArrival } from "../../participation/entrance.js";
 import type { Entry } from "../../participation/entry.js";
@@ -75,7 +80,7 @@ export interface ConnectionPortsDeps {
   heard?: (message: ChannelMessage) => void;
   /** Settles once the consumer that accepts inbound messages, Chats, has
    *  accepted message `messageId` said in `chatId` on `channel` through
-   *  Connection `connectionId` (Talker.start). Called before the message is
+   *  Connection `connectionId` (Talker.run). Called before the message is
    *  handed to any subscriber. Absent, a message counts as accepted once it
    *  is handed over. */
   accepted?: (
@@ -276,7 +281,7 @@ function offers(connection: Connection, feature: TalkFeatureName): boolean {
  *  rejects once the talker no longer offers it. */
 async function callTalker<T>(
   connection: Connection,
-  call: (talker: Omit<Talker, "start" | "stop">) => Promise<T> | undefined,
+  call: (talker: LiveTalker) => Effect.Effect<T, Error> | undefined,
 ): Promise<T> {
   const called = connection.withTalker(call);
   if (!called) throw new AccountNotConnected(connection.connectionKind);
@@ -290,7 +295,7 @@ function connectionSend(backing: Backing): ChannelSend {
   // channel that cannot reach an account directly.
   const notConnected = () => Promise.reject(new AccountNotConnected(channel));
   const unbacked: ChannelDirectMessaging = { chatFor: notConnected, conversationFor: notConnected };
-  const unbackedPrivately: TalkPrivateMessaging = { sendOnlyTo: notConnected };
+  const unbackedPrivately: PrivateSend = { sendOnlyTo: notConnected };
   return {
     async send(chatId, message) {
       const connection = connectionFor(backing);
@@ -316,7 +321,7 @@ function connectionSend(backing: Backing): ChannelSend {
       // talker is live when it is called.
       const offered = connection.withTalker((talker) => talker.privateMessaging !== undefined);
       if (offered === false) return null;
-      const privately: TalkPrivateMessaging = {
+      const privately: PrivateSend = {
         async sendOnlyTo(chatId, accountId, text, options) {
           // Every kind would send a blank text as an empty message, which its
           // platform refuses in its own words.
@@ -334,7 +339,15 @@ function connectionSend(backing: Backing): ChannelSend {
       const connection = connectionFor(backing);
       if (!connection || !offers(connection, "activity")) return null;
       const activity: ChannelActivity = {
-        begin: (input) => callTalker(connection, (talker) => talker.activity?.begin(input)),
+        async begin(input) {
+          const session = await callTalker(connection, (talker) => talker.activity?.begin(input));
+          return (
+            session && {
+              update: (state) => settled(session.update(state)),
+              finish: (result) => settled(session.finish(result)),
+            }
+          );
+        },
       };
       return activity;
     },
@@ -361,7 +374,7 @@ function connectionInbound(backing: Backing): ChannelInbound {
   // order (R4). A conversation is keyed by the Connection it arrived on as
   // well, so two Connections' conversations sharing an id never share a queue.
   // Dispatch returns once every event is buffered and Chats has accepted the
-  // message (Talker.start), so a Talker can await its delivery before it
+  // message (Talker.run), so a Talker can await its delivery before it
   // tells its platform. A subscription's waiting events are dropped when it ends
   // (R3); a handler already running keeps running, and its subscriber owns
   // stopping it.

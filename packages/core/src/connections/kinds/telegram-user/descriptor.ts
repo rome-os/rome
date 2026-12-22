@@ -24,9 +24,9 @@
 // The session probe: GramJS user sessions die silently — the
 // account can revoke the session while the socket stays open and no NewMessage
 // ever arrives — so the Talk epoch polls `checkAuthorization` on its OWN live
-// client on a fixed interval. An auth failure is reported through the same
-// `fault` callback every Talker receives (→ CredentialRejected → the grant
-// degrades with reason + timestamp). A network failure is NOT a fault: the live
+// client on a fixed interval. An auth failure is reported as
+// `CredentialRejected` (→ the grant degrades with reason + timestamp), and the
+// talker goes on, so the next probe reports it again. A network failure is NOT a fault: the live
 // NewMessage stream + GramJS reconnection own transport health, so a probe blip
 // stays silent. The probe is a private idiom of this one integration (the only
 // channel with silent-death sessions), NOT a health-check surface on the
@@ -34,6 +34,7 @@
 // registry already drops faults from superseded epochs (a re-login rebuilds the
 // epoch and the old epoch's in-flight probe fault is discarded).
 
+import { Effect } from "effect";
 import { z } from "zod";
 import type { TalkDirectory, TalkFeatures } from "../../types.js";
 import {
@@ -44,6 +45,7 @@ import {
   type TelegramUserSettings,
 } from "./telegram-user.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { promised, promisedTransport } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
@@ -410,76 +412,76 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
           };
 
           const directory: TalkDirectory = {
-            async listConversations(input) {
-              const dialogs = await adapter.listDialogs(
-                directoryCursorOffset(input.cursor) + input.limit,
-              );
-              const query = input.query?.toLocaleLowerCase();
-              const page = directoryPage(
-                dialogs
-                  .filter((dialog) => !query || dialog.title.toLocaleLowerCase().includes(query))
-                  .sort((left, right) =>
-                    `${left.title}\0${left.id}`.localeCompare(`${right.title}\0${right.id}`),
-                  ),
-                input,
-              );
-              return {
-                conversations: page.items.map((dialog) => ({
-                  ref: {
-                    connectionId: kit.connectionId,
-                    chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
-                  },
-                  connectionKind: "telegram_user",
-                  service: "telegram_user",
-                  kind:
-                    dialog.type === "private"
-                      ? ("dm" as const)
-                      : dialog.type === "group"
-                        ? ("group" as const)
-                        : ("channel" as const),
-                  displayName: dialog.title,
-                })),
-                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-              };
-            },
+            listConversations: (input) =>
+              Effect.gen(function* () {
+                const dialogs = yield* promised(() =>
+                  adapter.listDialogs(directoryCursorOffset(input.cursor) + input.limit),
+                );
+                const query = input.query?.toLocaleLowerCase();
+                const page = directoryPage(
+                  dialogs
+                    .filter((dialog) => !query || dialog.title.toLocaleLowerCase().includes(query))
+                    .sort((left, right) =>
+                      `${left.title}\0${left.id}`.localeCompare(`${right.title}\0${right.id}`),
+                    ),
+                  input,
+                );
+                return {
+                  conversations: page.items.map((dialog) => ({
+                    ref: {
+                      connectionId: kit.connectionId,
+                      chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
+                    },
+                    connectionKind: "telegram_user",
+                    service: "telegram_user",
+                    kind:
+                      dialog.type === "private"
+                        ? ("dm" as const)
+                        : dialog.type === "group"
+                          ? ("group" as const)
+                          : ("channel" as const),
+                    displayName: dialog.title,
+                  })),
+                  ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                };
+              }),
           };
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) => adapter.saveIncomingAttachments(message),
+              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
             },
             directory,
           };
           return {
-            start(deliver, fault): void {
-              faultSink = fault;
-              adapter.onInbound(async (msg) => deliver(msg));
-              // adapter.start() connects then checks authorization, throwing a
-              // TelegramUserSessionNotAuthorizedError (→ CredentialRejected) on a
-              // revoked session; other terminal transport errors → Disconnected.
-              adapter.start().catch(routeFault);
-              // Poll the live session's authorization for the epoch's lifetime;
-              // the timer is cleared on stop() so it dies with the epoch.
-              probeTimer = setInterval(() => void probeOnce(), probeIntervalMs);
-              unrefTimer(probeTimer);
-            },
-            stop(): Promise<void> {
-              if (probeTimer) {
-                clearInterval(probeTimer);
-                probeTimer = null;
-              }
-              return adapter.stop();
-            },
-            async send(chatId, msg) {
-              try {
-                return await adapter.send(chatId, msg);
-              } catch (err) {
+            run: ({ deliver, rejected }) =>
+              promisedTransport({
+                rejected,
+                start(fault) {
+                  faultSink = fault;
+                  adapter.onInbound(async (msg) => deliver(msg));
+                  // adapter.start() connects then checks authorization, throwing a
+                  // TelegramUserSessionNotAuthorizedError (→ CredentialRejected) on a
+                  // revoked session; other terminal transport errors → Disconnected.
+                  adapter.start().catch(routeFault);
+                  // Poll the live session's authorization while the talker runs.
+                  probeTimer = setInterval(() => void probeOnce(), probeIntervalMs);
+                  unrefTimer(probeTimer);
+                },
+                stop() {
+                  if (probeTimer) clearInterval(probeTimer);
+                  probeTimer = null;
+                  return adapter.stop();
+                },
+              }),
+            send: (chatId, msg) =>
+              promised(() => adapter.send(chatId, msg)).pipe(
                 // A 401 / session-revoked from send() is a refused credential.
-                if (isTelegramUserSessionRejected(err)) {
-                  throw new CredentialRejected({ grant: "session", cause: err });
-                }
-                throw err;
-              }
-            },
+                Effect.mapError((error) =>
+                  isTelegramUserSessionRejected(error)
+                    ? new CredentialRejected({ grant: "session", cause: error })
+                    : error,
+                ),
+              ),
             ...features,
           };
         },

@@ -267,7 +267,7 @@ export class DiscordAppAdapter {
           read,
         );
       },
-      catch: (error) => error,
+      catch: (error) => error as Error,
     });
   }
 

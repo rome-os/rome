@@ -1,10 +1,11 @@
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
-import type { Credential, StreamFault, Talker } from "../../types.js";
+import type { Credential, StreamFault } from "../../types.js";
 import { createLinkedInDescriptor } from "./descriptor.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
 import type { LinkedInMessageInput, LinkedInSyncSink } from "./linkedin-sync.js";
@@ -148,7 +149,7 @@ describe("renewing the LinkedIn session", () => {
 });
 
 describe("the LinkedIn talker", () => {
-  const started: Talker[] = [];
+  const started: DrivenTalker[] = [];
   afterEach(async () => {
     for (const talker of started.splice(0)) await talker.stop();
   });
@@ -156,13 +157,15 @@ describe("the LinkedIn talker", () => {
   function talkerOn(run: RunOpencli, sink: Partial<LinkedInSyncSink> = {}) {
     const time = clock();
     const faults: StreamFault[] = [];
-    const talker = createLinkedInDescriptor({
-      syncSink: sink as LinkedInSyncSink,
-      minIntervalMs: 60_000,
-      maxIntervalMs: 60_000,
-      run,
-      clock: time,
-    }).capabilities.talker!.build(cred, {} as never);
+    const talker = driven(
+      createLinkedInDescriptor({
+        syncSink: sink as LinkedInSyncSink,
+        minIntervalMs: 60_000,
+        maxIntervalMs: 60_000,
+        run,
+        clock: time,
+      }).capabilities.talker!.build(cred, {} as never),
+    );
     const start = () => {
       started.push(talker);
       talker.start(

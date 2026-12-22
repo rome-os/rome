@@ -13,11 +13,13 @@
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
 
+import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
 import type { ChatId, TalkFeatures } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { promised, promisedTransport } from "../../promised.js";
 import { pasted } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
@@ -231,44 +233,38 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
 
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) => adapter.saveIncomingAttachments(message),
+              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
             },
             // A Telegram private chat carries the user's own id as its chat
             // id, so the address is already the conversation.
             directMessaging: {
-              async chatFor(address: string) {
-                const trimmed = address.trim();
-                return trimmed === "" ? null : (trimmed as ChatId);
-              },
+              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
           };
           return {
-            start(deliver, fault): void {
-              faultSink = fault;
-              adapter.onInbound(async (msg) => deliver(msg));
-              // adapter.start() awaits bot.init() (getMe), so a bad token rejects
-              // here; the long-poll loop routes its terminal errors through
-              // onPollingError → routeFault.
-              adapter.start().catch(routeFault);
-            },
-            stop(): Promise<void> {
-              // Return the drain promise so graceful shutdown (registry.stopAll)
-              // can await grammy's bot.stop() letting in-flight sends / the
-              // long-poll finish; relock teardown ignores the return value.
-              return adapter.stop();
-            },
-            async send(chatId, msg) {
-              try {
-                return await adapter.send(chatId, msg);
-              } catch (err) {
-                // A 401 from sendMessage is a refused credential,
-                // surfaced as CredentialRejected so the runtime renews/degrades.
-                if (isTelegramAuthError(err)) {
-                  throw new CredentialRejected({ grant: "bot", cause: err });
-                }
-                throw err;
-              }
-            },
+            run: ({ deliver, rejected }) =>
+              promisedTransport({
+                rejected,
+                start(fault) {
+                  faultSink = fault;
+                  adapter.onInbound(async (msg) => deliver(msg));
+                  // adapter.start() awaits bot.init() (getMe), so a bad token rejects
+                  // here; the long-poll loop routes its terminal errors through
+                  // onPollingError → routeFault.
+                  adapter.start().catch(routeFault);
+                },
+                // Waits for grammy to let in-flight sends and the long-poll finish.
+                stop: () => adapter.stop(),
+              }),
+            send: (chatId, msg) =>
+              promised(() => adapter.send(chatId, msg)).pipe(
+                // A 401 from sendMessage is a refused credential.
+                Effect.mapError((error) =>
+                  isTelegramAuthError(error)
+                    ? new CredentialRejected({ grant: "bot", cause: error })
+                    : error,
+                ),
+              ),
             ...features,
           };
         },

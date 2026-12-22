@@ -185,11 +185,11 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
 
 describe("stopping: Rome finishes what runs and starts nothing", () => {
   it("starts no renewal for a timed check handled while capabilities drain", async () => {
-    const fx = makePasteTalk();
     let drained!: () => void;
     const draining = new Promise<void>((resolve) => {
       drained = resolve;
     });
+    const fx = makePasteTalk({ stop: () => draining });
     let asked = 0;
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register({
@@ -201,11 +201,6 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
           return { material: { token: "renewed" }, expiresAt: "never" };
         }),
       },
-      capabilities: {
-        talker: {
-          build: (cred) => ({ ...fx.talkerFactory.build(cred), stop: () => draining }),
-        },
-      },
     });
     const conn = await registry.connect("fake-telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
@@ -213,9 +208,11 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
       expiresAt: new Date(Date.now() + 1_000),
     });
 
-    const stopped = registry.stopAll();
+    let done = false;
+    const stopped = registry.stopAll().then(() => (done = true));
     await flush();
     await registry.renewExpiring(60_000);
+    expect(done).toBe(false);
     drained();
     await stopped;
 

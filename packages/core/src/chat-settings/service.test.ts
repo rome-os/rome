@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import type { ChatDescriptor, ChatId, ChatRef, EnsureChannelChatInput } from "@rome-os/app-runtime";
@@ -48,22 +49,20 @@ function directoryDescriptor(
       talker: {
         build(_cred, kit): Talker {
           const directory: TalkDirectory = {
-            async listConversations(input) {
-              const all = conversations(kit.connectionId).filter(
-                (conversation) => input.includeTopics || conversation.kind !== "topic",
-              );
-              return {
-                conversations: all.slice(0, input.limit),
-                ...(all.length > input.limit ? { nextCursor: String(input.limit) } : {}),
-              };
-            },
+            listConversations: (input) =>
+              Effect.sync(() => {
+                const all = conversations(kit.connectionId).filter(
+                  (conversation) => input.includeTopics || conversation.kind !== "topic",
+                );
+                return {
+                  conversations: all.slice(0, input.limit),
+                  ...(all.length > input.limit ? { nextCursor: String(input.limit) } : {}),
+                };
+              }),
           };
           return {
-            start() {},
-            stop() {},
-            async send(chatId) {
-              return { chatId };
-            },
+            run: () => Effect.never,
+            send: (chatId) => Effect.succeed({ chatId }),
             directory,
           };
         },
