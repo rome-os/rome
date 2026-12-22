@@ -169,9 +169,9 @@ describe("feature-local proactive sources", () => {
     );
     const alert = () =>
       s.collect({ ...context, slot: "now", mailEventIds: ["failure", "spoof", "other"] });
-    expect((await alert()).map((item) => [item.id, item.source]).sort()).toEqual([
-      ["mail:failure", "uncertain_mail"],
-      ["mail:spoof", "important_mail"],
+    expect((await alert()).map((item) => [item.id, item.source, item.target]).sort()).toEqual([
+      ["mail:failure", "uncertain_mail", "me"],
+      ["mail:spoof", "important_mail", "me"],
     ]);
     s.fixture.policy = { allowed: false, preference: "Only invoices" };
     expect((await alert()).every((r) => !r.allowed && r.preference === "Only invoices")).toBe(true);

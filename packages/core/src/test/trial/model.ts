@@ -71,14 +71,24 @@ function script(said: string, turn: string, done: string[], concierge: boolean):
       const told = /answer:?\s*([\s\S]*?)(?:\n<\/|\n- |$)/.exec(turn)?.[1]?.trim();
       return cards.length === 0 && told && done.length === 0 ? say(told) : { say: "done" };
     }
-    const item = /<item ([^>]*)>([^<]*)<\/item>/.exec(turn);
-    if (turn.includes("<external_events") && item && done.length === 0) {
-      const target = /target="([^"]*)"/.exec(item[1] ?? "")?.[1];
+    const alert = turn.split("\n").find((line) => line.startsWith('{"slot":"now"'));
+    if (alert && done.length === 0) {
+      const { candidates } = JSON.parse(alert) as {
+        candidates: { id: string; fingerprint: string; facts: string; target: string }[];
+      };
       // It says which mailbox when the prompt lists several, as Rome asks of it.
       const several = said.split("\n").filter((line) => line.startsWith("- google · ")).length > 1;
-      return say(
-        `**新邮件**${several ? `，发到你的 ${target}` : ""}\n\n- **${item[2]?.replace("：", "**：")}`,
+      const lines = candidates.map(
+        ({ facts, target }, at) =>
+          `${several ? `你的 ${target} 收到新邮件` : "收到新邮件"}：[${facts}](item:${at + 1})`,
       );
+      return {
+        call: "mcp__ask_user__brief_publish",
+        input: {
+          text: lines.join("\n\n"),
+          items: candidates.map(({ id, fingerprint }) => ({ id, fingerprint })),
+        },
+      };
     }
     if (!PLAIN.test(turn)) return { say: "done" };
     if (done.length === 0)
