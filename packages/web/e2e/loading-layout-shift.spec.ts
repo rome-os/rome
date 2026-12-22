@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 /** Pages whose loading placeholders stand in for the content at its own size. */
-const ROUTES = ["/apps"];
+const ROUTES = ["/settings/general", "/settings/team", "/apps"];
 
 /**
  * A shift score a guardian does not notice: a badge or a button settling in its

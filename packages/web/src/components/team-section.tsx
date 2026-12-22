@@ -23,9 +23,11 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
 import { GitHubPanel, useGitHubLinkOutcome, useTeamGitHub } from "@/components/team-github";
-import { PlatformPanels } from "@/components/team-platforms";
+import { Skeleton } from "@/components/ui/skeleton";
+import { PlatformPanels, PlatformPanelsSkeleton } from "@/components/team-platforms";
 import { SlackPanels, useTeamSlack } from "@/components/team-slack";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { cn } from "@/lib/utils";
 import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
@@ -151,7 +153,23 @@ export function TeamSection() {
     if (await copy(fullUrl(invite.path, invite.url))) toast.success(t("team.invite.copied"));
   }
 
-  if (team.isPending) return null;
+  // Whose row is the reader's own decides its panels too. One failed read of
+  // any is enough to go on without it.
+  const platformsPending =
+    (identity.isPending && identity.failureCount === 0) ||
+    (discord.isPending && discord.failureCount === 0) ||
+    (slack.isPending && slack.failureCount === 0);
+  const slackWorkspaces = slack.data?.workspaces?.length ?? 0;
+  const people = team.data && team.data.cloudEmailAccess.length + (team.data.guardian ? 1 : 0);
+  const skeletonPeople = useRememberedCount("team.people", people, 1);
+  const skeletonInvites = useRememberedCount("team.invites", team.data?.invites.length, 0);
+  // The account panels each person's row holds.
+  const skeletonPanels = useRememberedCount(
+    "team.panels",
+    platformsPending ? undefined : Number(discord.data?.on === true) + slackWorkspaces,
+    0,
+  );
+
   if (team.isError) {
     return (
       <Card>
@@ -166,12 +184,19 @@ export function TeamSection() {
     );
   }
 
-  const { cloudEmailAccess: emails, joined, invites, guardian, avatars = {} } = team.data;
+  const pending = team.isPending;
+  const {
+    cloudEmailAccess: emails = [],
+    joined = [],
+    invites = [],
+    guardian = null,
+    avatars = {},
+  } = team.data ?? {};
   const joinedSet = new Set(joined);
   const discordNames = discord.data?.members ?? {};
   // A person's account panels show while Rome's Discord bot is on or a Slack
   // workspace is connected to this Rome.
-  const platformsOn = discord.data?.on === true || (slack.data?.workspaces?.length ?? 0) > 0;
+  const platformsOn = discord.data?.on === true || slackWorkspaces > 0;
   const me = identity.data;
   const myEmail = me?.kind === "visitor" ? me.email.toLowerCase() : null;
   const guardianName = guardian?.name ?? guardian?.email ?? t("team.discord.guardian");
@@ -181,19 +206,23 @@ export function TeamSection() {
       name={guardianName}
       detail={guardian.name ? (guardian.email ?? undefined) : undefined}
       below={
-        platformsOn && (
-          <PlatformPanels mine={me?.kind === "guardian"}>
-            <DiscordPanel
-              discord={discord.data}
-              mine={me?.kind === "guardian"}
-              account={discord.data?.guardian ?? undefined}
-            />
-            <SlackPanels
-              slack={slack.data}
-              mine={me?.kind === "guardian"}
-              accountIn={(workspace) => workspace.guardian ?? undefined}
-            />
-          </PlatformPanels>
+        platformsPending ? (
+          <PlatformPanelsSkeleton mine={!me || me.kind === "guardian"} count={skeletonPanels} />
+        ) : (
+          platformsOn && (
+            <PlatformPanels mine={me?.kind === "guardian"}>
+              <DiscordPanel
+                discord={discord.data}
+                mine={me?.kind === "guardian"}
+                account={discord.data?.guardian ?? undefined}
+              />
+              <SlackPanels
+                slack={slack.data}
+                mine={me?.kind === "guardian"}
+                accountIn={(workspace) => workspace.guardian ?? undefined}
+              />
+            </PlatformPanels>
+          )
         )
       }
       end={
@@ -206,12 +235,18 @@ export function TeamSection() {
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
-      <TeamCard title={t("team.members.title")} count={emails.length}>
+      <TeamCard title={t("team.members.title")} count={pending ? null : emails.length}>
         <InviteRow onCreated={() => void refresh()} />
         {guardianRow && emails.length === 0 && (
           <ul className="divide-y divide-border">{guardianRow}</ul>
         )}
-        {emails.length === 0 ? (
+        {pending ? (
+          <ul role="status" aria-label={t("page.loading")} className="divide-y divide-border">
+            {Array.from({ length: skeletonPeople }, (_, index) => (
+              <TeamRowSkeleton key={index} mine={index === 0} panels={skeletonPanels} />
+            ))}
+          </ul>
+        ) : emails.length === 0 ? (
           <p className="px-4 py-3 text-ui text-muted-foreground">{t("team.members.empty")}</p>
         ) : (
           <ul aria-label={t("team.members.title")} className="divide-y divide-border">
@@ -228,20 +263,24 @@ export function TeamSection() {
                   name={email}
                   detail={signedIn ? undefined : t("team.members.notSignedInHint")}
                   below={
-                    (platformsOn || githubHere) && (
-                      <PlatformPanels mine={mine}>
-                        {githubHere && <GitHubPanel github={github.data} />}
-                        <DiscordPanel
-                          discord={discord.data}
-                          mine={mine}
-                          account={discordNames[email]}
-                        />
-                        <SlackPanels
-                          slack={slack.data}
-                          mine={mine}
-                          accountIn={(workspace) => workspace.members[email]}
-                        />
-                      </PlatformPanels>
+                    platformsPending ? (
+                      <PlatformPanelsSkeleton mine={mine} count={skeletonPanels} />
+                    ) : (
+                      (platformsOn || githubHere) && (
+                        <PlatformPanels mine={mine}>
+                          {githubHere && <GitHubPanel github={github.data} />}
+                          <DiscordPanel
+                            discord={discord.data}
+                            mine={mine}
+                            account={discordNames[email]}
+                          />
+                          <SlackPanels
+                            slack={slack.data}
+                            mine={mine}
+                            accountIn={(workspace) => workspace.members[email]}
+                          />
+                        </PlatformPanels>
+                      )
                     )
                   }
                   end={
@@ -278,6 +317,15 @@ export function TeamSection() {
         )}
       </TeamCard>
 
+      {pending && skeletonInvites > 0 && (
+        <TeamCard title={t("team.invite.pendingTitle")} count={null}>
+          <ul aria-hidden className="divide-y divide-border">
+            {Array.from({ length: skeletonInvites }, (_, index) => (
+              <TeamRowSkeleton key={index} mine={false} panels={0} />
+            ))}
+          </ul>
+        </TeamCard>
+      )}
       {invites.length > 0 && (
         <TeamCard title={t("team.invite.pendingTitle")} count={invites.length}>
           <ul aria-label={t("team.invite.pendingTitle")} className="divide-y divide-border">
@@ -403,16 +451,21 @@ function TeamCard({
   children,
 }: {
   title: string;
-  count: number;
+  /** Null while it loads. */
+  count: number | null;
   children: ReactNode;
 }) {
   return (
     <section className="divide-y divide-border overflow-hidden rounded-12 border border-border bg-surface">
       <header className="flex items-center gap-2 px-4 py-3">
         <h3 className="text-section text-foreground">{title}</h3>
-        <Badge variant="muted" className="h-5 min-w-5 justify-center">
-          {count}
-        </Badge>
+        {count === null ? (
+          <Skeleton className="size-5 rounded-full" />
+        ) : (
+          <Badge variant="muted" className="h-5 min-w-5 justify-center">
+            {count}
+          </Badge>
+        )}
       </header>
       {children}
     </section>
@@ -440,7 +493,7 @@ function TeamRow({
   end,
 }: {
   mark: ReactNode;
-  name: string;
+  name: ReactNode;
   detail?: string;
   /** Paints the detail when it asks the team to act. */
   detailTone?: "warning";
@@ -472,6 +525,21 @@ function TeamRow({
       </div>
       {below}
     </li>
+  );
+}
+
+/** A person's row while the team loads, over the `panels` it is expected to hold. */
+function TeamRowSkeleton({ mine, panels }: { mine: boolean; panels: number }) {
+  return (
+    <TeamRow
+      mark={<Skeleton className="size-8 shrink-0 rounded-full" />}
+      name={<Skeleton className="inline-block h-3.5 w-40 max-w-full align-middle" />}
+      below={<PlatformPanelsSkeleton mine={mine} count={panels} />}
+      // The guardian's row ends in a badge, everyone else's in a menu button.
+      end={
+        <Skeleton className={mine ? "h-[var(--badge-h)] w-16" : "h-[var(--control-h-sm)] w-16"} />
+      }
+    />
   );
 }
 

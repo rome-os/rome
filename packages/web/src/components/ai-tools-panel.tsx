@@ -76,6 +76,8 @@ import {
   useRereadAiTools,
   useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
@@ -491,7 +493,8 @@ function configuredApiProvider(
 
 interface AiToolsPanelProps {
   hiddenProviders?: readonly AiToolProviderId[];
-  showUsage?: boolean;
+  /** Null while the choice is unknown: the cards wait for it. */
+  showUsage?: boolean | null;
   /** Show the account's Rome credits above the sign-ins when it has any. */
   showRomeCredits?: boolean;
   /** Credits the caller already read. The panel then shows these and does not
@@ -640,6 +643,55 @@ function UsageWindowTile({
           />
         )}
       </div>
+    </div>
+  );
+}
+
+const CARD_SIGNED_OUT = 0;
+const CARD_CONNECTED = 1;
+const CARD_USAGE = 2;
+
+/** An account card while the accounts are read, at the height of the `CARD_*` shape. */
+function AiToolCardSkeleton({ shape }: { shape: number }) {
+  const { t } = useTranslation("settings");
+  const connected = shape !== CARD_SIGNED_OUT;
+  return (
+    <div aria-hidden className="overflow-hidden rounded-12 border border-border bg-surface">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+        <div className="flex min-w-0 grow basis-60 items-center gap-3">
+          <Skeleton className="size-10 shrink-0" />
+          <div className="min-w-0 flex-1">
+            {/* The name's line is as tall as the badges beside it. */}
+            <div className="flex h-[var(--badge-h)] items-center">
+              <Skeleton className="h-3.5 w-24" />
+            </div>
+            {connected ? (
+              <p className="mt-1 text-ui">
+                <Skeleton className="inline-block h-3 w-36 max-w-full align-middle" />
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <Skeleton
+          className={`ml-auto h-[var(--control-h-md)] max-w-full ${connected ? "w-64" : "w-36"}`}
+        />
+      </div>
+      {shape === CARD_USAGE ? (
+        <div className="border-t border-border p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UsageWindowTile
+              label={t("aiTools.usage.fiveHour")}
+              window={undefined}
+              windowKey="fiveHour"
+            />
+            <UsageWindowTile
+              label={t("aiTools.usage.sevenDay")}
+              window={undefined}
+              windowKey="sevenDay"
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -868,7 +920,15 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const { data: defaultProvider } = useDefaultProvider({ refetchInterval: AI_TOOLS_REFETCH_MS });
+  const defaultProviderQuery = useDefaultProvider({ refetchInterval: AI_TOOLS_REFETCH_MS });
+  const defaultProvider = defaultProviderQuery.data;
+  // The accounts, the default among them and the usage setting decide each
+  // card's height and the cards' order, so they draw once all three are known.
+  // A read that fails holds nothing up.
+  const cardsPending =
+    status.isPending ||
+    (defaultProviderQuery.isPending && defaultProviderQuery.failureCount === 0) ||
+    showUsage === null;
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
@@ -1177,6 +1237,31 @@ export function AiToolsPanel({
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
+  // How tall each card stood, so the next visit's placeholders match it.
+  const cardShapes = cardsPending
+    ? undefined
+    : orderedProviders.map(({ id, statusKey, available }) => {
+        const account = toolStatus[statusKey];
+        const apiKey =
+          id === "claude-login" &&
+          (account?.authMethod === "stored-compatible" ||
+            account?.authMethod === "environment" ||
+            configuredAnthropicProvider?.hasApiKey === true);
+        if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) return CARD_USAGE;
+        return apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT;
+      });
+  // A chat's sign-in panel shows no usage, so it keeps its own.
+  const shapesKey = showHeader ? "ai-tools.settings" : "ai-tools.sign-in";
+  const placeholderShapes = [
+    useRememberedCount(
+      `${shapesKey}.first`,
+      cardShapes?.[0],
+      // Settings mostly opens on a Rome that has an account.
+      showHeader ? CARD_USAGE : CARD_SIGNED_OUT,
+    ),
+    useRememberedCount(`${shapesKey}.second`, cardShapes?.[1], CARD_SIGNED_OUT),
+  ];
+
   const panel = (
     <PanelMeasure>
       <PanelSection>
@@ -1192,7 +1277,15 @@ export function AiToolsPanel({
               />
             </div>
           )}
-          {orderedProviders.map((provider) => {
+          {cardsPending
+            ? visibleProviders.map((provider, index) => (
+                <AiToolCardSkeleton
+                  key={provider.id}
+                  shape={placeholderShapes[index] ?? CARD_SIGNED_OUT}
+                />
+              ))
+            : null}
+          {(cardsPending ? [] : orderedProviders).map((provider) => {
             const status = toolStatus[provider.statusKey];
             const isLoggedIn = status?.loggedIn === true;
             // Revoked credentials read as a distinct "needs re-login" badge (and
@@ -1217,31 +1310,33 @@ export function AiToolsPanel({
                 ? t("aiTools.otherProviders.custom.providerName")
                 : (configuredAnthropicProvider?.providerName ?? accountType ?? providerName);
             const shouldShowUsage =
-              !usesApiKey && shouldShowAiToolUsage(showUsage, status, provider.available);
+              !usesApiKey && shouldShowAiToolUsage(showUsage === true, status, provider.available);
             const connected = isLoggedIn || usesApiKey;
             // A connected account at its usage limit says so, and whether the
             // limit could be confirmed, instead of reading as merely connected.
             const quotaHeld = isLoggedIn && !usesApiKey && status?.quotaExhausted === true;
             const quotaUnconfirmed = quotaHeld && status?.quotaUnconfirmed === true;
-            const statusPill = loadingStatus ? null : quotaHeld ? (
-              <StatusPill tone="warning">
-                {quotaUnconfirmed
-                  ? t("aiTools.status.quotaUnknown")
-                  : t("aiTools.status.quotaUsedUp")}
-              </StatusPill>
-            ) : isLoggedIn ? (
-              <StatusPill tone="success">
-                {usesApiKey ? t("aiTools.status.apiKeyActive") : t("aiTools.status.connected")}
-              </StatusPill>
-            ) : needsReauth ? (
-              <StatusPill tone="warning">
-                {usesApiKey
-                  ? t("aiTools.status.apiKeyNeedsUpdate")
-                  : t("aiTools.status.needsReauth")}
-              </StatusPill>
-            ) : (
-              <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
-            );
+            // A re-read keeps the pill, so the buttons beside it stay in place.
+            const statusPill =
+              loadingStatus && !statusLoaded ? null : quotaHeld ? (
+                <StatusPill tone="warning">
+                  {quotaUnconfirmed
+                    ? t("aiTools.status.quotaUnknown")
+                    : t("aiTools.status.quotaUsedUp")}
+                </StatusPill>
+              ) : isLoggedIn ? (
+                <StatusPill tone="success">
+                  {usesApiKey ? t("aiTools.status.apiKeyActive") : t("aiTools.status.connected")}
+                </StatusPill>
+              ) : needsReauth ? (
+                <StatusPill tone="warning">
+                  {usesApiKey
+                    ? t("aiTools.status.apiKeyNeedsUpdate")
+                    : t("aiTools.status.needsReauth")}
+                </StatusPill>
+              ) : (
+                <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
+              );
 
             // The line under the name.
             let subtitle: ReactNode = null;
@@ -1791,7 +1886,14 @@ export function AiToolsPanel({
               {refreshError}
             </p>
           ) : null}
-          {showUsage && <LastChecked at={lastCheckedAt} />}
+          {cardsPending && placeholderShapes.includes(CARD_USAGE) ? (
+            // On a phone the label wraps the heading onto a second line.
+            <span aria-hidden className="invisible">
+              <LastChecked at={new Date(Date.now() - 5 * 60_000).toISOString()} />
+            </span>
+          ) : showUsage && !cardsPending ? (
+            <LastChecked at={lastCheckedAt} />
+          ) : null}
           <Button
             type="button"
             variant="ghost"

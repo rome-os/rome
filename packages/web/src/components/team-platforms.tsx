@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { FeishuIcon, TelegramIcon, WhatsAppIcon } from "@/components/brand-icons/connection-badges";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 // The panels under each person's line on Settings → Team, one for each
@@ -20,6 +21,22 @@ export function PlatformPanels({ mine, children }: { mine: boolean; children: Re
         {mine && <MorePlatforms />}
       </div>
     </div>
+  );
+}
+
+/** `count` account panels while the platforms load, or nothing for none. */
+export function PlatformPanelsSkeleton({ mine, count }: { mine: boolean; count: number }) {
+  if (count === 0) return null;
+  return (
+    <PlatformPanels mine={mine}>
+      {Array.from({ length: count }, (_, index) => (
+        <Skeleton
+          key={index}
+          // A person's own panel holds a button inside its padding and border.
+          className={mine ? "h-[calc(var(--control-h-sm)+1.125rem)] w-full" : "h-11 w-full"}
+        />
+      ))}
+    </PlatformPanels>
   );
 }
 

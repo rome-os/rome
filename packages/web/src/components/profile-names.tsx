@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DASHBOARD_IDENTITY_QUERY_KEY, useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { usePatchSettings, useSettings, useInvalidateSettings } from "@/hooks/use-settings";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { mainAgentDisplayName } from "@/lib/agent-name";
 import { fetchJson } from "@/lib/fetch-json";
 
@@ -24,8 +25,8 @@ type Names = Partial<Record<"guardianName" | "agentName", string>>;
 export function ProfileNames() {
   const { t } = useTranslation("settings");
   const id = useId();
-  const { data: identity } = useDashboardIdentity();
-  const { data: settings } = useSettings();
+  const { data: identity, isPending: identityPending } = useDashboardIdentity();
+  const { data: settings, isPending: settingsPending } = useSettings();
   const [draft, setDraft] = useState<Names>({});
   const patch = usePatchSettings();
   const invalidate = useInvalidateSettings();
@@ -49,10 +50,19 @@ export function ProfileNames() {
     },
     onError: (error) => toast.error(error.message || t("page.saveFailedFallback")),
   });
-  if (identity?.kind !== "guardian" || !settings) return null;
+  const pending = identityPending || settingsPending;
+  const isGuardian = identity?.kind === "guardian";
+  // The fields hold their place while they load, unless this browser last
+  // belonged to a member, who has none.
+  const shown = useRememberedCount(
+    "profile-names",
+    pending ? undefined : isGuardian && settings ? 1 : 0,
+    1,
+  );
+  if (shown === 0) return null;
   const saved = {
-    guardianName: identity.displayName ?? "",
-    agentName: mainAgentDisplayName(settings.agentName),
+    guardianName: (isGuardian && identity.displayName) || "",
+    agentName: pending ? "" : mainAgentDisplayName(settings?.agentName),
   };
   const changes: Names = {};
   const fields = [
@@ -64,7 +74,10 @@ export function ProfileNames() {
     if (value !== undefined && value !== saved[key]) changes[key] = value;
   }
   const canSave =
-    Object.keys(changes).length > 0 && Object.values(changes).every(Boolean) && !save.isPending;
+    !pending &&
+    Object.keys(changes).length > 0 &&
+    Object.values(changes).every(Boolean) &&
+    !save.isPending;
   return (
     <form
       onSubmit={(event) => {
@@ -94,7 +107,7 @@ export function ProfileNames() {
                   id={id + key}
                   autoComplete="off"
                   maxLength={key === "guardianName" ? max : undefined}
-                  disabled={save.isPending}
+                  disabled={pending || save.isPending}
                   value={draft[key] ?? saved[key]}
                   onChange={(event) =>
                     setDraft({

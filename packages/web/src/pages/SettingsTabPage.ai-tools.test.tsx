@@ -1025,24 +1025,16 @@ describe("AI Tools provider presentation", () => {
 
   it("fills the editor of a dialog opened before the saved environment is read", async () => {
     const custom = { provider: "custom", providerName: "Custom", hasApiKey: true, updatedAt: "1" };
-    const status = Promise.withResolvers<Response>();
     const list = Promise.withResolvers<Response>();
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url === "/api/ai-tools/status") return status.promise;
+      // With no status, only the provider list names the saved provider.
+      if (url === "/api/ai-tools/status") return new Response(null, { status: 503 });
       if (url === "/api/ai-tools/anthropic-compatible-providers") return list.promise;
       return ok({ defaultProvider: null });
     });
     render(<AiToolsPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "API key" }));
-    await act(async () =>
-      status.resolve(
-        ok({
-          claude: { loggedIn: true, authMethod: "stored-compatible" },
-          anthropicCompatible: custom,
-        }),
-      ),
-    );
     const save = within(screen.getByRole("dialog")).getByRole("button", { name: /^Save/ });
     expect(save.hasAttribute("disabled")).toBe(true);
 

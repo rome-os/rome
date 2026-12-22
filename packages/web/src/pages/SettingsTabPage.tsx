@@ -321,10 +321,15 @@ export default function SettingsPage() {
  */
 function GeneralSection() {
   const { t } = useTranslation("settings");
-  // Usage stays hidden until the settings are read, so a guardian who turned it
-  // off never sees it flash in.
-  const settings = useSettings().data as SettingsData | undefined;
-  const showUsage = settings ? (settings.showAiToolUsage ?? true) : false;
+  // Null until the settings are read: the account cards wait for it, so
+  // usage never flashes in for a guardian who turned it off.
+  const query = useSettings();
+  const settings = query.data as SettingsData | undefined;
+  const showUsage = settings
+    ? (settings.showAiToolUsage ?? true)
+    : query.isPending && query.failureCount === 0
+      ? null
+      : false;
   return (
     <Measure>
       <Section className="gap-8">
