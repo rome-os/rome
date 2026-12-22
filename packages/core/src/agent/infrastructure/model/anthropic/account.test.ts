@@ -299,6 +299,27 @@ describe("ClaudeAccount", () => {
     await expect(account.report()).resolves.toMatchObject({ state: "available" });
   });
 
+  it.each([
+    ["Ultra", { subscriptionType: "max", planTier: "max_20x" }, "ultra"],
+    ["Max", { subscriptionType: "max", planTier: "max_5x" }, "max"],
+    ["Max from a CLI that reports no tier", { subscriptionType: "max" }, "max"],
+    ["Pro", { subscriptionType: "pro", planTier: "pro" }, "pro"],
+    ["an API provider", { apiProvider: "bedrock" }, "bedrock"],
+  ])("reads the plan the CLI prints: %s", async (_name, printed, accountType) => {
+    const dir = await fs.mkdtemp(join(tmpdir(), "rome-claude-account-"));
+    const originalPath = process.env.PATH;
+    try {
+      const output = JSON.stringify({ loggedIn: true, authMethod: "claude.ai", ...printed });
+      await fs.writeFile(join(dir, "claude"), `#!/bin/sh\necho '${output}'\n`, { mode: 0o755 });
+      process.env.PATH = `${dir}:${originalPath ?? ""}`;
+      const account = new ClaudeAccount({ env: {} });
+      expect((await account.status()).accountType).toBe(accountType);
+    } finally {
+      process.env.PATH = originalPath;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("fails a logout the CLI refused, whatever it printed", async () => {
     const dir = await fs.mkdtemp(join(tmpdir(), "rome-claude-account-"));
     const originalPath = process.env.PATH;
