@@ -87,11 +87,16 @@ function setup() {
       return ids.map((id) => ({
         id,
         version: "1",
-        at: NOW - 3600000,
-        title: `About ${id}`,
-        summary: "Launch deadline 2026-12-16",
-        url: `https://mail.example/${id}`,
-        hints: { from: "Ana <ana@x.io>", addressedTo: "copy", labels: ["mailing-list"] },
+        state: [],
+        item: {
+          id,
+          version: "1",
+          at: NOW - 3600000,
+          title: `About ${id}`,
+          summary: "Launch deadline 2026-12-16",
+          url: `https://mail.example/${id}`,
+          hints: { from: "Ana <ana@x.io>", addressedTo: "copy", labels: ["mailing-list"] },
+        },
       }));
     },
   };

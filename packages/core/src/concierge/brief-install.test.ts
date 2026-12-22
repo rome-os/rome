@@ -97,10 +97,15 @@ async function setup(
       ids.map((id) => ({
         id,
         version: "1",
-        at: Number(pool.inbox?.[id]),
-        title: `About ${id}`,
-        summary: "",
-        hints: { labels: [] },
+        state: [],
+        item: {
+          id,
+          version: "1",
+          at: Number(pool.inbox?.[id]),
+          title: `About ${id}`,
+          summary: "",
+          hints: { labels: [] },
+        },
       })),
   };
   const sayAsRome = rs.fn<ConciergeService["sayAsRome"]>(async () => "notice");
