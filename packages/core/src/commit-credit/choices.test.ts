@@ -25,11 +25,31 @@ describe("commit credit choices", () => {
     expect(await choices.declined("mei")).toBe(false);
   });
 
-  it("asks each person once", async () => {
+  it("tells each person once where no card shows", async () => {
     const choices = commitCreditChoices(memorySettings());
     expect(await choices.markAsked("mei")).toBe(false);
     expect(await choices.markAsked("mei")).toBe(true);
-    expect(await choices.asked("mei")).toBe(true);
-    expect(await choices.asked("lin")).toBe(false);
+    expect(await choices.markAsked("lin")).toBe(false);
+  });
+
+  it("tells a removed account from a never, and forgets both on a link", async () => {
+    const choices = commitCreditChoices(memorySettings());
+    await choices.markRemoved("mei");
+    expect(await choices.removed("mei")).toBe(true);
+    expect(await choices.declined("mei")).toBe(false);
+    await choices.decline("lin");
+    expect(await choices.removed("lin")).toBe(false);
+    await choices.linked("mei");
+    await choices.linked("lin");
+    expect(await choices.removed("mei")).toBe(false);
+    expect(await choices.declined("lin")).toBe(false);
+  });
+
+  it("keeps a never stored before removals were told apart", async () => {
+    const settings = memorySettings();
+    settings.update("commitCredit", () => ({ declined: ["mei"], asked: ["mei"] }));
+    const choices = commitCreditChoices(settings);
+    expect(await choices.declined("mei")).toBe(true);
+    expect(await choices.removed("mei")).toBe(false);
   });
 });

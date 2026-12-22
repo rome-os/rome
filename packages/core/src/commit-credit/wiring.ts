@@ -61,7 +61,7 @@ export interface CommitCredit {
   }) => Promise<Record<string, string | undefined>>;
   routes: Hono;
   tools: (context: SessionToolContext) => Promise<RomeTool[]>;
-  /** What the chat card that asks before a member's first commit reads. */
+  /** What the chat card that asks before a member's commit reads. */
   card: CommitCreditCardPort;
   /** Where a card answered for a member back from GitHub goes: Rome's own
    *  API, bound once it is built. */
@@ -127,6 +127,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     async linked(personId) {
       return !!(await deps.accounts.of(personId));
     },
+    decline: (personId) => deps.choices.decline(personId),
     settings(personId, widgetId) {
       const origin = deps.origin();
       if (!origin) return null;
@@ -135,6 +136,9 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       return new URL(TEAM_SETTINGS_PATH, origin).toString();
     },
   };
+  // The members each chat's card asked, so "Not this time" holds for the
+  // rest of the chat. Lost on a restart, when the next commit asks again.
+  const askedInChat = new Set<string>();
   const linkedBack = async (personId: string, request: Request, env: unknown) => {
     const widgetId = waiting.get(personId);
     if (!widgetId || !forward) return;
@@ -206,6 +210,13 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
           named.get(identities.configPath(context.channelThreadKey)) ??
           authorOf(context.getTurnActor?.() as TurnActor | undefined, false),
         choices: deps.choices,
+        askedHere: {
+          has: (personId) => askedInChat.has(`${context.channelThreadKey}\n${personId}`),
+          add: (personId) => {
+            if (askedInChat.size >= 10_000) askedInChat.clear();
+            askedInChat.add(`${context.channelThreadKey}\n${personId}`);
+          },
+        },
         participants: async () => {
           const turnId = context.getTurnId();
           return turnId ? deps.participants(context.sessionId, turnId) : [];

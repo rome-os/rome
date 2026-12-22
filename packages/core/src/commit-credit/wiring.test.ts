@@ -22,9 +22,11 @@ describe("an exact fork's tools' environment", () => {
       },
       choices: {
         declined: async () => false,
-        asked: async () => false,
+        removed: async () => false,
         decline: async () => {},
         undecline: async () => {},
+        markRemoved: async () => {},
+        linked: async () => {},
         markAsked: async () => false,
       },
       cloud: { linkUrl: async () => "", read: async () => Promise.reject(new Error("unused")) },
@@ -171,9 +173,11 @@ describe("the chat card that asks before a member's first commit", () => {
       },
       choices: {
         declined: async () => false,
-        asked: async () => false,
+        removed: async () => false,
         decline: async () => {},
         undecline: async () => {},
+        markRemoved: async () => {},
+        linked: async () => {},
         markAsked: async () => false,
       },
       cloud: {

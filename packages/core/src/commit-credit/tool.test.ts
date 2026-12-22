@@ -4,20 +4,27 @@ import { commitCreditTools } from "./tool.js";
 
 type Deps = Parameters<typeof commitCreditTools>[0];
 
+/** The members a chat's card asked, as the wiring keeps them for one chat. */
+function chat() {
+  const asked = new Set<string>();
+  return { has: (id: string) => asked.has(id), add: (id: string) => void asked.add(id) };
+}
+
 function tools(overrides: Partial<Deps> = {}, author?: CommitAuthor) {
-  const asked: string[] = [];
+  const told: string[] = [];
   const list = commitCreditTools({
     authorOf: async () => author ?? undecided,
     participants: async () => [],
     choices: {
       declined: async () => false,
-      asked: async (personId) => asked.includes(personId),
+      removed: async () => false,
       markAsked: async (personId) => {
-        const before = asked.includes(personId);
-        asked.push(personId);
+        const before = told.includes(personId);
+        told.push(personId);
         return before;
       },
     },
+    askedHere: chat(),
     loginOf: async () => null,
     nameOf: async () => "Mei",
     origin: () => "https://lab.romeos.cc",
@@ -55,11 +62,12 @@ describe("commit_credit", () => {
     expect(first).toContain("Do not request them as a reviewer");
   });
 
-  it("asks an undecided member with a card before the first commit, once", async () => {
-    const { credit, ask } = tools();
+  it("asks an undecided member with a card before they commit, once in each chat", async () => {
+    const here = chat();
+    const { credit, ask } = tools({ askedHere: here });
     const before = await credit();
     expect(before).toContain('"Requested by Mei through Rome."');
-    expect(before).toContain("before you commit, call ask_commit_credit");
+    expect(before).toContain("Before you commit, call ask_commit_credit");
     expect(before).toContain("scheduled run, do not call it");
     // Reading commit_credit asks no one: only the card counts.
     expect(await credit()).toContain("ask_commit_credit");
@@ -71,8 +79,23 @@ describe("commit_credit", () => {
       props: { personId: "mei" },
     });
     expect(card.appId).toBe("core");
+    // Not this time holds for the rest of the chat.
     expect(await credit()).not.toContain("ask_commit_credit");
-    expect(await ask()).toContain("They were asked before");
+    expect(await ask()).toContain("They were asked in this chat");
+    // Their next chat asks again.
+    expect(await tools().credit()).toContain("call ask_commit_credit");
+    expect(await tools({ askedHere: here }).credit()).not.toContain("ask_commit_credit");
+  });
+
+  it("tells the card a member took their GitHub account away", async () => {
+    const { ask } = tools({
+      choices: {
+        declined: async () => false,
+        removed: async () => true,
+        markAsked: async () => false,
+      },
+    });
+    expect(JSON.parse(await ask()).render.props).toEqual({ personId: "mei", removed: true });
   });
 
   it("shows no card for anyone but an undecided member, and none where cards do not show", async () => {
@@ -130,7 +153,7 @@ describe("commit_credit", () => {
   it("honors a member opting out after the turn started", async () => {
     const { first } = await call(undecided, {
       choices: {
-        asked: async () => false,
+        removed: async () => false,
         markAsked: async () => false,
         declined: async () => true,
       },
@@ -157,7 +180,7 @@ describe("commit_credit", () => {
       {
         participants: async () => ["mei", "bob", "tao", "bob", "member@example.com"],
         choices: {
-          asked: async () => false,
+          removed: async () => false,
           markAsked: async () => false,
           declined: async (id) => id === "mei",
         },
@@ -175,7 +198,7 @@ describe("commit_credit", () => {
         {
           participants: async () => ids,
           choices: {
-            asked: async () => false,
+            removed: async () => false,
             markAsked: async () => false,
             declined: async () => true,
           },
