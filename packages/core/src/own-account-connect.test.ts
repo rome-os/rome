@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { createLinkedInDescriptor } from "./connections/kinds/linkedin/descriptor.js";
 import type { LinkedInSyncSink } from "./connections/kinds/linkedin/linkedin-sync.js";
+import { fakeOpencli } from "./connections/kinds/linkedin/test-fakes.js";
 import { DrizzleConnectionsRepository } from "./connections/repository-db.js";
 import { ConnectionRegistry } from "./connections/registry.js";
 import { SetupManager } from "./connections/setup/manager.js";
@@ -117,7 +118,10 @@ describe("ownAccountConnected", () => {
 
 describe("a LinkedIn connect", () => {
   let testDb: TestDb | undefined;
-  afterEach(() => {
+  let registry: ConnectionRegistry | undefined;
+  afterEach(async () => {
+    await registry?.stopAll();
+    registry = undefined;
     testDb?.close();
     testDb = undefined;
   });
@@ -137,14 +141,18 @@ describe("a LinkedIn connect", () => {
     const members = memberContext(testDb.db);
     const guardian = await guardianSeatCreated(members, { accounts: [] });
     const store = new DrizzleConnectionsRepository(testDb.db);
-    const registry = new ConnectionRegistry({ repository: store });
+    registry = new ConnectionRegistry({ repository: store });
     const whoami: { current: object } = { current: withMemberId };
     registry.register(
       createLinkedInDescriptor({
         syncSink: {} as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        run: async () => ({ code: 0, stdout: JSON.stringify(whoami.current), stderr: "" }),
+        run: fakeOpencli(async () => ({
+          code: 0,
+          stdout: JSON.stringify(whoami.current),
+          stderr: "",
+        })),
         openLoginTab: async () => true,
       }),
     );

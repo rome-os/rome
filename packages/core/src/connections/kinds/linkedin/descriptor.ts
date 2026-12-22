@@ -18,18 +18,19 @@
 // The inbox poller mirrors history without delivering inbound agent turns.
 // Replies use the same browser session and the shared send to an account.
 
+import { Clock, Effect, Fiber, Schedule } from "effect";
 import { z } from "zod";
 import type { ChatId } from "@rome-os/app-runtime";
 import type { TalkFeatures } from "../../types.js";
 import {
+  askOpencli,
   OpencliAuthError,
   openLinkedInBrowserTab,
-  parseWhoami,
-  WHOAMI_TIMEOUT_MS,
   parseLinkedInReply,
   runOpencli,
   type LinkedInWhoami,
   type RunOpencli,
+  whoami,
 } from "./linkedin-cli.js";
 import { LinkedInInboxPoller } from "./linkedin.js";
 import { linkedInMemberIdFromProfileUrl } from "./linkedin-sync.js";
@@ -55,6 +56,25 @@ const LINKEDIN_LOGIN_URL = "https://www.linkedin.com/login";
 /** How long the setup waits for the guardian to finish signing in. */
 const LOGIN_WAIT_TIMEOUT_MS = 10 * 60_000;
 const LOGIN_POLL_INTERVAL_MS = 5_000;
+
+/** `effect` on `clock` when one is given, else on the system's. */
+function onClock<A, E>(effect: Effect.Effect<A, E>, clock?: Clock.Clock): Effect.Effect<A, E> {
+  return clock ? Effect.provideService(effect, Clock.Clock, clock) : effect;
+}
+
+/** Runs `effect` for the connections framework, which takes Promises, with a
+ *  signed-out session read as a refused credential. */
+function runner(clock: Clock.Clock | undefined) {
+  return <A, E>(effect: Effect.Effect<A, E>, options?: { signal?: AbortSignal }): Promise<A> =>
+    Effect.runPromise(
+      Effect.mapError(onClock(effect, clock), (error) =>
+        error instanceof OpencliAuthError
+          ? new CredentialRejected({ grant: "session", cause: error })
+          : error,
+      ),
+      options,
+    );
+}
 
 // ── Grant profile ─────────────────────────────────────────────────────────
 // The non-secret grant outcome recorded beside the custody marker: who the
@@ -124,33 +144,19 @@ function browserSessionCredential(): Credential {
  */
 export function linkedinSessionScheme(run: RunOpencli): AuthScheme {
   return {
-    async renew(cred: Credential): Promise<Credential | "needs-fix"> {
-      try {
-        parseWhoami(await run(["linkedin", "whoami"], { timeoutMs: WHOAMI_TIMEOUT_MS }));
-        return cred;
-      } catch (err) {
-        if (err instanceof OpencliAuthError) return "needs-fix";
-        return cred;
-      }
-    },
+    renew: (cred: Credential): Promise<Credential | "needs-fix"> =>
+      Effect.runPromise(
+        whoami(run).pipe(
+          Effect.as(cred),
+          Effect.catch((error) =>
+            Effect.succeed(error instanceof OpencliAuthError ? ("needs-fix" as const) : cred),
+          ),
+        ),
+      ),
   };
 }
 
 // ── setup ───────────────────────────────────────────────────────
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error("setup cancelled"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
 
 /**
  * Build the LinkedIn setup. A linear coroutine:
@@ -167,28 +173,32 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 export function makeLinkedInSetup(deps: {
   run: RunOpencli;
   openLoginTab: (url: string) => Promise<boolean>;
+  clock?: Clock.Clock;
 }): SetupFn {
-  const probe = async (signal: AbortSignal): Promise<LinkedInWhoami | null> => {
-    try {
-      return parseWhoami(
-        await deps.run(["linkedin", "whoami"], { timeoutMs: WHOAMI_TIMEOUT_MS, signal }),
-      );
-    } catch (err) {
-      if (err instanceof OpencliAuthError) return null;
-      throw err;
-    }
-  };
+  const runEffect = runner(deps.clock);
+  // Who is signed in, or null. A probe that fails is not a verdict: Chrome may
+  // still be booting, or hiccup while the guardian signs in.
+  const probe: Effect.Effect<LinkedInWhoami | null> = whoami(deps.run).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  // A probe begun before the deadline counts, however late it is answered.
+  const awaitLogin = Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + LOGIN_WAIT_TIMEOUT_MS;
+    const identity = yield* Effect.repeat(probe, {
+      schedule: Schedule.spaced(LOGIN_POLL_INTERVAL_MS),
+      while: (found) =>
+        Effect.map(Clock.currentTimeMillis, (now) => found === null && now < deadline),
+    });
+    if (identity) return identity;
+    return yield* Effect.fail(
+      new Error(
+        "Timed out waiting for the LinkedIn login. Open Rome's browser, finish signing in, then connect again.",
+      ),
+    );
+  });
 
   return async (interact, ctx) => {
-    let identity = await ctx.step("probe-session", async (signal) => {
-      try {
-        return await probe(signal);
-      } catch {
-        // A transient probe failure (Chrome still booting) is not a verdict;
-        // fall through to the interactive sign-in path.
-        return null;
-      }
-    });
+    let identity = await ctx.step("probe-session", (signal) => runEffect(probe, { signal }));
 
     if (!identity) {
       await deps.openLoginTab(LINKEDIN_LOGIN_URL).catch(() => false);
@@ -206,25 +216,7 @@ export function makeLinkedInSetup(deps: {
         progress: true,
       });
 
-      identity = await ctx.step("await-login", async (signal) => {
-        const deadline = Date.now() + LOGIN_WAIT_TIMEOUT_MS;
-        for (;;) {
-          if (signal.aborted) throw new Error("setup cancelled");
-          let found: LinkedInWhoami | null = null;
-          try {
-            found = await probe(signal);
-          } catch {
-            // Transient: Chrome/CDP hiccups while the guardian is signing in.
-          }
-          if (found) return found;
-          if (Date.now() >= deadline) {
-            throw new Error(
-              "Timed out waiting for the LinkedIn login. Open Rome's browser, finish signing in, then connect again.",
-            );
-          }
-          await sleep(LOGIN_POLL_INTERVAL_MS, signal);
-        }
-      });
+      identity = await ctx.step("await-login", (signal) => runEffect(awaitLogin, { signal }));
     }
 
     const profile = linkedinProfileFromIdentity(identity, new Date()) ?? undefined;
@@ -256,6 +248,8 @@ export interface LinkedInDescriptorDeps {
   run?: RunOpencli;
   /** Injectable login-tab opener (tests). */
   openLoginTab?: (url: string) => Promise<boolean>;
+  /** The clock its waits go by. Defaults to the system's. */
+  clock?: Clock.Clock;
 }
 
 interface LinkedInTalker extends Talker {
@@ -264,10 +258,12 @@ interface LinkedInTalker extends Talker {
 
 export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): ConnectionDescriptor {
   const run = deps.run ?? runOpencli;
+  const runEffect = runner(deps.clock);
   const sessionScheme = linkedinSessionScheme(run);
   sessionScheme.setup = makeLinkedInSetup({
     run,
     openLoginTab: deps.openLoginTab ?? openLinkedInBrowserTab,
+    clock: deps.clock,
   });
 
   return {
@@ -288,6 +284,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
         // delivered as an inbound turn.
         receives: false,
         build(): Talker {
+          let polling: Fiber.Fiber<never> | null = null;
           const poller = new LinkedInInboxPoller({
             sink: deps.syncSink,
             run,
@@ -311,13 +308,17 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
             // `deliver` stays unused until LinkedIn messages join the routed
             // inbound path.
             start(_deliver, fault): void {
-              poller.start({
-                onAuthRejected: (cause) =>
-                  fault(new CredentialRejected({ grant: "session", cause })),
-              });
+              // The registry answers a fault in a later turn, so its stop()
+              // never waits for the fiber that reported it.
+              polling = Effect.runFork(
+                onClock(
+                  poller.run((cause) => fault(new CredentialRejected({ grant: "session", cause }))),
+                  deps.clock,
+                ),
+              );
             },
-            stop(): void {
-              poller.stop();
+            async stop(): Promise<void> {
+              if (polling) await Effect.runPromise(Fiber.interrupt(polling));
             },
             async send(chatId: ChatId, msg) {
               if (msg.kind === "email") throw new Error("LinkedIn replies support plain text only");
@@ -333,33 +334,26 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
               ) {
                 throw new Error("LinkedIn reply target does not match the selected conversation");
               }
-              let message;
-              try {
-                message = parseLinkedInReply(
-                  await run(
-                    [
-                      "linkedin",
-                      "reply",
-                      "--thread-url",
-                      target.threadUrl,
-                      "--expected-recipient",
-                      target.participantId,
-                      "--expected-self",
-                      target.selfParticipantId,
-                      "--message",
-                      text,
-                      "--send",
-                    ],
-                    { timeoutMs: 180_000 },
-                  ),
-                  chatId,
-                );
-              } catch (error) {
-                if (error instanceof OpencliAuthError) {
-                  throw new CredentialRejected({ grant: "session", cause: error });
-                }
-                throw error;
-              }
+              const message = await runEffect(
+                askOpencli(
+                  run,
+                  [
+                    "linkedin",
+                    "reply",
+                    "--thread-url",
+                    target.threadUrl,
+                    "--expected-recipient",
+                    target.participantId,
+                    "--expected-self",
+                    target.selfParticipantId,
+                    "--message",
+                    text,
+                    "--send",
+                  ],
+                  (result) => parseLinkedInReply(result, chatId),
+                  { timeoutMs: 180_000 },
+                ),
+              );
               if (message.textMatches === false) {
                 // Sent, so never resent. The mirror below holds the text LinkedIn stored.
                 log.warn("LinkedIn stored the reply with different text or line breaks", {

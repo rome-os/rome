@@ -7,6 +7,25 @@
  * poller stay free of any database dependency and makes its unit tests trivial.
  */
 
+import { Data, Effect } from "effect";
+
+/** The mirror could not be read or written. */
+export class LinkedInMirrorFailed extends Data.TaggedError("LinkedInMirrorFailed")<{
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
+
+/** Runs one call to the {@link LinkedInSyncSink}. */
+export const mirror = <A>(call: () => Promise<A>): Effect.Effect<A, LinkedInMirrorFailed> =>
+  Effect.tryPromise({
+    try: call,
+    catch: (cause) =>
+      new LinkedInMirrorFailed({
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause,
+      }),
+  });
+
 export interface LinkedInThreadInput {
   /** LinkedIn thread id — the opaque id inside the messaging thread URL. */
   threadId: string;

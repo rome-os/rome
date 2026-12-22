@@ -12,6 +12,7 @@
 // explicit retry, because a lost response can follow a successful send.
 
 import { execFile } from "node:child_process";
+import { Data, Effect } from "effect";
 import { z } from "zod";
 
 /** Raw outcome of one opencli invocation. `code` is null when the process was
@@ -24,14 +25,18 @@ export interface OpencliResult {
 
 export interface RunOpencliOptions {
   timeoutMs?: number;
-  signal?: AbortSignal;
 }
 
 /** Injectable process seam: the poller, the setup, and renew() all invoke
- *  opencli through this so tests never spawn a process. */
-export type RunOpencli = (args: string[], opts?: RunOpencliOptions) => Promise<OpencliResult>;
+ *  opencli through this so tests never spawn a process. Interrupting it kills
+ *  the process. */
+export type RunOpencli = (
+  args: string[],
+  opts?: RunOpencliOptions,
+) => Effect.Effect<OpencliResult, OpencliCommandError>;
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const WHOAMI_TIMEOUT_MS = 90_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 function cdpEndpoint(): string {
@@ -43,10 +48,20 @@ function cdpEndpoint(): string {
 /**
  * The production runner: `opencli --cdp-endpoint <server-chrome> <args> -f json`.
  * Uses Rome's configured Chrome host and port.
- * A non-zero exit is NOT a rejection here — callers classify via the parsers
- * below, which need the captured output either way.
+ * A non-zero exit is NOT a failure here — the parsers below classify it, and
+ * they need the captured output either way.
  */
-export function runOpencli(args: string[], opts: RunOpencliOptions = {}): Promise<OpencliResult> {
+export const runOpencli: RunOpencli = (args, opts = {}) =>
+  Effect.tryPromise({
+    try: (signal) => spawnOpencli(args, opts, signal),
+    catch: (error) => new OpencliCommandError(commandName(args), describeCause(error)),
+  });
+
+function spawnOpencli(
+  args: string[],
+  opts: RunOpencliOptions,
+  signal: AbortSignal,
+): Promise<OpencliResult> {
   const bin = process.env.ROME_OPENCLI_BIN ?? "opencli";
   const fullArgs = ["--cdp-endpoint", cdpEndpoint(), ...args, "-f", "json"];
   return new Promise((resolve, reject) => {
@@ -56,7 +71,7 @@ export function runOpencli(args: string[], opts: RunOpencliOptions = {}): Promis
       {
         timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBuffer: MAX_OUTPUT_BYTES,
-        ...(opts.signal ? { signal: opts.signal } : {}),
+        signal,
       },
       (error, stdout, stderr) => {
         if (error && typeof (error as NodeJS.ErrnoException).code === "string") {
@@ -74,6 +89,36 @@ export function runOpencli(args: string[], opts: RunOpencliOptions = {}): Promis
       },
     );
   });
+}
+
+/**
+ * Run one command and read its output with `parse`, one of the parsers below.
+ * What `parse` throws is the failure.
+ */
+export const askOpencli = <A>(
+  run: RunOpencli,
+  args: string[],
+  parse: (result: OpencliResult) => A,
+  opts?: RunOpencliOptions,
+): Effect.Effect<A, OpencliError> =>
+  Effect.flatMap(run(args, opts), (result) =>
+    Effect.try({
+      try: () => parse(result),
+      catch: (error) =>
+        error instanceof OpencliAuthError || error instanceof OpencliCommandError
+          ? error
+          : new OpencliCommandError(commandName(args), describeCause(error)),
+    }),
+  );
+
+/** `linkedin inbox` of `["linkedin", "inbox", "--limit", "40"]`. */
+function commandName(args: string[]): string {
+  return args.slice(0, 2).join(" ");
+}
+
+/** `cause` as a log line or a failure's message names it. */
+export function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /**
@@ -96,20 +141,24 @@ export async function openLinkedInBrowserTab(url: string): Promise<boolean> {
 }
 
 /** The signed-out signal: the caller maps this to CredentialRejected. */
-export class OpencliAuthError extends Error {
+export class OpencliAuthError extends Data.TaggedError("OpencliAuthError")<{
+  readonly message: string;
+}> {
   constructor(detail: string) {
-    super(`LinkedIn browser session is not signed in: ${detail}`);
-    this.name = "OpencliAuthError";
+    super({ message: `LinkedIn browser session is not signed in: ${detail}` });
   }
 }
 
 /** Any non-auth failure: transient, retried on the next poll. */
-export class OpencliCommandError extends Error {
+export class OpencliCommandError extends Data.TaggedError("OpencliCommandError")<{
+  readonly message: string;
+}> {
   constructor(command: string, detail: string) {
-    super(`opencli ${command} failed: ${detail}`);
-    this.name = "OpencliCommandError";
+    super({ message: `opencli ${command} failed: ${detail}` });
   }
 }
+
+export type OpencliError = OpencliAuthError | OpencliCommandError;
 
 // opencli prints structured errors (code/message/help) on failure; these
 // markers cover both its typed AuthRequiredError surface and the plugin's
@@ -159,9 +208,6 @@ export interface LinkedInWhoami {
 
 /** Parse `linkedin whoami`. A clean `logged_in: false` is an auth error — the
  *  command ran fine, the session is simply signed out. */
-/** How long a `linkedin whoami` probe may take. */
-export const WHOAMI_TIMEOUT_MS = 90_000;
-
 export function parseWhoami(result: OpencliResult): LinkedInWhoami {
   const parsed = whoamiSchema.safeParse(parseJsonOutput("linkedin whoami", result));
   if (!parsed.success) {
@@ -174,6 +220,10 @@ export function parseWhoami(result: OpencliResult): LinkedInWhoami {
     ...(parsed.data.name ? { name: parsed.data.name } : {}),
   };
 }
+
+/** Who the browser session is signed in as, read from LinkedIn now. */
+export const whoami = (run: RunOpencli): Effect.Effect<LinkedInWhoami, OpencliError> =>
+  askOpencli(run, ["linkedin", "whoami"], parseWhoami, { timeoutMs: WHOAMI_TIMEOUT_MS });
 
 // ── inbox ─────────────────────────────────────────────────────────────────
 
