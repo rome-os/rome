@@ -258,7 +258,7 @@ const CORE_ONLY_ACTORS: Record<
 };
 
 /** The providers whose Actor can pull. */
-const PULLS: ReadonlySet<OAuthProvider> = new Set(["google"]);
+const PULLS: ReadonlySet<OAuthProvider> = new Set(["google", "microsoft"]);
 
 /** Human-facing provider labels for the setup's success view. */
 const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
