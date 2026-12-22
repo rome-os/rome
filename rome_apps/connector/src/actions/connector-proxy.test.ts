@@ -6,10 +6,6 @@ import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 // response, assert the action result).
 const composioProxy = rs.fn();
 
-// GitHub is brokered by Rome's own integration, not Composio — fake the direct
-// GitHub proxy (token read + HTTP call) so its branch is exercised as a black box
-// without a token file on disk or a live GitHub API.
-
 const { createAction } = await import("./connector-proxy/index.js");
 
 const config: ActionConfig = {
