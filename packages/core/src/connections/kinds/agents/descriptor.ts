@@ -337,17 +337,6 @@ export function makeAgentsDescriptor(
     label: "Agents",
     // Not offered in the Connections list for now, connected or not.
     unlisted: true,
-    // What the guardian can say once connected. Every example rests on
-    // something Rome does today (wiring/connection-kinds.test.ts names it).
-    intro: {
-      examples: [
-        { en: "Tell my Dot …", "zh-CN": "跟我的 Dot 说……" },
-        {
-          en: "Show me their talks with Rome on the Assistants page",
-          "zh-CN": "在 Assistants 页面看它们和 Rome 的对话",
-        },
-      ],
-    },
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,

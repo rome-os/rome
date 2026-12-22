@@ -1122,66 +1122,44 @@ describe("a visitor's event on a card of their visitor chat", () => {
   });
 });
 
-describe("an event on a connection's suggestion card", () => {
+describe("an event on a suggestion card an older Rome posted", () => {
   const card = {
     type: "widget",
     toolUseId: "connection-suggestion:o1",
     appId: "core",
-    text: "Gmail connected",
+    text: "Apple Health connected",
     ui: {
       components: [
         { id: "root", component: "Column", children: ["accept", "skip"] },
-        button("accept", "suggestion-accept", { picked: { path: "/picked" } }),
+        button("accept", "suggestion-accept"),
         button("skip", "suggestion-skip"),
       ],
     },
   };
-  const pressed: [string, string, unknown, string | null][] = [];
-  const answer = {
-    current: { ok: true } as { ok: true } | { ok: false; status: 409; error: string },
-  };
-  const app = widgetEventRoutes({
-    webchatRepo: {
-      askingDeviceOf: async () => null,
-      widgetMessage: async (id) =>
-        id === "m-card" ? { chatId: "main", content: JSON.stringify([card]) } : null,
-      getMessages: (async () => []) as never,
-      getSession: (async () => null) as never,
-    },
-    forward: () => new Response(null, { status: 500 }),
-    callerOwner: async () => "guardian",
-    suggestions: {
-      owns: (toolUseId) => toolUseId.startsWith("connection-suggestion:"),
-      press: async (messageId, event, context, caller) => {
-        pressed.push([messageId, event, context, caller]);
-        return answer.current;
+  const app = (language: string | null) =>
+    widgetEventRoutes({
+      webchatRepo: {
+        askingDeviceOf: async () => null,
+        widgetMessage: async () => ({ chatId: "main", content: JSON.stringify([card]) }),
+        getMessages: (async () => []) as never,
+        getSession: (async () => null) as never,
       },
-    },
-  });
-  const fire = (body: unknown) =>
-    app.request("/chat/widgets/m-card/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      forward: () => new Response(null, { status: 500 }),
+      callerOwner: async () => "guardian",
+      language: async () => language,
     });
 
-  it("hands the press to core with who pressed it, and starts no turn", async () => {
-    const res = await fire({ name: "suggestion-accept", context: { picked: ["now"] } });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({});
-    expect(pressed).toEqual([["m-card", "suggestion-accept", { picked: ["now"] }, "guardian"]]);
-  });
-
-  it("answers a refusal with its reason", async () => {
-    answer.current = { ok: false, status: 409, error: "This card was already answered" };
-    const res = await fire({ name: "suggestion-skip" });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "This card was already answered" });
-  });
-
-  it("refuses an event the card does not declare", async () => {
-    const res = await fire({ name: "suggestion-other" });
-    expect(res.status).toBe(400);
+  it.each([
+    ["suggestion-accept", null, "This card is no longer in use. Ask me in the chat instead."],
+    ["suggestion-skip", "zh-CN", "这张卡片已停用，直接在聊天里跟我说就行。"],
+  ])("answers %s that the card is no longer in use", async (name, language, error) => {
+    const res = await app(language).request("/chat/widgets/m-card/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ error });
   });
 });
 

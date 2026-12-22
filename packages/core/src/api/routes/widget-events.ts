@@ -1,7 +1,7 @@
 import { isWidgetAppPath } from "@rome-os/app-runtime";
 import { type Context, Hono } from "hono";
 import { currentChatOwner, currentSessionActor, memberEmail } from "../../access/session-actor.js";
-import type { ConnectionSuggestions } from "../../concierge/suggestions.js";
+import { isRetiredSuggestionCard, retiredCardText } from "../../concierge/connection-intros.js";
 import type { WebChatRepository } from "../../webchat/repository.js";
 import { privateOwnerOf } from "../../webchat/privacy.js";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
@@ -358,11 +358,8 @@ export interface WidgetEventDeps {
   /** Starts a connection's setup: the operation behind the Connections page's
    *  Connect. Absent, the connect card's Connect starts none and says so. */
   startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
-  /**
-   * Connections' suggestion cards, which core posts with no agent waiting on
-   * them: a press turns the suggestion on or skips it, and the card settles.
-   */
-  suggestions?: Pick<ConnectionSuggestions, "owns" | "press">;
+  /** The guardian's language, which a refusal is written in. */
+  language?: () => Promise<string | null>;
   /**
    * Admits a visitor to app `appId`'s visitor chat (api/routes/visitor-chat.ts),
    * answering the chat, or the refusal to send. Absent, a visitor answers no card.
@@ -471,11 +468,10 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
         { ...(isObject(c.env) ? c.env : {}), [WIDGET_EVENT]: true },
       );
 
-    // A connection's suggestion card waits on no agent: core acts on the
-    // press itself and settles the card in place.
-    if (widget.appId === "core" && !widget.waits && deps.suggestions?.owns(widget.toolUseId)) {
-      const pressed = await deps.suggestions.press(widgetId, name, context, await callerOwner());
-      return pressed.ok ? c.json({}) : c.json({ error: pressed.error }, pressed.status);
+    // Older chats still hold these cards, open, with their buttons.
+    if (widget.appId === "core" && isRetiredSuggestionCard(widget.toolUseId)) {
+      const language = (await deps.language?.().catch(() => null)) ?? null;
+      return c.json({ error: retiredCardText(language) }, 410);
     }
     if (widget.appId === "core") {
       const handle = CORE_WIDGETS[widget.componentId ?? ""]?.[STORED_EVENT_NAMES[name] ?? name];

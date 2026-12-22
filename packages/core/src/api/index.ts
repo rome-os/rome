@@ -291,7 +291,7 @@ export function buildApp(
           },
         );
       },
-      ...(deps.connectionSuggestions ? { suggestions: deps.connectionSuggestions } : {}),
+      language: async () => (deps.concierge ? deps.concierge.language() : null),
       ...(deps.commitCreditCard ? { commitCredit: deps.commitCreditCard.card } : {}),
     }),
   );

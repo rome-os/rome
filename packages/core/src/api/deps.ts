@@ -1,6 +1,6 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
-import type { ConnectionSuggestions } from "../concierge/suggestions.js";
+import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { NextModel } from "../webchat/next-model.js";
@@ -123,8 +123,8 @@ export interface ApiDeps {
   concierge?: ConciergeService;
   /** Where each connect started: who pressed Connect, and in which chat. */
   connectOrigins?: ConnectOrigins;
-  /** What Rome posts once an account is connected, and its cards' presses. */
-  connectionSuggestions?: ConnectionSuggestions;
+  /** What Rome posts once an account is connected. */
+  connectionIntros?: ConnectionIntros;
   /** The channels this Rome has, by name. */
   channelsService: ChannelsService;
   chatSettings: DashboardChatSettings;
