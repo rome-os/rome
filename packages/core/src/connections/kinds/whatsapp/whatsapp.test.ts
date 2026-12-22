@@ -587,6 +587,18 @@ describe("WhatsAppAdapter", () => {
       );
     });
 
+    it("keeps hearing after a message or an event it cannot read", () => {
+      const heard: string[] = [];
+      adapter.onInbound((msg) => heard.push(msg.id));
+      const socket = link();
+      const nowhere = makeWAMessage({ key: { remoteJid: undefined, id: "nowhere" } });
+      socket.emit("messages.upsert", { messages: [nowhere, makeWAMessage()] });
+      socket.emit("contacts.upsert", [null]);
+      socket.emit("messages.upsert", { messages: [makeWAMessage({ key: { id: "next" } })] });
+      expect(heard).toEqual(["wa-msg-001", "next"]);
+      expect(socket.ended).toBe(false);
+    });
+
     it("ends as logged out once WhatsApp unlinks the device", () =>
       whileLinked((linked) =>
         Effect.gen(function* () {

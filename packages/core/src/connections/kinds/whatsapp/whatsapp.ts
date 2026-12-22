@@ -74,15 +74,23 @@ export interface WhatsAppLinkEvents {
   onLinked?: (selfJid: string) => void;
 }
 
-/** Calls `handler` for each `event` of `sock` until the scope closes. */
+/** Calls `handler` for each `event` of `sock` until the scope closes. A payload
+ *  it can't read is logged, never thrown into Baileys' own event loop. */
 function hear<E extends keyof BaileysEventMap>(
   sock: WASocket,
   event: E,
   handler: (payload: BaileysEventMap[E]) => void,
 ): Effect.Effect<void, never, Scope.Scope> {
+  const listener = (payload: BaileysEventMap[E]) => {
+    try {
+      handler(payload);
+    } catch (err) {
+      log.error("could not take a whatsapp event", { event, error: describeCause(err) });
+    }
+  };
   return Effect.acquireRelease(
-    Effect.sync(() => sock.ev.on(event, handler)),
-    () => Effect.sync(() => sock.ev.off(event, handler)),
+    Effect.sync(() => sock.ev.on(event, listener)),
+    () => Effect.sync(() => sock.ev.off(event, listener)),
   );
 }
 
@@ -236,20 +244,20 @@ export class WhatsAppAdapter {
     // it is mirrored into the store, but the agent should not answer it.
     if (waMsg.message.reactionMessage) return;
 
-    const msg = this.toMessage(waMsg);
-    // Protocol/system frames (sender-key distribution, app-state sync,
-    // history-sync notifications) carry no text or attachments — they are
-    // mirrored for completeness but are not an inbound turn.
-    if (!msg.content.text && msg.content.attachments.length === 0) return;
-    log.info("message received", {
-      from: msg.sender.accountId,
-      chatId: msg.where.chatId,
-      kind: msg.where.kind,
-    });
     try {
+      const msg = this.toMessage(waMsg);
+      // Protocol/system frames (sender-key distribution, app-state sync,
+      // history-sync notifications) carry no text or attachments — they are
+      // mirrored for completeness but are not an inbound turn.
+      if (!msg.content.text && msg.content.attachments.length === 0) return;
+      log.info("message received", {
+        from: msg.sender.accountId,
+        chatId: msg.where.chatId,
+        kind: msg.where.kind,
+      });
       this.#handler(msg);
     } catch (err) {
-      log.error("message handler error", { messageId: msg.id, error: describeCause(err) });
+      log.error("message handler error", { messageId: waMsg.key.id, error: describeCause(err) });
     }
   }
 
