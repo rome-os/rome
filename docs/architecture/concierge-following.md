@@ -10,7 +10,7 @@ Following itself knows no service, connection or mail. A sender in Rome core giv
 
 `pnpm lint:imports` keeps the first from importing the others.
 
-Following is the mailbox source for [proactive briefs](concierge-briefs.md). It grades individual events; the Concierge selects across sources. A migrated owner uses the shared publication ledger for immediate mail and briefs. The digest path below applies only to an owner whose custom schedule cannot be mapped without changing their choices.
+Following grades individual events and tells the important ones. [Proactive briefs](concierge-briefs.md) read their mail from the mailbox, and take only marks from Following: what was told, and what triage ignored. A migrated owner uses the shared publication ledger for immediate mail and briefs. The digest path below applies only to an owner whose custom schedule cannot be mapped without changing their choices.
 
 ## Flow
 
@@ -138,7 +138,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 - **A following turn's input stays in its trace,** labelled, so the Concierge's session shows why it spoke or stayed silent. Other system turns keep no such block, and none of it appears in the chat.
 - **A follow routine's run history keeps no event payload,** only its size. The action still gets the whole event.
 - **An ignored event leaves one log line** with its source, kind and reason, never its content.
-- **The inbox keeps an event's text only until it is triaged.** The event's id stays for 30 days, so the same event delivered again is not triaged again.
+- **The inbox keeps an event's text only until it is triaged.** The event's id and triage's decision stay for 30 days, so the same event delivered again is not triaged again, and a brief knows what was ignored.
 
 ### Subscriptions at the source are shared
 

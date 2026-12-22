@@ -297,7 +297,11 @@ import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
-import { registerPullActions } from "./connections/pull-actions.js";
+import {
+  pullOf,
+  registerPullActions,
+  sourcesOf as pullSourcesOf,
+} from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { registerConnectionTools } from "./connections/tool.js";
 import {
@@ -2337,6 +2341,8 @@ async function main() {
     actions: actionRegistry,
     repository: new ConciergeBriefsRepository(db),
     mail: new ConciergeFollowItemsRepository(db),
+    mailboxes: () => pullSourcesOf(connectionRegistry),
+    pull: (connectionId) => pullOf(connectionRegistry, connectionId),
     timezone: ownerTimezone,
     connections: () =>
       listConnectionViews({

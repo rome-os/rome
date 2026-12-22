@@ -119,7 +119,10 @@ describe("registry faults", () => {
 
   // Scenario 5 — a degraded grant relocks every capability
   describe("scenario 5: a degraded grant relocks every capability", () => {
-    it("a rejection on act degrades the one grant and relocks talk with it", async () => {
+    it.each([
+      "address",
+      "list",
+    ] as const)("a rejection on act degrades the one grant and relocks talk with it (%s)", async (call) => {
       const ledger = makeLedger();
       const heard: string[] = [];
       const registry = new ConnectionRegistry({
@@ -140,11 +143,12 @@ describe("registry faults", () => {
       if (!actor) throw new Error("actor not built");
       actor.state.nextInvokeError = new CredentialRejected({ grant: "bot" });
       const ask = { since: 0, until: 1, signal: new AbortController().signal };
-      await expect(act.pull?.list(ask)).rejects.toBeInstanceOf(CredentialRejected);
+      const pull = () => (call === "list" ? act.pull?.list(ask) : act.pull?.address(ask.signal));
+      await expect(pull()).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
       expect(conn.auth.grants().bot).toBe("degraded");
-      await expect(act.pull?.list(ask)).rejects.toThrow("relocked");
+      await expect(pull()).rejects.toThrow("relocked");
       expect(heard).toEqual(["connected", "fixed", "broken"]);
       expect(conn.act).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);

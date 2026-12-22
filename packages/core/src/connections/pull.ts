@@ -76,6 +76,9 @@ export interface PullPage {
 }
 
 export interface Pull {
+  /** The account's address, lower-cased, as the service's announcements name it. A
+   *  grant may name another one for the same account. */
+  address(signal: AbortSignal): Promise<string>;
   /** What came in from `since` to `until`, in no promised order, or what `find`
    *  matches, newest first and with what the person sent. One that moves while
    *  the pages are read may be listed twice. A page can be empty and still name

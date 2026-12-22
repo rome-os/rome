@@ -4,7 +4,7 @@ How Rome reads what a service holds now, such as the mail of the last two days o
 
 ## A connection lists and reads
 
-A connection that can pull has two operations, and every service answers them in one shape.
+A connection that can pull has two main operations, and every service answers them in one shape.
 
 - `list` answers what came in from one time to another, or what a [search](#a-search-covers-kept-mail-of-any-age) finds: each thing's id, its version and its state.
 - `read` answers the content of each id. A deleted thing is left out.
@@ -12,6 +12,8 @@ A connection that can pull has two operations, and every service answers them in
 A service whose list carries the content, such as Outlook, puts it on the list as well, and its reader needs no `read`. Gmail lists ids only, so each mail is read by itself. A search answers with the content from both.
 
 Announcements of new things are separate. A [watch](../design/connections.md) says which thing arrived, and a connection can pull without one.
+
+A third operation, `address`, answers whose mailbox it is. A watch names its mails by that address, so a reader can match what it pulled with what was announced. [Briefs](concierge-briefs.md#mail-in-a-scheduled-brief) do this.
 
 ## Content never changes, and state is apart
 

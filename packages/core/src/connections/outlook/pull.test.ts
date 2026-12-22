@@ -30,6 +30,10 @@ function pullOf(messages: (query: Record<string, string>) => unknown, status = 2
 }
 
 describe("Outlook pull", () => {
+  it("names its account as Graph does, in lower case", async () => {
+    expect(await pullOf(() => ({})).pull.address(signal)).toBe("me@x.io");
+  });
+
   it("lists received mail with its content, and its place beside it", async () => {
     const { pull, request } = pullOf(() => ({
       value: [
