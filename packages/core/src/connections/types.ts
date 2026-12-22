@@ -251,7 +251,9 @@ export interface AuthScheme {
    */
   setup?: import("./setup/types.js").SetupFn;
   /** Renew WITHOUT the guardian, if the scheme can; "needs-fix" is the honest
-   *  answer for pasted tokens and pairing sessions. Required, not optional. */
+   *  answer for pasted tokens and pairing sessions. Required, not optional.
+   *  Answer "needs-fix" or throw `CredentialRejected` only when the platform
+   *  refused; any other throw is retried and keeps the grant. */
   renew(cred: Credential): Promise<Credential | "needs-fix">;
 }
 
