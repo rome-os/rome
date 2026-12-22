@@ -122,14 +122,15 @@ describe("backfillChatMemory", () => {
     expect(await readdir(join(memoryDir, "chats"))).toEqual([]);
   });
 
-  it("goes on at the next start after a write that failed", async () => {
-    store("topic-1", { notes: "Discuss first.", decisions: [] });
-    // Nothing can be written in a folder that is a file.
-    await writeFile(join(memoryDir, "chats"), "");
-    await expect(backfillChatMemory(testDb.db, settings, root())).rejects.toThrow();
-    rmSync(join(memoryDir, "chats"));
+  it("goes on without a file it cannot write, and does not try again", async () => {
+    // Too long for a file name.
+    const unwritable = "x".repeat(300);
+    await repo.createSession(unwritable, "Long");
+    store(unwritable, { notes: "Discuss first.", decisions: [] });
+    store("topic-2", { notes: "Be brief.", decisions: [] });
     expect(await backfillChatMemory(testDb.db, settings, root())).toBe(1);
-    expect(await fileOf("topic-1")).toContain("Discuss first.");
+    expect(await readdir(join(memoryDir, "chats"))).toEqual(["topic-2.md"]);
+    expect(saved.size).toBe(1);
   });
 
   it("keeps a file that is already there", async () => {

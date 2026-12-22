@@ -3252,9 +3252,8 @@ async function main() {
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
   // Instructions chats kept on their rows move to their memory files, before
-  // any chat runs (src/concierge/chat-memory-backfill.ts). A failure stops the
-  // start, as a chat would otherwise run without what its team told it.
-  await backfillChatMemory(db, settingsRepo);
+  // any chat runs (src/concierge/chat-memory-backfill.ts).
+  await backfillChatMemory(db, settingsRepo).catch(logStepFailure("chat memory backfill failed"));
   // A voice terms list left off from when it was off by default turns on once,
   // before Dream or Memory can write it (src/voice-input/voice-terms.ts).
   await turnVoiceTermsOnOnce(settingsRepo);

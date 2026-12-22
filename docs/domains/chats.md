@@ -267,7 +267,7 @@ One Markdown file in [memory](../concepts/data.md#memory) for what holds only in
 - The chat's turns and its tasks' turns open with the file as it is then, and leave it out while it is unchanged. A change reaches the chat and a running task with the next message. A brief never copies it. It never changes the language the task answers in.
 - A turn opens with at most the first 16,000 characters, and says that the file goes on. A change past that point sends them again.
 - Archiving the chat keeps the file. Deleting the chat deletes it.
-- Chats that kept instructions before these files got a file with the same notes and decisions, once, at startup.
+- Chats that kept instructions before these files got a file with the same notes and decisions, once, at startup. A chat whose file could not be written then goes on without them, and the log says so.
 - An app build from before these files shows the file's first 2,000 characters as its instructions. Where that build still lets someone change them, Rome refuses the save and says where to change them. Its changes to the name and the working folders are saved.
 
 ## App chat

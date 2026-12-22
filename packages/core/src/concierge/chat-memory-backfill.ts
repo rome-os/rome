@@ -4,8 +4,8 @@
 // `settings` key records the run. The column stays for one more release, so
 // an instance that goes back to the build before this one still has them.
 
-import { randomUUID } from "node:crypto";
-import { access, mkdir, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isNotNull } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";
@@ -19,7 +19,7 @@ import { connectionChatName } from "./service.js";
 
 const log = createLogger("chat-memory-backfill");
 
-/** Set in `settings` once every chat's instructions are in its file. */
+/** Set in `settings` once the move has run. */
 const DONE_KEY = "backfill.chatMemoryFiles";
 
 /** A chat's instructions as its memory file, headed by the chat's name. */
@@ -35,7 +35,10 @@ export function memoryOfInstructions(name: string, stored: StoredChatInstruction
   return `${[`# ${name}`, stored.notes, decisions.join("\n")].filter(Boolean).join("\n\n")}\n`;
 }
 
-/** Answers how many files it wrote. Throws on a failure, and the next run goes on from there. */
+/**
+ * Answers how many files it wrote. A chat whose file cannot be written goes on
+ * without what it had: the failure is logged and not tried again.
+ */
 export async function backfillChatMemory(
   db: DrizzleDb,
   settings: Pick<SettingsRepository, "get" | "set">,
@@ -60,14 +63,7 @@ export async function backfillChatMemory(
   for (const row of rows) {
     if (!row.stored || (!row.stored.notes && !row.stored.decisions?.length)) continue;
     const file = join(memoryDir, CHAT_MEMORY_DIR, basename(chatMemoryPath(row.id)));
-    // Moved by an earlier run that did not finish.
-    if (
-      await access(file).then(
-        () => true,
-        () => false,
-      )
-    )
-      continue;
+    if (existsSync(file)) continue;
     const name =
       row.channel && row.channel !== "webchat" && row.threadId
         ? connectionChatName(row.name, {
@@ -79,12 +75,16 @@ export async function backfillChatMemory(
         : isMainConciergeChat(row)
           ? MAIN_CHAT_NAME
           : row.name;
-    await mkdir(join(memoryDir, CHAT_MEMORY_DIR), { recursive: true });
-    // Whole or not at all, so a crash leaves no half a file that a later run takes as moved.
-    const temp = `${file}.${randomUUID()}.tmp`;
-    await writeFile(temp, memoryOfInstructions(name, row.stored));
-    await rename(temp, file);
-    written += 1;
+    try {
+      await mkdir(join(memoryDir, CHAT_MEMORY_DIR), { recursive: true });
+      await writeFile(file, memoryOfInstructions(name, row.stored));
+      written += 1;
+    } catch (error) {
+      log.error("failed to move a chat's instructions to its memory file", {
+        chatId: row.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
   await settings.set(DONE_KEY, true);
   if (written > 0) log.info("moved chat instructions to memory files", { written });
