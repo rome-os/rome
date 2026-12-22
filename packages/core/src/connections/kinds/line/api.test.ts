@@ -106,6 +106,19 @@ describe("LINE API", () => {
     expect(error._tag).toBe("LineUnreachable");
   });
 
+  it("gives minting a token for a file a call's time, apart from the file's own", () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const { http } = fakeLine(() => Effect.never);
+        const fetching = yield* Effect.forkChild(
+          Effect.flip(lineApi(CREDENTIALS, { http }).content("m1")),
+        );
+        yield* TestClock.adjust(15_000);
+        const error = yield* Fiber.join(fetching);
+        expect(error._tag).toBe("LineUnreachable");
+      }),
+    ));
+
   it("reads a refused id and secret as a refused credential", async () => {
     const { http } = fakeLine(() => new Response('{"error":"invalid_client"}', { status: 400 }));
     const error = await Effect.runPromise(Effect.flip(lineApi(CREDENTIALS, { http }).botInfo()));

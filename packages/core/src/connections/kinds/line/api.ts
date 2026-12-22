@@ -217,32 +217,36 @@ export function lineApi(
         call("POST", "/v2/bot/chat/loading/start", { chatId: userId, loadingSeconds: 20 }),
       ),
     content: (messageId) =>
-      limited(
-        Effect.gen(function* () {
-          const authorization = `Bearer ${yield* accessToken}`;
-          // The scope keeps the body open while it is read, and lets go of it
-          // however the read ends.
-          const response = yield* HttpClient.withScope(http).get(
-            `${hosts.data}/v2/bot/message/${messageId}/content`,
-            { headers: { Authorization: authorization } },
-          );
-          if (response.status !== 200) {
-            const text = yield* response.text;
-            return yield* Effect.fail(refusal(response.status, "/v2/bot/message/content", text));
-          }
-          const web = Option.getOrThrow(HttpClientResponse.toWeb(response));
-          const data = yield* Effect.tryPromise(() => readAttachmentResponseBody(web)).pipe(
-            Effect.catchIf(
-              (error) => isAttachmentTooLargeError(error.cause),
-              () => Effect.succeed(null),
-            ),
-          );
-          if (!data) return "too-large" as const;
-          return { data, mimeType: response.headers["content-type"] } satisfies LineContent;
-        }).pipe(Effect.scoped),
-        CONTENT_TIMEOUT_MS,
-      ),
+      Effect.gen(function* () {
+        // The token has a call's time; the file's own time starts once it is minted.
+        const authorization = `Bearer ${yield* limited(accessToken, CALL_TIMEOUT_MS)}`;
+        return yield* limited(download(messageId, authorization), CONTENT_TIMEOUT_MS);
+      }),
   };
+
+  function download(messageId: string, authorization: string) {
+    return Effect.gen(function* () {
+      // The scope keeps the body open while it is read, and lets go of it
+      // however the read ends.
+      const response = yield* HttpClient.withScope(http).get(
+        `${hosts.data}/v2/bot/message/${messageId}/content`,
+        { headers: { Authorization: authorization } },
+      );
+      if (response.status !== 200) {
+        const text = yield* response.text;
+        return yield* Effect.fail(refusal(response.status, "/v2/bot/message/content", text));
+      }
+      const web = Option.getOrThrow(HttpClientResponse.toWeb(response));
+      const data = yield* Effect.tryPromise(() => readAttachmentResponseBody(web)).pipe(
+        Effect.catchIf(
+          (error) => isAttachmentTooLargeError(error.cause),
+          () => Effect.succeed(null),
+        ),
+      );
+      if (!data) return "too-large" as const;
+      return { data, mimeType: response.headers["content-type"] } satisfies LineContent;
+    }).pipe(Effect.scoped);
+  }
 }
 
 /** `text` read as JSON; an answer that is not JSON fails like no answer. */
