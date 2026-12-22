@@ -1886,34 +1886,6 @@ export const conciergeBriefRuns = sqliteTable(
   ],
 );
 
-export const sourceRecords = sqliteTable(
-  "source_records",
-  {
-    recordKey: text("record_key").primaryKey(),
-    source: text("source", { enum: ["google", "microsoft"] }).notNull(),
-    connectionId: text("connection_id").notNull(),
-    messageId: text("message_id").notNull(),
-    threadId: text("thread_id"),
-    account: text("account").notNull(),
-    actorName: text("actor_name").notNull(),
-    subject: text("subject").notNull(),
-    excerpt: text("excerpt").notNull(),
-    url: text("url"),
-    byYou: integer("by_you", { mode: "boolean" }).notNull(),
-    addressedTo: text("addressed_to", { enum: ["direct", "copy", "other"] }).notNull(),
-    labels: text("labels", { mode: "json" }).$type<string[]>().notNull(),
-    occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
-    collectedAt: integer("collected_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (t) => [
-    index("source_records_time_idx").on(t.occurredAt, t.recordKey),
-    index("source_records_source_time_idx").on(t.source, t.occurredAt, t.recordKey),
-    index("source_records_connection_time_idx").on(t.connectionId, t.occurredAt, t.recordKey),
-    index("source_records_thread_time_idx").on(t.threadId, t.occurredAt, t.recordKey),
-    index("source_records_addressed_time_idx").on(t.addressedTo, t.occurredAt, t.recordKey),
-  ],
-);
-
 /** Each published event, kept once (docs/design/events.md). It is also the
  * record that catches a repeat, kept eight days. A committed `seq` is never
  * given to another publish. */

@@ -6,7 +6,7 @@
 // event in the common shape (watch-sources.ts). Core never names a source.
 // Each event goes to Following (following.ts) as an item, which knows none of
 // this. A collected source, which is core's own mail, sends its items itself
-// (source-records/collector.ts), so its follows need no routines here.
+// (concierge/mail-collector.ts), so its follows need no routines here.
 
 import {
   CONCIERGE_FOLLOW_MAX_DIGEST_TIMES,

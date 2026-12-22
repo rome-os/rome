@@ -45,7 +45,6 @@ export default defineConfig({
     "rome_sessions",
     "task_chats",
     "concierge_follow_items",
-    "source_records",
     "linkedin_threads",
     "linkedin_messages",
     "linkedin_participants",

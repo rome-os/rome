@@ -1310,6 +1310,13 @@
       "when": 1797931460565,
       "tag": "0187_follow_inbox_decision",
       "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "6",
+      "when": 1797965226404,
+      "tag": "0188_drop_source_records",
+      "breakpoints": true
     }
   ]
 }
