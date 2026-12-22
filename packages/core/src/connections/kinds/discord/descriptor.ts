@@ -425,27 +425,23 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                 inputSchema: { type: "object" },
               },
             ],
-            invoke(call) {
-              if (call.operation !== "discord.api.request") {
-                throw new Error(`Unknown Discord operation "${call.operation}"`);
-              }
-              return adapter
-                .executeApiRequest(
+            invoke: (call) =>
+              promised(async () => {
+                if (call.operation !== "discord.api.request") {
+                  throw new Error(`Unknown Discord operation "${call.operation}"`);
+                }
+                const result = await adapter.executeApiRequest(
                   call.input as import("../../../apps/platform-requests.js").ConnectionApiRequest,
-                )
-                .then((result) => {
-                  if (result.response?.status === 401) {
-                    throw new CredentialRejected({
-                      grant: "bot",
-                      cause: new Error("Discord REST API rejected the bot credential"),
-                    });
-                  }
-                  return result;
-                });
-            },
-            stop() {
-              return adapter.stop();
-            },
+                );
+                if (result.response?.status === 401) {
+                  throw new CredentialRejected({
+                    grant: "bot",
+                    cause: new Error("Discord REST API rejected the bot credential"),
+                  });
+                }
+                return result;
+              }),
+            stop: Effect.promise(() => adapter.stop()),
           };
         },
       },

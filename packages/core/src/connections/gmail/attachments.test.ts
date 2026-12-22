@@ -10,6 +10,7 @@ import type { ConnectionRegistry } from "../registry.js";
 import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
 import { createGmailActor, gmailSendSchema } from "./api.js";
 import { registerConnectionTools } from "../tool.js";
+import { acting } from "../test-fixtures.js";
 
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
@@ -37,9 +38,11 @@ function file() {
 const request = rs.fn();
 function actions(scopes = ["gmail.readonly", "gmail.send"]) {
   const registry = new ActionRegistryImpl();
-  const act = createGmailActor(
-    { material: { accessToken: "test-token" }, expiresAt: "never" },
-    { connectionId: "gmail" },
+  const act = acting(
+    createGmailActor(
+      { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { connectionId: "gmail" },
+    ),
   );
   registerConnectionTools(
     registry,

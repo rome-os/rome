@@ -2,10 +2,11 @@ import { afterEach, expect, it, rs } from "@rstest/core";
 import { callAction } from "../../apps/actions/call-action.js";
 import { createTestRome, type TestRome } from "../../test/kit/index.js";
 import type { ConnectionRegistry } from "../registry.js";
-import type { Actor } from "../types.js";
+import type { Act } from "../types.js";
 import { createGmailActor } from "./api.js";
 import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
 import { registerConnectionTools } from "../tool.js";
+import { acting } from "../test-fixtures.js";
 
 let rome: TestRome;
 afterEach(async () => {
@@ -25,7 +26,7 @@ const message = {
   body: "Exact body\nSecond line",
 };
 
-function register(invoke: Actor["invoke"]) {
+function register(invoke: Act["invoke"]) {
   registerConnectionTools(
     rome.actionRegistry,
     GMAIL_TOOLS,
@@ -123,9 +124,11 @@ it("forwards a downloaded Gmail part only once after approval, without putting b
     },
   });
   register(
-    createGmailActor(
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { connectionId: "gmail" },
+    acting(
+      createGmailActor(
+        { material: { accessToken: "test-token" }, expiresAt: "never" },
+        { connectionId: "gmail" },
+      ),
     ).invoke,
   );
   const bytes = Buffer.from("test attachment: 附件");

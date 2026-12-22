@@ -1,12 +1,6 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import type {
-  ChannelMessage,
-  ChatId,
-  InboundEvent,
-  ChannelActivity,
-  ChannelDirectMessaging,
-} from "@rome-os/app-runtime";
+import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/message.js";
 import { legacyMessage } from "../../connections/test-fixtures.js";
 import type { TalkActivity, TalkDirectMessaging, TalkDirectory } from "../../connections/types.js";
@@ -145,7 +139,7 @@ describe("channelList", () => {
       grant: "user",
       auth: pasted(),
       capabilities: {
-        actor: { build: () => ({ operations: () => [], invoke: async () => null }) },
+        actor: { build: () => ({ operations: () => [], invoke: () => Effect.succeed(null) }) },
       },
     };
     const { channels } = setup([

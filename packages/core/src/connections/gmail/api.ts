@@ -1,7 +1,9 @@
+import { Effect } from "effect";
 import { randomUUID } from "node:crypto";
 import mime from "mime";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
+import { promised, promisedPull } from "../promised.js";
 import type { Actor, Credential, RuntimeKit, SecretRecord } from "../types.js";
 import {
   approvedBytes,
@@ -338,34 +340,37 @@ export function createGmailActor(
         inputSchema: z.toJSONSchema(gmailWatchSchema),
       },
     ],
-    pull: gmailPull((path, query, signal, counted) => {
-      const parsed = gmailReadSchema.parse({ path, query });
-      return request(parsed.path, parsed.query, undefined, undefined, signal, counted);
-    }, usage),
-    stop: () => lifetime.abort(),
-    async invoke({ operation, input }) {
-      if (operation === "read") {
-        const parsed = gmailReadSchema.parse(input);
-        return request(parsed.path, parsed.query);
-      }
-      if (operation === "download") {
-        return downloadAttachment(gmailDownloadSchema.parse(input), request);
-      }
-      if (operation === "send") {
-        const parsed = gmailSendSchema.parse(input);
-        // A queued approval must not switch senders after a disconnect/reconnect.
-        const profile = await request("/gmail/v1/users/me/profile");
-        if (
-          profile.status !== 200 ||
-          (profile.data as { emailAddress?: unknown })?.emailAddress !== parsed.from
-        ) {
-          throw new Error("The connected Gmail sender does not match the approved From address.");
+    pull: promisedPull(
+      gmailPull((path, query, signal, counted) => {
+        const parsed = gmailReadSchema.parse({ path, query });
+        return request(parsed.path, parsed.query, undefined, undefined, signal, counted);
+      }, usage),
+    ),
+    stop: Effect.sync(() => lifetime.abort()),
+    invoke: ({ operation, input }) =>
+      promised(async () => {
+        if (operation === "read") {
+          const parsed = gmailReadSchema.parse(input);
+          return request(parsed.path, parsed.query);
         }
-        const send = await sendRequest(parsed);
-        return request(send.path, undefined, send);
-      }
-      if (operation === "watch") return watch(gmailWatchSchema.parse(input));
-      throw new Error("Unsupported Gmail operation.");
-    },
+        if (operation === "download") {
+          return downloadAttachment(gmailDownloadSchema.parse(input), request);
+        }
+        if (operation === "send") {
+          const parsed = gmailSendSchema.parse(input);
+          // A queued approval must not switch senders after a disconnect/reconnect.
+          const profile = await request("/gmail/v1/users/me/profile");
+          if (
+            profile.status !== 200 ||
+            (profile.data as { emailAddress?: unknown })?.emailAddress !== parsed.from
+          ) {
+            throw new Error("The connected Gmail sender does not match the approved From address.");
+          }
+          const send = await sendRequest(parsed);
+          return request(send.path, undefined, send);
+        }
+        if (operation === "watch") return watch(gmailWatchSchema.parse(input));
+        throw new Error("Unsupported Gmail operation.");
+      }),
   };
 }

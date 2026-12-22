@@ -3,7 +3,7 @@
 // this instance's relay mailbox. Vocabulary: docs/design/connections.md.
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { Clock, Effect, Schedule, type Scope } from "effect";
+import { Clock, Effect, type Scope } from "effect";
 import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";

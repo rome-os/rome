@@ -412,12 +412,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 inputSchema: { type: "object" },
               },
             ],
-            async invoke(call) {
-              if (call.operation !== "discord.api.request") {
-                throw new Error(`Unknown Discord operation "${call.operation}"`);
-              }
-              return runDiscordApp(withGrant(deps.cloud.api(call.input as ConnectionApiRequest)));
-            },
+            invoke: (call) =>
+              call.operation === "discord.api.request"
+                ? withGrant(deps.cloud.api(call.input as ConnectionApiRequest))
+                : Effect.fail(new Error(`Unknown Discord operation "${call.operation}"`)),
           };
         },
       },

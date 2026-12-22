@@ -12,8 +12,10 @@ import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-o
 import type * as connections from "./message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import { Deferred, Effect } from "effect";
+import { actOf } from "./actor/act.js";
 import { runTalker, settled } from "./actor/talker.js";
 import type {
+  Act,
   Actor,
   AuthScheme,
   ConnectionDescriptor,
@@ -193,6 +195,11 @@ function answering<T extends object>(target: T): Answering<T> {
   }) as Answering<T>;
 }
 
+/** `actor` as its callers use it, with its stop, for a test without a registry. */
+export function acting(actor: Actor): Act & { stop(): Promise<void> } {
+  return { ...actOf(actor, (call) => call()), stop: async () => settled(actor.stop) };
+}
+
 // Fake Actor
 
 export interface FakeActorState {
@@ -216,29 +223,24 @@ export function makeFakeActor(cred: Credential): FakeActor {
   const actor: FakeActor = {
     state,
     operations: () => [],
-    async invoke(call: OperationCall): Promise<OperationResult> {
-      if (state.nextInvokeError !== null) {
-        const err = state.nextInvokeError;
-        state.nextInvokeError = null;
-        throw err;
-      }
-      state.invocations.push({ call, cred });
-      return { ok: true };
-    },
+    invoke: (call: OperationCall): Effect.Effect<OperationResult, Error> =>
+      Effect.suspend(() => {
+        if (state.nextInvokeError !== null) {
+          const err = state.nextInvokeError;
+          state.nextInvokeError = null;
+          return Effect.fail(err);
+        }
+        state.invocations.push({ call, cred });
+        return Effect.succeed({ ok: true });
+      }),
     pull: {
-      async address() {
-        await actor.invoke({ operation: "pull" });
-        return "me@x.io";
-      },
-      async list() {
-        await actor.invoke({ operation: "pull" });
-        return { refs: [] };
-      },
-      read: async () => [],
+      address: () => Effect.as(actor.invoke({ operation: "pull" }), "me@x.io"),
+      list: () => Effect.as(actor.invoke({ operation: "pull" }), { refs: [] }),
+      read: () => Effect.succeed([]),
     },
-    stop() {
+    stop: Effect.sync(() => {
       state.stopCount++;
-    },
+    }),
   };
 
   return actor;

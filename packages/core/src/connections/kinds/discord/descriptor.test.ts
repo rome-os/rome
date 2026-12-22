@@ -12,7 +12,7 @@
 
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
-import { driven, type DrivenTalker } from "../../test-fixtures.js";
+import { acting, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "../../message.js";
 import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
@@ -406,12 +406,14 @@ describe("discord descriptor shape", () => {
 
   it("exposes Discord REST through Act", async () => {
     const desc = makeDiscordDescriptor(deps);
-    const actor = desc.capabilities.actor!.build(validCred(), {
-      connectionId: "discord-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const actor = acting(
+      desc.capabilities.actor!.build(validCred(), {
+        connectionId: "discord-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     const request: ConnectionApiRequest = {
       method: "GET",
       path: "/users/@me",
@@ -432,12 +434,14 @@ describe("discord descriptor shape", () => {
     fakeState.apiResult = {
       response: { status: 401, headers: {}, body: { message: "Unauthorized" } },
     };
-    const actor = makeDiscordDescriptor(deps).capabilities.actor!.build(validCred(), {
-      connectionId: "discord-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const actor = acting(
+      makeDiscordDescriptor(deps).capabilities.actor!.build(validCred(), {
+        connectionId: "discord-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
 
     const request = actor.invoke({
       operation: "discord.api.request",

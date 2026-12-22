@@ -8,6 +8,7 @@ import type { ConnectionRegistry } from "../registry.js";
 import { registerConnectionTools } from "../tool.js";
 import { SHOPIFY_CALL_ACTION, SHOPIFY_TOOLS } from "./actions.js";
 import { createShopifyActor } from "./api.js";
+import { acting } from "../test-fixtures.js";
 
 const STORE = "acme.myshopify.com";
 const PATH = "/admin/api/2026-10/graphql.json";
@@ -23,7 +24,9 @@ const json = (data: unknown, status = 200) =>
 function setup(answer: (url: URL, init: RequestInit) => Promise<Response>, entries?: unknown[]) {
   const fetch = rs.fn(answer);
   rs.stubGlobal("fetch", fetch);
-  const act = createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" });
+  const act = acting(
+    createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" }),
+  );
   const actions = new ActionRegistryImpl();
   registerConnectionTools(actions, SHOPIFY_TOOLS, {
     find: () => entries ?? [{ id: "shopify-1", state: () => "working", act }],
@@ -140,7 +143,9 @@ describe("Shopify call", () => {
 
   it("hands a refused token to the connection, which renews it", async () => {
     setup(async () => json({ errors: "Invalid API key" }, 401));
-    const act = createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" });
+    const act = acting(
+      createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" }),
+    );
     await expect(
       act.invoke({ operation: "call", input: { ...query, host: STORE } }),
     ).rejects.toBeInstanceOf(CredentialRejected);
