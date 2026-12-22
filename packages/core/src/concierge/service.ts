@@ -87,7 +87,6 @@ import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
 import type { TaskSchedules } from "./task-schedule.js";
 import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
-import { joinHeaders } from "../core/sticky-headers.js";
 import { type ChatMemory, chatMemoryBlock, chatMemoryPath } from "./chat-memory.js";
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
@@ -975,9 +974,6 @@ export class ConciergeService {
     const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
     // The chat's working folders, where its tasks can work.
     lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
-    // The chat's memory, which the work started here follows.
-    const memory = await this.chatMemoryHeader(chat.id);
-    if (memory) lines.push(memory);
     if (chat.appId) lines.push(await this.appContext(chat.id, chat.appId, appPage, { visitor }));
     const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
       log.warn("follow-up check failed", {
@@ -992,18 +988,15 @@ export class ConciergeService {
 
   /**
    * What a Concierge turn in chat on a connection `chatId` opens with: the
-   * chat's working folders and memory, as a dashboard Concierge chat's
-   * turns open with theirs, so what its Settings hold reaches every turn
-   * there: one its platform's message starts, a task's report, a wake-up.
+   * chat's working folders, as a dashboard Concierge chat's turns open with
+   * theirs, so what its Settings hold reaches every turn there: one its
+   * platform's message starts, a task's report, a wake-up.
    * Null for any other chat.
    */
   async connectionTurnHeader(chatId: string): Promise<string | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (chat?.type !== "channel") return null;
-    return joinHeaders([
-      workingFoldersBlock(chat.id, chat.workingFolders ?? []),
-      await this.chatMemoryHeader(chat.id),
-    ]);
+    return workingFoldersBlock(chat.id, chat.workingFolders ?? []);
   }
 
   /**
@@ -1154,13 +1147,14 @@ export class ConciergeService {
   }
 
   /**
-   * The memory of the Concierge chat task chat `taskChatId` was started from,
-   * as the header the task's turns, and what is steered into them, open with,
-   * or null for no task chat. It is read as each goes to the model, so the
-   * task has it as it is now.
+   * The memory a turn of `agentName` in chat `chatId`, or what is steered into
+   * it, opens with: a Concierge turn's own chat's, a task's the chat's it was
+   * started from, and null for any other. It is read as each goes to the
+   * model, never while a message waits, so the turn has it as it is now.
    */
-  async taskChatMemoryHeader(taskChatId: string): Promise<string | null> {
-    const task = await this.deps.tasks.repo.findBySession(taskChatId);
+  async memoryHeader(agentName: string, chatId: string): Promise<string | null> {
+    if (isConciergeAgent(agentName)) return this.chatMemoryHeader(chatId);
+    const task = await this.deps.tasks.repo.findBySession(chatId);
     if (!task) return null;
     const source = (await this.deps.tasks.repo.getWithChat(task.id))?.conciergeChat.id;
     return source ? this.chatMemoryHeader(source) : null;

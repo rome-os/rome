@@ -54,7 +54,6 @@ import {
 } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
-import { chatMemoryPath } from "./chat-memory.js";
 import { appMainChatIdOf, isAppMainChat, mainChatIdOf } from "./main-chat.js";
 import { createConciergeOwners } from "./owners.js";
 import {
@@ -185,7 +184,7 @@ function pageOf(rows: Row[], place: Place, end: number, limit: number): MessageP
 const LOCAL_NOW = "Fri 20/11/2026 09:30 (Europe/Berlin)";
 
 /** The lines that open every Concierge turn's input in the main chat. */
-const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<working_folders chat="concierge"/>\n<chat_memory chat="concierge" path="memory/chats/concierge.md"/>\n<now>${LOCAL_NOW}</now>\n\n`;
+const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<working_folders chat="concierge"/>\n<now>${LOCAL_NOW}</now>\n\n`;
 
 /** What the Concierge has already said in its running turn, unless a test says it has not. */
 const ACKNOWLEDGEMENT: Row = {
@@ -4621,25 +4620,29 @@ describe("Concierge tools", () => {
       );
     });
 
-    it("shows a chat's memory file in its header and its tasks', as it is at each turn", async () => {
+    it("opens a chat's turns and its tasks' with its memory file, as it is when each is read", async () => {
       const s = setup();
       const { chatId } = JSON.parse(
         (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
       );
+      const own = (id: string) => s.service.memoryHeader("core:concierge", id);
       const none = '<chat_memory chat="concierge" path="memory/chats/concierge.md"/>';
-      expect(await s.service.taskChatMemoryHeader(chatId)).toBe(none);
+      expect(await own(CONCIERGE_CHAT)).toBe(none);
+      expect(await s.service.memoryHeader("core:main", chatId)).toBe(none);
       s.chatMemories.set(CONCIERGE_CHAT, "# Main chat\n\n- May merge my PRs once CI is green");
       const block =
         '<chat_memory chat="concierge" path="memory/chats/concierge.md">\n# Main chat\n\n- May merge my PRs once CI is green\n</chat_memory>';
+      expect(await own(CONCIERGE_CHAT)).toBe(block);
+      expect(await s.service.memoryHeader("core:main", chatId)).toBe(block);
+      // Another chat's file is not this one's, and a chat that is no task has none to read.
+      expect(await own(TOPIC_CHAT)).toBe(
+        '<chat_memory chat="topic-1" path="memory/chats/topic-1.md"/>',
+      );
+      expect(await s.service.memoryHeader("core:main", "plain-chat")).toBeNull();
+      // A message holds no copy, which would be old by the time it left the queue.
       expect(
         await s.service.turnHeader({ id: CONCIERGE_CHAT, name: "Concierge", main: true }),
-      ).toContain(block);
-      expect(await s.service.taskChatMemoryHeader(chatId)).toBe(block);
-      // Another chat's file is not this one's, and a chat that is no task has none to read.
-      expect(
-        await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false }),
-      ).toContain('<chat_memory chat="topic-1" path="memory/chats/topic-1.md"/>');
-      expect(await s.service.taskChatMemoryHeader("plain-chat")).toBeNull();
+      ).not.toContain("<chat_memory");
       // The Concierge's words to the task stay its own.
       await s.tool("chat_send", { chatId, text: "Also the tests" });
       expect(s.send.mock.lastCall?.[1]).toEqual({ text: "Also the tests" });
@@ -7525,10 +7528,10 @@ describe("Concierge chat", () => {
       owners,
     } as unknown as ConciergeDeps);
     expect(await service.turnHeader({ id: annMain, name: "Concierge", main: true })).toBe(
-      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>\n<working_folders chat="${annMain}"/>\n<chat_memory chat="${annMain}" path="${chatMemoryPath(annMain)}"/>`,
+      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>\n<working_folders chat="${annMain}"/>`,
     );
     expect(await service.turnHeader({ id: "concierge", name: "Concierge", main: true })).toBe(
-      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>\n<working_folders chat="concierge"/>\n<chat_memory chat="concierge" path="memory/chats/concierge.md"/>',
+      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>\n<working_folders chat="concierge"/>',
     );
     // The weekday and date are the chat owner's own, not the container's UTC
     // day: the guardian's zone, or a dashboard admin's own once reported.

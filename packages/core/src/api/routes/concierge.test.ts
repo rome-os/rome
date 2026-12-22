@@ -1074,7 +1074,9 @@ describe("chats on connections", () => {
     const concierge = service();
     const header = await concierge.connectionTurnHeader(thread);
     expect(header).toContain(`<working_folders chat="${thread}"/>`);
-    expect(header).toContain(`<chat_memory chat="${thread}" path="${chatMemoryPath(thread)}"/>`);
+    expect(await concierge.memoryHeader("core:concierge", thread)).toBe(
+      `<chat_memory chat="${thread}" path="${chatMemoryPath(thread)}"/>`,
+    );
     expect(await concierge.connectionTurnHeader("concierge")).toBeNull();
   });
 
@@ -1092,7 +1094,7 @@ describe("chats on connections", () => {
     expect(setup?.model).not.toBeNull();
     const row = await webchatRepo.getSession(thread);
     expect(row).toMatchObject({ largeModelSelection: setup?.model, largeModelSelectionBy: "auto" });
-    expect(setup?.opening).toContain(`<chat_memory chat="${thread}"`);
+    expect(setup?.opening).toContain(`<working_folders chat="${thread}"`);
     // Its owner's pick in Settings stays, whatever the default.
     await webchatRepo.updateSessionLargeModelSelection(thread, "openai/gpt-6.3-astra", "owner");
     expect((await concierge.connectionTurnSetup(thread))?.model).toBe("openai/gpt-6.3-astra");

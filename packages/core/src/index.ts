@@ -1893,10 +1893,10 @@ async function main() {
                 },
               })
             : null;
-        // A task's every turn opens with its chat's memory, one Rome starts
-        // itself, such as a scheduled run, included, and so does what is
-        // steered into one.
-        const memory = await concierge.taskChatMemoryHeader(romeSessionId).catch(() => null);
+        // A Concierge chat's every turn and its tasks' open with the chat's
+        // memory, one Rome starts itself, such as a wake-up, included, and so
+        // does what is steered into one.
+        const memory = await concierge.memoryHeader(agentName, romeSessionId).catch(() => null);
         return joinHeaders([connections, memory]);
       },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
