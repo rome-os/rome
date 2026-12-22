@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +80,7 @@ import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /** The icon column of every row, as wide as the Chat row's icon, so every name starts on one line. */
@@ -89,7 +93,8 @@ internal val ROW_SHAPE = RoundedCornerShape(14.dp)
  * app's icon or a chat on a connection's platform mark, those two with a small pin on their
  * corner) and its unread count at its end. Channels, Older and Archived open in place under the
  * list. A long press on a row offers Settings, Pin or Unpin, Rename, Archive and Delete (an app's main
- * chat and a chat on a connection Settings and Pin); on an archived one Unarchive and Delete.
+ * chat and a chat on a connection Settings and Pin); on an archived one Unarchive and Delete. On a
+ * pinned one the finger can move on from there, which moves the chat among the pinned ones ([PinDrag]).
  * The account row is last.
  */
 @Composable
@@ -186,10 +191,14 @@ internal fun ChatDrawer(
                     if (lastTop[0] != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
                     lastTop[0] = top
                 }
-                LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val movable = if (folded) emptyList() else current.filter { it.pinnedAt != null }.map { it.id }
+                val drag = rememberPinDrag(list, movable, actions::movePin)
+                LazyColumn(with(drag) { Modifier.fillMaxSize().pinDrag() }, state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (short) item(key = "header") { Column { header() } }
+                    val pins = drag.arrange(current).filter { it.pinnedAt != null }
                     val row: LazyListScope.(List<ConciergeChat>, Boolean) -> Unit = { list, isArchived ->
-                        items(list, key = { (if (isArchived) "a:" else "t:") + it.id }) { chat ->
+                        items(list, key = { if (isArchived) "a:${it.id}" else topicKey(it.id) }) { chat ->
+                            val lifted = !isArchived && drag.lifted == chat.id
                             TopicRow(
                                 chat = chat,
                                 selected = chat.id == currentId,
@@ -198,7 +207,10 @@ internal fun ChatDrawer(
                                 onOpen = { onOpen(chat.id) },
                                 onSettings = { onSettings(chat) },
                                 actions = actions,
-                                modifier = Modifier.animateItem(),
+                                pins = if (isArchived || folded) emptyList() else pins,
+                                lifted = lifted,
+                                onHold = { drag.hold(chat.id) },
+                                modifier = if (lifted) with(drag) { Modifier.liftedRow(chat.id) } else Modifier.animateItem(),
                             )
                         }
                     }
@@ -207,7 +219,7 @@ internal fun ChatDrawer(
                         row(TopicList.foldedRows(topics, currentId), false)
                         row(TopicList.foldedRows(archived, currentId), true)
                     } else {
-                        row(current, false)
+                        row(drag.arrange(current), false)
                         // No unread or running state on the group's row: its chats show theirs once it opens.
                         if (channels.isNotEmpty()) {
                             item(key = "channels") {
@@ -397,14 +409,27 @@ private fun TopicRow(
     onOpen: () -> Unit,
     onSettings: () -> Unit,
     actions: TopicActions,
+    /** The pinned chats in list order, which this one moves among when it is one of them. */
+    pins: List<ConciergeChat>,
+    /** The finger moves the row: it is a card over the others, with its menu closed. */
+    lifted: Boolean,
+    /** The long press that opened the menu may go on as a drag. */
+    onHold: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pinned = !archived && chat.pinnedAt != null
     val unread = (chat.unread ?: 0).takeIf { it > 0 && !selected } ?: 0
     val press = rememberPressPoint()
     var menu by remember { mutableStateOf(false) }
+    if (lifted) SideEffect { menu = false }
+    val place = pins.indexOfFirst { it.id == chat.id }
+    val moves = pinMoves(chat, pins, place, actions)
     val states = listOfNotNull(
-        stringResource(R.string.pinned).takeIf { pinned },
+        when {
+            place >= 0 && pins.size > 1 -> stringResource(R.string.pinned_place, place + 1, pins.size)
+            pinned -> stringResource(R.string.pinned)
+            else -> null
+        },
         if (unread > 0) pluralStringResource(R.plurals.unread_count, unread, unread) else null,
     )
     Box(modifier.notePress(press)) {
@@ -414,11 +439,15 @@ private fun TopicRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
-                .rowCard(selected)
-                .combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = { menu = true })
+                .rowCard(selected || lifted)
+                .combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = {
+                    menu = true
+                    onHold()
+                })
                 .semantics(mergeDescendants = true) {
                     this.selected = selected
                     if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
+                    if (moves.isNotEmpty()) customActions = moves
                 }
                 .padding(horizontal = 12.dp),
         ) {
@@ -436,6 +465,22 @@ private fun TopicRow(
         }
         PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, actions))
     }
+}
+
+/** A drag's moves for a screen reader, one place at a time; the menu leaves them out. */
+@Composable
+private fun pinMoves(chat: ConciergeChat, pins: List<ConciergeChat>, place: Int, actions: TopicActions): List<CustomAccessibilityAction> {
+    if (place < 0) return emptyList()
+    val up = stringResource(R.string.move_up)
+    val down = stringResource(R.string.move_down)
+    fun move(label: String, after: String?) = CustomAccessibilityAction(label) {
+        actions.movePin(chat.id, after)
+        true
+    }
+    return listOfNotNull(
+        if (place > 0) move(up, pins.getOrNull(place - 2)?.id) else null,
+        if (place < pins.lastIndex) move(down, pins[place + 1].id) else null,
+    )
 }
 
 /**
@@ -620,6 +665,13 @@ internal class TopicActions(
 
     fun rename(chat: ConciergeChat) {
         if (enabled) asking = Ask.Rename(chat)
+    }
+
+    /** Not held back while another action runs: a drop always takes, and the row is in its new place at once. */
+    fun movePin(chatId: String, after: String?) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (!workspace.movePin(chatId, after)) failed(R.string.move_failed)
+        }
     }
 
     fun archive(chat: ConciergeChat) = run {

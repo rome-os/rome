@@ -327,6 +327,10 @@
     <string name="pin_failed">置顶失败</string>
     <string name="unpin_failed">取消置顶失败</string>
     <string name="rename_failed">重命名失败</string>
+    <string name="move_failed">移动失败</string>
+    <string name="move_up">上移</string>
+    <string name="move_down">下移</string>
+    <string name="pinned_place">已置顶，第 %1$d 个，共 %2$d 个</string>
     <string name="archive_failed">归档失败</string>
     <string name="unarchive_failed">取消归档失败</string>
     <string name="delete_chat_failed">删除聊天失败</string>

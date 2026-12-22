@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
@@ -81,7 +83,7 @@ class Workspace(
 
     /**
      * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
-     * pinned or read): a read of the list that left before it is old, and is read again instead.
+     * pinned, moved or read): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
     private var listRead: Deferred<Result<Unit>>? = null
@@ -302,7 +304,8 @@ class Workspace(
                     if (changed != listChanged) continue
                     val (archived, active) = chats.partition { it.archived }
                     _archived.value = archived
-                    setChats(active)
+                    // It may hold the pins' order from before a move on its way: they stay as shown.
+                    setChats(if (pinMovesOut.isEmpty()) active else TopicList.pinnedAs(active, _chats.value.filter { it.pinnedAt != null }.map { it.id }))
                     if (loaded) keepLaunch()
                     break
                 }
@@ -859,7 +862,9 @@ class Workspace(
     suspend fun pinTopic(chatId: String, pinned: Boolean): Boolean {
         if (!changeTopic { api.pinChat(chatId, pinned) }) return false
         listChanged += 1
-        _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
+        val at = java.time.Instant.now().toString()
+        _chats.value = TopicList.repinned(_chats.value, chatId, pinned, at)
+        settledPins = TopicList.repinned(settledPins, chatId, pinned, at)
         scope.launch {
             delay(1_000)
             refreshChats()
@@ -874,6 +879,48 @@ class Workspace(
         _chats.value = _chats.value.map { if (it.id == chatId) it.copy(name = name) else it }
         refreshChats()
         return true
+    }
+
+    private val pinMoves = Mutex()
+    /** The pin moves the server has not answered, each a chat and the one it goes under, oldest first. */
+    private val pinMovesOut = mutableListOf<Pair<String, String?>>()
+    /** The list with only the answered moves in it, while others are out. */
+    private var settledPins = emptyList<ConciergeChat>()
+
+    /**
+     * Moves a pinned chat right under the pinned chat [after], or on top when null. The row moves
+     * now, and goes back when the server refuses. Moves reach the server one at a time, in the
+     * order they were made, since each names the chat above it.
+     */
+    suspend fun movePin(chatId: String, after: String?): Boolean {
+        val pins = _chats.value.filter { !it.main && it.pinnedAt != null }.map { it.id }
+        if (chatId !in pins || after == pins.getOrNull(pins.indexOf(chatId) - 1)) return true
+        if (pinMovesOut.isEmpty()) settledPins = _chats.value
+        val move = chatId to after
+        pinMovesOut += move
+        _chats.value = TopicList.moved(_chats.value, chatId, after)
+        var taken = false
+        try {
+            taken = pinMoves.withLock { changeTopic { api.movePin(chatId, after) } }
+        } finally {
+            // By identity: the same move may be out twice.
+            pinMovesOut.removeAt(pinMovesOut.indexOfFirst { it === move })
+            listChanged += 1
+            if (taken) {
+                settledPins = TopicList.moved(settledPins, chatId, after)
+            } else {
+                val settled = TopicList.pinnedAs(_chats.value, settledPins.filter { it.pinnedAt != null }.map { it.id })
+                _chats.value = pinMovesOut.fold(settled) { chats, (id, above) -> TopicList.moved(chats, id, above) }
+            }
+            // After a cancelled move too: the server may have taken it.
+            if (pinMovesOut.isEmpty()) {
+                settledPins = emptyList()
+                // A read meanwhile kept the order shown then, which may have been refused.
+                if (loaded) keepLaunch()
+                refreshChats()
+            }
+        }
+        return taken
     }
 
     private suspend fun changeTopic(request: suspend () -> Unit): Boolean = try {

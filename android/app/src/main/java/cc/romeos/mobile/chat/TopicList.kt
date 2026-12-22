@@ -57,6 +57,24 @@ object TopicList {
         return main + rest.subList(0, place) + moved + rest.subList(place, rest.size)
     }
 
+    /** The list once pinned chat [id] is moved right under the pinned chat [after], or on top when null; the same list when either is not pinned. */
+    fun moved(chats: List<ConciergeChat>, id: String, after: String?): List<ConciergeChat> {
+        val (pinned, others) = chats.partition { !it.main && it.pinnedAt != null }
+        val chat = pinned.firstOrNull { it.id == id } ?: return chats
+        val rest = pinned - chat
+        val place = if (after == null) 0 else rest.indexOfFirst { it.id == after } + 1
+        if (after != null && place == 0) return chats
+        val (main, topics) = others.partition { it.main }
+        return main + rest.subList(0, place) + chat + rest.subList(place, rest.size) + topics
+    }
+
+    /** The list with its pinned chats in the order of [ids]; one not in it, just pinned, goes on top. */
+    fun pinnedAs(chats: List<ConciergeChat>, ids: List<String>): List<ConciergeChat> {
+        val (pinned, others) = chats.partition { !it.main && it.pinnedAt != null }
+        val (main, topics) = others.partition { it.main }
+        return main + pinned.sortedBy { ids.indexOf(it.id) } + topics
+    }
+
     /** A chat just started here, listed ahead of the next read: under the pinned chats, where the newest chat goes. */
     fun added(chats: List<ConciergeChat>, chat: ConciergeChat): List<ConciergeChat> {
         val rest = chats.filter { it.id != chat.id }
