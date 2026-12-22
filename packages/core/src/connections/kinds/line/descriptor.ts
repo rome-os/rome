@@ -8,6 +8,7 @@ import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import { accountUrlOf, headerOf } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
@@ -299,9 +300,7 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
 function lineScheme(): AuthScheme {
   return {
     // A refused id and secret need the guardian to paste them again.
-    async renew() {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 

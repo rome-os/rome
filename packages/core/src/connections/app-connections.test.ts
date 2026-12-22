@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
 import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -70,9 +71,7 @@ function harness(
     connectionKind: "fake-docs",
     grant: "account",
     auth: {
-      async renew(credential) {
-        return credential;
-      },
+      renew: (credential) => Effect.succeed(credential),
     },
     reviveProfile: (profile) => ({
       displayName: String(profile.displayName),

@@ -20,7 +20,7 @@
 //      drives it over a TRANSIENT socket whose mutating auth state lives in
 //      setup memory only; the coroutine's return is the one durable write, so
 //      an abandoned or cancelled pairing leaves zero durable state. renew() is
-//      "needs-fix": a dead session can only be re-linked.
+//      refused: a dead session can only be re-linked.
 //
 // The Talker and the setup each run the link as one fiber, whose scope holds
 // the socket, the reconnect wait and the last save: stopping interrupts it.
@@ -45,6 +45,7 @@ import type { OpenWhatsAppSocket } from "./socket.js";
 import { WhatsAppAdapter } from "./whatsapp.js";
 import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import type { SetupFn, SetupView } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -81,13 +82,11 @@ export type WhatsAppSessionMaterial = WhatsAppAuthMaterial;
 
 /**
  * The `session` auth scheme: grant is driven by the setup attached
- * in `createWhatsAppDescriptor`. A linked session cannot renew without re-pairing, so renew() is "needs-fix".
+ * in `createWhatsAppDescriptor`. A linked session cannot renew without re-pairing.
  */
 export function whatsappSessionScheme(): AuthScheme {
   return {
-    async renew(): Promise<Credential | "needs-fix"> {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 

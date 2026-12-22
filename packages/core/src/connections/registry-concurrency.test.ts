@@ -10,7 +10,7 @@ import { createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { ConnectionsRepository } from "./repository.js";
 import { ConnectionRegistry } from "./registry.js";
-import { makePasteTalk } from "./test-fixtures.js";
+import { makePasteTalk, renewsWith } from "./test-fixtures.js";
 import type { Credential, GrantCustody } from "./types.js";
 
 // A macrotask flush: lets the queued mutation bodies (which run on microtasks
@@ -140,11 +140,13 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
       ...fx.descriptor,
       auth: {
         ...fx.descriptor.auth,
-        renew: () =>
-          new Promise<Credential>((resolve) => {
-            asked += 1;
-            answer = resolve;
-          }),
+        renew: renewsWith(
+          () =>
+            new Promise((resolve) => {
+              asked += 1;
+              answer = resolve;
+            }),
+        ),
       },
     });
     const conn = await registry.connect("fake-telegram");
@@ -194,10 +196,10 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
       ...fx.descriptor,
       auth: {
         ...fx.descriptor.auth,
-        renew: async () => {
+        renew: renewsWith(async () => {
           asked += 1;
           return { material: { token: "renewed" }, expiresAt: "never" };
-        },
+        }),
       },
       capabilities: {
         talker: {

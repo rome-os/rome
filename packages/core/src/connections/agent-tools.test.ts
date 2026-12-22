@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
 import { approvalOf, callTool, GUARDIAN_TURN } from "../apps/actions/agent-tool-contract.js";
 import type { ToolTurn } from "../apps/actions/agent-tool.js";
@@ -53,7 +54,7 @@ function operations(overrides: Partial<ConnectionToolDeps> = {}) {
   const connection = { id: "conn-slack", connectionKind: "slack", label: "slack" } as Connection;
   const registry = {
     all: rs.fn(() => [connection]),
-    getDescriptor: rs.fn(() => ({ label: "Slack", onDisconnect: async () => {} }) as never),
+    getDescriptor: rs.fn(() => ({ label: "Slack", onDisconnect: () => Effect.void }) as never),
     disconnect: rs.fn(async () => ({})),
   };
   // Access's record, which the wiring hands in.

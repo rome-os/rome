@@ -4,6 +4,7 @@ import type {
   CardActionEvent,
   EventMap,
   EventName,
+  HttpInstance,
   LarkChannel,
   LarkChannelError,
   NormalizedMessage as LarkMessage,
@@ -47,6 +48,9 @@ const FEISHU_MESSAGE_ID = /^om_[\w-]+$/;
 const CHAT_NAME_TIMEOUT_MS = 5_000;
 /** How long a failed name lookup stands before the next message retries it. */
 const CHAT_NAME_RETRY_MS = 10 * 60_000;
+/** How long Feishu may take to answer one request in full. The SDK sets no limit of
+ *  its own, and sends a long message as several requests. */
+const REQUEST_TIMEOUT_MS = 15_000;
 /** Feishu content types whose bot mention can be the whole message. */
 const TEXT_BEARING_CONTENT_TYPES: ReadonlySet<string> = new Set(["text", "post"]);
 
@@ -151,6 +155,7 @@ export const HEAR_EVERY_GROUP_MESSAGE = {
 /** The Lark SDK channel for app `config`. */
 export function createLarkChannel(config: FeishuConfig): LarkChannel {
   return larkSdk().createLarkChannel({
+    httpInstance: limitedHttp(),
     appId: config.appId,
     appSecret: config.appSecret,
     domain: config.domain === "lark" ? larkSdk().Domain.Lark : larkSdk().Domain.Feishu,
@@ -163,6 +168,34 @@ export function createLarkChannel(config: FeishuConfig): LarkChannel {
     loggerLevel: larkSdk().LoggerLevel.warn,
     policy: HEAR_EVERY_GROUP_MESSAGE,
   });
+}
+
+/** The SDK's HTTP client, where a request that is not fully answered within
+ *  {@link REQUEST_TIMEOUT_MS} fails. The SDK does not send it again, since
+ *  Feishu may have taken it. */
+function limitedHttp(): HttpInstance {
+  const http = larkSdk().defaultHttpInstance.create();
+  http.interceptors.request.use((config) => {
+    config.signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    return config;
+  });
+  http.interceptors.response.use(
+    // The SDK expects its own instance's answers: the body alone, or with the
+    // headers when a call asks for them.
+    (response) =>
+      "$return_headers" in response.config && response.config.$return_headers
+        ? { data: response.data, headers: response.headers }
+        : response.data,
+    (error) => {
+      if (!error?.config?.signal?.aborted) throw error;
+      // The SDK sends a request again unless it knows the failure for a timeout.
+      // It also logs the error, so a new one keeps the app secret out of the log.
+      throw Object.assign(new Error(`Feishu request timeout after ${REQUEST_TIMEOUT_MS} ms`), {
+        code: "ETIMEDOUT",
+      });
+    },
+  );
+  return http;
 }
 
 /**

@@ -84,7 +84,9 @@ const closed = (statusCode: number) => ({
 describe("whatsapp descriptor shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
     const scheme = createWhatsAppDescriptor({ syncSink: noSync }).auth;
-    await expect(scheme.renew(sessionCred())).resolves.toBe("needs-fix");
+    await expect(Effect.runPromise(scheme.renew(sessionCred()))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 
   it("feeds the store sink from the socket", async () => {

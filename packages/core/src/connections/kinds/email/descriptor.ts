@@ -35,6 +35,7 @@ import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
 import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected, GrantNotWanted } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -116,15 +117,12 @@ export interface EmailDescriptorDeps {
 /**
  * The `inbox` grant scheme. Grant is setup-driven: the generic
  * setup surface pumps `makeEmailSetup` and performs the terminal
- * grant; `renew()` always answers
- * "needs-fix" (a refused/rotated secret needs fresh provisioning, not a
- * headless renewal).
+ * grant. A refused or rotated secret needs fresh provisioning, not a
+ * headless renewal.
  */
 function emailInboxScheme(): AuthScheme {
   return {
-    async renew(): Promise<Credential | "needs-fix"> {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 

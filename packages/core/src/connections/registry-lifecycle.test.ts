@@ -6,6 +6,7 @@
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 
+import { Effect } from "effect";
 import { describe, it, expect, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
@@ -18,6 +19,8 @@ import {
   makePasteTalk,
   makeRenewableAct,
   makeRecordingSleep,
+  renewsWith,
+  takesBackWith,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
 import type { Credential, RuntimeKit } from "./types.js";
@@ -122,7 +125,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
     }
   });
 
-  // A "needs-fix" scheme refuses to renew the expired credential load kept, so
+  // A pasted scheme refuses to renew the expired credential load kept, so
   // the renewal pass breaks the grant.
   it("expired credential at load: a refused renewal on the pass breaks it", async () => {
     const { db, close } = createTestDb();
@@ -143,7 +146,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryA.giveGrant(connA.connectionKind, connA.id, "user", expiredCred);
       const connAId = connA.id;
 
-      // Registry B: load keeps it; the pass's renewal answers "needs-fix".
+      // Registry B: load keeps it; the pass's renewal is refused.
       const ledgerB = new DrizzleConnectionsRepository(db);
       const { descriptor: desc2 } = makeRenewableAct({ successCount: 0 });
       const registryB = new ConnectionRegistry({ repository: ledgerB });
@@ -448,7 +451,7 @@ describe("custody follows grant state", () => {
   });
 
   it("clears on degrade (an expired credential that can't renew)", async () => {
-    // A pre-expired credential over a scheme that always answers "needs-fix":
+    // A pre-expired credential over a scheme that always refuses:
     // load syncs it as it is, then the renewal pass is refused → degrades →
     // custody clears.
     const { db, close } = createTestDb();
@@ -548,9 +551,7 @@ describe("custody follows grant state", () => {
 });
 
 describe("disconnect takes back access at the platform", () => {
-  async function connected(
-    onDisconnect?: (grant: unknown, opts: { signal: AbortSignal }) => Promise<void>,
-  ) {
+  async function connected(takeBack?: (grant: unknown, signal: AbortSignal) => Promise<void>) {
     const { ledger, close } = makeLedger();
     const { descriptor, userCredential } = makeCustodyGrant();
     const taken: unknown[] = [];
@@ -560,11 +561,11 @@ describe("disconnect takes back access at the platform", () => {
     });
     registry.register({
       ...descriptor,
-      onDisconnect: async (grant, opts) => {
+      onDisconnect: takesBackWith(async (grant, signal) => {
         // The connection still exists while the kind takes its access back.
         taken.push({ grant, existed: registry.find("fake-oauth-provider").length });
-        await onDisconnect?.(grant, opts);
-      },
+        await takeBack?.(grant, signal);
+      }),
     });
     const conn = await registry.connect("fake-oauth-provider");
     await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
@@ -635,7 +636,7 @@ describe("disconnect takes back access at the platform", () => {
       registryA.register({
         ...descriptor,
         capabilities: { talker: { build: (cred) => makeFakeTalker(cred) } },
-        onDisconnect: () => new Promise<void>(() => {}),
+        onDisconnect: () => Effect.never,
       });
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
@@ -668,10 +669,10 @@ describe("disconnect takes back access at the platform", () => {
             },
           },
         },
-        onDisconnect: async ({ material }) => {
+        onDisconnect: takesBackWith(async ({ material }) => {
           taken.push(material);
           await answered;
-        },
+        }),
       });
       await registryB.load();
       registryB.startCapabilities();
@@ -738,8 +739,8 @@ describe("disconnect takes back access at the platform", () => {
 
   it("ends the connection when the kind does not answer within 6s in each try, says so, and stops the kind", async () => {
     const signals: AbortSignal[] = [];
-    const { registry, conn, close } = await connected((_grant, opts) => {
-      signals.push(opts.signal);
+    const { registry, conn, close } = await connected((_grant, signal) => {
+      signals.push(signal);
       return new Promise<never>(() => {});
     });
     rs.useFakeTimers();
@@ -778,11 +779,13 @@ describe("disconnect takes back access at the platform", () => {
       ...descriptor,
       auth: {
         ...descriptor.auth,
-        renew: () =>
-          new Promise<Credential>((resolve) => {
-            finishRenewal = resolve;
-            renewing();
-          }),
+        renew: renewsWith(
+          () =>
+            new Promise((resolve) => {
+              finishRenewal = resolve;
+              renewing();
+            }),
+        ),
       },
       capabilities: {
         talker: {
@@ -792,9 +795,9 @@ describe("disconnect takes back access at the platform", () => {
           },
         },
       },
-      onDisconnect: async ({ material }) => {
+      onDisconnect: takesBackWith(async ({ material }) => {
         taken.push(material);
-      },
+      }),
     });
     try {
       const conn = await registry.connect("fake-oauth-provider");
@@ -840,9 +843,9 @@ describe("disconnect takes back access at the platform", () => {
           },
         },
       },
-      onDisconnect: async () => {
+      onDisconnect: takesBackWith(async () => {
         events.push("taken back");
-      },
+      }),
     });
     try {
       const conn = await registry.connect("fake-oauth-provider");
@@ -875,7 +878,7 @@ describe("disconnect takes back access at the platform", () => {
           },
         },
       },
-      onDisconnect: async () => {},
+      onDisconnect: () => Effect.void,
     });
     try {
       const conn = await registry.connect("fake-oauth-provider");
@@ -920,9 +923,9 @@ describe("disconnect takes back access at the platform", () => {
           ? { actor: { build: (cred) => ({ ...makeFakeActor(cred), stop: actorStop }) } }
           : {}),
       },
-      onDisconnect: async () => {
+      onDisconnect: takesBackWith(async () => {
         events.push("taken back");
-      },
+      }),
     });
     const conn = await registry.connect("fake-oauth-provider");
     await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
@@ -1022,7 +1025,7 @@ describe("disconnect takes back access at the platform", () => {
           build: (cred) => ({ ...makeFakeTalker(cred), stop: () => new Promise(() => {}) }),
         },
       },
-      onDisconnect: () => new Promise<void>(() => {}),
+      onDisconnect: () => Effect.never,
     });
     const conn = await registry.connect("fake-oauth-provider");
     await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());

@@ -24,6 +24,7 @@ import type {
   WaMessageInput,
 } from "./whatsapp-sync.js";
 import {
+  ATTACHMENT_DOWNLOAD_TIMEOUT_MS,
   isAttachmentTooLargeError,
   readAttachmentByteStream,
   saveIncomingAttachmentPayloads,
@@ -31,6 +32,7 @@ import {
 
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { addAbortSignal, type Readable } from "node:stream";
 import { createLogger } from "../../../logger.js";
 import {
   ALL_ATTACHMENT_TYPES,
@@ -420,7 +422,8 @@ export class WhatsAppAdapter {
 
   /** Download a message's media into the profile. Baileys decrypts it from the
    *  `WAMessage` in `raw`, so a message without one keeps its attachments
-   *  unsaved. */
+   *  unsaved. The chat's later messages wait for it, so it fails after
+   *  {@link ATTACHMENT_DOWNLOAD_TIMEOUT_MS}. */
   readonly saveIncomingAttachments = Effect.fn("WhatsApp.saveIncomingAttachments")(function* (
     message: ChannelMessage,
   ): Effect.fn.Return<Attachment[], unknown> {
@@ -436,10 +439,16 @@ export class WhatsAppAdapter {
     }
 
     const data = yield* Effect.tryPromise({
-      try: async () =>
-        readAttachmentByteStream(await baileys().downloadMediaMessage(raw, "stream", {})),
+      try: async (signal) => {
+        const media = await baileys().downloadMediaMessage(raw, "stream", {});
+        // Baileys takes no signal and answers a decrypting stream that the HTTP
+        // response is piped into, so ending the download ends both here.
+        media.once("unpipe", (response: Readable) => response.destroy());
+        return readAttachmentByteStream(addAbortSignal(signal, media));
+      },
       catch: (error) => error,
     }).pipe(
+      Effect.timeout(ATTACHMENT_DOWNLOAD_TIMEOUT_MS),
       Effect.catchIf(isAttachmentTooLargeError, (error) => {
         log.warn("whatsapp attachment too large, skipping save", {
           messageId: message.messageId,

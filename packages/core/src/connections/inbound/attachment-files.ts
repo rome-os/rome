@@ -26,7 +26,8 @@ const EXTENSIONS_BY_MIME: Record<string, string> = {
 };
 
 export const MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024;
-const ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 120_000;
+/** How long the download of one attachment may take. */
+export const ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 120_000;
 const MAX_SAFE_PATH_SEGMENT_BYTES = 180;
 const MAX_SAFE_EXTENSION_BYTES = 24;
 

@@ -2,7 +2,7 @@
 // the platform's answer, retried while the platform cannot answer.
 
 import { Effect, Option, Schedule } from "effect";
-import { CredentialRejected } from "../errors.js";
+import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import type { Credential } from "../types.js";
 
 export type RenewalOutcome =
@@ -16,53 +16,34 @@ const RETRIES = 3;
 /** A renewal that has no answer by then counts as unavailable. */
 const ANSWER_LIMIT_MS = 30_000;
 
-/** Runs `renew`, the kind's renewer, until the platform answers. Only a
- *  "needs-fix" answer or a thrown {@link CredentialRejected} is a refusal.
- *  Any other throw could not reach the platform, and is tried again after
+/** Runs `renew`, the kind's renewer, until the platform answers. Only
+ *  {@link CredentialRejected} is a refusal. Any other failure, a throw
+ *  included, could not reach the platform, and is tried again after
  *  `firstWaitMs` (1 s in Rome: 1, 2, 4 s), while `wanted` holds. A renewal
  *  with no answer after the retries, or within 30 s, is unavailable. */
 export function renewal(
-  renew: () => Promise<Credential | "needs-fix">,
+  renew: () => Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>,
   firstWaitMs: number,
   wanted: () => boolean,
 ): Effect.Effect<RenewalOutcome> {
-  const attempt = Effect.flatMap(
-    // A renewer that throws before it returns a promise answers as one that
-    // rejects.
-    Effect.promise(() =>
-      Promise.resolve()
-        .then(renew)
-        .then(
-          (value) => ({ value }),
-          (error: unknown) => ({ error }),
-        ),
+  return Effect.suspend(renew).pipe(
+    // A bug in a renewer says nothing about the credential.
+    Effect.catchDefect((cause) =>
+      Effect.fail(new RenewalUnavailable({ message: errMsg(cause), cause })),
     ),
-    (tried): Effect.Effect<RenewalOutcome, unknown> => {
-      if (!("value" in tried)) {
-        if (tried.error instanceof CredentialRejected) {
-          return Effect.succeed({
-            answer: "refused",
-            reason: errMsg(tried.error.cause ?? tried.error),
-          });
-        }
-        return Effect.fail(tried.error);
-      }
-      if (tried.value === "needs-fix") {
-        return Effect.succeed({ answer: "refused", reason: "the platform asks for a new sign-in" });
-      }
-      return Effect.succeed({ answer: "renewed", credential: tried.value });
-    },
-  );
-  return attempt.pipe(
     // Once nothing waits for the answer, no further request is made.
     Effect.retry({
       schedule: Schedule.exponential(firstWaitMs),
       times: RETRIES,
-      while: () => wanted(),
+      while: (error) => error instanceof RenewalUnavailable && wanted(),
     }),
-    Effect.catch((err: unknown) =>
-      Effect.succeed<RenewalOutcome>({ answer: "unavailable", reason: errMsg(err) }),
-    ),
+    Effect.match({
+      onSuccess: (credential): RenewalOutcome => ({ answer: "renewed", credential }),
+      onFailure: (error): RenewalOutcome =>
+        error instanceof CredentialRejected
+          ? { answer: "refused", reason: errMsg(error.cause ?? error) }
+          : { answer: "unavailable", reason: error.message },
+    }),
     Effect.timeoutOption(ANSWER_LIMIT_MS),
     Effect.map(
       Option.getOrElse(

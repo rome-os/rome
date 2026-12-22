@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { CredentialRejected } from "../connections/errors.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import {
   ACCOUNT_KINDS,
@@ -119,10 +121,11 @@ describe("registerBuiltinConnections", () => {
       material: { accessToken: "ya29.old", refreshToken: "1//refresh" },
       expiresAt: new Date(0),
     };
-    await expect(registered.get("github")!.auth.renew(expired)).resolves.toBe("needs-fix");
+    const renew = (kind: string) => Effect.runPromise(registered.get(kind)!.auth.renew(expired));
+    await expect(renew("github")).rejects.toBeInstanceOf(CredentialRejected);
     expect(fetchMock).not.toHaveBeenCalled();
     for (const provider of ["google", "shopify"]) {
-      await expect(registered.get(provider)!.auth.renew(expired)).resolves.toMatchObject({
+      await expect(renew(provider)).resolves.toMatchObject({
         material: { accessToken: "test-new", refreshToken: "test-refresh" },
       });
     }

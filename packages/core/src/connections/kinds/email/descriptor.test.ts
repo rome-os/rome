@@ -9,6 +9,7 @@
 //   4. end-to-end over the real ConnectionRegistry: a bad-signature deposit
 //      leaves the inbox grant and the connection as they were.
 
+import { Effect } from "effect";
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -156,9 +157,11 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 });
 
 describe("email descriptor shape", () => {
-  it("renew() always answers fix", async () => {
+  it("renew() always refuses", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    await expect(desc.auth.renew(validCred())).resolves.toBe("needs-fix");
+    await expect(Effect.runPromise(desc.auth.renew(validCred()))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 });
 
