@@ -343,7 +343,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           let fault: ((err: CredentialRejected) => void) | null = null;
           /** What runs while the talker runs: stop ends it. */
           let scope: Scope.Closeable | null = null;
-          const inBackground = (effect: Effect.Effect<void>) => {
+          const inBackground = (effect: Effect.Effect<unknown, unknown>) => {
             if (scope) void run(Effect.asVoid(Effect.forkIn(effect, scope)));
           };
 
