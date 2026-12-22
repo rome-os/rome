@@ -585,7 +585,7 @@ class WorkspaceLifecycleTest {
         task.composer.open()
         waitFor { task.composer.ready }
         task.composer.files.picked = listOf(PickedFile(OutgoingFile("a.txt", "text/plain", file), ""))
-        space.closeTask()
+        space.back()
         // The outgoing composer is still in the exit animation.
         task.composer.open()
         task.composer.files.picked = emptyList()
@@ -735,7 +735,7 @@ class WorkspaceLifecycleTest {
         // While the preview shows: a task card opens and closes, the Agent page too.
         space.openTask("task-1")
         space.openAgentPage(AgentTab.Tasks)
-        space.closeTask()
+        space.back()
         space.closeAgentPage()
         delay(300)
         assertTrue(requests.isEmpty())
@@ -763,7 +763,7 @@ class WorkspaceLifecycleTest {
         delay(800)
         assertFalse(requests.any { it.url.encodedPath == MAIN_READ })
         // The task closes: the Chat shows, opens and reads.
-        space.closeTask()
+        space.back()
         waitFor { requests.any { it.url.encodedPath == MAIN_READ } }
         assertTrue(count(MAIN_PAGE) >= 2)
         space.close()

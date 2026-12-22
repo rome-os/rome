@@ -108,6 +108,10 @@ internal fun ChatDrawer(
     onSettings: (ConciergeChat) -> Unit = {},
     /** The open Rome's release: its row offers a newer one, and shows a background upgrade. */
     romeUpdate: InstanceUpdater? = null,
+    /** The Apps row, the guardian's only: opens the Apps page. */
+    onApps: () -> Unit = {},
+    /** The Apps page is the page on screen. */
+    appsSelected: Boolean = false,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -148,6 +152,15 @@ internal fun ChatDrawer(
                     unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
                     onClick = { main?.let { onOpen(it.id) } },
                 ) { tint -> Icon(RomeIcons.Chat, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+                // The guardian has the whole dashboard, its apps included.
+                if (workspace.account.collectAsStateWithLifecycle().value?.guardian == true) {
+                    DrawerItem(
+                        title = stringResource(R.string.apps),
+                        selected = appsSelected,
+                        unread = 0,
+                        onClick = onApps,
+                    ) { tint -> Icon(RomeIcons.Apps, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+                }
                 Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
                 TopicsHeader(
                     folded = folded,

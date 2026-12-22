@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import cc.romeos.mobile.apps.RecentApps
 import cc.romeos.mobile.auth.AuthError
 import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudAuth
@@ -27,6 +28,7 @@ import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
+import cc.romeos.mobile.ui.AppWebView
 import cc.romeos.mobile.ui.DiagramRenderer
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
@@ -387,6 +389,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         DraftStore.removeAll(draftRoot, workingAttachments)
         TranscriptCache.removeAll(transcriptRoot)
         val app = getApplication<Application>()
+        // The apps it opened, and what their pages kept.
+        RecentApps.removeAll(app)
+        AppWebView.forgetAll()
         val images = SingletonImageLoader.get(app)
         viewModelScope.launch(Dispatchers.IO) {
             ImageAuth.forget(app, images)

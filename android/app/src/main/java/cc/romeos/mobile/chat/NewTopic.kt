@@ -28,15 +28,16 @@ object BlankChat {
 /** The apps Choose app offers. */
 object AppChoice {
     /**
-     * Running, with a page, and shown in the launcher, by name, filtered by `search`. iOS puts
-     * the apps last opened on the phone first; Android opens no apps yet.
+     * Running, with a page, and shown in the launcher, filtered by `search`: the ones opened last
+     * on this phone first (`recent`, newest first), then by name.
      */
-    fun offered(apps: List<InstalledApp>, search: String = ""): List<InstalledApp> {
+    fun offered(apps: List<InstalledApp>, search: String = "", recent: List<String> = emptyList()): List<InstalledApp> {
         val query = search.trim().lowercase()
+        val rank = recent.withIndex().associate { (index, id) -> id to index }
         return apps
             .filter { it.fullHref != null && it.inLauncher }
             .filter { query.isEmpty() || it.name.lowercase().contains(query) || it.id.lowercase().contains(query) }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .sortedWith(compareBy<InstalledApp> { rank[it.id] ?: Int.MAX_VALUE }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 }
 

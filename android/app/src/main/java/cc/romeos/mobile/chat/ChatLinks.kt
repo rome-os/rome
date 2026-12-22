@@ -76,6 +76,12 @@ sealed interface ChatLink {
     /** A task chat, by its id: the Concierge's task link (`TaskLinks`). */
     data class Task(val chatId: String) : ChatLink
 
+    /**
+     * One of the Rome's apps, full screen. `page` is the link on the instance, for when the app
+     * cannot be found; `start`, the app's own page the link names, when it names one past its first.
+     */
+    data class App(val id: String, val page: String?, val start: String? = null) : ChatLink
+
     /** Another site, `mailto:` and the like: as the system opens it. */
     data object Other : ChatLink
 }
@@ -169,16 +175,22 @@ object ChatLinks {
         val scheme = Regex("^([A-Za-z][A-Za-z0-9+.-]*):").find(link)?.groupValues?.get(1)?.lowercase()
         val path: String
         val page: String?
+        val encoded: String
+        val tail: String
         when (scheme) {
             null -> {
                 if (!link.startsWith("/") || link.startsWith("//")) return ChatLink.Other
-                path = decode(link.substringBefore('#').substringBefore('?'))
+                encoded = link.substringBefore('#').substringBefore('?')
+                tail = link.substring(encoded.length)
+                path = decode(encoded)
                 page = origin?.takeIf { home != null }?.trimEnd('/')?.plus(link)
             }
             "http", "https" -> {
                 val url = link.toHttpUrlOrNull() ?: return ChatLink.Other
                 if (home == null || url.scheme != home.scheme || url.host != home.host || url.port != home.port) return ChatLink.Other
-                path = decode(url.encodedPath)
+                encoded = url.encodedPath
+                tail = (url.encodedQuery?.let { "?$it" } ?: "") + (url.encodedFragment?.let { "#$it" } ?: "")
+                path = decode(encoded)
                 page = link
             }
             "file" -> {
@@ -189,10 +201,29 @@ object ChatLinks {
             }
             else -> return ChatLink.Other
         }
+        app(encoded)?.let { (id, rest) ->
+            val start = if (rest.isEmpty() || origin == null || home == null) null else cc.romeos.mobile.apps.AppLinks.startUrl(origin, id, rest + tail)
+            return ChatLink.App(id, page, start)
+        }
         (routeFile(path) ?: diskFile(path))?.let { return ChatLink.File(it) }
         val first = path.split('/').getOrNull(1)
         if (first in DISK_ROOTS) return ChatLink.UnopenableFile
         return page?.let(ChatLink::Page) ?: ChatLink.Other
+    }
+
+    /**
+     * The app a path on the instance opens, `/apps/<id>` or `/full/apps/<id>`, and the rest of
+     * the path after its id, percent-encoded: a page of the app. `path` is percent-encoded.
+     */
+    private fun app(path: String): Pair<String, String>? {
+        val parts = path.trimEnd('/').split('/').drop(1)
+        val at = when {
+            parts.size >= 2 && parts[0] == "apps" -> 1
+            parts.size >= 3 && parts[0] == "full" && parts[1] == "apps" -> 2
+            else -> return null
+        }
+        val id = decode(parts[at]).takeIf { it.isNotEmpty() } ?: return null
+        return id to parts.drop(at + 1).joinToString("/")
     }
 
     /** The first folder of a path that is on a disk, never a page of the dashboard. */
