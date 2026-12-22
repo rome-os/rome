@@ -44,6 +44,7 @@ import type {
   GrantName,
   ProfileDisplay,
   ProfileRecord,
+  RuntimeKit,
 } from "../types.js";
 
 // Per-kind grant-profile schemas. Rome Cloud's redeem hands over a RAW JSON
@@ -244,7 +245,10 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
 /** Each provider's Core-only Actor, so approval-gated operations (mail sends,
  *  Notion trash and comments) and each service's call rules can't be bypassed.
  *  GitHub's token also goes to its token file, for `gh` and `git`. */
-const CORE_ONLY_ACTORS: Record<OAuthProvider, (credential: Credential) => Actor> = {
+const CORE_ONLY_ACTORS: Record<
+  OAuthProvider,
+  (credential: Credential, kit: Pick<RuntimeKit, "connectionId">) => Actor
+> = {
   github: createGithubActor,
   github_app: createGithubActor,
   google: createGmailActor,
@@ -252,6 +256,9 @@ const CORE_ONLY_ACTORS: Record<OAuthProvider, (credential: Credential) => Actor>
   notion: createNotionActor,
   shopify: createShopifyActor,
 };
+
+/** The providers whose Actor can pull. */
+const PULLS: ReadonlySet<OAuthProvider> = new Set(["google"]);
 
 /** Human-facing provider labels for the setup's success view. */
 const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
@@ -414,6 +421,8 @@ export function makeOAuthProviderDescriptor(
     ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    capabilities: { actor: { build: CORE_ONLY_ACTORS[provider] } },
+    capabilities: {
+      actor: { build: CORE_ONLY_ACTORS[provider], ...(PULLS.has(provider) ? { pulls: true } : {}) },
+    },
   };
 }

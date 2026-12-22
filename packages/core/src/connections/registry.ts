@@ -1306,20 +1306,32 @@ class ConnectionImpl implements Connection {
   }
 
   private actWrapper(slot: CapabilitySlot, epoch: Epoch): Act {
+    const guarded = async <T>(call: () => Promise<T>): Promise<T> => {
+      this.assertLive(epoch);
+      try {
+        return await call();
+      } catch (err) {
+        this.handleThrownFault(slot, err, epoch);
+        throw err;
+      }
+    };
+    const { pull } = epoch.instance as Actor;
     return {
       operations: () => {
         this.assertLive(epoch);
         return (epoch.instance as Actor).operations();
       },
-      invoke: async (call: OperationCall): Promise<OperationResult> => {
-        this.assertLive(epoch);
-        try {
-          return await (epoch.instance as Actor).invoke(call);
-        } catch (err) {
-          this.handleThrownFault(slot, err, epoch);
-          throw err;
-        }
-      },
+      invoke: (call: OperationCall): Promise<OperationResult> =>
+        guarded(() => (epoch.instance as Actor).invoke(call)),
+      ...(pull
+        ? {
+            pull: {
+              ...pull,
+              list: (ask) => guarded(() => pull.list(ask)),
+              read: (ids, signal, opts) => guarded(() => pull.read(ids, signal, opts)),
+            },
+          }
+        : {}),
     };
   }
 

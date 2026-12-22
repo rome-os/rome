@@ -123,7 +123,10 @@ it("forwards a downloaded Gmail part only once after approval, without putting b
     },
   });
   register(
-    createGmailActor({ material: { accessToken: "test-token" }, expiresAt: "never" }).invoke,
+    createGmailActor(
+      { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { connectionId: "gmail" },
+    ).invoke,
   );
   const bytes = Buffer.from("test attachment: 附件");
   const data = bytes.toString("base64url");

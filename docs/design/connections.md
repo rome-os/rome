@@ -48,6 +48,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
 | Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
 | Source | One place that can be watched through a connection, such as a mailbox. |
+| Pull | Asking a connection what its account holds in a stretch of time, and for the content of each thing by id, such as the mail of the last two days. Rome asks, where a watch tells Rome. |
 | Suggestion | The one thing a kind suggests turning on once an account of it is connected: following it, such as Gmail's inbox, or a task that runs each day, such as a health summary. Rome shows it once, as a card in the Concierge chat, and a press turns it on without asking the model. The card lists no examples: its note may name one thing to say once it is on. A device declares its capabilities' suggestions in its report. |
 | Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. Rome sends them as a message of its own, once per account, when no suggestion card shows. |
 | About | What a kind lets the agent do, one line each, as the kind's page shows it, with a note on how the access is given and taken back where the kind has one, such as Gmail's "Rome never changes, labels or deletes your mail". A bot's lines name its account once the account is known. Core writes it in the reader's language: the one the request's `Accept-Language` names, else the guardian's language, else English. |
@@ -68,7 +69,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Behavior at the edges
 
-1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, and what can be watched with each watched event. Not yet true.
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, what can be watched with each watched event, and what an account holds, by [pull](../architecture/pull.md). Not yet true.
 2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.

@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import type { Action } from "../apps/actions/types.js";
+import { createGmailActor } from "./gmail/api.js";
+import { gmailUsageOf } from "./gmail/usage.js";
+import {
+  PULL_LIST_ACTION,
+  PULL_READ_ACTION,
+  PULL_SOURCES_ACTION,
+  registerPullActions,
+} from "./pull-actions.js";
+import type { ConnectionRegistry } from "./registry.js";
+import type { Actor } from "./types.js";
+
+let connectionId = "";
+let act: Actor;
+let refuse: number | null;
+let fetched: string[];
+
+beforeEach(() => {
+  connectionId = crypto.randomUUID();
+  act = createGmailActor(
+    { material: { accessToken: "test-token" }, expiresAt: "never" },
+    { connectionId },
+  );
+  refuse = null;
+  fetched = [];
+  rs.stubGlobal("fetch", async (url: URL) => {
+    if (url.pathname.endsWith("/profile")) return Response.json({ emailAddress: "me@x.io" });
+    if (refuse !== null && fetched.length >= refuse)
+      return Response.json({}, { status: refuse === 0 ? 500 : 429 });
+    const id = url.pathname.split("/").at(-1) ?? "";
+    fetched.push(id);
+    return Response.json({ id, internalDate: "1000", payload: { headers: [] } });
+  });
+});
+afterEach(() => {
+  rs.unstubAllGlobals();
+});
+
+function run(name: string, args: Record<string, unknown>, broken = false) {
+  const actions = new Map<string, Action>();
+  registerPullActions({ register: (action) => void actions.set(action.config.name, action) }, {
+    all: () => [
+      {
+        id: connectionId,
+        connectionKind: "google",
+        state: () => (broken ? "broken" : "working"),
+        act: broken ? null : act,
+      },
+      { id: "chat", connectionKind: "telegram", state: () => "working", act: null },
+    ],
+    getDescriptor: (kind: string) =>
+      kind === "google"
+        ? { label: "Gmail", capabilities: { actor: { pulls: true } } }
+        : { label: "Telegram", capabilities: {} },
+    grantOf: async () => ({ profile: { email: "Me@x.io" } }),
+  } as unknown as ConnectionRegistry);
+  return actions.get(name)!.execute(args);
+}
+const ids = (count: number) => Array.from({ length: count }, (_, index) => `m${index}`);
+
+describe("pull actions", () => {
+  it("lists a broken connection as a source that does not work", async () => {
+    expect(await run(PULL_SOURCES_ACTION, {}, true)).toEqual({
+      status: "ok",
+      data: {
+        sources: [
+          { connectionId, kind: "google", label: "Gmail", account: "me@x.io", working: false },
+        ],
+      },
+    });
+    const read = await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] }, true);
+    expect(read).toMatchObject({ status: "error", error: expect.stringMatching(/^not_working:/) });
+  });
+
+  it("holds a background read off near the limit while a new mail is read at once", async () => {
+    gmailUsageOf(connectionId).add(3_900);
+    const held = await run(PULL_READ_ACTION, { connectionId, ids: ids(30) });
+    expect(held).toMatchObject({ status: "ok", data: { items: [], left: ids(30) } });
+    expect((held as { data: { waitMs: number } }).data.waitMs).toBeGreaterThan(50_000);
+    expect(fetched).toEqual([]);
+
+    const arrived = await act.invoke({
+      operation: "read",
+      input: { path: "/gmail/v1/users/me/messages/new", query: { format: "metadata" } },
+    });
+    expect(arrived).toMatchObject({ status: 200 });
+    expect(fetched).toEqual(["new"]);
+  });
+
+  it("counts every Gmail call of the connection, and stops when they reach the line", async () => {
+    gmailUsageOf(connectionId).add(3_500);
+    const answer = await run(PULL_READ_ACTION, { connectionId, ids: ids(50) });
+    // 3,500 used leaves room for two groups of ten at 20 units each.
+    expect(answer).toMatchObject({ data: { left: ids(50).slice(20) } });
+    expect(fetched).toEqual(ids(20));
+  });
+
+  it("keeps what it read when Gmail refuses more", async () => {
+    refuse = 10;
+    const answer = await run(PULL_READ_ACTION, { connectionId, ids: ids(12) });
+    expect(answer).toMatchObject({ data: { overLimit: true, left: ["m10", "m11"] } });
+    expect((answer as { data: { items: unknown[] } }).data.items).toHaveLength(10);
+  });
+
+  it("fails, and does not answer an empty mailbox, when Gmail cannot be read", async () => {
+    refuse = 0;
+    const window = { since: "2026-12-20T00:00:00Z", until: "2026-12-21T00:00:00Z" };
+    for (const answer of [
+      await run(PULL_LIST_ACTION, { connectionId, ...window }),
+      await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] }),
+    ])
+      expect(answer).toEqual({ status: "error", error: "Gmail could not be read: HTTP 500" });
+  });
+});

@@ -20,3 +20,4 @@ Browse by surface:
 - [`observability.md`](observability.md) — The OTEL → Collector → ClickHouse pipeline, required telemetry attributes, and the dev-vs-prod topology split.
 
 - [Source records](source-records.md) — bounded mail metadata shared by Following and Dream, independent of alert consent.
+- [Pull](pull.md) — How Rome reads what a service holds now, in one shape, and how background reads leave room for new mail.

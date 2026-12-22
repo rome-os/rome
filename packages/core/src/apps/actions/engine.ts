@@ -168,6 +168,11 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:gmail_download_attachment",
   "core:source_records_query",
   "core:source_record_detail",
+  // Pulling from a connection (connections/pull-actions.ts). Only main holds the
+  // credentials, and sees all of an account's use of its limit.
+  "core:pull_sources",
+  "core:pull_list",
+  "core:pull_read",
   "core:gmail_send",
   // Asking Rome Cloud's Google gateway for the mailbox's new-mail announcements
   // (connections/gmail/watch.ts). It uses the Google connection main holds.
