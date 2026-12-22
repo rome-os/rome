@@ -197,28 +197,63 @@ describe("the LinkedIn talker", () => {
     expect(asked).toBe(1);
   });
 
-  it("finishes storing a thread it is stopped in the middle of", async () => {
-    let stored = () => {};
-    const synced: string[] = [];
-    const { time, talker, start } = talkerOn(
-      fakeOpencli(async (args) =>
-        args[1] === "inbox"
-          ? ok([{ thread_id: "t1", thread_url: "https://www.linkedin.com/messaging/thread/t1/" }])
-          : ok([{ thread_id: "t1", message_id: "m1" }]),
-      ),
-      {
-        getThreadCursors: async () => new Map(),
-        upsertThreads: async () => {},
-        upsertMessages: () => new Promise<void>((resolve) => (stored = resolve)),
-        markThreadSynced: async (threadId) => void synced.push(threadId),
-      },
-    );
-    start();
-    await advance(time, 0);
-    const stopped = talker.stop();
-    stored();
-    await stopped;
-    expect(synced).toEqual(["t1"]);
+  describe("stopped in the middle of a store write", () => {
+    /** A talker stopped while the store call `write` is pending. Answers the
+     *  store calls made and commands asked for, once it has stopped. */
+    async function stopDuring(write: string) {
+      const calls: string[] = [];
+      const commands: string[] = [];
+      let finish = () => {};
+      const call = (name: string, answer?: unknown) => (): Promise<never> => {
+        calls.push(name);
+        return name === write
+          ? new Promise((resolve) => (finish = () => resolve(answer as never)))
+          : Promise.resolve(answer as never);
+      };
+      const thread = {
+        thread_id: "t1",
+        thread_url: "https://www.linkedin.com/messaging/thread/t1/",
+      };
+      const answers: Record<string, unknown> = {
+        inbox: [thread],
+        "thread-snapshot": [{ thread_id: "t1", message_id: "m1" }],
+        "thread-participants": [{ thread_id: "t1", participant_id: "ACoAAda", is_self: false }],
+      };
+      const { time, talker, start } = talkerOn(
+        fakeOpencli(async (args) => {
+          commands.push(args[1]!);
+          return ok(answers[args[1]!]);
+        }),
+        {
+          getThreadCursors: call("cursors", new Map()),
+          upsertThreads: call("threads"),
+          upsertMessages: call("messages"),
+          markThreadSynced: call("synced"),
+          replaceThreadParticipantMembership: call("membership"),
+          getParticipantProfileSyncStates: call("profile-states", new Map()),
+          upsertParticipantProfile: call("profile"),
+          recordParticipantProfileSyncFailure: call("profile-failure"),
+        },
+      );
+      start();
+      await advance(time, 0);
+      expect(calls.at(-1)).toBe(write);
+      const stopped = talker.stop();
+      finish();
+      await stopped;
+      return { calls, commands };
+    }
+
+    it("finishes a snapshot it has read, and asks for nothing more", async () => {
+      const { calls, commands } = await stopDuring("messages");
+      expect(calls).toEqual(["cursors", "threads", "messages", "synced"]);
+      expect(commands).toEqual(["inbox", "thread-snapshot"]);
+    });
+
+    it("finishes a membership it has read, with its members' profiles", async () => {
+      const { calls } = await stopDuring("membership");
+      expect(calls.slice(-3)).toEqual(["membership", "profile-states", "profile"]);
+    });
   });
 
   describe("sending a reply", () => {

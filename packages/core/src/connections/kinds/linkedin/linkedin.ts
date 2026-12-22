@@ -24,11 +24,13 @@ import {
   describeCause,
   OpencliAuthError,
   type OpencliError,
+  type OpencliResult,
   parseInbox,
   parseThreadParticipants,
   parseThreadSnapshot,
   type LinkedInInboxRow,
   type RunOpencli,
+  type RunOpencliOptions,
   whoami,
 } from "./linkedin-cli.js";
 import {
@@ -216,10 +218,13 @@ export class LinkedInInboxPoller {
   }
 
   /** One poll: list the inbox, upsert the listing, snapshot stale threads.
-   *  Public as the unit-test entry point; {@link run} makes the production ones. */
+   *  Public as the unit-test entry point; {@link run} makes the production ones.
+   *
+   *  Interrupting it ends the opencli command in flight, or the next one, and
+   *  never comes between store writes: a listing or membership read that is
+   *  only half stored looks fresh, and would not be read again. */
   readonly pollOnce = Effect.gen({ self: this }, function* () {
-    const rows = yield* askOpencli(
-      this.opencli,
+    const rows = yield* this.#ask(
       ["linkedin", "inbox", "--limit", String(this.inboxLimit)],
       parseInbox,
     );
@@ -260,15 +265,23 @@ export class LinkedInInboxPoller {
     if (batch.length > 0) {
       log.info("linkedin threads synced", { threads: batch.length });
     }
-  });
+  }).pipe(Effect.uninterruptible);
+
+  /** The part of a poll that an interrupt ends. */
+  #ask<A>(
+    args: string[],
+    parse: (result: OpencliResult) => A,
+    opts?: RunOpencliOptions,
+  ): Effect.Effect<A, OpencliError> {
+    return Effect.interruptible(askOpencli(this.opencli, args, parse, opts));
+  }
 
   readonly #snapshotThread = Effect.fnUntraced(function* (
     this: LinkedInInboxPoller,
     row: LinkedInInboxRow,
     cursor: LinkedInThreadCursor | undefined,
   ): Effect.fn.Return<void, OpencliError | LinkedInMirrorFailed> {
-    const messages = yield* askOpencli(
-      this.opencli,
+    const messages = yield* this.#ask(
       [
         "linkedin",
         "thread-snapshot",
@@ -280,17 +293,6 @@ export class LinkedInInboxPoller {
       parseThreadSnapshot,
       { timeoutMs: SNAPSHOT_TIMEOUT_MS },
     );
-    // Finished even when stopped: the listing has moved the thread's watermark
-    // already, so a half-written snapshot would not be read again.
-    yield* Effect.uninterruptible(this.#storeSnapshot(row, messages));
-    yield* this.#syncThreadParticipants(row, cursor);
-  });
-
-  readonly #storeSnapshot = Effect.fnUntraced(function* (
-    this: LinkedInInboxPoller,
-    row: LinkedInInboxRow,
-    messages: ReturnType<typeof parseThreadSnapshot>,
-  ) {
     yield* mirror(() =>
       this.sink.upsertMessages(
         messages.map((m) => ({
@@ -318,6 +320,7 @@ export class LinkedInInboxPoller {
       }),
     );
     yield* this.#syncMessageProfiles(messages);
+    yield* this.#syncThreadParticipants(row, cursor);
   });
 
   readonly #syncMessageProfiles = Effect.fnUntraced(function* (
@@ -374,8 +377,7 @@ export class LinkedInInboxPoller {
       return;
     }
 
-    const participants = yield* askOpencli(
-      this.opencli,
+    const participants = yield* this.#ask(
       ["linkedin", "thread-participants", "--thread-url", row.threadUrl],
       parseThreadParticipants,
       { timeoutMs: SNAPSHOT_TIMEOUT_MS },

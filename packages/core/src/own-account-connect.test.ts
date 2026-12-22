@@ -118,7 +118,10 @@ describe("ownAccountConnected", () => {
 
 describe("a LinkedIn connect", () => {
   let testDb: TestDb | undefined;
-  afterEach(() => {
+  let registry: ConnectionRegistry | undefined;
+  afterEach(async () => {
+    await registry?.stopAll();
+    registry = undefined;
     testDb?.close();
     testDb = undefined;
   });
@@ -138,7 +141,7 @@ describe("a LinkedIn connect", () => {
     const members = memberContext(testDb.db);
     const guardian = await guardianSeatCreated(members, { accounts: [] });
     const store = new DrizzleConnectionsRepository(testDb.db);
-    const registry = new ConnectionRegistry({ repository: store });
+    registry = new ConnectionRegistry({ repository: store });
     const whoami: { current: object } = { current: withMemberId };
     registry.register(
       createLinkedInDescriptor({
