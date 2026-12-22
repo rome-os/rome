@@ -90,7 +90,7 @@ export function commitCreditTools(deps: CommitCreditToolDeps): RomeTool[] {
       if (await deps.choices.markAsked(author.personId)) {
         return textResult(`They were asked before. ${await answer(author, deps)}`);
       }
-      return textResult(commitCreditCardOutput());
+      return textResult(commitCreditCardOutput(author.personId));
     },
   });
   return tools;

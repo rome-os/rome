@@ -1190,13 +1190,19 @@ describe("an event on the card that asks before a member's first commit", () => 
     type: "pending_interaction",
     toolUseId: "k1",
     appId: "core",
-    render: { kind: "inline", componentId: "commit-credit-card", ui: commitCreditCardUi() },
+    render: {
+      kind: "inline",
+      componentId: "commit-credit-card",
+      props: { personId: "mei" },
+      ui: commitCreditCardUi(),
+    },
   };
-  function port(linked = false) {
+  function port(linked = false, presser: string | null = "mei") {
     const started: string[] = [];
     const credit: CommitCreditCardPort = {
-      start: async (widgetId) => {
-        started.push(widgetId);
+      presser: async () => presser,
+      start: async (personId, widgetId) => {
+        started.push(`${personId}:${widgetId}`);
         return linked ? { linked: true } : { url: "https://cloud.example/github?state=s" };
       },
       linked: async () => linked,
@@ -1221,7 +1227,7 @@ describe("an event on the card that asks before a member's first commit", () => 
     expect(await (await fire("m", { name: "connect" })).json()).toEqual({
       open: "https://cloud.example/github?state=s",
     });
-    expect(started).toEqual(["m"]);
+    expect(started).toEqual(["mei:m"]);
     expect(forwarded).toEqual([]);
     const crossSite = await fire("m", { name: "connect" }, { "sec-fetch-site": "cross-site" });
     expect(crossSite.status).toBe(403);
@@ -1241,7 +1247,17 @@ describe("an event on the card that asks before a member's first commit", () => 
     const skipped = withCard(port().credit);
     await skipped.fire("m", { name: "dismiss" });
     expect(skipped.forwarded[0]?.body).toMatchObject({
-      parts: [{ output: { github: "not_this_time", dismissed: true } }],
+      parts: [{ output: { github: "not_this_time" } }],
     });
+  });
+
+  it("takes no answer from anyone but the member the card asks", async () => {
+    const { credit, started } = port(true, "bob");
+    const { fire, forwarded } = withCard(credit);
+    for (const name of ["connect", "check", "dismiss"]) {
+      expect((await fire("m", { name })).status).toBe(403);
+    }
+    expect(started).toEqual([]);
+    expect(forwarded).toEqual([]);
   });
 });

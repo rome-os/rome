@@ -112,9 +112,8 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
   const waiting = new Map<string, string>();
   let forward: ApiForward | null = null;
   const card: CommitCreditCardPort = {
-    async start(widgetId) {
-      const personId = await deps.member();
-      if (!personId) return { error: "Only the person who asked can answer this.", status: 403 };
+    presser: () => deps.member(),
+    async start(personId, widgetId) {
       if (await deps.accounts.of(personId)) return { linked: true };
       const started = await startGitHubLink(deps, personId);
       if (!("url" in started)) return { error: started.error, status: started.status };
@@ -122,9 +121,8 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       waiting.set(personId, widgetId);
       return started;
     },
-    async linked() {
-      const personId = await deps.member();
-      return !!personId && !!(await deps.accounts.of(personId));
+    async linked(personId) {
+      return !!(await deps.accounts.of(personId));
     },
   };
   const linkedBack = async (personId: string, request: Request, env: unknown) => {

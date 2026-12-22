@@ -65,7 +65,11 @@ describe("commit_credit", () => {
     expect(await credit()).toContain("ask_commit_credit");
     const card = JSON.parse(await ask());
     expect(card.pendingInteraction).toBe(true);
-    expect(card.render).toMatchObject({ componentId: "commit-credit-card", builtin: true });
+    expect(card.render).toMatchObject({
+      componentId: "commit-credit-card",
+      builtin: true,
+      props: { personId: "mei" },
+    });
     expect(card.appId).toBe("core");
     expect(await credit()).not.toContain("ask_commit_credit");
     expect(await ask()).toContain("They were asked before");

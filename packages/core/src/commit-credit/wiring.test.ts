@@ -196,11 +196,13 @@ describe("the chat card that asks before a member's first commit", () => {
     });
     const forwarded: { url: string; body: unknown; cookie: string | null }[] = [];
     credit.answerCardsThrough(async (request) => {
-      forwarded.push({
+      const sent = {
         url: new URL(request.url).pathname,
-        body: await request.json(),
+        body: null as unknown,
         cookie: request.headers.get("cookie"),
-      });
+      };
+      forwarded.push(sent);
+      sent.body = await request.json();
       return new Response("{}");
     });
     return { credit, forwarded };
@@ -208,15 +210,16 @@ describe("the chat card that asks before a member's first commit", () => {
 
   it("opens the page Settings → Team opens, and answers the card once the member is back", async () => {
     const { credit, forwarded } = wired();
-    expect(await credit.card.linked()).toBe(false);
-    expect(await credit.card.start("msg-1")).toEqual({
+    expect(await credit.card.presser()).toBe("mei");
+    expect(await credit.card.linked("mei")).toBe(false);
+    expect(await credit.card.start("mei", "msg-1")).toEqual({
       url: "https://cloud.example/github?state=s",
     });
     const back = await credit.routes.request("/team/github/return?result=r", {
       headers: { cookie: "rome_session=mei" },
     });
     expect(back.headers.get("location")).toBe("/settings/team?github=linked");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(forwarded).toEqual([
       {
         url: "/api/chat/widgets/msg-1/events",
@@ -224,14 +227,14 @@ describe("the chat card that asks before a member's first commit", () => {
         cookie: "rome_session=mei",
       },
     ]);
-    expect(await credit.card.linked()).toBe(true);
-    expect(await credit.card.start("msg-2")).toEqual({ linked: true });
+    expect(await credit.card.linked("mei")).toBe(true);
+    expect(await credit.card.start("mei", "msg-2")).toEqual({ linked: true });
   });
 
   it("answers no card for a link started in Settings", async () => {
     const { credit, forwarded } = wired();
     await credit.routes.request("/team/github/return?result=r");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(forwarded).toEqual([]);
   });
 });

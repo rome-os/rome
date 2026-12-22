@@ -16,18 +16,20 @@ export type CommitCreditCardStart =
   | { linked: true }
   | { error: string; status: 403 | 409 | 502 };
 
-/** What the card's events read, for the member who pressed it. */
+/** What the card's events read. Only the member the card asks answers it. */
 export interface CommitCreditCardPort {
-  /** GitHub's page, through Rome Cloud, for the member who pressed the card,
-   *  and remembers that the card in `widgetId` waits on it. */
-  start(widgetId: string): Promise<CommitCreditCardStart>;
-  /** Whether the member who pressed the card has shown their account. */
-  linked(): Promise<boolean>;
+  /** The member whose own browser pressed the card, or null. */
+  presser(): Promise<string | null>;
+  /** GitHub's page, through Rome Cloud, for member `personId`, and remembers
+   *  that the card in `widgetId` waits on it. */
+  start(personId: string, widgetId: string): Promise<CommitCreditCardStart>;
+  /** Whether member `personId` has shown their account. */
+  linked(personId: string): Promise<boolean>;
 }
 
 /** The answers the agent reads when the turn after the card starts. */
 export const LINKED_ANSWER = { github: "linked" } as const;
-export const NOT_THIS_TIME_ANSWER = { github: "not_this_time", dismissed: true } as const;
+export const NOT_THIS_TIME_ANSWER = { github: "not_this_time" } as const;
 
 /** The card described as data. Core builds it, so no tool can supply one. */
 export function commitCreditCardUi(): WidgetUi {
@@ -79,12 +81,17 @@ export function commitCreditCardUi(): WidgetUi {
   };
 }
 
-/** The tool result that parks the turn on the card. */
-export function commitCreditCardOutput(): string {
+/** The tool result that parks the turn on the card that asks member `personId`. */
+export function commitCreditCardOutput(personId: string): string {
   return JSON.stringify({
     pendingInteraction: true,
     appId: "core",
-    render: { kind: "inline", componentId: COMMIT_CREDIT_CARD_ID, props: {}, builtin: true },
+    render: {
+      kind: "inline",
+      componentId: COMMIT_CREDIT_CARD_ID,
+      props: { personId },
+      builtin: true,
+    },
     message:
       "The card has been shown. Their answer arrives as the next turn's prompt: do not call any further tools or send another message until then. " +
       `${JSON.stringify(LINKED_ANSWER)}: call commit_credit again, then commit. ` +

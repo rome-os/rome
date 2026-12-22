@@ -216,22 +216,26 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       if (!io.sameOrigin) {
         return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
       }
-      if (!io.commitCredit) {
-        return Response.json({ error: "Link GitHub in Settings → Team." }, { status: 409 });
-      }
-      const started = await io.commitCredit.start(io.widgetId);
+      const asked = await askedMember(io);
+      if (asked instanceof Response) return asked;
+      const started = await asked.port.start(asked.personId, io.widgetId);
       if ("url" in started) return { open: started.url };
       if ("linked" in started) return { answer: LINKED_ANSWER };
       return Response.json({ error: started.error }, { status: started.status });
     },
     check: async (_context, io) => {
-      if (await io.commitCredit?.linked()) return { answer: LINKED_ANSWER };
+      const asked = await askedMember(io);
+      if (asked instanceof Response) return asked;
+      if (await asked.port.linked(asked.personId)) return { answer: LINKED_ANSWER };
       return Response.json(
         { error: "Your GitHub account isn't linked yet. Finish on GitHub, then try again." },
         { status: 409 },
       );
     },
-    dismiss: async () => ({ answer: NOT_THIS_TIME_ANSWER }),
+    dismiss: async (_context, io) => {
+      const asked = await askedMember(io);
+      return asked instanceof Response ? asked : { answer: NOT_THIS_TIME_ANSWER };
+    },
   },
   // Share carries the position the client read from the device; Not now declines.
   [LOCATION_CARD_ID]: {
@@ -251,6 +255,24 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     [DECLINE_LOCATION_EVENT]: async () => ({ answer: DECLINED_LOCATION }),
   },
 };
+
+/** The member a commit-credit card asks, when they pressed it themselves:
+ *  whoever answers names the author of the work's commits. */
+async function askedMember(
+  io: CoreIo,
+): Promise<{ port: CommitCreditCardPort; personId: string } | Response> {
+  const personId = typeof io.props.personId === "string" ? io.props.personId : "";
+  if (!io.commitCredit) {
+    return Response.json({ error: "Link GitHub in Settings → Team." }, { status: 409 });
+  }
+  if (!personId || (await io.commitCredit.presser()) !== personId) {
+    return Response.json(
+      { error: "Only the person this card asks can answer it." },
+      { status: 403 },
+    );
+  }
+  return { port: io.commitCredit, personId };
+}
 
 /** Set on the env of a turn the widget route starts, which a client cannot
  *  set: only this route answers an app's widget the agent waits on. */
