@@ -397,7 +397,6 @@ export function startServiceFollows(
   const readStored = store.read;
   const writeStored = store.write;
 
-  /** The follows of one owner. */
   /** What `owner` follows. A source core itself sends from keeps its setting once unfollowed, and is not followed then. */
   const followsOf = (stored: StoredFollowing, owner: ConciergeOwner) =>
     followsIn(stored).filter(
@@ -941,22 +940,29 @@ export function startServiceFollows(
   const changeOwn = async (
     change: ConciergeFollowChange,
     owner: ConciergeOwner,
-    on?: boolean,
+    on = true,
   ): Promise<ConciergeFollowDto> => {
     const setting = (await readStored()).follows[GUARDIAN_OWNER]?.[change.source];
     if (owner !== GUARDIAN_OWNER || !setting)
       throw new Error(`Rome cannot follow "${change.source}" for this person.`);
     if (change.target || change.kinds || change.options)
       throw new Error(`${change.source} has no target, kinds or options. Say it in preference.`);
-    const { off, ...rest } = keepMovedFrom(setting, {
-      ...applyWishes(setting, change),
-      ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
-      ...(on && setting.off
-        ? { chat: await chatForNewFollow(change.chatId, owner), createdAt: Date.now() }
-        : {}),
-    });
-    const { movedFrom: _, ...unfollowed } = rest;
-    const next: FollowSetting = (on ?? !off) ? rest : { ...unfollowed, chat: null, off: true };
+    const { off, movedFrom: _, ...unmarked } = setting;
+    // Unfollowed before, it starts as a new follow does.
+    const before: FollowSetting =
+      on && off
+        ? {
+            ...unmarked,
+            chat: await chatForNewFollow(change.chatId, owner),
+            createdAt: Date.now(),
+          }
+        : setting;
+    const next: FollowSetting = on
+      ? keepMovedFrom(before, {
+          ...applyWishes(before, change),
+          ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
+        })
+      : { ...unmarked, chat: null, off: true };
     await writeStored(
       withChanges(await readStored(), [{ owner, key: change.source, setting: next }]),
     );
@@ -1010,7 +1016,7 @@ export function startServiceFollows(
     },
 
     async follow(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
-      if (core.registered.has(change.source)) return changeOwn(change, owner, true);
+      if (core.registered.has(change.source)) return changeOwn(change, owner);
       const source = await sourceOf(change.source, true);
       if (source.status !== "ready") {
         throw new Error(
@@ -1096,7 +1102,10 @@ export function startServiceFollows(
     },
 
     async configure(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
-      if (core.registered.has(change.source)) return changeOwn(change, owner);
+      if (core.registered.has(change.source)) {
+        const own = (await readStored()).follows[owner]?.[change.source];
+        return own?.off ? null : changeOwn(change, owner);
+      }
       const source = await sourceOf(change.source);
       const stored = await readStored();
       const target = change.target?.trim() || (source.target ? "" : (source.account ?? ""));

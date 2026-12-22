@@ -2637,6 +2637,19 @@ describe("a source that core sends from", () => {
       { source: "calendar", on: false },
     ]);
 
+    // Not followed, it takes no change, as any other source.
+    expect(await s.following().configure({ source: "calendar", chatId: "calendar" })).toBeNull();
+
+    // An older Rome kept where an archive had moved it from.
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    s.settings.set(FOLLOW_SETTINGS_KEY, {
+      guardian: { ...guardian, calendar: { ...guardian!.calendar!, movedFrom: "calendar" } },
+    });
+    await s.following().follow({ source: "calendar" });
+    expect(await main()).toMatchObject([label]);
+    expect(await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER)).toEqual([]);
+    await s.following().unfollow("calendar", "");
+
     s.calling.chat = "calendar";
     expect(
       await s.action("core:concierge_follow").execute({ source: "calendar" }, {} as never),
