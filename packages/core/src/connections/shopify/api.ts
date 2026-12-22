@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CredentialRejected } from "../errors.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
 import type { Actor, Credential } from "../types.js";
 
@@ -110,6 +111,9 @@ export function createShopifyActor(credential: Credential): Actor {
         // A body that isn't the JSON it claims to be goes back as text.
       }
     }
+    // Starts a renewal, which finds out whether the store's access ended.
+    if (response.status === 401)
+      throw new CredentialRejected({ cause: new Error(JSON.stringify(data)) });
     return {
       status: response.status,
       data,

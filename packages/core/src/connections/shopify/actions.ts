@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { connectionRequiredError } from "../connection-required.js";
+import { CredentialRejected } from "../errors.js";
 import { type ConnectionTool, parseWith } from "../tool.js";
 import {
   type ShopifyCall,
@@ -31,7 +32,7 @@ function toStore(call: ShopifyCall, profile: Record<string, unknown> | undefined
     .replace(/^https?:\/\//i, "")
     .replace(/\/+$/, "")
     .toLowerCase();
-  if (host && host !== shop)
+  if (host !== undefined && host !== shop)
     return refused(
       `the connected Shopify store is ${shop}, not ${host}. Omit "host" to call the connected store.`,
     );
@@ -39,6 +40,9 @@ function toStore(call: ShopifyCall, profile: Record<string, unknown> | undefined
   const notGraphql = shopifyGraphqlOnlyRejection(input);
   return notGraphql ? refused(`${notGraphql}.`) : { ok: true as const, input };
 }
+
+const refusal = (status: number, call: ShopifyCall, answer: string) =>
+  `shopify API returned ${status} for ${call.method} ${shopifyEndpoint(call)}: ${answer}`;
 
 const callTool: ConnectionTool<ShopifyCall> = {
   service: {
@@ -66,21 +70,19 @@ const callTool: ConnectionTool<ShopifyCall> = {
   forAccount: toStore,
   reply(result, call) {
     const { status, data } = result as ShopifyResponse;
-    const target = `${call.method} ${shopifyEndpoint(call)}`;
     if (status < 200 || status >= 300)
-      return {
-        status: "error",
-        error: `shopify API returned ${status} for ${target}: ${JSON.stringify(data)}`,
-      };
+      return { status: "error", error: refusal(status, call, JSON.stringify(data)) };
     const graphqlError = shopifyGraphqlError(data);
     if (graphqlError)
       return {
         status: "error",
-        error: `shopify API returned errors for ${target}: ${graphqlError}`,
+        error: `shopify API returned errors for ${call.method} ${shopifyEndpoint(call)}: ${graphqlError}`,
       };
     return { status: "ok", data: result };
   },
-  failed(error) {
+  failed(error, call) {
+    if (error instanceof CredentialRejected)
+      return refusal(401, call, (error.cause as Error).message);
     if (error instanceof Error && error.name === "TimeoutError")
       return "Shopify proxy call failed: the store did not answer within 30 seconds. A mutation's outcome is unknown: check the store before retrying.";
     return `Shopify proxy call failed: ${error instanceof Error ? error.message : String(error)}`;

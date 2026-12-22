@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { parseConnectionRequired } from "../connection-required.js";
+import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { registerConnectionTools } from "../tool.js";
 import { SHOPIFY_CALL_ACTION, SHOPIFY_TOOLS } from "./actions.js";
@@ -78,6 +79,8 @@ describe("Shopify call", () => {
     for (const args of [
       { ...query, host: "other.myshopify.com" },
       { ...query, host: "evil.example.com" },
+      { ...query, host: "" },
+      { ...query, host: "https://" },
       { ...query, host: `${STORE}@evil.example.com` },
       { ...query, path: `https://${STORE}${PATH}` },
       { ...query, path: "admin/api/2026-10/graphql.json" },
@@ -133,6 +136,14 @@ describe("Shopify call", () => {
     });
     const accepted = { productUpdate: { product: { id: "1" }, userErrors: [] } };
     expect(await failing(json({ data: accepted }))).toMatchObject({ status: "ok" });
+  });
+
+  it("hands a refused token to the connection, which renews it", async () => {
+    setup(async () => json({ errors: "Invalid API key" }, 401));
+    const act = createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" });
+    await expect(
+      act.invoke({ operation: "call", input: { ...query, host: STORE } }),
+    ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("says a mutation's outcome is unknown when the store does not answer", async () => {
