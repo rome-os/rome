@@ -7,7 +7,7 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import { buildTopic, GOOGLE_PROVIDER, MICROSOFT_PROVIDER } from "./topic.js";
+import { buildTopic } from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -36,16 +36,10 @@ const GITHUB_PROVIDER = "github";
  */
 export const DELIVERY_ID_KEY = "_deliveryId";
 
-/** The bus payload of a stored event. A Google or Outlook mailbox event names
- *  its message, which one message only ever is, so it needs no delivery id either. */
+/** The bus payload of a stored event. */
 function busPayload(event: { provider: string; eventId: string; payloadJson: string }): unknown {
   const payload = JSON.parse(event.payloadJson) as unknown;
-  if (
-    event.provider === GITHUB_PROVIDER ||
-    event.provider === GOOGLE_PROVIDER ||
-    event.provider === MICROSOFT_PROVIDER
-  )
-    return payload;
+  if (event.provider === GITHUB_PROVIDER) return payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
 }

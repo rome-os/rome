@@ -20,4 +20,5 @@ Browse by surface:
 - [`observability.md`](observability.md) — The OTEL → Collector → ClickHouse pipeline, required telemetry attributes, and the dev-vs-prod topology split.
 
 - [Source records](source-records.md) — bounded mail metadata that Following uses, independent of alert consent.
+- [Mail watch](mail-watch.md) — How Rome hears of new mail in a connected mailbox, and why it misses none and tells none twice.
 - [Pull](pull.md) — How Rome reads what a service holds now, in one shape, and how background reads leave room for new mail.

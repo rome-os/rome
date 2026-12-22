@@ -1,5 +1,4 @@
 import { SourceRecordsRepository } from "./db/repositories/source-records.js";
-import { collectMailRecord } from "./source-records/index.js";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
@@ -304,18 +303,15 @@ import {
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { registerConnectionTools } from "./connections/tool.js";
+import { gmailWatch } from "./connections/gmail/watch.js";
 import {
-  GMAIL_WATCHES_KEY,
-  type GmailWatch,
-  registerGmailWatchAction,
-  startGmailWatchRenewal,
-} from "./connections/gmail/watch.js";
-import {
-  OUTLOOK_WATCHES_KEY,
-  type OutlookWatch,
-  registerOutlookWatchAction,
-  startOutlookWatchRenewal,
-} from "./connections/outlook/watch.js";
+  createMailWatch,
+  MAIL_PUBLISHER,
+  type MailWatch,
+  type MailWatchKind,
+} from "./connections/mail-watch.js";
+import { outlookWatch } from "./connections/outlook/watch.js";
+import { MailWatches } from "./db/repositories/mail-watches.js";
 import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
@@ -360,6 +356,7 @@ import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
+import { mailWatchProvider } from "./concierge/mail-source.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
 import {
   createWatchSources,
@@ -400,8 +397,7 @@ import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
 import { MailSubscriptions } from "./source-records/mail-subscriptions.js";
-import { MAIL_TOPICS_SETTING_KEY, startMailCollector } from "./source-records/collector.js";
-import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
+import { collectMail } from "./source-records/collector.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
@@ -560,6 +556,7 @@ import {
 import {
   endpointOf,
   mailboxRequest,
+  type MailboxRequest,
   type Receiver,
   routeByUrl,
   statusOfAnswer,
@@ -569,7 +566,7 @@ import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { accountHolder, kindReceiver, SetupHolds } from "./connections/mailbox.js";
+import { accountHolder, headerOf, kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -1407,24 +1404,23 @@ async function main() {
   // through them; catalog search lists their types before the first emission
   // and, given `match`, probes them as the system.
   const eventSources = new EventSources({
-    listSources: () =>
-      appCatalog
+    listSources: () => [
+      ...mailWatches.map(({ topic, ensure }) => ({
+        appId: MAIL_PUBLISHER,
+        events: topic,
+        types: [],
+        keys: [],
+        ensure,
+      })),
+      ...appCatalog
         .listResolved()
         .flatMap((app) =>
           (app.manifest.eventSources ?? []).map((source) => ({ ...source, appId: app.appId })),
         ),
+    ],
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
   });
-  const savedTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
-  const mailTopics = Array.isArray(savedTopics)
-    ? savedTopics.filter(
-        (topic): topic is string => typeof topic === "string" && /^[^\x00-\x1f\x7f]+$/.test(topic),
-      )
-    : [];
-  const mailSubscriptions = new MailSubscriptions(events, [
-    ...mailTopics,
-    ...new EventDeliveriesRepository(db).mailTopics(),
-  ]);
+  const mailSubscriptions = new MailSubscriptions(events);
   const eventService = new EventService(events, eventCatalog, {
     sources: eventSources,
     run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
@@ -2213,20 +2209,27 @@ async function main() {
     claimApproval: (id, action, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, action, argsHash),
   });
-  const gmailWatches = registerGmailWatchAction(actionRegistry, connectionRegistry, {
-    gatewayUrl: config.googleGatewayUrl,
-    watches: {
-      get: async () => (await settingsRepo.get<GmailWatch[]>(GMAIL_WATCHES_KEY)) ?? [],
-      set: (watches) => settingsRepo.set(GMAIL_WATCHES_KEY, watches),
-    },
-  });
-  const outlookWatches = registerOutlookWatchAction(actionRegistry, connectionRegistry, {
-    gatewayUrl: config.microsoftGatewayUrl,
-    watches: {
-      get: async () => (await settingsRepo.get<OutlookWatch[]>(OUTLOOK_WATCHES_KEY)) ?? [],
-      set: (watches) => settingsRepo.set(OUTLOOK_WATCHES_KEY, watches),
-    },
-  });
+  const mailWatchStore = new MailWatches(db);
+  const watchMail = <Position>(kind: MailWatchKind<Position>, gatewayUrl: string): MailWatch => {
+    try {
+      mailWatchStore.adopt(kind.kind);
+    } catch (error) {
+      log.error("mail watch not taken over; it starts again from now", { kind: kind.kind, error });
+    }
+    return createMailWatch(kind, {
+      gatewayUrl,
+      connections: connectionRegistry,
+      store: mailWatchStore,
+      endpointUrl: () => endpointUrl(kind.kind)(),
+      claimMailbox: () => mailboxClaims.claim(),
+      transaction: (write) => db.transaction(write),
+      publish: (event) => eventService.publishNow(event),
+    });
+  };
+  const mailWatches = [
+    watchMail(gmailWatch, config.googleGatewayUrl),
+    watchMail(outlookWatch, config.microsoftGatewayUrl),
+  ];
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: new GithubAppWatches(db),
@@ -2360,23 +2363,16 @@ async function main() {
   });
   registerMailActions(actionRegistry, connectionRegistry);
   registerPullActions(actionRegistry, connectionRegistry);
+  const ownMail = mailWatchProvider(mailWatches);
   const watchSources = createWatchSources({
-    // Every enabled app that declares `watchProvider`, read live so an install
-    // or disable takes effect without a restart. Core names no provider.
-    providers: () =>
-      watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
+    // Core's own mail, then every enabled app that declares `watchProvider`, read live so an
+    // install or disable takes effect without a restart. Core names no app.
+    providers: () => [
+      ownMail,
+      ...watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
+    ],
     runAction: (name, args, options) =>
       actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
-  });
-  const mailCollector = startMailCollector({
-    sources: watchSources,
-    subscriptions: mailSubscriptions,
-    topics: mailTopics,
-    settings: settingsRepo,
-    store: (source, account, mail, publishedAt) =>
-      collectMailRecord(sourceRecords, connectionRegistry, source, account, mail, publishedAt),
-    hand: (source, account, mail, recordKey) =>
-      serviceFollows.receive(source, account, mail, recordKey),
   });
   const following = startFollowing(concierge, {
     timezoneMoved: async (owner, timezone) => {
@@ -2391,9 +2387,14 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+  const collecting = {
+    connections: connectionRegistry,
+    records: sourceRecords,
+    send: following.send,
+  };
+  mailSubscriptions.register((event) => collectMail(collecting, event));
   const serviceFollows = startServiceFollows(concierge, following, {
     sources: watchSources,
-    collects: mailCollector.collects,
     routines: routinesRepo,
     routineEngine,
     actions: actionRegistry,
@@ -2406,14 +2407,15 @@ async function main() {
         githubAppInstall: readGithubAppInstall,
       }),
   });
-  const sourceRestore = startSourceRestore(watchSources, [
-    mailCollector.restore,
-    serviceFollows.reconcile,
-  ]);
-  mailCollectionChanged = () =>
+  const sourceRestore = startSourceRestore(watchSources, serviceFollows.reconcile);
+  mailCollectionChanged = () => {
+    for (const watch of mailWatches) void watch.check();
+    // Mail that waited for the connection is asked for again now.
+    mailSubscriptions.retryNow();
     void sourceRestore
       .restore()
       .catch((error: unknown) => log.warn("mailbox change not taken up", { error }));
+  };
 
   await briefs.apply();
 
@@ -2673,14 +2675,26 @@ async function main() {
         holderOf: accountHolder(connectionsRepository, connectionRegistry, LINE_KIND),
       }),
     ],
+    ...mailWatches.map((watch): [string, Receiver] => [watch.kind, watch]),
   ]);
+  /** The mail watch that an address given out before the kinds had their own is for:
+   *  the Connector's path, or the bare mailbox with a header. A gateway posts there until the
+   *  watch is next renewed. */
+  const formerMailReceiver = ({ path, headers }: Pick<MailboxRequest, "path" | "headers">) =>
+    mailWatches.find(
+      ({ kind }) =>
+        (path.length === 1 && path[0] === kind) ||
+        (path.length === 0 && headerOf(headers, `x-rome-${kind}`) === "1"),
+    );
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
       : isDiscordFrame(event.headers)
         ? DISCORD_APP_KIND
         : null;
-    const receiver = kind ? mailboxReceivers.get(kind) : undefined;
+    const receiver = kind
+      ? mailboxReceivers.get(kind)
+      : formerMailReceiver({ path: [], headers: event.headers });
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {
       log.warn("relay webhook rejected: no installed app takes it");
@@ -2699,7 +2713,16 @@ async function main() {
     routeByUrl({
       byHeaders: routeByHeaders,
       kinds: mailboxReceivers,
-      app: (appId) => appMailboxReceiver(appCatalog, relayDispatcher, appId),
+      app: (appId) => {
+        const app = appMailboxReceiver(appCatalog, relayDispatcher, appId);
+        if (appId !== MAIL_PUBLISHER) return app;
+        return {
+          receive: async (request, signal) => {
+            const receiver = formerMailReceiver(request) ?? app;
+            return receiver ? receiver.receive(request, signal) : "rejected";
+          },
+        };
+      },
     }),
   );
 
@@ -3239,8 +3262,6 @@ async function main() {
   // first, and `gh` and `git`, which report no refusal, keep working.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
-  const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
-  const stopOutlookWatchRenewal = startOutlookWatchRenewal(outlookWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -3607,6 +3628,7 @@ async function main() {
   });
 
   await routineEngine.start();
+  for (const watch of mailWatches) watch.start();
 
   favorDispatchRunner.start();
 
@@ -3908,6 +3930,7 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
+    for (const watch of mailWatches) watch.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
@@ -3928,8 +3951,6 @@ async function main() {
 
     stopExpiringCredentialRenewal();
     stopGithubAppWatchRenewal();
-    stopGmailWatchRenewal();
-    stopOutlookWatchRenewal();
 
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.

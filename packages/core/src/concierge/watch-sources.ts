@@ -1,6 +1,7 @@
-// What the enabled apps' watch providers say can be watched: each service with
-// its status, account, kinds and options, read through the providers' own
-// actions and kept for a short while. Core never names a provider or a service.
+// What can be watched, as core's own mail and the enabled apps' watch providers
+// say: each service with its status, account, kinds and options, read from the
+// providers and kept for a short while. An app answers through its own actions,
+// and core never names one.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ConciergeFollowKindDto } from "@rome/api-types/concierge";
@@ -22,13 +23,24 @@ export type ActionOutcome = { status: string; data?: unknown; error?: string };
 
 export type WatchTrigger = { eventName: string; filter?: { field: string; equals: string }[] };
 
-/** The actions one app provides watch through, qualified by the app's id. */
-export interface WatchProvider {
+type ProviderActions = { sources: string; ensure: string; normalize: string; release: string };
+
+/** Who answers what can be watched. */
+export type WatchProvider = {
   appId: string;
-  actions: { sources: string; ensure: string; normalize: string; release: string };
   /** Shipped with Rome. Only such a provider may take over a gone source's follows. */
   firstParty?: boolean;
-}
+} & (
+  | {
+      /** The actions an app provides watch through, qualified by its id. */
+      actions: ProviderActions;
+      call?: undefined;
+    }
+  | {
+      /** Core's own, answered in this process. Core also hands on its events itself. */
+      call(action: keyof ProviderActions, args: Record<string, unknown>): Promise<ActionOutcome>;
+    }
+);
 
 /**
  * The watch providers among the enabled apps: each app that declares
@@ -40,7 +52,7 @@ export function watchProvidersOf(
   apps: readonly {
     appId: string;
     firstParty?: boolean;
-    manifest: { watchProvider?: WatchProvider["actions"] };
+    manifest: { watchProvider?: ProviderActions };
   }[],
   /** Who registered an action, as the action registry says. */
   ownerOf: (action: string) => { ownerType: string; ownerId: string } | undefined,
@@ -109,7 +121,7 @@ export interface SourcesRead {
 }
 
 export interface WatchSourcesDeps {
-  /** The apps that declare `watchProvider` in their manifest, read live. */
+  /** Core's own, then the apps that declare `watchProvider` in their manifest, read live. */
   providers(): WatchProvider[];
   /**
    * Runs an action as the Concierge. `omitFromRecord` names arguments whose
@@ -127,8 +139,8 @@ export type WatchSources = ReturnType<typeof createWatchSources>;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export const failure = (name: string, outcome: ActionOutcome) =>
-  outcome.error ?? `${name} returned ${outcome.status}`;
+export const failure = (action: string, outcome: ActionOutcome) =>
+  outcome.error ?? `the watch provider's ${action} returned ${outcome.status}`;
 
 /** The source as it is once these kinds were just subscribed: none of them is undelivered. */
 export const withArmed = (source: WatchSource, kinds: string[]): WatchSource =>
@@ -150,12 +162,16 @@ export function createWatchSources(deps: WatchSourcesDeps) {
   const outsideAction = AsyncLocalStorage.snapshot();
   const run = (
     provider: WatchProvider,
-    action: keyof WatchProvider["actions"],
+    action: keyof ProviderActions,
     args: Record<string, unknown>,
     options?: { omitFromRecord?: readonly string[]; whenWorkersBusy?: "queue" },
-  ) => outsideAction(() => deps.runAction(provider.actions[action], args, options));
+  ) =>
+    outsideAction(() =>
+      provider.call
+        ? provider.call(action, args)
+        : deps.runAction(provider.actions[action], args, options),
+    );
 
-  const inspectors: ((watch: WatchSource[]) => void)[] = [];
   const listeners: ((before: SourcesRead | null, after: SourcesRead) => void)[] = [];
   const tellChanged = (before: SourcesRead | null, after: SourcesRead) => {
     for (const listener of listeners) listener(before, after);
@@ -172,7 +188,7 @@ export function createWatchSources(deps: WatchSourcesDeps) {
     const retired: RetiredSource[] = [];
     let failed = false;
     for (const provider of deps.providers()) {
-      // Only a caller outside any action may wait for a worker, as the mail collector is.
+      // Only a caller outside any action may wait for a worker, as the periodic restore is.
       const options = waitForWorker ? { whenWorkersBusy: "queue" as const } : undefined;
       const outcome = await run(provider, "sources", {}, options).catch((error: unknown) => ({
         status: "error",
@@ -205,7 +221,6 @@ export function createWatchSources(deps: WatchSourcesDeps) {
         });
       }
     }
-    for (const inspect of inspectors) inspect(watch);
     const previous = sourcesCache;
     // Only a read every provider answered is what the header lists: one that
     // could not answer, such as while the action workers are busy, would read
@@ -258,10 +273,6 @@ export function createWatchSources(deps: WatchSourcesDeps) {
       };
       tellChanged(previous, sourcesCache);
     },
-    /** `inspect` sees each new read's sections before anyone else, and may change a source's status. */
-    inspect(inspect: (watch: WatchSource[]) => void) {
-      inspectors.push(inspect);
-    },
     onRead(listener: (before: SourcesRead | null, after: SourcesRead) => void) {
       listeners.push(listener);
     },
@@ -270,27 +281,18 @@ export function createWatchSources(deps: WatchSourcesDeps) {
 
 /**
  * Restores the subscriptions at the sources, which another app may remove
- * without a word, or an announcement may have missed. It runs after boot,
- * every six hours, and when `restore` is called because a service's connection
- * changed. The sources are read once each time, and every one of `restorers`
- * works from that read, in turn, whether the one before it failed or not.
+ * without a word. It runs after boot, every six hours, and when `restore` is
+ * called because a service's connection changed.
  */
 export function startSourceRestore(
   sources: Pick<WatchSources, "read">,
-  restorers: readonly ((read: SourcesRead) => Promise<void>)[],
+  restorer: (read: SourcesRead) => Promise<void>,
 ): { restore(): Promise<void>; stop(): void } {
-  const restore = async () => {
-    // It runs outside any action, so it may wait for a free worker.
-    const read = await sources.read(true, true);
-    for (const restorer of restorers) {
-      await restorer(read).catch((error: unknown) =>
-        log.warn("subscriptions not restored", { error: messageOf(error) }),
-      );
-    }
-  };
+  // It runs outside any action, so it may wait for a free worker.
+  const restore = async () => restorer(await sources.read(true, true));
   const run = () =>
     void restore().catch((error: unknown) =>
-      log.warn("sources not read to restore", { error: messageOf(error) }),
+      log.warn("subscriptions not restored", { error: messageOf(error) }),
     );
   const first = withoutSessionActor(() => setTimeout(run, RESTORE_DELAY_MS));
   const timer = withoutSessionActor(() => setInterval(run, RESTORE_INTERVAL_MS));

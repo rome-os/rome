@@ -8,23 +8,12 @@ import { settings } from "../db/schema.js";
 // `X-Hub-Signature-256` against it. One secret per instance, shared by every
 // GitHub hook Rome registers.
 //
-// `googleWebhookSecret` signs the Gmail announcements Rome Cloud's Google
-// gateway deposits for this instance, and `googleHistory` is where each
-// watched mailbox's history was last read, as JSON (watch/adapters/google).
-//
 // `composioDepositSecret` signs the trigger events Rome Cloud's Composio
 // gateway deposits for this instance (api/composio-webhook.ts).
 //
-// `microsoftWebhookSecret` signs the Outlook notifications Rome Cloud's
-// Microsoft gateway deposits for this instance, and `microsoftDelta` is where
-// each watched mailbox's inbox was last read, as JSON (watch/adapters/microsoft).
-export type SettingsKey =
-  | "githubWebhookSecret"
-  | "googleWebhookSecret"
-  | "googleHistory"
-  | "microsoftWebhookSecret"
-  | "microsoftDelta"
-  | "composioDepositSecret";
+// `googleHistory` and `microsoftDelta` belong to core, which reads them once to
+// go on from where the mail was read to (db/repositories/mail-watches.ts).
+export type SettingsKey = "githubWebhookSecret" | "composioDepositSecret";
 
 export class SettingsStore {
   constructor(private readonly db: AppDbContext) {}

@@ -3,10 +3,9 @@
 Outlook runs only on Rome's own connection, held by core: its Settings card is
 named Outlook, while the connection kind stays `microsoft`. Composio's Outlook
 toolkit was removed on 2026-12-07, so there is no fallback mailbox, and no
-Outlook calendar, contacts or tools. New inbox mail is the one event: since
-2026-12-15 the connector's `microsoft` watch source follows it through a Graph
-subscription and Rome Cloud's Microsoft gateway (watch/adapters/microsoft). Only Graph mail paths reach
-core; the proxy refuses the rest of Graph. The card shows under
+Outlook calendar, contacts or tools. New inbox mail is the one event, which core
+publishes ([mail watch](../../../docs/architecture/mail-watch.md)). Only Graph mail
+paths reach core; the proxy refuses the rest of Graph. The card shows under
 `SHOW_MICROSOFT_OAUTH`, which hosted Romes turn on by default.
 
 Rome Cloud brokers the connection through Rome's Microsoft app with

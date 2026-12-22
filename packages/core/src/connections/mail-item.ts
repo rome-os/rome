@@ -1,7 +1,5 @@
 // What Gmail and Outlook share when a mail becomes an Item: clean text, the
-// addresses in a header, and labels its headers give. The Connector app's watch
-// normalizers (rome_apps/connector/src/watch/shared) apply the same rules to a
-// mail that arrives. An app cannot import core, so change both together.
+// addresses in a header, and labels its headers give.
 
 import type { ItemBody, PullWindow } from "./pull.js";
 

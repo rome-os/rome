@@ -6,20 +6,19 @@ Every connected Gmail and Outlook mailbox is collected, even when nobody follows
 Turning alerts off does not stop collection. Disconnecting removes that connection's collected records.
 The collector stores metadata before handing the same normalized event to Following's [service follows](concierge-following.md).
 Following's decisions, including ignore, never decide what the collector retains.
-The watch catalog declares collection capability, so Following does not branch on service names.
 
 ## Collection acknowledges each mail
 
-The collector uses a durable `core:mail:<topic>` [subscription](../design/events.md) for each mail topic.
+The collector uses a durable `core:mail:<topic>` [subscription](../design/events.md) for each topic of the [mail watch](mail-watch.md).
+It [reads](pull.md) each mail through its connection, so a label is the one the mail has when it is read.
 Publishing stores the event and its pending deliveries together. The collector stores the metadata, hands the mail to Following, and answers `taken` once both are stored.
-It reads one message at a time per topic and waits for a free action worker.
+It reads one message at a time per topic.
 After a failure, the retry delay starts at 30 seconds and doubles with up to 20% jitter, capped at one hour.
 The stored retry time survives a restart. Gmail and Outlook run independently.
 A disconnected mailbox returns `not_yet` without logging a failure or reading mail.
-It follows the same retry schedule. After startup, periodically and after a connection change, one read of the sources restores every subscription: the collector subscribes each connected mailbox again and calls `retryNow()`, then Following does its follows. This makes pending mail eligible immediately.
+It follows the same retry schedule. A connection that is made or fixed calls `retryNow()`, which makes pending mail eligible immediately.
 A handler that is slow to answer is logged, and the next message on that topic waits for it.
-Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected, and so is mail published before the current connection was made: its records went when the earlier connection was disconnected.
-The mail event types read from the sources are kept (`mailCollectionTopics`), so mail published after a restart, before the sources are read again, is still taken.
+Mail that is spam, deleted or gone by the time it is read is answered rejected, and so is mail published before the current connection was made: its records went when the earlier connection was disconnected.
 
 The raw provider event remains available to routines and event waits unchanged.
 A mail follow has no routine of its own. One made before is removed at the next follow check.
@@ -34,9 +33,9 @@ Records have no time expiry. Each connection keeps at most 50,000, deleting the 
 
 Nothing queries the records. Mail lookups and Dream read the mailbox itself ([Pull](pull.md)). Following names a mail by its record key, which `core:mail_read` takes to read that mail in full.
 
-## Recovery uses provider change cursors
+## Recovery reads from the last place
 
-Startup, a connection change and the six-hour check restore watches and repair missed announcements through existing Gmail history and Outlook delta cursors.
+The [mail watch](mail-watch.md) checks after startup, after a connection change and every six hours, and reads what no announcement told of.
 This is not a new polling source framework or a mailbox archive import.
 A first watch establishes its baseline rather than importing old mail.
 

@@ -1,12 +1,6 @@
 import type { ActiveTrigger } from "../../api/composio.js";
-import type { ComposioToolkit, ComposioTriggerSpec, WaitAdapter, WatchTrigger } from "../types.js";
-import { eventNameOf } from "./event.js";
-
-/** The trigger of a Composio spec, as a kind lists it. */
-export const fromComposio = (spec: ComposioTriggerSpec): WatchTrigger => ({
-  provider: spec.toolkit,
-  type: spec.slug.toLowerCase(),
-});
+import { buildTopic } from "../../api/topic.js";
+import type { ComposioToolkit, ComposioTriggerSpec, WaitAdapter } from "../types.js";
 
 /**
  * Whether an active Composio trigger already delivers what a wait needs:
@@ -34,10 +28,10 @@ export function composioWait(
   service: ComposioToolkit,
   triggers: readonly ComposioTriggerSpec[],
 ): WaitAdapter {
-  const byEvent = new Map(triggers.map((spec) => [eventNameOf(fromComposio(spec)), spec]));
+  const byEvent = new Map(triggers.map((spec) => [buildTopic(spec.toolkit, spec.slug), spec]));
   return {
     source: service.toolkit,
-    catalog: { label: service.label },
+    label: service.label,
     events: [...byEvent.keys()],
     async ensureEvent(env, { eventName, dryRun }) {
       const spec = byEvent.get(eventName);

@@ -58,11 +58,9 @@ describe("AppManifestSchema eventSources", () => {
         ensureAction: "connector_event_ensure",
       }),
     );
-    // Every other event is declared by its exact name, with no key. Gmail's new
-    // mail comes from Rome's own connection, no longer through Composio.
+    // Every other event is declared by its exact name, with no key. New mail is core's own.
     const names = exact.map((source) => source.events);
-    expect(names).toContain("provider:event:google.gmail_new_message");
-    expect(names).not.toContain("provider:event:gmail.gmail_new_gmail_message");
+    expect(names.filter((name) => /mail/.test(name))).toEqual([]);
     for (const source of exact) {
       expect(source).toEqual({
         events: expect.stringMatching(/^provider:event:[a-z]+\.[a-z_]+$/),

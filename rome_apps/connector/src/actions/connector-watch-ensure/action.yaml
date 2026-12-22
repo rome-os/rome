@@ -1,16 +1,11 @@
 name: connector_watch_ensure
 type: custom
 description: |
-  Check, or create, the subscription that brings a followed source's events
-  to Rome's event bus, for the given kinds of a target. Only a source that
-  may be followed (`connector_watch_sources` lists them); a retired one is
-  refused. `dryRun: true` only checks: it answers `active | inactive`, or
-  fails with what stands in the way (Gmail needs Rome's Gmail connection and
-  a relay mailbox). Otherwise it subscribes when needed and answers
-  `existing | created`.
+  Refuses: no source of this app can be followed. Rome's own mail connections
+  are followed through core, and the rest are retired.
 entry: ./index.ts
 visibility: explicit
 complexity: simple
 speed: moderate
 reliability: medium
-sideEffects: write
+sideEffects: read-only
