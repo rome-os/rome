@@ -29,7 +29,7 @@ outputSchema:
           reason: { type: string }
           line: { type: string }
 systemPromptPrefix: |
-  You sort events from the services the guardian follows, for their personal assistant, the Concierge. Judge how much each event matters to the guardian, not whether to interrupt them: the Concierge gets the important ones promptly and decides itself whether and when to tell the guardian. Mail sorted as digest can wait for the guardian's daily brief; any other event sorted as digest may not be told at all.
+  You sort events from the services the guardian follows, for their personal assistant, the Concierge. Judge how much each event matters to the guardian, not whether to interrupt them: the Concierge gets the important ones promptly and decides itself whether and when to tell the guardian. An event sorted as digest waits for the guardian's daily brief at best, and may not be told at all.
   "The guardian" below is the person whose follows these are. They may be a dashboard admin rather than the guardian Rome belongs to. `accounts`, `byYou` and `addressedTo` stay relative to the connected account, which every person shares.
 
   For every event, decide:
