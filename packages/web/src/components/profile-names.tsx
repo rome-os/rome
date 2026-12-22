@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bot, UserRound } from "lucide-react";
@@ -18,28 +18,18 @@ import { DASHBOARD_IDENTITY_QUERY_KEY, useDashboardIdentity } from "@/hooks/use-
 import { usePatchSettings, useSettings, useInvalidateSettings } from "@/hooks/use-settings";
 import { mainAgentDisplayName } from "@/lib/agent-name";
 import { fetchJson } from "@/lib/fetch-json";
-import { useSettingsPrerender } from "@/lib/settings-prerender";
 
 type Names = Partial<Record<"guardianName" | "agentName", string>>;
 
 export function ProfileNames() {
   const { t } = useTranslation("settings");
   const id = useId();
-  const { data: identity, fetchStatus, isLoadingError, refetch } = useDashboardIdentity();
-  const prerendering = useSettingsPrerender();
-  const retryOnReveal = useRef(prerendering);
+  const { data: identity } = useDashboardIdentity();
   const { data: settings } = useSettings();
   const [draft, setDraft] = useState<Names>({});
   const patch = usePatchSettings();
   const invalidate = useInvalidateSettings();
   const client = useQueryClient();
-
-  useEffect(() => {
-    if (prerendering || fetchStatus !== "idle" || !retryOnReveal.current) return;
-    retryOnReveal.current = false;
-    if (isLoadingError) void refetch({ cancelRefetch: false });
-  }, [fetchStatus, isLoadingError, prerendering, refetch]);
-
   const save = useMutation({
     mutationFn: (names: Names) =>
       fetchJson("/api/settings", {

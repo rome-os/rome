@@ -216,6 +216,7 @@ export function createGmailActor(
     send?: { body: string; contentType: string; timeoutMs: number },
     json?: Record<string, unknown>,
     signal?: AbortSignal,
+    counted = false,
   ): Promise<GmailResponse> => {
     const url = new URL(`https://gmail.googleapis.com${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -228,7 +229,7 @@ export function createGmailActor(
     const token = (await material()).accessToken;
     lifetime.signal.throwIfAborted();
     if (!token) throw new Error("Google access token is unavailable.");
-    usage.add(gmailUnits(path, query?.format));
+    if (!counted) usage.add(gmailUnits(path, query?.format));
     const response = await fetch(url, {
       method: send === undefined && json === undefined ? "GET" : "POST",
       headers: {
@@ -337,9 +338,9 @@ export function createGmailActor(
         inputSchema: z.toJSONSchema(gmailWatchSchema),
       },
     ],
-    pull: gmailPull((path, query, signal) => {
+    pull: gmailPull((path, query, signal, counted) => {
       const parsed = gmailReadSchema.parse({ path, query });
-      return request(parsed.path, parsed.query, undefined, undefined, signal);
+      return request(parsed.path, parsed.query, undefined, undefined, signal, counted);
     }, usage),
     stop: () => lifetime.abort(),
     async invoke({ operation, input }) {

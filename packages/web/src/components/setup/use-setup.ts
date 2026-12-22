@@ -8,12 +8,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelSetup,
+  getSetupState,
   isTerminalSetup,
-  readSetupState,
   startSetup,
   startSetupAt,
   submitSetupInput,
-  trackCancellableSetupStart,
   type SetupState,
 } from "@/lib/setup-api";
 
@@ -41,10 +40,6 @@ export interface UseSetupOptions {
 // Poll interval while the setup awaits an external event.
 const POLL_MS = 2000;
 
-function cancelAbandonedSetup(cid: string) {
-  void cancelSetup(cid).catch(() => {});
-}
-
 export interface SetupRunner {
   cid: string | null;
   state: SetupState | null;
@@ -70,7 +65,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // Set once the card unmounts, so a start that answers afterwards is not
   // left running.
   const unmountedRef = useRef(false);
-  const liveCidRef = useRef<string | null>(activeCid ?? null);
   // The cid reset() dropped: the adopt effect must not immediately re-adopt it
   // from a stale `activeCid` discovery (the refresh that clears the discovery
   // races the reset). A fresh start() supersedes the dismissal.
@@ -83,7 +77,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
 
   const settle = useCallback(
     (next: SetupState) => {
-      if (isTerminalSetup(next)) liveCidRef.current = null;
       setState(next);
       if (next.status === "done" && !doneFiredRef.current) {
         doneFiredRef.current = true;
@@ -95,7 +88,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
 
   const reset = useCallback(() => {
     generationRef.current += 1;
-    liveCidRef.current = null;
     setCid((current) => {
       dismissedCidRef.current = current;
       return null;
@@ -113,7 +105,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   useEffect(() => {
     if (activeCid && activeCid !== cid && activeCid !== dismissedCidRef.current) {
       cidGenerationRef.current = generationRef.current;
-      liveCidRef.current = activeCid;
       setCid(activeCid);
       setState(null);
       doneFiredRef.current = false;
@@ -126,15 +117,14 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       setError(null);
       generationRef.current += 1;
       const generation = generationRef.current;
-      const starting = (async () => {
+      void (async () => {
         const result = startAt
           ? await startSetupAt(startAt, { force, chatId })
           : await startSetup(idOrKind, grant, { force });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
           // new account's setup.
-          if (cancelOnLeave && result.ok && result.start.cid)
-            cancelAbandonedSetup(result.start.cid);
+          if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }
         if (generation !== generationRef.current) return;
@@ -148,11 +138,9 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         doneFiredRef.current = false;
         dismissedCidRef.current = null;
         cidGenerationRef.current = generation;
-        liveCidRef.current = result.start.cid ?? null;
         setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
-      if (cancelOnLeave) trackCancellableSetupStart(starting);
     },
     [idOrKind, grant, startAt, chatId, cancelOnLeave, settle],
   );
@@ -202,11 +190,10 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     if (state && state.status !== "presenting" && state.status !== "awaiting-redirect") return;
     let cancelled = false;
     const tick = async (): Promise<void> => {
-      const next = await readSetupState(cid);
+      const next = await getSetupState(cid);
       // A restart or reset since this cid was adopted makes its answer stale.
-      if (cancelled || cidGenerationRef.current !== generationRef.current || next === undefined)
-        return;
-      if (next === null) {
+      if (cancelled || cidGenerationRef.current !== generationRef.current) return;
+      if (!next) {
         // The setup is gone (e.g. a server restart lost the in-memory session):
         // drop the stale state so the card can offer a fresh start.
         reset();
@@ -239,10 +226,12 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // answers. That includes a setup this card re-attached to. A reload or a
   // closed tab runs no cleanup, so its setup runs until the next Add re-attaches
   // to it.
+  const liveCidRef = useRef<string | null>(null);
+  liveCidRef.current = cid && !settled ? cid : null;
   useEffect(() => {
     if (!cancelOnLeave) return;
     return () => {
-      if (liveCidRef.current) cancelAbandonedSetup(liveCidRef.current);
+      if (liveCidRef.current) void cancelSetup(liveCidRef.current);
     };
   }, [cancelOnLeave]);
   useEffect(() => {

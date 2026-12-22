@@ -1,44 +1,14 @@
-import { useCallback, useRef, useState } from "react";
-import {
-  type QueryObserverResult,
-  type RefetchOptions,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   connectionsRefreshInterval,
-  fetchSettingsConnectionsView,
+  fetchConnectionsView,
   type ConnectionsView,
 } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
 
 export const SETTINGS_CONNECTIONS_QUERY_KEY = ["settings-connections"] as const;
-
-/** A locale change uses a fresh query. Keep an open setup on the last view
- * until a read in the new language supplies its replacement. */
-export function useLastConnectionsView(data: ConnectionsView | undefined) {
-  const last = useRef<ConnectionsView | undefined>(undefined);
-  if (data) last.current = data;
-  return data ?? last.current;
-}
-
-export function useRefetchConnections(
-  queryKey: readonly string[],
-  refetch: (options?: RefetchOptions) => Promise<QueryObserverResult<ConnectionsView>>,
-) {
-  const queryClient = useQueryClient();
-  return useCallback(async () => {
-    // The locale can change during an account action, and a refetch can join its pending first read.
-    await queryClient.cancelQueries({ queryKey });
-    // The observer that began the action may have been replaced while the request was pending.
-    const [, result] = await Promise.all([
-      queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }),
-      refetch({ cancelRefetch: false }),
-    ]);
-    return result;
-  }, [queryClient, queryKey, refetch]);
-}
 
 /**
  * The Connections tab's data: `/api/connections` (its kinds and their
@@ -60,7 +30,7 @@ export function useSettingsConnections(enabled: boolean) {
     queryKey,
     queryFn: async (): Promise<ConnectionsView> => {
       try {
-        return await fetchSettingsConnectionsView(language);
+        return await fetchConnectionsView(language);
       } catch (err) {
         console.error("Failed to load connections data", err);
         throw err;
@@ -68,13 +38,13 @@ export function useSettingsConnections(enabled: boolean) {
     },
     enabled,
     staleTime: 0,
+    placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
     retry: false,
   });
-  const view = useLastConnectionsView(query.data);
 
   const [reloading, setReloading] = useState(false);
-  const refetch = useRefetchConnections(SETTINGS_CONNECTIONS_QUERY_KEY, query.refetch);
+  const { refetch } = query;
   const refresh = useCallback(
     async (backgroundRefresh = false): Promise<ConnectionsView | null> => {
       if (!backgroundRefresh) setReloading(true);
@@ -89,10 +59,10 @@ export function useSettingsConnections(enabled: boolean) {
   );
 
   return {
-    kinds: view?.kinds ?? [],
-    connections: view?.connections ?? [],
-    loading: (!view && query.isPending) || reloading,
-    error: !view && query.error ? query.error.message || t("connections.loadFailedFallback") : null,
+    kinds: query.data?.kinds ?? [],
+    connections: query.data?.connections ?? [],
+    loading: query.isPending || reloading,
+    error: query.error ? query.error.message || t("connections.loadFailedFallback") : null,
     refresh,
   };
 }

@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "@/i18n";
@@ -349,14 +349,8 @@ describe("ConnectionsSection — several accounts", () => {
   });
 
   it("lists each account in the detail, with its status, fix and Disconnect", async () => {
-    const primary = telegramBot("authorized", "@rome_bot");
-    const onRefresh = rs.fn<Refresh>(async () => ({
-      kinds: kindsOf([primary]),
-      connections: [primary],
-    }));
-    onRefresh.mockResolvedValueOnce(null);
-    const onFlash = rs.fn<(message: string, retry?: () => void) => void>();
-    renderSection([primary, second()], { onRefresh, onFlash });
+    const onRefresh = rs.fn(async () => null);
+    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
 
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
@@ -372,13 +366,6 @@ describe("ConnectionsSection — several accounts", () => {
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
-    await waitFor(() =>
-      expect(onFlash).toHaveBeenCalledWith("Failed to load connections.", expect.any(Function)),
-    );
-    expect(within(pane).getByText("@ops_bot")).toBeTruthy();
-    await act(async () => onFlash.mock.calls[0]?.[1]?.());
-    expect(onRefresh).toHaveBeenCalledTimes(2);
-    expect(requests.filter((request) => request.startsWith("DELETE"))).toHaveLength(1);
   });
 
   it("says in a row's confirm that Rome stops answering in a linked account's chats, which keep their history", () => {

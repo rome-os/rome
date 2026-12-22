@@ -8,7 +8,7 @@ import {
   calendarAdapter,
 } from "../adapters/googlecalendar/index.js";
 import { LINEAR_COMMENT_CREATED } from "../adapters/linear/index.js";
-import { adapterForEvent, retiredSources, adapterOf } from "../registry.js";
+import { adapterForEvent, EVENT_ADAPTERS } from "../registry.js";
 import { stripeAdapter } from "../adapters/stripe/index.js";
 import type { WatchEnv } from "../types.js";
 import { armsWatch } from "./composio.js";
@@ -85,8 +85,6 @@ describe("armsWatch for a workspace-wide trigger", () => {
 describe("Composio adapters", () => {
   const env = (): WatchEnv => ({
     app: {} as AppActionRuntimeDeps,
-    relayDepositUrl: async () => "https://relay.example/h/mbox",
-    relayEndpointUrl: async () => null,
     composio: {
       accounts: async () => [],
       ensureTriggers: async () => ({ ok: true, subscription: "active" }),
@@ -118,9 +116,9 @@ describe("Composio adapters", () => {
 
   it("arms one matching trigger for every retired Composio event", async () => {
     const context = env();
-    const events = retiredSources()
-      .flatMap((r) => adapterOf(r.source)!.events)
-      .filter((event) => !event.endsWith("*"));
+    const events = EVENT_ADAPTERS.flatMap((adapter) => adapter.events).filter(
+      (event) => !event.endsWith("*"),
+    );
     expect(events).toHaveLength(18);
     for (const eventName of events) {
       const adapter = adapterForEvent(eventName)!;

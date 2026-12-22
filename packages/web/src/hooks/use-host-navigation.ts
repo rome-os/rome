@@ -1,15 +1,12 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { isChatPath } from "@/lib/chat-session";
-import { acceptSettingsNavigation } from "@/lib/settings-prerender";
 
 const HOST_NAVIGATE_EVENT = "rome:host-navigate";
 
 interface HostNavigateDetail {
   path?: string;
   state?: unknown;
-  replace?: boolean;
-  settingsNavigationId?: string;
 }
 
 /**
@@ -32,11 +29,7 @@ export function useHostNavigation(): void {
       if (typeof detail?.path === "string" && detail.path.length > 0) {
         // `state` becomes location.state on the target route (e.g. a chat
         // composer draft from `navigateRome({ path: "chat/new", draft })`).
-        const settings = acceptSettingsNavigation(detail.path, detail.settingsNavigationId);
-        navigate(detail.path, {
-          state: settings ?? detail.state,
-          replace: detail.replace === true,
-        });
+        navigate(detail.path, detail.state !== undefined ? { state: detail.state } : undefined);
       }
     }
 

@@ -1,5 +1,6 @@
 package cc.romeos.mobile.net
 
+import cc.romeos.mobile.chat.ConnectorState
 import cc.romeos.mobile.romeupdate.UpgradeBackend
 import cc.romeos.mobile.romeupdate.UpgradeCheck
 import cc.romeos.mobile.romeupdate.UpgradeStarted
@@ -13,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -124,12 +124,6 @@ class InstanceApi(
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
-    private val _aiAccountRevision = MutableStateFlow(0)
-    internal val aiAccountRevision = _aiAccountRevision.asStateFlow()
-
-    internal fun aiAccountChanged() {
-        _aiAccountRevision.update { it + 1 }
-    }
 
     /** Every request to the Rome, the live socket's too, waits for a held session to open. */
     val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
@@ -479,12 +473,9 @@ class InstanceApi(
      * A provider failure card's switch (`change` as the web sends it): the chat moves and the
      * stopped turn runs again. True when the option no longer worked and the server wrote a fresh card.
      */
-    suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean {
-        val refreshed = ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
+    suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean =
+        ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
             ?.get("refreshed") as? JsonPrimitive)?.contentOrNull == "true"
-        if (!refreshed && change["makeDefault"] == JsonPrimitive(true)) aiAccountChanged()
-        return refreshed
-    }
 
     /** A provider failure card's Retry or Continue: the stopped turn runs again where it ran. */
     suspend fun continueProviderFailure(messageId: String) {
@@ -705,6 +696,28 @@ class InstanceApi(
     /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */
     suspend fun setGuardianLanguage(code: String) {
         call("/settings", "PUT", JsonObject(mapOf("guardianLanguage" to JsonPrimitive(code))))
+    }
+
+    /** The Concierge's connector list (`GET /concierge/connectors`), as a chat's connect card reads it. */
+    suspend fun connectors(): List<ConnectorState> =
+        ConnectorState.list(RomeJson.parseToJsonElement(call("/concierge/connectors")))
+
+    /** Starts the instance's own OAuth for `provider` with this app's session; answers the page to open. `chatId`: the chat the Rome tells once it connects. */
+    suspend fun startOAuth(provider: String, reconnect: Boolean, chatId: String?): String {
+        val body = RomeJson.parseToJsonElement(call("/oauth/${seg(provider)}/start", "POST", query = mapOf("reconnect" to "1".takeIf { reconnect }, "chatId" to chatId)))
+        return ((body as? JsonObject)?.get("redirectUrl") as? JsonPrimitive)?.contentOrNull ?: throw ApiException(200, "no redirectUrl")
+    }
+
+    /** Tells the chat a service its card connected works now, so it goes on without the guardian typing. */
+    suspend fun serviceConnected(chatId: String, service: String) {
+        call("/concierge/chats/${seg(chatId)}/service-connected", "POST", JsonObject(mapOf("service" to JsonPrimitive(service))))
+    }
+
+    /** Answers a card a turn waits on, such as Chat's AI card, with an `interaction_result` part. */
+    suspend fun answerCard(sessionId: String, toolUseId: String, output: JsonElement) {
+        val part = JsonObject(mapOf("type" to JsonPrimitive("interaction_result"), "toolUseId" to JsonPrimitive(toolUseId), "output" to output))
+        val body = JsonObject(mapOf("inputId" to JsonPrimitive(java.util.UUID.randomUUID().toString()), "parts" to JsonArray(listOf(part))))
+        call("/chat/sessions/${seg(sessionId)}/turns", "POST", body)
     }
 
     companion object {

@@ -19,16 +19,6 @@ import {
   processVerifiedWebhook,
   publishPendingEvents,
 } from "./process-webhook.js";
-import {
-  GOOGLE_DEPOSIT_HEADER,
-  GOOGLE_SIGNATURE_HEADER,
-  handleGoogleDeposit,
-} from "./google-webhook.js";
-import {
-  handleMicrosoftDeposit,
-  MICROSOFT_DEPOSIT_HEADER,
-  MICROSOFT_SIGNATURE_HEADER,
-} from "./microsoft-webhook.js";
 import { isRelayService, resolveRelayDepositUrl } from "./relay-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 import { buildTopic } from "./topic.js";
@@ -400,10 +390,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
     switch (request.path[1]) {
       case "github":
         return await this.handleGithubWebhook(request);
-      case "google":
-        return await this.handleGoogle(request);
-      case "microsoft":
-        return await this.handleMicrosoft(request);
       case "composio":
         return await this.handleComposioWebhook(request);
     }
@@ -424,36 +410,10 @@ class ComposioApiHandler implements RomeAppApiHandler {
     if (rawHeader(request.headers, GITHUB_EVENT_HEADER)) {
       return await this.handleGithubWebhook(request);
     }
-    if (rawHeader(request.headers, GOOGLE_DEPOSIT_HEADER) === "1") {
-      return await this.handleGoogle(request);
-    }
-    if (rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
-      return await this.handleMicrosoft(request);
-    }
     if (rawHeader(request.headers, COMPOSIO_DEPOSIT_HEADER) === "1") {
       return await this.handleComposioWebhook(request);
     }
     return new Response(null, { status: 401 });
-  }
-
-  // Gmail's announcements for Rome's Google connection, deposited by Rome
-  // Cloud's Google gateway and signed with this instance's own secret.
-  private async handleGoogle(request: RomeAppApiRequest): Promise<Response> {
-    return await handleGoogleDeposit(
-      this.ctx,
-      request.body ?? new Uint8Array(0),
-      rawHeader(request.headers, GOOGLE_SIGNATURE_HEADER),
-    );
-  }
-
-  // Microsoft Graph's notifications for Rome's Outlook connection, deposited
-  // by Rome Cloud's Microsoft gateway and signed with this instance's own secret.
-  private async handleMicrosoft(request: RomeAppApiRequest): Promise<Response> {
-    return await handleMicrosoftDeposit(
-      this.ctx,
-      request.body ?? new Uint8Array(0),
-      rawHeader(request.headers, MICROSOFT_SIGNATURE_HEADER),
-    );
   }
 
   private async handleComposioWebhook(request: RomeAppApiRequest): Promise<Response> {

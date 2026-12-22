@@ -98,7 +98,7 @@ export function areasForFiles(files) {
   const areas = Object.fromEntries(AREAS.map((area) => [area, false]));
 
   for (const file of files) {
-    if (file.startsWith("android/") || file.startsWith("ios/")) continue;
+    if (/^(android|ios|design)\//.test(file)) continue;
 
     // A path claimed by no shard is one this mapping has not been taught —
     // a new top-level directory, or a root config every package loads. Run

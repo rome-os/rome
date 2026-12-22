@@ -120,14 +120,14 @@ describe("submitSetupInput", () => {
 });
 
 describe("cancelSetup", () => {
-  it("keeps the cancel POST alive and returns the terminal state", async () => {
+  it("POSTs cancel and returns the terminal state", async () => {
     const fetchMock = stubFetch(
       () => new Response(JSON.stringify({ state: { status: "cancelled" } }), { status: 200 }),
     );
     expect(await cancelSetup("c1")).toEqual({ status: "cancelled" });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/setups/c1/cancel",
-      expect.objectContaining({ method: "POST", keepalive: true }),
+      expect.objectContaining({ method: "POST" }),
     );
   });
 });

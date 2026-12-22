@@ -22,8 +22,8 @@ export interface BriefRuntimeDeps {
   collect(context: BriefContext): Promise<BriefCandidate[]>;
   turn(chatId: string, prompt: string, runId: string, context: BriefContext): Promise<boolean>;
   messageExists(chatId: string, messageId: string): Promise<boolean>;
-  /** `items` were told; `passedOver` are the ordinary mail ids a scheduled brief saw and left out. */
-  onSettled?(context: BriefContext, items: BriefDraftItem[], passedOver: string[]): Promise<void>;
+  /** The brief is over: it told `items`, or nothing. */
+  onSettled?(context: BriefContext, items: BriefDraftItem[]): Promise<void>;
   canPublish?(context: BriefContext): Promise<boolean>;
   now?: () => number;
 }
@@ -103,7 +103,7 @@ export class ConciergeBriefRuntime {
       );
       const chatId = options.chatId ?? (await this.deps.mainChat(context.owner));
       const evidence = briefCandidates(pool, context, new Set(), true, true)
-        .filter((item) => ["calendar", "spoken_date", "important_mail"].includes(item.source))
+        .filter((item) => item.evidenceOnly || ["calendar", "spoken_date"].includes(item.source))
         .sort((a, b) => b.firstObservedAt - a.firstObservedAt)
         .slice(0, 60);
       if (context.slot !== "now" && !context.sourceReadFailed)
@@ -127,6 +127,7 @@ export class ConciergeBriefRuntime {
         )
       ) {
         await this.deps.repository.stage(lease, [], chatId, "", at);
+        await this.settleSources(context, []);
         return { items: 0, ran: false };
       }
       const referenced = candidates.map((item, index) => ({ ...item, ref: `item:${index + 1}` }));
@@ -174,7 +175,14 @@ export class ConciergeBriefRuntime {
           )
             throw new Error("Could not reconcile an owner's sent publication");
           await this.settleSources(
-            { ...context, owner: row.ownerKey, slot: row.slot, localDate: row.localDate },
+            {
+              ...context,
+              owner: row.ownerKey,
+              slot: row.slot,
+              localDate: row.localDate,
+              // What this run read says nothing of that one.
+              mail: undefined,
+            },
             row.draft,
           );
         } else if (!(await this.deps.repository.cancelDraft(row, new Date(this.now())))) {
@@ -184,13 +192,9 @@ export class ConciergeBriefRuntime {
     }
   }
 
-  private async settleSources(
-    context: BriefContext,
-    items: BriefDraftItem[],
-    passedOver: string[] = [],
-  ): Promise<void> {
+  private async settleSources(context: BriefContext, items: BriefDraftItem[]): Promise<void> {
     try {
-      await this.deps.onSettled?.(context, items, passedOver);
+      await this.deps.onSettled?.(context, items);
     } catch (error) {
       log.warn("settled brief source cleanup failed", {
         error: error instanceof Error ? error.message : String(error),
@@ -285,19 +289,7 @@ export class ConciergeBriefRuntime {
         )
           throw new Error("Could not confirm brief publication");
       }
-      // Only mail this brief was shown and could still tell: mail it never saw,
-      // or that changed or left the fresh read meanwhile, stays for the next one.
-      const chosen = new Set(items.map((item) => item.id));
-      const passedOver =
-        context.slot === "now"
-          ? []
-          : scope.candidates
-              .filter(
-                (item) =>
-                  item.source === "mail" && !chosen.has(item.id) && keys.has(briefFactKey(item)),
-              )
-              .map((item) => item.id);
-      if (items.length || passedOver.length) await this.settleSources(context, items, passedOver);
+      await this.settleSources(context, items);
       scope.published = true;
       scope.itemCount = items.length;
       return { items: items.length, ...(text !== null ? { messageId } : {}) };

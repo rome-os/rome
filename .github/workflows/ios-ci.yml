@@ -2,12 +2,13 @@ name: iOS CI
 
 # Builds the native app in ios/ and runs its unit tests on a simulator. The app
 # is an Xcode project outside the pnpm workspace, so the main CI never sees it;
-# both mobile jobs run when the shared chat examples change.
+# both mobile jobs run when the shared colors or chat examples change.
 
 on:
   pull_request:
     paths:
       - "ios/**"
+      - "design/colors.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
       - "tests/fixtures/vault-grants.json"
@@ -16,6 +17,7 @@ on:
     branches: [main]
     paths:
       - "ios/**"
+      - "design/colors.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
       - "tests/fixtures/vault-grants.json"

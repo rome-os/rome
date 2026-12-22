@@ -291,9 +291,9 @@ private struct MakeAppButton: View {
     }
 }
 
-/// The app's page and text colors (`Palette.bg`, `fg`, `fill`).
+/// The app's page and text colors.
 private enum WidgetColors {
-    static let background = AppTile.dynamic(0xF4F3EF, 0x0B0907)
-    static let label = AppTile.dynamic(0x1A130F, 0xF4F3EF)
-    static let plate = AppTile.dynamic(0xEFE9E1, 0x272320)
+    static let background = SharedColors.color("bg")
+    static let label = SharedColors.color("fg")
+    static let plate = SharedColors.color("fill")
 }

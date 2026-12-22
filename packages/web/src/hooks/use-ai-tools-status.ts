@@ -1,20 +1,20 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { isCancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import type { RomeCreditsView } from "@rome/api-types/rome-credits";
 import { readRomeCredits } from "@/components/rome-credits-row";
 import { fetchJson } from "@/lib/fetch-json";
-import { AI_TOOLS_CHANGED_EVENT, SETTINGS_OPEN_EVENT } from "@/lib/settings-prerender";
 
 /** Every read about the AI accounts sits under this key, so one reread covers them all. */
 const AI_TOOLS_QUERY_KEY = ["ai-tools"] as const;
 const STATUS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "status"] as const;
 const API_PROVIDERS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "api-providers"] as const;
 const ROME_CREDITS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "rome-credits"] as const;
-const REFETCH_MS = 30 * 60 * 1000;
+/** How often an open panel reads the accounts, the default provider and the credits again. */
+export const AI_TOOLS_REFETCH_MS = 30 * 60 * 1000;
 
 const PANEL_QUERY_OPTIONS = { retry: false, refetchOnWindowFocus: false } as const;
 
-function fetchStatus<T>(signal?: AbortSignal): Promise<T> {
+function fetchStatus<T>(signal: AbortSignal): Promise<T> {
   return fetchJson<T>("/api/ai-tools/status", { signal, fallback: "AI tools status failed" });
 }
 
@@ -25,7 +25,7 @@ export function useAiToolsStatus<T>() {
     queryKey: STATUS_QUERY_KEY,
     queryFn: ({ signal }) => fetchStatus<T>(signal),
     staleTime: 5_000,
-    refetchInterval: REFETCH_MS,
+    refetchInterval: AI_TOOLS_REFETCH_MS,
   });
 }
 
@@ -57,45 +57,48 @@ export function useRomeCredits(enabled: boolean) {
     },
     enabled,
     staleTime: 0,
-    refetchInterval: REFETCH_MS,
+    refetchInterval: AI_TOOLS_REFETCH_MS,
   });
 }
 
 /**
  * Reads everything about the AI accounts again, after a change to one. A read
  * already on its way may carry the state before the change, so it is dropped.
- * Resolves once the reads on screen settle, and never rejects.
+ * Resolves once the status on screen is read, with whether that read worked,
+ * and never rejects. The other reads go on without the caller: the credits
+ * wait on Rome Cloud.
  */
 export function useRereadAiTools() {
   const queryClient = useQueryClient();
-  return useCallback(async () => {
-    const filters = { queryKey: AI_TOOLS_QUERY_KEY };
-    // Both calls take effect before the first await, so a panel that mounts meanwhile reads again too.
-    const cancelled = queryClient.cancelQueries(filters);
-    const reread = queryClient.invalidateQueries(filters);
-    await Promise.all([cancelled, reread]);
+  return useCallback(async (): Promise<boolean> => {
+    void queryClient.cancelQueries({ queryKey: AI_TOOLS_QUERY_KEY });
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey }) =>
+        queryKey[0] === AI_TOOLS_QUERY_KEY[0] && queryKey[1] !== STATUS_QUERY_KEY[1],
+    });
+    try {
+      await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY }, { throwOnError: true });
+      return true;
+    } catch (error) {
+      // A later change dropped this read for its own.
+      return isCancelledError(error);
+    }
   }, [queryClient]);
 }
 
-/** Reads the AI accounts again when the native app shows this page or changes an account. Mounted once, at the app root. */
-export function useRereadAiToolsForNativeApp(): void {
-  const reread = useRereadAiTools();
-  useEffect(() => {
-    const events = [SETTINGS_OPEN_EVENT, AI_TOOLS_CHANGED_EVENT];
-    const run = () => void reread();
-    for (const event of events) window.addEventListener(event, run);
-    return () => {
-      for (const event of events) window.removeEventListener(event, run);
-    };
-  }, [reread]);
-}
-
-/** Asks the instance for the status with a request of its own, and keeps the answer for the panel. Throws on a non-2xx answer. */
+/**
+ * Asks the instance for the status, and keeps the answer for the panel. Throws
+ * on a non-2xx answer, and when a change to an account drops the read.
+ */
 export function useReadAiToolsStatus() {
   const queryClient = useQueryClient();
-  return useCallback(async <T>(): Promise<T> => {
-    const status = await fetchStatus<T>();
-    queryClient.setQueryData(STATUS_QUERY_KEY, status);
-    return status;
-  }, [queryClient]);
+  return useCallback(
+    <T>(): Promise<T> =>
+      queryClient.fetchQuery({
+        queryKey: STATUS_QUERY_KEY,
+        queryFn: ({ signal }) => fetchStatus<T>(signal),
+        staleTime: 0,
+      }),
+    [queryClient],
+  );
 }

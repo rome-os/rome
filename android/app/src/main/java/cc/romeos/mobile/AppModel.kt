@@ -761,7 +761,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun closeWorkspace() {
         val closing = listOfNotNull(starting, (_phase.value as? Phase.Ready)?.workspace)
         for (workspace in closing) workspace.close()
-        if (closing.isNotEmpty()) AppWebView.forgetSession()
         starting = null
         // The preview's session stays for its pictures until it goes ([dropPreview]).
         if (closing.any { it.api.session === ImageAuth.session }) ImageAuth.session = null

@@ -1,16 +1,14 @@
 // @rstest-environment jsdom
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@/i18n";
 import {
   AvailableToAddLabel,
   ConnectionSlotCard,
   SoleSlotScope,
 } from "@/components/connection-slot-card";
-import { CommunityCard } from "@/components/connections/community-card";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import type { GrantState } from "@/lib/connections-api";
-import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { aboutOf } from "@/test/kinds";
 
@@ -32,59 +30,12 @@ const slot = (
   link: null,
 });
 
-const originalLocation = window.location.href;
-
 afterEach(() => {
-  cleanup();
-  window.dispatchEvent(new Event("rome:settings-open"));
-  window.history.replaceState(null, "", originalLocation);
-  delete document.documentElement.dataset.romeSettingsPrerender;
-  delete document.documentElement.dataset.romeSettingsPrerenderRouting;
-  rs.restoreAllMocks();
   rs.unstubAllGlobals();
+  cleanup();
 });
 
 describe("ConnectionSlotCard", () => {
-  it("requests account and community images when the prepared connection becomes visible", () => {
-    const avatarUrl = "https://example.com/account.png";
-    const iconUrl = "https://example.com/community.png";
-    const requested: string[] = [];
-    class LoadedImage extends EventTarget {
-      complete = true;
-      naturalWidth = 32;
-      set src(value: string) {
-        requested.push(value);
-      }
-    }
-    rs.stubGlobal("Image", LoadedImage);
-    rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
-    window.history.replaceState(null, "", "/settings/general?romePrerender=1");
-    prepareSettingsPrerender();
-
-    const { container } = render(
-      <>
-        <ConnectionSlotCard
-          service="github"
-          slot={{
-            ...slot("bot", "authorized", "Rome"),
-            display: { displayName: "Rome", handle: "rome", email: null, avatarUrl },
-          }}
-          state="connected"
-          role="primary"
-          identityTitle="Rome"
-          icon={<span />}
-        />
-        <CommunityCard name="Rome Team" icon={iconUrl} />
-      </>,
-    );
-
-    expect(requested).toEqual([]);
-    expect(container.querySelectorAll('[data-slot="avatar-fallback"]')).toHaveLength(2);
-    act(() => window.dispatchEvent(new Event("rome:settings-open")));
-    expect(new Set(requested)).toEqual(new Set([avatarUrl, iconUrl]));
-    expect(container.querySelectorAll('img[data-slot="avatar-image"]')).toHaveLength(2);
-  });
-
   it.each([
     null,
     "",

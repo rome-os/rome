@@ -63,7 +63,7 @@ export function ConnectionsSection({
    *  ceremony. Resolves to the fresh lists, or null when the fetch failed. A
    *  background refresh keeps the lists on screen while it loads. */
   onRefresh: (backgroundRefresh?: boolean) => Promise<ConnectionsView | null>;
-  onFlash: (message: string, retry?: () => void) => void;
+  onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
 
@@ -149,11 +149,7 @@ export function ConnectionsSection({
     </div>
   );
 
-  const refreshInBackground = async () => {
-    if ((await onRefresh(true)) === null) {
-      onFlash(t("connections.loadFailedFallback"), () => void refreshInBackground());
-    }
-  };
+  const refreshInBackground = () => void onRefresh(true);
 
   // A tile whose name opens the kind and whose own actions sit beside it.
   const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode) =>

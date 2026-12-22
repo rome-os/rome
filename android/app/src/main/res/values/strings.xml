@@ -46,6 +46,8 @@
     <string name="chat_menu">Chat menu</string>
     <string name="close_menu">Close navigation menu</string>
     <string name="message">Message</string>
+    <string name="message_in">Message in %1$s</string>
+    <string name="reply_to_task">Reply to this task</string>
     <string name="message_in_thread">Message in thread</string>
     <string name="close_reply_chain">Close reply chain</string>
     <string name="send">Send</string>
@@ -362,6 +364,7 @@
     <string name="guardian">Guardian</string>
     <string name="blank_main_headline">What should we get done?</string>
     <string name="blank_topic_headline">What\'s this topic about?</string>
+    <string name="blank_app_headline">What should we do with %1$s?</string>
     <string name="add_working_folder">Add working folder</string>
     <string name="rome_cloud">Rome Cloud</string>
     <string name="remove_item">Remove %1$s</string>
@@ -436,7 +439,6 @@
     <string name="feedback_failed">Could not send. Please try again.</string>
     <string name="feedback_sent">Sent. Thank you.</string>
     <string name="settings_rome">Rome</string>
-    <string name="settings_web">Web settings</string>
     <string name="ai_tools">AI Tools</string>
     <string name="ai_connect">Connect</string>
     <string name="ai_log_in_again">Log in again</string>
@@ -831,4 +833,10 @@
     <string name="chat_with_app">Chat with %1$s</string>
     <string name="ask_rome">Ask Rome</string>
     <string name="open">Open</string>
+    <!-- Connect cards in chat (CHAT-GAPS #13) -->
+    <string name="card_connect_ai">Connect Claude or ChatGPT</string>
+    <string name="card_could_not_continue">Could not continue</string>
+    <string name="connect_connecting">Connecting…</string>
+    <string name="connect_check_failed">Could not check the connection</string>
+    <string name="connect_unavailable">Cannot be connected here</string>
 </resources>

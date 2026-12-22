@@ -2,7 +2,6 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
-import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
@@ -39,9 +38,6 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,10 +74,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var taskRunning: Boolean? = null
     @Volatile private var tasksCode = 200
     @Volatile private var voiceReply = json("""{"available":false}""")
-    @Volatile private var accountReply = json("{}", 503)
-    @Volatile private var aiToolsReply = json("{}")
     @Volatile private var holdVoice: CountDownLatch? = null
-    @Volatile private var liveListener: WebSocketListener? = null
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -98,8 +91,6 @@ class WorkspaceLifecycleTest {
                     if (mainFails) return json("{}", 503)
                 }
                 return when {
-                    path == "/api/auth/me" -> accountReply
-                    path == "/api/ai-tools/status" -> aiToolsReply
                     path == "/api/voice-input" -> {
                         gate?.await(10, TimeUnit.SECONDS)
                         reply
@@ -110,9 +101,8 @@ class WorkspaceLifecycleTest {
                         holdTopic?.await(10, TimeUnit.SECONDS)
                         json("{}", topicCode)
                     }
-                    path == "/ws/events" -> liveListener?.let {
-                        MockResponse.Builder().webSocketUpgrade(it).build()
-                    } ?: json("{}", 404)
+                    // No live socket: a try to open it is all a test looks for.
+                    path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
                     path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
                     path == "/api/concierge/chats" -> json(chats)
@@ -171,54 +161,6 @@ class WorkspaceLifecycleTest {
         scope.launch {}.join()
         front.value = true
         scope.launch {}.join()
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun aForegroundRetriesAnUnknownGuardianIdentity() = runTest {
-        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
-        val space = Workspace("Mine", api, backgroundScope, front = front)
-        space.live.pause()
-        space.load()
-        runCurrent()
-        assertEquals(1, count("/api/auth/me"))
-        assertNull(space.account.value)
-
-        accountReply = json("""{"kind":"guardian"}""")
-        front.value = false
-        runCurrent()
-        front.value = true
-        runCurrent()
-        assertEquals(2, count("/api/auth/me"))
-        assertTrue(space.account.value?.guardian == true)
-
-        front.value = false
-        runCurrent()
-        front.value = true
-        runCurrent()
-        assertEquals(2, count("/api/auth/me"))
-        space.close()
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun returningFromWebSettingsRefreshesTheNativeSummaries() = runTest {
-        accountReply = json("""{"kind":"guardian","displayName":"Before"}""")
-        aiToolsReply = json("""{"defaultProvider":{"provider":"anthropic"}}""")
-        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
-        val space = Workspace("Mine", api, backgroundScope, front = front)
-        space.live.pause()
-        space.load()
-        space.openSettings()
-        runCurrent()
-        assertEquals("Before", space.account.value?.name)
-        assertEquals("anthropic", space.aiModel.state.value.defaultProvider)
-
-        accountReply = json("""{"kind":"guardian","displayName":"After"}""")
-        aiToolsReply = json("""{"defaultProvider":{"provider":"openai"}}""")
-        space.refreshAfterWebSettings()
-        runCurrent()
-        assertEquals("After", space.account.value?.name)
-        assertEquals("openai", space.aiModel.state.value.defaultProvider)
-        space.close()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -840,56 +782,6 @@ class WorkspaceLifecycleTest {
         assertEquals(reads, count(MAIN_READ))
         space.closeAgentPage()
         waitFor { count(MAIN_READ) > reads }
-        space.close()
-    }
-
-    @Test fun webSettingsKeepsRepliesUnreadUntilTheSheetCloses() = runBlocking {
-        val connected = CompletableDeferred<WebSocket>()
-        liveListener = object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                connected.complete(webSocket)
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(1000, null)
-            }
-        }
-        val space = workspace()
-        try {
-            scope.launch { space.open("trip") }.join()
-            val chat = space.current.value!!
-            val read = "/api/chat/sessions/trip/read"
-            waitFor { chat.state.value.loaded && count(read) > 0 }
-            val reads = count(read)
-            val socket = withTimeout(5_000) { connected.await() }
-
-            scope.launch { space.coverWithWebSettings(true) }.join()
-            // Ending a separate cover must not expose the chat under Web Settings.
-            scope.launch { space.cover(true) }.join()
-            scope.launch { space.cover(false) }.join()
-            assertTrue(socket.send(
-                """{"type":"event","topic":"chat.session:trip","event":"message_insert","data":{"id":"reply","sessionId":"trip","role":"assistant","content":"[]","createdAt":"2026-12-18T12:00:00Z"}}""",
-            ))
-            waitFor { chat.state.value.arrivals > 0 }
-            delay(300)
-            assertEquals(reads, count(read))
-
-            scope.launch { space.coverWithWebSettings(false) }.join()
-            waitFor { count(read) > reads }
-        } finally {
-            scope.launch { space.close() }.join()
-        }
-    }
-
-    @Test fun nativeAiAccountChangesInvalidatePreparedSettings() = runBlocking {
-        val space = workspace()
-        val ai = space.aiModel
-        val preparedRevision = ai.accountRevision
-        ai.refresh()
-        assertEquals(preparedRevision, ai.accountRevision)
-        ai.logOut(AiAccount.ChatGpt, moveExisting = false)
-        withTimeout(5_000) { ai.state.first { it.loggingOut == null } }
-        assertEquals(preparedRevision + 1, ai.accountRevision)
         space.close()
     }
 }

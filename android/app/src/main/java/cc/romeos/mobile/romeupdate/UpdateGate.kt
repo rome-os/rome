@@ -38,7 +38,7 @@ object UpdateGate {
     const val BLOCKING_MINIMUM = "1.1.247"
 
     /** The oldest instance release with every API the app calls. Never below [BLOCKING_MINIMUM]. */
-    const val MINIMUM = "1.1.275"
+    const val MINIMUM = "1.1.279"
 
     /** The two minimums an updater goes by; tests pass others. */
     data class Minimums(val blocking: String = BLOCKING_MINIMUM, val background: String = MINIMUM)

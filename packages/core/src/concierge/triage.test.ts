@@ -54,7 +54,6 @@ const input = (events: FollowEvent[]): TriageInput => ({
     {
       source: "github",
       target: "acme/widgets",
-      kinds: ["Failed CI runs"],
       options: ["Ignore these people: dependabot[bot]"],
       preference: "Only billing changes",
     },

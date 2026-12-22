@@ -12,7 +12,7 @@ import { ShortcutsGroup } from "@/components/shortcuts-group";
 import { ChatListLayoutRow } from "@/components/chat-list-layout-row";
 import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   CLAUDE_OPUS_SELECTION,
@@ -120,7 +120,6 @@ import {
 import { Page } from "@rome-os/ui/page";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useSettingsConnections } from "@/hooks/use-settings-connections";
-import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
 
 import { ThisMacSettings } from "@/components/this-mac-settings";
 import { desktopMacPermissions } from "@/lib/electron-shell";
@@ -243,21 +242,20 @@ export default function SettingsPage() {
   // default instead of rendering General under a stale URL.
   // Chat rules moved from their own tab onto each connection's page.
   if (params.tab === "channels") {
-    return <SettingsRedirect to="/settings/connections" />;
+    return <Navigate to="/settings/connections" replace />;
   }
   // AI Tools moved from its own tab to the top of General.
   if (params.tab === "ai-tools") {
-    return <SettingsRedirect to="/settings/general" />;
+    return <Navigate to="/settings/general" replace />;
   }
   if (params.tab && !normalizedTab) {
-    return <SettingsRedirect to="/settings/general" />;
+    return <Navigate to="/settings/general" replace />;
   }
 
   // The frame, heading and nav render unconditionally: gating them on `loading`
   // reintroduced the whole-page swap this page is supposed to have stopped, and
   // it hid the nav during the wait so no other tab was reachable.
   const tabNeedsSettings = SETTINGS_BACKED_TABS.has(activeTab);
-  const tabSignalsReady = activeTab === "Team" || activeTab === "Devices" || activeTab === "Favors";
 
   return (
     <Page>
@@ -267,7 +265,6 @@ export default function SettingsPage() {
         <Measure>
           <Card>
             <CardContent className="flex flex-col items-start gap-3">
-              <SettingsContentReady />
               <p className="text-ui text-destructive">{loadError}</p>
               <Button type="button" size="sm" onClick={() => void settingsQuery.refetch()}>
                 <RefreshCw data-icon="inline-start" />
@@ -278,9 +275,6 @@ export default function SettingsPage() {
         </Measure>
       ) : (
         <>
-          {!tabSignalsReady && (activeTab !== "Connections" || !connections.loading) && (
-            <SettingsContentReady />
-          )}
           {activeTab === "General" && <GeneralSection />}
           {activeTab === "Team" && (
             <Measure>
@@ -294,12 +288,7 @@ export default function SettingsPage() {
               loading={connections.loading}
               error={connections.error}
               onRefresh={connections.refresh}
-              onFlash={(message, retry) =>
-                toast.error(
-                  message,
-                  retry ? { action: { label: t("page.retry"), onClick: retry } } : undefined,
-                )
-              }
+              onFlash={(message) => toast.error(message)}
             />
           )}
           {activeTab === "Devices" && (
@@ -684,7 +673,6 @@ function FavorsSection() {
     return (
       <Card>
         <CardContent>
-          <SettingsContentReady />
           <p className="text-ui text-destructive">
             {query.error instanceof Error ? query.error.message : "Failed to load favors."}
           </p>
@@ -715,7 +703,6 @@ function FavorsSection() {
 
   return (
     <Section className="gap-8">
-      <SettingsContentReady />
       <div className="grid gap-3 sm:grid-cols-3">
         <Card>
           <CardContent>
@@ -1351,20 +1338,20 @@ function AiToolUsageAdvancedSection({
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const [pending, setPending] = useState<boolean | null>(null);
+  const [enabled, setEnabled] = useState(settings.showAiToolUsage ?? true);
 
   function toggle(next: boolean) {
-    setPending(next);
-    void onSave({ showAiToolUsage: next }).finally(() => setPending(null));
+    setEnabled(next);
+    void onSave({ showAiToolUsage: next });
   }
 
   return (
     <SettingsToggleRow
       title={t("advanced.aiToolUsage.title")}
       label={t("advanced.aiToolUsage.toggleLabel")}
-      checked={pending ?? settings.showAiToolUsage ?? true}
+      checked={enabled}
       onChange={toggle}
-      disabled={saving || pending !== null}
+      disabled={saving}
     />
   );
 }

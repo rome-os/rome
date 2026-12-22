@@ -103,18 +103,6 @@ export interface SetupStart {
 
 export type SetupStartResult = { ok: true; start: SetupStart } | { ok: false; error: string };
 
-const cancellableSetupStarts = new Set<Promise<void>>();
-
-export function trackCancellableSetupStart(start: Promise<void>): void {
-  cancellableSetupStarts.add(start);
-  const forget = () => cancellableSetupStarts.delete(start);
-  void start.then(forget, forget);
-}
-
-export function waitForCancellableSetupStarts(): Promise<unknown> | undefined {
-  if (cancellableSetupStarts.size > 0) return Promise.allSettled(cancellableSetupStarts);
-}
-
 /** Start or re-attach a setup for one grant. `idOrKind` is the connection
  *  id, to fix it, or the connection kind, to connect a new one. */
 export async function startSetup(
@@ -291,7 +279,6 @@ export async function cancelSetup(cid: string): Promise<SetupState | null> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: "{}",
-    keepalive: true,
   });
   if (!res.ok) return null;
   const payload = (await res.json()) as { state: SetupState };

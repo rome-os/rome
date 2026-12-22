@@ -575,11 +575,6 @@ internal class AppWebView(context: Context) : WebView(context) {
     companion object {
         private const val ASK_ROME = 0x524f4d45
 
-        /** A Rome closed: no web view keeps its session. */
-        fun forgetSession() {
-            runCatching { CookieManager.getInstance().removeAllCookies(null) }
-        }
-
         /** Sign-out, or another account: what the pages kept (cookies, storage) goes. */
         fun forgetAll() {
             runCatching {

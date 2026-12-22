@@ -1,12 +1,11 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { DashboardAccessView, TeamInvite } from "@rome/api-types/dashboard-access";
 import i18n from "@/i18n";
-import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 import { toast } from "sonner";
 import SettingsPage from "./SettingsTabPage";
 
@@ -14,14 +13,8 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-const originalLocation = window.location.href;
-
 afterEach(() => {
   cleanup();
-  window.dispatchEvent(new Event("rome:settings-open"));
-  window.history.replaceState(null, "", originalLocation);
-  delete document.documentElement.dataset.romeSettingsPrerender;
-  delete document.documentElement.dataset.romeSettingsPrerenderRouting;
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
 });
@@ -182,24 +175,13 @@ describe("SettingsPage Team tab", () => {
     expect(screen.queryByText("ada@example.com")).toBeNull();
   });
 
-  it.each([
-    "ordinary",
-    "prepared",
-  ])("shows Team pictures in an %s Settings opening", async (mode) => {
-    const requested: string[] = [];
+  it("shows the guardian and each person's Rome Cloud picture, else their first letter", async () => {
     class LoadedImage extends EventTarget {
       complete = true;
       naturalWidth = 32;
-      set src(value: string) {
-        requested.push(value);
-      }
+      src = "";
     }
     rs.stubGlobal("Image", LoadedImage);
-    if (mode === "prepared") {
-      rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
-      window.history.replaceState(null, "", "/settings/general?romePrerender=1");
-      prepareSettingsPrerender();
-    }
     mockBackend({
       team: {
         cloudEmailAccess: ["ada@example.com", "lin@example.com"],
@@ -217,11 +199,6 @@ describe("SettingsPage Team tab", () => {
     const members = await screen.findByRole("list", { name: "Members" });
     const ray = within(members).getByText("Ray").closest("li") as HTMLElement;
     expect(within(ray).getByText("ray@example.com")).toBeTruthy();
-    if (mode === "prepared") {
-      expect(requested).toEqual([]);
-      expect(ray.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe("R");
-      act(() => window.dispatchEvent(new Event("rome:settings-open")));
-    }
     await waitFor(() =>
       expect(ray.querySelector('[data-slot="avatar-image"]')?.getAttribute("src")).toBe(
         "https://pic.example/ray.png",

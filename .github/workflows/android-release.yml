@@ -233,7 +233,7 @@ jobs:
             else
               echo "## Changes since ${prev}"
               echo
-              changes="$(git log --no-merges --format='- %s' "android-v${prev}..${TAG}" -- android)"
+              changes="$(git log --no-merges --format='- %s' "android-v${prev}..${TAG}" -- android design/colors.json)"
               if [ -n "$changes" ]; then
                 printf '%s\n' "$changes"
               else

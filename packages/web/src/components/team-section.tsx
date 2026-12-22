@@ -9,7 +9,6 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { RomeConfirmDialog, useConfirm } from "@/components/rome-confirm-dialog";
-import { SettingsContentReady } from "@/components/settings-content-ready";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,7 +29,6 @@ import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { cn } from "@/lib/utils";
 import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
-import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 
 // The team: the people who use this Rome as the guardian does, and the invite
@@ -158,7 +156,6 @@ export function TeamSection() {
     return (
       <Card>
         <CardContent className="flex flex-col items-start gap-3">
-          <SettingsContentReady />
           <p className="text-ui text-destructive">{t("team.members.loadFailed")}</p>
           <Button type="button" size="sm" onClick={() => void team.refetch()}>
             <RefreshCw data-icon="inline-start" />
@@ -209,7 +206,6 @@ export function TeamSection() {
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
-      <SettingsContentReady />
       <TeamCard title={t("team.members.title")} count={emails.length}>
         <InviteRow onCreated={() => void refresh()} />
         {guardianRow && emails.length === 0 && (
@@ -390,10 +386,9 @@ export function TeamSection() {
 
 /** A person's Rome Cloud picture, or the first letter of their name without one. */
 function PersonAvatar({ name, src }: { name: string; src?: string | null }) {
-  const prerendering = useSettingsPrerender();
   return (
     <Avatar>
-      {src && !prerendering ? <AvatarImage src={src} alt="" /> : null}
+      {src ? <AvatarImage src={src} alt="" /> : null}
       <AvatarFallback className="bg-primary/15 text-primary-text">
         {name[0]?.toUpperCase()}
       </AvatarFallback>

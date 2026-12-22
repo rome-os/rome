@@ -11,6 +11,7 @@ A pnpm monorepo. All TypeScript code lives under `packages/*` and `rome_apps/*`;
 - `rome_apps/*` — runtime-loaded apps (plugins), each a workspace package.
 - `ios/` — native iOS app (SwiftUI, Xcode project). Not a pnpm workspace member; read [`ios/AGENTS.md`](ios/AGENTS.md) before working in it.
 - `android/` — native Android app (Kotlin, Jetpack Compose, Gradle project). Not a pnpm workspace member; read [`android/AGENTS.md`](android/AGENTS.md) before working in it.
+- `design/colors.json` — the colors both native apps draw with. Each entry has a `light` and a `dark` value, `"#RRGGBB"` or `{ "hex", "alpha" }`.
 
 ## Playbook
 

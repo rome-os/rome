@@ -1,5 +1,6 @@
 package cc.romeos.mobile.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -105,19 +106,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * appearance keeps them. › opens a page here; ↗ leaves the app.
  */
 @Composable
-fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>, onWebSettings: (() -> Unit)? = null) {
+fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
     // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
     val activity = LocalActivity.current
     if (pages.isNotEmpty()) DisposableEffect(workspace, activity) {
-        workspace.connections.browser = activity?.let { host ->
-            object : ConnectBrowser {
-                override fun open(url: String) = openInTab(host, url)
-
-                override fun close() {
-                    host.startActivity(Intent(host, host::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                }
-            }
-        }
+        workspace.connections.browser = activity?.let(::tabBrowser)
         onDispose { workspace.connections.browser = null }
     }
     // A drag down closes Settings from its first page only: a page it opened (Send feedback, a
@@ -130,7 +123,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>, 
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             SettingsPages(shownPages, onBack = workspace::settingsBack) { page ->
                 when (page) {
-                    SettingsPage.Main -> SettingsMain(workspace, app, onWebSettings)
+                    SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
                     SettingsPage.Feedback -> FeedbackPage(workspace)
                     SettingsPage.AiTools -> AiToolsPage(workspace)
@@ -170,7 +163,7 @@ internal fun SettingsPages(pages: List<SettingsPage>, onBack: () -> Unit, conten
 }
 
 @Composable
-private fun SettingsMain(workspace: Workspace, app: AppModel, onWebSettings: (() -> Unit)?) {
+private fun SettingsMain(workspace: Workspace, app: AppModel) {
     val context = LocalContext.current
     val account by workspace.account.collectAsStateWithLifecycle()
     val release by workspace.release.collectAsStateWithLifecycle()
@@ -190,10 +183,6 @@ private fun SettingsMain(workspace: Workspace, app: AppModel, onWebSettings: (()
             FormDivider(start = RowTextStart)
             // Who else uses this Rome, and removing them.
             SettingsRow(RomeIcons.Team, stringResource(R.string.settings_team)) { workspace.openSettingsPage(SettingsPage.Team) }
-            if (onWebSettings != null) {
-                FormDivider(start = RowTextStart)
-                SettingsRow(RomeIcons.Language, stringResource(R.string.settings_web), onClick = onWebSettings)
-            }
         }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()
@@ -472,6 +461,15 @@ private fun openLanguageSettings(context: Context) {
 internal fun openCloudPage(context: Context, path: String) {
     val url = BuildConfig.CLOUD_ORIGIN.toHttpUrlOrNull()?.newBuilder()?.addPathSegments(path)?.build() ?: return
     openInTab(context, url.toString())
+}
+
+/** Custom Tabs over `host` for a connect's pages; closing brings the app back over them. */
+internal fun tabBrowser(host: Activity): ConnectBrowser = object : ConnectBrowser {
+    override fun open(url: String) = openInTab(host, url)
+
+    override fun close() {
+        host.startActivity(Intent(host, host::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
 }
 
 /** A web page in a Custom Tab, in the app's appearance. */

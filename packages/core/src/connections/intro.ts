@@ -14,8 +14,14 @@ export type ConnectionIntro = IntroWords;
 /** The new things of a kind's own source that Rome tells the guardian about without being asked. */
 export interface AutoFollow {
   kinds: Record<string, boolean>;
-  /** Said in place of the kind's intro once the follow is on: what it does and how to stop it. */
+  /** Said once the follow is on: what it does and how to stop it. */
   intro: ConnectionIntro;
+  /**
+   * Said when this attempt did not turn the follow on, and how to try again.
+   * It never says the follow is off: one from an earlier connection of the
+   * same account outlives a disconnect.
+   */
+  failed: ConnectionIntro;
 }
 
 /** Words in `language`: its own, then Simplified Chinese for Traditional, then English. */

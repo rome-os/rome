@@ -3,7 +3,6 @@ package cc.romeos.mobile.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -69,13 +68,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.AppModel
-import cc.romeos.mobile.Phase
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.BlankChat
 import cc.romeos.mobile.chat.ChatState
@@ -96,7 +93,6 @@ import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstalledApp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
@@ -117,44 +113,6 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // A drawer action may finish with the drawer still covering the chat or after it closes.
     val drawerNotices = remember(workspace) { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val activity = LocalActivity.current
-    val settingsWeb = remember(workspace, context) {
-        SettingsWeb(
-            context, workspace.api.session, workspace.webSettingsSupport, scope,
-            aiAccountRevision = { workspace.aiModel.accountRevision },
-            onCoverChanged = workspace::coverWithWebSettings,
-            onDismissed = workspace::refreshAfterWebSettings,
-        )
-    }
-    val phase by app.phase.collectAsStateWithLifecycle()
-    val update by app.romeUpdate.status.collectAsStateWithLifecycle()
-    val sessionOpen by workspace.api.session.isOpen.collectAsStateWithLifecycle()
-    val account by workspace.account.collectAsStateWithLifecycle()
-    val supportsWebSettings by workspace.webSettingsSupport.supported.collectAsStateWithLifecycle()
-    val canUseInstance = sessionOpen && account?.guardian == true
-    val canOpenWebSettings = canUseInstance && supportsWebSettings
-    val canPrepareSettings = canUseInstance && (phase as? Phase.Ready)?.workspace === workspace && !update.blocking
-    DisposableEffect(settingsWeb, activity) {
-        onDispose {
-            val workspaceStillOpen = (app.phase.value as? Phase.Ready)?.workspace === workspace
-            settingsWeb.dispose(recreatingActivity = activity?.isChangingConfigurations == true && workspaceStillOpen)
-        }
-    }
-    LaunchedEffect(settingsWeb) {
-        workspace.aiModel.accountChanges.drop(1).collect { settingsWeb.refreshAiTools() }
-    }
-    LifecycleStartEffect(settingsWeb, canPrepareSettings) {
-        val preparation = if (canPrepareSettings) scope.launch {
-            withFrameNanos { }
-            delay(1_000)
-            settingsWeb.prepare()
-        } else null
-        onStopOrDispose {
-            preparation?.cancel()
-            settingsWeb.cancelPreload()
-        }
-    }
     val resources = LocalResources.current
     val actions = remember(workspace, resources) {
         TopicActions(workspace, scope) { message ->
@@ -162,22 +120,15 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        val pane = LocalFold.current?.page ?: PaddingValues()
-        Box(Modifier.matchParentSize().inPane(pane), contentAlignment = Alignment.Center) {
-            SettingsWebHost(settingsWeb, Modifier.widthIn(max = 640.dp).fillMaxSize().padding(top = 76.dp))
-        }
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            ChatPanes(workspace, app, actions, settingsWeb.takeIf { canOpenWebSettings })
-        }
+        ChatPanes(workspace, app, actions)
         TopicActionDialogs(actions)
         val page = LocalFold.current?.page ?: PaddingValues()
         SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
     }
-    SettingsWebSheet(settingsWeb)
 }
 
 @Composable
-private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions, settingsWeb: SettingsWeb?) {
+private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions) {
     // What this phone kept, shown while the Rome opens: readable, its requests waiting for the open.
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -194,15 +145,18 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val apps by workspace.apps.collectAsStateWithLifecycle()
     val appsPage = Screen.Apps in pages
     val notices = remember { SnackbarHostState() }
-    // Settings links use the prepared page when there is one; other pages of the Rome open in the app's web view.
-    val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp) { url ->
-        if (settingsWeb?.open(url) != true) workspace.openPage(url)
-    }
+    val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp, workspace::openPage)
     // The web views of the pages open full screen; a page's view outlives its screen while its app's chat covers it.
     val context = LocalContext.current
     val webs = remember(workspace, context) { AppWebs(context, workspace) }
     DisposableEffect(webs) { onDispose { webs.releaseAll() } }
     LaunchedEffect(webs, pages) { webs.sweep() }
+    // A connect card's sign-in opens in a Custom Tab over the app, which the app takes back once the service works.
+    val host = LocalActivity.current
+    DisposableEffect(workspace, host) {
+        workspace.cards.browser = host?.let(::tabBrowser)
+        onDispose { workspace.cards.browser = null }
+    }
     val fold = LocalFold.current
     val wide = fold != null || LocalWide.current
     val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
@@ -211,7 +165,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
-    val webSettingsShown by workspace.webSettingsShown.collectAsStateWithLifecycle()
     // A fold fixes the two panes. Keep the user's choice for when the window is flat again.
     var listShown by rememberSaveable { mutableStateOf(true) }
     val pinnedShown = fold != null || (wide && listShown && agentPage == null && pages.none { it is Screen.AppAgent })
@@ -326,6 +279,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
+                                            mainChatApp = shownApp?.takeIf { chat?.appMain == true },
                                             drawerVisible = drawerVisible,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
@@ -356,8 +310,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = pages.isEmpty() && agentPage == null && search == null && chatSettings == null &&
-                                                        appSettings.isEmpty() && !webSettingsShown && !drawerVisible && game == null,
+                                                    visible = pages.isEmpty() && agentPage == null && search == null && chatSettings == null && appSettings.isEmpty() && !drawerVisible && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -410,6 +363,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         ChatScreen(
                                             store = chat,
                                             workspace = workspace,
+                                            mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
@@ -456,7 +410,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                     }
                     // Sheets over the chat, which stays under them as it was; each lowers before it leaves.
                     ChatSettingsSheet(workspace, chatSettings)
-                    AppSettings(workspace, app, appSettings, onWebSettings = settingsWeb?.let { it::openHome })
+                    AppSettings(workspace, app, appSettings)
                 }
             }
         }
@@ -499,6 +453,8 @@ fun ChatScreen(
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
     notice: (@Composable () -> Unit)? = null,
+    /** The app whose main chat this is: its blank page names the app, with the app's icon. */
+    mainChatApp: InstalledApp? = null,
 ) {
     val page = MaterialTheme.colorScheme.background
     val state by store.state.collectAsStateWithLifecycle()
@@ -531,7 +487,8 @@ fun ChatScreen(
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
-    val main = chats.any { it.main && it.id == store.sessionId }
+    val listed = chats.firstOrNull { it.id == store.sessionId }
+    val main = listed?.main == true
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     // On a landscape cover screen the keyboard can push the editor under the header.
@@ -556,8 +513,13 @@ fun ChatScreen(
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
                     // A chat that reads only has no composer to rest on: none.
                     footer == null && BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
-                        headline = stringResource(if (main) R.string.blank_main_headline else R.string.blank_topic_headline),
+                        headline = when {
+                            mainChatApp != null -> stringResource(R.string.blank_app_headline, mainChatApp.name)
+                            main -> stringResource(R.string.blank_main_headline)
+                            else -> stringResource(R.string.blank_topic_headline)
+                        },
                         account = account,
+                        mark = mainChatApp?.let { { size -> AppIcon(workspace, it.id, it.name, size) } },
                         modifier = Modifier
                             .fillMaxSize()
                             .readableColumn()
@@ -671,6 +633,7 @@ fun ChatScreen(
                             running = state.running,
                             stopping = state.stopping,
                             inThread = layer != null,
+                            chatName = listed?.takeUnless { it.main }?.name?.trim()?.ifEmpty { null },
                             compactEditing = compactEditing,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
@@ -853,6 +816,8 @@ private fun TranscriptRowView(
         // An archived chat reads only: no Back to default.
         is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
+        is TranscriptRow.Connect -> Box(card) { ConnectCard(row, workspace) }
+        is TranscriptRow.AiTools -> Box(card) { AiToolsCard(row, workspace, store) }
         is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store, ::openOnWeb) }

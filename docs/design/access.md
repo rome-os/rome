@@ -116,7 +116,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A community account may pass words on to a task its chat started.** The task runs with every tool, as the team member who started it asked.
 
-- **An event turn reads the collected mail and fetches public pages.** Only the prompt keeps it from sending mail it read to a page. A brief opens the links in the mail it tells of, so both stay.
+- **An event turn searches the guardian's whole mailbox and fetches public pages.** That covers sent mail and mail of any age. Only the prompt keeps a mail that gives orders from making it send what it read to a page. A brief opens the links in the mail it tells of, and may need earlier mail to judge it, so both stay.
 
 - **On Codex, the image reader and ChatGPT's apps stay on in a dashboard chat's limited turn.** Codex turns them on for a whole session, so an app's wake-up of such a chat with no person behind it runs with them. The Concierge and chats on a connection run without them.
 

@@ -40,16 +40,6 @@ export class EventDeliveriesRepository {
       .get()?.topic;
   }
 
-  mailTopics() {
-    const prefix = "core:mail:";
-    return this.db
-      .selectDistinct({ name: owed.subscription })
-      .from(owed)
-      .where(sql`${owed.subscription} GLOB 'core:mail:*'`)
-      .all()
-      .map((row) => row.name.slice(prefix.length));
-  }
-
   pending(name: string, running: number[], limit: number) {
     return this.db
       .select({ seq: owed.seq, at: owed.nextAttemptAt, attempts: owed.attempts })

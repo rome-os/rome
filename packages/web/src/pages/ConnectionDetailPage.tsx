@@ -1,17 +1,14 @@
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
 import { useSettingsBack } from "@/hooks/use-settings-back";
-import { useLastConnectionsView, useRefetchConnections } from "@/hooks/use-settings-connections";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import { connectionsRefreshInterval, fetchSettingsConnectionsView } from "@/lib/connections-api";
+import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
@@ -39,33 +36,28 @@ function useConnections(language: string) {
   const [refreshInterval] = useState(() => connectionsRefreshInterval());
   return useQuery({
     queryKey: [...CONNECTIONS_QUERY_KEY, language],
-    queryFn: () => fetchSettingsConnectionsView(language),
+    queryFn: () => fetchConnectionsView(language),
+    placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
   });
 }
 
 export default function ConnectionDetailPage() {
-  const { t } = useTranslation("settings");
   const { serviceId } = useParams<{ serviceId: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const language = useActiveLocale();
   const connectionsQuery = useConnections(language);
-  const refetchConnections = useRefetchConnections(CONNECTIONS_QUERY_KEY, connectionsQuery.refetch);
-  const data = useLastConnectionsView(connectionsQuery.data);
 
+  const loading = connectionsQuery.isLoading;
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
   useSettingsBack(backToList);
 
-  const refresh = async () => {
-    if ((await refetchConnections()).isError) {
-      toast.error(t("connections.loadFailedFallback"), {
-        action: { label: t("page.retry"), onClick: () => void refresh() },
-      });
-    }
+  const refresh = () => {
+    void connectionsQuery.refetch();
   };
   const flash = (message: string) => toast(message);
   // A freshly added account has no card until the list refetches; navigating
@@ -73,7 +65,7 @@ export default function ConnectionDetailPage() {
   // throws, so the add button reports the failure instead of the page
   // silently falling back to the list.
   const openAccount = async (connectionId: string) => {
-    const { data } = await refetchConnections();
+    const { data } = await connectionsQuery.refetch();
     const view = data && resolveRoute(data.kinds, data.connections, connectionId);
     if (!view) throw new Error();
     const route = viewRoute(view);
@@ -81,14 +73,13 @@ export default function ConnectionDetailPage() {
     if (route !== serviceId) navigate(`${BACK_TO_LIST}/${encodeURIComponent(route)}`);
   };
 
-  if (!data && connectionsQuery.isPending) {
+  if (loading) {
     return <DetailSkeleton />;
   }
 
-  if (!data && connectionsQuery.isLoadingError) {
+  if (connectionsQuery.isError) {
     return (
       <Page>
-        <SettingsContentReady />
         <Measure>
           <Alert variant="destructive">
             <AlertTitle>Couldn&apos;t load this connection</AlertTitle>
@@ -113,8 +104,8 @@ export default function ConnectionDetailPage() {
     );
   }
 
-  const kinds = data?.kinds ?? [];
-  const connections = data?.connections ?? [];
+  const kinds = connectionsQuery.data?.kinds ?? [];
+  const connections = connectionsQuery.data?.connections ?? [];
   // The guardian's own Telegram account had this route when it showed on the
   // Telegram bot's card.
   const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;
@@ -122,7 +113,7 @@ export default function ConnectionDetailPage() {
 
   // Unknown / unmatched route — back to the list.
   if (!view) {
-    return <SettingsRedirect to={BACK_TO_LIST} />;
+    return <Navigate to={BACK_TO_LIST} replace />;
   }
   // An older route opens the kind that holds it at the kind's own route,
   // keeping the query (GitHub's connect returns with one).
@@ -130,8 +121,9 @@ export default function ConnectionDetailPage() {
   if (route !== serviceId) {
     const query = searchParams.toString();
     return (
-      <SettingsRedirect
+      <Navigate
         to={`${BACK_TO_LIST}/${encodeURIComponent(route)}${query ? `?${query}` : ""}`}
+        replace
       />
     );
   }
@@ -144,7 +136,6 @@ export default function ConnectionDetailPage() {
 
   return (
     <Page>
-      <SettingsContentReady />
       <KindDetailPane
         key={route}
         view={view}

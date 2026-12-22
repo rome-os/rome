@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "@rstest/core";
-import { MAIL_TOPICS_SETTING_KEY } from "../concierge/following.js";
 
 const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle/system");
 
@@ -70,7 +69,7 @@ describe("mail collector routine removal migration", () => {
         key: string;
         value: string;
       }[];
-      expect(setting?.key).toBe(MAIL_TOPICS_SETTING_KEY);
+      expect(setting?.key).toBe("mailCollectionTopics");
       expect((JSON.parse(setting!.value) as string[]).sort()).toEqual([
         "provider:event:google.gmail_new_message",
         "provider:event:microsoft.outlook_new_message",

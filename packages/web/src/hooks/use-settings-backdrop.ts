@@ -1,18 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useRef } from "react";
 import { type Location, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
-import {
-  HOST_CLOSE_SETTINGS_EVENT,
-  inPhoneAppWebView,
-  settingsNavigation,
-} from "@/lib/settings-prerender";
-import { waitForCancellableSetupStarts } from "@/lib/setup-api";
 
 type Backdrop = Pick<Location, "pathname" | "search" | "hash" | "state" | "key">;
-const NATIVE_CLOSE_HASH = "#rome-close-settings";
-// Leave time for the host to process the signal within its 500 ms deadline.
-const NATIVE_CLOSE_CLEANUP_MS = 400;
 
 function isSettingsPath(pathname: string): boolean {
   return pathname === "/settings" || pathname.startsWith("/settings/");
@@ -45,8 +35,7 @@ function redirectsAway(pathname: string): boolean {
  * `/settings` address is showing, `backdrop` is that page's location for the
  * app's routes to keep rendering. `close` returns to it with its search, hash
  * and state. A fresh load has no such page, and a page that only redirects
- * cannot stand behind, so the main chat stands in. A phone's standalone
- * Settings view keeps that chat unmounted until the guardian closes Settings.
+ * cannot stand behind, so the main chat stands in.
  */
 export function useSettingsBackdrop() {
   const location = useLocation();
@@ -54,71 +43,19 @@ export function useSettingsBackdrop() {
   const settingsOpen = isSettingsPath(location.pathname);
   const behind = useRef<Backdrop | null>(null);
   if (!settingsOpen && !redirectsAway(location.pathname)) behind.current = location;
-  // Section links drop the query. Keep the flag from the opening address or
-  // from the host's request that takes over a prepared document.
-  let backdrop: Backdrop = (behind.current ??= {
+  // Fixed on the first settings render: the section links drop the query, and
+  // the shell flag has to outlive them.
+  const backdrop: Backdrop = (behind.current ??= {
     pathname: MAIN_CHAT_PATH,
     search: new URLSearchParams(location.search).get("hideSidebar") === "1" ? "?hideSidebar=1" : "",
     hash: "",
     state: null,
     key: "settings-backdrop",
   });
-  const synthetic = backdrop.key === "settings-backdrop";
-  const requestedHideSidebar = settingsOpen
-    ? settingsNavigation(location.state)?.settingsHideSidebar
-    : undefined;
-  if (synthetic && requestedHideSidebar !== undefined) {
-    const search = requestedHideSidebar ? "?hideSidebar=1" : "";
-    if (backdrop.search !== search) behind.current = backdrop = { ...backdrop, search };
-  }
-  const hideBackdrop = settingsOpen && synthetic && inPhoneAppWebView(navigator.userAgent);
-  const nativeSettingsView = /\bRomeSettings\/1\b/.test(navigator.userAgent);
-  const nativeOwnsDismissal = hideBackdrop && nativeSettingsView;
-  const [nativeDismissal, setNativeDismissal] = useState<Location | null>(null);
-
-  useEffect(() => {
-    if (!settingsOpen || !nativeSettingsView) return;
-    // Start setup cleanup before the host's evaluated script returns.
-    const close = () => flushSync(() => setNativeDismissal(location));
-    window.addEventListener(HOST_CLOSE_SETTINGS_EVENT, close);
-    return () => window.removeEventListener(HOST_CLOSE_SETTINGS_EVENT, close);
-  }, [location, nativeSettingsView, settingsOpen]);
-
-  useEffect(() => {
-    if (!nativeDismissal || location.key !== nativeDismissal.key) return;
-    const { pathname, search, state } = nativeDismissal;
-    const acknowledge = () =>
-      navigate({ pathname, search, hash: NATIVE_CLOSE_HASH }, { replace: true, state });
-    const pending = waitForCancellableSetupStarts();
-    if (!pending) {
-      acknowledge();
-      return;
-    }
-
-    let active = true;
-    const finish = () => {
-      if (!active) return;
-      active = false;
-      clearTimeout(timeout);
-      acknowledge();
-    };
-    const timeout = setTimeout(finish, NATIVE_CLOSE_CLEANUP_MS);
-    void pending.then(finish);
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-    };
-  }, [location.key, nativeDismissal, navigate]);
-
   return {
-    settingsOpen: settingsOpen && nativeDismissal === null,
-    hideBackdrop,
+    settingsOpen,
     backdrop: settingsOpen ? backdrop : location,
     close: () => {
-      if (nativeOwnsDismissal) {
-        window.dispatchEvent(new Event(HOST_CLOSE_SETTINGS_EVENT));
-        return;
-      }
       const { pathname, search, hash, state } = backdrop;
       navigate({ pathname, search, hash }, { state });
     },

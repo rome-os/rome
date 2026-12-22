@@ -312,18 +312,6 @@ import Testing
         #expect(store.summary == .notSetUp)
     }
 
-    @Test func aNativeAccountChangeInvalidatesPreparedSettings() async {
-        let backend = FakeBackend()
-        let store = AIModelStore(backend: backend)
-        let preparedRevision = store.accountRevision
-        await store.refresh()
-        #expect(store.accountRevision == preparedRevision)
-        await store.logOut(.chatgpt)
-        #expect(store.accountRevision == preparedRevision + 1)
-        store.update(status(codex: Provider(loggedIn: true), default: .openai))
-        #expect(store.accountRevision == preparedRevision + 2)
-    }
-
     @Test func theConnectCardIsDrawnHereAndKeepsItsAnswer() {
         let card: [String: Any] = ["type": "pending_interaction", "toolUseId": "tu-ai", "appId": "rome", "render": ["componentId": "ai-tools-card", "builtin": true]]
         let content = String(data: try! JSONSerialization.data(withJSONObject: [card]), encoding: .utf8)!

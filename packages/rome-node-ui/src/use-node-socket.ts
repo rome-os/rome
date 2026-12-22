@@ -363,38 +363,31 @@ export function useActions(
 
 /** One action by id, for a link that names an action outside the loaded pages. */
 export function useAction(socket: NodeSocket, id: number | null, peer?: string) {
-  const [answer, setAnswer] = useState<{ key: string; row: NodeActionRow | null } | null>(null);
+  const [row, setRow] = useState<NodeActionRow | null>(null);
   const { generation, request, onAction } = socket;
-  const key = JSON.stringify([generation, id, peer]);
   useEffect(() => {
+    setRow(null);
     if (id === null || generation === 0) return;
     let live = true;
     request("log.query", { kind: "actions", before: id + 1, limit: 1, ...(peer ? { peer } : {}) })
       .then((value) => {
         const parsed = actionsResultSchema.safeParse(value);
         const found = parsed.success ? parsed.data.rows[0] : undefined;
-        return found?.id === id ? found : null;
+        if (live && found?.id === id) setRow(found);
       })
-      .catch(() => null)
-      .then((row) => {
-        if (!live) return;
-        setAnswer((current) => (row === null && current?.key === key ? current : { key, row }));
-      });
+      .catch(() => {});
     return () => {
       live = false;
     };
-  }, [id, peer, generation, key, request]);
+  }, [id, peer, generation, request]);
   useEffect(
     () =>
       onAction((_phase, next) => {
-        if (next.id === id && (!peer || next.peer?.toLowerCase() === peer.toLowerCase())) {
-          setAnswer({ key, row: next });
-        }
+        if (next.id === id) setRow(next);
       }),
-    [onAction, id, key, peer],
+    [onAction, id],
   );
-  const current = answer?.key === key ? answer : null;
-  return { row: current?.row ?? null, settled: current !== null };
+  return row;
 }
 
 export interface StatsState {

@@ -9,6 +9,7 @@ It owns:
 - `repository.ts`: the one way into the `personal_data_*` tables.
 - `read.ts`: a query answered from the repository, with freshness.
 - `routes.ts`: `/api/personal-data/*`, for the guardian's session only.
+- `calendar-changes.ts`: what a calendar sync tells Concierge Following ([rules](../../../../docs/personal-data.md#calendar-changes)).
 - `actions.ts`: `core:personal_data_catalog` and `core:personal_data_query`.
 
 A source joins the store only when each item is a reading with a time range and a numeric value, and a query over a window aggregates them. Document data, such as calendar events, gets its own design.

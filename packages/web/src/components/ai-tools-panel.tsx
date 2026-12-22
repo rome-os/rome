@@ -69,6 +69,7 @@ import {
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
 import {
+  AI_TOOLS_REFETCH_MS,
   useAiToolsStatus,
   useApiProviders,
   useRereadAiTools,
@@ -466,7 +467,11 @@ interface ApiProviders {
   configured?: AnthropicCompatibleConfiguredSummary | null;
 }
 
-/** The saved API provider. The status names it, and only the provider list has a custom one's environment. */
+/**
+ * The saved API provider. The status names it, and only the provider list has a
+ * custom one's environment. An environment saved at another time is left out, so
+ * the editor never offers an older one as the current.
+ */
 function configuredApiProvider(
   status: AiToolsStatus | undefined,
   list: ApiProviders | undefined,
@@ -475,7 +480,8 @@ function configuredApiProvider(
   const configured = status.anthropicCompatible ?? null;
   if (
     configured?.provider !== CUSTOM_ANTHROPIC_PROVIDER_ID ||
-    list?.configured?.provider !== CUSTOM_ANTHROPIC_PROVIDER_ID
+    list?.configured?.provider !== CUSTOM_ANTHROPIC_PROVIDER_ID ||
+    list.configured.updatedAt !== configured.updatedAt
   ) {
     return configured;
   }
@@ -843,11 +849,13 @@ export function AiToolsPanel({
   const anthropicProviders = apiProviders?.providers ?? [];
   const configuredAnthropicProvider = configuredApiProvider(status.data, apiProviders);
   const [pickedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
-  const selectedAnthropicProvider =
-    pickedAnthropicProvider ||
-    configuredAnthropicProvider?.provider ||
-    anthropicProviders[0]?.id ||
-    "";
+  const suggestedAnthropicProvider =
+    configuredAnthropicProvider?.provider || anthropicProviders[0]?.id || "";
+  const selectedAnthropicProvider = pickedAnthropicProvider || suggestedAnthropicProvider;
+  // Held from the first one an open dialog shows, so a reread never moves a typed key to another provider.
+  if (anthropicProviderDialogOpen && !pickedAnthropicProvider && suggestedAnthropicProvider) {
+    setSelectedAnthropicProvider(suggestedAnthropicProvider);
+  }
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
   const [anthropicEnvEditorMode, setAnthropicEnvEditorMode] =
     useState<AnthropicEnvEditorMode>("json");
@@ -858,7 +866,7 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const { data: defaultProvider } = useDefaultProvider();
+  const { data: defaultProvider } = useDefaultProvider({ refetchInterval: AI_TOOLS_REFETCH_MS });
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
@@ -881,8 +889,7 @@ export function AiToolsPanel({
 
   function openAnthropicProviderDialog() {
     setAnthropicProviderMessage("");
-    // Held while the dialog is open, so a reread never moves a typed key to another provider.
-    setSelectedAnthropicProvider(selectedAnthropicProvider);
+    setSelectedAnthropicProvider("");
     resetCustomEnvEditor();
     setAnthropicProviderDialogOpen(true);
   }
@@ -963,7 +970,7 @@ export function AiToolsPanel({
       if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
       // An account can change while the instance refreshes. Its answer to this
       // request may be older than that change, so the status is read again.
-      await reread();
+      if (!(await reread())) throw new Error(t("aiTools.refreshFailed"));
     } catch (error) {
       setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
     } finally {

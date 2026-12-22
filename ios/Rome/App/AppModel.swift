@@ -125,8 +125,6 @@ final class Workspace {
     let services: ServiceConnectionsStore
     /// An app's menu: its upgrades, pins and writes (`AppActionsStore`).
     let appActions: AppActionsStore
-    let settingsWeb = SettingsWebPages()
-    private(set) var hasStarted = false
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
     /// load it from the top again.
@@ -155,7 +153,6 @@ final class Workspace {
     /// Only the instance can confirm that a visitor is a member.
     enum Role: Equatable { case unknown, guardian, member, visitor }
     private(set) var role: Role = .unknown
-    @ObservationIgnored private var retryingRole = false
     /// Apps shows for the guardian only, once that is known.
     var isGuardian: Bool { role == .guardian }
     var isVisitor: Bool { role == .member || role == .visitor }
@@ -173,21 +170,6 @@ final class Workspace {
                 role = .visitor
             }
         } catch {}
-    }
-
-    func retryUnknownRole() async {
-        guard hasStarted, role == .unknown, !retryingRole, backend.account.isCurrent else { return }
-        retryingRole = true
-        defer { retryingRole = false }
-        await readRole()
-    }
-
-    func refreshAfterWebSettings() async {
-        guard backend.account.isCurrent else { return }
-        async let role: Void = readRole()
-        async let tools: Void = aiModel.refresh()
-        async let settings: Void = readSettings()
-        _ = await (role, tools, settings)
     }
 
     /// Who this session was last time on this instance, shown at once on a
@@ -665,7 +647,6 @@ final class Workspace {
     }
 
     func start() async {
-        hasStarted = true
         drafts.discardBlankChats()
         watchInstance()
         taskChats.start()
@@ -855,8 +836,6 @@ final class Workspace {
     }
 
     func stop() {
-        hasStarted = false
-        settingsWeb.reset()
         voiceConversation.end()
         if let nameWatch { backend.events.unsubscribe(nameWatch) }
         nameWatch = nil
@@ -2150,11 +2129,8 @@ final class AppModel {
         syncLanguage()
         // Notifications turned on in the Settings app register this phone.
         Task { await push.launch() }
-        if foreground.becameActive(at: .now), let workspace {
-            workspace.backend.events.resume()
-            if workspace.role == .unknown && !sessionExpired {
-                Task { await workspace.retryUnknownRole() }
-            }
+        if foreground.becameActive(at: .now) {
+            workspace?.backend.events.resume()
         }
     }
 
@@ -2313,9 +2289,6 @@ final class AppModel {
         connections.reportIfUnsent()
         try? await workspace.release.refresh()
         await update.check()
-        if self.workspace === workspace, workspace.isGuardian, let origin = workspace.backend.origin {
-            await workspace.settingsWeb.refreshSupport(at: origin)
-        }
     }
 
     /// The instance restarted on its new release: open it fresh, so the chat,

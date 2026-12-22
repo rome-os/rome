@@ -291,7 +291,7 @@ it("does not settle mail while another worker still owns its unfinished run", as
   await expect(s.runtime.run(context)).rejects.toThrow("still in progress");
   expect(s.messages.size).toBe(0);
 });
-it("can ground a postponed task's new risk in an important fact already told by the other exit", async () => {
+it("can ground a postponed task's new risk in a mail already told by the other exit", async () => {
   const s = setup();
   const held: BriefCandidate = {
     ...candidate("held"),
@@ -301,7 +301,8 @@ it("can ground a postponed task's new risk in an important fact already told by 
   };
   const evidence: BriefCandidate = {
     ...candidate("deadline"),
-    source: "important_mail",
+    source: "mail",
+    evidenceOnly: true,
     firstObservedAt: 150,
     facts: "Deadline is 1970-01-02T00:00:00Z and needs preparation.",
   };
@@ -328,6 +329,20 @@ it("can ground a postponed task's new risk in an important fact already told by 
   await s.runtime.run(context);
   expect(s.messages.size).toBe(1);
   expect(s.turns[0]).toContain('"evidence"');
+});
+
+it("sends no message that leaves out a mailbox it could not read, and lets the Concierge stay silent", async () => {
+  const s = setup();
+  const gap: BriefCandidate = { ...candidate("gap"), source: "mail_gap", mustTell: true };
+  s.pool.current = [candidate(), gap];
+  await expect(s.runtime.run(context)).rejects.toThrow("does not cover, and mark it: item:2");
+  expect(s.messages.size).toBe(0);
+  s.output(message([selected(), selected("gap")]));
+  await s.runtime.run(context);
+  expect(s.messages.size).toBe(1);
+  s.output({ items: [] });
+  await s.runtime.run({ ...context, slot: "evening" });
+  expect(s.messages.size).toBe(1);
 });
 
 it("restarts instead of silently settling now-only mail when its facts or preference change mid-selection", async () => {

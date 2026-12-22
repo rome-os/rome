@@ -24,19 +24,6 @@ final class OriginRecorder: URLProtocol, @unchecked Sendable {
 /// The instance takes a change on its guarded routes (approvals,
 /// connections) only from its own origin, which a native request never sends.
 @Suite(.serialized) struct RequestOriginTests {
-    @MainActor
-    @Test func aFailureCardChangingTheDefaultInvalidatesPreparedSettings() async throws {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [OriginRecorder.self]
-        let client = APIClient(origin: URL(string: "https://rome.test")!, token: { "t" }, configuration: configuration)
-        let backend = LiveBackend(client: client)
-        let model = AIModelStore(backend: backend)
-        _ = try await backend.switchProviderFailure(messageId: "m1", change: ProviderFailureAction.switchTo(.openai).switchBody!)
-        #expect(model.accountRevision == 0)
-        _ = try await backend.switchProviderFailure(messageId: "m2", change: ProviderFailureAction.useCredits.switchBody!)
-        #expect(model.accountRevision == 1)
-    }
-
     @Test func everyInstanceRequestSendsTheInstancesOrigin() async throws {
         OriginRecorder.reset()
         let configuration = URLSessionConfiguration.ephemeral

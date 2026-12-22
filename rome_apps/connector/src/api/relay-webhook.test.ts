@@ -9,11 +9,11 @@ describe("resolveRelayEndpointUrl", () => {
   it("gives each service its own path below the app's endpoint", async () => {
     const mailbox = settings("https://relay.example/h/abc.sig");
 
-    expect(await resolveRelayEndpointUrl(mailbox, "google")).toBe(
-      "https://relay.example/h/abc.sig/apps/connector/google",
+    expect(await resolveRelayEndpointUrl(mailbox, "github")).toBe(
+      "https://relay.example/h/abc.sig/apps/connector/github",
     );
-    expect(await resolveRelayEndpointUrl(mailbox, "microsoft")).toBe(
-      "https://relay.example/h/abc.sig/apps/connector/microsoft",
+    expect(await resolveRelayEndpointUrl(mailbox, "composio")).toBe(
+      "https://relay.example/h/abc.sig/apps/connector/composio",
     );
   });
 
@@ -24,7 +24,7 @@ describe("resolveRelayEndpointUrl", () => {
   });
 
   it("gives no URL when this Rome has no mailbox", async () => {
-    expect(await resolveRelayEndpointUrl(settings(undefined), "google")).toBeNull();
-    expect(await resolveRelayEndpointUrl(settings(""), "google")).toBeNull();
+    expect(await resolveRelayEndpointUrl(settings(undefined), "github")).toBeNull();
+    expect(await resolveRelayEndpointUrl(settings(""), "github")).toBeNull();
   });
 });

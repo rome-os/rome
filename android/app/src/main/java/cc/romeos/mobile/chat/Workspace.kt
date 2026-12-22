@@ -20,7 +20,6 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
-import cc.romeos.mobile.settings.SettingsWebSupport
 import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.ServiceConnections
@@ -264,17 +263,12 @@ class Workspace(
     /**
      * Reads who is signed in while it is unknown (iOS's `readRole`): at the open, and again on
      * each reconnect and each return to the front until one read answers, so one failed read
-     * never leaves the guardian without Apps. `refresh` reads a known identity again.
+     * never leaves the guardian without Apps.
      */
-    private fun readAccount(refresh: Boolean = false) {
-        if (closed || (!refresh && (accountRead?.isActive == true || (_account.value != null && !appsUnread())))) return
-        accountRead?.cancel()
+    private fun readAccount() {
+        if (accountRead?.isActive == true || (_account.value != null && !appsUnread())) return
         accountRead = scope.launch {
-            if (refresh || _account.value == null) {
-                val identity = runCatching { api.account() }.getOrNull()
-                ensureActive()
-                if (!closed && identity != null) _account.value = identity
-            }
+            if (_account.value == null) runCatching { api.account() }.onSuccess { _account.value = it }
             // An app chat goes by its app's name and tells whether the app has a page to open.
             if (appsUnread()) readApps()
         }
@@ -406,16 +400,10 @@ class Workspace(
 
     /** Something covers the chats (the Rome's update page, the AI data consent page). */
     private val coveredBy = MutableStateFlow(covered)
-    private val _webSettingsShown = MutableStateFlow(false)
-    val webSettingsShown = _webSettingsShown.asStateFlow()
 
     /** The Rome's update page or the consent page covers the chats, or lifts. */
     fun cover(on: Boolean) {
         coveredBy.value = on
-    }
-
-    fun coverWithWebSettings(on: Boolean) {
-        _webSettingsShown.value = on
     }
 
     /**
@@ -426,9 +414,7 @@ class Workspace(
      */
     private val seen: Flow<ChatStore?> =
         combine(
-            combine(front, api.session.isOpen, coveredBy, webSettingsShown) { inFront, opened, covered, settings ->
-                inFront && opened && !covered && !settings
-            },
+            combine(front, api.session.isOpen, coveredBy) { inFront, opened, covered -> inFront && opened && !covered },
             _current,
             _agentPage,
             _search,
@@ -568,10 +554,12 @@ class Workspace(
 
     /** The AI accounts and default model, for Settings' AI Tools row and page. */
     val aiModel = AiModelStore(api, scope)
-    internal val webSettingsSupport = SettingsWebSupport(api.session.origin, scope)
 
     /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
     val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))
+
+    /** The chats' cards that connect a service or an AI account: their runs and answers. */
+    val cards = ChatCards(api, scope, InstanceApi.originOf(api.originUrl))
 
     private val _chatGptLogin = MutableStateFlow<ChatGptLogin?>(null)
     /** A ChatGPT login in progress on Settings' page; kept here, so turning the phone keeps its code. */
@@ -584,12 +572,6 @@ class Workspace(
     fun openSettings() {
         setSettings(listOf(SettingsPage.Main))
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
-        aiModel.refreshSoon()
-    }
-
-    fun refreshAfterWebSettings() {
-        if (closed || !api.session.isOpen.value) return
-        readAccount(refresh = true)
         aiModel.refreshSoon()
     }
 
@@ -635,6 +617,12 @@ class Workspace(
             _claudeLogin.value = login.also { it.start() }
         }
         setSettings(_settings.value + page)
+    }
+
+    /** Settings, at the AI Tools page: an AI card's Connect. */
+    fun openAiTools() {
+        openSettings()
+        openSettingsPage(SettingsPage.AiTools)
     }
 
     /** Back from Settings' page on top; from Settings itself, it closes. */
@@ -825,7 +813,6 @@ class Workspace(
         if (!pendingUpgrade) live.resume(afterUpgrade = true)
         refreshChats()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
-        if (account.value?.guardian == true) scope.launch { webSettingsSupport.refreshAfterUpgrade() }
     }
 
     /** The app came to the front or left it. The chat on top opens and closes with it by itself ([seen]). */
@@ -833,6 +820,7 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
+            cards.returned()
             live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
@@ -935,7 +923,6 @@ class Workspace(
 
     fun close() {
         closed = true
-        webSettingsSupport.releaseClosingView()
         watchFront.cancel()
         listRead?.cancel()
         voiceRead?.cancel()
@@ -943,6 +930,7 @@ class Workspace(
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()
+        cards.stop()
         _current.value?.stop()
         _pages.value.mapNotNull { it.chat }.distinct().forEach { it.stop() }
         _pages.value.forEach { (it as? Screen.AppChat)?.lists?.stop() }

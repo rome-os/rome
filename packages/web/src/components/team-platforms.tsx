@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { FeishuIcon, TelegramIcon, WhatsAppIcon } from "@/components/brand-icons/connection-badges";
-import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { cn } from "@/lib/utils";
 
 // The panels under each person's line on Settings → Team, one for each
@@ -48,7 +47,6 @@ export function AccountPanel({
   actions?: ReactNode;
   note?: string | undefined;
 }) {
-  const prerendering = useSettingsPrerender();
   return (
     <div
       className={cn(
@@ -63,7 +61,7 @@ export function AccountPanel({
       <div className="flex items-center gap-3">
         {icon}
         <span className="sr-only">{platform}</span>
-        {!prerendering && shown?.avatarUrl && (
+        {shown?.avatarUrl && (
           <img src={shown.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
         )}
         <span

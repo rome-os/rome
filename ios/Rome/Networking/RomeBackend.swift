@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 
 /// One search hit from `GET /chat/sessions/search`.
 struct SearchHit: Codable, Identifiable, Hashable, Sendable {
@@ -25,8 +24,6 @@ protocol RomeBackend: AnyObject, Sendable {
     /// The Rome Cloud account this connection belongs to: what it fetched is
     /// kept on this phone only while that account is signed in.
     var account: AccountStamp { get }
-    /// Successful default changes made by a Chat failure card.
-    var failureDefaultRevision: Int { get }
 
     func conciergeSession() async throws -> ConciergeSessionInfo
     /// The main chat first, then the topic chats, oldest first.
@@ -302,12 +299,10 @@ protocol RomeBackend: AnyObject, Sendable {
 }
 
 @MainActor
-@Observable
 final class LiveBackend: RomeBackend {
     let client: APIClient
     let events: LiveEventSource
     let account: AccountStamp
-    private(set) var failureDefaultRevision = 0
     /// Where opened files are kept; a test passes its own folder.
     let openedFiles: OpenedFiles
 
@@ -694,9 +689,7 @@ final class LiveBackend: RomeBackend {
 
     func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool {
         let answer: JSONValue = try await client.post("/ai-tools/provider-failures/\(escape(messageId))/switch", json: change, as: JSONValue.self)
-        let refreshed = answer["refreshed"]?.bool ?? false
-        if !refreshed, change["makeDefault"]?.bool == true { failureDefaultRevision += 1 }
-        return refreshed
+        return answer["refreshed"]?.bool ?? false
     }
 
     func continueProviderFailure(messageId: String) async throws {
@@ -970,8 +963,6 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
-    var failureDefaultRevision: Int { 0 }
-
     func grantVault(_ request: VaultGrant, pin: String) async throws { throw VaultFailure.unavailable }
 
     /// Demo data and test doubles serve a picture as `apiFile` does, with no ETag.

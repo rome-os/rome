@@ -4,7 +4,6 @@
 // connected from; the Concierge decides nothing about it.
 // Vocabulary: docs/design/connections.md#intro.
 
-import { v7 as uuidv7 } from "uuid";
 import {
   type AutoFollow,
   type ConnectionIntro,
@@ -14,7 +13,7 @@ import {
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import { type ConciergeOwner, GUARDIAN_OWNER } from "../webchat/owner.js";
-import type { ConciergeFollowing } from "./following.js";
+import type { ConciergeFollowing } from "./service-follows.js";
 import type { ConciergeService } from "./service.js";
 
 const log = createLogger("connection-intros");
@@ -75,7 +74,7 @@ export interface ConnectionIntrosDeps {
   /** The Concierge's following, once it runs. */
   following: () => ConciergeFollowing | null;
   settings: Pick<SettingsRepository, "get" | "set">;
-  /** Whether the connection still works. */
+  /** Whether Rome still has the connection, working or not. */
   stillConnected: (connection: { kind: string; connectionId: string }) => boolean;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -97,13 +96,8 @@ export const isRetiredSuggestionCard = (toolUseId: string): boolean =>
 /** What a press on a retired suggestion card answers. */
 export const retiredCardText = (language: string | null): string => wordsIn(RETIRED_CARD, language);
 
-function introText(
-  label: string,
-  intro: ConnectionIntro | undefined,
-  language: string | null,
-): string {
+function introText(label: string, intro: ConnectionIntro, language: string | null): string {
   const connected = wordsIn(CONNECTED, language).replace("{label}", () => label);
-  if (!intro) return connected;
   return `${connected}${language?.startsWith("zh") ? "" : " "}${wordsIn(intro, language)}`;
 }
 
@@ -217,126 +211,49 @@ export class ConnectionIntros {
     });
   }
 
+  /** Turns on what the kind follows by itself, then says whether that worked. */
   async #autoFollow(
-    account: ConnectedAccount,
+    { kind, label, connectionId, autoFollow }: ConnectedAccount,
     owner: ConciergeOwner,
     fromChat: string | null,
   ): Promise<Shown> {
-    // A refreshed grant keeps its connection id. An explicit disconnect removes
-    // it, so connecting the same account again has a fresh lifecycle key.
-    const { autoFollow, connectionId } = account;
     if (!connectionId || !autoFollow) return "none";
-    const key = `mailAutoFollow:${owner}:${connectionId}`;
-    return this.#exclusive(async () => {
-      const previous = (await this.#deps.settings.get(key)) as {
-        outcome?: string;
-        pending?: boolean;
-        chatId?: string;
-        content?: string;
-        messageId?: string;
-      } | null;
-      if (previous) {
-        if (previous.pending && previous.chatId && previous.content && previous.messageId) {
-          const active = await this.#deps
-            .following()
-            ?.isFollowing(account.kind, owner)
-            .catch(() => false);
-          if (previous.outcome === "enabled" && !active) {
-            await this.#deps.settings.set(key, { ...previous, pending: false });
-            return "none";
-          }
-          await this.#deps.service.sayAsRome(
-            previous.chatId,
-            { type: "text", content: previous.content },
-            previous.messageId,
-          );
-          await this.#deps.settings.set(key, { ...previous, pending: false });
-          return "intro";
-        }
-        if (previous.outcome === "preparing") {
-          const active = await this.#deps
-            .following()
-            ?.isFollowing(account.kind, owner)
-            .catch(() => false);
-          const language = await this.#deps.service.language().catch(() => null);
-          const chatId = fromChat ?? (await this.#deps.service.ensureChatId(owner));
-          const content = active
-            ? introText(account.label, autoFollow.intro, language)
-            : language?.startsWith("zh")
-              ? `${account.label} 已连接。邮件提醒的设置被中断了，目前没有开启。你可以让我开启。`
-              : `${account.label} connected. Mail alert setup was interrupted; alerts are currently off. Ask me to enable them.`;
-          const posted = {
-            outcome: active ? "enabled" : "unavailable",
-            pending: true,
-            chatId,
-            content,
-            messageId: `mail-intro:${uuidv7()}`,
-          };
-          await this.#deps.settings.set(key, posted);
-          await this.#deps.service.sayAsRome(chatId, { type: "text", content }, posted.messageId);
-          await this.#deps.settings.set(key, { ...posted, pending: false });
-          return "intro";
-        }
-        return "none";
-      }
-      const introduced = await this.#read();
-      if (
-        introduced.some(
-          (o) =>
-            o.owner === owner &&
-            o.accountKey === account.accountKey &&
-            o.connectionId === connectionId,
-        )
-      ) {
-        // An upgrade does not turn an old, unanswered or declined offer into consent.
-        await this.#deps.settings.set(key, { outcome: "legacy" });
-        return "none";
-      }
-      const chatId = fromChat ?? (await this.#deps.service.ensureChatId(owner));
-      const language = await this.#deps.service.language().catch(() => null);
-      const ready = await this.#sourceReady(account.kind);
-      let enabled = false;
-      // Admission is durable before subscribing: a crash must not grant the same
-      // connection fresh consent after its owner turned it off.
-      await this.#deps.settings.set(key, { outcome: "preparing" });
-      if (ready) {
-        const following = this.#deps.following();
-        if (following && this.#deps.stillConnected({ kind: account.kind, connectionId })) {
-          try {
-            await following.follow(
-              {
-                source: account.kind,
-                kinds: autoFollow.kinds,
-                delivery: { now: true, digest: true },
-                chatId,
-              },
-              owner,
-            );
-            enabled = true;
-          } catch (error) {
-            log.warn("mail auto follow failed", {
-              kind: account.kind,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }
-      }
-      const text = enabled
-        ? introText(account.label, autoFollow.intro, language)
-        : introText(account.label, account.intro, language);
-      const messageId = `mail-intro:${uuidv7()}`;
-      const posted = {
-        outcome: enabled ? "enabled" : "unavailable",
-        messageId,
-        chatId,
-        content: text,
-        pending: true,
-      };
-      await this.#deps.settings.set(key, posted);
-      await this.#deps.service.sayAsRome(chatId, { type: "text", content: text }, messageId);
-      await this.#deps.settings.set(key, { ...posted, pending: false });
-      return "intro";
-    });
+    const { service, stillConnected } = this.#deps;
+    const chatId = fromChat ?? (await service.ensureChatId(owner));
+    const connected = () => stillConnected({ kind, connectionId });
+    const ready = await this.#sourceReady(kind);
+    const enabled = ready && connected() && (await this.#follow(kind, autoFollow, chatId, owner));
+    const language = await service.language().catch(() => null);
+    // Disconnected meanwhile: there is nothing to say.
+    if (!connected()) return "none";
+    const words = enabled ? autoFollow.intro : autoFollow.failed;
+    await service.sayAsRome(chatId, { type: "text", content: introText(label, words, language) });
+    log.info("mail auto follow settled", { kind, ready, enabled });
+    return "intro";
+  }
+
+  /** Follows `source` for `owner`; false when it did not turn on. */
+  async #follow(
+    source: string,
+    { kinds }: AutoFollow,
+    chatId: string,
+    owner: ConciergeOwner,
+  ): Promise<boolean> {
+    try {
+      const following = this.#deps.following();
+      if (!following) return false;
+      await following.follow(
+        { source, kinds, delivery: { now: true, digest: true }, chatId },
+        owner,
+      );
+      return true;
+    } catch (error) {
+      log.warn("mail auto follow failed", {
+        kind: source,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   /** Waits until `source` can be followed; false when it cannot be in time. */
@@ -347,8 +264,8 @@ export class ConnectionIntros {
       const following = this.#deps.following();
       const status = following ? await following.sourceStatus(source).catch(() => null) : null;
       if (status === "ready") return true;
-      // A source no provider lists cannot become followable by waiting.
-      if (status === "none" || this.#now() >= deadline) return false;
+      // A provider that failed to answer lists no source, so "none" can pass too.
+      if (this.#now() >= deadline) return false;
       await sleep(READY_POLL_MS);
     }
   }

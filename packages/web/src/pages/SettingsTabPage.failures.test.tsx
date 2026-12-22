@@ -6,7 +6,6 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import i18n from "@/i18n";
-import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 import SettingsPage from "./SettingsTabPage";
 
 rs.mock("sonner", () => ({
@@ -24,14 +23,8 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-const originalLocation = window.location.href;
-
 afterEach(() => {
   cleanup();
-  window.dispatchEvent(new Event("rome:settings-open"));
-  window.history.replaceState(null, "", originalLocation);
-  delete document.documentElement.dataset.romeSettingsPrerender;
-  delete document.documentElement.dataset.romeSettingsPrerenderRouting;
   rs.restoreAllMocks();
   rs.clearAllMocks();
 });
@@ -70,10 +63,8 @@ function defaultResponse(url: string): Response {
   return response(true, 200, {});
 }
 
-function renderSettings(
-  path = "/settings/advanced",
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
-) {
+function renderSettings(path = "/settings/advanced") {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
@@ -134,29 +125,6 @@ describe("SettingsPage failures", () => {
     const toggle = await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(settingsLoads).toBe(0);
-  });
-
-  it("updates the Advanced usage switch with the read after a prepared link opens", async () => {
-    rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
-    window.history.replaceState(null, "", "/settings/general?romePrerender=1");
-    prepareSettingsPrerender();
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
-      String(input) === "/api/settings"
-        ? response(true, 200, { showAiToolUsage: false })
-        : defaultResponse(String(input)),
-    );
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["settings"], { showAiToolUsage: true });
-    renderSettings("/settings/advanced", client);
-    const toggle = await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" });
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-
-    await act(async () => {
-      window.dispatchEvent(new Event("rome:settings-open"));
-      await client.invalidateQueries({ queryKey: ["settings"] });
-    });
-
-    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   });
 
   it("keeps the Favors loading and error content within the same measure", async () => {

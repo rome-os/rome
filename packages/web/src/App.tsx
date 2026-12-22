@@ -2,22 +2,17 @@ import { clearAllChatDrafts } from "./lib/chat-draft-storage";
 import { clearAllPinnedMessages } from "./lib/pinned-message-storage";
 import { hasSession, useAuthStateSnapshot } from "./lib/auth-state";
 import { invalidateNewChatDrafts } from "./lib/new-chat-draft-storage";
-import { Suspense, use, useEffect, useRef } from "react";
+import { Suspense, useEffect } from "react";
 import { lazy } from "./lib/lazy-with-reload";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "./components/ui/sonner";
 import { SlotProvider } from "./components/slot";
-import { SettingsRedirect } from "./components/settings-content-ready";
 import { AuthGate } from "./shell/AuthGate";
 import { RomeShellLayout } from "./shell/RomeShellLayout";
 import { useHostNavigation } from "./hooks/use-host-navigation";
 import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
-import { useRereadAiToolsForNativeApp } from "./hooks/use-ai-tools-status";
-import { useGuardianLanguageSync } from "./hooks/use-guardian-language-sync";
-import { useInvalidateSettings } from "./hooks/use-settings";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
-import { useSettingsPrerender } from "./lib/settings-prerender";
 import FreePage, { HomeRedirect, MainChatRedirect } from "./pages/free/FreePage";
 import AppEmbeddedPage from "./pages/AppEmbeddedPage";
 import AppFullPage from "./pages/AppFullPage";
@@ -63,45 +58,19 @@ const DevIndexPage = import.meta.env.DEV
   ? lazy(() => import("./pages/dev/DevIndexPage"))
   : () => null;
 
-function SettingsLanguageSync() {
-  useGuardianLanguageSync({ saveBeforeLoad: true });
-  return null;
-}
-
-function DashboardShell({ pendingChatDrafts }: { pendingChatDrafts?: Promise<void> }) {
-  if (pendingChatDrafts) use(pendingChatDrafts);
-  return <RomeShellLayout />;
-}
-
-export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise<void> }) {
+export default function App() {
   const auth = useAuthStateSnapshot();
-  const prerendering = useSettingsPrerender();
   useEffect(() => {
-    if (
-      !prerendering &&
-      auth.ready &&
-      auth.backendReachable &&
-      auth.bootstrap &&
-      !hasSession(auth.bootstrap)
-    ) {
+    if (auth.ready && auth.backendReachable && auth.bootstrap && !hasSession(auth.bootstrap)) {
       invalidateNewChatDrafts();
       clearAllChatDrafts();
       clearAllPinnedMessages();
     }
-  }, [auth, prerendering]);
+  }, [auth]);
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into
   // react-router navigations for every surface (shell, full-mode apps, auth).
   useHostNavigation();
-  useRereadAiToolsForNativeApp();
-  const { backdrop, hideBackdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
-  // Native Chat can rename the agent while this document prepares.
-  const refreshSettingsOnReveal = useRef(prerendering);
-  const invalidateSettings = useInvalidateSettings();
-  useEffect(() => {
-    if (prerendering || !refreshSettingsOnReveal.current) return;
-    refreshSettingsOnReveal.current = false;
-    if (hideBackdrop) void invalidateSettings({ cancelInFlight: true, exact: true });
-  }, [hideBackdrop, invalidateSettings, prerendering]);
+  const { backdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
   const resumeRemix = useAppRemixResume();
   const cloudLoginReturn = useCloudLoginReturn();
   // Resume before mounting AuthGate so its login-to-home redirect cannot race us.
@@ -181,13 +150,9 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
 
           <Route
             element={
-              prerendering || hideBackdrop ? (
-                <></>
-              ) : (
-                <AuthGate>
-                  <DashboardShell pendingChatDrafts={pendingChatDrafts} />
-                </AuthGate>
-              )
+              <AuthGate>
+                <RomeShellLayout />
+              </AuthGate>
             }
           >
             <Route path="/" element={<HomeRedirect />} />
@@ -232,7 +197,6 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
         </Routes>
         {settingsOpen ? (
           <AuthGate>
-            {hideBackdrop && !prerendering && <SettingsLanguageSync />}
             <SettingsDialog onClose={closeSettings}>
               <Suspense fallback={null}>
                 <Routes>
@@ -243,7 +207,7 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
                       unknown-id redirect. */}
                   <Route
                     path="/settings/connections/app-keys"
-                    element={<SettingsRedirect to="/settings/advanced" />}
+                    element={<Navigate to="/settings/advanced" replace />}
                   />
                   <Route
                     path="/settings/connections/:serviceId"

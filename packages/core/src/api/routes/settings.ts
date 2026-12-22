@@ -23,12 +23,14 @@ import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { parseTimeZone } from "../../lib/timezone.js";
 import { APP_PERMISSIONS_SETTING_KEY } from "../../apps/app-permissions.js";
 import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
-import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
+import {
+  CONCIERGE_FOLLOWING_SETTING_KEY,
+  FOLLOW_SETTINGS_KEY,
+} from "../../concierge/follow-settings.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
 import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
-import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
-import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
+import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/mail-watches.js";
 import {
   AGENT_ONLY_PROMPT_SETTING_KEY,
   CHAT_LIST_LAYOUT_SETTING_KEY,
@@ -53,7 +55,7 @@ const DEDICATED_ROUTE_KEYS: Record<string, string> = {
 // Each person's Concierge state: their follows, rules and time zone. Only
 // owner-scoped Concierge actions read or write it, so no dashboard user reads
 // another's here.
-const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY];
+const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY, FOLLOW_SETTINGS_KEY];
 
 // The speech sessions Rome holds, each with a provider credential. Only the
 // speaking module reads or writes them.
@@ -63,13 +65,9 @@ const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
 // only recover some entries. Keep this key private after moving to watch_state.
 const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY];
 
-// The Gmail mailbox Rome receives announcements for, with the secret the
-// gateway signs them with. Only core:gmail_watch reads or writes it.
-const GMAIL_PRIVATE_KEYS = [GMAIL_WATCHES_KEY];
-
-// The Outlook mailbox Rome receives notifications for, with the secret the
-// gateway signs them with. Only core:outlook_watch reads or writes it.
-const OUTLOOK_PRIVATE_KEYS = [OUTLOOK_WATCHES_KEY];
+// The mailboxes watched before `watch_state` held them, with the secrets the
+// gateways sign with. The secrets are still in use (repositories/mail-watches.ts).
+const MAIL_PRIVATE_KEYS = Object.values(OLD_MAIL_WATCH_KEYS);
 
 // Whom each member asked Rome to keep off commits, and whom it asked. Only
 // the member's own row in Settings → Team changes it.
@@ -81,8 +79,7 @@ function redactSettingsForResponse(settings: Record<string, unknown>): Record<st
     ...CONCIERGE_PRIVATE_KEYS,
     ...VOICE_PRIVATE_KEYS,
     ...GITHUB_APP_PRIVATE_KEYS,
-    ...GMAIL_PRIVATE_KEYS,
-    ...OUTLOOK_PRIVATE_KEYS,
+    ...MAIL_PRIVATE_KEYS,
     ...COMMIT_CREDIT_PRIVATE_KEYS,
   ])
     delete redacted[key];
@@ -188,22 +185,14 @@ export function settingsRoutes(deps: ApiDeps): Hono {
         );
       }
     }
-    for (const key of GMAIL_PRIVATE_KEYS) {
+    for (const key of MAIL_PRIVATE_KEYS) {
       if (key in body) {
-        return c.json({ error: `${key} is managed by core:gmail_watch, not /api/settings.` }, 400);
+        return c.json({ error: `${key} is managed by Rome, not /api/settings.` }, 400);
       }
     }
     for (const key of COMMIT_CREDIT_PRIVATE_KEYS) {
       if (key in body) {
         return c.json({ error: `${key} is managed in Settings → Team, not /api/settings.` }, 400);
-      }
-    }
-    for (const key of OUTLOOK_PRIVATE_KEYS) {
-      if (key in body) {
-        return c.json(
-          { error: `${key} is managed by core:outlook_watch, not /api/settings.` },
-          400,
-        );
       }
     }
 
