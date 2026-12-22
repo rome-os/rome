@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
 
 const NOW = Date.parse("2029-01-30T00:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -72,5 +72,38 @@ describe("orderTopicChats", () => {
       pinned: [false, false],
     });
     expect(listed.map((c) => c.id)).toEqual(["pinned", "fresh", "topic", "stale", "unread"]);
+  });
+});
+
+describe("movePinnedChat", () => {
+  const pins = [
+    { id: "a", pinnedAt: 9000 },
+    { id: "b", pinnedAt: 5000 },
+    { id: "c", pinnedAt: 1000 },
+  ];
+
+  it("trades the chat's pin time with its neighbor's, and leaves the others", () => {
+    expect(movePinnedChat(pins, "c", "up")).toEqual([
+      { id: "c", pinnedAt: 5000 },
+      { id: "b", pinnedAt: 1000 },
+    ]);
+    expect(movePinnedChat(pins, "a", "down")).toEqual([
+      { id: "b", pinnedAt: 9000 },
+      { id: "a", pinnedAt: 5000 },
+    ]);
+  });
+
+  it("changes nothing at the end it moves to, or for a chat that is not pinned", () => {
+    expect(movePinnedChat(pins, "a", "up")).toEqual([]);
+    expect(movePinnedChat(pins, "c", "down")).toEqual([]);
+    expect(movePinnedChat(pins, "other", "up")).toEqual([]);
+  });
+
+  it("sets pins of the same second apart, never later than they were", () => {
+    const tied = ["a", "b", "c"].map((id) => ({ id, pinnedAt: 5000 }));
+    expect(movePinnedChat(tied, "c", "up")).toEqual([
+      { id: "c", pinnedAt: 4000 },
+      { id: "b", pinnedAt: 3000 },
+    ]);
   });
 });

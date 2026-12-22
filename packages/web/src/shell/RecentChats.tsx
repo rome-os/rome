@@ -43,7 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { deleteSession, getSession, renameSession, type SessionScope } from "@/lib/chat-api";
-import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
+import { DEFAULT_PROJECT_NAME, SESSION_NAME_MAX_LENGTH } from "@/lib/chat-constants";
 import type { ChatSession } from "@/lib/chat-types";
 import { deviceFolderName, pathSegments } from "@/lib/device-folder";
 import {
@@ -243,8 +243,6 @@ function projectPathForSession(session: ChatSession): string {
 
 const PROJECT_DEFAULT_VISIBLE = 4;
 const PROJECT_LOAD_MORE_COUNT = 10;
-// Keep in sync with the server-side cap in webchat.ts (PATCH /chat/sessions/:id/name).
-const SESSION_NAME_MAX_LENGTH = 50;
 
 /**
  * The chat's name, linking to the chat. Its tooltip shows the full name while

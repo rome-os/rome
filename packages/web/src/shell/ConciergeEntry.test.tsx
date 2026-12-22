@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeChatDto } from "@rome/api-types/concierge";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
@@ -467,4 +467,108 @@ it("labels another owner's topic and offers no Pin in its menu", async () => {
   await userEvent.setup().click(screen.getByRole("button", { name: /Release notes/ }));
   expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+});
+
+describe("A topic chat's row menu", () => {
+  const openMenu = async (id: string) => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: `Actions for ${id}` }));
+    return { user, menu: await screen.findByRole("menu") };
+  };
+  const items = (menu: HTMLElement) =>
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+  const fetched = (ok = true) => {
+    const fetchMock = rs.fn(async (_url: string, _init?: RequestInit) =>
+      ok ? Response.json({}) : Response.json({ error: "no" }, { status: 500 }),
+    );
+    rs.stubGlobal("fetch", fetchMock);
+    /** What was sent to change something, as [address, body]. */
+    return () =>
+      fetchMock.mock.calls.flatMap(([url, init]) => (init?.body ? [[url, init.body]] : []));
+  };
+
+  it("offers Move up and Move down on a pinned chat only, each off at its end", async () => {
+    topic("first", { pinnedAt: "2026-12-02T00:00:00.000Z" });
+    topic("last", { pinnedAt: "2026-12-01T00:00:00.000Z" });
+    topic("plain");
+    mount();
+    const { user, menu } = await openMenu("first");
+    expect(items(menu)).toEqual([
+      "Unpin",
+      "Move up",
+      "Move down",
+      "Rename",
+      "Settings",
+      "Archive",
+      "Delete",
+    ]);
+    const off = (name: string) =>
+      screen.getByRole("menuitem", { name }).getAttribute("aria-disabled") === "true";
+    expect([off("Move up"), off("Move down")]).toEqual([true, false]);
+    await user.keyboard("{Escape}");
+    await openMenu("last");
+    expect([off("Move up"), off("Move down")]).toEqual([false, true]);
+    await user.keyboard("{Escape}");
+    expect(items((await openMenu("plain")).menu)).toEqual([
+      "Pin",
+      "Rename",
+      "Settings",
+      "Archive",
+      "Delete",
+    ]);
+  });
+
+  it("moves the chat on the server and reads the list again", async () => {
+    const sent = fetched();
+    topic("first", { pinnedAt: "2026-12-02T00:00:00.000Z" });
+    topic("last", { pinnedAt: "2026-12-01T00:00:00.000Z" });
+    mount();
+    state.refresh.mockClear();
+    const { user } = await openMenu("last");
+    await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+    expect(sent()).toEqual([["/api/concierge/chats/last/move-pin", '{"direction":"up"}']]);
+    await waitFor(() => expect(state.refresh).toHaveBeenCalled());
+  });
+
+  it("renames in the row, and shows the new name before the list is read again", async () => {
+    const sent = fetched();
+    topic("Trips");
+    mount();
+    const { user } = await openMenu("Trips");
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Chat name" });
+    expect(document.activeElement).toBe(field);
+    await user.clear(field);
+    await user.type(field, "Holidays{Enter}");
+    expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Holidays"}']]);
+    expect(screen.getByRole("link", { name: "Holidays" })).toBeTruthy();
+  });
+
+  it("goes back to the old name when the rename fails", async () => {
+    fetched(false);
+    topic("Trips");
+    mount();
+    const { user } = await openMenu("Trips");
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    await user.type(await screen.findByRole("textbox", { name: "Chat name" }), "Holidays{Enter}");
+    expect(await screen.findByRole("link", { name: "Trips" })).toBeTruthy();
+  });
+
+  it("offers no Rename where Rome keeps the name", async () => {
+    topic("app", { appId: "notes", appMain: true });
+    topic("archived", { archived: true });
+    topic("channel", {
+      connection: { platform: "discord", reachable: true },
+      pinnedAt: "2026-12-01T00:00:00.000Z",
+    });
+    mount(null, "all");
+    const user = userEvent.setup();
+    for (const id of ["Notes", "archived", "channel"]) {
+      await openMenu(id);
+      expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+      await user.keyboard("{Escape}");
+    }
+  });
 });

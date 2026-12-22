@@ -129,6 +129,7 @@ import {
 } from "../webchat/privacy.js";
 import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
+import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
@@ -457,6 +458,7 @@ export interface ConciergeDeps {
     | "ownerSpokeAt"
     | "archiveSessionIn"
     | "unarchiveSession"
+    | "setPinTimes"
     | "deleteSessionIn"
     | "deleteSession"
     | "setWorkingFolders"
@@ -1654,6 +1656,30 @@ export class ConciergeService {
           )
       : [];
     return [...main, ...topics, ...onConnections];
+  }
+
+  /**
+   * Moves one of the owner's pinned chats one place up or down among them, a
+   * pinned chat on a connection included (docs/domains/chats.md#topic-chat).
+   * At that end already, it stays. False when it is no pinned chat of theirs.
+   */
+  async movePinnedChat(
+    chatId: string,
+    owner: ConciergeOwner,
+    direction: "up" | "down",
+  ): Promise<boolean> {
+    const pins = orderTopicChats(
+      (await this.listChatRows(owner, false, true)).filter((chat) => !chat.main && chat.pinnedAt),
+      (chat) => ({
+        activityAt: timestampToMillis(chat.activityAt),
+        pinnedAt: chat.pinnedAt?.getTime() ?? null,
+        unread: 0,
+      }),
+      Date.now(),
+    ).flatMap(({ id, pinnedAt }) => (pinnedAt ? [{ id, pinnedAt: pinnedAt.getTime() }] : []));
+    if (!pins.some((pin) => pin.id === chatId)) return false;
+    await this.deps.webchatRepo.setPinTimes(movePinnedChat(pins, chatId, direction));
+    return true;
   }
 
   /**

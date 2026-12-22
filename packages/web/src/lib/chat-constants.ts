@@ -82,3 +82,6 @@ export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   id: ReasoningEffort;
   labelKey: string;
 }> = REASONING_EFFORT_VALUES.map((id) => ({ id, labelKey: REASONING_EFFORT_LABEL_KEYS[id] }));
+
+/** The longest name a chat takes. Keep in sync with CONVERSATION_TITLE_MAX_LENGTH in core. */
+export const SESSION_NAME_MAX_LENGTH = 50;

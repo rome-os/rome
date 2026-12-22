@@ -567,7 +567,6 @@ describe("RecentChats", () => {
       const user = userEvent.setup();
       renderRecentChats("/chat/topic-1");
       await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
-      expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
       await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
       await user.click(await screen.findByRole("button", { name: "Remove rome" }));
       expect(screen.getByText("No working folders yet.")).toBeTruthy();

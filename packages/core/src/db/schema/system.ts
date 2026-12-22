@@ -690,8 +690,8 @@ export const romeSessions = sqliteTable(
     // Mirrors the `webchat_projects.archived_at` precedent above.
     archivedAt: integer("archived_at", { mode: "timestamp" }),
     // Server-owned pin state for top-level guardian chats. The timestamp keeps
-    // the state nullable and leaves room for deterministic "most recently
-    // pinned" ordering without a second column.
+    // the state nullable and orders the pins, the latest on top. Moving a pin
+    // changes it (movePinnedChat in @rome/api-types/topic-chat-order).
     pinnedAt: integer("pinned_at", { mode: "timestamp" }),
     // The app a Concierge topic chat is with (docs/domains/chats.md#app-chat),
     // set when the chat is started and never changed. NULL for every other chat.
