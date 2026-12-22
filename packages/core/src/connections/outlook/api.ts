@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
+import { outlookPull } from "./pull.js";
 
 // Graph ids are base64; well-known folder names (inbox, sentitems) match too.
 // An id's `+`, `/` or `=` may come percent-encoded, so it stays one path
@@ -135,6 +136,7 @@ export function createOutlookActor(credential: Credential): Actor {
     query?: Record<string, string | number | boolean | undefined>,
     body?: unknown,
     method: "GET" | "POST" | "PATCH" | "DELETE" = body === undefined ? "GET" : "POST",
+    signal?: AbortSignal,
   ): Promise<OutlookResponse> => {
     const url = new URL(`https://graph.microsoft.com${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -165,7 +167,11 @@ export function createOutlookActor(credential: Credential): Actor {
       signal:
         path === "/v1.0/me/sendMail"
           ? AbortSignal.timeout(30_000)
-          : AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]),
+          : AbortSignal.any([
+              lifetime.signal,
+              AbortSignal.timeout(30_000),
+              ...(signal ? [signal] : []),
+            ]),
     });
     if (response.status === 401)
       throw new CredentialRejected({ cause: new Error("Microsoft refused the access token.") });
@@ -329,6 +335,10 @@ export function createOutlookActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(outlookWatchSchema),
       },
     ],
+    pull: outlookPull((path, query, signal) => {
+      const parsed = outlookReadSchema.parse({ path, query });
+      return request(parsed.path, parsed.query, undefined, "GET", signal);
+    }, outlookSenderAddress),
     stop: () => lifetime.abort(),
     async invoke({ operation, input }) {
       if (operation === "read") {

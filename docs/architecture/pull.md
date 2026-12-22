@@ -1,6 +1,6 @@
 # Pull
 
-How Rome reads what a service holds now, such as the mail of the last two days, without keeping a copy. The code is in [`pull.ts`](../../packages/core/src/connections/pull.ts). Gmail pulls today.
+How Rome reads what a service holds now, such as the mail of the last two days, without keeping a copy. The code is in [`pull.ts`](../../packages/core/src/connections/pull.ts). Gmail and Outlook pull today.
 
 ## A connection lists and reads
 
@@ -9,7 +9,7 @@ A connection that can pull has two operations, and every service answers them in
 - `list` answers what the service holds from one time to another: each thing's id, its version and its state.
 - `read` answers the content of each id. A deleted thing is left out.
 
-A service whose list carries the content puts it on the list as well, and its reader needs no `read`. Gmail lists ids only, so each mail is read by itself.
+A service whose list carries the content, such as Outlook, puts it on the list as well, and its reader needs no `read`. Gmail lists ids only, so each mail is read by itself.
 
 Announcements of new things are separate. A [watch](../design/connections.md) says which thing arrived, and a connection can pull without one.
 
@@ -18,12 +18,15 @@ Announcements of new things are separate. A [watch](../design/connections.md) sa
 What `read` answers for one id and version is the same each time. A cache could keep it without ever being wrong. Anything that can change is state, and only `list` answers it:
 
 - `not-in-inbox`: the mail was archived, or a filter kept it out of the inbox.
+- `not-focused`: Outlook put it under Other.
 
 Gmail's tabs, such as Promotions, are labels that the person can change, so `read` leaves them out.
 
 ## Which mail is listed
 
 A mailbox lists received mail, in the inbox or outside it. It leaves out sent mail, drafts, spam and deleted mail. A mail that moves while the pages are read may be listed twice.
+
+Two limits hold for Outlook. Mail in a folder inside Deleted Items, Junk or Sent Items is still listed, because only the folder that holds the mail is checked. A full text names no attachments.
 
 ## Background reads leave room for new mail
 

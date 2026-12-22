@@ -23,6 +23,7 @@ import { createGithubActor } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
 import { createShopifyActor } from "../shopify/api.js";
+import { hasScope } from "../outlook/actions.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
   clearGithubShellIntegrationForProvider,
@@ -262,6 +263,7 @@ const PULLS: Partial<
   Record<OAuthProvider, NonNullable<ConnectionDescriptor["capabilities"]["actor"]>["pulls"]>
 > = {
   google: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
+  microsoft: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
 };
 
 /** Human-facing provider labels for the setup's success view. */
