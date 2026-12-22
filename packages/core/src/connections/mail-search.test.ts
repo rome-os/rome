@@ -153,9 +153,21 @@ describe("mail search", () => {
   it("goes on after the last mail of the page before", async () => {
     const [first] = await search({ connectionId: gmailId, limit: 2 });
     expect(first?.mails?.map(({ key }) => JSON.parse(key)[1])).toEqual(["g3", "g2"]);
-    const [rest] = await search({ connectionId: gmailId, limit: 2, cursor: first?.next });
+    const [rest] = await search({ limit: 2, cursor: first?.next });
     expect(rest?.mails?.map(({ key }) => JSON.parse(key)[1])).toEqual(["g1"]);
     expect(rest?.next).toBeUndefined();
+  });
+
+  it("goes on with the same search from its cursor alone", async () => {
+    const asked = () => calls.filter(({ pathname }) => pathname.endsWith("/messages"));
+    const since = "1970-01-01T09:00:00Z";
+    const [first] = await search({ connectionId: gmailId, words: "hey", since, limit: 1 });
+    await search({ cursor: first?.next, limit: 1 });
+    const [q, again] = asked().map(({ searchParams }) => searchParams.get("q"));
+    expect(q).toContain("hey");
+    expect(q).toContain("after:");
+    expect(again).toBe(q);
+    expect(asked()[1]?.searchParams.get("pageToken")).toBe("1");
   });
 
   it("does not wait behind background reads that used up their share", async () => {
@@ -220,6 +232,8 @@ describe("mail search", () => {
       { thread: "t1" },
       { thread: "t1", words: "hey", connectionId: gmailId },
       { query: "hey" },
+      { cursor: "p2" },
+      { cursor: '[{},"p2"]', words: "hey" },
     ])
       expect(await run(MAIL_SEARCH_ACTION, args)).toMatchObject({ status: "error" });
     expect(calls).toEqual([]);

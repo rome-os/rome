@@ -38,6 +38,7 @@ Each service searches with its own search, so the two differ a little.
 - Every word must match, as a whole word. `invoice` may find `invoices`, and `onboard` does not find `onboarding`.
 - Gmail lists ids only, so a search reads each match. The mail's labels tell where it is.
 - Graph searches by whole days, so Rome compares the exact time itself. A page can then be empty and still have a next one, and a lookup goes on to a page that is not.
+- Graph sorts a word or sender search by when a mail was sent, so one that arrived late can stand lower than its time says.
 - Graph gives a personal account's mail another id in a word search than in a list. It reads the mail as well, and it ends when the mail moves to another folder.
 - Graph [stops at 1,000 matches](https://learn.microsoft.com/en-us/graph/search-query-parameter) of a word or sender search. Rome counts them and says that older ones may be missing. A shorter stretch of time reaches those.
 - A word search in Outlook answers without the headers that name a mailing list.
