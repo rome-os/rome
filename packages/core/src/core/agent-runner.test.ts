@@ -2948,9 +2948,9 @@ describe("AgentRunner", () => {
         {
           ...managerDeps(createTestModelResolver({ providers: [provider] })),
           stickyHeaders: ["connections"],
-          turnHeaders: async ({ agentName }) => {
-            asked.push(agentName);
-            return header;
+          turnHeaders: async ({ agentName, limited }) => {
+            asked.push(`${agentName}${limited ? " limited" : ""}`);
+            return limited ? null : header;
           },
         },
         { keepAliveAcrossTurns: true },
@@ -2971,15 +2971,20 @@ describe("AgentRunner", () => {
           (await session.submit({ prompt }, { priority: "next", ...options }).turn).events(),
         );
 
-      // A limited turn, such as an outside event's, reads none: they hold
-      // what Rome is connected to, which that tier may not read.
+      // A limited turn, such as an outside event's, asks as one: that tier may
+      // not read what Rome is connected to, and still reads a task's chat memory.
       await run("alert", { tierSource: "event" });
       await run("one");
       await run("two");
       header = "<connections/>";
       await run("three");
 
-      expect(asked).toEqual(["core:test-main", "core:test-main", "core:test-main"]);
+      expect(asked).toEqual([
+        "core:test-main limited",
+        "core:test-main",
+        "core:test-main",
+        "core:test-main",
+      ]);
       expect(prompts[0]).not.toContain("<connections");
       expect(prompts[1]).toContain("- github · GitHub · working");
       expect(prompts[2]).not.toContain("<connections");

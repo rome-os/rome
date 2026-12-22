@@ -1868,9 +1868,10 @@ async function main() {
       // Rome is connected to, read from Rome's own records and the
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
-      turnHeaders: async ({ agentName, romeSessionId, steered }) => {
+      turnHeaders: async ({ agentName, romeSessionId, steered, limited }) => {
         const connections =
           !steered &&
+          !limited &&
           (agentName === CONCIERGE_AGENT_ID ||
             agentName === "concierge" ||
             isCoreMainAgentId(agentName))

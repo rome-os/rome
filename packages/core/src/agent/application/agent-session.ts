@@ -515,13 +515,16 @@ interface ManagerDeps {
   /**
    * Header blocks a conversation turn of `agentName` opens with, before what
    * its chat opens with, such as the services Rome is connected to. Read on
-   * every such turn that is not a subagent's or a limited tier's, and again,
-   * with `steered`, as an input goes into one that runs. Absent or null, none.
+   * every such turn that is not a subagent's, and again, with `steered`, as an
+   * input goes into one that runs. A `limited` turn, a community account's or
+   * an outside event's, may not read what Rome is connected to. Absent or
+   * null, none.
    */
   turnHeaders?: (turn: {
     agentName: string;
     romeSessionId: string;
     steered: boolean;
+    limited: boolean;
   }) => Promise<string | null>;
   /**
    * Writes a renewal's handoff when the retired session cannot, says the chat
@@ -2837,16 +2840,16 @@ class AgentSessionImpl implements AgentSession {
     };
   }
 
-  /**
-   * The headers Rome opens `sink`'s turn with, or an input `steered` into it.
-   * A limited turn, a community account's or an outside event's, reads none:
-   * they hold what Rome is connected to, which that tier may not read.
-   */
+  /** The headers Rome opens `sink`'s turn with, or an input `steered` into it. */
   private async romeHeaders(sink: TurnSink, steered: boolean): Promise<string | null> {
     if (this.kind !== "conversation" || this.isSubagent || !this.deps.turnHeaders) return null;
-    if (sink.tier && isLimitedTier(sink.tier)) return null;
     return await this.deps
-      .turnHeaders({ agentName: this.key.agentName, romeSessionId: sink.romeSessionId, steered })
+      .turnHeaders({
+        agentName: this.key.agentName,
+        romeSessionId: sink.romeSessionId,
+        steered,
+        limited: !!sink.tier && isLimitedTier(sink.tier),
+      })
       // A header that cannot be read leaves the input as it was.
       .catch(() => null);
   }
