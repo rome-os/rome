@@ -487,7 +487,8 @@ fun ChatScreen(
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
-    val main = chats.any { it.main && it.id == store.sessionId }
+    val listed = chats.firstOrNull { it.id == store.sessionId }
+    val main = listed?.main == true
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     // On a landscape cover screen the keyboard can push the editor under the header.
@@ -632,6 +633,7 @@ fun ChatScreen(
                             running = state.running,
                             stopping = state.stopping,
                             inThread = layer != null,
+                            chatName = listed?.takeUnless { it.main }?.name?.trim()?.ifEmpty { null },
                             compactEditing = compactEditing,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the

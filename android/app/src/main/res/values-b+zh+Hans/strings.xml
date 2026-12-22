@@ -45,6 +45,8 @@
     <string name="chat_menu">聊天菜单</string>
     <string name="close_menu">关闭菜单</string>
     <string name="message">发消息</string>
+    <string name="message_in">在「%1$s」中发消息</string>
+    <string name="reply_to_task">回复这个任务</string>
     <string name="message_in_thread">在回复串中发送消息</string>
     <string name="close_reply_chain">关闭回复串</string>
     <string name="send">发送</string>
