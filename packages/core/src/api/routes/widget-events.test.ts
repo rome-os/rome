@@ -1265,6 +1265,12 @@ describe("an event on the card that asks before a member's first commit", () => 
     });
   });
 
+  it("refuses Not this time once the member's account is linked, since commits carry their name", async () => {
+    const { fire, forwarded } = withCard(port(true).credit);
+    expect((await fire("m", { name: "dismiss" })).status).toBe(409);
+    expect(forwarded).toEqual([]);
+  });
+
   it("takes no answer from anyone but the member the card asks", async () => {
     const { credit, started } = port(true, "bob");
     const { fire, forwarded } = withCard(credit);

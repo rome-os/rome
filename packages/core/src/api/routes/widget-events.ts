@@ -245,7 +245,18 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     },
     dismiss: async (_context, io) => {
       const asked = await askedMember(io);
-      return asked instanceof Response ? asked : { answer: NOT_THIS_TIME_ANSWER };
+      if (asked instanceof Response) return asked;
+      // Git names a linked member whatever this card says.
+      if (await asked.port.linked(asked.personId)) {
+        return Response.json(
+          {
+            error:
+              "Your GitHub account is linked, so commits carry your name. Press I've linked it to go on, or change it in Settings → Team.",
+          },
+          { status: 409 },
+        );
+      }
+      return { answer: NOT_THIS_TIME_ANSWER };
     },
   },
   // Share carries the position the client read from the device; Not now declines.
