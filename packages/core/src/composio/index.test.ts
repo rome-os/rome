@@ -170,13 +170,13 @@ describe("core:composio", () => {
     for (const a of registered) expect(a.config).toMatchObject({ secretArgs: ["depositSecret"] });
   });
 
-  it("connects a service the Connector offers though Settings does not, such as Notion", async () => {
+  it("connects a service the Connector offers though Settings does not, such as LinkedIn", async () => {
     const { run, calls } = action([]);
-    expect(await run({ op: "connect", toolkit: "notion" })).toMatchObject({
+    expect(await run({ op: "connect", toolkit: "linkedin" })).toMatchObject({
       status: "ok",
       data: { kind: "redirect" },
     });
-    expect(calls.at(-1)).toMatchObject({ method: "POST", body: { toolkit: "notion" } });
+    expect(calls.at(-1)).toMatchObject({ method: "POST", body: { toolkit: "linkedin" } });
     expect(await run({ op: "connect", toolkit: "not_a_toolkit" })).toMatchObject({
       status: "error",
     });
@@ -228,8 +228,7 @@ describe("core:composio", () => {
     });
   });
 
-  // Rules such as refusing Composio's Notion tools while Rome's own Notion is
-  // connected live in the Connector, so no other caller may reach Composio here.
+  // Rules such as refusing the services Rome connects itself live in the Connector, so no other caller may reach Composio here.
   it("serves the Connector app only", async () => {
     const { run, calls } = action();
     const as = (callerAppId: string | undefined) =>

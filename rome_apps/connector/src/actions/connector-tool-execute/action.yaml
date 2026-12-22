@@ -10,10 +10,8 @@ description: |
   schema. On success, returns the tool's raw payload as `data`. Fails closed:
   Rome not linked to Rome Cloud, toolkit not connected, or a tool-level refusal (the upstream
   operation was rejected) all come back as an action error, so a rejected call
-  never reads as success. While Rome's own Notion connection exists, broken
-  included, Composio's Notion tools are refused: use connector:connector_proxy
-  (toolkit notion) or core:notion_call, and core:notion_write for trash and
-  comments.
+  never reads as success. A service Rome connects itself (GitHub, Slack, Gmail,
+  Outlook, Notion, Shopify) has no tools here: the error says what to use.
 entry: ./index.ts
 complexity: simple
 speed: moderate

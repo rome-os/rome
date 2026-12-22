@@ -68,15 +68,15 @@ description: |
   outlook_connection_changed send, read
   /v1.0/me again and follow what it answers.
 
-  With a Rome-managed Notion connection, Notion calls go to core:notion_call:
+  Notion runs on Rome's own Notion connection, through core:notion_call:
   reads (search, pages, blocks, databases, data sources, comments, users) and
   ordinary edits (create a page, change a page's properties, append or change
   blocks). Moving a page or block to the trash, erasing page content and
   posting comments are refused there with notion_approval_required: use
   core:notion_write, which needs the guardian's approval of that exact change.
-  Only the Notion-Version header may be set. Replies include connectionId. No
-  managed Notion connection means the existing Composio Notion path remains
-  available; a broken grant never silently switches to Composio.
+  Only the Notion-Version header may be set. Replies include connectionId. A
+  call that answers connection_required says how to connect or reconnect
+  Notion: follow it.
 
   Fails closed: Rome not linked to Rome Cloud, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never

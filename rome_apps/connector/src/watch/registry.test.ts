@@ -46,8 +46,8 @@ describe("retired sources", () => {
       { source: "github", label: "GitHub" },
       { source: "googlecalendar", label: "Google Calendar" },
       { source: "linear", label: "Linear" },
-      { source: "notion", label: "Notion" },
       { source: "stripe", label: "Stripe" },
+      { source: "notion", label: "Notion" },
     ]);
   });
 

@@ -120,6 +120,24 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toEqual([expect.objectContaining({ deadlinePassed: true })]);
   });
 
+  it("ends a once wait on a retired event as it activates, and says why", async () => {
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      trigger: {
+        type: "event-bus",
+        eventName: "provider:event:notion.notion_comment_created",
+        once: true,
+      },
+      args: { deadline: new Date(Date.now() + 60 * 60_000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    await flush();
+    expect(fired).toEqual([
+      { eventRetired: true, reason: expect.stringContaining("no longer receives Notion events") },
+    ]);
+    expect(repo.updates).toEqual([{ id: routine.id, data: { enabled: false } }]);
+  });
+
   it("lets an event published just before the deadline win over it", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({

@@ -23,9 +23,7 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe(
-      "Toolkit slug to connect, e.g. 'notion', 'linear', 'googlecalendar', 'supabase', 'neon'",
-    ),
+    .describe("Toolkit slug to connect, e.g. 'linear', 'googlecalendar', 'supabase', 'neon'"),
 });
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {
@@ -33,7 +31,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit }) => {
-      // Rome-brokered toolkits (GitHub, Slack, Shopify) are connected by Rome
+      // Rome-brokered toolkits (GitHub, Slack, Notion) are connected by Rome
       // itself, through core's own connect_service tool and card. Never start a
       // Composio OAuth here: that would create a second, unmanaged connection.
       if (isRomeManagedToolkit(toolkit)) {

@@ -86,6 +86,7 @@ import {
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
+  sessionOwnerKey,
 } from "./access/session-actor.js";
 import type { TeamActor } from "./access/team.js";
 import { reportBootVersion, commitBootVersion } from "./instance/boot-version-report.js";
@@ -404,10 +405,14 @@ import { EventService } from "./events/event-service.js";
 import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { collectMail } from "./concierge/mail-collector.js";
 import { EventSources } from "./events/event-sources.js";
-import { RoutinesRepository } from "./db/repositories/routines.js";
+import { RoutinesRepository, toRoutine } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
 import { RoutineEngine } from "./routines/engine.js";
 import { routineWorkerCalls } from "./app-host/routine-calls.js";
+import {
+  pauseRetiredEventRoutines,
+  retiredEventNotice,
+} from "./routines/retired-event-routines.js";
 import { appRoutinePauser, deleteRoutinesOfRemovedApps } from "./routines/app-routine-pauser.js";
 import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
@@ -423,7 +428,7 @@ import {
   resolveOneOffDate,
   ScheduleTriggerProvider,
 } from "./routines/schedule-trigger-provider.js";
-import type { Trigger } from "./routines/types.js";
+import type { Routine, Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
@@ -1363,6 +1368,13 @@ async function main() {
     appRuntimeServices: lifecycleAppRuntimeServices,
   });
 
+  // A routine from before routines recorded their creator acts for its
+  // chat's owner, as its fires did then.
+  const legacyActorOf = (routine: Pick<Routine, "args">) =>
+    legacyRoutineActor(routine, {
+      db,
+      ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
+    });
   // Retries failed actions once after 30s.
   const routineEngine = new RoutineEngine(
     routinesRepo,
@@ -1370,13 +1382,7 @@ async function main() {
     actionEngine,
     30_000,
     systemClock,
-    // A routine from before routines recorded their creator acts for its
-    // chat's owner, as its fires did then.
-    (routine) =>
-      legacyRoutineActor(routine, {
-        db,
-        ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
-      }),
+    legacyActorOf,
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
@@ -3645,6 +3651,21 @@ async function main() {
     canSync: () => isInstanceLinked(),
   });
 
+  await pauseRetiredEventRoutines({
+    routines: routinesRepo,
+    tell: async (row, service) => {
+      const actor = (await routinesRepo.creatorOf(row.id)) ?? (await legacyActorOf(toRoutine(row)));
+      const owner = sessionOwnerKey(actor ?? undefined) ?? GUARDIAN_OWNER;
+      await concierge.sayAsRome(
+        (await concierge.deliveryChat(row.chatId, owner)) ?? (await concierge.ensureChatId(owner)),
+        {
+          type: "text",
+          content: retiredEventNotice(row.name, service, await concierge.language()),
+        },
+        `retired-event:${row.id}`,
+      );
+    },
+  });
   await routineEngine.start();
   for (const watch of mailWatches) watch.start();
 

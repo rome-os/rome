@@ -1,11 +1,14 @@
 # Rome-managed Notion
 
-Notion proxy calls prefer the Notion connection held by core. Only absence
-falls back to Composio, so Notion keeps working on Composio until Rome's
-connection is on, as Outlook did before it became Rome-only. A broken
-Notion grant does not switch workspaces. Notion event triggers stay on
-Composio. The Notion card is opt-in under `SHOW_NOTION_OAUTH` until a live
-consent, read, edit and approved write are verified.
+Notion runs only on the Notion connection held by core, as Gmail and Outlook
+do. Nothing connects or calls Notion through Composio, and when Notion is not
+connected the error says to connect Rome's own. A Notion account someone
+connected through Composio before is listed in Settings with Disconnect only.
+A Rome without `SHOW_NOTION_OAUTH` cannot connect Notion.
+
+Rome receives no Notion events until rome-os/rome#4005. At boot, a routine that
+waited for one is paused and its owner told, and a `defer` that waited wakes
+its chat with the reason. New ones are refused.
 
 Rome Cloud brokers the connection through Rome's public Notion integration.
 Notion has no scopes: the integration's capabilities (read, update and insert
@@ -32,11 +35,6 @@ the card showed. Replies in a discussion name the discussion by its id only.
 
 One Notion workspace at a time: with two connected, calls are refused until the
 guardian keeps one.
-
-The Composio Notion toolkit and this connection share the name `notion` in
-the Concierge's list. The Concierge connects this one first, and following
-Notion stays on the toolkit's entry, since only Composio's triggers watch
-Notion today.
 
 Tests use fake credentials and provider replies. No real Notion consent or
 workspace is used.

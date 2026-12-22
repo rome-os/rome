@@ -68,10 +68,17 @@ describe("Notion actions", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("falls back only when no Notion workspace is connected, not when a grant is broken", async () => {
-    expect(await call(harness([]).actions, { path: "/anything" })).toMatchObject({
+  it("says how to connect Notion when none is connected, and how to fix a broken grant", async () => {
+    const none = await call(harness([]).actions, { path: "/anything" });
+    expect(none).toMatchObject({
       status: "error",
       error: expect.stringMatching(/^notion_not_connected: /),
+    });
+    expect(parseConnectionRequired((none as { error?: string }).error)).toEqual({
+      kind: "notion",
+      service: "Notion",
+      state: "not_connected",
+      connect: "connect_service",
     });
     const broken = await call(
       harness([{ id: "broken", state: () => "broken", act: null }]).actions,

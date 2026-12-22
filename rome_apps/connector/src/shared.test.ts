@@ -271,6 +271,7 @@ describe("subscribeTriggerFeed", () => {
   it.each([
     ["OUTLOOK_MESSAGE_TRIGGER", "outlook"],
     ["GMAIL_NEW_GMAIL_MESSAGE", "gmail"],
+    ["NOTION_COMMENT_CREATED", "notion"],
   ])("arms no %s on a retired toolkit's leftover account", async (slug, toolkit) => {
     const { ctx, subscribed } = subscribeCtx({ triggerType: { slug, toolkit: { slug: toolkit } } });
     const result = await subscribeTriggerFeed(ctx, { slug, config: {} });

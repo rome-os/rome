@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ActionResult } from "../../apps/actions/types.js";
+import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
 import { type ConnectionTool, parseWith, type ToolService } from "../tool.js";
 import {
@@ -24,9 +25,12 @@ const NOTION: ToolService = {
   kind: "notion",
   label: "Notion",
   code: "notion",
-  // No connection_required: Notion may still be connected through Composio,
-  // and connector_proxy goes there on this code.
-  notConnected: "notion_not_connected: No Rome-managed Notion connection.",
+  notConnected: connectionRequiredError("notion_not_connected", {
+    kind: "notion",
+    service: "Notion",
+    state: "not_connected",
+    connect: "connect_service",
+  }),
   ambiguous:
     "notion_connection_ambiguous: More than one Notion workspace is connected. Keep one in Settings → Connections.",
 };
@@ -74,7 +78,7 @@ function card(input: NotionWriteInput) {
 const callTool: ConnectionTool<NotionCallInput> = {
   service: NOTION,
   name: "core:notion_call",
-  description: `Call the Notion API through the Rome-managed Notion connection: read pages, databases, blocks, comments and users, and make ordinary edits to pages the guardian shared. ${ALLOWED_SUMMARY} Moving a page or block to the trash (DELETE, or archived/in_trash in a PATCH), erasing page content, and posting comments are refused here with notion_approval_required: use core:notion_write, which needs the guardian's approval. Other Notion endpoints are refused. Replies include connectionId for core:notion_write. notion_not_connected means no Rome-managed Notion connection: Notion is then the Composio Notion connection. notion_connection_broken carries connection_required: the guardian must reconnect Notion in Settings → Connections; never switch to Composio for it.`,
+  description: `Call the Notion API through Rome's Notion connection: read pages, databases, blocks, comments and users, and make ordinary edits to pages the guardian shared. ${ALLOWED_SUMMARY} Moving a page or block to the trash (DELETE, or archived/in_trash in a PATCH), erasing page content, and posting comments are refused here with notion_approval_required: use core:notion_write, which needs the guardian's approval. Other Notion endpoints are refused. Replies include connectionId for core:notion_write. notion_not_connected and notion_connection_broken carry connection_required, which says how to connect or reconnect Notion: follow it.`,
   annotations: { readOnlyHint: false },
   operation: "call",
   // Takes the proxy's call as it comes: connector_proxy forwards it whole.
@@ -117,14 +121,14 @@ const write: ConnectionTool<NotionWriteInput> = {
   service: NOTION,
   name: "core:notion_write",
   description:
-    "Make a Notion change that needs the guardian's approval, through the Rome-managed Notion connection: move a page or block to the trash (operation trash, with blockId and its current title or text), comment on a page (operation comment, with pageId, its current title and the comment), or reply in a discussion (operation reply, with discussionId and the comment). Get connectionId, titles and text from core:notion_call or connector:connector_proxy first. The guardian approves each exact change on an approval card, including scheduled and nested calls, and one approval covers one change. Before trashing or commenting, Rome checks that the page title or block text still matches what was approved. Comments are plain text, up to 2000 characters. notion_connection_changed means the connectionId is stale: read again and use the new one.",
+    "Make a Notion change that needs the guardian's approval, through Rome's Notion connection: move a page or block to the trash (operation trash, with blockId and its current title or text), comment on a page (operation comment, with pageId, its current title and the comment), or reply in a discussion (operation reply, with discussionId and the comment). Get connectionId, titles and text from core:notion_call or connector:connector_proxy first. The guardian approves each exact change on an approval card, including scheduled and nested calls, and one approval covers one change. Before trashing or commenting, Rome checks that the page title or block text still matches what was approved. Comments are plain text, up to 2000 characters. notion_connection_changed means the connectionId is stale: read again and use the new one.",
   annotations: { readOnlyHint: false },
   operation: "write",
   inputSchema: z.toJSONSchema(notionWriteSchema),
   parse: parseWith(notionWriteSchema, "Invalid Notion change."),
   approval: {
     connectionChanged:
-      "notion_connection_changed: No Rome-managed Notion connection has this connectionId. Read Notion again and use its connectionId.",
+      "notion_connection_changed: No Notion connection has this connectionId. Read Notion again and use its connectionId.",
     subject: "Notion change",
     untouched: "Nothing was changed.",
     card,

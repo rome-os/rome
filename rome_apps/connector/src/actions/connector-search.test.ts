@@ -13,16 +13,21 @@ describe("selectSupportedTools", () => {
 
   it("drops tools whose toolkit is outside the supported catalog", () => {
     const tools = [
-      tool("GMAIL_SEND_EMAIL", "gmail"),
+      tool("LINEAR_CREATE_ISSUE", "linear"),
       tool("TWITTER_POST_TWEET", "twitter"),
       tool("SLACK_SEND_MESSAGE", "slack"),
     ];
-    expect(selectSupportedTools(tools, 10).map((t) => t.toolkitSlug)).toEqual(["gmail", "slack"]);
+    expect(selectSupportedTools(tools, 10).map((t) => t.toolkitSlug)).toEqual(["linear", "slack"]);
+  });
+
+  it("drops tools of a service Rome no longer runs through Composio", () => {
+    const tools = [tool("NOTION_CREATE_PAGE", "notion"), tool("LINEAR_A", "linear")];
+    expect(selectSupportedTools(tools, 10).map((t) => t.slug)).toEqual(["LINEAR_A"]);
   });
 
   it("keeps the ranked order and trims to the requested limit", () => {
-    const tools = [tool("GMAIL_A", "gmail"), tool("SLACK_B", "slack"), tool("NOTION_C", "notion")];
-    expect(selectSupportedTools(tools, 2).map((t) => t.slug)).toEqual(["GMAIL_A", "SLACK_B"]);
+    const tools = [tool("NEON_A", "neon"), tool("SLACK_B", "slack"), tool("STRIPE_C", "stripe")];
+    expect(selectSupportedTools(tools, 2).map((t) => t.slug)).toEqual(["NEON_A", "SLACK_B"]);
   });
 
   it("matches the catalog case-insensitively", () => {

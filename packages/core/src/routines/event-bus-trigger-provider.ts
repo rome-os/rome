@@ -3,6 +3,7 @@ import { withoutSessionActor } from "../access/session-actor.js";
 import type { TriggerProvider } from "./trigger-provider.js";
 import type { EventBusTrigger, EventFilterCondition, Routine } from "./types.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
+import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import { EventsError, type Event, type Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
 
@@ -42,7 +43,8 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
  * its registration synchronously before firing, so a second matching event
  * can't fire it again. One with a deadline in its args fires at the deadline
  * when no event matched by then, with a payload that says so; a deadline
- * that passed while Rome was down fires when it activates.
+ * that passed while Rome was down fires when it activates. One on a retired
+ * event fires as it activates too, with a payload that says why.
  */
 export class EventBusTriggerProvider implements TriggerProvider {
   readonly type = "event-bus";
@@ -65,7 +67,15 @@ export class EventBusTriggerProvider implements TriggerProvider {
       stopListening: this.listen(routine, trigger.eventName),
     };
     this.registrations.set(routine.id, registration);
-    const deadline = trigger.once ? deadlineOf(routine) : null;
+    const retired = trigger.once ? retiredEventService(trigger.eventName) : null;
+    const deadline = trigger.once && !retired ? deadlineOf(routine) : null;
+    if (retired) {
+      setImmediate(() => {
+        if (this.registrations.get(routine.id) === registration) {
+          this.fireOnce(routine.id, { eventRetired: true, reason: retiredEventError(retired) });
+        }
+      });
+    }
     if (deadline) {
       const payload = {
         deadlinePassed: true,

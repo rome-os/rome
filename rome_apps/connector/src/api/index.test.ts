@@ -97,8 +97,8 @@ describe("connector API catalog", () => {
         .filter((item) => item.romeManaged)
         .map((item) => item.slug)
         .sort(),
-    ).toEqual(["github", "gmail", "outlook", "shopify", "slack"]);
-    expect(items.filter((item) => !item.romeManaged)).toHaveLength(18);
+    ).toEqual(["github", "gmail", "notion", "outlook", "shopify", "slack"]);
+    expect(items.filter((item) => !item.romeManaged)).toHaveLength(17);
   });
 
   it.each([
@@ -117,6 +117,7 @@ describe("connector API catalog", () => {
   it.each([
     "outlook",
     "gmail",
+    "notion",
   ])("disconnects a leftover Composio %s account, which no Rome connection bridges", async (slug) => {
     const response = await createApiHandler(context({ disconnect: () => ({ deleted: 1 }) })).handle(
       request(`connectors/${slug}`, "DELETE"),
@@ -130,11 +131,11 @@ describe("connector API catalog", () => {
 describe("connector API connections", () => {
   it("lists each service's account under the service's name, never Composio's id", async () => {
     const api = createApiHandler(
-      context({ accounts: accounts({ toolkit: "notion", status: "ACTIVE" }) }),
+      context({ accounts: accounts({ toolkit: "linear", status: "ACTIVE" }) }),
     );
     const response = await api.handle(request("connectors"));
     await expect(response.json()).resolves.toEqual({
-      items: [{ id: "notion", toolkitSlug: "notion", status: "ACTIVE" }],
+      items: [{ id: "linear", toolkitSlug: "linear", status: "ACTIVE" }],
     });
   });
 
@@ -152,18 +153,18 @@ describe("connector API connections", () => {
   it("starts a connection with the page the guardian authorizes on", async () => {
     const connect = rs.fn(() => ({ kind: "redirect", url: "https://connect.composio.dev/link/x" }));
     const api = createApiHandler(context({ connect }));
-    const response = await api.handle(request("connectors", "POST", { provider: "notion" }));
+    const response = await api.handle(request("connectors", "POST", { provider: "linear" }));
     await expect(response.json()).resolves.toEqual({
-      provider: "notion",
+      provider: "linear",
       authorizationUrl: "https://connect.composio.dev/link/x",
     });
-    expect(connect).toHaveBeenCalledWith({ op: "connect", toolkit: "notion" });
+    expect(connect).toHaveBeenCalledWith({ op: "connect", toolkit: "linear" });
   });
 
   it("says a service is connected already instead of starting again", async () => {
     const api = createApiHandler(context({ connect: () => ({ kind: "existing" }) }));
-    const response = await api.handle(request("connectors", "POST", { provider: "notion" }));
-    await expect(response.json()).resolves.toEqual({ provider: "notion", alreadyConnected: true });
+    const response = await api.handle(request("connectors", "POST", { provider: "linear" }));
+    await expect(response.json()).resolves.toEqual({ provider: "linear", alreadyConnected: true });
   });
 
   it("refuses a toolkit outside the catalog before asking Composio", async () => {
@@ -178,9 +179,9 @@ describe("connector API connections", () => {
   it("disconnects a service", async () => {
     const disconnect = rs.fn(() => ({ deleted: 1 }));
     const api = createApiHandler(context({ disconnect }));
-    const response = await api.handle(request("connectors/notion", "DELETE"));
+    const response = await api.handle(request("connectors/linear", "DELETE"));
     await expect(response.json()).resolves.toEqual({ ok: true, deleted: 1 });
-    expect(disconnect).toHaveBeenCalledWith({ op: "disconnect", toolkit: "notion" });
+    expect(disconnect).toHaveBeenCalledWith({ op: "disconnect", toolkit: "linear" });
   });
 });
 
@@ -231,7 +232,7 @@ describe("connector API feeds", () => {
 });
 
 describe("connector API connect card", () => {
-  const press = async (event: string, answers: Answers = {}, toolkit = "notion") =>
+  const press = async (event: string, answers: Answers = {}, toolkit = "linear") =>
     createApiHandler(context(answers)).handle(
       request(`connect-card/${event}`, "POST", { toolkit }),
     );
@@ -246,26 +247,26 @@ describe("connector API connect card", () => {
   it("answers the agent on Connect when the toolkit is connected already", async () => {
     const response = await press("connect", { connect: () => ({ kind: "existing" }) });
     await expect(response.json()).resolves.toEqual({
-      answer: { toolkit: "notion", status: "connected" },
+      answer: { toolkit: "linear", status: "connected" },
     });
   });
 
   it("answers the agent on Check only once the toolkit is connected", async () => {
     const pending = await press("check", {
-      accounts: accounts({ toolkit: "notion", status: "INITIATED" }),
+      accounts: accounts({ toolkit: "linear", status: "INITIATED" }),
     });
     await expect(pending.json()).resolves.toEqual({ ok: true });
     const done = await press("check", {
-      accounts: accounts({ toolkit: "notion", status: "ACTIVE" }),
+      accounts: accounts({ toolkit: "linear", status: "ACTIVE" }),
     });
     await expect(done.json()).resolves.toEqual({
-      answer: { toolkit: "notion", status: "connected" },
+      answer: { toolkit: "linear", status: "connected" },
     });
   });
 
   it("answers that the guardian declined on Dismiss", async () => {
     await expect((await press("dismiss")).json()).resolves.toEqual({
-      answer: { toolkit: "notion", dismissed: true },
+      answer: { toolkit: "linear", dismissed: true },
     });
   });
 
@@ -278,7 +279,7 @@ describe("connector API connect card", () => {
 
   it("says on the card whether the toolkit is connected yet", async () => {
     const response = await createApiHandler(context({ accounts: accounts() })).handle(
-      request("connect-card/notion"),
+      request("connect-card/linear"),
     );
     await expect(response.json()).resolves.toEqual({
       note: expect.stringContaining("isn't connected yet"),
