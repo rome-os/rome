@@ -687,9 +687,8 @@ export function Chat({
     end: endSessionStream,
   } = useStreamingSessions();
   const [streamError, setStreamError] = useState<string | ChatErrorNotice | null>(null);
-  // Turns in this chat the server reported finished: a terminal stream event,
-  // a 404 for a stream it no longer keeps, or the chat no longer running. One
-  // turn may count twice.
+  // Turns in this chat the server reported finished (a terminal stream event,
+  // or a 404 for a stream it no longer keeps).
   // A dropped connection ends the local stream but not the turn, so it never
   // counts here.
   const [turnEnds, setTurnEnds] = useState(0);
@@ -2187,13 +2186,14 @@ export function Chat({
       if (event.running) kickTurnPoll();
       // The chat stopped: what its last turn left, such as an error, may have
       // come after the last read, and no message event announces it. A turn
-      // too short for this tab to follow ends here alone.
+      // too short for this tab to follow ends here alone. `turnEnds` stays: a
+      // task's change of state sends this too, with no turn ended.
       else {
         resyncSessionMessages(event.sessionId);
-        setTurnEnds((n) => n + 1);
+        void pickSettled.current.then(refreshModels);
       }
     },
-    [kickTurnPoll, resyncSessionMessages],
+    [kickTurnPoll, resyncSessionMessages, refreshModels],
   );
   // Events missed while the stream was down may include a turn's start.
   const handleSessionEventsReconnect = useCallback(
