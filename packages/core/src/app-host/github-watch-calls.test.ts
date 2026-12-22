@@ -5,11 +5,11 @@ import { IpcRpc, type IpcMessage, type IpcTransport } from "../apps/actions/ipc.
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
 import type { ActionResult } from "../apps/actions/types.js";
 import {
-  GITHUB_APP_WATCH_ACTION,
-  registerGithubAppActions,
-} from "../connections/github-app/actions.js";
+  GITHUB_SUBSCRIBE_ACTION,
+  registerGithubWatchActions,
+} from "../connections/github/watch-actions.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
-import { githubAppWorkerCalls, registerGithubAppActionProxies } from "./github-app-calls.js";
+import { githubWatchWorkerCalls, registerGithubWatchActionProxies } from "./github-watch-calls.js";
 
 let rome: TestRome;
 const cleanup: (() => void)[] = [];
@@ -21,7 +21,7 @@ afterEach(async () => {
 function peers(server: WorkerRpcServer) {
   const mainInbox = new Set<(message: IpcMessage) => void>();
   const workerInbox = new Set<(message: IpcMessage) => void>();
-  const mainContext = new AsyncResource("github-app-main");
+  const mainContext = new AsyncResource("github-watch-main");
   const endpoint = (
     inbox: typeof mainInbox,
     outbox: typeof mainInbox,
@@ -57,30 +57,35 @@ function peers(server: WorkerRpcServer) {
   return worker;
 }
 
-it("runs core:github_app_watch from a worker in main, where the GitHub connection is", async () => {
-  // Main: no GitHub connection by repository.
+it("runs a worker's subscribe in main, where the GitHub connection is", async () => {
+  const subscribed: unknown[] = [];
   const mainActions = new ActionRegistryImpl();
-  registerGithubAppActions(
-    mainActions,
-    { find: () => [] },
-    {
-      gatewayUrl: "https://github.gateway.test",
-      watches: { keys: () => [], get: () => undefined, put: () => {}, remove: () => {} },
+  registerGithubWatchActions(mainActions, {
+    async subscribe(target, events) {
+      subscribed.push([target, events]);
+      return { status: "ok", data: { hookId: 7 } };
     },
-  );
+    unsubscribe: async () => ({ status: "ok" }),
+  });
   const worker = peers(
-    new WorkerRpcServer({} as WorkerRpcServices, githubAppWorkerCalls(mainActions)),
+    new WorkerRpcServer({} as WorkerRpcServices, githubWatchWorkerCalls(mainActions)),
   );
-  // A worker, where the connector's actions run.
+  // A worker, where the Connector's actions run.
   rome = await createTestRome();
-  registerGithubAppActionProxies(rome.actionRegistry, (method, params) =>
+  registerGithubWatchActionProxies(rome.actionRegistry, (method, params) =>
     worker.call<unknown, ActionResult>(method, params),
   );
+  const run = (args: Record<string, unknown>) =>
+    rome.actionEngine.run(GITHUB_SUBSCRIBE_ACTION, args);
 
-  expect(
-    await rome.actionEngine.run(GITHUB_APP_WATCH_ACTION, { repo: "acme/widgets", dryRun: true }),
-  ).toMatchObject({
-    status: "error",
-    error: expect.stringContaining("github_app_not_connected:"),
+  expect(await run({ repo: "acme/widgets", events: ["push"] })).toEqual({
+    status: "ok",
+    data: { hookId: 7 },
   });
+  expect(subscribed).toEqual([[{ repo: "acme/widgets" }, ["push"]]]);
+  expect(await run({ repo: "acme/widgets", org: "acme", events: ["push"] })).toMatchObject({
+    status: "error",
+    error: "Pass exactly one of `repo` or `org`.",
+  });
+  expect(subscribed).toHaveLength(1);
 });

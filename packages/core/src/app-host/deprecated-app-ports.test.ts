@@ -35,7 +35,7 @@ import {
 import { createAppStartedDispatcher } from "../apps/app-started.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
 import type { AppCatalog } from "../apps/catalog.js";
-import type { RomeAppRuntimeServices } from "../apps/context.js";
+import { createRomeAppContext, type RomeAppRuntimeServices } from "../apps/context.js";
 import type { ResolvedApp } from "../apps/state.js";
 import { SettingsRepository } from "../db/repositories/settings.js";
 import { createTestDb } from "../test/db.js";
@@ -312,6 +312,30 @@ export function createHook(deps) {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("reports an app that runs a Connector action which only passes the call on to core", async () => {
+  const { uses, report } = recordedUses();
+  const ran: string[] = [];
+  const services = {
+    catalog: { get: () => null, listResolved: () => [] } as unknown as AppCatalog,
+    db: {},
+    actionEngine: {
+      run: async (name: string) => {
+        ran.push(name);
+        return { status: "ok" };
+      },
+    },
+    repositories: { settings: { get: async () => null, set: async () => {} } },
+  } as unknown as RomeAppRuntimeServices;
+  services.forApp = deprecatedPortsFor(services, report);
+  const context = createRomeAppContext(startedApp("code-review", "/nowhere"), services);
+
+  await context.runAction("connector:connector_github_subscribe", { repo: "acme/widgets" });
+  await context.runAction("core:github_unsubscribe", { repo: "acme/widgets" });
+
+  expect(ran).toHaveLength(2);
+  expect(uses).toEqual([["code-review", "connector:connector_github_subscribe"]]);
 });
 
 describe("a channel-message hook's deprecated uses", () => {

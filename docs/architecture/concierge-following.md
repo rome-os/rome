@@ -32,6 +32,7 @@ flowchart TD
         MailWatch["Mail watch<br/><i>verifies, reads what is new</i>"]
         Pull["Pull<br/><i>reads one mail</i>"]
     end
+    GitHubWatch["GitHub watch<br/><i>in core, verifies</i>"]
     subgraph Conn["Connection: connector app"]
         Catalog["Catalog<br/><i>what can be watched</i>"]
         Watch["Watch<br/><i>arms subscriptions</i>"]
@@ -60,6 +61,7 @@ flowchart TD
     GM --> GG --> Relay
     OL --> MG --> Relay
     Relay --> MailWatch --> Bus
+    Relay --> GitHubWatch --> Bus
     CP --> CG --> Relay
     Relay --> Ingest --> Bus --> Engine
     Bus --> Mail
@@ -82,13 +84,13 @@ flowchart TD
 
     classDef conn fill:#E1F5EE,stroke:#0F6E56,color:#085041
     classDef core fill:#EEEDFE,stroke:#534AB7,color:#3C3489
-    class Catalog,Watch,Ingest,Normalize,MailWatch,Pull conn
+    class Catalog,Watch,Ingest,Normalize,MailWatch,Pull,GitHubWatch conn
     class Bus,Engine,Mail,Follow,Services,Others,Inbox,Triage,Important,Store,Ignore,Turn core
 ```
 
 Solid lines carry an event. Dashed lines are calls to the connection: to normalize, to list what can be followed, and to subscribe.
 
-Gmail and Outlook are the sources that can be followed today. The connection still delivers GitHub's and Composio's events to the bus, for `defer` and Code Review, but lists them as retired, so no follow listens to them.
+Gmail and Outlook are the sources that can be followed today. Core delivers GitHub's events to the bus and the Connector app Composio's, for `defer` and Code Review, and the app lists them all as retired, so no follow listens to them.
 
 ## Invariants
 

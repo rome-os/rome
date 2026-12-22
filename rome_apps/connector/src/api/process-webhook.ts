@@ -1,6 +1,5 @@
 import type { ActionResult, Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
-import { normalizeGithubPayload } from "./github-webhook.js";
 import {
   extractEventType,
   extractTriggerSlug,
@@ -29,7 +28,8 @@ const PUBLISH_EVENT_ACTION = "system:publish_event";
 /** Bus-event `source`, matched against a routine's optional `sourcePattern`. */
 const EVENT_SOURCE = "connector";
 
-/** The provider of the events GitHub's own webhook delivers. */
+/** GitHub events this app stored before core received them. Core publishes them
+ *  too, under the same id, which Events takes once. */
 const GITHUB_PROVIDER = "github";
 /**
  * The key a Composio event's bus payload carries its stored delivery id under:
@@ -175,49 +175,6 @@ export async function processVerifiedWebhook(
     topic,
     provider,
     eventType,
-    receivedAt,
-    payloadJson: JSON.stringify(event.data),
-  });
-
-  if (inserted) {
-    await repo.pruneRingBuffer();
-    return { kind: "emitted", event, topic };
-  }
-  return { kind: "deduped", event, topic };
-}
-
-/**
- * Runs AFTER GitHub HMAC verification — the GitHub twin of
- * `processVerifiedWebhook`, with no Composio involvement. The provider is always
- * `github` and the event type comes from the trusted `X-GitHub-Event` header, so
- * there is no trigger-slug → toolkit lookup: the topic is `github.<event>`
- * directly. `deliveryId` is GitHub's `X-GitHub-Delivery` GUID, which dedups
- * redeliveries (a manual redelivery or a relay replay reuses it) exactly like
- * the Composio webhook id.
- */
-export async function processGithubWebhook(
-  repo: EventsRepo,
-  rawPayload: unknown,
-  eventType: string,
-  deliveryId: string,
-  receivedAt: Date,
-): Promise<ProcessResult> {
-  const provider = GITHUB_PROVIDER;
-  const normalizedEventType = eventType.toLowerCase();
-  const topic = buildTopic(provider, normalizedEventType);
-
-  const event = normalizeGithubPayload(
-    rawPayload,
-    normalizedEventType,
-    deliveryId,
-    receivedAt.toISOString(),
-  );
-
-  const inserted = await repo.insertEventIfAbsent({
-    eventId: event.eventId,
-    topic,
-    provider,
-    eventType: normalizedEventType,
     receivedAt,
     payloadJson: JSON.stringify(event.data),
   });

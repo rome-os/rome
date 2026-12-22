@@ -236,9 +236,16 @@ export function deprecatedRepositoriesFor(
   };
 }
 
+/** The Connector's actions that only pass a call on to core. Agents are still
+ *  given them (https://github.com/rome-os/rome/issues/3552). */
+const FORWARDERS = new Set([
+  "connector:connector_github_subscribe",
+  "connector:connector_github_unsubscribe",
+]);
+
 /**
  * A `RomeAppRuntimeServices.forApp` over `services`: app `appId`'s
- * repositories and agent runner, each reporting that app's deprecated uses.
+ * repositories, agent runner and action calls, each reporting that app's deprecated uses.
  * It reads `services` on each call, so a field set after it is built counts.
  */
 export function deprecatedPortsFor(
@@ -246,6 +253,9 @@ export function deprecatedPortsFor(
   report: ReportDeprecatedUse = reportDeprecatedUse,
 ): NonNullable<RomeAppRuntimeServices["forApp"]> {
   return (appId) => ({
+    onRunAction(name) {
+      if (FORWARDERS.has(name)) report(appId, name);
+    },
     repositories: deprecatedRepositoriesFor(services.repositories, appId, report),
     // Each turn the app starts takes its tier from who is behind it
     // (docs/design/access.md).

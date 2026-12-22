@@ -28,7 +28,8 @@ Example endpoints of one Rome:
 | `…/h/abc/slack_app/T111` | Rome's Slack app | Rome Cloud's Slack gateway, for each event of workspace `T111` |
 | `…/h/abc/discord_app/G1` | Rome's Discord bot | Rome Cloud's Discord gateway |
 | `…/h/abc/email` | Rome's own email address | Rome Cloud's mail service |
-| `…/h/abc/apps/connector/github` | The Connector app | GitHub, for each event of a repository the app subscribed to |
+| `…/h/abc/github` | GitHub | GitHub, for each event of a repository that Rome subscribed to |
+| `…/h/abc/apps/connector/composio` | The Connector app | Rome Cloud's Composio gateway |
 
 ## Contract
 
