@@ -30,6 +30,10 @@ function pullOf(messages: (query: Record<string, string>) => unknown, status = 2
 }
 
 describe("Outlook pull", () => {
+  it("names its account as Graph does, in lower case", async () => {
+    expect(await pullOf(() => ({})).pull.address(signal)).toBe("me@x.io");
+  });
+
   it("lists received mail with its content, and its place beside it", async () => {
     const { pull, request } = pullOf(() => ({
       value: [
@@ -131,8 +135,22 @@ describe("Outlook pull", () => {
     const { pull } = pullOf(() =>
       message("a", { body: { contentType: "html", content: "<p>Hi</p><script>x</script>" } }),
     );
-    const [item] = await pull.read(["a+/="], signal, { body: true });
-    expect(item?.body?.text.trim()).toBe("Hi");
+    const [mail] = await pull.read(["a+/="], signal, { body: true });
+    expect(mail?.item.body?.text.trim()).toBe("Hi");
+  });
+
+  it("reads where a mail is now as its state, apart from its content", async () => {
+    const read = async (over: Record<string, unknown>) =>
+      (await pullOf(() => message("a", over)).pull.read(["a"], signal))[0];
+    const mail = await read({});
+    expect(mail).toMatchObject({ id: "a", version: "1", state: [] });
+    const junk = await read({
+      parentFolderId: "id-junkemail",
+      inferenceClassification: "other",
+    });
+    expect(junk?.state).toEqual(["not-in-inbox", "spam", "not-focused"]);
+    expect((await read({ parentFolderId: "id-deleteditems" }))?.state).toContain("deleted");
+    expect(junk?.item).toEqual(mail?.item);
   });
 
   it("does not take a mailbox Graph cannot serve for an empty one", async () => {

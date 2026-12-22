@@ -2,7 +2,7 @@
 // provider definitions (oauth/oauth-providers.ts).
 // Vocabulary: docs/design/connections.md#intro.
 
-import type { AutoFollow, ConnectionIntro } from "./intro.js";
+import type { AutoFollow } from "./intro.js";
 
 export const MAIL_AUTO_FOLLOW: AutoFollow = {
   kinds: { new_mail: true },
@@ -10,10 +10,8 @@ export const MAIL_AUTO_FOLLOW: AutoFollow = {
     en: 'I\'ll tell you when important mail arrives; say "stop mail alerts" to turn this off.',
     "zh-CN": "来了重要邮件我会马上告诉你，不想收就说「别提醒我邮件了」。",
   },
-};
-
-/** Said when mail alerts did not turn on. */
-export const MAIL_INTRO: ConnectionIntro = {
-  en: 'Ask me about your mail, such as "any important email today?"',
-  "zh-CN": "邮件可以直接问我，比如「今天有什么重要邮件？」",
+  failed: {
+    en: 'I could not turn on mail alerts just now; say "turn on mail alerts" to try again.',
+    "zh-CN": "刚才没能自动开启邮件提醒，想再试就说「开启邮件提醒」。",
+  },
 };

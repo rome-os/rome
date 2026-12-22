@@ -180,11 +180,12 @@ async function read(connections: Connections, key: string): Promise<ActionResult
   const pull = await pullOf(connections, connectionId);
   if (!pull) return failure(needsReconnecting(source));
   try {
-    const [item] = await pull.read([id], AbortSignal.timeout(CALL_MS), { body: true });
-    if (!item)
+    const [found] = await pull.read([id], AbortSignal.timeout(CALL_MS), { body: true });
+    if (!found)
       return failure(
         "gone: This mail was deleted, or its key ended when Outlook moved it. Search for it again.",
       );
+    const { item } = found;
     const { text = "", truncated = false, attachments = [] } = item.body ?? {};
     return {
       status: "ok",

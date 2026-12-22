@@ -4,7 +4,9 @@
 // provider answers which services it connects and, for each one it can watch,
 // its status, kinds and options, subscribes at the source, and puts each raw
 // event in the common shape (watch-sources.ts). Core never names a source.
-// Each event goes to Following (following.ts) as an item, which knows none of this.
+// Each event goes to Following (following.ts) as an item, which knows none of
+// this. A collected source, which is core's own mail, sends its items itself
+// (source-records/collector.ts), so its follows need no routines here.
 
 import {
   CONCIERGE_FOLLOW_MAX_DIGEST_TIMES,
@@ -115,12 +117,6 @@ const keepMovedFrom = (before: FollowSetting, next: FollowSetting): FollowSettin
 export interface ServiceFollowsDeps {
   /** What can be followed, as the watch providers answer it. */
   sources: WatchSources;
-  /**
-   * Whether a source's events are handed over with `receive`, so its follows
-   * listen to no event themselves. Such a source keeps neither kinds nor
-   * options for a follow: the person's words say what matters.
-   */
-  collects?(source: WatchSource): boolean;
   routines: Pick<
     RoutinesRepository,
     "create" | "findByKey" | "findById" | "listRoutines" | "deleteIfNoActiveRuns" | "update"
@@ -138,13 +134,6 @@ export interface ServiceFollowsDeps {
 
 /** What only the wiring reaches of the follows. */
 export interface ServiceFollows {
-  /** Sends a collected event of `account` to each person who follows it. Safe to repeat. */
-  receive(
-    source: WatchSource,
-    account: string,
-    event: Record<string, unknown>,
-    recordKey: string,
-  ): Promise<void>;
   /** Ends, moves and subscribes the follows as the sources just read say. */
   reconcile(read: SourcesRead): Promise<void>;
 }
@@ -206,8 +195,6 @@ export interface ConciergeFollowing
   sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
   /** The sources core itself sends from, as `owner` has them. They are the guardian's alone. */
   ownSources(owner: ConciergeOwner): Promise<OwnSource[]>;
-  /** Whether `owner` follows anything at `source`. */
-  isFollowing(source: string, owner: ConciergeOwner): Promise<boolean>;
   /**
    * The follows of `owner` that archiving topic chat `chatId` moved to their
    * main chat `mainChat` (null for the guardian's) and that still report
@@ -400,8 +387,9 @@ export function startServiceFollows(
   const callingChat = deps.callingChat ?? callingChatOfAction;
   const { sources: watchSources } = deps;
   const { run } = watchSources;
-  const collected = deps.collects ?? (() => false);
-  /** A collected source has no options to set: what they would say goes in the person's words. */
+  /** Its follows listen to no event themselves, and keep neither kinds nor options:
+   *  what those would say goes in the person's words. */
+  const collected = (source: WatchSource) => source.provider.call !== undefined;
   const offered = (source: WatchSource): WatchSource =>
     collected(source) ? { ...source, options: [] } : source;
   const readSources = watchSources.watched;
@@ -543,10 +531,7 @@ export function startServiceFollows(
 
   const { reactivate, removeRoutine } = routineControls(deps);
 
-  /**
-   * Follows of a collected source have no routines: `receive` gets its events.
-   * Removes the ones made before it did.
-   */
+  /** Follows of a collected source have no routines. Removes the ones made before it was collected. */
   const removeCollectedRoutines = async (source: WatchSource) => {
     for (const routine of await deps.routines.listRoutines()) {
       if (routine.key?.startsWith(FOLLOW_KEY_PREFIX + source.source + ":"))
@@ -564,10 +549,7 @@ export function startServiceFollows(
     target: string,
     follows: readonly Pick<Follow, "setting">[],
   ) => {
-    if (collected(source)) {
-      await removeCollectedRoutines(source);
-      return;
-    }
+    if (collected(source)) return;
     const listened = new Set(follows.flatMap((f) => kindsOn(source, f.setting)));
     const wanted = new Map<string, WatchTrigger>();
     for (const kind of source.kinds) {
@@ -943,7 +925,7 @@ export function startServiceFollows(
   ) => {
     if (kinds.length === 0) return;
     const outcome = await run(provider, "ensure", { source, target, kinds, dryRun });
-    if (outcome.status !== "ok") throw new Error(failure(provider.actions.ensure, outcome));
+    if (outcome.status !== "ok") throw new Error(failure("ensure", outcome));
   };
 
   const ownSource = async (source: string, setting: FollowSetting): Promise<OwnSource> => ({
@@ -1247,7 +1229,7 @@ export function startServiceFollows(
       );
     for (const { source: name, target, setting } of followsIn(await readStored())) {
       const source = sources.find((s) => s.source === name);
-      // The mail collector subscribes a collected source, followed or not.
+      // A collected source is watched, followed or not.
       if (source?.status !== "ready" || collected(source)) continue;
       const kinds = kindsOn(source, setting);
       await ensure(source.provider, name, target, kinds, false).then(
@@ -1302,10 +1284,6 @@ export function startServiceFollows(
           .filter(([source]) => core.registered.has(source))
           .map(([source, setting]) => ownSource(source, setting)),
       );
-    },
-
-    async isFollowing(source, owner) {
-      return followsOf(await readStored(), owner).some((f) => f.source === source);
     },
 
     // Read outside the write queue: the labels may ask the providers, and a
@@ -1395,7 +1373,7 @@ export function startServiceFollows(
       const watchedSource = (await readSources()).find((s) => s.source === source);
       const provider = watchedSource?.provider;
       if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
-      // A routine made before its source was collected: `receive` gets the event.
+      // A routine made before its source was collected.
       if (collected(watchedSource)) {
         return { status: "ok", data: { ignored: "it reaches its follows when collected" } };
       }
@@ -1415,7 +1393,7 @@ export function startServiceFollows(
           { omitFromRecord: ["payload"] },
         );
         if (outcome.status !== "ok") {
-          return { status: "error", error: failure(provider.actions.normalize, outcome) };
+          return { status: "error", error: failure("normalize", outcome) };
         }
         const normalized = outcome.data as
           | { keep: false; reason: string }
@@ -1442,12 +1420,7 @@ export function startServiceFollows(
   });
   registerFollowingActions(deps.actions, following, callingChat, callingOwner);
 
-  return {
-    async receive(source, account, event, recordKey) {
-      await core.send(source.source, [{ ...itemOf(event, source, account, account), recordKey }]);
-    },
-    reconcile,
-  };
+  return { reconcile };
 }
 
 function followingActionConfig(

@@ -1,13 +1,15 @@
 # Proactive briefs
 
-The Concierge has two proactive outputs: immediate mail alerts and cross-source briefs. Private outputs share the validated publisher; existing connected-chat notifications keep their original sender. Following supplies mailbox events, not a separate summary product.
+The Concierge has two proactive outputs: immediate mail alerts and cross-source briefs. Private outputs share the validated publisher; existing connected-chat notifications keep their original sender. An alert comes from Following's triage. A scheduled brief reads its mail from the mailbox itself, and Following only says which mail was told or ignored.
 
 ```mermaid
 flowchart TD
     Mail[Gmail and Outlook events] --> Triage[Single-event triage]
     Triage --> Items[Follow items with triage status]
     Items --> Now[Important-mail batch]
-    Items --> Collect[Owner-scoped local candidates]
+    Mailbox[Gmail and Outlook, read live] --> Collect[Owner-scoped candidates]
+    Triage -->|ignored| Collect
+    Told -->|told| Collect
     Local[Tasks, routines, connections, calendar, owner messages] --> Collect
     Schedule[09:00 and 18:00 routines] --> Collect
     Collect --> Select[Concierge selects and writes]
@@ -32,11 +34,13 @@ flowchart TD
 
 ## Candidate reads
 
-These adapters belong to this feature. They read existing local stores; they neither poll external services nor create a shared data-source framework.
+These adapters belong to this feature. Mail comes through [pull](pull.md). The others read existing local stores. Messages from apps and routines are no candidates.
 
-| Candidate | Store and boundary |
+| Candidate | Source and boundary |
 | --- | --- |
-| Important or unclassified mail | `concierge_follow_items`, by owner; `triage_status` records failed, missing and unsure classification. Existing source, kind and delivery preferences still apply. |
+| Mail, in a scheduled brief | Each mailbox the owner follows with `digest` on, [read live](#mail-in-a-scheduled-brief). |
+| A mailbox not covered | A mailbox that could not be read, or that has more new mail than one brief reads. A brief that is sent must say so. |
+| Mail, in an alert | `concierge_follow_items`, by owner; `triage_status` records failed, missing and unsure classification. Existing source, kind and delivery preferences still apply. |
 | Waiting tasks | The owner's private task rows and current derived wait status. App-main and on-connection chats stay outside these briefs. |
 | Tasks ended without a response | The task's expired-wait version. Only a published version clears its unlisted flag. |
 | Calendar today | Fresh Apple Calendar entries already in personal-data storage, guardian only. Missing or stale data contributes nothing; no phone wake or external read occurs. |
@@ -47,17 +51,27 @@ These adapters belong to this feature. They read existing local stores; they nei
 
 A failed source logs its name and contributes no candidates. It does not suppress the other sources. Calendar and connection state are not shared with visitor owners.
 
+### Mail in a scheduled brief
+
+- A brief lists what is in the inbox now of the mail since the last brief that was sent or chose silence. The first brief of a mailbox goes back one day, and none goes back more than 14, or to before the mailbox was followed. Mail that came in while the mailbox was out of the owner's briefs stays out.
+- Following marks mail and gives no content. The brief leaves out mail that the ledger or a digest says was told, and mail that triage ignored. It reads the rest from the mailbox, with a preview and not the full text.
+- Mail that triage has not reached yet has no mark, so the brief shows it. An alert never tells it again.
+- Mail that a brief was shown and left out does not come back, except the mail of its last five minutes. The next brief lists that stretch again, for mail that a service listed late. A failed brief moves nothing, so the next one reads the same mail again.
+- A mailbox that fails on any page or read contributes no mail. It becomes a `mail_gap` candidate, and the next brief starts from the same point. `brief_publish` refuses a message that leaves the gap out. When Rome cannot look up the mailboxes or the marks, one candidate says that no mail was read, and no mailbox moves.
+- One brief reads at most 100 mails of a mailbox, the newest first. The gap candidate then says that older ones are not covered.
+- The mailbox is read once per brief. Before publication, only the marks and the owner's settings are read again.
+
 ## Connection lifecycle
 
-Gmail and Outlook auto-enable only on a new explicit connection lifecycle. A successful subscription gets a one-line explanation. A failed setup never claims notifications are on.
+Rome turns on mail alerts by itself only when a new Gmail or Outlook connection is made. It waits up to two minutes for the mailbox to be ready, turns the alerts on, and says in one line whether that worked. A failure line does not say that alerts are off, because a follow from an earlier connection of the same mailbox outlives a disconnect. It does not try again by itself. When Rome restarts during the wait, alerts stay off and Rome says nothing.
 
 Retirement keeps an explicit snapshot of queued items' delivery permission; it never revives event subscriptions. An owner's unfollow revokes that snapshot too. Unverifiable historical permissions remain closed.
 
-Within one lifecycle, turning mail alerts off survives authorization refresh, restart and upgrade. Explicit disconnect removes the connection; reconnect creates a new id and enables alerts again, even for the same mailbox. A durable admission marker prevents a crash retry from granting fresh consent. A pending success explanation is canceled if alerts were turned off before it was sent.
+Turning mail alerts off survives authorization refresh, restart and upgrade, because none of them makes a new connection. Explicit disconnect removes the connection, and connecting again makes a new one and turns alerts on again, even for the same mailbox.
 
 ## Migration and recovery
 
-The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. It seeds existing mailbox lifecycles conservatively. The guardian starts with briefs on when there is no schedule history. Custom digest times alone carry over without turning briefs on. A past question about a pause counts as history, not consent to resume. Rome keeps paused briefs off without asking, even when the reason is unknown.
+The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. The guardian starts with briefs on when there is no schedule history. Custom digest times alone carry over without turning briefs on. A past question about a pause counts as history, not consent to resume. Rome keeps paused briefs off without asking, even when the reason is unknown.
 
 A daily legacy cadence maps to one routine containing its explicitly enabled occurrences. Evening-only legacy cadence stays on the legacy path, so its overnight backlog remains reachable. Paused routines stay paused. Custom times, time zones and fixed/floating modes survive. More than two times, two times in one half of the day, or an unsupported recurrence retain the legacy digest path rather than guessing consent.
 
@@ -73,7 +87,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-Mail collection follows the [source-record contract](source-records.md). Brief candidates still come from owner-scoped follow items. This feature adds no urgent polling and infers no mail read/replied state.
+Mail collection follows the [source-record contract](source-records.md), and briefs do not read those records. A mailbox is read only when a scheduled brief runs. No mail read/replied state is inferred.
 
 
 ## Review hardening
@@ -82,7 +96,7 @@ Private publications reconcile owner-wide staged outbox receipts before selectio
 
 Slack/Discord immediate notifications keep their original destination and legacy sending path. Their platform message IDs are not compared with private-webchat staged IDs. Third-party receipts, ambiguous crash recovery and external exactly-once delivery are explicitly outside this feature.
 
-A scheduled brief sees every candidate its sources return; the runtime drops none. Mail reads are SQL bounded: untold important mail, oldest 100, and all untold mail, newest 100. Ordinary mail never takes the oldest places. Once a morning or evening brief publishes or chooses silence, the ordinary mail it was shown is settled, told or not, and no later brief sees it. Important and unclassified mail it left out stays eligible, as does mail it never saw and mail that changed or left the read before publication. A failed brief settles nothing it left out. Stale ordinary or already offered mail expires after 14 days; unoffered important mail does not. Recently delivered important mail remains permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. Mail metadata retention follows the separate [source-record contract](source-records.md).
+A scheduled brief sees every candidate its sources return; the runtime drops none. Stale ordinary or already offered follow items expire after 14 days; unoffered important ones do not. When a question is postponed, mail told since then is read again from the mailbox, as permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. Mail metadata retention follows the separate [source-record contract](source-records.md).
 
 
 Brief configuration requires a morning occurrence; an evening-only request is rejected rather than silently losing overnight items or changing the agreed daytime-only evening policy. Existing paused evening-only plans cannot be resumed without choosing a morning occurrence. Immediate runs never infer that non-mail facts have become inactive; scheduled pruning also skips ledger expiration when a source read fails. Postponement state has its own publication version, and a send attempt fences same-turn retries until owner-wide recovery. Owner-wide receipt reconciliation is the sole recovery policy; the journal stores no candidate-pool snapshot. Spent quiet-hours one-offs are swept on subsequent runs/startup, only when no run remains active.

@@ -1,5 +1,4 @@
-// The live WatchEnv: this app's runtime, its relay mailbox, and Composio
-// through core. Every adapter reaches the outside through it, so tests pass a
+// The live WatchEnv: this app's runtime, and Composio through core. Every adapter reaches the outside through it, so tests pass a
 // fake one and need no service.
 
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
@@ -78,9 +77,6 @@ function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
 export function liveWatchEnv(deps: AppActionRuntimeDeps): WatchEnv {
   return {
     app: deps,
-    relayDepositUrl: () => resolveRelayDepositUrl(deps.appContext.repositories.settings),
-    relayEndpointUrl: (service) =>
-      resolveRelayEndpointUrl(deps.appContext.repositories.settings, service),
     composio: composioEnv(deps),
   };
 }

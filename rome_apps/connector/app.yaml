@@ -97,17 +97,6 @@ eventSources:
       - delete
       - deployment_status
     ensureAction: connector_event_ensure
-  # New mail in the inbox of Rome's Gmail connection (kind google), announced by Gmail
-  # through Rome Cloud's Google gateway. It follows the connected mailbox, so a
-  # wait names no key. The event names the message only (watch/adapters/google).
-  - events: "provider:event:google.gmail_new_message"
-    ensureAction: connector_event_ensure
-  # New mail in the inbox of Rome's Outlook connection (kind microsoft), notified
-  # by Microsoft Graph through Rome Cloud's Microsoft gateway. It follows the
-  # connected mailbox, so a wait names no key. The event names the message only
-  # (watch/adapters/microsoft).
-  - events: "provider:event:microsoft.outlook_new_message"
-    ensureAction: connector_event_ensure
   # The connected Google Calendar's primary calendar, through Composio's polling
   # triggers: a meeting about to start, an event created, changed or deleted
   # (with its attendees), and an attendee's reply. These and the Composio

@@ -175,14 +175,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:pull_list",
   "core:pull_read",
   "core:gmail_send",
-  // Asking Rome Cloud's Google gateway for the mailbox's new-mail announcements
-  // (connections/gmail/watch.ts). It uses the Google connection main holds.
-  "core:gmail_watch",
   "core:outlook_read",
   "core:outlook_send",
-  // Asking Rome Cloud's Microsoft gateway for the inbox's new-mail notifications
-  // (connections/outlook/watch.ts). It uses the Outlook connection main holds.
-  "core:outlook_watch",
   // Following a repository through Rome's GitHub App (connections/github-app).
   // It reads the GitHub connection main holds and calls the GitHub gateway.
   "core:github_app_watch",

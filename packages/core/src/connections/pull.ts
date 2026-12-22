@@ -38,11 +38,14 @@ export interface ItemBody {
 export interface PullRef {
   id: string;
   version: string;
-  /** What was so when it was listed and may change, such as `not-in-inbox` or `sent`. */
+  /** What was so when it was listed or read and may change, such as `not-in-inbox` or `sent`. */
   state: string[];
   /** Its content, from a service whose list carries it. A search always has it. */
   item?: Item;
 }
+
+/** One thing read by its id. Only its `item` may be kept. */
+export type PullRead = PullRef & { item: Item };
 
 /** A stretch of time in epoch ms, kept to the second. `since` counts, `until` does not. */
 export interface PullWindow {
@@ -76,13 +79,16 @@ export interface PullPage {
 }
 
 export interface Pull {
+  /** The account's address, lower-cased, as the service's announcements name it. A
+   *  grant may name another one for the same account. */
+  address(signal: AbortSignal): Promise<string>;
   /** What came in from `since` to `until`, in no promised order, or what `find`
    *  matches, newest first and with what the person sent. One that moves while
    *  the pages are read may be listed twice. A page can be empty and still name
    *  a `next`. */
   list(ask: PullAsk): Promise<PullPage>;
-  /** The content of each id, without the ones the service no longer has. */
-  read(ids: readonly string[], signal: AbortSignal, opts?: { body?: boolean }): Promise<Item[]>;
+  /** Each id with its content and its state now, without the ones the service no longer has. */
+  read(ids: readonly string[], signal: AbortSignal, opts?: { body?: boolean }): Promise<PullRead[]>;
   /**
    * How long, in ms, a reader that nobody waits for holds off before `count`
    * more reads, so that urgent ones keep room in the account's limit. Zero when

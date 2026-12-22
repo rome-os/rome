@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, or } from "drizzle-orm";
 import type { DrizzleDb, SqliteExec } from "../index.js";
-import { conciergeFollowInbox, conciergeFollowItems } from "../schema.js";
+import { conciergeFollowInbox, conciergeFollowItems, conciergeTold } from "../schema.js";
 
 export type ConciergeFollowItemRow = typeof conciergeFollowItems.$inferSelect;
 export type FollowItemDecision = ConciergeFollowItemRow["decision"];
+/** What triage decides of an event. An ignored one is stored as no item. */
+export type InboxDecision = NonNullable<(typeof conciergeFollowInbox.$inferSelect)["decision"]>;
 
 export interface FollowItemInput {
   eventId: string;
@@ -22,6 +24,9 @@ export interface FollowItemInput {
   /** Whose follow kept it. Absent is the guardian. */
   ownerKey?: string;
 }
+
+/** How the told ledger names an event of Following. */
+const TOLD_PREFIX = "mail:";
 
 /** An event waiting for triage. `event` is what was received, as JSON. */
 export interface InboxRow {
@@ -67,20 +72,21 @@ export class ConciergeFollowItemsRepository {
   }
 
   /**
-   * Ends the wait of `rows` and stores what triage kept of them, all or
-   * nothing. Answers the stored items.
+   * Ends the wait of `rows` with what triage decided of each event, and stores
+   * what it kept of them, all or nothing. Answers the stored items.
    */
-  settle(rows: InboxRow[], kept: FollowItemInput[], at: Date): ConciergeFollowItemRow[] {
+  settle(
+    rows: InboxRow[],
+    kept: FollowItemInput[],
+    at: Date,
+    decisions: ReadonlyMap<string, InboxDecision> = new Map(),
+  ): ConciergeFollowItemRow[] {
     return this.db.transaction((tx) => {
-      tx.update(conciergeFollowInbox)
-        .set({ triagedAt: at, event: null })
-        .where(
-          inArray(
-            conciergeFollowInbox.seq,
-            rows.map((row) => row.seq),
-          ),
-        )
-        .run();
+      for (const { seq, eventId } of rows)
+        tx.update(conciergeFollowInbox)
+          .set({ triagedAt: at, event: null, decision: decisions.get(eventId) ?? null })
+          .where(eq(conciergeFollowInbox.seq, seq))
+          .run();
       return this.insert(tx, kept, at);
     });
   }
@@ -159,51 +165,81 @@ export class ConciergeFollowItemsRepository {
       .orderBy(asc(conciergeFollowItems.createdAt));
   }
 
-  /**
-   * The mail a brief can still tell, the items of `eventIds` when given:
-   * the oldest 100 important items, so none waits forever behind newer mail,
-   * and the newest 100 of all. Ordinary mail never takes the oldest places.
-   */
-  async briefItems(owner: string, eventIds?: string[]): Promise<ConciergeFollowItemRow[]> {
-    if (eventIds?.length === 0) return [];
-    const untold = and(
-      eq(conciergeFollowItems.ownerKey, owner),
-      isNull(conciergeFollowItems.digestedAt),
-      eventIds ? inArray(conciergeFollowItems.eventId, eventIds) : undefined,
-    );
-    const important = await this.db
-      .select()
-      .from(conciergeFollowItems)
-      .where(and(untold, eq(conciergeFollowItems.decision, "important")))
-      .orderBy(asc(conciergeFollowItems.createdAt), asc(conciergeFollowItems.id))
-      .limit(100);
-    const recent = await this.db
-      .select()
-      .from(conciergeFollowItems)
-      .where(untold)
-      .orderBy(desc(conciergeFollowItems.createdAt), desc(conciergeFollowItems.id))
-      .limit(100);
-    return [...new Map([...important, ...recent].map((row) => [row.id, row])).values()];
-  }
-
-  /**
-   * Delivered important facts remain evidence, never a newly selectable mail
-   * item. Ordinary mail is no evidence, and would crowd them out of the limit.
-   */
-  async deliveredEvidence(owner: string, since: Date): Promise<ConciergeFollowItemRow[]> {
+  /** The items of `eventIds` that were not delivered yet, for an immediate brief of them. */
+  async undelivered(owner: string, eventIds: string[]): Promise<ConciergeFollowItemRow[]> {
+    if (eventIds.length === 0) return [];
     return this.db
       .select()
       .from(conciergeFollowItems)
       .where(
         and(
           eq(conciergeFollowItems.ownerKey, owner),
-          eq(conciergeFollowItems.decision, "important"),
-          isNotNull(conciergeFollowItems.digestedAt),
-          gte(conciergeFollowItems.createdAt, since),
+          isNull(conciergeFollowItems.digestedAt),
+          inArray(conciergeFollowItems.eventId, eventIds),
         ),
       )
-      .orderBy(desc(conciergeFollowItems.createdAt))
-      .limit(60);
+      .orderBy(asc(conciergeFollowItems.createdAt), asc(conciergeFollowItems.id));
+  }
+
+  /** Those of `eventIds` that `owner` was told, or that triage ignored for them. */
+  async marked(owner: string, eventIds: readonly string[]): Promise<Set<string>> {
+    const marked = new Set<string>();
+    for (let start = 0; start < eventIds.length; start += 200) {
+      const ids = eventIds.slice(start, start + 200);
+      const told = await this.db
+        .select({ topic: conciergeTold.topicKey })
+        .from(conciergeTold)
+        .where(
+          and(
+            eq(conciergeTold.ownerKey, owner),
+            inArray(
+              conciergeTold.topicKey,
+              ids.map((id) => TOLD_PREFIX + id),
+            ),
+          ),
+        );
+      const ignored = await this.db
+        .select({ id: conciergeFollowInbox.eventId })
+        .from(conciergeFollowInbox)
+        .where(
+          and(
+            eq(conciergeFollowInbox.ownerKey, owner),
+            eq(conciergeFollowInbox.decision, "ignore"),
+            inArray(conciergeFollowInbox.eventId, ids),
+          ),
+        );
+      // Told by a digest, or in a chat on a connection, which the ledger does not keep.
+      const delivered = await this.db
+        .select({ id: conciergeFollowItems.eventId })
+        .from(conciergeFollowItems)
+        .where(
+          and(
+            eq(conciergeFollowItems.ownerKey, owner),
+            isNotNull(conciergeFollowItems.digestedAt),
+            inArray(conciergeFollowItems.eventId, ids),
+          ),
+        );
+      for (const { topic } of told) marked.add(topic.slice(TOLD_PREFIX.length));
+      for (const { id } of [...ignored, ...delivered]) marked.add(id);
+    }
+    return marked;
+  }
+
+  /** The events `owner` was told since `since`, the newest `limit` of them. */
+  async toldSince(owner: string, since: Date, limit: number): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ topic: conciergeTold.topicKey, at: conciergeTold.toldAt })
+      .from(conciergeTold)
+      .where(
+        and(
+          eq(conciergeTold.ownerKey, owner),
+          like(conciergeTold.topicKey, `${TOLD_PREFIX}%`),
+          gte(conciergeTold.toldAt, since),
+        ),
+      )
+      .orderBy(desc(conciergeTold.toldAt))
+      .limit(limit);
+    return rows.map(({ topic }) => topic.slice(TOLD_PREFIX.length));
   }
 
   /** Stale ordinary/previously offered items expire; unoffered important items never age out. */
@@ -222,7 +258,7 @@ export class ConciergeFollowItemsRepository {
       );
   }
 
-  /** Mail a brief told, or ordinary mail a scheduled brief saw and left out. */
+  /** What a brief told, so that no alert or digest tells it again. */
   async settledEvents(owner: string, eventIds: string[], at: Date): Promise<void> {
     if (!eventIds.length) return;
     await this.db

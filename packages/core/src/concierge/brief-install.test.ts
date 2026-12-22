@@ -2,10 +2,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
-import {
-  ConciergeFollowItemsRepository,
-  type FollowItemInput,
-} from "../db/repositories/concierge-follow-items.js";
+import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
 import { runWithSessionActor, withoutSessionActor } from "../access/session-actor.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
@@ -14,6 +11,7 @@ import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import type { ConciergeService, SystemTurnOptions } from "./service.js";
 import type { Action } from "../apps/actions/types.js";
 import { type BriefCandidate, briefFingerprint } from "./brief.js";
+import type { Pull, PullWindow } from "../connections/pull.js";
 
 /** The chosen items' words, each marked with its ref from the run's prompt. */
 function marked(prompt: string, choice: { id: string; text: string }[]): string {
@@ -84,6 +82,26 @@ async function setup(
     tasks: [] as unknown[],
     statuses: new Map(),
     calendarZones: [] as (string | undefined)[],
+    /** The Gmail inbox: when each mail came. Null when Gmail does not answer. */
+    inbox: {} as Record<string, Date> | null,
+  };
+  const pull: Pull = {
+    address: async () => "me",
+    list: async (ask) => {
+      const { since, until } = ask as PullWindow;
+      if (!pool.inbox) throw new Error("timed out");
+      const came = Object.entries(pool.inbox).filter(([, at]) => +at >= since && +at < until);
+      return { refs: came.map(([id]) => ({ id, version: "1", state: [] })) };
+    },
+    read: async (ids) =>
+      ids.map((id) => ({
+        id,
+        version: "1",
+        at: Number(pool.inbox?.[id]),
+        title: `About ${id}`,
+        summary: "",
+        hints: { labels: [] },
+      })),
   };
   const sayAsRome = rs.fn<ConciergeService["sayAsRome"]>(async () => "notice");
   const service = {
@@ -141,6 +159,11 @@ async function setup(
       set: async (key, value) => {
         settings.set(key, value);
       },
+      update: (key, change) => {
+        const next = change(settings.get(key) ?? null);
+        settings.set(key, next);
+        return next;
+      },
     },
     routines,
     routineRuns: new RoutineRunsRepository(test.db),
@@ -157,6 +180,8 @@ async function setup(
       existing
         ? [{ id: "legacy-gmail", state: "working", kindLabel: "Gmail", connectionKind: "google" }]
         : [],
+    mailboxes: async () => [{ connectionId: "c1", kind: "google", label: "Gmail", working: true }],
+    pull: async () => pull,
     calendar: async (context) => {
       pool.calendarZones.push(context.timeZone);
       return pool.calendar;
@@ -188,11 +213,8 @@ async function setup(
 }
 
 describe("proactive brief installation and exits", () => {
-  it("starts guardian briefs on an upgrade without opting existing mailboxes in", async () => {
+  it("starts guardian briefs on an upgrade", async () => {
     const old = await setup(true);
-    expect(old.settings.get("mailAutoFollow:guardian:legacy-gmail")).toMatchObject({
-      outcome: "legacy",
-    });
     expect((await old.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
       true,
     );
@@ -326,10 +348,6 @@ describe("proactive brief installation and exits", () => {
       enabled: true,
     });
     expect(await s.routines.findByKey(briefRoutineKey("visitor:ann"))).toBeNull();
-    // Mail follows stay seeded for every owner who had a chat.
-    expect(s.settings.get("mailAutoFollow:visitor:ann:legacy-gmail")).toMatchObject({
-      outcome: "legacy",
-    });
   });
   it("runs selected calendar facts in a passive Concierge turn with a code-bound publisher", async () => {
     const s = await setup();
@@ -394,6 +412,7 @@ describe("proactive brief installation and exits", () => {
         text: "Alex asks for your answer.",
       },
     ];
+    s.pool.inbox = { "1": new Date(Date.now() - 3600000) };
     await s.service.deliverImportant!([mail!], "guardian", "main");
     expect(s.turns[0]?.pushLevel).toBe("active");
     expect(s.messages.size).toBe(1);
@@ -404,74 +423,44 @@ describe("proactive brief installation and exits", () => {
   });
 });
 
-it("delivers a retired source's queued items only with its saved delivery permission, and respects revocation", async () => {
+it("briefs no kept item of a source that is not a mailbox", async () => {
   const s = await setup();
-  s.settings.set("conciergeRetiredDelivery", {
+  s.settings.set("conciergeFollowing", {
     follows: [
       {
-        source: "github",
-        target: "acme/app",
+        source: "acme",
+        target: "board",
         owner: "guardian",
-        kinds: ["review_requested"],
-        delivery: { now: false, digest: true },
+        kinds: ["card"],
+        delivery: { now: true, digest: true },
       },
     ],
   });
   await s.mail.add(
     [
       {
-        eventId: "retired-review",
-        source: "github",
-        target: "acme/app",
-        kind: "review_requested",
-        decision: "important",
-        reason: "asked to review",
-        line: "A pending review",
+        eventId: "acme:1",
+        source: "acme",
+        target: "board",
+        kind: "card",
+        decision: "digest",
+        reason: "",
+        line: "A card moved",
       },
     ],
     new Date(),
   );
-  s.pool.choice = [
-    {
-      id: "mail:retired-review",
-      fingerprint: briefFingerprint({
-        title: "Open",
-        facts: "A pending review",
-        url: undefined,
-      }),
-      text: "Your pending review still needs attention.",
-    },
-  ];
   await s.fire();
-  expect(s.messages.size).toBe(1);
-  const off = await setup();
-  off.settings.set("conciergeRetiredDelivery", { follows: [] });
-  await off.mail.add(
-    [
-      {
-        eventId: "retired-review",
-        source: "github",
-        target: "acme/app",
-        kind: "review_requested",
-        decision: "important",
-        reason: "asked to review",
-        line: "A pending review",
-      },
-    ],
-    new Date(),
-  );
-  await off.fire();
-  expect(off.messages.size).toBe(0);
-  expect(off.turns).toHaveLength(0);
+  expect(s.turns).toHaveLength(0);
 });
 
-it("keeps actual now-published follow_items as later putOff evidence without resending the mail", async () => {
+it("reads a mail an alert told again as putOff evidence, without telling it twice", async () => {
   const s = await setup();
   const line = "Launch deadline 2026-12-16T18:00:00-08:00";
   const [row] = await s.mail.add(
     [
       {
-        eventId: "deadline",
+        eventId: "google:me:deadline",
         source: "google",
         target: "me",
         kind: "new_mail",
@@ -485,13 +474,14 @@ it("keeps actual now-published follow_items as later putOff evidence without res
   );
   s.pool.choice = [
     {
-      id: "mail:deadline",
+      id: "mail:google:me:deadline",
       fingerprint: briefFingerprint({ title: "Open", facts: line, url: undefined }),
       text: line,
     },
   ];
   await s.service.deliverImportant!([row!], "guardian", "main");
   expect(await s.mail.owedToDigest("guardian")).toHaveLength(0);
+  s.pool.inbox = { deadline: new Date(Date.now() - 60000) };
   const waitingSince = Date.now() - 7200000;
   s.pool.tasks = [
     {
@@ -516,7 +506,9 @@ it("keeps actual now-published follow_items as later putOff evidence without res
     `task:launch:wait:${waitingSince}`,
   ]);
   expect(input.evidence).toEqual(
-    expect.arrayContaining([expect.objectContaining({ id: "mail:deadline", evidenceOnly: true })]),
+    expect.arrayContaining([
+      expect.objectContaining({ id: "mail:google:me:deadline", evidenceOnly: true }),
+    ]),
   );
   expect(s.messages.size).toBe(1);
 });
@@ -647,122 +639,77 @@ it("includes facts after an early custom morning occurrence in the evening brief
   expect(s.messages.size).toBe(1);
 });
 
-describe("ordinary mail a scheduled brief left out", () => {
-  const row = (eventId: string, extra: Partial<FollowItemInput> = {}): FollowItemInput => ({
-    eventId,
-    source: "google",
-    target: "me",
-    kind: "new_mail",
-    decision: "digest",
-    triageStatus: "ok",
-    reason: "ordinary",
-    line: eventId,
-    ...extra,
-  });
-  const mixed = [
-    row("told"),
-    row("ordinary"),
-    row("important", { decision: "important" }),
-    row("failed", { triageStatus: "failed" }),
-    row("unsure", { triageStatus: "unsure" }),
-  ];
-  const tell = (eventId: string) => ({
-    id: `mail:${eventId}`,
-    fingerprint: briefFingerprint({ title: "Open", facts: eventId, url: undefined }),
-    text: eventId,
+describe("the live mail of a scheduled brief", () => {
+  const HOUR = 3600000;
+  const tell = (id: string) => ({
+    id: `mail:google:me:${id}`,
+    fingerprint: briefFingerprint(["1", null]),
+    text: id,
   });
   const shown = (prompt: string) =>
     (JSON.parse(prompt.split("\n\n").at(-1)!) as { candidates: { id: string }[] }).candidates.map(
       (item) => item.id,
     );
-  const owed = async (s: Awaited<ReturnType<typeof setup>>) =>
-    (await s.mail.owedToDigest()).map((item) => item.eventId).sort();
 
-  it("never reaches the next brief, while important and unclassified mail does", async () => {
+  it("shows each mail to one brief, told or not, and never one that triage ignored", async () => {
     const s = await setup();
-    await s.mail.add(mixed, new Date());
+    const came = new Date(Date.now() - HOUR);
+    s.pool.inbox = { told: came, "left-out": came, ignored: came };
+    s.mail.receive("guardian", "google:me:ignored", {}, came);
+    s.mail.settle(s.mail.waiting(1), [], came, new Map([["google:me:ignored", "ignore"]]));
     s.pool.choice = [tell("told")];
     expect(await s.fire()).toMatchObject({ status: "ok", data: { items: 1 } });
-    expect(await owed(s)).toEqual(["failed", "important", "unsure"]);
-    rs.setSystemTime(new Date("2026-12-16T17:00:00Z"));
-    s.pool.choice = [];
-    await s.fire();
-    expect(shown(s.prompts[1]!).sort()).toEqual(["mail:failed", "mail:important", "mail:unsure"]);
-  });
-  it("is settled by an evening brief that chose silence, except mail from before its day", async () => {
-    const s = await setup();
-    await s.mail.add([row("overnight")], new Date("2026-12-15T10:00:00Z"));
-    await s.mail.add(mixed, new Date("2026-12-15T20:00:00Z"));
+    expect(shown(s.prompts[0]!)).toEqual(["mail:google:me:told", "mail:google:me:left-out"]);
     rs.setSystemTime(new Date("2026-12-16T02:00:00Z"));
-    expect(await s.fire("evening")).toMatchObject({ status: "ok", data: { items: 0 } });
-    expect(s.messages.size).toBe(0);
-    expect(await owed(s)).toEqual(["failed", "important", "overnight", "unsure"]);
+    s.pool.inbox.late = new Date(Date.now() - HOUR);
+    s.pool.choice = [];
+    await s.fire("evening");
+    expect(shown(s.prompts[1]!)).toEqual(["mail:google:me:late"]);
   });
-  it("stays when the brief fails, and the retry sees it again", async () => {
+  it("shows the mail again after a brief that failed", async () => {
     const s = await setup();
-    await s.mail.add(mixed, new Date());
+    s.pool.inbox = { a: new Date(Date.now() - HOUR) };
     const turn = s.service.runSystemTurn;
     s.service.runSystemTurn = async () => false;
     expect(await s.fire()).toMatchObject({ status: "error" });
-    expect(await owed(s)).toHaveLength(mixed.length);
     s.service.runSystemTurn = turn;
+    rs.setSystemTime(new Date("2026-12-16T17:00:00Z"));
     await s.fire();
-    expect(shown(s.prompts[0]!)).toContain("mail:ordinary");
+    expect(shown(s.prompts[0]!)).toEqual(["mail:google:me:a"]);
   });
-  it("does not include mail that arrived while the brief was written", async () => {
+  it("says that Gmail was not read, and catches up in the next brief", async () => {
     const s = await setup();
-    await s.mail.add([row("ordinary")], new Date());
+    s.pool.inbox = null;
+    s.pool.choice = [
+      {
+        id: "mail_gap:c1",
+        fingerprint: briefFingerprint(["2026-12-15", "morning"]),
+        text: "I could not read your mail this time",
+      },
+    ];
+    expect(await s.fire()).toMatchObject({ status: "ok", data: { items: 1 } });
+    expect([...s.messages.values()].map((message) => message.content)).toEqual([
+      "I could not read your mail this time",
+    ]);
+    rs.setSystemTime(new Date("2026-12-16T02:00:00Z"));
+    s.pool.inbox = { missed: new Date("2026-12-15T10:00:00Z") };
+    s.pool.choice = [];
+    await s.fire("evening");
+    expect(shown(s.prompts[1]!)).toEqual(["mail:google:me:missed"]);
+  });
+  it("leaves out a mail that an alert tells while the brief is written", async () => {
+    const s = await setup();
+    s.pool.inbox = { a: new Date(Date.now() - HOUR) };
+    s.pool.choice = [tell("a")];
     const turn = s.service.runSystemTurn.bind(s.service);
     s.service.runSystemTurn = async (...args) => {
-      await s.mail.add([row("late")], new Date());
+      rs.spyOn(s.mail, "marked").mockResolvedValue(new Set(["google:me:a"]));
       return turn(...args);
     };
-    await s.fire();
-    expect(await owed(s)).toEqual(["late"]);
-  });
-  it("stays when its follow's preference changed while the brief was written", async () => {
-    const s = await setup();
-    await s.mail.add([row("ordinary")], new Date());
-    const turn = s.service.runSystemTurn.bind(s.service);
-    s.service.runSystemTurn = async (...args) => {
-      const stored = s.settings.get("conciergeFollowing") as { follows: object[] };
-      s.settings.set("conciergeFollowing", {
-        follows: stored.follows.map((follow) => ({
-          ...follow,
-          preference: "Always tell invoices",
-        })),
-      });
-      return turn(...args);
-    };
-    await s.fire();
-    expect(await owed(s)).toEqual(["ordinary"]);
-  });
-  it("stays when newer mail pushed it out and the brief was written again without it", async () => {
-    const s = await setup();
-    await s.mail.add([row("pushed-out")], new Date(Date.now() - 1000));
-    await s.mail.add(
-      Array.from({ length: 99 }, (_, index) => row(`new-${index}`)),
-      new Date(),
-    );
-    s.pool.choice = [tell("pushed-out")];
-    const turn = s.service.runSystemTurn.bind(s.service);
-    s.service.runSystemTurn = async (...args) => {
-      await s.mail.add([row("late")], new Date());
-      await expect(turn(...args)).rejects.toThrow("Write the message again without them");
-      s.pool.choice = [];
-      return turn(...args);
-    };
-    expect(await s.fire()).toMatchObject({ status: "ok" });
-    expect(await owed(s)).toEqual(["late", "pushed-out"]);
-  });
-  it("is not settled by an important-mail batch", async () => {
-    const s = await setup();
-    const items = await s.mail.add(mixed, new Date());
-    await s.service.deliverImportant!(
-      items.filter((item) => item.decision === "important"),
-      "guardian",
-      "main",
-    );
-    expect(await owed(s)).toHaveLength(mixed.length);
+    expect(await s.fire()).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("Write the message again without them"),
+    });
+    expect(s.messages.size).toBe(0);
   });
 });

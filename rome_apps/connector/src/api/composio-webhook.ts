@@ -5,8 +5,8 @@
 // body under the deposit secret this instance gave the gateway when it
 // subscribed (shared.ts `ensureComposioDepositSecret`).
 
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RomeAppContext } from "@rome-os/app-runtime";
-import { signedByGateway } from "./google-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 
 export const COMPOSIO_DEPOSIT_HEADER = "x-rome-composio";
@@ -33,4 +33,11 @@ export async function readComposioDeposit(
   }
   if (typeof parsed?.id !== "string" || !parsed.id) return { kind: "malformed" };
   return { kind: "event", id: parsed.id, event: parsed.event };
+}
+
+/** Whether `signature` is the gateway's signature of `body` under `secret`. */
+function signedByGateway(body: Uint8Array, signature: string | undefined, secret: string) {
+  if (!signature || !/^[0-9a-f]{64}$/.test(signature)) return false;
+  const expected = createHmac("sha256", secret).update(body).digest();
+  return timingSafeEqual(expected, Buffer.from(signature, "hex"));
 }
