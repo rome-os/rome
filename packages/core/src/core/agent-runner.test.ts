@@ -2978,17 +2978,84 @@ describe("AgentRunner", () => {
       await run("two");
       header = "<connections/>";
       await run("three");
-      // An input that waited in the queue holds the block as it was when it
-      // was sent: the one read as its turn starts holds.
-      await run("<connections>\n- github · GitHub · working\n</connections>\n\nfour");
 
-      expect(asked).toEqual(Array(4).fill("core:test-main"));
+      expect(asked).toEqual(["core:test-main", "core:test-main", "core:test-main"]);
       expect(prompts[0]).not.toContain("<connections");
       expect(prompts[1]).toContain("- github · GitHub · working");
       expect(prompts[2]).not.toContain("<connections");
       expect(prompts[3]).toContain("<connections/>");
-      expect(prompts[4]).toContain("four");
-      expect(prompts[4]).not.toContain("<connections");
+      await manager.shutdown();
+    });
+
+    it("reads Rome's headers as a steered input leaves, and again after one the provider kept", async () => {
+      const prompts: string[] = [];
+      const steered: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          const model = createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              if (prompts.length === 1) {
+                await gate;
+                // Kept past this turn: the next one adopts it, and its prompt is never read.
+                yield { type: "input_status", inputId: "two", state: "queued" };
+              }
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+          return {
+            ...model,
+            async sendUserInput(input) {
+              void model.sendUserInput(input);
+            },
+            async steerUserInput(input) {
+              steered.push(input.text);
+              return "accepted" as const;
+            },
+          };
+        },
+      };
+      let rule = "one";
+      const manager = createSessions(
+        {
+          ...managerDeps(createTestModelResolver({ providers: [provider] })),
+          stickyHeaders: ["chat_memory"],
+          turnHeaders: async () => `<chat_memory>${rule}</chat_memory>`,
+        },
+        { keepAliveAcrossTurns: true },
+      );
+      const session = await manager.open(
+        { agentName: "test-main", channelThreadKey: "webchat:steered-rome-headers" },
+        {
+          threadContext: {
+            channel: "webchat",
+            threadId: "steered-rome-headers",
+            romeSessionId: "steered-rome-headers",
+          },
+        },
+      );
+      const first = session.submit({ inputId: "one", prompt: "one" });
+      const firstMessages = collectMessages((await first.turn).events());
+      await rs.waitFor(() => expect(prompts).toHaveLength(1));
+      rule = "two";
+      const second = session.submit({ inputId: "two", prompt: "also" });
+      await rs.waitFor(() => expect(steered).toEqual(["<chat_memory>two</chat_memory>\n\nalso"]));
+      rule = "three";
+      release();
+      await firstMessages;
+      await collectMessages((await second.turn).events());
+      await rs.waitFor(() => expect(prompts).toHaveLength(2));
+      const third = session.submit({ inputId: "three", prompt: "more" });
+      await collectMessages((await third.turn).events());
+      expect(prompts.at(-1)).toContain("<chat_memory>three</chat_memory>");
       await manager.shutdown();
     });
 

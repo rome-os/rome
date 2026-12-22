@@ -118,7 +118,6 @@ function harness(owner = "guardian") {
     guardianPerson: async () => null,
     sessionOpeningFor: () => ({}),
     concierge: {
-      taskChatMemoryHeader: async () => CHAT_MEMORY,
       deps: {
         tasks: {
           repo: {
@@ -159,9 +158,6 @@ function harness(owner = "guardian") {
   };
 }
 
-const CHAT_MEMORY =
-  '<chat_memory chat="source" path="memory/chats/source.md">\n- Discuss first.\n</chat_memory>';
-
 describe("webchat task actor admission without a database or provider", () => {
   it("hands the verified guardian through the actual post route to submit", async () => {
     const s = harness();
@@ -178,14 +174,6 @@ describe("webchat task actor admission without a database or provider", () => {
       speaker,
       undefined,
     );
-  });
-
-  it("opens the task's prompt with its chat's memory, outside the message it stores", async () => {
-    const s = harness();
-    expect(await s.send()).toMatchObject({ ok: true });
-    const prompt = (s.submit.mock.calls[0]![0] as { prompt: string }).prompt;
-    expect(prompt.startsWith(`${CHAT_MEMORY}\n\n<current_message`)).toBe(true);
-    expect(s.repo.recordUserInput.mock.calls[0]![2]).not.toContain("chat_memory");
   });
 
   it("keeps the task's asking device while admitting its verified actor", async () => {

@@ -87,6 +87,7 @@ import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
 import type { TaskSchedules } from "./task-schedule.js";
 import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
+import { joinHeaders } from "../core/sticky-headers.js";
 import { type ChatMemory, chatMemoryBlock, chatMemoryPath } from "./chat-memory.js";
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
@@ -975,7 +976,8 @@ export class ConciergeService {
     // The chat's working folders, where its tasks can work.
     lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
     // The chat's memory, which the work started here follows.
-    lines.push(await this.chatMemoryHeader(chat.id));
+    const memory = await this.chatMemoryHeader(chat.id);
+    if (memory) lines.push(memory);
     if (chat.appId) lines.push(await this.appContext(chat.id, chat.appId, appPage, { visitor }));
     const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
       log.warn("follow-up check failed", {
@@ -998,10 +1000,10 @@ export class ConciergeService {
   async connectionTurnHeader(chatId: string): Promise<string | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (chat?.type !== "channel") return null;
-    return [
+    return joinHeaders([
       workingFoldersBlock(chat.id, chat.workingFolders ?? []),
       await this.chatMemoryHeader(chat.id),
-    ].join("\n");
+    ]);
   }
 
   /**
@@ -1138,14 +1140,24 @@ export class ConciergeService {
     return (await this.deps.chatMemory?.read(chatId)) ?? "";
   }
 
-  private async chatMemoryHeader(chatId: string): Promise<string> {
-    return chatMemoryBlock(chatId, await this.chatMemory(chatId));
+  /** Null when the file cannot be read, so a turn never says its rules are gone. */
+  private async chatMemoryHeader(chatId: string): Promise<string | null> {
+    try {
+      return chatMemoryBlock(chatId, await this.chatMemory(chatId));
+    } catch (error) {
+      log.warn("failed to read a chat's memory", {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
   }
 
   /**
    * The memory of the Concierge chat task chat `taskChatId` was started from,
-   * as the header every input of the task opens with, or null for no task
-   * chat. It is read each time, so the task has it as it is now.
+   * as the header the task's turns, and what is steered into them, open with,
+   * or null for no task chat. It is read as each goes to the model, so the
+   * task has it as it is now.
    */
   async taskChatMemoryHeader(taskChatId: string): Promise<string | null> {
     const task = await this.deps.tasks.repo.findBySession(taskChatId);

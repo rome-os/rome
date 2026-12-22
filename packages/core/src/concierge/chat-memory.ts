@@ -8,10 +8,7 @@
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { createLogger } from "../logger.js";
 import { getProfileMemoryDir } from "../paths.js";
-
-const log = createLogger("chat-memory");
 
 /** The folder of the chats' files, inside the memory folder. */
 export const CHAT_MEMORY_DIR = "chats";
@@ -26,7 +23,7 @@ export function chatMemoryPath(chatId: string): string {
 }
 
 export interface ChatMemory {
-  /** What the chat's memory holds, trimmed, or empty for none. */
+  /** What the chat's memory holds, trimmed, or empty for none. Throws when it cannot be read. */
   read(chatId: string): Promise<string>;
   /** Removes the memory of a chat that was deleted. */
   remove(chatId: string): Promise<void>;
@@ -40,13 +37,8 @@ export function createChatMemory(memoryDir = getProfileMemoryDir()): ChatMemory 
       try {
         return (await readFile(fileOf(chatId), "utf8")).trim();
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          log.warn("failed to read a chat's memory", {
-            chatId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return "";
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+        throw error;
       }
     },
     async remove(chatId) {

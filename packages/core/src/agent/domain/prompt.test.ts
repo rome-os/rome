@@ -361,15 +361,6 @@ describe("withoutRepeatedHeaders", () => {
     expect(withoutRepeatedHeaders(prompt, names, new Map([["concierge_chat", chat]])).prompt).toBe(
       prompt,
     );
-    // A block read again as the turn starts replaces the prompt's older copy.
-    const replaced = withoutRepeatedHeaders(
-      `${chat}\n\nHi`,
-      names,
-      new Map([["concierge_chat", '<concierge_chat id="new"/>']]),
-      new Set(["concierge_chat"]),
-    );
-    expect(replaced.prompt).toBe("Hi");
-    expect(replaced.headers.get("concierge_chat")).toBe('<concierge_chat id="new"/>');
     expect(withoutRepeatedHeaders("<concierge_chatter/>\nHi", names, new Map()).prompt).toBe(
       "<concierge_chatter/>\nHi",
     );

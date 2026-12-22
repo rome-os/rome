@@ -1868,11 +1868,12 @@ async function main() {
       // Rome is connected to, read from Rome's own records and the
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
-      turnHeaders: async ({ agentName, romeSessionId }) => {
+      turnHeaders: async ({ agentName, romeSessionId, steered }) => {
         const connections =
-          agentName === CONCIERGE_AGENT_ID ||
-          agentName === "concierge" ||
-          isCoreMainAgentId(agentName)
+          !steered &&
+          (agentName === CONCIERGE_AGENT_ID ||
+            agentName === "concierge" ||
+            isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: () => registryServices(connectionRegistry),
                 connectorServices: () => {
@@ -1892,7 +1893,8 @@ async function main() {
               })
             : null;
         // A task's every turn opens with its chat's memory, one Rome starts
-        // itself, such as a scheduled run, included.
+        // itself, such as a scheduled run, included, and so does what is
+        // steered into one.
         const memory = await concierge.taskChatMemoryHeader(romeSessionId).catch(() => null);
         return joinHeaders([connections, memory]);
       },

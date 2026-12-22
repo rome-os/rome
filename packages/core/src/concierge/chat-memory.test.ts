@@ -42,6 +42,9 @@ describe("a chat's memory file", () => {
     expect(await memory.read("topic-1")).toBe("- Just do it.");
     await memory.remove("topic-1");
     expect(await readdir(join(memoryDir, "chats"))).toEqual([]);
+    // One that cannot be read is not one that is empty.
+    await mkdir(file);
+    await expect(memory.read("topic-1")).rejects.toThrow();
   });
 
   it("goes in a header that names it, cut when it is too long", () => {

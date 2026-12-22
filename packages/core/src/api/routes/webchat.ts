@@ -5032,15 +5032,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       conciergeChat && deps.concierge
         ? await deps.concierge.turnHeader(conciergeChat, appPage)
         : null;
-    // A task chat's input opens with its chat's memory. The turn it starts
-    // has it already (the session's `turnHeaders`); one that joins a running
-    // turn brings it as it is now.
-    const openingHeader =
-      conciergeHeader ??
-      (session.triggerKind === TASK_CHAT_TRIGGER_KIND
-        ? ((await deps.concierge?.taskChatMemoryHeader(sessionId)) ?? null)
-        : null);
-    let promptText = openingHeader ? `${openingHeader}\n\n${contextPrompt}` : contextPrompt;
+    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
