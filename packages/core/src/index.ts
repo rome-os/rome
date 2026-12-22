@@ -836,16 +836,22 @@ async function main() {
     // A setup's grant carries where it started; a connect through Rome
     // Cloud's own pages left it here.
     const origin = event.origin ?? connectOrigins.take(connectionKind);
-    setImmediate(() => {
+    setImmediate(async () => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionIntros || !descriptor) return;
       if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      // Both GitHub kinds go by GitHub, as on the Connections page.
+      const label = isOAuthProvider(connectionKind)
+        ? connectCardLabel(connectionKind)
+        : (descriptor.label ?? connectionKind);
+      // One of several accounts goes by its own name too.
+      const several = connectionRegistry.find(connectionKind).length > 1;
+      const profile = several ? (await connectionRegistry.grantOf(connectionId))?.profile : null;
+      const shown = profile ? descriptor.reviveProfile?.(profile) : undefined;
+      const name = shown?.email ?? shown?.handle ?? shown?.displayName;
       void connectionIntros.connected({
         kind: connectionKind,
-        // Both GitHub kinds go by GitHub, as on the Connections page.
-        label: isOAuthProvider(connectionKind)
-          ? connectCardLabel(connectionKind)
-          : (descriptor.label ?? connectionKind),
+        label: name ? `${label} (${name})` : label,
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,

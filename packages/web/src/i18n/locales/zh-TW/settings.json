@@ -355,11 +355,19 @@
         "mcp": {
           "address": {
             "instructions": "貼上 MCP 伺服器的網址，例如 https://mcp.linear.app/mcp。",
-            "fields": { "url": { "label": "伺服器網址" } }
+            "fields": {
+              "url": {
+                "label": "伺服器網址"
+              }
+            }
           },
           "key": {
-            "instructions": "這個伺服器不讓 Rome 開啟它的登入頁。如果它提供存取金鑰，請貼在這裡。",
-            "fields": { "key": { "label": "存取金鑰" } }
+            "instructions": "這個伺服器不讓 Rome 開啟它的登入頁。如果它提供存取金鑰，請貼上在這裡。",
+            "fields": {
+              "key": {
+                "label": "存取金鑰"
+              }
+            }
           }
         },
         "feishu": {

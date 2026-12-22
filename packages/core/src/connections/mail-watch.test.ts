@@ -94,7 +94,18 @@ function setup(
   const watch = createMailWatch(gmailWatch, {
     gatewayUrl: GATEWAY,
     connections: {
-      find: () => [{ id: connection.id, state: () => connection.state, act: { invoke } }] as never,
+      // As a real connection does, it reads its own state through `this`.
+      find: () =>
+        [
+          {
+            id: connection.id,
+            held: connection,
+            state() {
+              return (this as unknown as { held: typeof connection }).held.state;
+            },
+            act: { invoke },
+          },
+        ] as never,
       grantOf: async () => ({ profile: { scopes: options.scopes ?? [READ] } }) as never,
     },
     store,

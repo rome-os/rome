@@ -16,6 +16,7 @@ export const SERVICE_ICON_FILES: Readonly<
   "brand-google": { source: "ad5f771f1d5c", light: "43ae0c6029dc", dark: "65d70a0b58e8" },
   "brand-line": { source: "07ff37065da2", light: "b6cfc1d4e0d2" },
   "brand-linkedin": { source: "c5fd3c4c9a24", light: "acbc86fb8a2c" },
+  "brand-mcp": { source: "486b869f78b3", light: "718f0f40c591" },
   "brand-microsoft": { source: "3b81f1b31199", light: "6e7b72ee22cb", dark: "fc8d97cb72d4" },
   "brand-shopify": { source: "f3ecf2cc3c31", light: "81f0aa4da173", dark: "376291879e40" },
   "brand-slack": { source: "5619f16d144c", light: "98be27c9deef", dark: "9fa2b9e925ac" },

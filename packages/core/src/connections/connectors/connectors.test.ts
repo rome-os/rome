@@ -235,7 +235,9 @@ describe("a sign-in that ended", () => {
     const { server, run } = rome();
     await server(issues.url);
     issues.expireTokens();
-    await run("linear:list_issues");
+    expect(await run("linear:list_issues")).toMatchObject({
+      error: expect.stringContaining("did not run"),
+    });
     await rs.waitFor(async () =>
       expect(await run("linear:list_issues")).toMatchObject({ status: "ok" }),
     );

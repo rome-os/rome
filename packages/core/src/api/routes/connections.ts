@@ -298,7 +298,7 @@ function buildConnectionView(
     id: conn.id,
     connectionKind: conn.connectionKind,
     label: conn.label,
-    kindLabel: serviceName ?? descriptor?.label ?? conn.connectionKind,
+    kindLabel: descriptor?.label ?? conn.connectionKind,
     ...(serviceName ? { serviceName } : {}),
     state: conn.state(),
     grants,

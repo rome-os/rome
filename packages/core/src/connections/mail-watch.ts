@@ -207,7 +207,7 @@ function watchMailbox<Position>(
   const connected = async (): Promise<Actor> => {
     const connection = deps.connections
       .find(kind)
-      .find(({ id, state }) => id === connectionId && state() !== null);
+      .find((each) => each.id === connectionId && each.state() !== null);
     if (!connection) throw new Refused(`${code}_not_connected: ${label} is not connected.`, true);
     const { act } = connection;
     if (connection.state() !== "working" || !act) throw broken();

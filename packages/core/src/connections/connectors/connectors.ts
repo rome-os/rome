@@ -10,6 +10,7 @@ import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
 import { createLogger } from "../../logger.js";
 import { approvedSendId } from "../approved-send.js";
 import { connectionRequiredError } from "../connection-required.js";
+import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { Connection } from "../types.js";
 import type { ConnectorNames } from "./names.js";
@@ -259,6 +260,11 @@ export class Connectors {
       return actionResultOf(await callTool(tool.name, args));
     } catch (error) {
       log.warn("tool call failed", { action: name, error });
+      // Refused before it ran. The connection renews its sign-in now, or breaks.
+      if (error instanceof CredentialRejected)
+        return refuse(
+          `${connector.service} refused its sign-in, so ${name} did not run. Rome is renewing it: call it once more.`,
+        );
       // It may have acted before it failed, so nothing here says to retry.
       return failure(
         `${connector.service} did not answer ${name}.${

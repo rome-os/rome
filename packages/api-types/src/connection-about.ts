@@ -418,7 +418,8 @@ export function accountAbout(
  *  lines name it, in `language`. */
 export function withAbout(kinds: readonly KindEntry[], language: AboutLanguage): KindEntry[] {
   return kinds.map((entry) => {
-    const about = kindAbout(entry.kind, language);
+    // A service of a kind that reaches several says what the kind does.
+    const about = kindAbout(entry.kind.split(":")[0]!, language);
     return {
       ...entry,
       ...(about ? { about } : {}),
