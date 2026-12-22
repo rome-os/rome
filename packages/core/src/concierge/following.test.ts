@@ -2345,9 +2345,17 @@ describe("delivery", () => {
     // No important turn: the item waits for the digest, important first.
     expect(s.turns).toEqual([]);
     expect(await s.items.owedToConcierge()).toEqual([]);
+    // Triage reads it as told only once the digest told it.
+    const toldBefore = () => JSON.parse(s.prompts.at(-1)!.split("\n\n")[2]!).recentlyTold;
+    await fire(s, "e3");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(toldBefore()).toEqual([]);
     const digest = await s.action("core:concierge_digest").execute({}, {} as never);
-    expect(digest).toMatchObject({ status: "ok", data: { items: 2 } });
+    expect(digest).toMatchObject({ status: "ok", data: { items: 3 } });
     expect(s.turns.at(-1)).toMatch(/line for e1[\s\S]*line for e2/);
+    await fire(s, "e4");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(toldBefore()).toHaveLength(2);
     s.stop();
   });
 
@@ -2928,7 +2936,8 @@ describe("always-on mail collector", () => {
   });
 
   it("changes and unfollows mailboxes followed in the older form", async () => {
-    const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
+    const catalogRef = { current: mailCatalog() };
+    const s = setup({ catalogRef, collectMail: () => "record" });
     const older = (target: string, createdAt: number) => ({
       source: "google",
       target,
@@ -2953,10 +2962,34 @@ describe("always-on mail collector", () => {
       s.following().configure({ source: "google", preference: `${preference}!` }),
     ).rejects.toThrow("at most 500");
 
+    // With no mailbox named, the connected one goes, whichever of the two it is.
+    const both = s.settings.get(FOLLOW_SETTINGS_KEY);
+    catalogRef.current.watch[0]!.account = "old@example.com";
+    await s.restore();
+    expect(await s.following().unfollow("google", "")).toMatchObject({ removed: true });
+    expect(guardianFollows(s)).toMatchObject([{ target: "me@example.com" }]);
+
+    // The one left under its address goes on for the mailbox connected next.
+    s.settings.set(FOLLOW_SETTINGS_KEY, both);
+    await s.following().configure({
+      source: "google",
+      preference: "Only my landlord.",
+      delivery: { now: false },
+    });
     expect(await s.following().unfollow("google", "me@example.com")).toMatchObject({
       removed: true,
     });
-    expect(guardianFollows(s)).toHaveLength(1);
+    catalogRef.current.watch[0]!.account = "third@example.com";
+    await s.restore();
+    expect(await s.following().follow({ source: "google" })).toMatchObject({
+      target: "third@example.com",
+      preference: "Only my landlord.",
+      delivery: { now: false, digest: true },
+    });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    expect(guardian!.google!.target).toBe("third@example.com");
+    expect(guardian!["google:old@example.com"]!.ended).toBe(true);
+
     expect(await s.following().unfollow("google", "")).toMatchObject({ removed: true });
     expect(guardianFollows(s)).toEqual([]);
     s.stop();

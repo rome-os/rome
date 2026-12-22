@@ -400,10 +400,14 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     const events = rows.map((row) => row.event as unknown as FollowEvent);
     const stored = await readStored();
     const { follows } = stored;
-    const told = await deps.items.recentImportant(
+    const offered = await deps.items.recentImportant(
       new Date(now() - RECENTLY_TOLD_MS),
       RECENTLY_TOLD_MAX,
       owner,
+    );
+    // One that waits for the digest is not told yet, so it must not hide a new event.
+    const told = offered.filter(
+      (item) => item.digestedAt !== null || settingOf(follows, item)?.now !== false,
     );
     const timezone = await timezoneOf(owner, stored);
     // One line of settings for each source and target the events came from.

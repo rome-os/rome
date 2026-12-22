@@ -1057,7 +1057,9 @@ export function startServiceFollows(
       // A source with no target has one follow, which moves to the account connected now.
       const existing =
         mine.find((f) => f.source === source.source && f.target === target) ??
-        mine.find((f) => f.key === keyOf(source, target));
+        mine.find((f) => f.key === keyOf(source, target)) ??
+        // A mailbox followed beside another kept its address as its key.
+        mine.find((f) => f.source === source.source && !f.setting.service && !source.target);
       const base: FollowSetting = existing?.setting ?? {
         now: true,
         digest: true,
@@ -1094,7 +1096,11 @@ export function startServiceFollows(
               },
             ]
           : []),
-        { owner, key: existing?.key ?? keyOf(source, target), setting: next },
+        {
+          owner,
+          key: existing?.target === target ? existing.key : keyOf(source, target),
+          setting: next,
+        },
       ]);
       await syncRoutines(source, target, followsAt(written, source.source, target));
       await writeStored(written);
@@ -1145,10 +1151,18 @@ export function startServiceFollows(
       const stored = await readStored();
       const target = rawTarget.trim();
       const mine = followsOf(stored, owner).filter((f) => f.source === sourceName);
-      // With no target it is the source's own follow, else a mailbox left under its address.
+      // With no target it is the connected mailbox's follow, then the source's
+      // own, then a mailbox left under its address.
+      const mailboxes = mine.filter((f) => !f.setting.service);
+      const account =
+        !target && mailboxes.length > 1
+          ? (await readSources().catch(() => [])).find((s) => s.source === sourceName)?.account
+          : null;
       const existing = target
         ? mine.find((f) => f.target === target)
-        : (mine.find((f) => f.key === sourceName) ?? mine.find((f) => !f.setting.service));
+        : (mailboxes.find((f) => account && f.target === account) ??
+          mine.find((f) => f.key === sourceName) ??
+          mailboxes[0]);
       const followed = existing?.target ?? target;
       // What an ended follow kept is delivered no more either.
       const ended = Object.entries(stored.follows[owner] ?? {}).filter(
