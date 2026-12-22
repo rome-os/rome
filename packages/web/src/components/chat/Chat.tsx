@@ -1242,8 +1242,9 @@ export function Chat({
   // usual.
   const location = useLocation();
   const searchJump = searchJumpOf(location.state, mainSessionId);
-  // Not before the newest page: a cached copy may not hold the message yet.
-  const firstPageShown = newestPageLoaded && displayMessages.length > 0;
+  // Not before the newest page: a cached copy may not hold the message yet. Nor
+  // out of sight, where the tint would fade before anyone sees it.
+  const firstPageShown = newestPageLoaded && displayMessages.length > 0 && !transcriptWaits;
   useEffect(() => {
     const scroller = scrollerEl;
     if (!searchJump || !scroller || !firstPageShown) return;
@@ -1465,8 +1466,9 @@ export function Chat({
     };
   }, []);
 
-  // A chat that changes while its tab is hidden stays unread, so the sidebar
-  // and other devices show it as new until the guardian comes back.
+  // A chat that changes while its tab is hidden, or before its transcript
+  // shows, stays unread, so the sidebar and other devices show it as new until
+  // the guardian sees it.
   const hiddenReadsRef = useRef(new Set<string>());
   const markSessionRead = useCallback(
     async (id: string) => {
@@ -1479,7 +1481,10 @@ export function Chat({
         // then would clear messages the guardian never saw.
         if (!isMountedRef.current || id !== mainSessionIdRef.current) return;
       }
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (
+        transcriptWaitsRef.current ||
+        (typeof document !== "undefined" && document.visibilityState === "hidden")
+      ) {
         hiddenReadsRef.current.add(id);
         return;
       }
@@ -1503,9 +1508,10 @@ export function Chat({
       hiddenReadsRef.current.clear();
       for (const id of ids) void markSessionRead(id);
     };
+    if (!transcriptWaits) flush();
     document.addEventListener("visibilitychange", flush);
     return () => document.removeEventListener("visibilitychange", flush);
-  }, [markSessionRead]);
+  }, [markSessionRead, transcriptWaits]);
 
   // A task chat open in the side pane's Chat tab, beside its Concierge chat.
   const inPane = useTaskChatInPane();
@@ -3632,7 +3638,7 @@ export function Chat({
                 <div className="pointer-events-auto relative mx-auto max-w-5xl">
                   {/* Sits on the composer's top-right corner, clear of the
                       centered jump to latest. */}
-                  {mainSessionId && !chain.focus && (
+                  {mainSessionId && !chain.focus && !transcriptWaits && (
                     <div className="pointer-events-none absolute right-0 bottom-full mb-2">
                       {concierge ? (
                         <ConciergeCardJump
@@ -3786,7 +3792,7 @@ export function Chat({
               {centerDraftComposer && blankPage ? (
                 <div aria-hidden data-draft-center-spacer className="hidden flex-auto md:block" />
               ) : null}
-              {concierge && unread && mainSessionId && !chain.focus ? (
+              {concierge && unread && mainSessionId && !chain.focus && !transcriptWaits ? (
                 // Under the floating header, on the transcript's top-right corner.
                 <div className="pointer-events-none absolute top-[calc(var(--rome-concierge-header-offset)+0.5rem)] right-3 z-10 md:right-6">
                   <ConciergeUnreadPill

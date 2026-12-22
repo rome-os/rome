@@ -1779,6 +1779,8 @@ describe("Chat history paging", () => {
       for (const source of MockEventSource.instances) source.emit("message_insert", userMessage(3));
     });
     expect(shownKeys()).toEqual(["user-1", "user-2", "user-3"]);
+    // No one has seen it yet.
+    expect(markSessionRead).not.toHaveBeenCalled();
 
     mockUseSessionIdentity.mockReturnValue({
       ...identity,
@@ -1787,6 +1789,7 @@ describe("Chat history paging", () => {
     });
     switchTo(view, <Chat key="first" sessionId="session-1" />);
     expect(visibility()).toBe("visible");
+    await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("session-1"));
     expect(screen.getByTestId("pinned-model-hint")).toBeTruthy();
   });
 
