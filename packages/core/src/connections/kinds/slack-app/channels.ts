@@ -4,7 +4,7 @@
 import type { ChatId } from "@rome-os/app-runtime";
 import { Clock, Effect } from "effect";
 import { cannot, type SlackAppCannot, type SlackReadError, SlackRefused } from "./errors.js";
-import { type SlackChannel, SlackWebApi } from "./web-api.js";
+import { type SlackChannel, SlackWorkspace } from "./web-api.js";
 
 /** How long a listing of the app's channels is reused before Slack is asked
  *  again. */
@@ -32,24 +32,22 @@ export function isMissingScope(error: unknown): boolean {
 export class SlackMemberChannels {
   private cached: { at: number; channels: SlackChannel[] } | null = null;
 
-  constructor(private readonly teamId: string) {}
-
   /** The channels the app is a member of, sorted by name. Fails with
    *  {@link REAPPROVE_FOR_CHANNELS} where the token holds no channel scope,
    *  and fails on a listing longer than it reads. */
-  list(): Effect.Effect<SlackChannel[], SlackReadError | SlackAppCannot, SlackWebApi> {
+  list(): Effect.Effect<SlackChannel[], SlackReadError | SlackAppCannot, SlackWorkspace> {
     const self = this;
     return Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       if (self.cached && now - self.cached.at < MEMBER_CHANNELS_TTL_MS) {
         return self.cached.channels;
       }
-      const api = yield* SlackWebApi;
+      const slack = yield* SlackWorkspace;
       const channels: SlackChannel[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < MAX_PAGES; page++) {
-        const listed = yield* api
-          .memberChannels(self.teamId, { limit: PAGE, ...(cursor ? { cursor } : {}) })
+        const listed = yield* slack
+          .memberChannels({ limit: PAGE, ...(cursor ? { cursor } : {}) })
           .pipe(Effect.catchIf(isMissingScope, () => Effect.fail(cannot(REAPPROVE_FOR_CHANNELS))));
         channels.push(...listed.channels);
         cursor = listed.nextCursor;
@@ -79,7 +77,7 @@ export class SlackMemberChannels {
   resolve(
     chatId: string,
     { fresh = false }: { fresh?: boolean } = {},
-  ): Effect.Effect<ChatId, SlackReadError | SlackAppCannot, SlackWebApi> {
+  ): Effect.Effect<ChatId, SlackReadError | SlackAppCannot, SlackWorkspace> {
     if (!chatId.startsWith("#")) return Effect.succeed(chatId as ChatId);
     const self = this;
     return Effect.gen(function* () {

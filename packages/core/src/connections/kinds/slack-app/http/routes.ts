@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
 import { slackAppAccountId } from "../descriptor.js";
-import { RomeCloudRejectedRome, SlackAppRefused } from "../errors.js";
+import { RomeCloudUnavailable, SlackRefused } from "../errors.js";
 import type { SlackAppCloud } from "../rome-cloud.js";
 import { runSlackEffect } from "../run.js";
 
@@ -48,7 +48,7 @@ function refusal(error: unknown) {
     body: {
       error: error instanceof Error ? error.message : String(error),
       code:
-        error instanceof SlackAppRefused || error instanceof RomeCloudRejectedRome
+        error instanceof SlackRefused || error instanceof RomeCloudUnavailable
           ? error.code
           : "failed",
     },

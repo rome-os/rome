@@ -20,9 +20,8 @@ import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import {
   cannot,
-  RomeCloudRejectedRome,
+  RomeCloudUnavailable,
   romeCloudUnavailable,
-  SlackAppRefused,
   SlackCredentialRefused,
   SlackRefused,
 } from "./errors.js";
@@ -150,7 +149,7 @@ function approved(
     const poll = Effect.suspend(() => cloud.workspaces()).pipe(
       Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
       Effect.catchIf(
-        (error) => !(error instanceof RomeCloudRejectedRome),
+        (error) => !(error instanceof RomeCloudUnavailable),
         (error) => {
           log.warn("slack app setup could not list workspaces; asking again", {
             error: describe(error),
@@ -220,7 +219,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
       // take what is held.
       release?.();
       // The Worker's and Rome Cloud's refusals are written for the guardian.
-      if (error instanceof SlackAppRefused || error instanceof RomeCloudRejectedRome) {
+      if (error instanceof SlackRefused || error instanceof RomeCloudUnavailable) {
         throw new Error(error.message);
       }
       throw error;
@@ -452,7 +451,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               if (life.signal.aborted) return;
               // This Rome's own token refused, or not linked: its link to
               // Rome Cloud, retried, never Slack needing approval again.
-              if (error instanceof RomeCloudRejectedRome) {
+              if (error instanceof RomeCloudUnavailable) {
                 log.warn("Rome Cloud did not take this Rome's token for Slack", {
                   error: describe(error),
                 });

@@ -107,18 +107,35 @@ function workerRefusal(
   return slackRefusal(error ?? `http_${status}`, `Rome's Slack service answered ${status}.`);
 }
 
-/** The client every Slack app connection calls Slack through. */
-export class SlackWebApi extends Context.Service<SlackWebApi, SlackAppWebApi>()("SlackWebApi") {}
+/** The calls in one workspace: each of {@link SlackAppWebApi}'s, its team id
+ *  given. */
+export type SlackWorkspaceApi = {
+  readonly [K in keyof SlackAppWebApi]: SlackAppWebApi[K] extends (
+    teamId: string,
+    ...args: infer P
+  ) => infer R
+    ? (...args: P) => R
+    : never;
+};
 
-/** The HTTP client calls go out on: `fetch`, or the one given. */
-function httpClientOver(fetchImpl: typeof fetch): HttpClient.HttpClient {
-  const client = Effect.runSync(
-    Effect.service(HttpClient.HttpClient).pipe(Effect.provide(FetchHttpClient.layer)),
-  );
-  return HttpClient.transform(client, (response) =>
-    Effect.provideService(response, FetchHttpClient.Fetch, fetchImpl),
-  );
+/** `api`'s calls in workspace `teamId`. */
+export function inWorkspace(api: SlackAppWebApi, teamId: string): SlackWorkspaceApi {
+  const bound = (Object.keys(api) as Array<keyof SlackAppWebApi>).map((method) => [
+    method,
+    (...args: unknown[]) => (api[method] as (...all: unknown[]) => unknown)(teamId, ...args),
+  ]);
+  return Object.fromEntries(bound) as SlackWorkspaceApi;
 }
+
+/** Slack's Web API in the workspace a connection serves. */
+export class SlackWorkspace extends Context.Service<SlackWorkspace, SlackWorkspaceApi>()(
+  "SlackWorkspace",
+) {}
+
+/** Requests go out on `fetch`. */
+const fetchHttpClient = Effect.runSync(
+  Effect.service(HttpClient.HttpClient).pipe(Effect.provide(FetchHttpClient.layer)),
+);
 
 interface SlackApiResponse {
   ok?: boolean;
@@ -152,16 +169,17 @@ function nextCursorOf(body: SlackApiResponse): { nextCursor?: string } {
 
 /**
  * A Slack Web API client that sends each call to the Slack gateway Worker at
- * `workerOrigin`, such as `https://slack.romeos.io`, signed with the
- * instance's token. `bearer` defaults to that token.
+ * `workerOrigin`, such as `https://slack.romeos.io`, over `http`, signed
+ * with `bearer`. They default to `fetch` and the instance's token.
  */
 export function createSlackAppWebApi(
   workerOrigin: string,
-  fetchImpl: typeof fetch = globalThis.fetch,
-  bearer: () => Promise<string | null> = cloudBearer,
+  {
+    http = fetchHttpClient,
+    bearer = cloudBearer,
+  }: { http?: HttpClient.HttpClient; bearer?: () => Promise<string | null> } = {},
 ): SlackAppWebApi {
   const origin = new URL(workerOrigin).origin;
-  const http = httpClientOver(fetchImpl);
 
   const send = (teamId: string, method: string, args: Record<string, unknown>) =>
     Effect.gen(function* () {
@@ -173,14 +191,11 @@ export function createSlackAppWebApi(
         HttpClientRequest.bodyJsonUnsafe(args),
       );
       return yield* http.execute(request).pipe(
-        Effect.timeoutOrElse({
-          duration: SLACK_API_TIMEOUT_MS,
-          orElse: () => Effect.fail("timed out" as const),
-        }),
+        Effect.timeout(SLACK_API_TIMEOUT_MS),
         Effect.mapError(
           (cause) =>
             new SlackUnreachable({
-              message: `Rome's Slack service did not answer (${cause === "timed out" ? cause : cause.message}).`,
+              message: `Rome's Slack service did not answer (${cause.message}).`,
               cause,
             }),
         ),

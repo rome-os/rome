@@ -2,13 +2,7 @@ import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { depositSignature, SLACK_SIGNATURE_HEADER } from "./deposit.js";
-import {
-  RomeCloudRejectedRome,
-  RomeCloudUnavailable,
-  SlackAppRefused,
-  SlackUnreachable,
-  slackRefusal,
-} from "./errors.js";
+import { RomeCloudUnavailable, SlackRefused, SlackUnreachable, slackRefusal } from "./errors.js";
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import type { SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
@@ -279,10 +273,9 @@ describe("connecting Rome's Slack app (R1)", () => {
     const c = cloud({
       connect: rs.fn(() =>
         Effect.fail(
-          new RomeCloudRejectedRome({
+          new RomeCloudUnavailable({
             code: "not_enrolled",
             message: "Link it in Settings, then connect again.",
-            status: 0,
           }),
         ),
       ),
@@ -419,15 +412,13 @@ describe("the Slack app talker", () => {
 
   it("keeps the grant authorized when Rome Cloud refuses this Rome's own token, and retries", async () => {
     for (const refusal of [
-      new RomeCloudRejectedRome({
+      new RomeCloudUnavailable({
         code: "unauthorized",
         message: "Rome Cloud did not accept this Rome.",
-        status: 401,
       }),
-      new RomeCloudRejectedRome({
+      new RomeCloudUnavailable({
         code: "not_enrolled",
         message: "Link it in Settings, then connect again.",
-        status: 0,
       }),
     ]) {
       const talker = descriptor({
@@ -452,7 +443,12 @@ describe("the Slack app talker", () => {
     const talker = descriptor({
       api: fakeApi({
         postMessage: () =>
-          Effect.fail(new RomeCloudUnavailable({ message: "Rome can't reach Rome Cloud." })),
+          Effect.fail(
+            new RomeCloudUnavailable({
+              code: "unauthorized",
+              message: "Rome can't reach Rome Cloud.",
+            }),
+          ),
       }),
     }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
     const failed = await talker
@@ -465,7 +461,7 @@ describe("the Slack app talker", () => {
   it("keeps working on the stored key while the Worker is unreachable", async () => {
     const c = cloud({
       connect: rs.fn(() =>
-        Effect.fail(new SlackAppRefused({ code: "http_503", message: "unavailable", status: 503 })),
+        Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
     const k = kit();
@@ -486,7 +482,7 @@ describe("the Slack app talker", () => {
   it("checks deposits with the newest key it kept while the Worker is unreachable", async () => {
     const c = cloud({
       connect: rs.fn(() =>
-        Effect.fail(new SlackAppRefused({ code: "http_503", message: "unavailable", status: 503 })),
+        Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
     const k = kit({}, { depositKey: "key-2" });
@@ -719,7 +715,7 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
   it("says the Worker kept the workspace when it could not let go", async () => {
     const c = cloud({
       disconnect: rs.fn(() =>
-        Effect.fail(new SlackAppRefused({ code: "http_503", message: "unavailable", status: 503 })),
+        Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
     await expect(

@@ -7,8 +7,8 @@ import { Context, Effect } from "effect";
 import { getRomeCloudOrigin } from "../../../instance/rome-cloud-origin.js";
 import { type RomeCloudRequest, romeCloudRequest } from "../../../instance/rome-cloud-request.js";
 import {
-  RomeCloudRejectedRome,
-  SlackAppRefused,
+  RomeCloudUnavailable,
+  SlackRefused,
   type SlackCloudError,
   SlackUnreachable,
 } from "./errors.js";
@@ -78,8 +78,8 @@ function wordsFor(code: string, status: number): string {
 
 const refuse = (code: string, _message: string | undefined, status: number) =>
   status === 401 || code === "not_enrolled"
-    ? new RomeCloudRejectedRome({ code, message: wordsFor(code, status), status })
-    : new SlackAppRefused({ code, message: wordsFor(code, status), status });
+    ? new RomeCloudUnavailable({ code, message: wordsFor(code, status) })
+    : new SlackRefused({ code, message: wordsFor(code, status) });
 
 /** One request, signed with this Rome's token. */
 function request(
@@ -88,7 +88,7 @@ function request(
   return Effect.tryPromise({
     try: (signal) => romeCloudRequest({ ...options, signal }, refuse),
     catch: (cause) =>
-      cause instanceof SlackAppRefused || cause instanceof RomeCloudRejectedRome
+      cause instanceof SlackRefused || cause instanceof RomeCloudUnavailable
         ? cause
         : new SlackUnreachable({
             message: `Rome's Slack service did not answer (${String(cause)}).`,

@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import { RomeCloudRejectedRome, SlackAppRefused } from "./errors.js";
+import { RomeCloudUnavailable, SlackRefused } from "./errors.js";
 
 const run = Effect.runPromise;
 
@@ -131,13 +131,13 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
         answering(401, { error: "unauthorized" }).cloud.connect("https://ingest.test/h/a.b"),
       ),
     );
-    expect(refused).toBeInstanceOf(RomeCloudRejectedRome);
+    expect(refused).toBeInstanceOf(RomeCloudUnavailable);
     const bad = await run(
       Effect.flip(
         answering(400, { error: "invalid_deposit_url" }).cloud.connect("https://ingest.test/h/a.b"),
       ),
     );
-    expect(bad).toBeInstanceOf(SlackAppRefused);
+    expect(bad).toBeInstanceOf(SlackRefused);
     expect(bad.message).toBe("Rome can't receive Slack messages yet. Try again in a minute.");
   });
 });

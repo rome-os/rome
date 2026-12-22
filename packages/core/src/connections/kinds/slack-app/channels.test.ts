@@ -2,32 +2,31 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { SlackMemberChannels } from "./channels.js";
-import type { SlackChannel } from "./web-api.js";
-import { type SlackAppWebApi, SlackWebApi } from "./web-api.js";
+import { type SlackChannel, SlackWorkspace, type SlackWorkspaceApi } from "./web-api.js";
 
 const NEWS = { id: "C_NEWS", name: "news", isPrivate: false };
 const OPS = { id: "C_OPS", name: "ops", isPrivate: false };
 
 /** Runs `test` on a test clock, with Slack answering `memberChannels`. */
 function withSlack<A, E>(
-  memberChannels: SlackAppWebApi["memberChannels"],
-  test: Effect.Effect<A, E, SlackWebApi>,
+  memberChannels: SlackWorkspaceApi["memberChannels"],
+  test: Effect.Effect<A, E, SlackWorkspace>,
 ): Promise<A> {
-  const api = { memberChannels } as unknown as SlackAppWebApi;
+  const api = { memberChannels } as unknown as SlackWorkspaceApi;
   return Effect.runPromise(
-    test.pipe(Effect.provideService(SlackWebApi, api), Effect.provide(TestClock.layer())),
+    test.pipe(Effect.provideService(SlackWorkspace, api), Effect.provide(TestClock.layer())),
   );
 }
 
 /** Slack listing `channels()` in one page. */
 const listing = (channels: () => SlackChannel[]) =>
-  rs.fn<SlackAppWebApi["memberChannels"]>(() => Effect.sync(() => ({ channels: channels() })));
+  rs.fn<SlackWorkspaceApi["memberChannels"]>(() => Effect.sync(() => ({ channels: channels() })));
 
 describe("SlackMemberChannels", () => {
   it("asks Slack again for a name its listing lacks once the listing is 10 seconds old", async () => {
     let channels = [NEWS];
     const memberChannels = listing(() => channels);
-    const named = new SlackMemberChannels("T_A");
+    const named = new SlackMemberChannels();
     await withSlack(
       memberChannels,
       Effect.gen(function* () {
@@ -49,7 +48,7 @@ describe("SlackMemberChannels", () => {
   it("resolves a name a renamed channel gave to another by the new listing", async () => {
     let channels = [NEWS, OPS];
     const memberChannels = listing(() => channels);
-    const named = new SlackMemberChannels("T_A");
+    const named = new SlackMemberChannels();
     await withSlack(
       memberChannels,
       Effect.gen(function* () {
@@ -74,7 +73,7 @@ describe("SlackMemberChannels", () => {
   });
 
   it("refuses a listing longer than it reads, rather than taking a part of it as whole", async () => {
-    const named = new SlackMemberChannels("T_A");
+    const named = new SlackMemberChannels();
     await withSlack(
       () => Effect.succeed({ channels: [NEWS], nextCursor: "more" }),
       Effect.gen(function* () {
@@ -96,8 +95,8 @@ describe("SlackMemberChannels", () => {
         isPrivate: false,
       }));
     const listed =
-      (pages: number): SlackAppWebApi["memberChannels"] =>
-      (_teamId, read) => {
+      (pages: number): SlackWorkspaceApi["memberChannels"] =>
+      (read) => {
         const page = read.cursor ? Number(read.cursor) : 0;
         return Effect.succeed({
           channels: pageOf(page),
@@ -105,8 +104,8 @@ describe("SlackMemberChannels", () => {
         });
       };
 
-    expect(await withSlack(listed(50), new SlackMemberChannels("T_A").list())).toHaveLength(10_000);
-    const over = await withSlack(listed(51), Effect.flip(new SlackMemberChannels("T_A").list()));
+    expect(await withSlack(listed(50), new SlackMemberChannels().list())).toHaveLength(10_000);
+    const over = await withSlack(listed(51), Effect.flip(new SlackMemberChannels().list()));
     expect(over.message).toMatch(/more than 10000 channels/);
   });
 });

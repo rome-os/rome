@@ -10,16 +10,20 @@ export class SlackCredentialRefused extends Data.TaggedError("SlackCredentialRef
   readonly message: string;
 }> {}
 
-/** Slack or the Worker refused this request, for a reason in `code`. */
+/** Slack, the Worker or Rome Cloud refused this request, for a reason in
+ *  `code`. A refusal from the Worker or Rome Cloud is in words the guardian
+ *  can read. */
 export class SlackRefused extends Data.TaggedError("SlackRefused")<{
   readonly code: string;
   readonly message: string;
 }> {}
 
-/** This Rome can't sign in to Rome Cloud: a passing fault of its link to
+/** This Rome can't sign in to Rome Cloud, Rome Cloud did not take its token,
+ *  or it is not linked to Rome Cloud, as `code` says: a fault of its link to
  *  Rome Cloud, retried, never a refused Slack credential, since approving the
  *  app again in Slack would not fix it. */
 export class RomeCloudUnavailable extends Data.TaggedError("RomeCloudUnavailable")<{
+  readonly code: string;
   readonly message: string;
 }> {}
 
@@ -70,8 +74,9 @@ export function slackRefusal(
     : new SlackRefused({ code, message });
 }
 
-export function romeCloudUnavailable(): RomeCloudUnavailable {
+export function romeCloudUnavailable(code = "unauthorized"): RomeCloudUnavailable {
   return new RomeCloudUnavailable({
+    code,
     message: "Rome can't reach Rome Cloud for Slack right now. It will try again.",
   });
 }
@@ -80,26 +85,8 @@ export function tooSoon(retryAfterMs: number): SlackTooSoon {
   return new SlackTooSoon({ retryAfterMs, message: `Slack asked Rome to wait ${retryAfterMs}ms.` });
 }
 
-/** A refusal from the Worker or Rome Cloud, in words the guardian can read. */
-export class SlackAppRefused extends Data.TaggedError("SlackAppRefused")<{
-  readonly code: string;
-  readonly message: string;
-  /** The HTTP status. */
-  readonly status: number;
-}> {}
-
-/** The Worker or Rome Cloud did not take this Rome's own token, or this Rome
- *  is not linked to Rome Cloud: its link to Rome Cloud, never Slack needing
- *  approval again. */
-export class RomeCloudRejectedRome extends Data.TaggedError("RomeCloudRejectedRome")<{
-  readonly code: string;
-  readonly message: string;
-  /** The HTTP status, 0 when nothing was asked. */
-  readonly status: number;
-}> {}
-
 /** How a call to the Worker or Rome Cloud can fail. */
-export type SlackCloudError = SlackAppRefused | RomeCloudRejectedRome | SlackUnreachable;
+export type SlackCloudError = SlackRefused | RomeCloudUnavailable | SlackUnreachable;
 
 /** What the Slack app can't do now, in words an agent can act on, such as a
  *  chat it may not read or a read that must wait. */

@@ -1,9 +1,11 @@
 import type { ChannelMessage } from "@rome-os/app-runtime";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, rs } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 import { eq } from "drizzle-orm";
 import { depositSignature, SLACK_DEPOSIT_HEADER, SLACK_SIGNATURE_HEADER } from "./deposit.js";
 import { type MailboxFrame, SlackAppAdapter } from "./slack-app.js";
-import { Effect } from "effect";
+import { Clock, Effect, Fiber } from "effect";
+import type { HttpClientRequest } from "effect/http";
+import { TestClock } from "effect/testing";
 import { createSlackAppWebApi, type SlackAppWebApi } from "./web-api.js";
 import { type SlackMember, slackMessage, type SlackWireMessage } from "./message.js";
 import {
@@ -17,7 +19,7 @@ import {
 import { SlackReadGate } from "./read-gate.js";
 import { runSlackEffect } from "./run.js";
 import type { SlackAppCloud } from "./rome-cloud.js";
-import { fakeSlackCloud } from "./test-fakes.js";
+import { bodyOf, fakeSlackCloud, fakeWorker, onTestClock, testClock } from "./test-fakes.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { Message } from "../../message.js";
 import { RecordingStopped } from "../../types.js";
@@ -51,9 +53,6 @@ function fakeChats() {
 const TEAM = "T_A";
 const BOT = "U_BOT";
 const DEPOSIT_KEY = "deposit-key-a";
-/** How short a real wait may measure: Node's timers and `Date.now()` count
- *  whole milliseconds, so a 300 ms sleep can read as 299. */
-const TIMER_SLACK_MS = 5;
 
 function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
   return {
@@ -81,9 +80,11 @@ function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
  *  running. */
 const run = <A, E>(effect: Effect.Effect<A, E>) => runSlackEffect(effect);
 
-/** `page` asked in its turn at `gate`, as a caller outside Effect waits for it. */
-function ask<A>(gate: SlackReadGate, page: () => Promise<A>): Promise<A> {
-  return run(gate.run(Effect.tryPromise({ try: page, catch: (error) => error })));
+/** Moves `clock` on by `ms` once the connection's fibers have done what they
+ *  can without it. */
+async function advance(clock: TestClock.TestClock, ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await run(clock.adjust(ms));
 }
 
 /** Rome Cloud, holding this workspace for this Rome while `workspaces`
@@ -179,6 +180,7 @@ function adapter(
     chats?: ReturnType<typeof fakeChats>;
     readGate?: SlackReadGate;
     cloud?: SlackAppCloud;
+    clock?: TestClock.TestClock;
     accountLinked?: ConstructorParameters<typeof SlackAppAdapter>[0]["accountLinked"];
   } = {},
 ) {
@@ -194,6 +196,7 @@ function adapter(
       cloud: options.cloud ?? fakeCloud(),
       onFault: ({ kind }) => faults.push(kind),
       ...(options.readGate ? { readGate: options.readGate } : {}),
+      ...(options.clock ? { clock: options.clock } : {}),
       ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
     }),
   );
@@ -894,27 +897,31 @@ describe("Slack app frames the Worker did not deposit for this Rome (R7)", () =>
 });
 
 describe("Slack app Web API", () => {
+  /** The Worker's client, its requests going to `worker`. */
+  const workerApi = (
+    worker: Parameters<typeof fakeWorker>[0],
+    bearer: () => Promise<string | null> = async () => "instance-jwt",
+  ) => createSlackAppWebApi("http://slack-gateway.test", { http: fakeWorker(worker), bearer });
+
   it("sends every method to the Worker, naming the workspace, with the instance's token and no Slack token", async () => {
-    const calls: Array<{ url: string; headers: Headers; body: unknown }> = [];
-    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
-      calls.push({
-        url: String(input),
-        headers: new Headers(init?.headers),
-        body: JSON.parse(String(init?.body)),
-      });
-      return Response.json({ ok: true, ts: "1.0", channel: { id: "D1" }, user: { name: "n" } });
-    }) as typeof fetch;
-    const api = createSlackAppWebApi(
-      "http://slack-gateway.test:8787/ignored",
-      fetchImpl,
-      async () => "instance-jwt",
+    const calls: HttpClientRequest.HttpClientRequest[] = [];
+    const api = createSlackAppWebApi("http://slack-gateway.test:8787/ignored", {
+      http: fakeWorker((request) => {
+        calls.push(request);
+        return Response.json({ ok: true, ts: "1.0", channel: { id: "D1" }, user: { name: "n" } });
+      }),
+      bearer: async () => "instance-jwt",
+    });
+    await run(
+      Effect.all([
+        api.postMessage(TEAM, { channel: "D1", markdown: "hi" }),
+        api.openDirectMessage(TEAM, "U1"),
+        api.userName(TEAM, "U1"),
+        api.conversationHistory(TEAM, { channel: "C1", limit: 15 }),
+        api.conversationReplies(TEAM, { channel: "C1", ts: "1.0", limit: 15 }),
+        api.memberChannels(TEAM, { limit: 200 }),
+      ]),
     );
-    await run(api.postMessage(TEAM, { channel: "D1", markdown: "hi" }));
-    await run(api.openDirectMessage(TEAM, "U1"));
-    await run(api.userName(TEAM, "U1"));
-    await run(api.conversationHistory(TEAM, { channel: "C1", limit: 15 }));
-    await run(api.conversationReplies(TEAM, { channel: "C1", ts: "1.0", limit: 15 }));
-    await run(api.memberChannels(TEAM, { limit: 200 }));
     expect(calls.map((call) => call.url)).toEqual(
       [
         "chat.postMessage",
@@ -926,21 +933,18 @@ describe("Slack app Web API", () => {
       ].map((method) => `http://slack-gateway.test:8787/v1/slack/${method}`),
     );
     for (const call of calls) {
-      expect(call.headers.get("authorization")).toBe("Bearer instance-jwt");
-      expect(call.headers.get("x-slack-team")).toBe(TEAM);
+      expect(call.headers.authorization).toBe("Bearer instance-jwt");
+      expect(call.headers["x-slack-team"]).toBe(TEAM);
     }
-    expect(calls[0]?.body).toEqual({ channel: "D1", markdown_text: "hi" });
+    expect(bodyOf(calls[0] as HttpClientRequest.HttpClientRequest)).toEqual({
+      channel: "D1",
+      markdown_text: "hi",
+    });
   });
 
   it("reads a member's workspace and the marks Slack gives them alongside their name", async () => {
     const member = (user: Record<string, unknown>) =>
-      createSlackAppWebApi(
-        "http://slack-gateway.test",
-        (async () => Response.json({ ok: true, user })) as unknown as typeof fetch,
-        async () => "instance-jwt",
-      )
-        .userName(TEAM, "U1")
-        .pipe(Effect.runPromise);
+      run(workerApi(() => Response.json({ ok: true, user })).userName(TEAM, "U1"));
     expect(
       await member({
         name: "ann",
@@ -989,27 +993,12 @@ describe("Slack app Web API", () => {
   });
 
   it("leaves a mark out when Slack's answer does not carry it", async () => {
-    const answer = await run(
-      createSlackAppWebApi(
-        "http://slack-gateway.test",
-        (async () =>
-          Response.json({
-            ok: true,
-            user: { name: "ann", is_bot: "yes" },
-          })) as unknown as typeof fetch,
-        async () => "instance-jwt",
-      ).userName(TEAM, "U1"),
-    );
-    expect(answer).toEqual({ username: "ann" });
+    const api = workerApi(() => Response.json({ ok: true, user: { name: "ann", is_bot: "yes" } }));
+    expect(await run(api.userName(TEAM, "U1"))).toEqual({ username: "ann" });
   });
 
   it("reads a workspace the Worker no longer holds for this Rome as a refused credential", async () => {
-    const api = createSlackAppWebApi(
-      "http://slack-gateway.test",
-      (async () =>
-        Response.json({ error: "not_bound" }, { status: 403 })) as unknown as typeof fetch,
-      async () => "instance-jwt",
-    );
+    const api = workerApi(() => Response.json({ error: "not_bound" }, { status: 403 }));
     const refused = await run(
       Effect.flip(api.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
     );
@@ -1017,55 +1006,92 @@ describe("Slack app Web API", () => {
   });
 
   it("reads this Rome not signed in to Rome Cloud as a passing fault, never a refused Slack credential", async () => {
-    const send = (fetchImpl: typeof fetch, bearer: () => Promise<string | null>) =>
-      run(
-        Effect.flip(
-          createSlackAppWebApi("http://slack-gateway.test", fetchImpl, bearer).postMessage(TEAM, {
-            channel: "D1",
-            markdown: "hi",
-          }),
-        ),
-      );
-    const calls: unknown[] = [];
-    const noBearer = await send(
-      (async () => {
-        calls.push(1);
+    const asked: unknown[] = [];
+    const noBearer = workerApi(
+      () => {
+        asked.push(1);
         return Response.json({ ok: true });
-      }) as unknown as typeof fetch,
+      },
       async () => null,
     );
-    const workerRefused = await send(
-      (async () =>
-        Response.json({ error: "unauthorized" }, { status: 401 })) as unknown as typeof fetch,
-      async () => "instance-jwt",
+    const workerRefused = workerApi(() =>
+      Response.json({ error: "unauthorized" }, { status: 401 }),
     );
-    for (const refused of [noBearer, workerRefused]) {
+    for (const api of [noBearer, workerRefused]) {
+      const refused = await run(
+        Effect.flip(api.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
+      );
       expect(refused).toBeInstanceOf(RomeCloudUnavailable);
     }
-    expect(calls).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   it("passes on Slack's own refusal", async () => {
-    const api = createSlackAppWebApi(
-      "http://slack-gateway.test",
-      (async () =>
-        Response.json({ ok: false, error: "channel_not_found" })) as unknown as typeof fetch,
-      async () => "instance-jwt",
+    const api = workerApi(() => Response.json({ ok: false, error: "channel_not_found" }));
+    const refused = await run(
+      Effect.flip(api.postMessage(TEAM, { channel: "C_GONE", markdown: "hi" })),
     );
-    await expect(
-      run(api.postMessage(TEAM, { channel: "C_GONE", markdown: "hi" })),
-    ).rejects.toMatchObject({ code: "channel_not_found" });
+    expect(refused).toMatchObject({ code: "channel_not_found" });
+  });
+
+  it("reads a Worker that does not answer in 15 seconds as unreachable", async () => {
+    const api = workerApi(() => Effect.never);
+    const refused = await onTestClock(
+      Effect.gen(function* () {
+        const posting = yield* Effect.forkChild(
+          Effect.flip(api.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
+        );
+        yield* TestClock.adjust(15_000);
+        return yield* Fiber.join(posting);
+      }),
+    );
+    expect(refused).toBeInstanceOf(SlackUnreachable);
+  });
+
+  it("waits out one wait Slack asks of a post, up to 30 seconds", async () => {
+    const asked: number[] = [];
+    const answers = [
+      new Response(null, { status: 429, headers: { "retry-after": "2" } }),
+      Response.json({ ok: true, ts: "1.0" }),
+    ];
+    const api = workerApi(() =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        asked.push(now);
+        return answers.shift() as Response;
+      }),
+    );
+    const posted = await onTestClock(
+      Effect.gen(function* () {
+        const posting = yield* Effect.forkChild(
+          api.postMessage(TEAM, { channel: "D1", markdown: "hi" }),
+        );
+        yield* TestClock.adjust(2_000);
+        return yield* Fiber.join(posting);
+      }),
+    );
+    expect(posted).toEqual({ ts: "1.0" });
+    expect(asked).toEqual([0, 2_000]);
+
+    const tooLong = workerApi(
+      () => new Response(null, { status: 429, headers: { "retry-after": "31" } }),
+    );
+    const refused = await run(
+      Effect.flip(tooLong.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
+    );
+    expect(refused).toMatchObject({ code: "ratelimited" });
   });
 });
 
 describe("Slack app messages only one member sees", () => {
   it("asks the Worker for chat.postEphemeral naming the chat, the thread and the member", async () => {
-    const calls: Array<{ url: string; body: unknown }> = [];
-    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
-      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
-      return Response.json({ ok: true, message_ts: "1.0" });
-    }) as typeof fetch;
-    const api = createSlackAppWebApi("http://slack-gateway.test", fetchImpl, async () => "jwt");
+    const calls: HttpClientRequest.HttpClientRequest[] = [];
+    const api = createSlackAppWebApi("http://slack-gateway.test", {
+      http: fakeWorker((request) => {
+        calls.push(request);
+        return Response.json({ ok: true, message_ts: "1.0" });
+      }),
+      bearer: async () => "jwt",
+    });
 
     await run(
       api.postEphemeral(TEAM, {
@@ -1076,7 +1102,7 @@ describe("Slack app messages only one member sees", () => {
       }),
     );
 
-    expect(calls).toEqual([
+    expect(calls.map((call) => ({ url: call.url, body: bodyOf(call) }))).toEqual([
       {
         url: "http://slack-gateway.test/v1/slack/chat.postEphemeral",
         body: {
@@ -1185,6 +1211,7 @@ function historyAdapter(
   options: {
     gate?: SlackReadGate;
     userName?: SlackAppWebApi["userName"];
+    clock?: TestClock.TestClock;
   } = {},
 ) {
   const api = fakeApi({
@@ -1193,6 +1220,7 @@ function historyAdapter(
   });
   return adapter(mailbox, api, {
     readGate: options.gate ?? openGate(),
+    ...(options.clock ? { clock: options.clock } : {}),
   });
 }
 
@@ -1316,33 +1344,22 @@ describe("Slack app reads a direct message (R13)", () => {
   });
 
   it("answers a read without the names Slack is slow to give, asking once per author", async () => {
-    rs.useFakeTimers();
-    try {
-      const slack = fakeSlackHistory();
-      for (let i = 1; i <= 7; i++) slack.say(i);
-      const userName = rs.fn(() => Effect.never);
-      const { adapter: a } = adapter(
-        fakeMailbox(),
-        fakeApi({ conversationHistory: slack.conversationHistory, userName }),
-        { readGate: openGate() },
-      );
-      await a.start();
-      const reading = a.readHistory("D_GUARDIAN" as never, { limit: 7 });
-      await rs.advanceTimersByTimeAsync(3_000);
-      const read = await reading;
-      expect(read).toHaveLength(7);
-      expect(read[0]?.senderDisplayName).toBeUndefined();
-      expect(userName).toHaveBeenCalledTimes(1);
-    } finally {
-      rs.useRealTimers();
-    }
+    const clock = testClock();
+    const slack = fakeSlackHistory();
+    for (let i = 1; i <= 7; i++) slack.say(i);
+    const userName = rs.fn(() => Effect.never);
+    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName, clock });
+    await a.start();
+    const reading = a.readHistory("D_GUARDIAN" as never, { limit: 7 });
+    await advance(clock, 3_000);
+    const read = await reading;
+    expect(read).toHaveLength(7);
+    expect(read[0]?.senderDisplayName).toBeUndefined();
+    expect(userName).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a name Slack gives after a read stopped waiting for it", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
+    const clock = testClock();
     const slack = fakeSlackHistory();
     slack.say(1);
     const userName = rs.fn<SlackAppWebApi["userName"]>(() =>
@@ -1350,50 +1367,40 @@ describe("Slack app reads a direct message (R13)", () => {
         Effect.delay(5_000),
       ),
     );
-    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName });
+    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName, clock });
     await a.start();
     const first = a.readHistory("D_GUARDIAN" as never, { limit: 1 });
-    await rs.advanceTimersByTimeAsync(3_000);
+    await advance(clock, 3_000);
     expect((await first)[0]?.senderDisplayName).toBeUndefined();
-    await rs.advanceTimersByTimeAsync(2_000);
+    await advance(clock, 2_000);
     const again = await a.readHistory("D_GUARDIAN" as never, { limit: 1 });
     expect(again[0]?.senderDisplayName).toBe("Ouou");
     expect(userName).toHaveBeenCalledTimes(1);
   });
 
   it("keeps Slack's answer about an account for five minutes, then asks again", async () => {
-    // Effect's clock reads the faked Date.
-    rs.useFakeTimers({ toFake: ["Date"] });
-    rs.setSystemTime(0);
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
+    const clock = testClock();
     const slack = fakeSlackHistory();
     slack.say(1);
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
       .mockReturnValueOnce(Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: TEAM }))
       .mockReturnValue(Effect.succeed({ displayName: "Ann", username: "ann", teamId: TEAM }));
-    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName });
+    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName, clock });
     await a.start();
     const nameRead = async () =>
       (await a.readHistory("D_GUARDIAN" as never, { limit: 1 }))[0]?.senderDisplayName;
 
     expect(await nameRead()).toBe("Ouou");
-    rs.setSystemTime(5 * 60 * 1000 - 1);
+    await advance(clock, 5 * 60 * 1000 - 1);
     expect(await nameRead()).toBe("Ouou");
-    rs.setSystemTime(5 * 60 * 1000);
+    await advance(clock, 1);
     expect(await nameRead()).toBe("Ann");
     expect(userName).toHaveBeenCalledTimes(2);
   });
 
   it("hears an account that left the workspace as still in it for five minutes, then as gone", async () => {
-    // Effect's clock reads the faked Date.
-    rs.useFakeTimers({ toFake: ["Date"] });
-    rs.setSystemTime(0);
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
+    const clock = testClock();
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
       .mockReturnValueOnce(Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: TEAM }))
@@ -1401,13 +1408,13 @@ describe("Slack app reads a direct message (R13)", () => {
         Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: "T_OTHER" }),
       );
     const mailbox = fakeMailbox();
-    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
+    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }), { clock });
     await a.start();
 
     await mailbox.deposit(frame(dmEvent(1)));
-    rs.setSystemTime(5 * 60 * 1000 - 1);
+    await advance(clock, 5 * 60 * 1000 - 1);
     await mailbox.deposit(frame(dmEvent(2)));
-    rs.setSystemTime(5 * 60 * 1000);
+    await advance(clock, 1);
     await mailbox.deposit(frame(dmEvent(3)));
     expect(delivered.map((m) => m.senderId)).toEqual([
       `${TEAM}/U_GUARDIAN`,
@@ -1555,15 +1562,12 @@ describe("Slack app reads a direct message (R13)", () => {
 
 describe("Slack app reads take turns with Slack's allowance (R13)", () => {
   it("holds a read up to a minute for Slack's next turn, hearing messages meanwhile, and refuses one that would wait longer", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
+    const clock = testClock();
     const slack = fakeSlackHistory();
     slack.say(1);
     const mailbox = fakeMailbox();
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
-    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { gate });
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { gate, clock });
     await a.start();
     await a.readHistory("D_GUARDIAN" as never, { limit: 5 });
 
@@ -1571,7 +1575,7 @@ describe("Slack app reads take turns with Slack's allowance (R13)", () => {
       olderThan: "1700000000.000050",
       limit: 5,
     });
-    await rs.advanceTimersByTimeAsync(0);
+    await advance(clock, 0);
     expect(slack.calls).toHaveLength(1);
     await expect(a.readHistory("D_OTHER" as never, { limit: 5 })).rejects.toThrow(
       /Try again in 120 seconds/,
@@ -1582,189 +1586,175 @@ describe("Slack app reads take turns with Slack's allowance (R13)", () => {
     await mailbox.deposit(frame(dmEvent(2)));
     expect(texts(delivered)).toEqual(["message 2"]);
 
-    await rs.advanceTimersByTimeAsync(60_000);
+    await advance(clock, 60_000);
     expect(texts(await waiting)).toEqual(["message 2", "message 1"]);
     expect(texts(delivered)).toEqual(["message 2"]);
 
     // The refused read booked no turn: the next read waits one turn, not two.
     const next = a.readHistory("D_OTHER" as never, { limit: 5 });
-    await rs.advanceTimersByTimeAsync(60_000);
+    await advance(clock, 60_000);
     await expect(next).resolves.toBeDefined();
   });
 });
 
 describe("Slack app reads Slack refused as too soon", () => {
+  /** A page that answers `answers` in turn, each an Effect, noting when it
+   *  was asked. */
+  function pages<A, E>(asked: number[], ...answers: Array<Effect.Effect<A, E>>) {
+    return Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      asked.push(now);
+      return (answers.length > 1 ? answers.shift() : answers[0]) as Effect.Effect<A, E>;
+    });
+  }
+
+  /** The time the next `ms` of `fiber`'s life ends at. */
+  const after = <A, E>(ms: number, fiber: Fiber.Fiber<A, E>) =>
+    Effect.andThen(TestClock.adjust(ms), Fiber.join(fiber));
+
   it("waits out Slack's Retry-After and asks again", async () => {
     const asked: number[] = [];
-    let refuse = true;
-    const fetchImpl = (async () => {
-      asked.push(Date.now());
-      if (refuse) {
-        refuse = false;
-        return new Response(null, { status: 429, headers: { "retry-after": "1" } });
-      }
-      return Response.json({ ok: true, messages: [{ ts: "1.0", text: "root", user: "U1" }] });
-    }) as unknown as typeof fetch;
-    const api = createSlackAppWebApi(
-      "http://fake-slack.test",
-      fetchImpl,
-      async () => "instance-jwt",
-    );
+    const answers = [
+      new Response(null, { status: 429, headers: { "retry-after": "1" } }),
+      Response.json({ ok: true, messages: [{ ts: "1.0", text: "root", user: "U1" }] }),
+    ];
+    const api = createSlackAppWebApi("http://fake-slack.test", {
+      http: fakeWorker(() =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          asked.push(now);
+          return answers.shift() as Response;
+        }),
+      ),
+      bearer: async () => "instance-jwt",
+    });
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 60_000 });
 
-    const read = await run(
-      gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 })),
+    const read = await onTestClock(
+      Effect.gen(function* () {
+        const reading = yield* Effect.forkChild(
+          gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 })),
+        );
+        return yield* after(1_000, reading);
+      }),
     );
     expect(read.messages.map((m) => m.text)).toEqual(["root"]);
-    expect(asked).toHaveLength(2);
-    expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(1_000 - TIMER_SLACK_MS);
+    expect(asked).toEqual([0, 1_000]);
   });
 
   it("asks for a read that waited its turn a turn after the one before", async () => {
     const asked: number[] = [];
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 });
-    const page = async () => {
-      asked.push(Date.now());
-      return "page";
-    };
+    const page = pages(asked, Effect.succeed("page"));
 
-    await expect(Promise.all([ask(gate, page), ask(gate, page)])).resolves.toEqual([
-      "page",
-      "page",
-    ]);
-    expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(300 - TIMER_SLACK_MS);
+    const read = await onTestClock(
+      Effect.gen(function* () {
+        const both = yield* Effect.forkChild(
+          Effect.all([gate.run(page), gate.run(page)], { concurrency: "unbounded" }),
+        );
+        return yield* after(300, both);
+      }),
+    );
+    expect(read).toEqual(["page", "page"]);
+    expect(asked).toEqual([0, 300]);
   });
 
   it("books the next read a turn after a retry Slack asked for, not after the first ask", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
-    rs.setSystemTime(0);
     const asked: number[] = [];
-    let refuse = true;
-    const page = async () => {
-      asked.push(Date.now());
-      if (refuse) {
-        refuse = false;
-        throw tooSoon(5_000);
-      }
-      return "page";
-    };
+    const page = pages(asked, Effect.fail(tooSoon(5_000)), Effect.succeed("page"));
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
 
-    const first = ask(gate, page);
-    await rs.advanceTimersByTimeAsync(10_000);
-    await expect(first).resolves.toBe("page");
-    const next = ask(gate, page);
-    await rs.advanceTimersByTimeAsync(60_000);
-    await expect(next).resolves.toBe("page");
+    await onTestClock(
+      Effect.gen(function* () {
+        expect(yield* after(10_000, yield* Effect.forkChild(gate.run(page)))).toBe("page");
+        expect(yield* after(60_000, yield* Effect.forkChild(gate.run(page)))).toBe("page");
+      }),
+    );
     expect(asked).toEqual([0, 5_000, 65_000]);
   });
 
   it("holds a read booked before Slack asked for a wait until the retry's turn has passed", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
-    rs.setSystemTime(0);
     const asked: number[] = [];
-    let refuse = true;
-    const page = () => {
-      asked.push(Date.now());
-      if (!refuse) return Promise.resolve("page");
-      refuse = false;
-      return new Promise<string>((_, reject) => {
-        setTimeout(() => reject(tooSoon(5_000)), 1_000);
-      });
-    };
+    const page = pages(
+      asked,
+      Effect.fail(tooSoon(5_000)).pipe(Effect.delay(1_000)),
+      Effect.succeed("page"),
+    );
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
 
-    const first = ask(gate, page);
-    const queued = ask(gate, page);
-    await rs.advanceTimersByTimeAsync(70_000);
-    await expect(Promise.all([first, queued])).resolves.toEqual(["page", "page"]);
-    // A read after them waits a turn after the held read's ask.
-    const after = ask(gate, page);
-    await rs.advanceTimersByTimeAsync(60_000);
-    await expect(after).resolves.toBe("page");
+    await onTestClock(
+      Effect.gen(function* () {
+        const both = yield* Effect.forkChild(
+          Effect.all([gate.run(page), gate.run(page)], { concurrency: "unbounded" }),
+        );
+        expect(yield* after(70_000, both)).toEqual(["page", "page"]);
+        // A read after them waits a turn after the held read's ask.
+        expect(yield* after(60_000, yield* Effect.forkChild(gate.run(page)))).toBe("page");
+      }),
+    );
     expect(asked).toEqual([0, 6_000, 66_000, 126_000]);
   });
 
   it("books no turn for a retry it refuses, so the next read waits only Slack's cooldown", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
-    rs.setSystemTime(0);
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
-    const refused = ask(gate, () => Promise.reject(tooSoon(90_000)));
-    await expect(refused).rejects.toThrow(/Try again in 90 seconds/);
-    await expect(ask(gate, async () => "page")).rejects.toThrow(/Try again in 90 seconds/);
+    const [refused, next] = await onTestClock(
+      Effect.all([
+        Effect.flip(gate.run(Effect.fail(tooSoon(90_000)))),
+        Effect.flip(gate.run(Effect.succeed("page"))),
+      ]),
+    );
+    expect(refused.message).toMatch(/Try again in 90 seconds/);
+    expect(next.message).toMatch(/Try again in 90 seconds/);
   });
 
   it("keeps Slack's cooldown when the retry is refused too", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
-    rs.setSystemTime(0);
     const asked: number[] = [];
-    const busy = () => {
-      asked.push(Date.now());
-      return new Promise<string>((_, reject) => {
-        setTimeout(() => reject(tooSoon(asked.length === 1 ? 5_000 : 60_000)), 4_000);
-      });
-    };
+    const busy = pages(
+      asked,
+      Effect.fail(tooSoon(5_000)).pipe(Effect.delay(4_000)),
+      Effect.fail(tooSoon(60_000)).pipe(Effect.delay(4_000)),
+      Effect.succeed("page"),
+    );
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
-    const refused = expect(ask(gate, busy)).rejects.toBeInstanceOf(SlackTooSoon);
-    await rs.advanceTimersByTimeAsync(13_000);
-    await refused;
-    const next = ask(gate, async () => {
-      asked.push(Date.now());
-      return "page";
-    });
-    await rs.advanceTimersByTimeAsync(60_000);
-    await expect(next).resolves.toBe("page");
+
+    await onTestClock(
+      Effect.gen(function* () {
+        const refused = yield* after(13_000, yield* Effect.forkChild(Effect.flip(gate.run(busy))));
+        expect(refused).toBeInstanceOf(SlackTooSoon);
+        expect(yield* after(60_000, yield* Effect.forkChild(gate.run(busy)))).toBe("page");
+      }),
+    );
     expect(asked).toEqual([0, 9_000, 73_000]);
   });
 
   it("refuses at once a read that arrives while a retry waits and would wait too long", async () => {
-    rs.useFakeTimers();
-    onTestFinished(() => {
-      rs.useRealTimers();
-    });
-    rs.setSystemTime(0);
-    let refuse = true;
-    const page = () => {
-      if (!refuse) return Promise.resolve("page");
-      refuse = false;
-      return Promise.reject(tooSoon(60_000));
-    };
+    const page = pages([], Effect.fail(tooSoon(60_000)), Effect.succeed("page"));
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 90_000 });
-    const first = ask(gate, page);
-    await rs.advanceTimersByTimeAsync(1_000);
-    await expect(ask(gate, page)).rejects.toThrow(/Try again in 119 seconds/);
-    await rs.advanceTimersByTimeAsync(60_000);
-    await expect(first).resolves.toBe("page");
+
+    await onTestClock(
+      Effect.gen(function* () {
+        const first = yield* Effect.forkChild(gate.run(page));
+        yield* TestClock.adjust(1_000);
+        const refused = yield* Effect.flip(gate.run(page));
+        expect(refused.message).toMatch(/Try again in 119 seconds/);
+        expect(yield* after(60_000, first)).toBe("page");
+      }),
+    );
   });
 
   it("refuses a read whose Retry-After would take it past its limit, without asking Slack again", async () => {
-    const asked: number[] = [];
-    const fetchImpl = (async () => {
-      asked.push(Date.now());
-      return new Response(null, { status: 429, headers: { "retry-after": "20" } });
-    }) as unknown as typeof fetch;
-    const api = createSlackAppWebApi(
-      "http://fake-slack.test",
-      fetchImpl,
-      async () => "instance-jwt",
-    );
+    const asked: unknown[] = [];
+    const api = createSlackAppWebApi("http://fake-slack.test", {
+      http: fakeWorker(() => {
+        asked.push(1);
+        return new Response(null, { status: 429, headers: { "retry-after": "20" } });
+      }),
+      bearer: async () => "instance-jwt",
+    });
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 500 });
 
-    await expect(
-      run(gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }))),
-    ).rejects.toThrow(/Try again in 20 seconds/);
+    const refused = await onTestClock(
+      Effect.flip(gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }))),
+    );
+    expect(refused.message).toMatch(/Try again in 20 seconds/);
     expect(asked).toHaveLength(1);
   });
 });

@@ -12,7 +12,7 @@
 // to a mention goes in a thread under it.
 
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
-import { Cache, Context, Effect, Exit, Fiber, FiberSet, Option, Scope } from "effect";
+import { Cache, Clock, Context, Effect, Exit, Fiber, FiberSet, Option, Scope } from "effect";
 import { createLogger } from "../../../logger.js";
 import { makeFiberRuntime } from "../../actor/fibers.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
@@ -46,7 +46,7 @@ import { type SlackAppCloud, SlackCloud } from "./rome-cloud.js";
 import { readTimeline } from "./timeline.js";
 import { SlackMemberChannels } from "./channels.js";
 import { compareTs } from "./timeline-order.js";
-import { type SlackAppWebApi, type SlackChannel, SlackWebApi } from "./web-api.js";
+import { inWorkspace, type SlackAppWebApi, type SlackChannel, SlackWorkspace } from "./web-api.js";
 import type { Message } from "../../message.js";
 import { type PrivateMessageOptions, PrivateMessageRefused } from "../../types.js";
 
@@ -54,8 +54,9 @@ const log = createLogger("slack-app");
 const runtime = makeFiberRuntime();
 const STOPPED = "Slack app adapter stopped.";
 
-/** What the adapter's calls need: the Worker's Slack Web API and Rome Cloud. */
-type SlackServices = SlackWebApi | SlackCloud;
+/** What the adapter's calls need: Slack's Web API in its workspace, through
+ *  the Worker, and Rome Cloud. */
+type SlackServices = SlackWorkspace | SlackCloud;
 
 /** Runs effects with `services` as fibers of `scope`: closing it interrupts
  *  them. */
@@ -181,6 +182,8 @@ export interface SlackAppAdapterConfig {
    *  its own request a minute, apart from conversations.history. Defaults to
    *  `readGate` when one is given, else to Slack's allowance. */
   repliesGate?: SlackReadGate;
+  /** The clock its waits and kept answers go by. Defaults to the system's. */
+  clock?: Clock.Clock;
 }
 
 /** What a read of a channel says when the workspace was connected before
@@ -296,11 +299,12 @@ export class SlackAppAdapter {
   private readonly memberChannels: SlackMemberChannels;
   constructor(private readonly config: SlackAppAdapterConfig) {
     this.depositKey = config.depositKey;
-    this.#services = Context.make(SlackWebApi, config.api).pipe(
+    const services = Context.make(SlackWorkspace, inWorkspace(config.api, config.teamId)).pipe(
       Context.add(SlackCloud, config.cloud),
     );
+    this.#services = config.clock ? Context.add(services, Clock.Clock, config.clock) : services;
     this.#fork = runnerIn(this.#scope, this.#services);
-    this.memberChannels = new SlackMemberChannels(config.teamId);
+    this.memberChannels = new SlackMemberChannels();
     this.readGate =
       config.readGate ??
       new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
@@ -338,11 +342,6 @@ export class SlackAppAdapter {
     return this.#fork(effect).catch((error: unknown) => {
       throw this.#stopped ? new Error(STOPPED) : error;
     });
-  }
-
-  /** A call to Slack's Web API, through the Worker, in this workspace. */
-  #slack<A, E>(call: (api: SlackAppWebApi, teamId: string) => Effect.Effect<A, E>) {
-    return Effect.flatMap(Effect.service(SlackWebApi), (api) => call(api, this.config.teamId));
   }
 
   /** `chatId`, with a channel's name in it made the channel's id. */
@@ -394,8 +393,8 @@ export class SlackAppAdapter {
       if (!handle) return log.warn("slack account link dropped: nothing takes it");
       const answer = yield* Effect.tryPromise(() => handle(link));
       if (!answer) return;
-      const channel = yield* this.#slack((api, team) => api.openDirectMessage(team, link.userId));
-      yield* this.#slack((api, team) => api.postMessage(team, { channel, markdown: answer }));
+      const channel = yield* SlackWorkspace.use((slack) => slack.openDirectMessage(link.userId));
+      yield* SlackWorkspace.use((slack) => slack.postMessage({ channel, markdown: answer }));
     }).pipe(
       Effect.catch((error) =>
         Effect.sync(() =>
@@ -547,8 +546,8 @@ export class SlackAppAdapter {
         const threadTs = parsed.threadTs ?? replyThreadOf(parsed.channelId, replyTo);
         let firstTs: string | undefined;
         for (const chunk of splitSlackText(text)) {
-          const sent = yield* this.#slack((api, team) =>
-            api.postMessage(team, { channel: parsed.channelId, markdown: chunk, threadTs }),
+          const sent = yield* SlackWorkspace.use((slack) =>
+            slack.postMessage({ channel: parsed.channelId, markdown: chunk, threadTs }),
           );
           firstTs ??= sent.ts;
         }
@@ -575,8 +574,8 @@ export class SlackAppAdapter {
       const parsed = parseSlackChatId(yield* this.#resolve(named, true));
       const threadTs = parsed.threadTs ?? threadOfMessage(replyTo);
       for (const chunk of splitSlackText(text.trim())) {
-        yield* this.#slack((api, team) =>
-          api.postEphemeral(team, { channel: parsed.channelId, user, markdown: chunk, threadTs }),
+        yield* SlackWorkspace.use((slack) =>
+          slack.postEphemeral({ channel: parsed.channelId, user, markdown: chunk, threadTs }),
         );
       }
     });
@@ -593,13 +592,13 @@ export class SlackAppAdapter {
    *  bot. Slack names its emoji, so only those Rome reacts with are known. */
   async react(chatId: ChatId, messageId: string, emoji: string): Promise<void> {
     const reaction = this.reactionOf(chatId, messageId, emoji);
-    await this.#run(this.#slack((api, team) => api.addReaction(team, reaction)));
+    await this.#run(SlackWorkspace.use((slack) => slack.addReaction(reaction)));
   }
 
   /** Takes the bot's own reaction `emoji` off message `messageId` in `chatId`. */
   async unreact(chatId: ChatId, messageId: string, emoji: string): Promise<void> {
     const reaction = this.reactionOf(chatId, messageId, emoji);
-    await this.#run(this.#slack((api, team) => api.removeReaction(team, reaction)));
+    await this.#run(SlackWorkspace.use((slack) => slack.removeReaction(reaction)));
   }
 
   // Slack names its emoji, so only those Rome reacts with are known.
@@ -628,8 +627,8 @@ export class SlackAppAdapter {
 
   private fetchPage(channelId: string, latest: string | undefined) {
     return Effect.gen({ self: this }, function* () {
-      const page = yield* this.#slack((api, team) =>
-        api.conversationHistory(team, {
+      const page = yield* SlackWorkspace.use((slack) =>
+        slack.conversationHistory({
           channel: channelId,
           ...(latest ? { latest } : {}),
           limit: HISTORY_PAGE,
@@ -699,8 +698,8 @@ export class SlackAppAdapter {
     const oldest = read.newerThan;
     return Effect.gen({ self: this }, function* () {
       const page = yield* this.repliesGate.run(
-        this.#slack((api, team) =>
-          api.conversationReplies(team, {
+        SlackWorkspace.use((slack) =>
+          slack.conversationReplies({
             channel: channelId,
             ts: threadTs,
             limit: HISTORY_PAGE,
@@ -751,7 +750,7 @@ export class SlackAppAdapter {
     const userId = slackUserIdOf(senderId.trim());
     if (!userId) return null;
     return (await this.#run(
-      this.#slack((api, team) => api.openDirectMessage(team, userId)),
+      SlackWorkspace.use((slack) => slack.openDirectMessage(userId)),
     )) as ChatId;
   }
 
@@ -802,7 +801,7 @@ export class SlackAppAdapter {
 
   /** A member's name, best effort: a failed lookup leaves the message unnamed. */
   private askSlackForName(userId: string) {
-    return this.#slack((api, team) => api.userName(team, userId)).pipe(
+    return SlackWorkspace.use((slack) => slack.userName(userId)).pipe(
       Effect.catch((error) =>
         Effect.sync((): SlackMember => {
           if (error instanceof SlackCredentialRefused) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { SlackAppRefused, SlackUnreachable } from "../errors.js";
+import { SlackRefused, SlackUnreachable } from "../errors.js";
 import { slackAppTeam } from "../index.js";
 import { slackAppRoutes } from "./routes.js";
 import { Effect } from "effect";
@@ -132,10 +132,9 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
         workspaces: () => Effect.succeed([]),
         accountLinkUrl: () =>
           Effect.fail(
-            new SlackAppRefused({
+            new SlackRefused({
               code: "slack_unavailable",
               message: "Slack is unavailable right now.",
-              status: 503,
             }),
           ),
       },
