@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { MailProvider, RomeMailListItem } from "./rome-cloud-mail.js";
-import { type ResolvedEmailReplyTarget, resolveEmailReplyTarget } from "./email-reply-target.js";
+import { settled } from "../../actor/talker.js";
+import {
+  type ResolvedEmailReplyTarget,
+  resolveEmailReplyTarget as replyTarget,
+} from "./email-reply-target.js";
 
 function item(
   threadId: string,
@@ -28,6 +32,9 @@ function sent(messageId: string, complete = true): ResolvedEmailReplyTarget {
 function after<T>(ms: number, value: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(value), ms));
 }
+
+const resolveEmailReplyTarget = (...asked: Parameters<typeof replyTarget>) =>
+  settled(replyTarget(...asked));
 
 describe("resolveEmailReplyTarget", () => {
   afterEach(() => {

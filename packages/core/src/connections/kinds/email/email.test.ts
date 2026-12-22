@@ -1,3 +1,4 @@
+import { emailMailbox } from "./test-fakes.js";
 import { createHmac } from "node:crypto";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -6,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import { EmailAdapter, type EmailInboxCoordinates } from "./email.js";
+import { type EmailInboxCoordinates } from "./email.js";
 import type {
   MailProvider,
   RomeMailEvent,
@@ -60,11 +61,8 @@ function makeProvider(overrides: Partial<MailProvider> = {}): MailProvider & {
   };
 }
 
-function makeAdapter(
-  provider: MailProvider,
-  config?: Partial<EmailInboxCoordinates>,
-): EmailAdapter {
-  return new EmailAdapter({
+function makeAdapter(provider: MailProvider, config?: Partial<EmailInboxCoordinates>) {
+  return emailMailbox({
     provider,
     settingsRepo: {} as unknown as SettingsRepository,
     // The adapter runs on the provisioned coordinates (the `inbox` grant
@@ -394,7 +392,7 @@ describe("EmailAdapter.send", () => {
     const provider = makeProvider();
     // The `guardian` recipient alias resolves via the guardian address the
     // adapter reads from settings config at start().
-    const adapter = new EmailAdapter({
+    const adapter = emailMailbox({
       provider,
       settingsRepo: {
         get: async () => ({ enabled: true, guardianEmail: GUARDIAN }),
@@ -657,7 +655,7 @@ describe("EmailAdapter.start guardian resolution", () => {
       }),
     } as unknown as SettingsRepository;
 
-    const adapter = new EmailAdapter({
+    const adapter = emailMailbox({
       provider,
       settingsRepo,
       // No guardianEmail in settings → self-heal resolves it from Rome Cloud.
@@ -686,7 +684,7 @@ describe("EmailAdapter.start guardian resolution", () => {
     } as unknown as SettingsRepository;
     const resolver = rs.fn(async () => "owner@example.com");
 
-    const adapter = new EmailAdapter({
+    const adapter = emailMailbox({
       provider,
       settingsRepo,
       config: { address: "slug@mail.romeos.cc", inboundSecret: INBOUND_SECRET },
@@ -712,7 +710,7 @@ describe("EmailAdapter.start guardian resolution", () => {
     // Rome Cloud can't answer yet at connect-time boot.
     let ownerEmail: string | undefined;
     const bootAdapter = () =>
-      new EmailAdapter({
+      emailMailbox({
         provider,
         settingsRepo,
         config: { address: "slug@mail.romeos.cc", inboundSecret: INBOUND_SECRET },

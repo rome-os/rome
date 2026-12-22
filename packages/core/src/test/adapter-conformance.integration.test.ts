@@ -292,7 +292,7 @@ describeAdapterConformance(
       group: { at: "thread-g", personWrites: (text) => peer.personWrites(text, "thread-g") },
       visible: (at) => peer.visible(at),
       refuseNextSend: () => peer.refuseNextSend(),
-      stop: () => peer.adapter.stop(),
+      stop: async () => {},
     };
   },
   {
