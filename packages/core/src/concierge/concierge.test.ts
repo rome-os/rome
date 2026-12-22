@@ -9187,11 +9187,11 @@ describe("Concierge connect_service", () => {
     expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
   });
 
-  it("connects the Notion not yet working, Rome's own first", async () => {
+  it("connects the LinkedIn not yet working, Rome's own first", async () => {
     const romeConnect = { kind: "dashboard" } as const;
-    const notion = (origin: string, state: string | null, connect: unknown) => ({
-      service: "notion",
-      label: "Notion",
+    const linkedin = (origin: string, state: string | null, connect: unknown) => ({
+      service: "linkedin",
+      label: "LinkedIn",
       origin,
       state,
       connect,
@@ -9200,38 +9200,38 @@ describe("Concierge connect_service", () => {
     // Neither works: Rome's own, though the toolkit comes first in the list.
     const neither = setup();
     withServices(neither, [
-      notion("composio", null, MAIL_CONNECT),
-      notion("connection", null, romeConnect),
+      linkedin("composio", null, MAIL_CONNECT),
+      linkedin("connection", null, romeConnect),
     ]);
-    await neither.tool("connect_service", { kind: "notion" });
-    expect(cards(neither)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+    await neither.tool("connect_service", { kind: "linkedin" });
+    expect(cards(neither)[0][0]).toMatchObject({ service: "linkedin", connect: romeConnect });
 
-    // Rome's works: the toolkit, which following Notion needs.
+    // Rome's works: the toolkit.
     const romeWorks = setup();
     withServices(romeWorks, [
-      notion("composio", null, MAIL_CONNECT),
-      notion("connection", "working", null),
+      linkedin("composio", null, MAIL_CONNECT),
+      linkedin("connection", "working", null),
     ]);
-    const shown = await romeWorks.tool("connect_service", { kind: "notion" });
+    const shown = await romeWorks.tool("connect_service", { kind: "linkedin" });
     expect(shown.isError).toBeFalsy();
-    expect(cards(romeWorks)[0][0]).toMatchObject({ service: "notion", connect: MAIL_CONNECT });
+    expect(cards(romeWorks)[0][0]).toMatchObject({ service: "linkedin", connect: MAIL_CONNECT });
 
     // Rome's broken: Rome's own, to reconnect it.
     const romeBroken = setup();
     withServices(romeBroken, [
-      notion("composio", "working", null),
-      notion("connection", "broken", romeConnect),
+      linkedin("composio", "working", null),
+      linkedin("connection", "broken", romeConnect),
     ]);
-    await romeBroken.tool("connect_service", { kind: "notion" });
-    expect(cards(romeBroken)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+    await romeBroken.tool("connect_service", { kind: "linkedin" });
+    expect(cards(romeBroken)[0][0]).toMatchObject({ service: "linkedin", connect: romeConnect });
 
     // Both work: no card.
     const both = setup();
     withServices(both, [
-      notion("composio", "working", null),
-      notion("connection", "working", null),
+      linkedin("composio", "working", null),
+      linkedin("connection", "working", null),
     ]);
-    expect(text(await both.tool("connect_service", { kind: "notion" }))).toMatchObject({
+    expect(text(await both.tool("connect_service", { kind: "linkedin" }))).toMatchObject({
       connected: true,
     });
   });
@@ -9336,24 +9336,29 @@ describe("Concierge connect_service", () => {
     expect(cards(s).map((card) => card[0].service)).toEqual(["google", "google"]);
   });
 
-  it("takes a name two services share, such as Notion, as their service id", async () => {
+  it("takes a name two services share, such as LinkedIn, as their service id", async () => {
     const s = setup();
     withServices(s, [
-      { service: "notion", label: "Notion", origin: "connection", state: "working", connect: null },
       {
-        service: "notion",
-        label: "Notion",
+        service: "linkedin",
+        label: "LinkedIn",
+        origin: "connection",
+        state: "working",
+        connect: null,
+      },
+      {
+        service: "linkedin",
+        label: "LinkedIn",
         origin: "composio",
         state: null,
         connect: MAIL_CONNECT,
       },
     ]);
 
-    await s.tool("connect_service", { kind: "Notion" });
+    await s.tool("connect_service", { kind: "LinkedIn" });
 
-    // Following Notion still needs the toolkit once Rome's own works.
     expect(cards(s)).toEqual([
-      [expect.objectContaining({ type: "connect_card", service: "notion" })],
+      [expect.objectContaining({ type: "connect_card", service: "linkedin" })],
     ]);
   });
 

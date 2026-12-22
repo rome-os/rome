@@ -15,12 +15,23 @@
 
 import type { WakeUp } from "../agent/index.js";
 import type { ThreadContext } from "../core/types.js";
+import type { Trigger } from "./types.js";
 
 /** The action the one-off routine fires: `system:resume_session` continues this
  * thread's conversation on any channel. It's a thin shim over the
  * main-process backend-turn orchestrator — defer needs only name the session to
  * resume; the orchestrator owns running the turn and delivering the reply. */
 export const RESUME_SESSION_ACTION = "system:resume_session";
+
+/** Whether a routine is an agent's `defer` wait for an event. */
+export function isDeferWait(routine: { trigger: unknown; actionName: string }): boolean {
+  const trigger = routine.trigger as Trigger;
+  return (
+    trigger.type === "event-bus" &&
+    trigger.once === true &&
+    routine.actionName === RESUME_SESSION_ACTION
+  );
+}
 
 /** The thread the `defer` call is running in, captured from the live session. */
 export interface DeferContext {

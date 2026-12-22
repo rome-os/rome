@@ -16,6 +16,7 @@ import {
   type CreateRoutineDeps,
   type CreateRoutineInput,
 } from "./create.js";
+import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import type { RoutineEngine } from "./engine.js";
 import { isSyncedRoutineKey } from "./synced-routine-key.js";
 import { systemRoutineRefusal } from "./system-routine.js";
@@ -156,6 +157,10 @@ export async function changeRoutine(
 /** Why a routine cannot be turned back on, or null when it can. */
 function cannotResume(routine: Routine): string | null {
   const { trigger } = routine;
+  if (trigger.type === "event-bus") {
+    const retired = retiredEventService(trigger.eventName);
+    return retired ? retiredEventError(retired) : null;
+  }
   if (trigger.type !== "schedule") return null;
   // Writers and migration 0076 date every one-off, so only a malformed row
   // reaches here with neither date nor rrule, and the scheduler refuses it.

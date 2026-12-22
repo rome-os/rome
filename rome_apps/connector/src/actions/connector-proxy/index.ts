@@ -31,7 +31,7 @@ const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";
 const NOTION_TOOLKIT = "notion";
 
-// The headers a Rome-managed Notion call may carry: only the API version, under
+// The headers a Notion call may carry: only the API version, under
 // the name core expects whatever its case. Content-Type is dropped, since core
 // always sends JSON; core refuses any other header.
 function notionHeaders(headers: Record<string, string> | undefined) {
@@ -211,15 +211,15 @@ export function createAction(
         });
       }
 
-      // Notion prefers the Rome-managed connection held by core. Only its absence
-      // falls back to Composio; a broken grant never switches workspaces. Core
-      // checks the path against its allowlist, so a parameter in the path's
-      // query string moves into `query` (which wins a clash).
+      // Notion runs only on Rome's own connection, held by core, which says how
+      // to connect it when it isn't. Core checks the path against its
+      // allowlist, so a parameter in the path's query string moves into `query`
+      // (which wins a clash).
       if (toolkit.toLowerCase() === NOTION_TOOLKIT) {
         const url = new URL(endpoint);
         const merged = { ...Object.fromEntries(url.searchParams), ...query };
         const notionCallHeaders = notionHeaders(headers);
-        const managed = await deps.appContext.runAction("core:notion_call", {
+        return await deps.appContext.runAction("core:notion_call", {
           path: url.pathname,
           method,
           host: url.host,
@@ -227,9 +227,6 @@ export function createAction(
           ...(body !== undefined ? { body } : {}),
           ...(notionCallHeaders ? { headers: notionCallHeaders } : {}),
         });
-        if (managed.status !== "error" || !managed.error.startsWith("notion_not_connected:")) {
-          return managed;
-        }
       }
 
       // Gmail runs only on Rome's Google connection, whose credential stays in

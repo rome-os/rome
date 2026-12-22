@@ -34,10 +34,7 @@ beforeEach(() => {
     }
     return {
       status: "error",
-      error:
-        name === "core:notion_call"
-          ? "notion_not_connected: No Rome-managed Notion connection."
-          : "gmail_not_connected: No Google connection.",
+      error: "gmail_not_connected: No Google connection.",
     };
   });
 });
@@ -127,10 +124,10 @@ describe("connector_proxy response mapping", () => {
       received = args;
       return { status: 200, data: {}, headers: {} };
     });
-    // Notion is Composio-managed (not Rome-managed), so the call goes through the
-    // Composio proxy with Rome filling in api.notion.com.
-    await run({ toolkit: "notion", path: "/v1/users/me", method: "GET" });
-    expect(received?.endpoint).toBe("https://api.notion.com/v1/users/me");
+    // Stripe is Composio-managed (not Rome-managed), so the call goes through the
+    // Composio proxy with Rome filling in api.stripe.com.
+    await run({ toolkit: "stripe", path: "/v1/balance", method: "GET" });
+    expect(received?.endpoint).toBe("https://api.stripe.com/v1/balance");
   });
 
   it("uses an explicit host override to reach a provider's non-default host", async () => {
@@ -491,7 +488,7 @@ describe("Rome-managed Outlook routing", () => {
   });
 });
 
-describe("Rome-managed Notion routing", () => {
+describe("Notion routing", () => {
   const PAGE = "0123456789abcdef0123456789abcdef";
   it("uses core without Composio, keeps the version header's name and drops Content-Type", async () => {
     const managed = { status: "ok", data: { status: 200, data: {}, connectionId: "notion-1" } };
@@ -540,12 +537,14 @@ describe("Rome-managed Notion routing", () => {
     expect(composioProxy).not.toHaveBeenCalled();
   });
 
-  it("keeps the Composio path when no Rome-managed Notion connection exists", async () => {
-    composioProxy.mockResolvedValueOnce({ status: 200, data: { results: [] }, headers: {} });
-    expect(await run({ toolkit: "notion", path: "/v1/search", method: "POST" })).toMatchObject({
-      status: "ok",
+  it("answers how to connect Notion, never through Composio, when it is not connected", async () => {
+    const error =
+      'notion_not_connected: connection_required {"kind":"notion","service":"Notion","state":"not_connected","connect":"connect_service"} Notion is not connected.';
+    runAction.mockResolvedValueOnce({ status: "error", error });
+    expect(await run({ toolkit: "notion", path: "/v1/search", method: "POST", body: {} })).toEqual({
+      status: "error",
+      error,
     });
-    expect(runAction).toHaveBeenCalledWith("core:notion_call", expect.anything());
-    expect(composioProxy).toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 });

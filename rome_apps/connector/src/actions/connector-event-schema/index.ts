@@ -9,7 +9,11 @@ import {
 
 import { buildTopic } from "../../api/topic.js";
 import { Composio } from "../../api/composio.js";
-import { composioActionError } from "../../shared.js";
+import {
+  composioActionError,
+  isRetiredComposioToolkit,
+  retiredTriggerError,
+} from "../../shared.js";
 
 const log = createAppLogger("connector_event_schema");
 
@@ -17,7 +21,7 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Owning toolkit slug of the trigger, e.g. 'googlecalendar', 'notion', 'linear'"),
+    .describe("Owning toolkit slug of the trigger, e.g. 'googlecalendar', 'linear', 'stripe'"),
   slug: z
     .string()
     .min(1)
@@ -31,6 +35,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, slug }) => {
+      if (isRetiredComposioToolkit(toolkit)) {
+        return { status: "error", error: retiredTriggerError(toolkit) };
+      }
       try {
         const schema = await new Composio(deps.appContext).triggerSchema(slug);
         // The retrieve response carries the authoritative owning toolkit; reject a

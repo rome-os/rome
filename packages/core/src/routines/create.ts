@@ -9,6 +9,7 @@ import { z } from "zod";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { COMMUNITY_ROUTINE_REFUSAL, type RoutinesRepository } from "../db/repositories/routines.js";
 import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.js";
+import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
@@ -360,6 +361,8 @@ function validateTrigger(trigger: Trigger): string | null {
     if (!trigger.eventName.trim()) {
       return "trigger.eventName must be a non-empty event type (find one with system:search_event_catalog)";
     }
+    const retired = retiredEventService(trigger.eventName);
+    if (retired) return retiredEventError(retired);
     // A blank sourcePattern is falsy to EventBusTriggerProvider, which widens
     // the routine to every source — the opposite of what a caller who bothered
     // to send the field intended. Reject it; omit the field to match all.

@@ -120,6 +120,43 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toEqual([expect.objectContaining({ deadlinePassed: true })]);
   });
 
+  it("never fires another once routine on a retired event", async () => {
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      actionName: "system:summon",
+      trigger: {
+        type: "event-bus",
+        eventName: "provider:event:notion.notion_comment_created",
+        once: true,
+      },
+      args: { deadline: new Date(Date.now() - 1000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    publish(bus, { name: "provider:event:notion.notion_comment_created" });
+    await flush();
+    expect(fired).toEqual([]);
+    expect(repo.updates).toEqual([]);
+  });
+
+  it("ends a defer wait on a retired event as it activates, and says why", async () => {
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      actionName: "system:resume_session",
+      trigger: {
+        type: "event-bus",
+        eventName: "provider:event:notion.notion_comment_created",
+        once: true,
+      },
+      args: { deadline: new Date(Date.now() + 60 * 60_000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    await flush();
+    expect(fired).toEqual([
+      { eventRetired: true, reason: expect.stringContaining("no longer receives Notion events") },
+    ]);
+    expect(repo.updates).toEqual([{ id: routine.id, data: { enabled: false } }]);
+  });
+
   it("lets an event published just before the deadline win over it", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({

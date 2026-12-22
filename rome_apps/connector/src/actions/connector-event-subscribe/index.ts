@@ -15,7 +15,7 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Owning toolkit slug of the trigger, e.g. 'googlecalendar', 'notion', 'linear'"),
+    .describe("Owning toolkit slug of the trigger, e.g. 'googlecalendar', 'linear', 'stripe'"),
   slug: z
     .string()
     .min(1)

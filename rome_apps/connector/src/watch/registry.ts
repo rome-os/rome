@@ -6,7 +6,6 @@
 import { githubAdapter } from "./adapters/github/index.js";
 import { calendarAdapter } from "./adapters/googlecalendar/index.js";
 import { linearAdapter } from "./adapters/linear/index.js";
-import { notionAdapter } from "./adapters/notion/index.js";
 import { stripeAdapter } from "./adapters/stripe/index.js";
 import type { WaitAdapter } from "./types.js";
 
@@ -14,12 +13,17 @@ export const EVENT_ADAPTERS: readonly WaitAdapter[] = [
   githubAdapter,
   calendarAdapter,
   linearAdapter,
-  notionAdapter,
   stripeAdapter,
 ];
 
+/** Sources with no adapter any more, whose follows from before still end with a notice. */
+const REMOVED_SOURCES = [{ source: "notion", label: "Notion" }];
+
 /** None of them can be followed any more: Following ends the follows of each with a notice. */
-export const retiredSources = () => EVENT_ADAPTERS.map(({ source, label }) => ({ source, label }));
+export const retiredSources = () => [
+  ...EVENT_ADAPTERS.map(({ source, label }) => ({ source, label })),
+  ...REMOVED_SOURCES,
+];
 
 /** Whether a bus event matches a pattern: an exact name, or a prefix ending in `*`. */
 const matches = (pattern: string, eventName: string) =>

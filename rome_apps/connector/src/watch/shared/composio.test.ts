@@ -119,7 +119,7 @@ describe("Composio adapters", () => {
     const events = EVENT_ADAPTERS.flatMap((adapter) => adapter.events).filter(
       (event) => !event.endsWith("*"),
     );
-    expect(events).toHaveLength(18);
+    expect(events).toHaveLength(14);
     for (const eventName of events) {
       const adapter = adapterForEvent(eventName)!;
       for (const preview of [true, false]) {

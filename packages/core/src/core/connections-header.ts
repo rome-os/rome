@@ -55,7 +55,7 @@ export function connectionsBlock(
   const lines: string[] = [];
   for (const service of ordered) {
     const account = service.account ? clean(service.account) : "";
-    // Rome's own connection and a connector toolkit may share a kind (Notion).
+    // Rome's own connection and a connector toolkit may share a kind (LinkedIn).
     const key = `${service.kind}\u0000${service.state}\u0000${account}\u0000${service.connector === true}`;
     if (seen.has(key)) continue;
     seen.add(key);

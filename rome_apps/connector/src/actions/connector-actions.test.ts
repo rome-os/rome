@@ -40,10 +40,10 @@ describe("connector actions when Rome cannot reach Composio", () => {
   });
 
   it("connector_connect says Composio is unavailable instead of rendering a card", async () => {
-    // A Composio-brokered toolkit (Notion), since a Rome-managed one (github,
+    // A Composio-brokered toolkit (Linear), since a Rome-managed one (github,
     // slack) short-circuits before Composio is asked.
     const action = createConnectorConnect(config("connector_connect"), deps);
-    const result = await action.execute({ toolkit: "notion" });
+    const result = await action.execute({ toolkit: "linear" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/Composio is unavailable/),
@@ -53,6 +53,7 @@ describe("connector actions when Rome cannot reach Composio", () => {
   it.each([
     "github",
     "shopify",
+    "notion",
   ])("connector_connect sends the agent to core's connect_service for %s, never a Composio connect", async (toolkit) => {
     // Rome connects these itself; a Composio connect here would create a
     // second, unmanaged connection.

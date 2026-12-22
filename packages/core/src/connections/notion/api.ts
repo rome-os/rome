@@ -9,6 +9,8 @@ const NOTION_ORIGIN = "https://api.notion.com";
 /** The version Rome sends when a caller names none, and for approved writes.
  *  Callers that need newer endpoints (data sources) name their own. */
 export const NOTION_DEFAULT_VERSION = "2022-06-28";
+/** The first version with data sources, for approved writes to one. */
+const DATA_SOURCE_VERSION = "2025-09-03";
 
 // Notion ids are UUIDs, with or without dashes.
 const ID =
@@ -30,13 +32,22 @@ interface AllowedCall {
   /** The body keys that would trash or erase content: they need an approved
    *  write instead. */
   guardedBody?: readonly string[];
+  /** The only body keys the call may carry, when it could do more than Rome allows. */
+  onlyBody?: readonly string[];
 }
 
 const route = (pattern: string) => new RegExp(`^/v1${pattern}$`);
 
-// Everything else (deleting blocks, comments, moving pages, schema changes,
-// file uploads, other hosts) is refused. Trash and comments go through
-// core:notion_write, which needs the guardian's approval.
+const TRASH_KEYS = ["archived", "in_trash", "is_archived"];
+// No `parent`, which moves the database.
+const DATABASE_KEYS = ["title", "description", "icon", "cover", "is_inline", "properties"];
+
+const DATABASE_PATH = route(`/(?:databases|data_sources)/${ID}`);
+
+// Everything else (deleting blocks, comments, moving pages, views, file
+// uploads, other hosts) is refused. Trash, comments and database changes that
+// can lose content go through core:notion_write, which needs the guardian's
+// approval.
 const ALLOWED_CALLS: readonly AllowedCall[] = [
   { method: "POST", path: route("/search"), kind: "read" },
   { method: "GET", path: route(`/users(?:/me|/${ID})?`), kind: "read" },
@@ -50,14 +61,29 @@ const ALLOWED_CALLS: readonly AllowedCall[] = [
     method: "PATCH",
     path: route(`/pages/${ID}`),
     kind: "edit",
-    guardedBody: ["archived", "in_trash", "is_archived", "erase_content"],
+    guardedBody: [...TRASH_KEYS, "erase_content"],
   },
   { method: "PATCH", path: route(`/blocks/${ID}/children`), kind: "edit" },
   {
     method: "PATCH",
     path: route(`/blocks/${ID}`),
     kind: "edit",
-    guardedBody: ["archived", "in_trash", "is_archived"],
+    guardedBody: TRASH_KEYS,
+  },
+  { method: "POST", path: route("/databases"), kind: "edit" },
+  // The Actor also compares `properties` with the current columns before it sends either.
+  {
+    method: "PATCH",
+    path: route(`/databases/${ID}`),
+    kind: "edit",
+    guardedBody: TRASH_KEYS,
+    onlyBody: [...DATABASE_KEYS, ...TRASH_KEYS],
+  },
+  {
+    method: "PATCH",
+    path: route(`/data_sources/${ID}`),
+    kind: "edit",
+    onlyBody: DATABASE_KEYS,
   },
 ];
 
@@ -100,6 +126,9 @@ export function checkNotionCall(input: NotionCallInput): NotionCallCheck {
       (input.method === "DELETE" && route(`/blocks/${ID}`).test(input.path));
     return { ok: false, reason: needsApproval ? "approval_required" : "not_allowed" };
   }
+  const { onlyBody } = allowed;
+  if (onlyBody && Object.keys(input.body ?? {}).some((key) => !onlyBody.includes(key)))
+    return { ok: false, reason: "not_allowed" };
   // A false value restores or keeps content; anything else could trash or erase it.
   if (
     allowed.guardedBody?.some((key) => input.body?.[key] !== undefined && input.body[key] !== false)
@@ -115,6 +144,34 @@ const commentText = z.string().min(1).max(2000);
 // Notion's current content before anything changes. The 2000-character cap is
 // per text object, and a block joins up to 100 of them.
 const shownText = z.string().max(200_000);
+
+/** The column types whose values are picked from a list of options. */
+const OPTION_TYPES = ["select", "multi_select", "status"];
+
+// One column as the guardian sees it, and the one change to it that can lose
+// its values. `column` and `type` are compared with Notion before the change.
+const column = { column: z.string().min(1), type: z.string().min(1) };
+const columnChangeSchema = z.discriminatedUnion("change", [
+  z.object({ ...column, change: z.literal("remove") }).strict(),
+  z
+    .object({
+      ...column,
+      change: z.literal("convert"),
+      /** The new type with its settings, such as `{ "number": { "format": "number" } }`. */
+      to: z
+        .record(z.string(), z.unknown())
+        .refine((to) => Object.keys(to).length === 1, "Name one new type."),
+    })
+    .strict(),
+  z
+    .object({
+      ...column,
+      change: z.literal("remove_options"),
+      options: z.array(z.string().min(1)).min(1),
+    })
+    .strict(),
+]);
+export type NotionColumnChange = z.infer<typeof columnChangeSchema>;
 
 export const notionWriteSchema = z.discriminatedUnion("operation", [
   z
@@ -144,6 +201,24 @@ export const notionWriteSchema = z.discriminatedUnion("operation", [
       comment: commentText,
     })
     .strict(),
+  z
+    .object({
+      operation: z.literal("change_columns"),
+      connectionId: z.string().min(1),
+      target: z.enum(["database", "data_source"]),
+      targetId: notionId,
+      /** The database's title, as the guardian sees it. */
+      title: shownText,
+      changes: z
+        .array(columnChangeSchema)
+        .min(1)
+        .max(50)
+        .refine(
+          (changes) => new Set(changes.map((change) => change.column)).size === changes.length,
+          "Change each column once.",
+        ),
+    })
+    .strict(),
 ]);
 export type NotionWriteInput = z.infer<typeof notionWriteSchema>;
 
@@ -152,6 +227,14 @@ export class NotionPrecheckFailed extends Error {
   constructor(message: string) {
     super(message);
     this.name = "NotionPrecheckFailed";
+  }
+}
+
+/** A database edit could lose content, so it was not sent: it needs an approved write. */
+export class NotionApprovalNeeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotionApprovalNeeded";
   }
 }
 
@@ -194,6 +277,134 @@ export function notionPageTitle(page: unknown): string {
     if (typed?.type === "title") return plainText(typed.title);
   }
   return "";
+}
+
+interface NotionOption {
+  id?: string;
+  name?: string;
+}
+
+interface NotionColumn {
+  name: string;
+  id: string;
+  type: string;
+  options: NotionOption[];
+}
+
+const optionsOf = (settings: unknown): NotionOption[] | undefined => {
+  const options = (settings as { options?: unknown } | null | undefined)?.options;
+  return Array.isArray(options) ? options : undefined;
+};
+
+/** A database's or data source's columns, or null when the answer lists none. */
+function notionColumns(database: unknown): NotionColumn[] | null {
+  const properties = (database as { properties?: unknown } | null)?.properties;
+  if (!properties || typeof properties !== "object") return null;
+  return Object.entries(properties as Record<string, Record<string, unknown>>).map(
+    ([name, property]) => ({
+      name,
+      id: String(property.id ?? ""),
+      type: String(property.type ?? ""),
+      options: optionsOf(property[String(property.type)]) ?? [],
+    }),
+  );
+}
+
+// Notion matches option names without regard to case or surrounding spaces.
+const looseName = (name: unknown) =>
+  String(name ?? "")
+    .trim()
+    .toLowerCase();
+
+const decodedId = (id: string) => {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+};
+
+/** Why a `properties` change could lose what pages hold, or null when it only
+ *  adds, renames, or changes settings that keep every value. What this does not
+ *  recognize counts as a loss. */
+export function notionColumnLoss(columns: readonly NotionColumn[], properties: unknown) {
+  for (const [key, value] of Object.entries((properties ?? {}) as Record<string, unknown>)) {
+    const current =
+      columns.find((column) => column.name === key) ??
+      columns.find((column) => decodedId(column.id) === decodedId(key)) ??
+      columns.find((column) => looseName(column.name) === looseName(key));
+    if (value === null) return `it removes the column "${current?.name ?? key}"`;
+    if (!current) continue;
+    const settings = value as Record<string, unknown>;
+    const types = Object.keys(settings).filter(
+      (name) => !["id", "name", "description", "type"].includes(name),
+    );
+    if (settings.type !== undefined) types.push(String(settings.type));
+    if (types.some((type) => type !== current.type))
+      return `it changes the type of the column "${current.name}"`;
+    if (types.length > 0 && current.type === "relation")
+      return `it changes what the relation column "${current.name}" points at`;
+    const kept = optionsOf(settings[current.type]);
+    const dropped = kept
+      ? current.options.filter(
+          (option) =>
+            !kept.some(
+              (keep) =>
+                // Everything the entry names must be this option, so one entry keeps one.
+                (keep?.id !== undefined || keep?.name !== undefined) &&
+                (keep.id === undefined || keep.id === option.id) &&
+                (keep.name === undefined || looseName(keep.name) === looseName(option.name)),
+            ),
+        )
+      : [];
+    if (dropped.length > 0)
+      return `it leaves out options of the column "${current.name}" (${dropped.map((option) => option.name).join(", ")}), which removes them`;
+  }
+  return null;
+}
+
+/** The `properties` body for approved changes, once each column still is what
+ *  the approval showed. */
+function approvedColumns(columns: readonly NotionColumn[], changes: readonly NotionColumnChange[]) {
+  const properties: Record<string, unknown> = {};
+  for (const change of changes) {
+    const current = columns.find((column) => column.name === change.column);
+    if (!current || current.type !== change.type) {
+      throw new NotionPrecheckFailed(
+        `The database has no "${change.type}" column named "${change.column}". Read it again and request a new approval.`,
+      );
+    }
+    if (change.change === "remove") {
+      properties[current.name] = null;
+      continue;
+    }
+    if (change.change === "convert") {
+      // Same type, new list: the card would not say which options go.
+      if (OPTION_TYPES.includes(current.type) && current.type in change.to) {
+        throw new NotionPrecheckFailed(
+          `The column "${current.name}" already is a "${current.type}" column. Use remove_options to remove its options.`,
+        );
+      }
+      properties[current.name] = change.to;
+      continue;
+    }
+    const missing = change.options.find(
+      (name) => !current.options.some((option) => option.name === name),
+    );
+    if (missing !== undefined) {
+      throw new NotionPrecheckFailed(
+        `The column "${current.name}" has no option named "${missing}". Read the database again and request a new approval.`,
+      );
+    }
+    properties[current.name] = {
+      [current.type]: {
+        options: current.options
+          .filter((option) => !change.options.includes(option.name ?? ""))
+          .map(({ id }) => ({ id })),
+      },
+    };
+  }
+  return properties;
 }
 
 const sameText = (a: string, b: string) =>
@@ -275,7 +486,7 @@ export function createNotionActor(credential: Credential): Actor {
       {
         name: "write",
         description:
-          "Trash a block or page, or post a comment, approved through core:notion_write.",
+          "Trash a block or page, post a comment, or change database columns in a way that can lose values, approved through core:notion_write.",
         inputSchema: z.toJSONSchema(notionWriteSchema),
       },
     ],
@@ -288,12 +499,30 @@ export function createNotionActor(credential: Credential): Actor {
           if (!check.ok || parsed.method === "DELETE") {
             throw new Error("This Notion call is not allowed.");
           }
+          const version = parsed.headers?.["Notion-Version"];
+          if (
+            parsed.method === "PATCH" &&
+            DATABASE_PATH.test(parsed.path) &&
+            parsed.body?.properties
+          ) {
+            const database = await request({ method: "GET", path: parsed.path, version });
+            // Notion's own refusal, before anything changed.
+            if (database.status !== 200) return database;
+            const columns = notionColumns(database.data);
+            if (!columns) {
+              throw new NotionPrecheckFailed(
+                "In this Notion-Version a database's columns belong to its data sources: change them with PATCH /v1/data_sources/{id}.",
+              );
+            }
+            const loss = notionColumnLoss(columns, parsed.body.properties);
+            if (loss) throw new NotionApprovalNeeded(`This change can lose values: ${loss}.`);
+          }
           return request({
             method: parsed.method,
             path: parsed.path,
             query: parsed.query,
             body: parsed.body,
-            version: parsed.headers?.["Notion-Version"],
+            version,
           });
         }
         if (operation === "write") {
@@ -312,6 +541,17 @@ export function createNotionActor(credential: Credential): Actor {
               path: "/v1/comments",
               body: { parent: { page_id: parsed.pageId }, rich_text: richText(parsed.comment) },
             });
+          }
+          if (parsed.operation === "change_columns") {
+            const target =
+              parsed.target === "database"
+                ? { path: `/v1/databases/${parsed.targetId}`, version: NOTION_DEFAULT_VERSION }
+                : { path: `/v1/data_sources/${parsed.targetId}`, version: DATA_SOURCE_VERSION };
+            const database = await request({ method: "GET", ...target });
+            const title = (database.data as { title?: unknown } | null)?.title;
+            await confirmShown(database, parsed.title, plainText(title));
+            const properties = approvedColumns(notionColumns(database.data) ?? [], parsed.changes);
+            return request({ method: "PATCH", ...target, body: { properties } });
           }
           return request({
             method: "POST",
