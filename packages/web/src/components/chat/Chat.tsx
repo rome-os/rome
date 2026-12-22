@@ -772,6 +772,8 @@ export function Chat({
     DEFAULT_LARGE_MODEL_SELECTION;
   // Counts model picks, so an answer to one a newer pick replaced is ignored.
   const pickGeneration = useRef(0);
+  // Settles once the latest pick has been answered and applied.
+  const pickSettled = useRef<Promise<void>>(Promise.resolve());
   const pickChatModel = useCallback(
     (next: string) => {
       if (!mainSessionId) return;
@@ -784,7 +786,7 @@ export function Chat({
       // Only the latest pick's answer counts: an earlier pick's that lands
       // last would put back what the server has since replaced.
       const pick = ++pickGeneration.current;
-      updateSessionModel(sessionId, next).then(
+      pickSettled.current = updateSessionModel(sessionId, next).then(
         (saved) => {
           if (pick !== pickGeneration.current) return;
           applySession(saved);
@@ -2994,28 +2996,25 @@ export function Chat({
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(outputsChatId) });
     }
   }, [turnEnds, outputsChatId, queryClient]);
-  // A task's turn may come with a new depth from the Concierge, and a turn on
-  // the chat's own model changes what Auto would run, since Auto keeps the
-  // model the session last ran on its provider: read the chat again, so its
-  // menus show what its next turn runs.
-  const turnMayChangeMenus =
-    savedReasoningEffort !== null || isTaskChat || storedModelSelection !== null;
+  // A turn changes what the chat's menus show: a task's may come with a new
+  // depth from the Concierge, and any turn moves the model its session last
+  // ran, which Auto keeps. Read the chat again.
   useEffect(() => {
-    if (turnEnds === 0 || !mainSessionId || !turnMayChangeMenus) return;
+    if (turnEnds === 0 || !mainSessionId) return;
     // Only the latest read counts: an earlier one may answer after it, and one
-    // from before a model pick would put back what the pick replaced.
+    // that overlaps a model pick would put back what the pick replaced.
     let current = true;
-    const pick = pickGeneration.current;
-    readSession(mainSessionId).then(
-      (session) => {
-        if (current && session && pick === pickGeneration.current) applySession(session);
-      },
-      () => {},
-    );
+    void (async () => {
+      await pickSettled.current;
+      if (!current) return;
+      const pick = pickGeneration.current;
+      const session = await readSession(mainSessionId).catch(() => null);
+      if (current && session && pick === pickGeneration.current) applySession(session);
+    })();
     return () => {
       current = false;
     };
-  }, [turnEnds, mainSessionId, turnMayChangeMenus, applySession]);
+  }, [turnEnds, mainSessionId, applySession]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });

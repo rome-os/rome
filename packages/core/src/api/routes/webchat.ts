@@ -8,6 +8,7 @@ import {
 } from "../../concierge/turn-timing.js";
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { bySignedInSession } from "../../access/team.js";
+import { pinnedModelOf } from "../../webchat/chat-providers.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
 import { CONCIERGE_UNREAD_CAP } from "../../concierge/service.js";
@@ -2608,7 +2609,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
    */
   const nextModelsOf = async (session: StoredWebchatSession, agentName: string) => {
     if (!deps.nextModel) return {};
-    const ownModel = session.largeModelSelection && session.largeModelSelectionBy !== "auto";
+    // As `sessionResponse` says it: a model Rome chose is the chat's own too
+    // while the chat is held, as a chat on a connection can be.
+    const held = deps.chatProviders?.heldProvider(chatSessionKey(session));
+    const ownModel = session.largeModelSelection && pinnedModelOf(session, held);
     const [nextModel, autoModel] = await Promise.all([
       deps.nextModel.forChat(session, agentName),
       ownModel ? deps.nextModel.forChatOnAuto(session, agentName) : null,

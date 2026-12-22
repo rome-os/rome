@@ -373,6 +373,7 @@ rs.mock("@/components/chat/ChatComposer", () => ({
     onSend?: (snapshot: unknown, controls: unknown) => Promise<void>;
     streamError?: string | { message: string } | null;
     taskRunsAt?: { effort?: string };
+    chatModelSelection?: { onChange: (next: string) => void };
   }) {
     renders.composer += 1;
     return (
@@ -390,6 +391,11 @@ rs.mock("@/components/chat/ChatComposer", () => ({
         {props.isStreaming && props.onStop ? (
           <button type="button" data-testid="stop-button" onClick={props.onStop} />
         ) : null}
+        <button
+          type="button"
+          data-testid="pick-auto"
+          onClick={() => props.chatModelSelection?.onChange("auto")}
+        />
         {props.onSend ? (
           <button
             type="button"
@@ -2257,13 +2263,16 @@ describe("Chat turn stream lifecycle", () => {
           },
         }),
       );
-    it("reads a chat on a model of its own again, since the turn may change what Auto runs", async () => {
+    it("reads the chat again once its turn ends, since the turn may change what Auto runs", async () => {
       const applySession = rs.fn();
       mockUseSessionIdentity.mockReturnValue({
         sessionName: null,
         pinnedAgentMention: null,
         archivedAt: null,
-        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        // On Auto, with no effort of its own, and no task.
+        largeModelSelection: null,
+        savedReasoningEffort: null,
+        isTaskChat: false,
         applySession,
       });
       const saved = { id: "session-1", autoModel: "claude-sonnet-5-5" };
@@ -2273,6 +2282,55 @@ describe("Chat turn stream lifecycle", () => {
       rs.mocked(openTurnStream).mockImplementationOnce(async () => doneStream());
       renderChat(<Chat sessionId="session-1" />);
       await waitFor(() => expect(applySession).toHaveBeenCalledWith(saved));
+      fetched.mockRestore();
+    });
+
+    it("waits for a model pick under way before it reads the chat again", async () => {
+      const applySession = rs.fn();
+      mockUseSessionIdentity.mockReturnValue({
+        sessionName: null,
+        pinnedAgentMention: null,
+        archivedAt: null,
+        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        applySession,
+      });
+      let answerPick!: () => void;
+      let endTurn!: () => void;
+      const reads: string[] = [];
+      const fetched = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+        url: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        if (init?.method === "PATCH") {
+          await new Promise<void>((resolve) => {
+            answerPick = resolve;
+          });
+          return Response.json({ id: "session-1", nextModel: "picked" });
+        }
+        if (String(url) === "/api/chat/sessions/session-1") reads.push(String(url));
+        return Response.json({ id: "session-1", nextModel: "read" });
+      }) as typeof fetch);
+      rs.mocked(openTurnStream).mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          endTurn = resolve;
+        });
+        return doneStream();
+      });
+      renderChat(<Chat sessionId="session-1" />);
+      await waitFor(() => expect(endTurn).toBeDefined());
+      fireEvent.click(screen.getByTestId("pick-auto"));
+      await waitFor(() => expect(answerPick).toBeDefined());
+      await act(async () => endTurn());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      // Read now, the chat could still hold the model the pick replaces.
+      expect(reads).toEqual([]);
+      await act(async () => answerPick());
+      await waitFor(() =>
+        expect(applySession.mock.calls.map(([session]) => session.nextModel)).toEqual([
+          "picked",
+          "read",
+        ]),
+      );
       fetched.mockRestore();
     });
 

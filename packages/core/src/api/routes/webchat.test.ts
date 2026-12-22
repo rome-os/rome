@@ -5738,6 +5738,36 @@ describe("Webchat API", () => {
       });
     });
 
+    it("says what Auto would run in a chat held on a model Rome chose, as it says the chat is pinned", async () => {
+      deps.nextModel = {
+        forNewChat: async () => null,
+        forChat: async () => "claude-opus-5-6[1m]",
+        forChatOnAuto: async () => "gpt-6.3-astra",
+      };
+      let held: "anthropic" | undefined;
+      deps.chatProviders = {
+        heldProvider: () => held,
+        follow: async () => null,
+        release: async () => {},
+        pick: async () => {},
+        followingCount: async () => 0,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const read = async () => await (await app.request(`/chat/sessions/${id}`)).json();
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "anthropic/claude-opus-5-6[1m]",
+        "auto",
+      );
+      expect(await read()).toMatchObject({ followsDefault: true, autoModel: null });
+      held = "anthropic";
+      expect(await read()).toMatchObject({ followsDefault: false, autoModel: "gpt-6.3-astra" });
+      // Held with no model of its own, it shows Auto already.
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, null, "auto");
+      expect(await read()).toMatchObject({ followsDefault: false, autoModel: null });
+    });
+
     it("applies the saved default when a chat is created, and keeps Auto picked before its first turn", async () => {
       await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
       mockScriptedManager();
