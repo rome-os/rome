@@ -22,7 +22,8 @@ export interface BriefRuntimeDeps {
   collect(context: BriefContext): Promise<BriefCandidate[]>;
   turn(chatId: string, prompt: string, runId: string, context: BriefContext): Promise<boolean>;
   messageExists(chatId: string, messageId: string): Promise<boolean>;
-  onPublished?(context: BriefContext, items: BriefDraftItem[]): Promise<void>;
+  /** `items` were told; `passedOver` are the ordinary mail ids a scheduled brief saw and left out. */
+  onSettled?(context: BriefContext, items: BriefDraftItem[], passedOver: string[]): Promise<void>;
   canPublish?(context: BriefContext): Promise<boolean>;
   now?: () => number;
 }
@@ -183,11 +184,15 @@ export class ConciergeBriefRuntime {
     }
   }
 
-  private async settleSources(context: BriefContext, items: BriefDraftItem[]): Promise<void> {
+  private async settleSources(
+    context: BriefContext,
+    items: BriefDraftItem[],
+    passedOver: string[] = [],
+  ): Promise<void> {
     try {
-      await this.deps.onPublished?.(context, items);
+      await this.deps.onSettled?.(context, items, passedOver);
     } catch (error) {
-      log.warn("published brief source cleanup failed", {
+      log.warn("settled brief source cleanup failed", {
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -280,7 +285,15 @@ export class ConciergeBriefRuntime {
         )
           throw new Error("Could not confirm brief publication");
       }
-      if (items.length) await this.settleSources(context, items);
+      // Only mail this brief was shown: mail it never saw stays for the next one.
+      const chosen = new Set(items.map((item) => item.id));
+      const passedOver =
+        context.slot === "now"
+          ? []
+          : scope.candidates
+              .filter((item) => item.source === "mail" && !chosen.has(item.id))
+              .map((item) => item.id);
+      if (items.length || passedOver.length) await this.settleSources(context, items, passedOver);
       scope.published = true;
       scope.itemCount = items.length;
       return { items: items.length, ...(text !== null ? { messageId } : {}) };

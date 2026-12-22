@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
-import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
+import {
+  ConciergeFollowItemsRepository,
+  type FollowItemInput,
+} from "../db/repositories/concierge-follow-items.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
 import { runWithSessionActor, withoutSessionActor } from "../access/session-actor.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
@@ -10,7 +13,7 @@ import { type BriefInstallDeps, prepareConciergeBriefs } from "./brief-install.j
 import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import type { ConciergeService, SystemTurnOptions } from "./service.js";
 import type { Action } from "../apps/actions/types.js";
-import type { BriefCandidate } from "./brief.js";
+import { type BriefCandidate, briefFingerprint } from "./brief.js";
 
 /** The chosen items' words, each marked with its ref from the run's prompt. */
 function marked(prompt: string, choice: { id: string; text: string }[]): string {
@@ -380,7 +383,6 @@ describe("proactive brief installation and exits", () => {
       ],
       new Date(),
     );
-    const { briefFingerprint } = await import("./brief.js");
     s.pool.choice = [
       {
         id: "mail:google:me:1",
@@ -429,7 +431,6 @@ it("delivers a retired source's queued items only with its saved delivery permis
     ],
     new Date(),
   );
-  const { briefFingerprint } = await import("./brief.js");
   s.pool.choice = [
     {
       id: "mail:retired-review",
@@ -482,7 +483,6 @@ it("keeps actual now-published follow_items as later putOff evidence without res
     ],
     new Date(),
   );
-  const { briefFingerprint } = await import("./brief.js");
   s.pool.choice = [
     {
       id: "mail:deadline",
@@ -645,4 +645,89 @@ it("includes facts after an early custom morning occurrence in the evening brief
   s.pool.choice = [{ id: "early", fingerprint: "v1", text: "Arrived at eight" }];
   await s.fire("evening");
   expect(s.messages.size).toBe(1);
+});
+
+describe("ordinary mail a scheduled brief left out", () => {
+  const row = (eventId: string, extra: Partial<FollowItemInput> = {}): FollowItemInput => ({
+    eventId,
+    source: "google",
+    target: "me",
+    kind: "new_mail",
+    decision: "digest",
+    triageStatus: "ok",
+    reason: "ordinary",
+    line: eventId,
+    ...extra,
+  });
+  const mixed = [
+    row("told"),
+    row("ordinary"),
+    row("important", { decision: "important" }),
+    row("failed", { triageStatus: "failed" }),
+    row("unsure", { triageStatus: "unsure" }),
+  ];
+  const tell = (eventId: string) => ({
+    id: `mail:${eventId}`,
+    fingerprint: briefFingerprint({ title: "Open", facts: eventId, url: undefined }),
+    text: eventId,
+  });
+  const shown = (prompt: string) =>
+    (JSON.parse(prompt.split("\n\n").at(-1)!) as { candidates: { id: string }[] }).candidates.map(
+      (item) => item.id,
+    );
+  const owed = async (s: Awaited<ReturnType<typeof setup>>) =>
+    (await s.mail.owedToDigest()).map((item) => item.eventId).sort();
+
+  it("never reaches the next brief, while important and unclassified mail does", async () => {
+    const s = await setup();
+    await s.mail.add(mixed, new Date());
+    s.pool.choice = [tell("told")];
+    expect(await s.fire()).toMatchObject({ status: "ok", data: { items: 1 } });
+    expect(await owed(s)).toEqual(["failed", "important", "unsure"]);
+    rs.setSystemTime(new Date("2026-12-16T17:00:00Z"));
+    s.pool.choice = [];
+    await s.fire();
+    expect(shown(s.prompts[1]!).sort()).toEqual(["mail:failed", "mail:important", "mail:unsure"]);
+  });
+  it("is settled by an evening brief that chose silence, except mail from before its day", async () => {
+    const s = await setup();
+    await s.mail.add([row("overnight")], new Date("2026-12-15T10:00:00Z"));
+    await s.mail.add(mixed, new Date("2026-12-15T20:00:00Z"));
+    rs.setSystemTime(new Date("2026-12-16T02:00:00Z"));
+    expect(await s.fire("evening")).toMatchObject({ status: "ok", data: { items: 0 } });
+    expect(s.messages.size).toBe(0);
+    expect(await owed(s)).toEqual(["failed", "important", "overnight", "unsure"]);
+  });
+  it("stays when the brief fails, and the retry sees it again", async () => {
+    const s = await setup();
+    await s.mail.add(mixed, new Date());
+    const turn = s.service.runSystemTurn;
+    s.service.runSystemTurn = async () => false;
+    expect(await s.fire()).toMatchObject({ status: "error" });
+    expect(await owed(s)).toHaveLength(mixed.length);
+    s.service.runSystemTurn = turn;
+    await s.fire();
+    expect(shown(s.prompts[0]!)).toContain("mail:ordinary");
+  });
+  it("does not include mail that arrived while the brief was written", async () => {
+    const s = await setup();
+    await s.mail.add([row("ordinary")], new Date());
+    const turn = s.service.runSystemTurn.bind(s.service);
+    s.service.runSystemTurn = async (...args) => {
+      await s.mail.add([row("late")], new Date());
+      return turn(...args);
+    };
+    await s.fire();
+    expect(await owed(s)).toEqual(["late"]);
+  });
+  it("is not settled by an important-mail batch", async () => {
+    const s = await setup();
+    const items = await s.mail.add(mixed, new Date());
+    await s.service.deliverImportant!(
+      items.filter((item) => item.decision === "important"),
+      "guardian",
+      "main",
+    );
+    expect(await owed(s)).toHaveLength(mixed.length);
+  });
 });
