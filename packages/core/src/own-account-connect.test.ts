@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { createLinkedInDescriptor } from "./connections/kinds/linkedin/descriptor.js";
 import type { LinkedInSyncSink } from "./connections/kinds/linkedin/linkedin-sync.js";
+import { fakeOpencli } from "./connections/kinds/linkedin/test-fakes.js";
 import { DrizzleConnectionsRepository } from "./connections/repository-db.js";
 import { ConnectionRegistry } from "./connections/registry.js";
 import { SetupManager } from "./connections/setup/manager.js";
@@ -144,7 +145,11 @@ describe("a LinkedIn connect", () => {
         syncSink: {} as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        run: async () => ({ code: 0, stdout: JSON.stringify(whoami.current), stderr: "" }),
+        run: fakeOpencli(async () => ({
+          code: 0,
+          stdout: JSON.stringify(whoami.current),
+          stderr: "",
+        })),
         openLoginTab: async () => true,
       }),
     );

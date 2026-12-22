@@ -1,8 +1,11 @@
+import { Clock, Effect } from "effect";
 import { createLogger } from "../../../logger.js";
-import type {
-  LinkedInParticipantInput,
-  LinkedInParticipantProfileSyncState,
-  LinkedInThreadParticipantInput,
+import {
+  type LinkedInMirrorFailed,
+  type LinkedInParticipantInput,
+  type LinkedInParticipantProfileSyncState,
+  type LinkedInThreadParticipantInput,
+  mirror,
 } from "./linkedin-sync.js";
 
 const log = createLogger("linkedin-profile-sync");
@@ -27,25 +30,20 @@ export interface LinkedInParticipantProfileSynchronizerOptions {
   refreshIntervalMs?: number;
   retryBaseMs?: number;
   retryMaxMs?: number;
-  /** Test seam for freshness and retry deadlines. */
-  now?: () => Date;
 }
 
 export type LinkedInParticipantProfileSyncResult = "synced" | "fresh" | "backoff" | "failed";
 
 /**
- * Account-scoped profile cache shared by every LinkedIn thread in this
- * process. The durable store carries freshness across restarts; `inFlight`
- * closes the smaller race where concurrent threads expose the same account.
- * This consumes basic metadata already attached to messaging responses; it
- * never calls LinkedIn's separate `contact-info` profile endpoint.
+ * Account-scoped profile cache shared by every LinkedIn thread, whose freshness
+ * the durable store keeps across restarts. This consumes basic metadata already
+ * attached to messaging responses; it never calls LinkedIn's separate
+ * `contact-info` profile endpoint.
  */
 export class LinkedInParticipantProfileSynchronizer {
   private readonly refreshIntervalMs: number;
   private readonly retryBaseMs: number;
   private readonly retryMaxMs: number;
-  private readonly now: () => Date;
-  private readonly inFlight = new Map<string, Promise<LinkedInParticipantProfileSyncResult>>();
 
   constructor(
     private readonly store: LinkedInParticipantProfileStore,
@@ -54,97 +52,82 @@ export class LinkedInParticipantProfileSynchronizer {
     this.refreshIntervalMs = opts.refreshIntervalMs ?? DEFAULT_LINKEDIN_PROFILE_REFRESH_INTERVAL_MS;
     this.retryBaseMs = opts.retryBaseMs ?? DEFAULT_LINKEDIN_PROFILE_RETRY_BASE_MS;
     this.retryMaxMs = opts.retryMaxMs ?? DEFAULT_LINKEDIN_PROFILE_RETRY_MAX_MS;
-    this.now = opts.now ?? (() => new Date());
   }
 
-  async sync(
+  /** Syncs each account once, all at the same time. */
+  sync(
     participants: LinkedInParticipantInput[],
-  ): Promise<Map<string, LinkedInParticipantProfileSyncResult>> {
+  ): Effect.Effect<Map<string, LinkedInParticipantProfileSyncResult>> {
     const unique = new Map(
       participants.map((participant) => [participant.participantId, participant]),
     );
-    const entries = await Promise.all(
-      [...unique.values()].map(
-        async (participant) =>
-          [participant.participantId, await this.syncOne(participant)] as const,
-      ),
-    );
-    return new Map(entries);
+    return Effect.forEach(
+      unique.values(),
+      (participant) =>
+        Effect.map(
+          this.#syncOne(participant),
+          (result) => [participant.participantId, result] as const,
+        ),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map((entries) => new Map(entries)));
   }
 
-  private syncOne(
+  readonly #syncOne = Effect.fnUntraced(function* (
+    this: LinkedInParticipantProfileSynchronizer,
     participant: LinkedInParticipantInput,
-  ): Promise<LinkedInParticipantProfileSyncResult> {
-    const existing = this.inFlight.get(participant.participantId);
-    if (existing) return existing;
-
-    const attempt = this.attempt(participant).finally(() => {
-      if (this.inFlight.get(participant.participantId) === attempt) {
-        this.inFlight.delete(participant.participantId);
-      }
-    });
-    this.inFlight.set(participant.participantId, attempt);
-    return attempt;
-  }
-
-  private async attempt(
-    participant: LinkedInParticipantInput,
-  ): Promise<LinkedInParticipantProfileSyncResult> {
-    const now = this.now();
+  ) {
+    const now = yield* Clock.currentTimeMillis;
     let state: LinkedInParticipantProfileSyncState | undefined;
-    try {
-      state = (await this.store.getParticipantProfileSyncStates([participant.participantId])).get(
-        participant.participantId,
+    return yield* Effect.gen({ self: this }, function* () {
+      const states = yield* mirror(() =>
+        this.store.getParticipantProfileSyncStates([participant.participantId]),
       );
-    } catch (error) {
-      return this.handleFailure(participant, undefined, now, error);
-    }
-    if (state?.profileSyncRetryAt && state.profileSyncRetryAt.getTime() > now.getTime()) {
-      return "backoff";
-    }
-    if (
-      state?.lastSuccessfulSyncAt &&
-      now.getTime() - state.lastSuccessfulSyncAt.getTime() < this.refreshIntervalMs
-    ) {
-      return "fresh";
-    }
-
-    try {
-      await this.store.upsertParticipantProfile(participant);
+      state = states.get(participant.participantId);
+      if (state?.profileSyncRetryAt && state.profileSyncRetryAt.getTime() > now) return "backoff";
+      if (
+        state?.lastSuccessfulSyncAt &&
+        now - state.lastSuccessfulSyncAt.getTime() < this.refreshIntervalMs
+      ) {
+        return "fresh";
+      }
+      yield* mirror(() => this.store.upsertParticipantProfile(participant));
       return "synced";
-    } catch (error) {
-      return this.handleFailure(participant, state, now, error);
-    }
-  }
+    }).pipe(Effect.catch((error) => this.#recordFailure(participant, state, now, error)));
+  });
 
-  private async handleFailure(
+  readonly #recordFailure = Effect.fnUntraced(function* (
+    this: LinkedInParticipantProfileSynchronizer,
     participant: LinkedInParticipantInput,
     state: LinkedInParticipantProfileSyncState | undefined,
-    now: Date,
-    error: unknown,
-  ): Promise<LinkedInParticipantProfileSyncResult> {
+    now: number,
+    error: LinkedInMirrorFailed,
+  ) {
     const failureCount = (state?.profileSyncFailureCount ?? 0) + 1;
-    const retryAt = new Date(now.getTime() + this.retryDelayMs(failureCount));
-    try {
-      await this.store.recordParticipantProfileSyncFailure(
+    const retryAt = new Date(now + this.retryDelayMs(failureCount));
+    yield* mirror(() =>
+      this.store.recordParticipantProfileSyncFailure(
         { participantId: participant.participantId, isSelf: participant.isSelf },
         failureCount,
         retryAt,
-      );
-    } catch (recordError) {
-      log.warn("linkedin profile sync failure state could not be recorded", {
-        participantId: participant.participantId,
-        error: recordError instanceof Error ? recordError.message : String(recordError),
-      });
-    }
+      ),
+    ).pipe(
+      Effect.catch((recordError) =>
+        Effect.sync(() =>
+          log.warn("linkedin profile sync failure state could not be recorded", {
+            participantId: participant.participantId,
+            error: recordError.message,
+          }),
+        ),
+      ),
+    );
     log.warn("linkedin participant profile sync failed", {
       participantId: participant.participantId,
       failureCount,
       retryAt: retryAt.toISOString(),
-      error: error instanceof Error ? error.message : String(error),
+      error: error.message,
     });
-    return "failed";
-  }
+    return "failed" as const;
+  });
 
   private retryDelayMs(failureCount: number): number {
     const exponent = Math.min(Math.max(0, failureCount - 1), 30);
