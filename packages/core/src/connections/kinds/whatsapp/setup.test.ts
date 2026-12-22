@@ -1,51 +1,27 @@
-// The WhatsApp setup, driven through the real SetupSession
-// runtime with an injected pairing-socket fake (no Baileys, no network).
+// The WhatsApp setup, driven through the real SetupSession runtime and the
+// real adapter over a fake socket (no Baileys connection, no network).
 //
 // Seams under test:
 //   1. makeWhatsAppSetup's coroutine — transient socket → show(each QR) →
 //      "paired" wait → terminal grant of the
 //      in-memory session material + whatsapp profile — observed via the
 //      session's poll-able state and the single commit call.
-//   2. Zero-durable-state teardown: cancel/fault stops the transient socket and
+//   2. Zero-durable-state teardown: cancel/fault ends the transient socket and
 //      never commits.
 //   3. Discovery (ported from the retired whatsappPairingState() tracker test):
 //      an in-flight pairing setup is reported as the grant's active setup
 //      through the generic SetupManager surface.
 
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { SetupManager, type SetupRegistry } from "../../setup/manager.js";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
 import type { Connection } from "../../types.js";
-import {
-  createWhatsAppDescriptor,
-  makeWhatsAppSetup,
-  type WhatsAppPairingHandle,
-} from "./descriptor.js";
-
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-function makePairingFake(paired: Promise<string>) {
-  let qrSink: ((qr: string) => void) | undefined;
-  const handle = {
-    start: rs.fn(async () => {}),
-    onQr: rs.fn((callback: (qr: string) => void) => {
-      qrSink = callback;
-    }),
-    waitForPaired: rs.fn(() => paired),
-    serialize: rs.fn(() => ({ creds: "serialized-creds", keys: "serialized-keys" })),
-    stop: rs.fn(async () => {}),
-  } satisfies WhatsAppPairingHandle;
-  return Object.assign(handle, { emitQr: (qr: string) => qrSink?.(qr) });
-}
+import { createWhatsAppDescriptor, makeWhatsAppSetup } from "./descriptor.js";
+import { WhatsAppUnavailable } from "./errors.js";
+import type { OpenWhatsAppSocket } from "./socket.js";
+import { fakeWhatsApp, noSync } from "./test-fakes.js";
 
 const fakeQrDataUrl = async (content: string) => `data:image/png;base64,${content}`;
 
@@ -55,43 +31,55 @@ function presentedView(session: SetupSession) {
   return state.view;
 }
 
+/** A pairing under way, over a fake WhatsApp unless `openSocket` is given. */
+async function pairing(openSocket?: OpenWhatsAppSocket) {
+  const whatsapp = fakeWhatsApp();
+  const commit = rs.fn(async (_grant: SetupGrant, _signal: AbortSignal) => {});
+  const session = new SetupSession({
+    fn: makeWhatsAppSetup({
+      syncSink: noSync,
+      openSocket: openSocket ?? whatsapp.openSocket,
+      makeQrDataUrl: fakeQrDataUrl,
+    }),
+    commit,
+  });
+  await session.started();
+  return { session, commit, sockets: whatsapp.sockets };
+}
+
 describe("makeWhatsAppSetup", () => {
   it("shows each rotating QR, then grants on link", async () => {
-    const link = deferred<string>();
-    const pairing = makePairingFake(link.promise);
-    const fn = makeWhatsAppSetup({ openPairing: () => pairing, makeQrDataUrl: fakeQrDataUrl });
-    const commit = rs.fn(async (_c: SetupGrant, _s: AbortSignal) => {});
-    const session = new SetupSession({ fn, commit });
+    const { session, commit, sockets } = await pairing();
+    const [socket] = sockets;
+    let endedAtCommit: boolean | undefined;
+    commit.mockImplementation(async () => {
+      endedAtCommit = socket!.ended;
+    });
 
     // No form: the setup goes straight to a working view while the socket starts.
-    await session.started();
-    expect(session.state.status).toBe("presenting");
-    await rs.waitFor(() => expect(pairing.start).toHaveBeenCalled());
     expect(presentedView(session).qr).toBeUndefined();
 
     // Each QR WhatsApp issues is server-rendered into the view as a data URL.
-    pairing.emitQr("qr-1");
+    socket!.emit("connection.update", { qr: "qr-1" });
     await rs.waitFor(() => expect(presentedView(session).qr).toBe("data:image/png;base64,qr-1"));
     expect(presentedView(session).progress).toBe(true);
     expect(presentedView(session).steps?.length).toBeGreaterThan(0);
 
-    pairing.emitQr("qr-2");
+    socket!.emit("connection.update", { qr: "qr-2" });
     await rs.waitFor(() => expect(presentedView(session).qr).toBe("data:image/png;base64,qr-2"));
 
-    link.resolve("14155550134@s.whatsapp.net");
+    socket!.user = { id: "14155550134:7@s.whatsapp.net" };
+    socket!.emit("connection.update", { connection: "open" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
 
-    // The transient socket is stopped BEFORE the grant commit (WhatsApp
+    // The transient socket ends BEFORE the grant commit (WhatsApp
     // allows one live socket per session; the registry builds the real Talker).
-    expect(pairing.stop).toHaveBeenCalledTimes(1);
-    expect(pairing.stop.mock.invocationCallOrder[0]).toBeLessThan(
-      commit.mock.invocationCallOrder[0],
-    );
+    expect(endedAtCommit).toBe(true);
 
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toEqual({
       credential: {
-        material: { creds: "serialized-creds", keys: "serialized-keys" },
+        material: { creds: expect.stringContaining("registrationId"), keys: "{}" },
         expiresAt: "never",
       },
       profile: { phoneNumber: "14155550134", jid: "14155550134@s.whatsapp.net" },
@@ -103,38 +91,56 @@ describe("makeWhatsAppSetup", () => {
     });
   });
 
-  it("cancel mid-pairing-wait stops the transient socket and runs no commit", async () => {
-    const pairing = makePairingFake(new Promise<string>(() => {}));
-    const fn = makeWhatsAppSetup({ openPairing: () => pairing, makeQrDataUrl: fakeQrDataUrl });
-    const commit = rs.fn(async () => {});
-    const session = new SetupSession({ fn, commit });
-
-    await session.started();
-    await rs.waitFor(() => expect(pairing.waitForPaired).toHaveBeenCalled());
+  it("cancel mid-pairing-wait ends the transient socket and runs no commit", async () => {
+    const { session, commit, sockets } = await pairing();
 
     const state = await session.cancel();
     expect(state).toEqual({ status: "cancelled" });
     expect(commit).not.toHaveBeenCalled();
-    await rs.waitFor(() => expect(pairing.stop).toHaveBeenCalled());
+    await rs.waitFor(() => expect(sockets[0]!.ended).toBe(true));
   });
 
-  it("fails the setup and stops the socket when the pairing handshake faults", async () => {
-    const link = deferred<string>();
-    const pairing = makePairingFake(link.promise);
-    const fn = makeWhatsAppSetup({ openPairing: () => pairing, makeQrDataUrl: fakeQrDataUrl });
-    const commit = rs.fn(async () => {});
-    const session = new SetupSession({ fn, commit });
+  it("opens no socket once cancelled while still reaching WhatsApp", async () => {
+    const whatsapp = fakeWhatsApp();
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const { session } = await pairing((auth) =>
+      Effect.andThen(
+        Effect.promise(() => reached),
+        whatsapp.openSocket(auth),
+      ),
+    );
 
-    await session.started();
-    await rs.waitFor(() => expect(pairing.waitForPaired).toHaveBeenCalled());
+    await session.cancel();
+    reach();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(whatsapp.sockets).toHaveLength(0);
+  });
 
-    link.reject(new Error("WhatsApp connection failed during pairing."));
+  it("fails the setup and ends the socket when WhatsApp rejects the pairing", async () => {
+    const { session, commit, sockets } = await pairing();
+
+    sockets[0]!.emit("connection.update", {
+      connection: "close",
+      lastDisconnect: { error: { output: { statusCode: 401 } } },
+    });
     await rs.waitFor(() => expect(session.state.status).toBe("failed"));
-    if (session.state.status === "failed") {
-      expect(session.state.reason).toBe("WhatsApp connection failed during pairing.");
-    }
+    expect(session.state).toMatchObject({
+      reason: "WhatsApp rejected the pairing. Start over and try again.",
+    });
     expect(commit).not.toHaveBeenCalled();
-    await rs.waitFor(() => expect(pairing.stop).toHaveBeenCalled());
+    expect(sockets[0]!.ended).toBe(true);
+  });
+
+  it("fails the setup when no socket can be opened", async () => {
+    const { session, commit } = await pairing(() =>
+      Effect.fail(new WhatsAppUnavailable({ message: "socket build failed", cause: null })),
+    );
+    await rs.waitFor(() => expect(session.state.status).toBe("failed"));
+    expect(session.state).toMatchObject({ reason: "WhatsApp connection failed during pairing." });
+    expect(commit).not.toHaveBeenCalled();
   });
 });
 
@@ -145,12 +151,12 @@ describe("makeWhatsAppSetup", () => {
 describe("WhatsApp setup discovery", () => {
   function makeRegistry(): SetupRegistry {
     const descriptor = createWhatsAppDescriptor({
-      syncSink: { upsertContacts: rs.fn(), upsertChats: rs.fn(), insertMessages: rs.fn() } as never,
-      openPairing: () => makePairingFake(new Promise<string>(() => {})),
+      syncSink: noSync,
+      openSocket: fakeWhatsApp().openSocket,
     });
     return {
       getDescriptor: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
-      // Never reached: the discovery test parks the pairing promise unresolved,
+      // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,
       inGroup: (_kind, work) => work(),

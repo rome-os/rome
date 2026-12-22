@@ -1,19 +1,26 @@
 import type {
-  AuthenticationState,
+  AnyMessageContent,
+  BaileysEventMap,
   WAMessage,
   WASocket,
   Contact,
   Chat,
 } from "@whiskeysockets/baileys";
 
-import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
+import type {
+  ChannelMessage,
+  ChatId,
+  MessageReceipt,
+  OutgoingAttachment,
+  SendRefused,
+} from "@rome-os/app-runtime";
+import { Deferred, Effect, type Scope } from "effect";
 import type * as connections from "../../message.js";
 import type { Attachment, OutgoingMessage } from "../../../types.js";
 import type {
   WhatsAppSyncSink,
   WaContactInput,
   WaChatInput,
-  WaHistoryMessage,
   WaMessageInput,
 } from "./whatsapp-sync.js";
 import {
@@ -23,6 +30,7 @@ import {
 } from "../../inbound/attachment-files.js";
 
 import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { createLogger } from "../../../logger.js";
 import {
   ALL_ATTACHMENT_TYPES,
@@ -31,6 +39,15 @@ import {
   textToSend,
 } from "../../outbound/send-refusals.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import type { WhatsAppAuthStateHandle } from "./auth-state.js";
+import {
+  describeCause,
+  type WhatsAppLinkError,
+  WhatsAppLoggedOut,
+  WhatsAppSendFailed,
+} from "./errors.js";
+import { whatsappRuntime } from "./run.js";
+import { type OpenWhatsAppSocket, openWhatsAppSocket } from "./socket.js";
 
 // Baileys loads when WhatsApp is first used, not with every boot.
 const baileys =
@@ -38,39 +55,60 @@ const baileys =
 
 const log = createLogger("whatsapp");
 
+const FIRST_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 60_000;
-const WA_VERSION_CACHE_TTL_MS = 60 * 60 * 1000;
-const WA_SW_URL = "https://web.whatsapp.com/sw.js";
-const WA_SW_HEADERS = {
-  "sec-fetch-site": "none",
-  "user-agent":
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-};
-let cachedWaVersion: [number, number, number] | null = null;
-let cachedWaVersionAt = 0;
 
-export type WhatsAppConnectionStatus = "disconnected" | "connecting" | "open";
+export interface WhatsAppAdapterConfig {
+  /** Where synced contacts, chats and messages go. */
+  syncSink: WhatsAppSyncSink;
+  openSocket?: OpenWhatsAppSocket;
+}
 
-/**
- * A source of Baileys auth state for one socket generation. Returns the state
- * the socket is built over and a `saveCreds` write-through the adapter calls on
- * every `creds.update`.
- *
- * The legacy default (`authStatePath` in the config) uses Baileys'
- * `useMultiFileAuthState` (still used by the transient pairing socket the
- * channels API drives). The registry injects a custom in-memory provider whose
- * `saveCreds` write-through is `kit.privateState.save` (see
- * `connections/kinds/whatsapp/auth-state.ts`).
- */
-export type WhatsAppAuthProvider = () => Promise<{
-  state: AuthenticationState;
-  saveCreds: () => Promise<void>;
-}>;
+/** What a link tells whoever runs it. */
+export interface WhatsAppLinkEvents {
+  /** Each linking QR WhatsApp issues. An unlinked session receives a fresh one
+   *  every ~20 s, and again after each reconnect, until a phone scans one; a
+   *  linked session never sees one. */
+  onQr?: (qr: string) => void;
+  /** The socket opened as the account at this canonical address. */
+  onLinked?: (selfJid: string) => void;
+}
 
-/** Socket-construction seam. Production uses Baileys directly; route-level
- * contract tests replace only this network boundary and keep the adapter,
- * setup coroutine, HTTP routes, and setup runtime real. */
-export type WhatsAppSocketFactory = typeof import("@whiskeysockets/baileys").default;
+/** Calls `handler` for each `event` of `sock` until the scope closes. A payload
+ *  it can't read is logged, never thrown into Baileys' own event loop. */
+function hear<E extends keyof BaileysEventMap>(
+  sock: WASocket,
+  event: E,
+  handler: (payload: BaileysEventMap[E]) => void,
+): Effect.Effect<void, never, Scope.Scope> {
+  const listener = (payload: BaileysEventMap[E]) => {
+    try {
+      handler(payload);
+    } catch (err) {
+      log.error("could not take a whatsapp event", { event, error: describeCause(err) });
+    }
+  };
+  return Effect.acquireRelease(
+    Effect.sync(() => sock.ev.on(event, listener)),
+    () => Effect.sync(() => sock.ev.off(event, listener)),
+  );
+}
+
+/** What the socket sends for `attachment`, its file read as `media`. */
+function mediaContent({ type, source, caption }: OutgoingAttachment, media: Buffer) {
+  const content: Record<OutgoingAttachment["type"], AnyMessageContent> = {
+    image: { image: media, caption },
+    video: { video: media, caption },
+    audio: { audio: media, mimetype: "audio/mpeg" },
+    document: {
+      document: media,
+      mimetype: "application/octet-stream",
+      fileName: basename(source),
+      caption,
+    },
+  };
+  return content[type];
+}
 
 /**
  * The WhatsApp transport over a Baileys linked-device socket. Inbound messages
@@ -78,202 +116,110 @@ export type WhatsAppSocketFactory = typeof import("@whiskeysockets/baileys").def
  * the Connection integration delivers them as they are.
  */
 export class WhatsAppAdapter {
-  private sock: WASocket | null = null;
-  private handler?: (msg: connections.Message) => Promise<void>;
-  private connectedCallback?: (userId: string) => void;
-  private faultCallback?: (fault: { kind: "loggedOut" | "terminal"; cause?: unknown }) => void;
-  private qrCallback?: (qr: string) => void;
-  private syncSink?: WhatsAppSyncSink;
-  private reconnectDelay = 1_000;
-  private reconnectTimer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+  /** The socket of the link that runs now, dropped or not, else null. */
+  #sock: WASocket | null = null;
+  #handler?: (msg: connections.Message) => void;
 
-  // Connection state for web login
-  private connectionStatus: WhatsAppConnectionStatus = "disconnected";
-  private currentQr: string | null = null;
-  private connectedPhoneNumber: string | null = null;
-  private socketGeneration = 0;
-
-  private readonly authProvider: WhatsAppAuthProvider;
+  constructor(private readonly config: WhatsAppAdapterConfig) {}
 
   /**
-   * Two auth-state sources:
-   *   - `{ authStatePath }` — legacy multi-file directory. Still used by the
-   *     transient pairing socket the channels API drives, and every existing
-   *     adapter test.
-   *   - `{ authProvider }` — an injected provider. Each socket
-   *     generation calls it for `{ state, saveCreds }`; the descriptor threads a
-   *     custom in-memory state whose `saveCreds` is `kit.privateState.save` write-through.
+   * Keeps this device linked over `auth`, opening a new socket whenever one
+   * drops. It ends only by failing, or by being interrupted, which ends the
+   * socket and leaves none to open later.
    */
-  constructor(
-    private config: { authStatePath: string } | { authProvider: WhatsAppAuthProvider },
-    private readonly socketFactory: WhatsAppSocketFactory = (...args) => baileys().default(...args),
-  ) {
-    this.authProvider =
-      "authProvider" in config
-        ? config.authProvider
-        : () => baileys().useMultiFileAuthState(config.authStatePath);
-  }
-
-  async start(): Promise<void> {
-    this.stopped = false;
-    this.connectionStatus = "connecting";
-    this.currentQr = null;
-    this.connectedPhoneNumber = null;
-    const generation = ++this.socketGeneration;
-    // Clean up any previous socket (e.g. during reconnection)
-    if (this.sock) {
-      this.sock.end(undefined);
-      this.sock = null;
+  readonly run = Effect.fnUntraced(function* (
+    this: WhatsAppAdapter,
+    auth: WhatsAppAuthStateHandle,
+    events: WhatsAppLinkEvents = {},
+  ): Effect.fn.Return<never, WhatsAppLinkError> {
+    let delay = FIRST_RECONNECT_DELAY_MS;
+    const opened = () => {
+      delay = FIRST_RECONNECT_DELAY_MS;
+    };
+    while (true) {
+      yield* Effect.gen({ self: this }, function* () {
+        const statusCode = yield* this.#untilDropped(auth, { ...events, opened });
+        log.warn("disconnected, reconnecting", { delay, statusCode });
+        const wait = delay;
+        delay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS);
+        // The dropped socket is let go only after the wait: Baileys may still
+        // hand over messages it buffered.
+        yield* Effect.sleep(wait);
+      }).pipe(Effect.scoped);
     }
-    const { state, saveCreds } = await this.authProvider();
+  });
 
-    const waVersion = await this.fetchLatestWaWebVersion();
-    this.sock = this.socketFactory({
-      auth: state,
-      printQRInTerminal: false,
-      // Request the on-link history sync. This must be true: with it false,
-      // Baileys logs "History sync is disabled by config, not waiting for
-      // notification" and discards the INITIAL_BOOTSTRAP blob WhatsApp sends —
-      // so `messaging-history.set` never fires and the address book never
-      // populates. WhatsApp only hands a linked device a bounded recent window
-      // anyway (not the full archive), which matches the "recent history" goal.
-      syncFullHistory: true,
-      ...(waVersion ? { version: waVersion } : {}),
+  /** Opens a socket and hears it for as long as the scope is open. Answers the
+   *  status it dropped with. */
+  readonly #untilDropped = Effect.fnUntraced(function* (
+    this: WhatsAppAdapter,
+    auth: WhatsAppAuthStateHandle,
+    events: WhatsAppLinkEvents & { opened: () => void },
+  ) {
+    const sock = yield* (this.config.openSocket ?? openWhatsAppSocket)(auth.state);
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        this.#sock = sock;
+      }),
+      () =>
+        Effect.sync(() => {
+          this.#sock = null;
+        }),
+    );
+    const dropped = yield* Deferred.make<number | undefined, WhatsAppLoggedOut>();
+
+    yield* hear(sock, "creds.update", () => {
+      whatsappRuntime.runFork(
+        Effect.catch(auth.save, (error) =>
+          Effect.sync(() => log.error("failed to save credentials", { error: error.message })),
+        ),
+      );
     });
 
-    this.sock.ev.on("creds.update", () => {
-      if (generation !== this.socketGeneration) return;
-      saveCreds().catch((err) => {
-        log.error("failed to save credentials", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-    });
-
-    this.sock.ev.on("connection.update", (update) => {
-      if (generation !== this.socketGeneration) return;
-      const { connection, lastDisconnect, qr } = update;
+    yield* hear(sock, "connection.update", ({ connection, lastDisconnect, qr }) => {
       log.info("connection state changed", {
         connection,
         lastDisconnect: lastDisconnect?.error?.message,
         hasQr: !!qr,
       });
-
-      if (qr) {
-        this.currentQr = qr;
-        this.connectionStatus = "connecting";
-        try {
-          this.qrCallback?.(qr);
-        } catch (err) {
-          log.error("onQr callback error", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-
+      if (qr) events.onQr?.(qr);
       if (connection === "open") {
-        this.reconnectDelay = 1_000; // reset on successful connection
-        this.connectionStatus = "open";
-        this.currentQr = null;
         log.info("connected");
-
-        // Extract phone number from user ID (format: "1234567890:12@s.whatsapp.net")
-        if (this.sock?.user?.id) {
-          const match = this.sock.user.id.match(/^(\d+)/);
-          if (match) this.connectedPhoneNumber = match[1];
-        }
-
+        events.opened();
         this.seedSelfContact();
-
-        // Report our *canonical* self address, not the raw socket id. `user.id`
+        // Our *canonical* self address, not the raw socket id. `user.id`
         // carries a `:device` suffix (`<pn>:8@s.whatsapp.net`) that never matches
         // the device-stripped JIDs we persist contacts under, so it would name a
         // different account from the self contact.
         const selfJid = this.selfPnJid();
-        if (this.connectedCallback && selfJid) {
-          try {
-            this.connectedCallback(selfJid);
-          } catch (err) {
-            log.error("onConnected callback error", {
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        }
+        if (selfJid) events.onLinked?.(selfJid);
       }
-
       if (connection === "close") {
-        this.connectionStatus = "disconnected";
-        this.currentQr = null;
-        this.connectedPhoneNumber = null;
-        const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output
+        const cause = lastDisconnect?.error;
+        const statusCode = (cause as { output?: { statusCode?: number } } | undefined)?.output
           ?.statusCode;
-        const shouldReconnect = statusCode !== baileys().DisconnectReason.loggedOut;
-        if (shouldReconnect && !this.stopped) {
-          log.warn("disconnected, reconnecting", { delay: this.reconnectDelay, statusCode });
-          const delay = this.reconnectDelay;
-          this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
-          this.reconnectTimer = setTimeout(() => {
-            this.reconnectTimer = undefined;
-            this.start().catch((err) => {
-              log.error("reconnection failed", {
-                error: err instanceof Error ? err.message : String(err),
-              });
-            });
-          }, delay);
-        } else if (statusCode === baileys().DisconnectReason.loggedOut) {
-          // The device was unlinked WhatsApp-side: the session credential is
-          // dead and no reconnect can recover it. The registry maps this to
-          // CredentialRejected{ session }; the adapter's transient reconnect
-          // owns every other (recoverable) disconnect above.
-          log.warn("logged out, not reconnecting");
-          this.faultCallback?.({ kind: "loggedOut", cause: lastDisconnect?.error });
-        }
-        // A `stopped` close is a graceful shutdown, not a fault — no callback.
+        Deferred.doneUnsafe(
+          dropped,
+          statusCode === baileys().DisconnectReason.loggedOut
+            ? Effect.fail(
+                new WhatsAppLoggedOut({ message: "WhatsApp unlinked this device.", cause }),
+              )
+            : Effect.succeed(statusCode),
+        );
       }
     });
 
-    this.sock.ev.on("messages.upsert", async ({ messages }) => {
-      if (generation !== this.socketGeneration) return;
-
+    yield* hear(sock, "messages.upsert", ({ messages }) => {
       // Mirror every message — including our own and group traffic, both of
       // which the agent pipeline below skips — into the address-book store.
       this.persistMessages(messages);
-
-      if (!this.handler) return;
-      for (const waMsg of messages) {
-        if (!waMsg.message || waMsg.key.fromMe) continue;
-        // A reaction is an emoji pinned to another message, not an inbound turn —
-        // it is mirrored into the store above, but the agent should not answer it.
-        if (waMsg.message.reactionMessage) continue;
-
-        const msg = this.toMessage(waMsg);
-        // Protocol/system frames (sender-key distribution, app-state sync,
-        // history-sync notifications) carry no text or attachments — they are
-        // mirrored above for completeness but are not an inbound turn.
-        if (!msg.content.text && msg.content.attachments.length === 0) continue;
-        log.info("message received", {
-          from: msg.sender.accountId,
-          chatId: msg.where.chatId,
-          kind: msg.where.kind,
-        });
-
-        try {
-          await this.handler!(msg);
-        } catch (err) {
-          log.error("message handler error", {
-            messageId: msg.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
+      for (const waMsg of messages) this.receive(waMsg);
     });
 
     // The initial history sync delivers contacts, chats, and recent messages in
     // reverse-chronological batches; the `contacts.*` / `chats.upsert` events
     // keep the mirror current afterwards. All of it flows into `syncSink`.
-    this.sock.ev.on("messaging-history.set", ({ contacts, chats, messages, progress }) => {
-      if (generation !== this.socketGeneration) return;
+    yield* hear(sock, "messaging-history.set", ({ contacts, chats, messages, progress }) => {
       log.info("history sync batch", {
         contacts: contacts?.length ?? 0,
         chats: chats?.length ?? 0,
@@ -284,21 +230,35 @@ export class WhatsAppAdapter {
       this.persistChats(chats ?? []);
       this.persistMessages(messages ?? []);
     });
+    yield* hear(sock, "contacts.upsert", (contacts) => this.persistContacts(contacts));
+    yield* hear(sock, "contacts.update", (updates) => this.persistContacts(updates));
+    yield* hear(sock, "chats.upsert", (chats) => this.persistChats(chats));
 
-    this.sock.ev.on("contacts.upsert", (contacts) => {
-      if (generation !== this.socketGeneration) return;
-      this.persistContacts(contacts);
-    });
+    return yield* Deferred.await(dropped);
+  });
 
-    this.sock.ev.on("contacts.update", (updates) => {
-      if (generation !== this.socketGeneration) return;
-      this.persistContacts(updates);
-    });
+  /** Hands a message someone else said to the inbound handler. */
+  private receive(waMsg: WAMessage): void {
+    if (!this.#handler || !waMsg.message || waMsg.key.fromMe) return;
+    // A reaction is an emoji pinned to another message, not an inbound turn —
+    // it is mirrored into the store, but the agent should not answer it.
+    if (waMsg.message.reactionMessage) return;
 
-    this.sock.ev.on("chats.upsert", (chats) => {
-      if (generation !== this.socketGeneration) return;
-      this.persistChats(chats);
-    });
+    try {
+      const msg = this.toMessage(waMsg);
+      // Protocol/system frames (sender-key distribution, app-state sync,
+      // history-sync notifications) carry no text or attachments — they are
+      // mirrored for completeness but are not an inbound turn.
+      if (!msg.content.text && msg.content.attachments.length === 0) return;
+      log.info("message received", {
+        from: msg.sender.accountId,
+        chatId: msg.where.chatId,
+        kind: msg.where.kind,
+      });
+      this.#handler(msg);
+    } catch (err) {
+      log.error("message handler error", { messageId: waMsg.key.id, error: describeCause(err) });
+    }
   }
 
   /**
@@ -309,37 +269,28 @@ export class WhatsAppAdapter {
    */
   private seedSelfContact(): void {
     const jid = this.selfPnJid();
-    const name = this.sock?.user?.name ?? undefined;
+    const name = this.#sock?.user?.name ?? undefined;
     if (!jid) return;
     this.persistContacts([{ id: jid, name, notify: name }]);
   }
 
   private persistContacts(contacts: Array<Partial<Contact>>): void {
-    if (!this.syncSink || contacts.length === 0) return;
     const inputs = contacts
       .map(mapWaContact)
       .filter((c): c is WaContactInput => c !== null)
       .map((c) => ({ ...c, jid: this.canonicalJid(c.jid) }));
-    if (inputs.length === 0) return;
-    void this.syncSink.upsertContacts(inputs).catch((err) => {
-      log.error("failed to persist whatsapp contacts", { error: errMsg(err) });
-    });
+    this.persist("contacts", inputs, () => this.config.syncSink.upsertContacts(inputs));
   }
 
   private persistChats(chats: Chat[]): void {
-    if (!this.syncSink || chats.length === 0) return;
     const inputs = chats
       .map(mapWaChat)
       .filter((c): c is WaChatInput => c !== null)
       .map((c) => ({ ...c, jid: this.canonicalJid(c.jid) }));
-    if (inputs.length === 0) return;
-    void this.syncSink.upsertChats(inputs).catch((err) => {
-      log.error("failed to persist whatsapp chats", { error: errMsg(err) });
-    });
+    this.persist("chats", inputs, () => this.config.syncSink.upsertChats(inputs));
   }
 
   private persistMessages(messages: WAMessage[]): void {
-    if (!this.syncSink || messages.length === 0) return;
     const inputs = messages
       .map(mapWaMessage)
       .filter((m): m is WaMessageInput => m !== null)
@@ -348,47 +299,31 @@ export class WhatsAppAdapter {
         chatJid: this.canonicalJid(m.chatJid),
         senderJid: m.senderJid ? this.canonicalJid(m.senderJid) : null,
       }));
+    this.persist("messages", inputs, () => this.config.syncSink.upsertMessages(inputs));
+  }
+
+  /** Writes `inputs` to the store in the background. Outside the link's scope:
+   *  WhatsApp does not send again what a stop would cut short. */
+  private persist(what: string, inputs: readonly unknown[], write: () => Promise<void>): void {
     if (inputs.length === 0) return;
-    void this.syncSink.upsertMessages(inputs).catch((err) => {
-      log.error("failed to persist whatsapp messages", { error: errMsg(err) });
-    });
-  }
-
-  async stop(): Promise<void> {
-    this.stopped = true;
-    this.socketGeneration += 1;
-    this.connectionStatus = "disconnected";
-    this.currentQr = null;
-    this.connectedPhoneNumber = null;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
-    this.sock?.end(undefined);
-    this.sock = null;
-  }
-
-  getConnectionState(): {
-    status: WhatsAppConnectionStatus;
-    qr: string | null;
-    phoneNumber: string | null;
-  } {
-    return {
-      status: this.connectionStatus,
-      qr: this.currentQr,
-      phoneNumber: this.connectedPhoneNumber,
-    };
+    whatsappRuntime.runFork(
+      Effect.tryPromise({ try: write, catch: describeCause }).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => log.error(`failed to persist whatsapp ${what}`, { error })),
+        ),
+      ),
+    );
   }
 
   /** Our own phone-number address (`<pn>@s.whatsapp.net`), device stripped. */
   private selfPnJid(): string | null {
-    const id = this.sock?.user?.id;
+    const id = this.#sock?.user?.id;
     return id ? baileys().jidNormalizedUser(id) : null;
   }
 
   /** Our own LID address (`<lid>@lid`), device stripped, when WhatsApp reports one. */
   private selfLidJid(): string | null {
-    const lid = this.sock?.user?.lid;
+    const lid = this.#sock?.user?.lid;
     return lid ? baileys().jidNormalizedUser(lid) : null;
   }
 
@@ -424,138 +359,107 @@ export class WhatsAppAdapter {
     return normalized;
   }
 
-  async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
-    if (!this.sock) throw new Error("WhatsApp not connected");
-    refuseReplies("whatsapp", message);
-    const text = textToSend("whatsapp", message);
-    const attachments = await attachmentsToSend("whatsapp", message, {
-      types: ALL_ATTACHMENT_TYPES,
-      urls: false,
+  /** Sends `message` in `chatId`: its text, then each attachment. */
+  readonly send = Effect.fn("WhatsApp.send")(function* (
+    this: WhatsAppAdapter,
+    chatId: ChatId,
+    message: OutgoingMessage,
+  ): Effect.fn.Return<MessageReceipt, SendRefused | WhatsAppSendFailed> {
+    if (!this.#sock) return yield* notConnected();
+    const { text, attachments } = yield* Effect.tryPromise({
+      try: async () => {
+        refuseReplies("whatsapp", message);
+        return {
+          text: textToSend("whatsapp", message),
+          attachments: await attachmentsToSend("whatsapp", message, {
+            types: ALL_ATTACHMENT_TYPES,
+            urls: false,
+          }),
+        };
+      },
+      catch: (refused) => refused as SendRefused,
     });
-    const threadId: string = chatId;
-    const jid = this.canonicalJid(threadId);
+    const jid = this.canonicalJid(chatId);
 
-    try {
-      let messageId: string | undefined;
-      if (text) {
-        const sent = await this.sock.sendMessage(jid, { text });
-        messageId = sent?.key.id ?? undefined;
-      }
-
-      for (const att of attachments) {
+    return yield* Effect.gen({ self: this }, function* () {
+      const said = text ? yield* this.#post(jid, { text }) : undefined;
+      for (const attachment of attachments) {
         // Read one at a time, so a send holds one file in memory at once.
-        const media = await readFile(att.source);
-        switch (att.type) {
-          case "image":
-            await this.sock.sendMessage(jid, {
-              image: media,
-              caption: att.caption,
-            });
-            break;
-          case "video":
-            await this.sock.sendMessage(jid, {
-              video: media,
-              caption: att.caption,
-            });
-            break;
-          case "audio":
-            await this.sock.sendMessage(jid, { audio: media, mimetype: "audio/mpeg" });
-            break;
-          case "document":
-            await this.sock.sendMessage(jid, {
-              document: media,
-              mimetype: "application/octet-stream",
-              fileName: att.source.split("/").pop() ?? "file",
-              caption: att.caption,
-            });
-            break;
-        }
+        const media = yield* Effect.tryPromise({
+          try: () => readFile(attachment.source),
+          catch: sendFailed,
+        });
+        yield* this.#post(jid, mediaContent(attachment, media));
       }
-
-      log.info("message sent", { threadId, jid });
+      log.info("message sent", { threadId: chatId, jid });
+      const messageId = said?.key.id;
       return { chatId, ...(messageId ? { messageId } : {}) };
-    } catch (err) {
-      log.error("failed to send message", {
-        threadId,
-        jid,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      throw err;
-    }
+    }).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() =>
+          log.error("failed to send message", { threadId: chatId, jid, error: error.message }),
+        ),
+      ),
+    );
+  });
+
+  /** Sends one piece over the socket open now, which a reconnect may have
+   *  replaced since the last piece. */
+  #post(jid: string, content: AnyMessageContent) {
+    return Effect.suspend(() => {
+      const sock = this.#sock;
+      return sock
+        ? Effect.tryPromise({ try: () => sock.sendMessage(jid, content), catch: sendFailed })
+        : notConnected();
+    });
   }
 
-  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
-    this.handler = handler;
+  onInbound(handler: (msg: connections.Message) => void): void {
+    this.#handler = handler;
   }
 
   /** Download a message's media into the profile. Baileys decrypts it from the
    *  `WAMessage` in `raw`, so a message without one keeps its attachments
    *  unsaved. */
-  async saveIncomingAttachments(message: ChannelMessage): Promise<Attachment[]> {
-    if (message.attachments.length === 0) return message.attachments;
+  readonly saveIncomingAttachments = Effect.fn("WhatsApp.saveIncomingAttachments")(function* (
+    message: ChannelMessage,
+  ): Effect.fn.Return<Attachment[], unknown> {
+    const [attachment, ...others] = message.attachments;
     const raw = message.raw;
-    if (!isWAMessage(raw)) return message.attachments;
-
-    const attachment = message.attachments[0];
-    if (!attachment) return message.attachments;
-    if (message.attachments.length > 1) {
+    if (!attachment || !isWAMessage(raw)) return message.attachments;
+    if (others.length > 0) {
       log.warn("whatsapp message has additional attachments without separate media payloads", {
         messageId: message.messageId,
         savedAttachments: 1,
-        skippedAttachments: message.attachments.length - 1,
+        skippedAttachments: others.length,
       });
     }
 
-    let data: Buffer;
-    try {
-      const stream = await baileys().downloadMediaMessage(raw, "stream", {});
-      data = await readAttachmentByteStream(stream);
-    } catch (err) {
-      if (!isAttachmentTooLargeError(err)) throw err;
-      log.warn("whatsapp attachment too large, skipping save", {
-        messageId: message.messageId,
-        bytes: err.bytes,
-        type: attachment.type,
-        fileName: attachment.fileName ?? null,
-      });
-      return message.attachments;
-    }
+    const data = yield* Effect.tryPromise({
+      try: async () =>
+        readAttachmentByteStream(await baileys().downloadMediaMessage(raw, "stream", {})),
+      catch: (error) => error,
+    }).pipe(
+      Effect.catchIf(isAttachmentTooLargeError, (error) => {
+        log.warn("whatsapp attachment too large, skipping save", {
+          messageId: message.messageId,
+          bytes: error.bytes,
+          type: attachment.type,
+          fileName: attachment.fileName ?? null,
+        });
+        return Effect.succeed(null);
+      }),
+    );
+    if (!data) return message.attachments;
 
-    return saveIncomingAttachmentPayloads({ ...message, channel: "whatsapp" }, [
-      {
-        attachment,
-        data,
-        mimeType: attachment.mimeType,
-        fileName: attachment.fileName,
-      },
-    ]);
-  }
-
-  onConnected(callback: (userId: string) => void): void {
-    this.connectedCallback = callback;
-  }
-
-  /** Register a sink for each linking QR WhatsApp issues. An unlinked session
-   *  receives a fresh QR every ~20 s (and again after each reconnect) until a
-   *  phone scans one; a linked session never sees one. */
-  onQr(callback: (qr: string) => void): void {
-    this.qrCallback = callback;
-  }
-
-  /**
-   * Register a terminal-fault sink. The adapter owns transient reconnection
-   * internally; only outcomes it cannot recover reach here — today that is
-   * `loggedOut` (device unlinked). the Talker maps `loggedOut` to
-   * `CredentialRejected{ session }` and any other terminal to `Disconnected`.
-   */
-  onFault(callback: (fault: { kind: "loggedOut" | "terminal"; cause?: unknown }) => void): void {
-    this.faultCallback = callback;
-  }
-
-  /** Register the destination for synced contacts, chats, and message history. */
-  onSync(sink: WhatsAppSyncSink): void {
-    this.syncSink = sink;
-  }
+    return yield* Effect.tryPromise({
+      try: () =>
+        saveIncomingAttachmentPayloads({ ...message, channel: "whatsapp" }, [
+          { attachment, data, mimeType: attachment.mimeType, fileName: attachment.fileName },
+        ]),
+      catch: (error) => error,
+    });
+  });
 
   private toMessage(waMsg: WAMessage): connections.Message {
     const remoteJid = waMsg.key.remoteJid!;
@@ -623,41 +527,14 @@ export class WhatsAppAdapter {
 
     return attachments;
   }
+}
 
-  private async fetchLatestWaWebVersion(): Promise<[number, number, number] | null> {
-    if (process.env.NODE_ENV === "test" || process.env.VITEST) {
-      return null;
-    }
-    if (cachedWaVersion && Date.now() - cachedWaVersionAt < WA_VERSION_CACHE_TTL_MS) {
-      return cachedWaVersion;
-    }
+function notConnected(): WhatsAppSendFailed {
+  return new WhatsAppSendFailed({ message: "WhatsApp not connected" });
+}
 
-    try {
-      const response = await fetch(WA_SW_URL, {
-        method: "GET",
-        headers: WA_SW_HEADERS,
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!response.ok) {
-        throw new Error(`fetch failed with ${response.status}`);
-      }
-      const text = await response.text();
-      const match = text.match(/\\?"client_revision\\?":\s*(\d+)/);
-      if (!match?.[1]) {
-        throw new Error("client_revision not found");
-      }
-      const version: [number, number, number] = [2, 3000, Number(match[1])];
-      cachedWaVersion = version;
-      cachedWaVersionAt = Date.now();
-      log.info("using latest wa web version", { version });
-      return version;
-    } catch (err) {
-      log.warn("failed to fetch latest wa web version, using library default", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return null;
-    }
-  }
+function sendFailed(cause: unknown): WhatsAppSendFailed {
+  return new WhatsAppSendFailed({ message: describeCause(cause), cause });
 }
 
 /** A Baileys message with content to download from, as `raw` carries it on an
@@ -666,10 +543,6 @@ function isWAMessage(value: unknown): value is WAMessage {
   if (!value || typeof value !== "object") return false;
   const { key, message } = value as { key?: unknown; message?: unknown };
   return !!key && typeof key === "object" && !!message && typeof message === "object";
-}
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 // WhatsApp timestamps arrive as unix seconds, either a plain number or a
