@@ -1,8 +1,14 @@
 import { describe, expect, it } from "@rstest/core";
 import type { AgentTurnFailure } from "@rome-os/app-runtime";
 import type { ProviderFailurePart, ProviderOutagePart } from "@rome/api-types/chat";
-import type { DefaultProvider, ModelAccountReports, ProviderId } from "../agent/index.js";
-import { reportOf } from "../test/kit/model-accounts.js";
+import {
+  createModelResolver,
+  type DefaultProvider,
+  type ModelAccountReports,
+  type ModelProvider,
+  type ProviderId,
+} from "../agent/index.js";
+import { fakeAccounts, reportOf } from "../test/kit/model-accounts.js";
 import {
   createProviderFailures,
   outagePushText,
@@ -88,6 +94,10 @@ function harness(
   let chooseFails: Error | undefined;
   const signedIn = options.signedIn ?? { anthropic: true, openai: true, rome_credits: false };
   const deps: ProviderFailuresDeps = {
+    models: createModelResolver({
+      accounts: fakeAccounts(() => reports),
+      providers: [{ id: "anthropic" } as ModelProvider, { id: "openai" } as ModelProvider],
+    }),
     accounts: {
       read: () => reports,
       onChanged: (listener) => {
@@ -1018,6 +1028,31 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     const [fresh] = await h.failures.cards();
     expect(fresh?.messageId).not.toBe(card!.messageId);
     expect(fresh?.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
+  });
+
+  it("refreshes a switch to Claude when the login loses access to the advertised Opus", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("available"),
+      openai: reportOf("usage_limit_reached"),
+    };
+    const chat: Row = {
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    };
+    const h = harness({ chat }, reports, { defaultProvider: "openai" });
+    await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-6[1m]" });
+
+    reports.anthropic = reportOf("available", { modelsDenied: ["claude-opus-5-6"] });
+    expect(
+      await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "anthropic" }),
+    ).toBe("refreshed");
+    expect(h.runs).toEqual([]);
+    expect(h.picked).toEqual([]);
+    expect(chat.largeModelSelection).toBe("openai/gpt-6.3-astra");
+    const [fresh] = await h.failures.cards();
+    expect(fresh?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-5[1m]" });
   });
 
   it("making the provider the default goes ahead whatever model the button named", async () => {

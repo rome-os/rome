@@ -36,6 +36,7 @@ import {
   type DefaultProvider,
   type DefaultProviders,
   type ModelAccounts,
+  type ModelPreview,
   type ModelResolutionErrorPayload,
   type ModelSelectionId,
   type ProviderFailureReason,
@@ -141,6 +142,7 @@ export type ProviderSwitch =
   | { kind: "model"; selection: string };
 
 export interface ProviderFailuresDeps {
+  models: ModelPreview;
   /** `refresh`, when given, reads a provider's account again, as for a reset time a card lacks. */
   accounts: Pick<ModelAccounts, "read" | "onChanged"> & Partial<Pick<ModelAccounts, "refresh">>;
   defaults: Pick<DefaultProviders, "current" | "signedIn" | "choose">;
@@ -590,7 +592,14 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)
           ? ownersPickOn(chat.largeModelSelection, provider)
           : await deps.chats.keptOn(chat.id, provider).catch(() => null);
-      if (selection) models[provider] = MODEL_SELECTIONS[selection].model;
+      if (!selection) continue;
+      const { model } = MODEL_SELECTIONS[selection];
+      if (provider === "anthropic") {
+        const run = await deps.models
+          .preview({ kind: "exact", providerId: provider, model })
+          .catch(() => null);
+        if (run) models[provider] = run.model;
+      } else models[provider] = model;
     }
     return models;
   };

@@ -90,7 +90,6 @@ export const MODEL_CATALOG = [
 ] as const;
 
 export type ModelSelectionId = (typeof MODEL_CATALOG)[number]["id"];
-export const CLAUDE_OPUS_SELECTION = "anthropic/claude-opus-5-6[1m]" satisfies ModelSelectionId;
 
 export const LEGACY_MODEL_SELECTIONS = {
   "claude-opus": "anthropic/claude-opus-4-8[1m]",
@@ -108,6 +107,12 @@ export const LEGACY_MODEL_SELECTIONS = {
   "gpt-5-6-terra": "openai/gpt-5.6-terra",
   "gpt-5-6-luna": "openai/gpt-5.6-luna",
 } as const satisfies Record<string, ModelSelectionId>;
+
+export const CLAUDE_OPUS_SELECTIONS = [
+  "anthropic/claude-opus-5-6[1m]",
+  "anthropic/claude-opus-5-5[1m]",
+] as const satisfies readonly ModelSelectionId[];
+export const CLAUDE_OPUS_SELECTION = CLAUDE_OPUS_SELECTIONS[0];
 
 /**
  * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.2 Sol, else

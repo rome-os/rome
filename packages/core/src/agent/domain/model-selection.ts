@@ -1,5 +1,6 @@
 import {
   CLAUDE_OPUS_SELECTION,
+  CLAUDE_OPUS_SELECTIONS,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
@@ -11,6 +12,7 @@ import type { ProviderId } from "./model-port.js";
 
 export {
   CLAUDE_OPUS_SELECTION,
+  CLAUDE_OPUS_SELECTIONS,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   isModelSelectionId,
@@ -26,11 +28,6 @@ export interface ModelSelection {
 export const MODEL_SELECTIONS = Object.fromEntries(
   MODEL_CATALOG.map(({ id, providerId, modelId }) => [id, { id, providerId, model: modelId }]),
 ) as Record<ModelSelectionId, ModelSelection>;
-
-export const CLAUDE_OPUS_SELECTIONS = [
-  CLAUDE_OPUS_SELECTION,
-  "anthropic/claude-opus-5-5[1m]",
-] as const satisfies readonly ModelSelectionId[];
 
 export const CODEX_SOL_MODEL = MODEL_SELECTIONS["openai/gpt-6.2-sol"].model;
 export const CODEX_LUNA_MODEL = MODEL_SELECTIONS["openai/gpt-6-luna"].model;
