@@ -635,13 +635,13 @@ export function Chat({
   const mainSessionId = sessionId || createdSessionId;
   const mainSessionIdRef = useRef(mainSessionId);
   const queryClient = useQueryClient();
-  // What this chat had loaded when it was last closed. It draws at once, and
-  // the newest page read on open takes its place.
+  // What this chat drew when it was last closed. It draws at once, and what is
+  // read on open takes its place.
   const [cachedAtOpen] = useState(() =>
     sessionId ? readCachedChatMessages(queryClient, sessionId) : undefined,
   );
   const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(() =>
-    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen]]) : new Map(),
+    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen.messages]]) : new Map(),
   );
   // Whether the newest page has come from the server, rather than only the
   // cached messages drawn while it was on its way.
@@ -920,12 +920,33 @@ export function Chat({
     pinned: isAtBottom,
     setMessages,
   });
-  // On close, the chat keeps what it loaded for its next opening.
+  // The pin the transcript's last row names. An archived chat names none.
+  // Until the chat is read it is the one the row named at the last close, so
+  // the row draws with the cached messages instead of after them.
+  const shownPin = sessionLoading
+    ? (cachedAtOpen?.pinnedModel ?? null)
+    : isArchived
+      ? null
+      : (pinnedModel ?? null);
+  const shownPinRef = useRef(shownPin);
+  shownPinRef.current = shownPin;
+  // A first opening has no pin to draw yet, so its transcript stays out of
+  // sight until the chat is read, and the row shows with the messages. A read
+  // that fails settles too. A chat its draft created is on screen already.
+  const [openedUncached] = useState(Boolean(sessionId) && !cachedAtOpen);
+  const transcriptWaits = openedUncached && sessionLoading;
+  const transcriptWaitsRef = useRef(transcriptWaits);
+  transcriptWaitsRef.current = transcriptWaits;
+  // On close, the chat keeps what it draws for its next opening. One that
+  // never showed its transcript keeps nothing, since its pin is not known.
   useEffect(
     () => () => {
       const id = mainSessionIdRef.current;
-      if (!id || !loadedSessionsRef.current.has(id)) return;
-      cacheChatMessages(queryClient, id, messagesRef.current.get(id) ?? []);
+      if (!id || !loadedSessionsRef.current.has(id) || transcriptWaitsRef.current) return;
+      cacheChatMessages(queryClient, id, {
+        messages: messagesRef.current.get(id) ?? [],
+        pinnedModel: shownPinRef.current,
+      });
     },
     [queryClient],
   );
@@ -1221,8 +1242,9 @@ export function Chat({
   // usual.
   const location = useLocation();
   const searchJump = searchJumpOf(location.state, mainSessionId);
-  // Not before the newest page: a cached copy may not hold the message yet.
-  const firstPageShown = newestPageLoaded && displayMessages.length > 0;
+  // Not before the newest page: a cached copy may not hold the message yet. Nor
+  // out of sight, where the tint would fade before anyone sees it.
+  const firstPageShown = newestPageLoaded && displayMessages.length > 0 && !transcriptWaits;
   useEffect(() => {
     const scroller = scrollerEl;
     if (!searchJump || !scroller || !firstPageShown) return;
@@ -1444,8 +1466,9 @@ export function Chat({
     };
   }, []);
 
-  // A chat that changes while its tab is hidden stays unread, so the sidebar
-  // and other devices show it as new until the guardian comes back.
+  // A chat that changes while its tab is hidden, or before its transcript
+  // shows, stays unread, so the sidebar and other devices show it as new until
+  // the guardian sees it.
   const hiddenReadsRef = useRef(new Set<string>());
   const markSessionRead = useCallback(
     async (id: string) => {
@@ -1458,7 +1481,10 @@ export function Chat({
         // then would clear messages the guardian never saw.
         if (!isMountedRef.current || id !== mainSessionIdRef.current) return;
       }
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (
+        transcriptWaitsRef.current ||
+        (typeof document !== "undefined" && document.visibilityState === "hidden")
+      ) {
         hiddenReadsRef.current.add(id);
         return;
       }
@@ -1482,9 +1508,10 @@ export function Chat({
       hiddenReadsRef.current.clear();
       for (const id of ids) void markSessionRead(id);
     };
+    if (!transcriptWaits) flush();
     document.addEventListener("visibilitychange", flush);
     return () => document.removeEventListener("visibilitychange", flush);
-  }, [markSessionRead]);
+  }, [markSessionRead, transcriptWaits]);
 
   // A task chat open in the side pane's Chat tab, beside its Concierge chat.
   const inPane = useTaskChatInPane();
@@ -1597,7 +1624,7 @@ export function Chat({
       // as the history read on a first opening, so none stays stale.
       const cachedBeforeFetch =
         id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
-          ? new Set(cachedAtOpen.map((message) => message.id))
+          ? new Set(cachedAtOpen.messages.map((message) => message.id))
           : undefined;
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
@@ -2735,7 +2762,7 @@ export function Chat({
   // A topic chat's draft, before its first send, shows the same empty state.
   const conciergeEmpty =
     concierge &&
-    (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0)) &&
+    (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0 && !transcriptWaits)) &&
     !displayedStreaming &&
     !voiceHeard;
   // A draft, or a blank Concierge chat with a greeting: the greeting and the
@@ -2750,10 +2777,11 @@ export function Chat({
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     // A chat on a connection changes its model in its Settings, by its owner.
-    mainSessionId && pinnedModel && !isArchived && !onConnection ? (
+    mainSessionId && shownPin && !onConnection ? (
       <PinnedModelHint
         sessionId={mainSessionId}
-        pinnedModel={pinnedModel}
+        pinnedModel={shownPin}
+        disabled={sessionLoading}
         onFollowed={followedDefault}
       />
     ) : null;
@@ -3463,10 +3491,13 @@ export function Chat({
                             blankTranscript
                           )
                         ) : (
-                          // The chat under a reply chain in focus stays as it is, out of sight.
+                          // The chat under a reply chain in focus stays as it is, out of
+                          // sight, as does one whose own read is still on its way.
                           <div
                             className="contents"
-                            style={chain.focus ? { visibility: "hidden" } : undefined}
+                            style={
+                              chain.focus || transcriptWaits ? { visibility: "hidden" } : undefined
+                            }
                           >
                             {hasOlder(mainSessionId) ? (
                               <div ref={olderSentinelRef} aria-hidden className="h-px shrink-0" />
@@ -3607,7 +3638,7 @@ export function Chat({
                 <div className="pointer-events-auto relative mx-auto max-w-5xl">
                   {/* Sits on the composer's top-right corner, clear of the
                       centered jump to latest. */}
-                  {mainSessionId && !chain.focus && (
+                  {mainSessionId && !chain.focus && !transcriptWaits && (
                     <div className="pointer-events-none absolute right-0 bottom-full mb-2">
                       {concierge ? (
                         <ConciergeCardJump
@@ -3761,7 +3792,7 @@ export function Chat({
               {centerDraftComposer && blankPage ? (
                 <div aria-hidden data-draft-center-spacer className="hidden flex-auto md:block" />
               ) : null}
-              {concierge && unread && mainSessionId && !chain.focus ? (
+              {concierge && unread && mainSessionId && !chain.focus && !transcriptWaits ? (
                 // Under the floating header, on the transcript's top-right corner.
                 <div className="pointer-events-none absolute top-[calc(var(--rome-concierge-header-offset)+0.5rem)] right-3 z-10 md:right-6">
                   <ConciergeUnreadPill
@@ -3773,7 +3804,7 @@ export function Chat({
                   />
                 </div>
               ) : null}
-              {concierge ? null : (
+              {concierge || transcriptWaits ? null : (
                 <ChatTimelineRail
                   scroller={scrollerEl}
                   content={contentEl}
