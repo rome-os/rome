@@ -6,6 +6,7 @@
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 
+import { settled } from "./actor/talker.js";
 import { Effect } from "effect";
 import { describe, it, expect, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -193,9 +194,9 @@ describe("Scenario 13 — a capability's own state", () => {
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
       const granted = await ledger.grantOf(conn.id);
 
-      await kits[0]!.privateState.save({ session: "moved-on" });
+      await settled(kits[0]!.privateState.save({ session: "moved-on" }));
 
-      expect(await kits[0]!.privateState.load()).toEqual({ session: "moved-on" });
+      expect(await settled(kits[0]!.privateState.load)).toEqual({ session: "moved-on" });
       expect(await ledger.grantOf(conn.id)).toEqual(granted);
       expect(talkerFactory.instances).toHaveLength(1);
       expect(talkerFactory.instances[0]!.state.stopCount).toBe(0);
@@ -212,7 +213,7 @@ describe("Scenario 13 — a capability's own state", () => {
       registryA.register(first.descriptor);
       const conn = await registryA.connect("fake-telegram");
       await registryA.giveGrant(conn.connectionKind, conn.id, "bot", first.validCredential());
-      await first.kits[0]!.privateState.save({ session: "moved-on" });
+      await settled(first.kits[0]!.privateState.save({ session: "moved-on" }));
       await registryA.stopAll();
 
       const second = keepingKits();
@@ -220,7 +221,7 @@ describe("Scenario 13 — a capability's own state", () => {
       registryB.register(second.descriptor);
       await registryB.load();
 
-      expect(await second.kits[0]!.privateState.load()).toEqual({ session: "moved-on" });
+      expect(await settled(second.kits[0]!.privateState.load)).toEqual({ session: "moved-on" });
     } finally {
       close();
     }
@@ -246,12 +247,12 @@ describe("Scenario 13 — a capability's own state", () => {
         material: { token: "expiring" },
         expiresAt: new Date(Date.now() + 1_000),
       });
-      await kits[0]!.privateState.save({ session: "moved-on" });
+      await settled(kits[0]!.privateState.save({ session: "moved-on" }));
 
       await registry.renewExpiring(60_000);
 
       expect(kits).toHaveLength(2);
-      expect(await kits[1]!.privateState.load()).toEqual({ session: "moved-on" });
+      expect(await settled(kits[1]!.privateState.load)).toEqual({ session: "moved-on" });
     } finally {
       close();
     }
@@ -266,7 +267,7 @@ describe("Scenario 13 — a capability's own state", () => {
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
       const [old] = kits;
-      await old!.privateState.save({ session: "old" });
+      await settled(old!.privateState.save({ session: "old" }));
 
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
         material: { token: "paired-again" },
@@ -274,14 +275,14 @@ describe("Scenario 13 — a capability's own state", () => {
       });
       const fresh = kits.at(-1)!;
       expect(fresh).not.toBe(old);
-      expect(await fresh.privateState.load()).toBeNull();
+      expect(await settled(fresh.privateState.load)).toBeNull();
 
       // The old capability's last save lands before and after the new one's.
-      await old!.privateState.save({ session: "old, stopping" });
-      expect(await fresh.privateState.load()).toBeNull();
-      await fresh.privateState.save({ session: "new" });
-      await old!.privateState.save({ session: "old, later still" });
-      expect(await fresh.privateState.load()).toEqual({ session: "new" });
+      await settled(old!.privateState.save({ session: "old, stopping" }));
+      expect(await settled(fresh.privateState.load)).toBeNull();
+      await settled(fresh.privateState.save({ session: "new" }));
+      await settled(old!.privateState.save({ session: "old, later still" }));
+      expect(await settled(fresh.privateState.load)).toEqual({ session: "new" });
     } finally {
       close();
     }
@@ -295,12 +296,12 @@ describe("Scenario 13 — a capability's own state", () => {
       registry.register(descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
-      await kits[0]!.privateState.save({ session: "moved-on" });
+      await settled(kits[0]!.privateState.save({ session: "moved-on" }));
 
       await registry.remove(conn.id);
-      await kits[0]!.privateState.save({ session: "late" });
+      await settled(kits[0]!.privateState.save({ session: "late" }));
 
-      expect(await kits[0]!.privateState.load()).toBeNull();
+      expect(await settled(kits[0]!.privateState.load)).toBeNull();
       expect(await ledger.get(conn.id)).toBeNull();
     } finally {
       close();

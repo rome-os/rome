@@ -1,7 +1,7 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
-import { Effect } from "effect";
+import { Effect, type Scope } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import type { ConnectOrigin } from "./connect-origins.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -10,6 +10,7 @@ import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
 import { runTalker, type Settled, settled } from "./actor/talker.js";
+import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
 import { type GrantAccount, type GrantValue, NO_GRANT, type PersistedCredential } from "./grant.js";
@@ -60,7 +61,6 @@ import type {
   LiveTalker,
   MailboxContents,
   MailboxDelivery,
-  MailboxRead,
   ProfileRecord,
   RuntimeKit,
   StreamFault,
@@ -127,6 +127,21 @@ function defaultSleep(ms: number): Promise<void> {
 /** Rehydrate a live Credential from a persisted envelope. */
 function fromPersisted(persisted: PersistedCredential): Credential {
   return { material: persisted.material.record, expiresAt: persisted.expiresAt };
+}
+
+type IngressHandler = Parameters<RuntimeKit["registerIngress"]>[0];
+type MailboxReader = Parameters<RuntimeKit["registerMailboxReader"]>[0];
+
+/** Keeps `value` under `key` until the scope closes, unless another took its
+ *  place. */
+function registered<K, V>(held: Map<K, V>, key: K, value: V) {
+  return Effect.acquireRelease(
+    Effect.sync(() => void held.set(key, value)),
+    () =>
+      Effect.sync(() => {
+        if (held.get(key) === value) held.delete(key);
+      }),
+  );
 }
 
 /** A capability's live epoch: the built instance plus the runtime-facing
@@ -220,11 +235,8 @@ export class ConnectionRegistry {
   private tickets = 0;
   /** Set by stopAll: commands are refused from then on. */
   private stopping = false;
-  private readonly ingressHandlers = new Map<ConnectionId, (input: unknown) => Promise<unknown>>();
-  private readonly mailboxReaders = new Map<
-    ConnectionId,
-    (request: MailboxDelivery) => Promise<MailboxRead>
-  >();
+  private readonly ingressHandlers = new Map<ConnectionId, IngressHandler>();
+  private readonly mailboxReaders = new Map<ConnectionId, MailboxReader>();
   private capabilityActivationPaused = false;
 
   constructor(deps: ConnectionRegistryDeps) {
@@ -774,23 +786,16 @@ export class ConnectionRegistry {
 
   registerIngress(
     connectionId: ConnectionId,
-    handler: (input: unknown) => Promise<unknown>,
-  ): () => void {
-    this.ingressHandlers.set(connectionId, handler);
-    return () => {
-      if (this.ingressHandlers.get(connectionId) === handler)
-        this.ingressHandlers.delete(connectionId);
-    };
+    handler: IngressHandler,
+  ): Effect.Effect<void, never, Scope.Scope> {
+    return registered(this.ingressHandlers, connectionId, handler);
   }
 
   registerMailboxReader(
     connectionId: ConnectionId,
-    read: (request: MailboxDelivery) => Promise<MailboxRead>,
-  ): () => void {
-    this.mailboxReaders.set(connectionId, read);
-    return () => {
-      if (this.mailboxReaders.get(connectionId) === read) this.mailboxReaders.delete(connectionId);
-    };
+    read: MailboxReader,
+  ): Effect.Effect<void, never, Scope.Scope> {
+    return registered(this.mailboxReaders, connectionId, read);
   }
 
   /**
@@ -807,7 +812,7 @@ export class ConnectionRegistry {
     if (!read) return null;
     const conn = this.connections.get(connectionId);
     if (!conn) throw new IngressUnavailable(connectionId);
-    const contents = await read(request);
+    const contents = await settled(read(request));
     if (typeof contents === "string") return contents;
     return conn.takeFromMailbox(contents);
   }
@@ -815,7 +820,7 @@ export class ConnectionRegistry {
   async ingest(connectionId: ConnectionId, input: unknown): Promise<unknown> {
     const handler = this.ingressHandlers.get(connectionId);
     if (!handler) throw new IngressUnavailable(connectionId);
-    return handler(input);
+    return settled(handler(input));
   }
 
   /** Fire every registered handler for a capability's fresh unlock epoch. */
@@ -1431,7 +1436,7 @@ class ConnectionImpl implements Connection {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
     if (!slot || !epoch) throw new IngressUnavailable(this.id);
-    for (const run of contents.events ?? []) await run();
+    for (const event of contents.events ?? []) await settled(event);
     const chats = new Map<string, Message[]>();
     for (const msg of contents.messages) {
       const chat = chats.get(msg.where.chatId);
@@ -1439,7 +1444,7 @@ class ConnectionImpl implements Connection {
       else chats.set(msg.where.chatId, [msg]);
     }
     // Every chat settles before the mailbox is answered.
-    const settled = await Promise.allSettled(
+    const delivered = await Promise.allSettled(
       [...chats].map(([chatId, messages]) =>
         this.afterChat(chatId, async () => {
           for (const msg of messages) {
@@ -1451,7 +1456,7 @@ class ConnectionImpl implements Connection {
         }),
       ),
     );
-    const failures = settled.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
+    const failures = delivered.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
     const failure = failures.find((err) => !(err instanceof DeliveryRefused));
     if (failure !== undefined) throw failure;
     return failures.length > 0 ? "not_yet" : "taken";
@@ -1575,8 +1580,8 @@ class ConnectionImpl implements Connection {
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {
-        load: () => this.store.privateStateOf(this.id, grantEpoch),
-        save: (state) => this.store.savePrivateState(this.id, grantEpoch, state),
+        load: promised(() => this.store.privateStateOf(this.id, grantEpoch)),
+        save: (state) => promised(() => this.store.savePrivateState(this.id, grantEpoch, state)),
       },
     };
   }

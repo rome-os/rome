@@ -404,18 +404,13 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                     Effect.sync(() => deps.claimMailbox?.()),
                     (release) => Effect.sync(() => release?.()),
                   );
-                  yield* Effect.acquireRelease(
-                    Effect.sync(() =>
-                      kit.registerMailboxReader((request) =>
-                        run(
-                          adapter.read(
-                            request.body ?? new Uint8Array(0),
-                            headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
-                          ),
-                        ),
+                  yield* kit.registerMailboxReader((request) =>
+                    call(
+                      adapter.read(
+                        request.body ?? new Uint8Array(0),
+                        headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
                       ),
                     ),
-                    (unregister) => Effect.sync(unregister),
                   );
                   scope = yield* Effect.scope;
                   yield* Effect.addFinalizer(() => Effect.sync(() => (scope = null)));

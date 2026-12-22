@@ -1,6 +1,6 @@
 import { SetupSession } from "../../setup/session.js";
 import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
-import { runSetup, driven } from "../../test-fixtures.js";
+import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import { Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -9,7 +9,6 @@ import { RomeCloudUnavailable, SlackRefused, SlackUnreachable, slackRefusal } fr
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import type { SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
-import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
   makeSlackAppDescriptor,
   makeSlackAppSetup,
@@ -100,29 +99,6 @@ function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
 }
 
 const MATERIAL = { teamId: "T_A", botUserId: "U_BOT", depositKey: "key-1" };
-
-function kit(overrides: Partial<RuntimeKit> = {}, kept: Record<string, string> | null = null) {
-  const persisted: Record<string, string>[] = [];
-  let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
-  const built: RuntimeKit = {
-    connectionId: "c1",
-    privateState: {
-      load: async () => kept,
-      save: async (state) => {
-        persisted.push(state);
-      },
-    },
-    registerMailboxReader: (read) => {
-      reader = read;
-      return () => {
-        reader = null;
-      };
-    },
-    registerIngress: () => () => {},
-    ...overrides,
-  };
-  return { kit: built, persisted, reader: () => reader };
-}
 
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -289,7 +265,7 @@ describe("the Slack app talker", () => {
     const postMessage = rs.fn(() => Effect.succeed({ ts: "3.0" }));
     const c = cloud({}, [[WORKSPACE]]);
     const d = descriptor({ api: fakeApi({ postMessage }), cloud: c });
-    const k = kit();
+    const k = fakeKit();
     const talker = driven(
       d.capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
@@ -342,19 +318,19 @@ describe("the Slack app talker", () => {
       threadTs: undefined,
     });
     await talker?.stop();
-    expect(k.reader()).toBeNull();
+    expect(k.reader()).toBeUndefined();
   });
 
   it("has the instance's mailbox drained while it runs, claimed once it reads frames", async () => {
     let claims = 0;
-    const k = kit();
+    const k = fakeKit();
     const ingressAtClaim: boolean[] = [];
     const talker = driven(
       descriptor({
         claimMailbox: () => {
           claims++;
           // The claim resumes a frame the drain held, which must find the reader.
-          ingressAtClaim.push(k.reader() !== null);
+          ingressAtClaim.push(k.reader() !== undefined);
           return () => {
             claims--;
           };
@@ -375,7 +351,7 @@ describe("the Slack app talker", () => {
     const c = cloud({
       connect: rs.fn(() => Effect.succeed({ depositKey: "key-2", workspaces: [WORKSPACE] })),
     });
-    const k = kit();
+    const k = fakeKit();
     const talker = driven(
       descriptor({ cloud: c }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
@@ -387,7 +363,7 @@ describe("the Slack app talker", () => {
       () => {},
     );
     await settle();
-    expect(k.persisted).toEqual([{ depositKey: "key-2" }]);
+    expect(k.saved).toEqual([{ depositKey: "key-2" }]);
     const body = new TextEncoder().encode(
       JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev2", event: {} }),
     );
@@ -403,7 +379,7 @@ describe("the Slack app talker", () => {
     const talker = driven(
       descriptor({ cloud: cloud({}, [[]]) }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
-        kit().kit,
+        fakeKit().kit,
       ),
     );
     const faults: unknown[] = [];
@@ -432,7 +408,7 @@ describe("the Slack app talker", () => {
           cloud: cloud({
             connect: rs.fn(() => Effect.fail(refusal)),
           }),
-        }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+        }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
       );
       const faults: unknown[] = [];
       talker?.start(
@@ -459,7 +435,7 @@ describe("the Slack app talker", () => {
               }),
             ),
         }),
-      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
     );
     const failed = await talker
       ?.send("D1" as never, { text: "hi" } as never)
@@ -474,7 +450,7 @@ describe("the Slack app talker", () => {
         Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
-    const k = kit();
+    const k = fakeKit();
     const talker = driven(
       descriptor({ cloud: c }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
@@ -488,7 +464,7 @@ describe("the Slack app talker", () => {
     );
     await settle();
     expect(faults).toEqual([]);
-    expect(k.persisted).toEqual([]);
+    expect(k.saved).toEqual([]);
   });
 
   it("checks deposits with the newest key it kept while the Worker is unreachable", async () => {
@@ -497,7 +473,7 @@ describe("the Slack app talker", () => {
         Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
-    const k = kit({}, { depositKey: "key-2" });
+    const k = fakeKit({ kept: { depositKey: "key-2" } });
     const talker = driven(
       descriptor({ cloud: c }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
@@ -523,7 +499,7 @@ describe("the Slack app talker", () => {
 
   it("checks the first deposit with the key it kept, without waiting for Rome Cloud", async () => {
     const c = cloud({ connect: rs.fn(() => Effect.never) });
-    const k = kit({}, { depositKey: "key-2" });
+    const k = fakeKit({ kept: { depositKey: "key-2" } });
     const talker = driven(
       descriptor({ cloud: c }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
@@ -552,7 +528,7 @@ describe("the Slack app talker", () => {
     const talker = driven(
       descriptor({ cloud: cloud({ connect }) }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
-        kit().kit,
+        fakeKit().kit,
       ),
     );
     talker?.start(
@@ -566,7 +542,7 @@ describe("the Slack app talker", () => {
 
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {
     const c = cloud();
-    const k = kit();
+    const k = fakeKit();
     const talker = driven(
       descriptor({ cloud: c }).capabilities.talker!.build(
         {
@@ -593,7 +569,7 @@ describe("the Slack app talker", () => {
     expect(faults[0]).toBeInstanceOf(CredentialRejected);
     expect(String((faults[0] as CredentialRejected).cause)).toContain(REAPPROVE_FOR_GATEWAY);
     expect(c.connect).not.toHaveBeenCalled();
-    expect(k.reader()).toBeNull();
+    expect(k.reader()).toBeUndefined();
     await expect(talker?.send("D1" as never, { text: "hi" } as never)).rejects.toBeInstanceOf(
       CredentialRejected,
     );
@@ -605,7 +581,7 @@ describe("the Slack app's channels in chat settings", () => {
     return driven(
       descriptor({ api: fakeApi({ memberChannels }) }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
-        kit().kit,
+        fakeKit().kit,
       ),
     );
   }
@@ -615,7 +591,7 @@ describe("the Slack app's channels in chat settings", () => {
     const talker = driven(
       descriptor({ api: fakeApi({ addReaction }) }).capabilities.talker!.build(
         { material: MATERIAL, expiresAt: "never" },
-        kit().kit,
+        fakeKit().kit,
       ),
     );
 
@@ -643,7 +619,7 @@ describe("the Slack app's channels in chat settings", () => {
         api: fakeApi({
           removeReaction: () => Effect.fail(slackRefusal("method_not_allowed")),
         }),
-      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
     );
 
     await expect(talker?.reactions?.remove("C_NEWS" as never, "1.0", "👀")).rejects.toThrow();
@@ -656,7 +632,7 @@ describe("the Slack app's channels in chat settings", () => {
         api: fakeApi({
           addReaction: () => Effect.fail(slackRefusal("token_revoked")),
         }),
-      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
     );
 
     await expect(talker?.reactions?.add("C_NEWS" as never, "1.0", "👀")).rejects.toBeInstanceOf(
@@ -680,7 +656,7 @@ describe("the Slack app's channels in chat settings", () => {
     expect(all?.conversations.map((each) => each.displayName)).toEqual(["#news", "#ops"]);
     expect(found?.conversations).toEqual([
       {
-        ref: { connectionId: "c1", chatId: "C_NEWS" },
+        ref: { connectionId: "conn-1", chatId: "C_NEWS" },
         connectionKind: "slack_app",
         service: "slack_app",
         kind: "channel",

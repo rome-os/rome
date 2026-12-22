@@ -358,13 +358,15 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           // the Worker gives it again on the next start, so a save that fails
           // loses nothing. A failure to reach the Worker keeps the newest key
           // known, which still checks what the mailbox holds.
-          const useCached = async () => {
-            const cached = await kit.privateState.load().catch(() => null);
-            if (typeof cached?.depositKey === "string" && cached.depositKey) {
-              depositKey = cached.depositKey;
-              adapter.setDepositKey(depositKey);
-            }
-          };
+          const useCached = kit.privateState.load.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((cached) => {
+              if (typeof cached?.depositKey === "string" && cached.depositKey) {
+                depositKey = cached.depositKey;
+                adapter.setDepositKey(depositKey);
+              }
+            }),
+          );
           const refresh = (rejected: TalkerEvents["rejected"]) =>
             Effect.gen(function* () {
               const depositUrl = yield* promised(() => deps.depositUrl());
@@ -380,11 +382,15 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               if (connected.depositKey === depositKey) return;
               depositKey = connected.depositKey;
               adapter.setDepositKey(depositKey);
-              void kit.privateState.save({ depositKey }).catch((error: unknown) => {
-                log.warn("could not keep the new Slack key; the next start asks again", {
-                  error: describe(error),
-                });
-              });
+              yield* kit.privateState.save({ depositKey }).pipe(
+                catchFailure((error) =>
+                  Effect.sync(() =>
+                    log.warn("could not keep the new Slack key; the next start asks again", {
+                      error: describe(error),
+                    }),
+                  ),
+                ),
+              );
             }).pipe(
               // This Rome's own token refused, or not linked: its link to Rome
               // Cloud, retried, never Slack needing approval again.
@@ -451,15 +457,12 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 );
                 // A frame read before the kept key is known would be checked
                 // with an older one; Rome Cloud's answer is not waited for.
-                const cached = useCached();
-                yield* Effect.acquireRelease(
-                  Effect.sync(() =>
-                    kit.registerMailboxReader(async (request) => {
-                      await cached;
-                      return adapter.read(request);
-                    }),
+                const cached = yield* Effect.cached(useCached);
+                yield* kit.registerMailboxReader((request) =>
+                  Effect.andThen(
+                    cached,
+                    promised(() => adapter.read(request)),
                   ),
-                  (unregister) => Effect.sync(unregister),
                 );
                 // Last, so the first frame the mailbox delivers finds the reader.
                 yield* Effect.acquireRelease(
@@ -468,10 +471,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 );
                 return yield* Effect.raceFirst(
                   Deferred.await(failed),
-                  Effect.promise(() => cached).pipe(
-                    Effect.andThen(refresh(rejected)),
-                    Effect.andThen(Effect.never),
-                  ),
+                  cached.pipe(Effect.andThen(refresh(rejected)), Effect.andThen(Effect.never)),
                 );
               }),
             send: (chatId, message) => promised(() => adapter.send(chatId, message)),

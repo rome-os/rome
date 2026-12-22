@@ -1,3 +1,4 @@
+import { settled } from "../../actor/talker.js";
 import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { ChatId } from "@rome-os/app-runtime";
@@ -57,7 +58,7 @@ function messagesOf(read: MailboxRead): Message[] {
 async function take(bot: DiscordAppAdapter, bytes: Uint8Array, signature: string) {
   const read = bot.read(bytes, signature);
   if (typeof read === "string") throw new Error(`read answered ${read}`);
-  for (const run of read.events ?? []) await run();
+  for (const event of read.events ?? []) await settled(event);
   return read.messages;
 }
 

@@ -17,7 +17,7 @@
 
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
 import { createTestDb } from "../../../test/db.js";
 import { installTestClock } from "../../../test/kit/index.js";
@@ -129,14 +129,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   start: () => void;
 } {
   const desc = makeTelegramUserDescriptor(deps);
-  const talker = driven(
-    desc.capabilities.talker!.build(validCred(), {
-      connectionId: "telegram-user-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    }),
-  );
+  const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -210,14 +203,7 @@ describe("telegram_user descriptor shape", () => {
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
     const desc = makeTelegramUserDescriptor();
-    const talker = driven(
-      desc.capabilities.talker!.build(validCred(), {
-        connectionId: "telegram-user-test",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      }),
-    );
+    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),
