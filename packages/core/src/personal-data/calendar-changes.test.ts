@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import type { FollowItem } from "../concierge/following.js";
 import { createTestDb, type TestDb } from "../test/db.js";
-import { eventIdsChangedBy, sendCalendarChanges } from "./calendar-changes.js";
+import { calendarEditsOf, type RomeEdit, sendCalendarChanges } from "./calendar-changes.js";
 import type { IngestEnvelope } from "./domain/ingest.js";
 import { PersonalDataRepository } from "./repository.js";
 import { APPLE_CALENDAR } from "./sources/apple-calendar.js";
@@ -52,7 +52,7 @@ describe("calendar changes", () => {
   let testDb: TestDb;
   let repo: PersonalDataRepository;
   let told: FollowItem[];
-  let byRome: Set<string>;
+  let edits: RomeEdit[];
   let refuse: boolean;
   let syncs: number;
 
@@ -60,7 +60,7 @@ describe("calendar changes", () => {
     testDb = createTestDb();
     repo = new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES);
     told = [];
-    byRome = new Set();
+    edits = [];
     refuse = false;
     syncs = 0;
   });
@@ -106,7 +106,7 @@ describe("calendar changes", () => {
             return items.length;
           },
         },
-        changedByRome: async () => byRome,
+        editsByRome: async () => edits,
       },
       APPLE_CALENDAR,
       envelope,
@@ -167,6 +167,8 @@ describe("calendar changes", () => {
     await sync([{ id: "a", at: 24 }]);
     const [item] = await sync([{ id: "a", at: 24, content: { status: "canceled" } }]);
     expect(item.kind).toBe("Calendar event canceled");
+    const renamed = { status: "canceled", title: "Canceled: a" };
+    expect(await sync([{ id: "a", at: 24, content: renamed }])).toEqual([]);
     expect(await sync([])).toEqual([]);
   });
 
@@ -174,24 +176,83 @@ describe("calendar changes", () => {
     await sync([{ id: "a", at: 24 }]);
     const [item] = await sync([]);
     expect(item.kind).toBe("Event no longer on the calendar");
-    expect(item.summary).toContain("more than 15 days ahead");
+    expect(item.summary).toContain("a date the phone had not synced before");
   });
 
-  it("leaves out events that are over, have no attendees or that Rome changed", async () => {
+  it("leaves out events that are over or have no attendees", async () => {
     const alone = { content: { attendees: undefined } };
     await sync([
       { id: "over", at: -5 },
       { id: "alone", at: 24, ...alone },
-      { id: "rome", at: 24 },
     ]);
-    byRome.add("rome");
     expect(
       await sync([
         { id: "over", at: -4 },
         { id: "alone", at: 25, ...alone },
-        { id: "rome", at: 25 },
       ]),
     ).toEqual([]);
+  });
+
+  it("tells of an event moved to a time that is already over", async () => {
+    await sync([{ id: "a", at: 8 }]);
+    expect(await sync([{ id: "a", at: -3 }])).toHaveLength(1);
+  });
+
+  it("leaves out what Rome changed of an event, and nothing else of it", async () => {
+    const daily = [24, 48, 72].map((at) => ({
+      id: "r",
+      at,
+      occurrence: at,
+      content: { occurrence: iso(NOW + at * HOUR) },
+    }));
+    await sync([...daily, { id: "a", at: 24 }, { id: "b", at: 24 }]);
+    edits = calendarEditsOf([
+      {
+        operation: "calendar.update_event",
+        // Without an offset, as the phone also takes it.
+        arguments: { id: "r", occurrence: "2026-11-18T09:00", start: "2026-11-18T10:00" },
+      },
+      { operation: "calendar.update_event", args: { id: "a", notes: "Bring the draft" } },
+      { operation: "calendar.delete_event", args: { id: "b" } },
+      { operation: "calendar.events", args: { id: "a" } },
+      null,
+    ]);
+    const moved = { ...daily[0], at: 25 };
+    expect(await sync([moved, daily[1], daily[2], { id: "a", at: 24 }])).toEqual([]);
+    const items = await sync([{ ...daily[0], at: 25 }, daily[1]]);
+    expect(items.map((item) => [item.title, item.kind])).toEqual(
+      expect.arrayContaining([
+        ["Event r", "Event no longer on the calendar"],
+        ["Event a", "Event no longer on the calendar"],
+      ]),
+    );
+  });
+
+  it("says which occurrence is gone when another of the series moved", async () => {
+    const at = [24, 48].map((hour) => ({ id: "r", at: hour, occurrence: hour }));
+    await sync(at);
+    const [item] = await sync([{ ...at[1], at: 50 }]);
+    expect(item.kind).toBe("Calendar event changed");
+    expect(item.summary).toContain("no longer on the calendar: Wed, Nov 18");
+  });
+
+  it("does not take two meetings of one title for one that moved", async () => {
+    await sync([{ id: "a", at: 24, content: { title: "1:1", attendees: ["Ana", "Me"] } }]);
+    const items = await sync([
+      { id: "b", at: 96, content: { title: "1:1", attendees: ["Bo", "Me"] } },
+    ]);
+    expect(items.map((item) => item.kind).sort()).toEqual([
+      "Event no longer on the calendar",
+      "New calendar event",
+    ]);
+  });
+
+  it("does not take a date the window reached for the new date of one gone", async () => {
+    const weekly = (weeks: number[]) =>
+      weeks.map((week) => ({ id: "r", at: 47 + week * 168, occurrence: 47 + week * 168 }));
+    await sync(weekly([0, 1]));
+    const [item] = await sync(weekly([1, 2]), { at: NOW + DAY, days: 1 });
+    expect(item.kind).toBe("Event no longer on the calendar");
   });
 
   it("tells nothing of an event that only came into the window", async () => {
@@ -228,13 +289,31 @@ describe("calendar changes", () => {
 
   it("tells nothing of daily all-day events when the phone changes zone overnight", async () => {
     const daily = (tz: string, midnight: number, from: number): Event[] =>
-      Array.from({ length: 23 }, (_, i) => {
+      Array.from({ length: 24 }, (_, i) => {
         const at = midnight + (from + i) * 24;
-        return { id: "d", at, hours: 23.99, occurrence: at, tz, content: { allDay: true } };
+        return { id: "d", at, hours: 24, occurrence: at, tz, content: { allDay: true } };
       });
     await sync(daily(TZ, -9, -7));
     const nextDay = { at: NOW + DAY, days: 1 };
     expect(await sync(daily("America/Denver", -10, -6), nextDay)).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
+  it("tells nothing of daily all-day events after a flight across the date line", async () => {
+    const daily = (tz: string, midnight: number): Event[] =>
+      Array.from({ length: 5 }, (_, i) => {
+        const at = midnight + (i + 1) * 24;
+        return { id: "d", at, hours: 24, occurrence: at, tz, content: { allDay: true } };
+      });
+    await sync(daily(TZ, -9));
+    // Midnight in Tokyo is 17 hours before midnight of the same date in Los Angeles.
+    expect(await sync(daily("Asia/Tokyo", -26))).toEqual([]);
+  });
+
+  it("gives an all-day event its own dates alone", async () => {
+    await sync([]);
+    const [item] = await sync([{ id: "d", at: 15, hours: 24, content: { allDay: true } }]);
+    expect(item.summary).toMatch(/^new: Wed, Nov 18, 2026, all day/);
   });
 
   it("tells what changed while the only phone did not sync for days", async () => {
@@ -345,14 +424,10 @@ describe("calendar changes", () => {
     );
   });
 
-  it("reads which events Rome changed from what it ran on a phone", () => {
-    expect(
-      eventIdsChangedBy([
-        { operation: "calendar.update_event", arguments: { id: "a" } },
-        { operation: "calendar.delete_event", args: { id: "b" } },
-        { operation: "calendar.events", arguments: { id: "c" } },
-        null,
-      ]),
-    ).toEqual(new Set(["a", "b"]));
+  it("tells from the older phone at once when sync is turned off on the newer one", async () => {
+    await sync([{ id: "a", at: 24 }], { origin: "old", at: NOW });
+    await sync([{ id: "a2", at: 24 }], { origin: "new", at: NOW + 60_000 });
+    repo.setState("apple_calendar", "new", "paused");
+    expect(await sync([{ id: "a", at: 25 }], { origin: "old", at: NOW + 120_000 })).toHaveLength(1);
   });
 });

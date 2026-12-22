@@ -60,6 +60,37 @@ describe("/personal-data routes", () => {
   const ingest = (body: unknown, cookie?: string | null) =>
     send("/personal-data/ingest", { method: "POST", body: JSON.stringify(body) }, cookie);
 
+  it("takes an origin's batches one at a time", async () => {
+    const steps: string[] = [];
+    const personalData = new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES);
+    const ordered = new Hono()
+      .use(
+        "*",
+        sessionActorMiddleware(testDb.db),
+        requireEntry(dashboardAccess, () => false),
+      )
+      .route(
+        "/",
+        personalDataRoutes({
+          personalData,
+          now: () => NOV_10 + 86_400_000,
+          beforeIngest: async (_source, envelope) => {
+            steps.push(`read ${envelope.batch.id}`);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            steps.push(`${personalData.ingests("apple_health", 9).length} stored`);
+          },
+        }),
+      );
+    const post = (id: string) =>
+      ordered.request("/personal-data/ingest", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: GUARDIAN_COOKIE },
+        body: JSON.stringify(batch(id, { upserts: [stepHour(NOV_10, 100)] })),
+      });
+    await Promise.all([post("b1"), post("b2")]);
+    expect(steps.map((step) => step.split(" ")[0])).toEqual(["read", "0", "read", "1"]);
+  });
+
   it("stores a batch only once what runs before it is done", async () => {
     const personalData = new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES);
     let fails = true;

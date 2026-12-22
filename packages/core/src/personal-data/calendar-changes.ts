@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { Following, FollowItem } from "../concierge/following.js";
 import { createLogger } from "../logger.js";
+import { fromWallClock, parseBound, wallClock } from "./domain/zoned-time.js";
 import { checkUpsert, type IngestEnvelope, snapshotWindow } from "./domain/ingest.js";
 import { typeSpec, type SourceSpec } from "./domain/source.js";
 import type { PersonalDataRepository, SnapshotRow } from "./repository.js";
@@ -30,8 +31,8 @@ type Span = Pick<SnapshotRow, "startAt" | "endAt">;
 export interface CalendarChangesDeps {
   personalData: Pick<PersonalDataRepository, "beforeSnapshot" | "newestOrigin">;
   following: Pick<Following, "register" | "send">;
-  /** The ids of the events Rome itself changed on a phone since `since`, epoch milliseconds. */
-  changedByRome(since: number): Promise<ReadonlySet<string>>;
+  /** What Rome itself changed on a phone's calendar in runs begun after `since`, epoch milliseconds. */
+  editsByRome(since: number): Promise<RomeEdit[]>;
 }
 
 /**
@@ -69,20 +70,58 @@ export function registerCalendar(following: Pick<Following, "register">): Promis
   });
 }
 
+/** One change Rome made to an event on a phone. */
+export interface RomeEdit {
+  eventId: string;
+  /** The original start of the one occurrence it changed, or of the first when `future`, as given to the phone. */
+  occurrence?: string;
+  future: boolean;
+  deleted: boolean;
+  fields: readonly Field[];
+}
+
 /**
- * The ids of the calendar events that runs of an operation on a device
- * changed, by the runs' arguments. An event Rome adds is not among them: it has
- * no attendees, so it is never told.
+ * The calendar edits among runs of an operation on a device, by the runs'
+ * arguments. An event Rome adds is not among them: it has no attendees, so it
+ * is never told.
  */
-export function eventIdsChangedBy(runs: readonly unknown[]): Set<string> {
-  const ids = runs.map((run) => {
+export function calendarEditsOf(runs: readonly unknown[]): RomeEdit[] {
+  return runs.flatMap((run) => {
     const { operation, arguments: given, args } = (run ?? {}) as Record<string, unknown>;
-    const id = ((given ?? args ?? {}) as Record<string, unknown>).id;
-    return operation === "calendar.update_event" || operation === "calendar.delete_event"
-      ? id
-      : undefined;
+    const edit = (given ?? args ?? {}) as Record<string, unknown>;
+    const deleted = operation === "calendar.delete_event";
+    if ((!deleted && operation !== "calendar.update_event") || typeof edit.id !== "string")
+      return [];
+    const fields: Field[] = [];
+    if (["start", "end", "allDay"].some((name) => edit[name] !== undefined)) fields.push("when");
+    if (edit.title !== undefined) fields.push("title");
+    if (edit.location !== undefined) fields.push("location");
+    return [
+      {
+        eventId: edit.id,
+        ...(typeof edit.occurrence === "string" ? { occurrence: edit.occurrence } : {}),
+        future: edit.future === true,
+        deleted,
+        fields,
+      },
+    ];
   });
-  return new Set(ids.filter((id) => typeof id === "string"));
+}
+
+/** Whether Rome's own edits account for all of a change. */
+function isByRome({ before, after }: Change, edits: readonly RomeEdit[]): boolean {
+  if (!before) return false;
+  const original = Date.parse(textOf(before, "occurrence"));
+  const own = edits.filter(({ eventId, occurrence, future }) => {
+    if (eventId !== eventIdOf(before)) return false;
+    if (occurrence === undefined) return true;
+    // Without an offset it is in the phone's own time zone.
+    const from = parseBound(occurrence, before.tz, false) ?? Number.NaN;
+    return future ? original >= from : original === from;
+  });
+  return after
+    ? changedFields(before, after).every((field) => own.some((edit) => edit.fields.includes(field)))
+    : own.some((edit) => edit.deleted);
 }
 
 async function itemsOf(
@@ -120,28 +159,39 @@ async function itemsOf(
 
   const stored = new Map(last.rows.map((row) => [row.key, row]));
   const changes: Change[] = [];
-  const added: SnapshotRow[] = [];
+  const unknown: SnapshotRow[] = [];
   for (const after of sent.values()) {
     const before = stored.get(after.key);
     if (before) changes.push({ before, after });
-    // One outside the last window was on the calendar all along, for all Rome knows.
-    // By its middle, since a phone in another time zone moves the edge by hours.
-    else if (inside(middleOf(after), last.window)) added.push(after);
+    else unknown.push(after);
   }
-  const gone = commits
+  const removed = commits
     ? last.rows.filter(
         (row) => !sent.has(row.key) && row.snapshotId !== snapshot.id && inside(row, commits),
       )
     : [];
+  // An all-day occurrence gets a new key in another time zone, and is the same one.
+  const same = (a: SnapshotRow, b: SnapshotRow) =>
+    eventIdOf(a) === eventIdOf(b) && changedFields(a, b).length === 0;
+  const gone = removed.filter((row) => !unknown.some((other) => same(row, other)));
+  // One outside the last window may have been on the calendar all along. It is
+  // not paired with one gone either: a series that loses an occurrence as the
+  // window reaches the next would read as moved.
+  const lastZone = last.rows.find((row) => row.snapshotId === last.window.id)?.tz;
+  const added = unknown.filter(
+    (row) =>
+      !removed.some((other) => same(row, other)) &&
+      inside(spanIn(row, lastZone ?? row.tz), last.window),
+  );
   changes.push(...pairMoved(gone, added));
 
-  const byRome = await deps.changedByRome(last.window.readAt);
+  const edits = await deps.editsByRome(last.window.readAt);
   const worth = changes.filter(
     (change) =>
       differs(change) &&
-      shown(change).endAt > receivedAt &&
+      [change.before, change.after].some((row) => row && row.endAt > receivedAt) &&
       [change.before, change.after].some((row) => row && peopleOf(row).length > 0) &&
-      !byRome.has(eventIdOf(change.before ?? shown(change))),
+      !isByRome(change, edits),
   );
   const groups = [
     ...groupBy(worth, (change) => eventIdOf(change.before ?? shown(change))).values(),
@@ -161,10 +211,13 @@ function groupBy<T>(items: readonly T[], nameOf: (item: T) => string): Map<strin
 const inside = (span: Span, window: Span) =>
   span.startAt < window.endAt && span.endAt > window.startAt;
 
-const middleOf = ({ startAt, endAt }: Span): Span => {
-  const middle = (startAt + endAt) / 2;
-  return { startAt: middle, endAt: middle };
-};
+/** When the row is, an all-day one as the same dates in `tz`. */
+function spanIn(row: SnapshotRow, tz: string): Span {
+  if (!isAllDay(row)) return row;
+  const { year, month, day } = wallClock(row.startAt, row.tz);
+  const startAt = fromWallClock(tz, year, month, day);
+  return { startAt, endAt: startAt + row.endAt - row.startAt };
+}
 
 const shown = (change: Change) => (change.after ?? change.before) as SnapshotRow;
 
@@ -184,7 +237,7 @@ const peopleOf = (row: SnapshotRow): string[] => {
  * A repeating event that moves gets new keys, since a key holds the
  * occurrence's original start, and editing it from one occurrence on gives it a
  * new id too. So an event gone and one added in the same sync are one that
- * moved when they share the id, or else the title and calendar. The closest
+ * moved when they share the id, or else the title, calendar and attendees. The closest
  * starts pair first: by order alone, one occurrence that moved across the
  * window's edge would give every later one the date of another.
  */
@@ -193,7 +246,7 @@ function pairMoved(gone: SnapshotRow[], added: SnapshotRow[]): Change[] {
   const after = new Set(added);
   const pairs: Change[] = [];
   const sameName = (row: SnapshotRow) =>
-    JSON.stringify([textOf(row, "title"), textOf(row, "calendar")]);
+    JSON.stringify([textOf(row, "title"), textOf(row, "calendar"), peopleOf(row)]);
   for (const nameOf of [eventIdOf, sameName]) {
     const named = groupBy([...after], nameOf);
     const near = [...before]
@@ -214,10 +267,11 @@ function pairMoved(gone: SnapshotRow[], added: SnapshotRow[]): Change[] {
 }
 
 const apart = ({ was, is }: { was: SnapshotRow; is: SnapshotRow }) =>
-  Math.abs(was.startAt - is.startAt);
+  Math.abs(spanIn(was, "UTC").startAt - spanIn(is, "UTC").startAt);
 
 const FIELDS = ["when", "title", "location", "status"] as const;
-type Facts = Record<(typeof FIELDS)[number], string>;
+type Field = (typeof FIELDS)[number];
+type Facts = Record<Field, string>;
 
 /**
  * What of an event counts as a change. The rest, such as the notes and the
@@ -243,6 +297,7 @@ function changedFields(before: SnapshotRow, after: SnapshotRow) {
 function differs({ before, after }: Change): boolean {
   if (!before) return !canceled(after);
   if (!after) return !canceled(before);
+  if (canceled(before) && canceled(after)) return false;
   return changedFields(before, after).length > 0;
 }
 
@@ -258,12 +313,15 @@ function whenOf(row: SnapshotRow): string {
     day: "numeric",
     ...(allDay ? {} : { hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
   });
-  return format.formatRange(row.startAt, row.endAt) + (allDay ? ", all day" : "");
+  // An all-day event can end at the next midnight, which is not one of its dates.
+  const endAt = allDay ? Math.max(row.startAt, row.endAt - 1) : row.endAt;
+  return format.formatRange(row.startAt, endAt) + (allDay ? ", all day" : "");
 }
 
 function lineOf(change: Change): string {
   const { before, after } = change;
-  if (!before || !after) return whenOf(shown(change));
+  if (!before) return `new: ${whenOf(shown(change))}`;
+  if (!after) return `no longer on the calendar: ${whenOf(before)}`;
   const fields = changedFields(before, after);
   const [was, is] = [before, after].map((row) => ({ ...factsOf(row), when: whenOf(row) }));
   return [
@@ -299,7 +357,7 @@ function itemOf(id: string, group: Change[]): FollowItem {
       ...(location ? [`Location: ${location}`] : []),
       `With: ${[...people.slice(0, MAX_PEOPLE), ...more(people.length, MAX_PEOPLE, "people")].join(", ")}`,
       ...(kind === "Event no longer on the calendar"
-        ? ["It was deleted, or moved to a date more than 15 days ahead"]
+        ? ["It was deleted, or moved to a date the phone had not synced before"]
         : []),
     ].join("\n"),
     addressedTo: "direct",

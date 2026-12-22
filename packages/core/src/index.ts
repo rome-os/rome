@@ -294,7 +294,7 @@ import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import {
-  eventIdsChangedBy,
+  calendarEditsOf,
   registerCalendar,
   sendCalendarChanges,
 } from "./personal-data/calendar-changes.js";
@@ -3484,8 +3484,8 @@ async function main() {
           {
             personalData: personalDataRepo,
             following,
-            changedByRome: async (since) =>
-              eventIdsChangedBy(
+            editsByRome: async (since) =>
+              calendarEditsOf(
                 await actionExecutionsRepo.argsOfSucceeded(
                   ["system:run_on_device", "core:device_run"],
                   new Date(since),

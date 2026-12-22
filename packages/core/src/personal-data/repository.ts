@@ -406,10 +406,12 @@ export class PersonalDataRepository {
       .where(
         and(
           eq(personalDataSources.source, source),
-          ne(personalDataSources.state, "off"),
           or(
             eq(personalDataSources.origin, syncing),
-            gte(personalDataSources.lastSyncAt, at - IN_USE_MS),
+            and(
+              eq(personalDataSources.state, "active"),
+              gte(personalDataSources.lastSyncAt, at - IN_USE_MS),
+            ),
           ),
         ),
       )

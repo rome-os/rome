@@ -177,14 +177,16 @@ export class ActionExecutionsRepository {
     });
   }
 
-  /** The arguments of each run of `actionNames` that succeeded since `since`. */
+  /** The arguments of each run of `actionNames` that began after `since` and succeeded. */
   async argsOfSucceeded(actionNames: string[], since: Date): Promise<unknown[]> {
     const rows = await this.db
       .select({ args: actionExecutions.args })
       .from(actionExecutions)
       .where(
         and(
+          // Says no more than the next line, but has an index.
           gte(actionExecutions.finishedAt, since),
+          gt(actionExecutions.startedAt, since),
           inArray(actionExecutions.actionName, actionNames),
           eq(actionExecutions.status, "success"),
         ),

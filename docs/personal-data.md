@@ -94,11 +94,11 @@ Following tells the guardian of an event that is new, moved, renamed or canceled
 - **Following keeps the changes before the store applies the batch.** A batch whose changes could not be kept is refused, and the phone sends the calendar again. A change keeps its item id until the snapshot commits, so sending it again tells nothing twice.
 - **Title, start, end, location and status decide whether an event changed.** The content hash does not: the phone lists the same attendees in another order at each sync. All-day events compare by date, so a phone in another time zone changes nothing.
 - **An event is new only when it lies inside the last committed window.** The first sync, and events the window reaches as the days pass, tell nothing.
-- **An event gone from the window is said to be gone, not canceled.** It may have moved past the window's end. One gone and one added in the same sync are one event that moved when they share the event id, or else the title and calendar, the closest starts first. A repeating event that moves gets new keys, which would otherwise read as canceled and new.
-- **Only events with attendees that are not over are told,** and none Rome itself changed on the phone. The phone does not send who made a change, so one the guardian made there is told too.
+- **An event gone from the window is said to be gone, not canceled.** It may have moved to a date the phone had not synced before. One gone and one added in the same sync are one event that moved when they share the event id, or else the title, calendar and attendees, the closest starts first. A repeating event that moves gets new keys, which would otherwise read as canceled and new.
+- **Only events with attendees that are not over are told,** and no change that Rome itself made on the phone since the last sync. What someone else changed of the same event is told. The phone does not send who made a change, so one the guardian made there is told too.
 - **More than five events changed in one sync become one item,** since a calendar was likely turned on or off.
-- **One phone is told from:** of the one syncing now and those that synced in the last two days, the one that began to sync last.
-- **Each batch is compared alone.** In a sync of several batches, an event that moved from one batch's part to another's can be told as gone and as new.
+- **One phone is told from:** of the one syncing now and the active ones that synced in the last two days, the one that began to sync last.
+- **An origin's batches are compared and stored one at a time, each alone.** In a sync of several batches, an event that moved from one batch's part to another's can be told as gone and as new.
 
 A change triage finds unimportant is not told, and a brief does not say that an event was canceled or moved: it lists the day's events as they are now.
 
