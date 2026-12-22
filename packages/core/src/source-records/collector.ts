@@ -35,11 +35,13 @@ export async function collectMail(
   event: Event,
 ): Promise<DeliveryAnswer> {
   const kind = event.topic === MAIL_TOPICS.google ? "google" : "microsoft";
-  const { messageId, emailAddress } = event.data;
+  const { messageId, emailAddress, connectionId } = event.data;
   if (typeof messageId !== "string" || typeof emailAddress !== "string" || !emailAddress.trim())
     return "rejected";
   const account = emailAddress.trim().toLowerCase();
-  const connection = connections.all().find((c) => c.connectionKind === kind && c.state());
+  const connected = connections.all().filter((c) => c.connectionKind === kind && c.state());
+  // One raised before events said their connection is of the kind's only one.
+  const connection = connectionId ? connected.find((c) => c.id === connectionId) : connected[0];
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (!connection) return "not_yet";
   const notCollected = (reason: string): DeliveryAnswer => {

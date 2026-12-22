@@ -214,9 +214,9 @@ export function settingOfItem(
   const own = mine?.[`${item.source}:${item.target}`];
   if (own) return own;
   const setting = mine?.[item.source];
-  return !setting?.target || setting.target.toLowerCase() === item.target.toLowerCase()
-    ? setting
-    : undefined;
+  // A source with several accounts names them all.
+  const accounts = setting?.target?.toLowerCase().split(", ");
+  return !accounts || accounts.includes(item.target.toLowerCase()) ? setting : undefined;
 }
 
 /** Reads what is stored. Follows kept in the older form are read as settings, and nothing is written. */

@@ -44,6 +44,7 @@ export async function oneGmail(
     } as unknown as ConnectionRegistry,
     actions,
     names: { claim: () => "gmail", releaseExcept: () => {} },
+    publish: () => {},
     claimApproval,
   });
   registerOldNames(

@@ -23,7 +23,7 @@ import type {
   NeededSetting,
 } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
-import type { ConnectorTool, ToolResult } from "./connectors/tool.js";
+import type { ConnectorEventType, ConnectorTool, ToolResult } from "./connectors/tool.js";
 import type { Message } from "./message.js";
 import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -640,6 +640,8 @@ export interface ConnectionDescriptor {
         connectionId: ConnectionId;
         profile: ProfileRecord;
       }): readonly ConnectorTool[];
+      /** What Rome can hear of from an account. */
+      events?: readonly ConnectorEventType[];
       /** Static discovery contract for App SDK operations. Required when any
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];

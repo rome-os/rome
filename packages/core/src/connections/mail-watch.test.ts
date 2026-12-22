@@ -104,8 +104,12 @@ function setup(
       return () => void held.now--;
     },
     transaction: (write) => void test.db.transaction(write),
-    publish: ({ name, source, id, payload }) =>
-      void events.publish(name, { id, publisher: source, data: payload }),
+    publish: (connectionId, { id, data }) =>
+      void events.publish(MAIL_TOPICS.google, {
+        id,
+        publisher: "connector",
+        data: { ...data, connectionId },
+      }),
     bearer: async () => (options.bearer === undefined ? "instance-token" : options.bearer),
     fetchImpl: fetchImpl as unknown as typeof fetch,
   });
@@ -120,7 +124,7 @@ function setup(
     fetchImpl,
     held,
     told,
-    kept: () => store.get("google"),
+    kept: () => store.list("google")[0],
     watched: () => invoke.mock.calls.filter(([call]) => call.operation === "watch"),
     reads: () =>
       invoke.mock.calls.flatMap(([call]) => (call.operation === "read" ? [call.input] : [])),
@@ -141,6 +145,7 @@ describe("a request of the gateway", () => {
         topic: "provider:event:google.gmail_new_message",
         publisher: "connector",
         data: {
+          connectionId: "google-1",
           emailAddress: ME,
           messageId: "m1",
           threadId: "t-m1",
@@ -463,7 +468,7 @@ it("keeps what Outlook needs to renew its subscription, and sends it back", asyn
     clientState: "state-1",
     notificationUrl: "https://microsoft.gateway.test/n",
   };
-  expect(store.get("microsoft")).toMatchObject({
+  expect(store.list("microsoft")[0]).toMatchObject({
     mailbox: "box-1",
     emailAddress: ME,
     subscription,
@@ -473,4 +478,48 @@ it("keeps what Outlook needs to renew its subscription, and sends it back", asyn
   expect(invoke.mock.calls.filter(([c]) => c.operation === "watch")[1]![0].input).toMatchObject(
     subscription,
   );
+});
+
+it("watches two mailboxes at once, and tells which one new mail came to", async () => {
+  const store = new MailWatches(test.db);
+  const mailbox = (id: string, address: string) => ({
+    id,
+    state: () => "working" as const,
+    act: {
+      invoke: async ({ operation }: { operation: string }) =>
+        operation === "watch"
+          ? { ok: true, emailAddress: address, historyId: "10" }
+          : { status: 200, data: { history: [added(`new-at-${id}`)], historyId: "15" } },
+    },
+  });
+  const connections = [mailbox("work", "work@example.com"), mailbox("home", "home@example.com")];
+  const told: unknown[] = [];
+  const watch = createMailWatch(gmailWatch, {
+    gatewayUrl: GATEWAY,
+    connections: {
+      find: () => connections as never,
+      grantOf: async () => ({ profile: { scopes: [READ] } }) as never,
+    },
+    store,
+    endpointUrl: async () => ENDPOINT,
+    claimMailbox: () => () => {},
+    transaction: (write) => void test.db.transaction(write),
+    publish: (connectionId, { data }) => void told.push([connectionId, data.emailAddress]),
+    bearer: async () => "instance-token",
+    fetchImpl: (async () => Response.json({})) as unknown as typeof fetch,
+  });
+  watch.start();
+  expect(await watch.ensure(false)).toEqual({ ok: true, subscription: "created" });
+  expect(await watch.status()).toEqual({
+    status: "ready",
+    account: "work@example.com, home@example.com",
+  });
+  const secret = store.list("google").find(({ connectionId }) => connectionId === "work")!.secret;
+  expect(await watch.receive(signed({ emailAddress: "work@example.com" }, secret))).toBe("taken");
+  expect(told).toEqual([["work", "work@example.com"]]);
+  // Disconnecting one leaves the other watched.
+  connections.shift();
+  await watch.check();
+  expect(store.list("google").map(({ connectionId }) => connectionId)).toEqual(["home"]);
+  watch.stop();
 });

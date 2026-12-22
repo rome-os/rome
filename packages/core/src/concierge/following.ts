@@ -436,9 +436,11 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     const input: TriageInput = {
       // Triage judges the event, never whose follow it came through.
       events: events.map(({ owner: _owner, ...event }) => event),
-      accounts: [...new Map(events.map((e) => [e.source, e.account])).entries()].map(
-        ([source, account]) => ({ source, account }),
-      ),
+      accounts: [
+        ...new Map(
+          events.map(({ source, account }) => [`${source}:${account}`, { source, account }]),
+        ).values(),
+      ],
       follows: [...behind.values()].flatMap(({ source, target }) => {
         const setting = settingOfItem(follows, owner, { source, target });
         return setting

@@ -13,7 +13,12 @@ import { connectionRequiredError } from "../connection-required.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { Connection } from "../types.js";
 import type { ConnectorNames } from "./names.js";
-import { CALL_TIMEOUT_MS, type ConnectorTool, type ToolResult } from "./tool.js";
+import {
+  CALL_TIMEOUT_MS,
+  type ConnectorEvent,
+  type ConnectorTool,
+  type ToolResult,
+} from "./tool.js";
 
 const log = createLogger("connectors");
 
@@ -31,9 +36,11 @@ export interface Connector {
 }
 
 export interface ConnectorsDeps {
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "grantOf">;
+  registry: Pick<ConnectionRegistry, "all" | "get" | "getDescriptor" | "grantOf">;
   actions: Pick<ActionRegistry, "register" | "get"> & { unregister(name: string): boolean };
   names: Pick<ConnectorNames, "claim" | "releaseExcept">;
+  /** Publishes in the transaction that is open. */
+  publish(event: { name: string; id: string; payload: Record<string, unknown> }): void;
   /** Spends an approval on one exact call. False when it covers no such call or is spent. */
   claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
 }
@@ -85,6 +92,17 @@ export class Connectors {
     return this.#toolNames.has(name)
       ? this.#connectors.get(name.slice(0, name.indexOf(":")))
       : undefined;
+  }
+
+  /** Publishes what an account's service told of, with the connection it came
+   *  through, so whoever hears it can tell which account it is about. */
+  raise(connectionId: string, { name, id, data }: ConnectorEvent): void {
+    const { registry, publish } = this.deps;
+    const type = registry
+      .getDescriptor(registry.get(connectionId).connectionKind)
+      ?.capabilities.actor?.events?.find((each) => each.name === name);
+    if (!type) throw new Error(`the service declares no event "${name}"`);
+    publish({ name: type.topic, id, payload: { ...data, connectionId } });
   }
 
   /** How long a caller waits for action `name`. An older name stands for any

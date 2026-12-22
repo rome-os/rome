@@ -20,7 +20,8 @@
 
 import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
-import type { ConnectorTool } from "../connectors/tool.js";
+import type { ConnectorEventType, ConnectorTool } from "../connectors/tool.js";
+import { MAIL_TOPICS, type MailKind, NEW_MAIL } from "../mail-watch.js";
 import { GMAIL_TOOLS } from "../gmail/tools.js";
 import { createGmailActor } from "../gmail/api.js";
 import { GMAIL_READ_SCOPE } from "../gmail/schemas.js";
@@ -274,6 +275,16 @@ const TOOLS: Partial<Record<OAuthProvider, readonly ConnectorTool[]>> = {
   google: GMAIL_TOOLS,
 };
 
+const newMail = (kind: MailKind) => [
+  { name: NEW_MAIL, description: "A new mail in the inbox.", topic: MAIL_TOPICS[kind] },
+];
+
+/** What Rome can hear of from an account of each provider. */
+const EVENTS: Partial<Record<OAuthProvider, readonly ConnectorEventType[]>> = {
+  google: newMail("google"),
+  microsoft: newMail("microsoft"),
+};
+
 /** Human-facing provider labels for the setup's success view. */
 const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   github: "GitHub",
@@ -442,6 +453,7 @@ export function makeOAuthProviderDescriptor(
         build: CORE_ONLY_ACTORS[provider],
         pulls: PULLS[provider],
         ...(tools ? { tools: () => tools } : {}),
+        events: EVENTS[provider],
       },
     },
   };

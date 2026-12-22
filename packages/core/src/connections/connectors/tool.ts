@@ -30,6 +30,23 @@ export interface ConnectorTool {
   timeoutMs?: number;
 }
 
+/** An event a service can raise, in the shape MCP's events extension lists them. */
+export interface ConnectorEventType {
+  name: string;
+  description: string;
+  /** The topic Rome publishes it on, which reminders and routines name. */
+  topic: string;
+}
+
+/** Something that happened in the account. */
+export interface ConnectorEvent {
+  /** One of the service's event types. */
+  name: string;
+  /** The same each time the service tells of it. */
+  id: string;
+  data: Record<string, unknown>;
+}
+
 /** A tool may read before it writes: two 30-second requests. */
 export const CALL_TIMEOUT_MS = 65_000;
 

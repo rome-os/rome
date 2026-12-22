@@ -1,4 +1,4 @@
-// Watching the connected mailbox of a kind for new mail. Rome Cloud's gateway
+// Watching the connected mailboxes of a kind for new mail, each by itself. Rome Cloud's gateway
 // for the kind says in the relay mailbox that a mailbox changed, and not what
 // changed. So each request, and each check, reads from where the last read
 // stopped, and the events are kept in one transaction with the new position: a
@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cloudBearer } from "../instance/instance-identity.js";
 import { createLogger } from "../logger.js";
+import type { ConnectorEvent } from "./connectors/tool.js";
 import { headerOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Actor } from "./types.js";
@@ -23,6 +24,9 @@ export const MAIL_TOPICS: Record<MailKind, string> = {
   microsoft: "provider:event:microsoft.outlook_new_message",
 };
 
+/** The event a new mail raises, as the kinds' descriptors declare it. */
+export const NEW_MAIL = "new_mail";
+
 /** The Connector's id. Routines can match an event's publisher, so it is part of the topic's contract. */
 export const MAIL_PUBLISHER = "connector";
 
@@ -33,7 +37,7 @@ const GATEWAY_TIMEOUT_MS = 30_000;
 /** Pages read in one go. The next request or check reads on. */
 const MAX_PAGES = 50;
 
-/** What is kept of a kind's one watched mailbox. */
+/** What is kept of one watched mailbox. */
 export interface MailWatchState<Position = unknown> {
   connectionId: string;
   /** How the gateway names the mailbox, in lower case. */
@@ -47,9 +51,10 @@ export interface MailWatchState<Position = unknown> {
 }
 
 export interface MailWatchStore {
-  get(kind: MailKind): MailWatchState | undefined;
+  list(kind: MailKind): MailWatchState[];
+  /** Keeps the one state of its connection. */
   put(kind: MailKind, state: MailWatchState): void;
-  remove(kind: MailKind): void;
+  remove(kind: MailKind, connectionId: string): void;
 }
 
 /** New mail that one page of changes told of, and where to read on after it. */
@@ -97,12 +102,7 @@ export interface MailWatchDeps {
   /** Runs `write` in one transaction. */
   transaction(write: () => void): void;
   /** Publishes in the transaction that is open. */
-  publish(event: {
-    name: string;
-    source: string;
-    id: string;
-    payload: Record<string, unknown>;
-  }): void;
+  publish(connectionId: string, event: ConnectorEvent): void;
   bearer?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -138,35 +138,35 @@ function signedWith(secret: string, body: Uint8Array, signature: string | undefi
   return timingSafeEqual(expected, Buffer.from(signature, "hex"));
 }
 
-/** Create it at boot: what it publishes reaches routines in the async context it is created in. */
-export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: MailWatchDeps) {
+/** Runs a task after those before it, for no caller. */
+type InTurn = <T>(task: () => Promise<T>) => Promise<T>;
+
+/** Watches the mailbox of one connection. */
+function watchMailbox<Position>(
+  own: MailWatchKind<Position>,
+  deps: MailWatchDeps,
+  connectionId: string,
+  inTurn: InTurn,
+  isStarted: () => boolean,
+) {
   const { kind, label, code } = own;
   const { store } = deps;
   const bearer = deps.bearer ?? cloudBearer;
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   const now = deps.now ?? (() => Date.now());
-  const stateOf = () => store.get(kind) as MailWatchState<Position> | undefined;
+  const stateOf = () =>
+    store.list(kind).find((state) => state.connectionId === connectionId) as
+      | MailWatchState<Position>
+      | undefined;
 
-  let started = false;
-  let timers: ReturnType<typeof setTimeout>[] = [];
   let release: (() => void) | undefined;
   /** Holds the relay mailbox while there is a mailbox to hear of. */
   const claim = () => {
-    if (started && stateOf()) release ??= deps.claimMailbox();
+    if (isStarted() && stateOf()) release ??= deps.claimMailbox();
     else {
       release?.();
       release = undefined;
     }
-  };
-
-  // Everything that moves the position or changes the watch takes turns, and runs
-  // for no caller: a wait's agent turn must not carry on into the routines it wakes.
-  const outside = AsyncLocalStorage.snapshot();
-  let queue: Promise<unknown> = Promise.resolve();
-  const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
-    const next = outside(() => queue.then(task));
-    queue = next.catch(() => undefined);
-    return next;
   };
 
   const broken = (why = `${label} needs reconnecting`) =>
@@ -204,16 +204,18 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
   };
 
   /** The connected mailbox. Throws a {@link Refused} when there is none to read. */
-  const connected = async (): Promise<{ connectionId: string; act: Actor }> => {
-    const [connection, another] = deps.connections.find(kind).filter((c) => c.state() !== null);
+  const connected = async (): Promise<Actor> => {
+    const connection = deps.connections
+      .find(kind)
+      .find(({ id, state }) => id === connectionId && state() !== null);
     if (!connection) throw new Refused(`${code}_not_connected: ${label} is not connected.`, true);
-    const { id: connectionId, act } = connection;
-    if (another || connection.state() !== "working" || !act) throw broken();
+    const { act } = connection;
+    if (connection.state() !== "working" || !act) throw broken();
     if (!own.granted((await deps.connections.grantOf(connectionId))?.profile?.scopes))
       throw new Refused(
         `${code}_not_connected: ${label} is connected without read permission. Ask the guardian to reconnect ${label} to grant it.`,
       );
-    return { connectionId, act };
+    return act;
   };
 
   /** The Actor's `watch`: the connection's token stays there. */
@@ -240,6 +242,9 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
   /** Has the gateway pass a mailbox's changes on no more. The service's own watch
    *  lapses by itself: another Rome on the same mailbox may share it. */
   const stopAtGateway = async (mailbox: string): Promise<void> => {
+    // The mailbox was connected again, and its new connection hears of it now.
+    if (store.list(kind).some((s) => s.connectionId !== connectionId && s.mailbox === mailbox))
+      return;
     try {
       const instanceToken = await bearer();
       if (!instanceToken) throw new Error("not linked to Rome Cloud");
@@ -262,7 +267,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
 
   /** Starts the watch, or renews it, with the address the relay mailbox has now. */
   const subscribe = async (): Promise<"created" | "existing"> => {
-    const { connectionId, act } = await connected();
+    const act = await connected();
     const depositUrl = await deps.endpointUrl();
     if (!depositUrl) throw new Refused(NO_RELAY);
     const before = stateOf();
@@ -271,7 +276,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     const watched = await callWatch(act, { depositUrl, depositSecret, ...before?.subscription });
     const { mailbox } = watched;
     if (before && before.mailbox !== mailbox) await stopAtGateway(before.mailbox);
-    const same = before?.mailbox === mailbox && before.connectionId === connectionId;
+    const same = before?.mailbox === mailbox;
     store.put(kind, {
       connectionId,
       mailbox,
@@ -286,10 +291,9 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
 
   /** Publishes what is new since the last read. Throws when it cannot be read. */
   const readNew = async (): Promise<void> => {
-    const { connectionId, act } = await connected();
+    const act = await connected();
     const state = stateOf();
-    // A position means nothing to another connection, which may reach another mailbox.
-    if (state?.connectionId !== connectionId) return;
+    if (!state) return;
     const read: MailRead = async (path, query) => {
       const { status, data } = (await act.invoke({
         operation: "read",
@@ -302,11 +306,10 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     for await (const { mails, position } of own.changes(read, state.position, now())) {
       deps.transaction(() => {
         for (const mail of mails) {
-          deps.publish({
-            name: MAIL_TOPICS[kind],
-            source: MAIL_PUBLISHER,
+          deps.publish(connectionId, {
+            name: NEW_MAIL,
             id: `${kind}:${mailbox}:${mail.messageId}`,
-            payload: { [own.mailboxField]: mailbox, emailAddress, ...mail },
+            data: { [own.mailboxField]: mailbox, emailAddress, ...mail },
           });
         }
         store.put(kind, { ...state, position });
@@ -319,7 +322,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
   /** Renews the watch, and reads what no request told of. Ends it once nothing is connected. */
   const check = () =>
     inTurn(async () => {
-      if (!started) return;
+      if (!isStarted()) return;
       try {
         // A gateway that cannot renew may announce nothing either, so the read matters more then.
         await subscribe().catch((error: unknown) => {
@@ -332,46 +335,30 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
         if (error instanceof Refused && error.gone) {
           if (!state) return;
           await stopAtGateway(state.mailbox);
-          store.remove(kind);
+          store.remove(kind, connectionId);
           claim();
         } else log.warn("mail not read", { kind, error: messageOf(error) });
       }
     });
 
-  let address: { connectionId: string; of: string } | undefined;
-  const accountOf = async ({ connectionId, act }: { connectionId: string; act: Actor }) => {
+  let address: string | undefined;
+  const accountOf = async (act: Actor) => {
     const state = stateOf();
-    if (state?.connectionId === connectionId) return state.emailAddress;
-    if (address?.connectionId !== connectionId) {
+    if (state) return state.emailAddress;
+    if (!address) {
       const { data } = (await act.invoke({
         operation: "read",
         input: { path: own.profile.path },
       })) as { data: unknown };
       const of = own.profile.address(data);
       if (!of) throw new Error(`${label} did not say which mailbox is connected.`);
-      address = { connectionId, of: of.toLowerCase() };
+      address = of.toLowerCase();
     }
-    return address.of;
+    return address;
   };
 
   return {
-    kind,
-    label,
-    topic: MAIL_TOPICS[kind],
-
-    /** Call it once routines listen: a mail read before that would reach none of them. */
-    start(): void {
-      started = true;
-      claim();
-      const first = setTimeout(check, FIRST_CHECK_MS);
-      const every = setInterval(check, CHECK_INTERVAL_MS);
-      timers = [first, every];
-      for (const timer of timers) timer.unref?.();
-    },
-    stop(): void {
-      started = false;
-      for (const timer of timers) clearTimeout(timer);
-    },
+    claim,
 
     /** For a connection that was made, fixed or removed. */
     check,
@@ -380,7 +367,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     async ensure(dryRun: boolean): Promise<MailWatchAnswer> {
       try {
         if (dryRun) {
-          const { act } = await connected();
+          const act = await connected();
           if (!(await deps.endpointUrl())) throw new Refused(NO_RELAY);
           const { mailbox } = await callWatch(act, { dryRun: true });
           return {
@@ -420,21 +407,19 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
       }
     },
 
+    /** Whether the gateway signed a request with this mailbox's secret. */
+    signed(bytes: Uint8Array, signature: string | undefined): boolean {
+      const state = stateOf();
+      return state !== undefined && signedWith(state.secret, bytes, signature);
+    },
+
     /**
-     * Takes one request of the gateway. The relay mailbox holds the requests
+     * Takes one request of the gateway, already known to be signed. The relay mailbox holds the requests
      * behind one it sends again, so only a read that may work in seconds asks
      * for that. What is missed otherwise is read by the next request or check.
      */
-    async receive({ headers, body }: MailboxDelivery): Promise<MailboxAnswer> {
-      if (!started) return "not_yet";
+    async receive(bytes: Uint8Array): Promise<MailboxAnswer> {
       return inTurn(async () => {
-        const state = stateOf();
-        if (!state) return "taken";
-        const bytes = body ?? new Uint8Array(0);
-        if (!signedWith(state.secret, bytes, headerOf(headers, own.signatureHeader))) {
-          log.warn("mail watch request with a bad signature", { kind });
-          return "rejected";
-        }
         let request: { resubscribe?: unknown } | null;
         try {
           request = JSON.parse(new TextDecoder().decode(bytes)) as typeof request;
@@ -442,9 +427,9 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
           return "rejected";
         }
         try {
-          const { connectionId } = await connected();
-          // Graph wants the subscription renewed, or the mailbox was connected again.
-          if (request?.resubscribe === true || connectionId !== state.connectionId)
+          await connected();
+          // Graph wants the subscription renewed.
+          if (request?.resubscribe === true)
             await subscribe().catch((error: unknown) =>
               log.warn("mail watch not renewed", { kind, error: messageOf(error) }),
             );
@@ -459,6 +444,105 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
           );
         }
       });
+    },
+  };
+}
+
+/** Create it at boot: what it publishes reaches routines in the async context it is created in. */
+export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: MailWatchDeps) {
+  const { kind, label, code } = own;
+  let started = false;
+  let timers: ReturnType<typeof setTimeout>[] = [];
+
+  // Everything that moves a position or changes a watch takes turns, and runs
+  // for no caller: a wait's agent turn must not carry on into the routines it wakes.
+  const outside = AsyncLocalStorage.snapshot();
+  let queue: Promise<unknown> = Promise.resolve();
+  const inTurn: InTurn = (task) => {
+    const next = outside(() => queue.then(task));
+    queue = next.catch(() => undefined);
+    return next;
+  };
+
+  type Mailbox = ReturnType<typeof watchMailbox<Position>>;
+  const mailboxes = new Map<string, Mailbox>();
+  const mailboxOf = (connectionId: string): Mailbox => {
+    const known = mailboxes.get(connectionId);
+    if (known) return known;
+    const mailbox = watchMailbox(own, deps, connectionId, inTurn, () => started);
+    mailboxes.set(connectionId, mailbox);
+    return mailbox;
+  };
+  const connected = () =>
+    deps.connections
+      .find(kind)
+      .filter((c) => c.state() !== null)
+      .map(({ id }) => mailboxOf(id));
+  const watched = () => deps.store.list(kind).map(({ connectionId }) => mailboxOf(connectionId));
+
+  /** The connected ones first, so a mailbox connected again is heard of throughout. */
+  const check = async () => {
+    await Promise.all([...new Set([...connected(), ...watched()])].map((each) => each.check()));
+  };
+
+  return {
+    kind,
+    label,
+    topic: MAIL_TOPICS[kind],
+
+    /** Call it once routines listen: a mail read before that would reach none of them. */
+    start(): void {
+      started = true;
+      for (const mailbox of watched()) mailbox.claim();
+      timers = [setTimeout(check, FIRST_CHECK_MS), setInterval(check, CHECK_INTERVAL_MS)];
+      for (const timer of timers) timer.unref?.();
+    },
+    stop(): void {
+      started = false;
+      for (const timer of timers) clearTimeout(timer);
+    },
+
+    /** For a connection that was made, fixed or removed. */
+    check,
+
+    /** Checks whether the mailboxes are watched, or watches them. One that cannot
+     *  be watched keeps nobody from the others. */
+    async ensure(dryRun: boolean): Promise<MailWatchAnswer> {
+      const all = connected();
+      if (all.length === 0)
+        return { ok: false, error: `${code}_not_connected: ${label} is not connected.` };
+      const answers = await Promise.all(all.map((mailbox) => mailbox.ensure(dryRun)));
+      return answers.find(({ ok }) => ok) ?? answers[0]!;
+    },
+
+    async status(): Promise<MailWatchStatus> {
+      const all = await Promise.all(connected().map((mailbox) => mailbox.status()));
+      const ready = all.flatMap((each) => (each.status === "ready" ? [each.account] : []));
+      if (ready.length > 0) return { status: "ready", account: ready.join(", ") };
+      return (
+        all[0] ?? {
+          status: "not_connected",
+          reason: `${label} is not connected. Connect it in Settings → Connections.`,
+        }
+      );
+    },
+
+    /** Takes one request of the gateway, for the mailbox whose secret signed it. */
+    async receive({ headers, body }: MailboxDelivery): Promise<MailboxAnswer> {
+      if (!started) return "not_yet";
+      const all = watched();
+      if (all.length === 0) return "taken";
+      const bytes = body ?? new Uint8Array(0);
+      const signature = headerOf(headers, own.signatureHeader);
+      const mailbox = all.find((each) => each.signed(bytes, signature));
+      if (mailbox && connected().includes(mailbox)) return mailbox.receive(bytes);
+      if (mailbox) {
+        // Its connection is gone; the mailbox may be connected again.
+        await check();
+        return "taken";
+      }
+      log.warn("mail watch request with a bad signature", { kind });
+      return "rejected";
     },
   };
 }

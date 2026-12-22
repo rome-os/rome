@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../../test/db.js";
-import { settings } from "../schema.js";
+import { settings, watchState } from "../schema.js";
 import { MailWatches } from "./mail-watches.js";
 
 const SECRET = "s".repeat(64);
@@ -42,10 +42,10 @@ it("takes over Gmail's watch where the Connector stopped, once", () => {
     secret: SECRET,
     position: { historyId: "42" },
   };
-  expect(watches.get("google")).toEqual(adopted);
+  expect(watches.list("google")[0]).toEqual(adopted);
   watches.put("google", { ...adopted, position: { historyId: "50" } });
   watches.adopt("google");
-  expect(watches.get("google")?.position).toEqual({ historyId: "50" });
+  expect(watches.list("google")[0]?.position).toEqual({ historyId: "50" });
   // The old rows stay for an older version.
   expect(
     test.db
@@ -64,9 +64,9 @@ it("does not take over again a watch that was removed", () => {
     "mei@example.com": { historyId: "42", connectionId: "google-1" },
   });
   watches.adopt("google");
-  watches.remove("google");
+  watches.remove("google", "google-1");
   watches.adopt("google");
-  expect(watches.get("google")).toBeUndefined();
+  expect(watches.list("google")[0]).toBeUndefined();
 });
 
 it("takes over Outlook's watch with its subscription, delta tokens and floor", () => {
@@ -96,7 +96,7 @@ it("takes over Outlook's watch with its subscription, delta tokens and floor", (
     },
   });
   watches.adopt("microsoft");
-  expect(watches.get("microsoft")).toEqual({
+  expect(watches.list("microsoft")[0]).toEqual({
     connectionId: "microsoft-1",
     mailbox: "0003bffd",
     emailAddress: "mei@example.com",
@@ -114,5 +114,23 @@ it("takes nothing over without a watch, or without its place", () => {
   watches.adopt("google");
   connectorSet("googleHistory", { "other@example.com": { historyId: "1", connectionId: "g" } });
   watches.adopt("google");
-  expect(watches.get("google")).toBeUndefined();
+  expect(watches.list("google")[0]).toBeUndefined();
+});
+
+it("gives a watch kept for its kind to its connection, beside another's", () => {
+  const watch = (connectionId: string) => ({
+    connectionId,
+    mailbox: `${connectionId}@example.com`,
+    emailAddress: `${connectionId}@example.com`,
+    secret: SECRET,
+    position: { historyId: "42" },
+  });
+  test.db
+    .insert(watchState)
+    .values({ kind: "google", key: "mailbox", value: watch("google-1") })
+    .run();
+  watches.adopt("google");
+  watches.put("google", watch("google-2"));
+  watches.put("google", watch("google-1"));
+  expect(watches.list("google")).toEqual([watch("google-1"), watch("google-2")]);
 });

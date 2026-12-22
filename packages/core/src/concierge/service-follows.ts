@@ -727,7 +727,10 @@ export function startServiceFollows(
 
   /** The follows of one target at a source, whoever's they are: they share its routines. */
   const followsAt = (stored: StoredFollowing, source: string, target: string) =>
-    followsIn(stored).filter((f) => f.source === source && f.target === target);
+    followsIn(stored).filter(
+      // The follow of a source's accounts stands whichever are connected now.
+      (f) => f.source === source && (f.target === target || f.key === source),
+    );
 
   /** Removes a target's routines. One left behind finds no follow and does nothing. */
   const removeRoutinesOf = async (source: string, target: string): Promise<boolean> => {

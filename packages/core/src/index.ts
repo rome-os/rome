@@ -1244,6 +1244,7 @@ async function main() {
     names: new ConnectorNames(db, (prefix) => isResolvedApp(appCatalog.get(prefix))),
     claimApproval: (id, action, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, action, argsHash),
+    publish: (event) => void eventService.publishNow({ ...event, source: MAIL_PUBLISHER }),
   });
   registerOldNames(
     actionRegistry,
@@ -2257,7 +2258,7 @@ async function main() {
       endpointUrl: () => endpointUrl(kind.kind)(),
       claimMailbox: () => mailboxClaims.claim(),
       transaction: (write) => db.transaction(write),
-      publish: (event) => eventService.publishNow(event),
+      publish: (connectionId, event) => connectors.raise(connectionId, event),
     });
   };
   const mailWatches = [

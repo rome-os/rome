@@ -62,6 +62,7 @@ function rome() {
     registry,
     actions,
     names: new ConnectorNames(db),
+    publish: () => {},
     claimApproval: async (id, action, argsHash) => approvals.delete(`${id} ${action} ${argsHash}`),
   });
   const mcp = mcpDescriptor({

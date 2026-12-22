@@ -70,6 +70,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       registry,
       actions,
       names: new ConnectorNames(testDb.db),
+      publish: () => {},
       claimApproval: async () => false,
     }).sync();
     const read = actions.get("gmail:read")!;

@@ -3,9 +3,9 @@ import type { MailKind, MailWatchState, MailWatchStore } from "../../connections
 import type { DrizzleDb } from "../index.js";
 import { settings, watchState } from "../schema.js";
 
-/** A kind has one mailbox connected at a time. */
-const KEY = "mailbox";
-const of = (kind: MailKind) => and(eq(watchState.kind, kind), eq(watchState.key, KEY));
+/** The key of a kind's one mailbox, from before a kind had several. */
+const OLD_KEY = "mailbox";
+const of = (kind: MailKind, key: string) => and(eq(watchState.kind, kind), eq(watchState.key, key));
 
 /** The settings that hold the watches from before `watch_state` did, with their signing secrets. */
 export const OLD_MAIL_WATCH_KEYS = { google: "gmailWatches", microsoft: "outlookWatches" } as const;
@@ -16,33 +16,42 @@ type OldPosition = Record<string, unknown> & { connectionId: string };
 export class MailWatches implements MailWatchStore {
   constructor(private readonly db: DrizzleDb) {}
 
-  get(kind: MailKind): MailWatchState | undefined {
-    return this.db.select({ value: watchState.value }).from(watchState).where(of(kind)).get()
-      ?.value as MailWatchState | undefined;
+  list(kind: MailKind): MailWatchState[] {
+    return this.db
+      .select({ value: watchState.value })
+      .from(watchState)
+      .where(eq(watchState.kind, kind))
+      .all()
+      .map(({ value }) => value as MailWatchState);
   }
 
   put(kind: MailKind, state: MailWatchState): void {
     this.db
       .insert(watchState)
-      .values({ kind, key: KEY, value: state })
+      .values({ kind, key: state.connectionId, value: state })
       .onConflictDoUpdate({ target: [watchState.kind, watchState.key], set: { value: state } })
       .run();
   }
 
   /** The old watch goes too, or the next boot would adopt it again. */
-  remove(kind: MailKind): void {
+  remove(kind: MailKind, connectionId: string): void {
     this.db.delete(settings).where(eq(settings.key, OLD_MAIL_WATCH_KEYS[kind])).run();
-    this.db.delete(watchState).where(of(kind)).run();
+    this.db.delete(watchState).where(of(kind, connectionId)).run();
   }
 
   /**
-   * Takes over the watch of an instance whose Connector app read the mail, so
+   * Gives a watch kept for its kind to the connection it was of. Then
+   * takes over the watch of an instance whose Connector app read the mail, so
    * that reading goes on from where it stopped. The old rows stay as they are:
    * an instance that goes back to an older version reads on from them, and
    * Events drops what it publishes again.
    */
   adopt(kind: MailKind): void {
-    if (this.get(kind)) return;
+    const [watched] = this.list(kind);
+    if (watched) {
+      this.db.update(watchState).set({ key: watched.connectionId }).where(of(kind, OLD_KEY)).run();
+      return;
+    }
     const watch = this.db
       .select({ value: settings.value })
       .from(settings)
