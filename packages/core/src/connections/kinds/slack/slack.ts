@@ -1,6 +1,6 @@
-// What Rome's Slack app shares about Slack: its API errors, the addresses it
-// gives members, messages and threads, and Slack's wire text as a person reads
-// it. Channel contract: docs/architecture/channels.md.
+// What Rome's Slack app shares about Slack: the addresses it gives members,
+// messages and threads, and Slack's wire text as a person reads it. Channel
+// contract: docs/architecture/channels.md.
 
 /** chat.postMessage takes up to 12,000 characters of `markdown_text`. */
 const SLACK_MARKDOWN_CHUNK_LENGTH = 12_000;
@@ -11,34 +11,6 @@ export interface SlackBotIdentity {
   botUserId: string;
   botUsername?: string;
   appId?: string;
-}
-
-export class SlackApiError extends Error {
-  constructor(
-    readonly code: string,
-    message = `Slack API request failed: ${code}`,
-  ) {
-    super(message);
-    this.name = "SlackApiError";
-  }
-}
-
-/** True when Slack refused the token itself, rather than the request. */
-export function isSlackCredentialError(error: unknown): boolean {
-  return (
-    error instanceof SlackApiError &&
-    [
-      "account_inactive",
-      "invalid_auth",
-      "not_allowed_token_type",
-      "not_authed",
-      "token_expired",
-      "token_revoked",
-      "app_uninstalled",
-      "tokens_revoked",
-      "app_mismatch",
-    ].includes(error.code)
-  );
 }
 
 export interface SlackUserName {

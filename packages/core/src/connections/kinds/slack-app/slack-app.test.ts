@@ -80,6 +80,9 @@ function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
  *  running. */
 const run = <A, E>(effect: Effect.Effect<A, E>) => runSlackEffect(effect);
 
+/** Waits until the answers a fake Worker sends have been read. */
+const settled = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
 /** Moves `clock` on by `ms` once the connection's fibers have done what they
  *  can without it. */
 async function advance(clock: TestClock.TestClock, ms: number): Promise<void> {
@@ -236,6 +239,7 @@ describe("Slack app account links", () => {
     const { adapter: a, api, delivered } = adapter(mailbox, fakeApi(), { accountLinked: linked });
     await a.start();
     await mailbox.deposit(frame(link()));
+    await mailbox.settle();
     expect(mailbox.statuses).toEqual([200]);
     expect(linked).toHaveBeenCalledWith({
       personId: "person-1",
@@ -250,6 +254,19 @@ describe("Slack app account links", () => {
       markdown: "Connected.",
     });
     expect(delivered).toHaveLength(0);
+  });
+
+  it("acknowledges a link it took even when a stop cuts its answer short", async () => {
+    const mailbox = fakeMailbox();
+    const linked = rs.fn(async () => "Connected.");
+    const api = fakeApi({ openDirectMessage: rs.fn(() => Effect.never) });
+    const { adapter: a } = adapter(mailbox, api, { accountLinked: linked });
+    await a.start();
+    await mailbox.deposit(frame(link()));
+    a.stop();
+    await mailbox.settle();
+    expect(mailbox.statuses).toEqual([200]);
+    expect(linked).toHaveBeenCalledTimes(1);
   });
 
   it("keeps no picture that Slack does not host, and sends nothing when there is no answer", async () => {
@@ -1034,18 +1051,20 @@ describe("Slack app Web API", () => {
     expect(refused).toMatchObject({ code: "channel_not_found" });
   });
 
-  it("reads a Worker that does not answer in 15 seconds as unreachable", async () => {
-    const api = workerApi(() => Effect.never);
-    const refused = await onTestClock(
-      Effect.gen(function* () {
-        const posting = yield* Effect.forkChild(
-          Effect.flip(api.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
-        );
-        yield* TestClock.adjust(15_000);
-        return yield* Fiber.join(posting);
-      }),
-    );
-    expect(refused).toBeInstanceOf(SlackUnreachable);
+  it("reads a Worker that does not answer, or does not finish its answer, in 15 seconds as unreachable", async () => {
+    const stalled = () => new Response(new ReadableStream({ start() {} }), { status: 200 });
+    for (const api of [workerApi(() => Effect.never), workerApi(stalled)]) {
+      const refused = await onTestClock(
+        Effect.gen(function* () {
+          const posting = yield* Effect.forkChild(
+            Effect.flip(api.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
+          );
+          yield* TestClock.adjust(15_000);
+          return yield* Fiber.join(posting);
+        }),
+      );
+      expect(refused).toBeInstanceOf(SlackUnreachable);
+    }
   });
 
   it("waits out one wait Slack asks of a post, up to 30 seconds", async () => {
@@ -1065,6 +1084,7 @@ describe("Slack app Web API", () => {
         const posting = yield* Effect.forkChild(
           api.postMessage(TEAM, { channel: "D1", markdown: "hi" }),
         );
+        yield* settled;
         yield* TestClock.adjust(2_000);
         return yield* Fiber.join(posting);
       }),
@@ -1378,6 +1398,23 @@ describe("Slack app reads a direct message (R13)", () => {
     expect(userName).toHaveBeenCalledTimes(1);
   });
 
+  it("reports nothing Slack answers about an account after the connection stopped", async () => {
+    const clock = testClock();
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    const userName = rs.fn<SlackAppWebApi["userName"]>(() =>
+      Effect.fail(slackRefusal("token_revoked")).pipe(Effect.delay(5_000)),
+    );
+    const { adapter: a, faults } = historyAdapter(fakeMailbox(), slack, { userName, clock });
+    await a.start();
+    const read = a.readHistory("D_GUARDIAN" as never, { limit: 1 });
+    await advance(clock, 3_000);
+    await read;
+    a.stop();
+    await advance(clock, 2_000);
+    expect(faults).toEqual([]);
+  });
+
   it("keeps Slack's answer about an account for five minutes, then asks again", async () => {
     const clock = testClock();
     const slack = fakeSlackHistory();
@@ -1633,6 +1670,7 @@ describe("Slack app reads Slack refused as too soon", () => {
         const reading = yield* Effect.forkChild(
           gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 })),
         );
+        yield* settled;
         return yield* after(1_000, reading);
       }),
     );

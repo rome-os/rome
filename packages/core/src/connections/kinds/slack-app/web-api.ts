@@ -143,6 +143,13 @@ interface SlackApiResponse {
   [key: string]: unknown;
 }
 
+/** The Worker's answer to one request, its body read. */
+interface Answer {
+  status: number;
+  retryAfterMs: number;
+  body: SlackApiResponse | null;
+}
+
 function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
@@ -193,33 +200,42 @@ export function createSlackAppWebApi(
       HttpClientRequest.setHeader(SLACK_TEAM_HEADER, teamId),
       HttpClientRequest.bodyJsonUnsafe(args),
     );
-    return yield* http.execute(request).pipe(
-      Effect.timeout(SLACK_API_TIMEOUT_MS),
-      Effect.mapError(
-        (cause) =>
-          new SlackUnreachable({
-            message: `Rome's Slack service did not answer (${cause.message}).`,
-            cause,
-          }),
-      ),
-    );
+    // The deadline covers the answer's body too. Each request has its own
+    // scope, which lets go of the response however it ends.
+    return yield* HttpClient.withScope(http)
+      .execute(request)
+      .pipe(
+        Effect.flatMap((response) =>
+          response.json.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map(
+              (body): Answer => ({
+                status: response.status,
+                retryAfterMs: retryAfterMs(response),
+                body: body as SlackApiResponse | null,
+              }),
+            ),
+          ),
+        ),
+        Effect.scoped,
+        Effect.timeout(SLACK_API_TIMEOUT_MS),
+        Effect.mapError(
+          (cause) =>
+            new SlackUnreachable({
+              message: `Rome's Slack service did not answer (${cause.message}).`,
+              cause,
+            }),
+        ),
+      );
   });
 
-  const read = Effect.fn("SlackWebApi.read")(function* (
-    response: HttpClientResponse.HttpClientResponse,
-  ) {
-    const result = (yield* response.json.pipe(
-      Effect.orElseSucceed(() => null),
-    )) as SlackApiResponse | null;
-    if (response.status < 200 || response.status >= 300) {
-      if (response.status === 429) return yield* slackRefusal("ratelimited");
-      return yield* workerRefusal(
-        response.status,
-        typeof result?.error === "string" ? result.error : undefined,
-      );
+  const read = Effect.fn("SlackWebApi.read")(function* ({ status, body }: Answer) {
+    if (status < 200 || status >= 300) {
+      if (status === 429) return yield* slackRefusal("ratelimited");
+      return yield* workerRefusal(status, typeof body?.error === "string" ? body.error : undefined);
     }
-    if (!result?.ok) return yield* slackRefusal(result?.error ?? "unknown_error");
-    return result;
+    if (!body?.ok) return yield* slackRefusal(body?.error ?? "unknown_error");
+    return body;
   });
 
   /** A call that changes something: one wait Slack asks for is waited out. */
@@ -230,7 +246,7 @@ export function createSlackAppWebApi(
   ) {
     const response = yield* send(teamId, method, args);
     if (response.status !== 429) return yield* read(response);
-    const waitMs = retryAfterMs(response);
+    const waitMs = response.retryAfterMs;
     if (waitMs > SLACK_RATE_LIMIT_MAX_WAIT_MS) {
       return yield* slackRefusal("ratelimited", `Slack asked Rome to wait ${waitMs}ms.`);
     }
@@ -246,7 +262,7 @@ export function createSlackAppWebApi(
     args: Record<string, string>,
   ) {
     const response = yield* send(teamId, method, args);
-    if (response.status === 429) return yield* tooSoon(retryAfterMs(response));
+    if (response.status === 429) return yield* tooSoon(response.retryAfterMs);
     return yield* read(response);
   });
 

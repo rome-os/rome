@@ -269,6 +269,10 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function logLinkFailure(error: unknown): void {
+  log.warn("slack account link: could not finish", { error: describe(error) });
+}
+
 /** A frame of this workspace that holds nothing Rome takes. */
 const NOTHING: MailboxRead = { messages: [] };
 
@@ -408,15 +412,21 @@ export class SlackAppAdapter {
       if (!handle) return log.warn("slack account link dropped: nothing takes it");
       const answer = yield* Effect.tryPromise(() => handle(link));
       if (!answer) return;
-      const channel = yield* SlackWorkspace.use((slack) => slack.openDirectMessage(link.userId));
-      yield* SlackWorkspace.use((slack) => slack.postMessage({ channel, markdown: answer }));
+      // The link is taken. The answer goes in the adapter's scope, so the
+      // link is acknowledged whether or not a stop cuts the answer short.
+      yield* Effect.forkIn(this.answerLink(link.userId, answer), this.#scope);
     },
-    Effect.catch((error) =>
-      Effect.sync(() =>
-        log.warn("slack account link: could not finish", { error: describe(error) }),
-      ),
-    ),
+    Effect.catch((error) => Effect.sync(() => logLinkFailure(error))),
   );
+
+  private answerLink(userId: string, answer: string) {
+    return SlackWorkspace.use((slack) => slack.openDirectMessage(userId)).pipe(
+      Effect.flatMap((channel) =>
+        SlackWorkspace.use((slack) => slack.postMessage({ channel, markdown: answer })),
+      ),
+      Effect.catch((error) => Effect.sync(() => logLinkFailure(error))),
+    );
+  }
 
   private readEvent = Effect.fn("SlackApp.readEvent")(function* (
     this: SlackAppAdapter,
@@ -770,8 +780,9 @@ export class SlackAppAdapter {
   /** The names of the authors of `wires` but the app's own bot, each looked
    *  up once and all together. A page is answered without the names Slack
    *  has not given within {@link NAME_WAIT_MS}, so a slow lookup never holds
-   *  up a read. Each lookup runs apart from the read, so a read that stops
-   *  waiting leaves it running and its late answer is still kept. */
+   *  up a read. Each lookup runs in the adapter's scope, apart from the
+   *  read: a read that stops waiting leaves it running and its late answer
+   *  is still kept, and stopping the adapter ends it. */
   private namesOf(wires: readonly SlackWireMessage[]) {
     const authors = new Set(
       wires.flatMap((wire) =>
@@ -781,7 +792,7 @@ export class SlackAppAdapter {
     const named = Effect.forEach(
       authors,
       (id) =>
-        Effect.forkDetach(Cache.get(this.names, id)).pipe(
+        Effect.forkIn(Cache.get(this.names, id), this.#scope).pipe(
           Effect.flatMap(Fiber.join),
           Effect.timeoutOption(NAME_WAIT_MS),
           Effect.map((name) => [id, Option.getOrElse(name, () => ({}))] as const),
