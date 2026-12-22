@@ -2641,13 +2641,12 @@ describe("a source that core sends from", () => {
     const s = await upgraded({ now: false, digest: true });
     expect(await own(s)).toMatchObject({ on: false, preference: "Only with others." });
     expect(await s.core.send("calendar", [meeting("11:00")])).toBe(0);
-    await batch();
-    // What the older version still held is triaged, and told no one.
-    expect(s.triaged).toEqual([["calendar:standup:10:00"]]);
     s.crash();
     const later = await start({ after: s });
     expect(await own(later)).toMatchObject({ on: false });
+    // On again before the inbox is next triaged: what the older version held stays untold.
     await later.following().follow({ source: "calendar" });
+    expect(await later.core.send("calendar", [meeting("10:00")])).toBe(0);
     await rs.advanceTimersByTimeAsync(2 * 60 * 60_000);
     expect([...s.turns, ...later.turns]).toEqual([]);
     expect(await later.core.send("calendar", [meeting("11:00")])).toBe(1);

@@ -948,19 +948,18 @@ export function startServiceFollows(
       ...applyWishes(setting, change),
       ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
     });
-    const next: FollowSetting =
-      (on ?? !off) ? { ...rest, now: true, digest: false } : { ...rest, off: true };
+    const next: FollowSetting = (on ?? !off) ? rest : { ...rest, off: true };
     await writeStored(
       withChanges(await readStored(), [{ owner, key: change.source, setting: next }]),
     );
-    const { on: active, preference, chat } = await ownSource(change.source, next);
+    const { preference, chat } = await ownSource(change.source, next);
     return {
       target: "",
-      state: active ? "active" : "off",
+      state: next.off ? "off" : "active",
       kinds: [],
       options: {},
       preference,
-      delivery: { now: active, digest: false },
+      delivery: { now: next.now, digest: next.digest },
       chat,
     };
   };

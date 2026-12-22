@@ -598,15 +598,23 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
       const stored = await readStored();
       const mine = stored.follows[GUARDIAN_OWNER];
       const was = mine?.[source]?.ended ? undefined : mine?.[source];
-      if (was && (!was.digest || (was.off && !was.now))) return;
+      if (was && !was.digest) return;
       // No brief reads what such a source sends, so its alerts are all it has.
       // An older version could leave them to the brief alone: that told nothing,
-      // so it is off now. `now` stays false for what triage still holds.
-      const setting: FollowSetting = was
-        ? was.now
-          ? { ...was, digest: false }
-          : { ...was, off: true }
-        : { now: true, digest: false, preference: null, chat: null, createdAt: now() };
+      // so it is off now, and what the inbox still holds is told to no one.
+      const briefOnly = was?.now === false;
+      if (briefOnly) {
+        const held = deps.items
+          .waiting(MAX_ROWS_PER_BATCH)
+          .filter((row) => row.ownerKey === GUARDIAN_OWNER && row.event.source === source);
+        deps.items.settle(held, [], new Date(now()));
+      }
+      const setting: FollowSetting = {
+        ...(was ?? { preference: null, chat: null, createdAt: now() }),
+        now: true,
+        digest: false,
+        ...(briefOnly ? { off: true as const } : {}),
+      };
       await writeStored({
         ...stored,
         follows: { ...stored.follows, [GUARDIAN_OWNER]: { ...mine, [source]: setting } },
