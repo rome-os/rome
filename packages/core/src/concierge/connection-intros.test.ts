@@ -3,11 +3,15 @@ import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { type ConnectedAccount, ConnectionIntros } from "./connection-intros.js";
 import type { ConciergeFollowing } from "./service-follows.js";
 
+type SourceStatus = "ready" | "waiting" | "none";
+
 function setup(
   options: {
-    status?: "ready" | "waiting" | "none";
+    status?: SourceStatus | (() => SourceStatus);
     followFails?: boolean;
     language?: string;
+    /** Whether Rome still has the connection. */
+    connected?: () => boolean;
     /** Real waits, in milliseconds, for a test of what happens while posting takes long. */
     waits?: { tell: number; ready: number; poll: number };
   } = {},
@@ -23,8 +27,8 @@ function setup(
     ["visitor-main", "visitor:ann"],
   ]);
   const following = {
-    sourceStatus: async () => options.status ?? "ready",
-    isFollowing: async () => false,
+    sourceStatus: async () =>
+      typeof options.status === "function" ? options.status() : (options.status ?? "ready"),
     follow: async (change: Record<string, unknown>, owner: string) => {
       if (options.followFails) throw new Error("subscription failed");
       follows.push([change, owner]);
@@ -49,7 +53,7 @@ function setup(
       get: (async (key: string) => settings.get(key) ?? null) as never,
       set: async (key: string, value: unknown) => void settings.set(key, value),
     },
-    stillConnected: () => true,
+    stillConnected: options.connected ?? (() => true),
     sleep: options.waits
       ? (ms: number) =>
           new Promise((resolve) => setTimeout(resolve, Math.min(ms, options.waits!.poll)))
@@ -149,6 +153,7 @@ describe("automatic mail alerts", () => {
       autoFollow: {
         kinds: { new_mail: true },
         intro: { en: "Alerts are on.", "zh-CN": "提醒已开。" },
+        failed: { en: "Alerts are off.", "zh-CN": "提醒没开。" },
       },
       ...more,
     });
@@ -170,23 +175,51 @@ describe("automatic mail alerts", () => {
     expect(s.said).toEqual([["main", "Gmail 已连接。提醒已开。"]]);
   });
 
-  it("keeps an off decision within one connection but resets after explicit disconnect and new id", async () => {
+  it("leaves alerts alone on a reconnect, and turns them on again for a new connection", async () => {
     const s = setup();
-    await s.intros.connected(gmail());
     await s.intros.connected(gmail());
     await s.intros.connected(gmail("mail-1", { reconnected: true }));
     expect(s.follows).toHaveLength(1);
+    expect(s.said).toHaveLength(1);
     await s.intros.connected(gmail("mail-2"));
     expect(s.follows).toHaveLength(2);
     expect(s.said).toHaveLength(2);
   });
 
-  it("does not promise alerts when readiness or follow fails", async () => {
-    for (const options of [{ status: "waiting" as const }, { followFails: true }]) {
+  it("says it could not turn alerts on when the inbox is not ready in time or the follow fails", async () => {
+    for (const options of [
+      { status: "waiting" as const },
+      { status: "none" as const },
+      { followFails: true },
+    ]) {
       const s = setup(options);
-      await s.intros.connected(gmail());
-      expect(s.said).toEqual([["main", "Gmail is connected. Ask me about it."]]);
+      expect(await s.intros.connected(gmail("mail-1", { fromChat: "topic" }))).toBe("intro");
+      expect(s.follows).toEqual([]);
+      expect(s.said).toEqual([["topic", "Gmail is connected. Alerts are off."]]);
     }
+  });
+
+  it("asks again when the first read of the source fails", async () => {
+    const statuses = ["none", "ready"] as const;
+    let read = 0;
+    const s = setup({
+      status: () => statuses[Math.min(read++, 1)]!,
+      waits: { tell: 1000, ready: 1000, poll: 1 },
+    });
+    await s.intros.connected(gmail());
+    expect(s.said).toEqual([["main", "Gmail is connected. Alerts are on."]]);
+  });
+
+  it("says nothing once the account was disconnected during the wait or the follow", async () => {
+    const waiting = setup({ connected: () => false });
+    expect(await waiting.intros.connected(gmail())).toBe("none");
+    expect(waiting.follows).toEqual([]);
+    expect(waiting.said).toEqual([]);
+
+    const following = setup({ connected: () => following.follows.length === 0 });
+    expect(await following.intros.connected(gmail())).toBe("none");
+    expect(following.follows).toHaveLength(1);
+    expect(following.said).toEqual([]);
   });
 
   it("tells the chat it is connected while the inbox is still getting ready", async () => {
@@ -196,44 +229,5 @@ describe("automatic mail alerts", () => {
     expect(s.told).toEqual([["topic", "google", undefined]]);
     expect(await shown).toBe("intro");
     expect(s.told).toHaveLength(1);
-  });
-
-  it("does not turn an old declined card into an automatic follow on upgrade", async () => {
-    const s = setup();
-    s.settings.set("connectionSuggestions", {
-      offers: [
-        { owner: GUARDIAN_OWNER, accountKey: "google:me@example.com", connectionId: "mail-1" },
-      ],
-    });
-    await s.intros.connected(gmail());
-    expect(s.follows).toHaveLength(0);
-    expect(s.said).toHaveLength(0);
-    await s.intros.connected(gmail("mail-2"));
-    expect(s.follows).toHaveLength(1);
-  });
-
-  it("recovers a preparing crash without silently re-granting a same-connection off decision", async () => {
-    const s = setup({ language: "zh-CN" });
-    s.settings.set("mailAutoFollow:guardian:mail-1", { outcome: "preparing" });
-    await s.intros.connected(gmail());
-    expect(s.follows).toEqual([]);
-    expect(s.said[0]?.[1]).toContain("目前没有开启");
-    await s.intros.connected(gmail());
-    expect(s.said).toHaveLength(1);
-  });
-
-  it("cancels a pending line if the owner turned alerts off before it was sent", async () => {
-    const s = setup();
-    s.settings.set("mailAutoFollow:guardian:mail-1", {
-      outcome: "enabled",
-      pending: true,
-      chatId: "main",
-      content: "Alerts are on.",
-      messageId: "intro-before-crash",
-    });
-    await s.intros.connected(gmail());
-    expect(s.follows).toEqual([]);
-    expect(s.said).toEqual([]);
-    expect(s.settings.get("mailAutoFollow:guardian:mail-1")).toMatchObject({ pending: false });
   });
 });

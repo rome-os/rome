@@ -85,7 +85,7 @@ import type { ConciergeFollowing } from "./service-follows.js";
 import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
-import type { TaskSchedule, TaskSchedules } from "./task-schedule.js";
+import type { TaskSchedules } from "./task-schedule.js";
 import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
 import {
   ChatInstructionsError,

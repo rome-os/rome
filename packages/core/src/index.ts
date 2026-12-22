@@ -2323,9 +2323,10 @@ async function main() {
     },
     settings: settingsRepo,
     stillConnected: ({ kind, connectionId }) =>
+      // One being disconnected is still listed, with no state.
       connectionRegistry
         .find(kind)
-        .some((conn) => conn.id === connectionId && conn.state() === "working"),
+        .some((conn) => conn.id === connectionId && conn.state() !== null),
   });
   // The Concierge reaches the connector's watch actions as itself.
   const briefs = await prepareConciergeBriefs(concierge, {

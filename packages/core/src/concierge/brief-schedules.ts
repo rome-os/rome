@@ -48,7 +48,6 @@ export interface BriefScheduleState {
   version: 2;
   cutoff: number;
   owners: Record<string, OwnerMigration>;
-  mailLifecycleSeeded?: boolean;
   /** Set once the paused rows made for people who never turned briefs on are gone. */
   unusedBriefsRemoved?: boolean;
   legacyFollowing?: unknown;
@@ -151,7 +150,6 @@ export class ConciergeBriefSchedules {
         version?: number;
         cutoff?: number;
         owners?: Record<string, { old: OldRoutine[] }>;
-        mailLifecycleSeeded?: boolean;
         legacyFollowing?: unknown;
         legacySuggestions?: unknown;
       } | null;
@@ -161,7 +159,6 @@ export class ConciergeBriefSchedules {
           version: 2,
           cutoff: raw?.cutoff ?? this.deps.now?.() ?? Date.now(),
           owners: {},
-          mailLifecycleSeeded: raw?.mailLifecycleSeeded,
           legacyFollowing:
             raw?.legacyFollowing ?? (await this.deps.settings.get("conciergeFollowing")),
           legacySuggestions:

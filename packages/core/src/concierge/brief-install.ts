@@ -51,8 +51,6 @@ export async function prepareConciergeBriefs(
     ownerOfChat: (id) => service.ownerOfChat(id),
     timezone: deps.timezone,
   });
-  const chats = await service.deps.webchatRepo.listSessions("all");
-  const newInstance = !(await deps.settings.get("system.lastBootedVersion")) && chats.length === 0;
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
   const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
@@ -63,25 +61,6 @@ export async function prepareConciergeBriefs(
     [{ owner: "guardian", existing: migratedDigest || askedAboutPause }],
     digestTimes,
   );
-  if (!migration.mailLifecycleSeeded) {
-    if (!newInstance) {
-      const existingOwners = new Set<string>(["guardian"]);
-      for (const chat of chats) {
-        if (chat.appId) continue;
-        const owner = await service.ownerOfLiveChat(chat.id);
-        if (owner) existingOwners.add(owner);
-      }
-      for (const view of await deps.connections()) {
-        if (!view.id) continue;
-        for (const owner of existingOwners) {
-          const key = `mailAutoFollow:${owner}:${view.id}`;
-          if (!(await deps.settings.get(key))) await deps.settings.set(key, { outcome: "legacy" });
-        }
-      }
-    }
-    migration.mailLifecycleSeeded = true;
-    await deps.settings.set("conciergeBriefs", migration);
-  }
   const canPublish = async (context: BriefContext): Promise<boolean> => {
     const quietUntil = await service.following.quietUntil(Date.now(), context.owner);
     if (quietUntil !== null && quietUntil > Date.now()) return false;
