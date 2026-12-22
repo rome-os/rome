@@ -242,6 +242,9 @@ export interface SetupReturnResult {
 export async function submitSetupReturn(params: {
   state: string;
   handoff?: string;
+  /** From a sign-in page Rome sent the guardian to itself, without Rome Cloud. */
+  code?: string;
+  iss?: string;
   error?: string;
 }): Promise<SetupReturnResult> {
   const res = await fetch(`/api/setups/return`, {

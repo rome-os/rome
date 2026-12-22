@@ -341,6 +341,11 @@ const ABOUT: Readonly<Record<string, Written>> = {
       note: "你在 Microsoft 上授權存取。Rome 不會修改、移動或刪除你的郵件，你隨時可以在這裡中斷連線。",
     },
   },
+  mcp: {
+    en: { lines: ["Use the tools the server offers"] },
+    "zh-CN": { lines: ["使用这个服务器提供的工具"] },
+    "zh-TW": { lines: ["使用這個伺服器提供的工具"] },
+  },
   notion: {
     en: {
       lines: [

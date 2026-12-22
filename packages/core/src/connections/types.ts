@@ -487,6 +487,9 @@ export interface ConnectionDescriptor {
    *  own `label` is the kind id until someone renames it, so surfaces that name
    *  a service read this instead. A kind that leaves it unset shows its id. */
   label?: string;
+  /** The service one connection reaches, for a kind whose connections reach
+   *  different services. Absent, every one reaches `label`. */
+  serviceOf?(profile: ProfileRecord): string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;

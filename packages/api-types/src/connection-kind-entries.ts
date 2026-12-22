@@ -136,6 +136,7 @@ const ORDER = [
   "microsoft",
   "notion",
   "shopify",
+  "mcp",
 ];
 
 const rank = (kind: string) => {

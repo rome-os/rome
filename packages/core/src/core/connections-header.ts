@@ -107,6 +107,7 @@ export interface HeaderRegistry {
       handle?: string | null;
       email?: string | null;
     };
+    serviceOf?(record: never): string;
   } | null;
   grantOf(id: string): Promise<{ profile?: unknown } | null>;
 }
@@ -139,10 +140,11 @@ export async function registryServices(
       } catch {
         display = undefined;
       }
+      const service = display && profile ? descriptor?.serviceOf?.(profile as never) : undefined;
       const prefix = prefixOf(connection.id);
       return {
         kind: connection.connectionKind,
-        label: descriptor?.label ?? connection.connectionKind,
+        label: service ?? descriptor?.label ?? connection.connectionKind,
         state,
         account: display?.email ?? display?.handle ?? display?.displayName ?? null,
         ...(prefix ? { prefix } : {}),

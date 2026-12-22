@@ -67,7 +67,7 @@ export class ConnectorNames {
       const first = slug(accountId ? service : account) || slug(kind) || "connector";
       const full = slug(`${service} ${account}`);
       const prefix =
-        [first, full].find((each) => each && free(each)) ??
+        (accountId ? [first, full] : [first]).find((each) => each && free(each)) ??
         (() => {
           for (let n = 2; ; n++) if (free(`${first}-${n}`)) return `${first}-${n}`;
         })();

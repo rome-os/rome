@@ -107,6 +107,7 @@ function handleOAuthReturnOnce(
   state: string,
   providerError: string | null,
   fallbackError: string,
+  own: { code?: string; iss?: string },
 ): Promise<ReturnOutcome> {
   const key = `${state}:${handoff}:${providerError ?? ""}`;
   const existing = returnHandlers.get(key);
@@ -117,6 +118,7 @@ function handleOAuthReturnOnce(
     const returned = await submitSetupReturn({
       state,
       ...(handoff ? { handoff } : {}),
+      ...own,
       ...(providerError ? { error: providerError } : {}),
     });
     if (returned.matched) {
@@ -196,6 +198,8 @@ export default function CallbackPage() {
   const navigate = useNavigate();
   const handoff = searchParams.get("handoff");
   const state = searchParams.get("state");
+  const code = searchParams.get("code");
+  const iss = searchParams.get("iss");
   const providerError = searchParams.get("error");
   const [error, setError] = useState<string | null>(providerError);
   const [setupCancelled, setSetupCancelled] = useState(false);
@@ -215,7 +219,7 @@ export default function CallbackPage() {
     }
     // A clean (non-error) leg still needs the handoff for the sign-in redeem;
     // a setup resume can proceed on state alone.
-    if (!handoff && !providerError) {
+    if (!handoff && !code && !providerError) {
       setError(t("callback.errorMissingHandoff"));
       return;
     }
@@ -233,6 +237,7 @@ export default function CallbackPage() {
           oauthState,
           brokerError,
           fallbackError,
+          { ...(code ? { code } : {}), ...(iss ? { iss } : {}) },
         );
         if (cancelled) return;
         if ("error" in outcome) {
@@ -279,7 +284,7 @@ export default function CallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [handoff, state, providerError, navigate, t]);
+  }, [handoff, code, iss, state, providerError, navigate, t]);
 
   // An up-to-date broker attaches a readable error_description that core
   // relays as-is; a bare RFC 6749 code (deploy skew, older broker) would

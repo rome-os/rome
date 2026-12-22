@@ -38,6 +38,17 @@ export interface ConnectorsDeps {
   claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
 }
 
+/** The account with its service, said once when the service names no account. */
+const named = (
+  { service, account }: Connector,
+  join: (service: string, account: string) => string,
+) => (account.startsWith(service) ? account : join(service, account));
+
+/** The action of one tool. A server may put a colon in a tool's name, which
+ *  an action's name keeps for its prefix. */
+const actionOf = ({ prefix }: Connector, { name }: ConnectorTool) =>
+  `${prefix}:${name.replaceAll(":", "_")}`;
+
 const failure = (error: string): ActionResult => ({ status: "error", error });
 
 /** An MCP result as an action answers it. */
@@ -79,8 +90,9 @@ export class Connectors {
   /** How long a caller waits for action `name`. An older name stands for any
    *  account's tool, so it waits as long as the slowest. */
   longestCallMs(name: string): number {
-    const tools = this.ofAction(name)
-      ? this.ofAction(name)!.tools.filter((tool) => name.endsWith(`:${tool.name}`))
+    const own = this.ofAction(name);
+    const tools = own
+      ? own.tools.filter((tool) => actionOf(own, tool) === name)
       : this.list().flatMap((connector) => connector.tools);
     return Math.max(CALL_TIMEOUT_MS, ...tools.map((tool) => tool.timeoutMs ?? 0));
   }
@@ -105,7 +117,8 @@ export class Connectors {
         const toolsOf = descriptor?.capabilities.actor?.tools;
         if (!descriptor || !toolsOf || connection.state() === null) return null;
         const profile = (await registry.grantOf(connection.id))?.profile ?? {};
-        const service = descriptor.label ?? connection.connectionKind;
+        const service =
+          descriptor.serviceOf?.(profile) ?? descriptor.label ?? connection.connectionKind;
         const shown = descriptor.reviveProfile?.(profile);
         const account = shown?.email ?? shown?.handle ?? shown?.displayName ?? service;
         const prefix = names.claim(connection.id, {
@@ -140,7 +153,7 @@ export class Connectors {
   }
 
   #register(connector: Connector, tool: ConnectorTool): void {
-    const name = `${connector.prefix}:${tool.name}`;
+    const name = actionOf(connector, tool);
     const { approval } = tool;
     this.#toolNames.add(name);
     this.actionNames.add(name);
@@ -149,7 +162,7 @@ export class Connectors {
         name,
         type: "system",
         description:
-          `[${connector.service}, ${connector.account}] ${tool.description ?? ""}`.trim(),
+          `[${named(connector, (service, account) => `${service}, ${account}`)}] ${tool.description ?? ""}`.trim(),
         complexity: "simple",
         speed: "moderate",
         reliability: "high",
@@ -188,7 +201,7 @@ export class Connectors {
     args: Record<string, unknown>,
     approved?: { action: string; argsHash: string },
   ): Promise<ActionResult> {
-    const name = `${connector.prefix}:${tool.name}`;
+    const name = actionOf(connector, tool);
     const untouched = tool.approval?.untouched;
     const refuse = (error: string) => failure([error, untouched].filter(Boolean).join(" "));
     const needs = (state: "broken" | "missing_scope", detail?: string) =>
@@ -197,7 +210,7 @@ export class Connectors {
           state === "broken" ? "connection_broken" : "permission_missing",
           {
             kind: connector.kind,
-            service: `${connector.service} (${connector.account})`,
+            service: named(connector, (service, account) => `${service} (${account})`),
             state,
             connect: "settings",
           },

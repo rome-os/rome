@@ -61,6 +61,11 @@ async function originOf(chatId: unknown): Promise<{ owner: string | null; fromCh
   };
 }
 
+/** What a sign-in page sends back: Rome Cloud its handoff, any other the
+ *  authorization code itself. */
+const RETURN_FIELDS = ["handoff", "code", "iss", "error"] as const;
+type ReturnLeg = { state?: unknown } & { [field in (typeof RETURN_FIELDS)[number]]?: unknown };
+
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -210,17 +215,17 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
     const manager = requireSetupManager(deps);
-    const body = await c.req
-      .json<{ state?: unknown; handoff?: unknown; error?: unknown }>()
-      .catch(() => ({}) as { state?: unknown; handoff?: unknown; error?: unknown });
+    const body = await c.req.json<ReturnLeg>().catch(() => ({}) as ReturnLeg);
     const state = typeof body.state === "string" ? body.state.trim() : "";
     if (!state) return c.json({ matched: false, error: "state is required." }, 400);
     // The return-leg payload the suspended coroutine resolves with. `state` rides
     // along so the coroutine can redeem the broker handoff (the redeem is keyed
     // by the same state that minted the PKCE attempt).
     const payload: Record<string, string> = { state };
-    if (typeof body.handoff === "string") payload.handoff = body.handoff;
-    if (typeof body.error === "string") payload.error = body.error;
+    for (const field of RETURN_FIELDS) {
+      const value = body[field];
+      if (typeof value === "string") payload[field] = value;
+    }
     const resumed = manager.provideReturnByState(state, payload);
     c.header("Cache-Control", "no-store");
     if (!resumed) return c.json({ matched: false }, 404);

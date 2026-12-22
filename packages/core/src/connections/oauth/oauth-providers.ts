@@ -25,6 +25,9 @@ export interface OAuthProviderDescriptor {
   /** Where connecting it is finished when not every client can
    *  (`ConnectionDescriptor.finishesOn`). */
   finishesOn?: FinishesOn;
+  /** Whether several of its accounts can be connected at once
+   *  (`ConnectionDescriptor.severalAccounts`). */
+  severalAccounts?: boolean;
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
@@ -35,6 +38,7 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     description:
       "Find and read your mail, send mail and replies you approve, and tell you when important mail arrives.",
     autoFollow: MAIL_AUTO_FOLLOW,
+    severalAccounts: true,
   },
   github: {
     id: "github",

@@ -70,7 +70,11 @@ import { systemClock } from "./lib/clock.js";
 import { provisionRelayMailboxAtBoot } from "./relay/mailbox.js";
 import { createRomeCloudAgentsClient } from "./connections/kinds/agents/rome-cloud-agents.js";
 import { createNodeCallerProvisioner } from "./desktops/rome-node-provisioning.js";
-import { getConfiguredInstanceOrigin, getRomeCloudOrigin } from "./instance/rome-cloud-origin.js";
+import {
+  getConfiguredInstanceOrigin,
+  getInstanceOrigin,
+  getRomeCloudOrigin,
+} from "./instance/rome-cloud-origin.js";
 import { resolveInstanceSlug } from "./instance/runtime.js";
 import {
   applyInstanceSlug,
@@ -534,6 +538,7 @@ import { registerBuiltinConnections } from "./wiring/connection-kinds.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
 import { LINE_KIND, line } from "./connections/kinds/line/index.js";
+import { MCP_KIND, mcpDescriptor } from "./connections/mcp/descriptor.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
@@ -2995,6 +3000,20 @@ async function main() {
       minIntervalMs: config.linkedinPollMinMinutes * 60_000,
       maxIntervalMs: config.linkedinPollMaxMinutes * 60_000,
     }),
+    {
+      descriptor: mcpDescriptor({
+        callbackUrl: () => `${getInstanceOrigin()}/callback`,
+        names: async () =>
+          (
+            await Promise.all(
+              connectionRegistry
+                .find(MCP_KIND)
+                .map(async ({ id }) => (await connectionRegistry.grantOf(id))?.profile?.name),
+            )
+          ).filter((name): name is string => typeof name === "string"),
+        toolsChanged: () => void connectionsChanged(),
+      }),
+    },
   ];
   for (const kind of connectionKinds) {
     if (kind.descriptor) connectionRegistry.register(kind.descriptor);

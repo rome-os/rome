@@ -435,6 +435,7 @@ export function makeOAuthProviderDescriptor(
     // What the provider's own definition declares for once it is connected.
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
+    ...(definition.severalAccounts ? { severalAccounts: true } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     capabilities: {
       actor: {
