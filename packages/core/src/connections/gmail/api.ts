@@ -11,67 +11,20 @@ import {
   GMAIL_UPLOAD_TIMEOUT_MS,
 } from "./attachments.js";
 import { gmailPull } from "./pull.js";
+import {
+  email,
+  gmailMessageSchema,
+  type GmailMessage,
+  gmailReadSchema,
+  type GmailResponse,
+} from "./schemas.js";
+import { callGmailTool } from "./tools.js";
 import { gmailUnits, gmailUsageOf } from "./usage.js";
 
-export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
-
-const queryValue = z.union([z.string(), z.number(), z.boolean()]);
-// Gmail repeats these parameters for several values (`metadataHeaders=From&
-// metadataHeaders=Subject`), so each takes a list too; a comma-joined string
-// would name one header that does not exist.
-const repeatedValue = z.union([queryValue, z.array(z.string())]);
-export const gmailReadQuerySchema = z.strictObject({
-  q: queryValue.optional(),
-  pageToken: queryValue.optional(),
-  maxResults: queryValue.optional(),
-  labelIds: repeatedValue.optional(),
-  format: queryValue.optional(),
-  metadataHeaders: repeatedValue.optional(),
-  includeSpamTrash: queryValue.optional(),
-  fields: queryValue.optional(),
-  // users.history.list: what changed since a history id.
-  startHistoryId: queryValue.optional(),
-  historyTypes: repeatedValue.optional(),
-  labelId: queryValue.optional(),
+export const gmailSendSchema = gmailMessageSchema.safeExtend({
+  connectionId: z.string().min(1),
+  from: email,
 });
-export const gmailReadSchema = z
-  .object({
-    path: z
-      .string()
-      .regex(
-        /^\/gmail\/v1\/users\/me\/(?:profile|history|(?:messages|threads)(?:\/(?!send$|import$|batchModify$|batchDelete$)[a-zA-Z0-9_-]+)?)$/,
-      ),
-    query: gmailReadQuerySchema.optional(),
-    method: z.literal("GET").optional(),
-    host: z.enum(["gmail.googleapis.com", "www.googleapis.com"]).optional(),
-    body: z.never().optional(),
-    headers: z.never().optional(),
-  })
-  .strict();
-
-const email = z.email().regex(/^[^\s<>(),;:\\"\r\n]+@[^\s<>(),;:\\"\r\n]+$/);
-const headerLine = z
-  .string()
-  .max(998)
-  .refine((value) => !/[\r\n\x00-\x1f\x7f]/.test(value));
-export const gmailSendSchema = z
-  .object({
-    connectionId: z.string().min(1),
-    from: email,
-    to: z.array(email).min(1).max(50),
-    cc: z.array(email).max(50).optional(),
-    bcc: z.array(email).max(50).optional(),
-    attachments: gmailAttachments.optional(),
-    subject: headerLine,
-    body: z.string().max(1_000_000),
-    inReplyTo: headerLine.regex(/^<[^<>\s]+>$/).optional(),
-    threadId: z
-      .string()
-      .regex(/^[a-zA-Z0-9_-]+$/)
-      .optional(),
-  })
-  .strict()
-  .refine((input) => input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) <= 50);
 export type GmailSendInput = z.infer<typeof gmailSendSchema>;
 
 /**
@@ -105,12 +58,6 @@ export type GmailWatchResult =
       expiration?: string;
     };
 
-export interface GmailResponse {
-  status: number;
-  data: unknown;
-  headers: Record<string, string>;
-}
-
 function foldedBase64(bytes: Buffer): string {
   return (
     bytes
@@ -121,7 +68,7 @@ function foldedBase64(bytes: Buffer): string {
 }
 
 /** Caller-supplied MIME could add recipients or parts the guardian never saw. */
-async function gmailMimeMessage(input: GmailSendInput): Promise<string> {
+async function gmailMimeMessage(input: Omit<GmailSendInput, "connectionId">): Promise<string> {
   const parts = [
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
@@ -167,7 +114,7 @@ async function gmailMimeMessage(input: GmailSendInput): Promise<string> {
   ].join("\r\n");
 }
 
-async function sendRequest(input: GmailSendInput) {
+async function sendRequest(input: Omit<GmailSendInput, "connectionId">) {
   const message = await gmailMimeMessage(input);
   const path = "/gmail/v1/users/me/messages/send";
   const metadata = input.threadId ? { threadId: input.threadId } : {};
@@ -338,6 +285,19 @@ export function createGmailActor(
         inputSchema: z.toJSONSchema(gmailWatchSchema),
       },
     ],
+    callTool: (name, args) =>
+      callGmailTool(name, args, {
+        read: (input) => request(input.path, input.query),
+        download: (input) => downloadAttachment(input, request),
+        send: async (message: GmailMessage) => {
+          const profile = await request("/gmail/v1/users/me/profile");
+          const from = (profile.data as { emailAddress?: string } | null)?.emailAddress;
+          if (profile.status !== 200 || !from)
+            throw new Error("Gmail did not say whose mailbox it is.");
+          const send = await sendRequest({ ...message, from });
+          return request(send.path, undefined, send);
+        },
+      }),
     pull: gmailPull((path, query, signal, counted) => {
       const parsed = gmailReadSchema.parse({ path, query });
       return request(parsed.path, parsed.query, undefined, undefined, signal, counted);

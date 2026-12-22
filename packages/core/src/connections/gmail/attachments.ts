@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { openRegularFile, resolveShowablePath, storeAssetBytes } from "../../assets/store.js";
 import { getAssetsDir, getProjectsRoot } from "../../paths.js";
-import type { GmailResponse } from "./api.js";
+import type { GmailResponse } from "./schemas.js";
 
 // A 10 MiB attachment takes about 115 seconds at 1 Mbit/s after MIME encoding.
 export const GMAIL_UPLOAD_TIMEOUT_MS = 150_000;
@@ -68,14 +68,14 @@ export async function approvedBytes(
   }
 }
 
-export const gmailDownloadSchema = z.strictObject({
-  connectionId: z.string().min(1),
+export const gmailPartSchema = z.strictObject({
   messageId: z.string().regex(/^[a-zA-Z0-9_-]+$/),
   partId: z
     .string()
     .max(256)
     .regex(/^(?:\d+(?:\.\d+)*)?$/),
 });
+export const gmailDownloadSchema = gmailPartSchema.safeExtend({ connectionId: z.string().min(1) });
 
 const partSchema = z.object({
   partId: z.string().optional(),
@@ -94,7 +94,7 @@ const bodySchema = z.object({
 
 /** Gmail keeps small files in the message itself and larger ones behind an attachment id. */
 export async function downloadAttachment(
-  input: z.infer<typeof gmailDownloadSchema>,
+  input: z.infer<typeof gmailPartSchema>,
   get: (path: string) => Promise<GmailResponse>,
 ): Promise<GmailResponse> {
   const path = "/gmail/v1/users/me/messages/" + input.messageId;

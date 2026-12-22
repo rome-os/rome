@@ -24,7 +24,7 @@ import {
   type PullRef,
   type PullSearch,
 } from "../pull.js";
-import type { GmailResponse } from "./api.js";
+import type { GmailResponse } from "./schemas.js";
 import { FULL_MESSAGE_UNITS, MESSAGE_UNITS, type GmailUsage } from "./usage.js";
 
 const BASE = "/gmail/v1/users/me";

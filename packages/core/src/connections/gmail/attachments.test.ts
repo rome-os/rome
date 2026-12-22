@@ -6,10 +6,9 @@ import { join } from "node:path";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { getAssetsDir } from "../../paths.js";
 import { withForwardedApprovalId } from "../approved-send.js";
-import type { ConnectionRegistry } from "../registry.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
+import { oneGmail } from "../connectors/test-fixtures.js";
+import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION } from "./actions.js";
 import { createGmailActor, gmailSendSchema } from "./api.js";
-import { registerConnectionTools } from "../tool.js";
 
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
@@ -35,23 +34,16 @@ function file() {
   };
 }
 const request = rs.fn();
-function actions(scopes = ["gmail.readonly", "gmail.send"]) {
+async function actions(scopes = ["gmail.readonly", "gmail.send"]) {
   const registry = new ActionRegistryImpl();
-  const act = createGmailActor(
-    { material: { accessToken: "test-token" }, expiresAt: "never" },
-    { connectionId: "gmail" },
-  );
-  registerConnectionTools(
-    registry,
-    GMAIL_TOOLS,
-    {
-      find: () => [{ id: "google-1", state: () => "working", act }],
-      grantOf: async () => ({
-        profile: { scopes: scopes.map((scope) => "https://www.googleapis.com/auth/" + scope) },
-      }),
-    } as unknown as ConnectionRegistry,
-    { claimApproval: async () => true },
-  );
+  await oneGmail(registry, {
+    act: createGmailActor(
+      { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { connectionId: "gmail" },
+    ),
+    account: message.from,
+    scopes: scopes.map((scope) => "https://www.googleapis.com/auth/" + scope),
+  });
   return { send: registry.get(GMAIL_SEND_ACTION)!, save: registry.get(GMAIL_DOWNLOAD_ACTION)! };
 }
 
@@ -73,7 +65,7 @@ afterEach(() => {
 
 it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after approval", async () => {
   writeFileSync(file().path, bytes);
-  const { send } = actions();
+  const { send } = await actions();
   const input = { ...message, attachments: [file(), { ...file(), filename: "a b.bin" }] };
   expect(await send.execute(input)).toMatchObject({ status: "error" });
   expect(request).not.toHaveBeenCalled();
@@ -111,7 +103,7 @@ it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after 
 
 it("refuses changed files and links outside projects before posting", async () => {
   request.mockImplementation(async () => Response.json({ emailAddress: message.from }));
-  const { send } = actions();
+  const { send } = await actions();
   writeFileSync(file().path, Buffer.alloc(bytes.length));
   const outside = join(home, "outside");
   writeFileSync(outside, bytes);
@@ -149,7 +141,7 @@ it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send"
     size: payload.length,
     sha256: createHash("sha256").update(payload).digest("hex"),
   };
-  const { send } = actions();
+  const { send } = await actions();
   request
     .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
     .mockResolvedValueOnce(new Response("Too large", { status: 413 }));
@@ -176,7 +168,7 @@ function mail(body: unknown, filename = "photo.jpg") {
 }
 
 it("saves external and inline parts with readonly scope, safe random names and no bytes in the action result", async () => {
-  const { save } = actions(["gmail.readonly"]);
+  const { save } = await actions(["gmail.readonly"]);
   const body = { size: bytes.length, data: bytes.toString("base64url") + "==" };
   request
     .mockResolvedValueOnce(mail({ size: bytes.length, attachmentId: "att_-2" }))
@@ -207,8 +199,10 @@ it("saves external and inline parts with readonly scope, safe random names and n
 });
 
 it("blocks stale, ungranted, malformed and oversized downloads", async () => {
-  const { save } = actions();
-  expect(await actions(["gmail.send"]).save.execute(download)).toMatchObject({ status: "error" });
+  const { save } = await actions();
+  expect(await (await actions(["gmail.send"])).save.execute(download)).toMatchObject({
+    status: "error",
+  });
   for (const extra of [
     { connectionId: "old" },
     { messageId: "../profile" },

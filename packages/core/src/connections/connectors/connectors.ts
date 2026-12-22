@@ -1,0 +1,242 @@
+// Connectors: each account Rome is signed in to, with tools of its own. An
+// account's tools are actions named `<prefix>:<tool>`, so a name says which
+// account it reaches and no argument has to. Every call takes the one path
+// here: find the connection, check its state and permission, claim the
+// approval, call.
+
+import { hashArgs } from "../../apps/actions/replay.js";
+import type { ActionRegistry, ActionResult, PreviewPayload } from "../../apps/actions/types.js";
+import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
+import { createLogger } from "../../logger.js";
+import { approvedSendId } from "../approved-send.js";
+import { connectionRequiredError } from "../connection-required.js";
+import type { ConnectionRegistry } from "../registry.js";
+import type { Connection } from "../types.js";
+import type { ConnectorNames } from "./names.js";
+import { CALL_TIMEOUT_MS, type ConnectorTool, type ToolResult } from "./tool.js";
+
+const log = createLogger("connectors");
+
+/** One account Rome is signed in to, as those above it know it. */
+export interface Connector {
+  connectionId: string;
+  kind: string;
+  /** Leads the name of each of its tools. */
+  prefix: string;
+  /** The service's name as Settings shows it. */
+  service: string;
+  /** The account as a person reads it. */
+  account: string;
+  tools: readonly ConnectorTool[];
+}
+
+export interface ConnectorsDeps {
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "grantOf">;
+  actions: Pick<ActionRegistry, "register" | "get"> & { unregister(name: string): boolean };
+  names: Pick<ConnectorNames, "claim" | "releaseExcept">;
+  /** Spends an approval on one exact call. False when it covers no such call or is spent. */
+  claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
+}
+
+const failure = (error: string): ActionResult => ({ status: "error", error });
+
+/** An MCP result as an action answers it. */
+export function actionResultOf({ content, structuredContent, isError }: ToolResult): ActionResult {
+  const text = content
+    .flatMap((block) => (block.type === "text" ? [String(block.text)] : []))
+    .join("\n");
+  if (isError) return failure(text || "The tool failed and gave no reason.");
+  if (structuredContent !== undefined) return { status: "ok", data: structuredContent };
+  return { status: "ok", data: content.every(({ type }) => type === "text") ? text : content };
+}
+
+export class Connectors {
+  /** By prefix. */
+  readonly #connectors = new Map<string, Connector>();
+  /** The names of the actions registered here. Only main holds the credentials,
+   *  so the engine runs each of them in main. */
+  readonly actionNames = new Set<string>();
+  readonly #toolNames = new Set<string>();
+  #syncing: Promise<void> = Promise.resolve();
+
+  constructor(private readonly deps: ConnectorsDeps) {}
+
+  list(): Connector[] {
+    return [...this.#connectors.values()];
+  }
+
+  of(connectionId: string): Connector | undefined {
+    return this.list().find((connector) => connector.connectionId === connectionId);
+  }
+
+  /** The connector whose tool action `name` is. */
+  ofAction(name: string): Connector | undefined {
+    return this.#toolNames.has(name)
+      ? this.#connectors.get(name.slice(0, name.indexOf(":")))
+      : undefined;
+  }
+
+  /** How long a caller waits for action `name`. An older name stands for any
+   *  account's tool, so it waits as long as the slowest. */
+  longestCallMs(name: string): number {
+    const tools = this.ofAction(name)
+      ? this.ofAction(name)!.tools.filter((tool) => name.endsWith(`:${tool.name}`))
+      : this.list().flatMap((connector) => connector.tools);
+    return Math.max(CALL_TIMEOUT_MS, ...tools.map((tool) => tool.timeoutMs ?? 0));
+  }
+
+  /** Brings the tools in step with the connections. Call it at boot, and after
+   *  a connection or its tools change. */
+  sync(): Promise<void> {
+    this.#syncing = this.#syncing
+      .then(() => this.#sync())
+      .catch((error: unknown) => {
+        log.error("connectors not brought in step", { error });
+      });
+    return this.#syncing;
+  }
+
+  async #sync(): Promise<void> {
+    const { registry, names, actions } = this.deps;
+    const held = await Promise.all(
+      registry.all().map(async (connection) => {
+        // A broken account keeps its tools, and each says how to fix it.
+        const descriptor = registry.getDescriptor(connection.connectionKind);
+        const toolsOf = descriptor?.capabilities.actor?.tools;
+        if (!descriptor || !toolsOf || connection.state() === null) return null;
+        const profile = (await registry.grantOf(connection.id))?.profile ?? {};
+        const service = descriptor.label ?? connection.connectionKind;
+        const shown = descriptor.reviveProfile?.(profile);
+        const account = shown?.email ?? shown?.handle ?? shown?.displayName ?? service;
+        const prefix = names.claim(connection.id, {
+          kind: connection.connectionKind,
+          accountId: descriptor.accountIdOf?.(profile) ?? null,
+          service,
+          account,
+        });
+        const tools = toolsOf({ connectionId: connection.id, profile });
+        return {
+          connectionId: connection.id,
+          kind: connection.connectionKind,
+          prefix,
+          service,
+          account,
+          tools,
+        } satisfies Connector;
+      }),
+    );
+    const now = held.filter((connector) => connector !== null);
+    for (const name of this.#toolNames) {
+      actions.unregister(name);
+      this.actionNames.delete(name);
+    }
+    this.#toolNames.clear();
+    this.#connectors.clear();
+    names.releaseExcept(now.map(({ connectionId }) => connectionId));
+    for (const connector of now) {
+      this.#connectors.set(connector.prefix, connector);
+      for (const tool of connector.tools) this.#register(connector, tool);
+    }
+  }
+
+  #register(connector: Connector, tool: ConnectorTool): void {
+    const name = `${connector.prefix}:${tool.name}`;
+    const { approval } = tool;
+    this.#toolNames.add(name);
+    this.actionNames.add(name);
+    this.deps.actions.register({
+      config: {
+        name,
+        type: "system",
+        description:
+          `[${connector.service}, ${connector.account}] ${tool.description ?? ""}`.trim(),
+        complexity: "simple",
+        speed: "moderate",
+        reliability: "high",
+        sideEffects: tool.annotations?.readOnlyHint ? "read-only" : "write",
+        ...(approval ? { requiresApproval: true } : {}),
+      },
+      inputSchema: tool.inputSchema,
+      ...(approval
+        ? {
+            preview: (args: Record<string, unknown>) => this.card(connector, tool, args),
+          }
+        : {}),
+      execute: (args) => this.call(connector, tool, args),
+    });
+  }
+
+  /** The approval card of a call. */
+  card(connector: Connector, tool: ConnectorTool, args: Record<string, unknown>): PreviewPayload {
+    const valid = !validateActionArgs(tool.name, args, tool.inputSchema);
+    return {
+      kind: "generic",
+      ...(valid && tool.approval
+        ? tool.approval.card(args, connector.account)
+        : {
+            title: `${connector.service}: ${tool.name}`,
+            summary: "Invalid; nothing will happen.",
+          }),
+    };
+  }
+
+  /** Runs a tool. `approved` is the call the guardian saw, when it had another
+   *  name or other arguments than this one. */
+  async call(
+    connector: Connector,
+    tool: ConnectorTool,
+    args: Record<string, unknown>,
+    approved?: { action: string; argsHash: string },
+  ): Promise<ActionResult> {
+    const name = `${connector.prefix}:${tool.name}`;
+    const untouched = tool.approval?.untouched;
+    const refuse = (error: string) => failure([error, untouched].filter(Boolean).join(" "));
+    const needs = (state: "broken" | "missing_scope", detail?: string) =>
+      failure(
+        connectionRequiredError(
+          state === "broken" ? "connection_broken" : "permission_missing",
+          {
+            kind: connector.kind,
+            service: `${connector.service} (${connector.account})`,
+            state,
+            connect: "settings",
+          },
+          [detail, untouched].filter(Boolean).join(" "),
+        ),
+      );
+    const connection = (): Connection | undefined =>
+      this.deps.registry.all().find(({ id }) => id === connector.connectionId);
+
+    // The service words what is wrong with a call. One that waits for approval
+    // is checked here, as its card shows the arguments.
+    const invalid = tool.approval && validateActionArgs(name, args, tool.inputSchema);
+    if (invalid) return refuse(invalid);
+    const { permission } = tool;
+    if (permission) {
+      const scopes = (await this.deps.registry.grantOf(connector.connectionId))?.profile?.scopes;
+      if (!Array.isArray(scopes) || !permission.granted(scopes))
+        return needs("missing_scope", permission.detail);
+    }
+    if (!connection()?.act?.callTool) return needs("broken");
+    if (tool.approval) {
+      const approvalId = approvedSendId();
+      const { action, argsHash } = approved ?? { action: name, argsHash: hashArgs(args) };
+      if (!approvalId || !(await this.deps.claimApproval(approvalId, action, argsHash)))
+        return refuse("This exact call has no unused guardian approval.");
+    }
+    // Read here again: a renewal while the approval was claimed replaces the handle.
+    const callTool = connection()?.act?.callTool;
+    if (!callTool) return needs("broken");
+    try {
+      return actionResultOf(await callTool(tool.name, args));
+    } catch (error) {
+      log.warn("tool call failed", { action: name, error });
+      // It may have acted before it failed, so nothing here says to retry.
+      return failure(
+        `${connector.service} did not answer ${name}.${
+          tool.annotations?.readOnlyHint ? "" : " Its outcome is unknown: check before retrying."
+        }`,
+      );
+    }
+  }
+}

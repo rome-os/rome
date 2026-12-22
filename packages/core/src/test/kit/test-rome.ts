@@ -98,6 +98,7 @@ export interface TestRomeOptions {
     onApprovalCreated?: (event: ApprovalCreatedEvent) => Promise<void> | void;
     clock?: Clock;
     actionSubprocessRunner?: ActionSubprocessRunner;
+    findAction?: (name: string) => Promise<Action | undefined>;
   };
 }
 
@@ -270,6 +271,7 @@ async function buildHarness(
       onApprovalCreated: options.engine?.onApprovalCreated,
       clock: options.engine?.clock,
       actionSubprocessRunner: options.engine?.actionSubprocessRunner,
+      findAction: options.engine?.findAction,
     },
   );
 

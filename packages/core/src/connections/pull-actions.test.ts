@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
-import { createGmailActor, GMAIL_READ_SCOPE } from "./gmail/api.js";
+import { createGmailActor } from "./gmail/api.js";
+import { GMAIL_READ_SCOPE } from "./gmail/schemas.js";
 import { gmailUsageOf } from "./gmail/usage.js";
 import {
   PULL_LIST_ACTION,

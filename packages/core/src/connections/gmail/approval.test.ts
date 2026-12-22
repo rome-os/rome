@@ -1,11 +1,11 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { callAction } from "../../apps/actions/call-action.js";
 import { createTestRome, type TestRome } from "../../test/kit/index.js";
-import type { ConnectionRegistry } from "../registry.js";
+import { oneGmail } from "../connectors/test-fixtures.js";
+import { toolData } from "../connectors/tool.js";
 import type { Actor } from "../types.js";
 import { createGmailActor } from "./api.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
-import { registerConnectionTools } from "../tool.js";
+import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION } from "./actions.js";
 
 let rome: TestRome;
 afterEach(async () => {
@@ -25,30 +25,18 @@ const message = {
   body: "Exact body\nSecond line",
 };
 
-function register(invoke: Actor["invoke"]) {
-  registerConnectionTools(
-    rome.actionRegistry,
-    GMAIL_TOOLS,
-    {
-      grantOf: async () => ({
-        profile: {
-          scopes: [
-            "https://www.googleapis.com/auth/gmail.readonly",
-            "https://www.googleapis.com/auth/gmail.send",
-          ],
-        },
-      }),
-      find: () => [{ id: "google-1", state: () => "working", act: { invoke } }],
-    } as unknown as ConnectionRegistry,
-    {
-      claimApproval: (id, action, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
-    },
-  );
-}
+const { connectionId: _connection, from: _from, ...sent } = message;
+
+const register = (act: Pick<Actor, "callTool">) =>
+  oneGmail(rome.actionRegistry, {
+    act,
+    account: message.from,
+    claimApproval: (id, action, argsHash) =>
+      rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
+  });
 
 it("parks every direct, nested and scheduled send before Gmail; approving sends only the stored message once", async () => {
-  const invoke = rs.fn().mockResolvedValue({ status: 200, data: { id: "sent" }, headers: {} });
+  const callTool = rs.fn().mockResolvedValue(toolData({ status: 200, data: { id: "sent" } }));
   const cards: unknown[] = [];
   rome = await createTestRome({
     engine: {
@@ -57,7 +45,7 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
       },
     },
   });
-  register(invoke);
+  await register({ callTool });
   rome.actionRegistry.register({
     config: {
       name: "test:scheduled_gmail",
@@ -76,7 +64,7 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
       initiator: "routine:test",
     });
     expect(pending.status).toBe("pending_approval");
-    expect(invoke).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
   }
   expect(cards).toHaveLength(2);
   expect(cards[0]).toMatchObject({
@@ -101,16 +89,16 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
   await rome.repos.approvals.resolvePending(first.approvalId, "approve", "guardian");
   await rome.approvalHandler.onApproved(first.approvalId);
   await rome.approvalHandler.onApproved(first.approvalId);
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "send", input: message });
+  expect(callTool).toHaveBeenCalledTimes(1);
+  expect(callTool).toHaveBeenCalledWith("send", sent);
 
   const rejected = cards[1] as { approvalId: string };
   await rome.repos.approvals.resolvePending(rejected.approvalId, "reject", "guardian");
   await rome.approvalHandler.onApproved(rejected.approvalId);
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(callTool).toHaveBeenCalledTimes(1);
   const next = await rome.actionEngine.run(GMAIL_SEND_ACTION, { ...message, body: "Changed body" });
   expect(next.status).toBe("pending_approval");
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(callTool).toHaveBeenCalledTimes(1);
 });
 
 it("forwards a downloaded Gmail part only once after approval, without putting bytes in the card", async () => {
@@ -122,11 +110,11 @@ it("forwards a downloaded Gmail part only once after approval, without putting b
       },
     },
   });
-  register(
+  await register(
     createGmailActor(
       { material: { accessToken: "test-token" }, expiresAt: "never" },
       { connectionId: "gmail" },
-    ).invoke,
+    ),
   );
   const bytes = Buffer.from("test attachment: 附件");
   const data = bytes.toString("base64url");

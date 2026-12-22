@@ -5,7 +5,7 @@
 import { createLogger } from "../../logger.js";
 import type { MailChanges, MailWatchKind } from "../mail-watch.js";
 import { PullFailed } from "../pull.js";
-import { GMAIL_READ_SCOPE } from "./api.js";
+import { GMAIL_READ_SCOPE } from "./schemas.js";
 
 const log = createLogger("gmail-watch");
 

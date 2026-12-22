@@ -20,7 +20,10 @@
 
 import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
-import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
+import type { ConnectorTool } from "../connectors/tool.js";
+import { GMAIL_TOOLS } from "../gmail/tools.js";
+import { createGmailActor } from "../gmail/api.js";
+import { GMAIL_READ_SCOPE } from "../gmail/schemas.js";
 import { createNotionActor } from "../notion/api.js";
 import { createShopifyActor } from "../shopify/api.js";
 import { hasScope } from "../outlook/actions.js";
@@ -266,6 +269,11 @@ const PULLS: Partial<
   microsoft: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
 };
 
+/** The providers whose accounts are connectors, and the tools each account has. */
+const TOOLS: Partial<Record<OAuthProvider, readonly ConnectorTool[]>> = {
+  google: GMAIL_TOOLS,
+};
+
 /** Human-facing provider labels for the setup's success view. */
 const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   github: "GitHub",
@@ -412,6 +420,7 @@ export function makeOAuthProviderDescriptor(
 ): ConnectionDescriptor {
   const scheme = romeCloudOAuth({ refresh: setupDeps?.refresh });
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
+  const tools = TOOLS[provider];
   if (setupDeps) scheme.setup = makeOAuthProviderSetup(provider, setupDeps);
   return {
     connectionKind: provider,
@@ -428,7 +437,11 @@ export function makeOAuthProviderDescriptor(
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     capabilities: {
-      actor: { build: CORE_ONLY_ACTORS[provider], pulls: PULLS[provider] },
+      actor: {
+        build: CORE_ONLY_ACTORS[provider],
+        pulls: PULLS[provider],
+        ...(tools ? { tools: () => tools } : {}),
+      },
     },
   };
 }

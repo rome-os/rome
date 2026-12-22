@@ -162,10 +162,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // Reads of the personal-data store (personal-data/actions.ts).
   "core:personal_data_catalog",
   "core:personal_data_query",
-  // The mail actions (connections/gmail, connections/outlook). Only main holds
-  // the mail credentials.
-  "core:gmail_read",
-  "core:gmail_download_attachment",
   // Looking up mail, and pulling from a connection (connections/mail-search.ts,
   // connections/pull-actions.ts). Only main holds the
   // credentials, and sees all of an account's use of its limit.
@@ -174,7 +170,7 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:pull_sources",
   "core:pull_list",
   "core:pull_read",
-  "core:gmail_send",
+  // The Outlook actions (connections/outlook). Only main holds the credentials.
   "core:outlook_read",
   "core:outlook_send",
   // Following a repository through Rome's GitHub App (connections/github-app).
@@ -350,7 +346,10 @@ interface ActionEngineOptions {
   /** Main-only: actions core registers in main alone, such as its agent tools
    *  (agent-tool.ts). Each runs as a root in main while the registry says core
    *  owns it, whatever any app's first-party flag says. */
-  mainActions?: ReadonlySet<string>;
+  mainActions?: Pick<ReadonlySet<string>, "has">;
+  /** Finds an action the registry does not know, as a worker asks main for a
+   *  connected account's tool. */
+  findAction?(name: string): Promise<Action | undefined>;
 }
 
 /** The arguments as an execution record keeps them, without the action's
@@ -507,7 +506,8 @@ export class ActionEngine {
   private actionSubprocessRunner: ActionSubprocessRunner | null;
   private actionWorkerFork: ActionEngineOptions["actionWorkerFork"];
   private isFirstPartyAction: ActionEngineOptions["isFirstPartyAction"];
-  private mainActions: ReadonlySet<string>;
+  private mainActions: Pick<ReadonlySet<string>, "has">;
+  private findAction: ActionEngineOptions["findAction"];
   private onWorkerInterrupted: ActionEngineOptions["onWorkerInterrupted"];
   private onApprovalCreated: ActionEngineOptions["onApprovalCreated"];
   private clock: Clock;
@@ -545,6 +545,7 @@ export class ActionEngine {
     this.actionWorkerFork = options?.actionWorkerFork;
     this.isFirstPartyAction = options?.isFirstPartyAction;
     this.mainActions = options?.mainActions ?? new Set();
+    this.findAction = options?.findAction;
     this.workerWarmPoolSize =
       this.processRole === "main"
         ? Math.max(0, Math.floor(options?.workerWarmPoolSize ?? DEFAULT_WORKER_WARM_POOL_SIZE))
@@ -627,7 +628,7 @@ export class ActionEngine {
     actionEventObserver?: ActionInvocationObserver,
     onRootAccepted?: () => void,
   ): Promise<ActionResult> {
-    const action = this.registry.get(name);
+    const action = this.registry.get(name) ?? (await this.findAction?.(name));
     if (!action) {
       throw new ActionNotFoundError(name);
     }
@@ -2434,7 +2435,7 @@ export class ActionEngine {
     const caller = actionExecutionContext.getStore();
     // The preview is the action's own code, so it runs with what its execute
     // would get (executeNestedInvocation): the caller's accountable human.
-    const action = this.registry.get(actionName);
+    const action = this.registry.get(actionName) ?? (await this.findAction?.(actionName));
     const previewStore: ActionExecutionStore = {
       actionName,
       executionId: context?.executionId ?? store.rootExecutionId,

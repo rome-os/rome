@@ -23,6 +23,7 @@ import type {
   NeededSetting,
 } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
+import type { ConnectorTool, ToolResult } from "./connectors/tool.js";
 import type { Message } from "./message.js";
 import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -204,6 +205,8 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Runs one of the account's tools (connectors/tool.ts), the one its kind names. */
+  readonly callTool?: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
 }
@@ -446,6 +449,8 @@ export interface Talker extends TalkFeatures {
 export interface Actor {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Runs one of the tools the kind declares (`actor.tools`). */
+  callTool?(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   readonly pull?: Pull;
   /** Cancel work retained beyond one invocation when this credential epoch is
    * torn down. Stateless actors may omit it. */
@@ -626,6 +631,12 @@ export interface ConnectionDescriptor {
       promptContext?: boolean;
     };
     actor: {
+      /** The account's tools, answered also while the account is broken. An
+       *  account whose kind declares them is a connector (connectors/). */
+      tools?(account: {
+        connectionId: ConnectionId;
+        profile: ProfileRecord;
+      }): readonly ConnectorTool[];
       /** Static discovery contract for App SDK operations. Required when any
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];

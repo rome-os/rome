@@ -1315,7 +1315,7 @@ class ConnectionImpl implements Connection {
         throw err;
       }
     };
-    const { pull } = epoch.instance as Actor;
+    const { pull, callTool } = epoch.instance as Actor;
     return {
       operations: () => {
         this.assertLive(epoch);
@@ -1323,6 +1323,9 @@ class ConnectionImpl implements Connection {
       },
       invoke: (call: OperationCall): Promise<OperationResult> =>
         guarded(() => (epoch.instance as Actor).invoke(call)),
+      ...(callTool
+        ? { callTool: (name, args) => guarded(() => callTool.call(epoch.instance, name, args)) }
+        : {}),
       ...(pull
         ? {
             pull: {
