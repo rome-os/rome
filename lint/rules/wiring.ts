@@ -35,7 +35,7 @@ export const wiringCrossings: ListedCrossing[] = [
   },
   {
     rule: "contexts-never-import-wiring",
-    from: "concierge/following.ts",
+    from: "concierge/service-follows.ts",
     to: "api/routes/connections.ts",
     ticket: "ZHA-173",
     why: "The Concierge's list of services starts from the GET /connections response, until it reads connection state from Connections.",

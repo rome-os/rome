@@ -45,6 +45,8 @@
     <string name="chat_menu">聊天菜单</string>
     <string name="close_menu">关闭菜单</string>
     <string name="message">发消息</string>
+    <string name="message_in">在「%1$s」中发消息</string>
+    <string name="reply_to_task">回复这个任务</string>
     <string name="message_in_thread">在回复串中发送消息</string>
     <string name="close_reply_chain">关闭回复串</string>
     <string name="send">发送</string>
@@ -358,6 +360,7 @@
     <string name="guardian">守护者</string>
     <string name="blank_main_headline">今天要做点什么？</string>
     <string name="blank_topic_headline">这个话题聊什么？</string>
+    <string name="blank_app_headline">和 %1$s 一起做点什么？</string>
     <string name="add_working_folder">添加工作目录</string>
     <string name="rome_cloud">Rome Cloud</string>
     <string name="remove_item">移除 %1$s</string>
@@ -689,6 +692,9 @@
     <string name="search_none">没有找到相关消息</string>
     <string name="search_none_hint">换个词再试试。</string>
     <string name="search_failed">搜索失败</string>
+    <string name="send_to">发送到</string>
+    <string name="send_to_rome">发送到 %1$s</string>
+    <string name="no_matching_chats">没有找到聊天</string>
 
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">定时例程</string>
@@ -821,4 +827,10 @@
     <string name="chat_with_app">和 %1$s 聊天</string>
     <string name="ask_rome">问 Rome</string>
     <string name="open">打开</string>
+    <!-- Connect cards in chat (CHAT-GAPS #13) -->
+    <string name="card_connect_ai">连接 Claude 或 ChatGPT</string>
+    <string name="card_could_not_continue">未能继续</string>
+    <string name="connect_connecting">连接中…</string>
+    <string name="connect_check_failed">无法检查连接状态</string>
+    <string name="connect_unavailable">无法在此连接</string>
 </resources>

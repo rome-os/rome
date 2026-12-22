@@ -2,7 +2,8 @@
 // docs/architecture/channels.md.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
+import type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
+import { Cause, Effect } from "effect";
 import { createLogger } from "../../../logger.js";
 import type { Message } from "../../message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
@@ -11,6 +12,8 @@ import { discordAttachment } from "../discord/discord-attachment.js";
 import { type DiscordGet, readDiscordHistory } from "../discord/discord-history.js";
 import { botReadsHistory } from "../discord/discord-permissions.js";
 import { discordAvatarUrl, discordInboundText, splitMessage } from "../discord/discord.js";
+import { DiscordAppRefused } from "./errors.js";
+import { runDiscordApp } from "./run.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -184,7 +187,7 @@ export class DiscordAppAdapter {
    * `not_mine` for a request the Worker did not sign for this instance, and
    * `rejected` for one that is neither.
    */
-  async read(body: Uint8Array, signature: string): Promise<MailboxRead> {
+  read(body: Uint8Array, signature: string): MailboxRead {
     if (!signature || !isSignedBy(body, signature, this.config.depositKey)) {
       log.warn("discord frame not signed for this Rome");
       return "not_mine";
@@ -194,7 +197,7 @@ export class DiscordAppAdapter {
       const raw = JSON.parse(new TextDecoder().decode(body));
       const link = accountLinkOf(raw);
       if (link === "invalid") return "rejected";
-      if (link) return { messages: [], events: [() => this.accountLinked(link)] };
+      if (link) return { messages: [], events: [() => runDiscordApp(this.accountLinked(link))] };
       // Worker v2 uses sender so a v1 instance refuses it instead of linking everyone as guardian.
       // Reading a v1 deposit here is safe: this adapter never says whose an account is.
       deposit = raw && typeof raw === "object" ? { ...raw, sender: raw.sender ?? raw.author } : raw;
@@ -207,95 +210,113 @@ export class DiscordAppAdapter {
 
   /**
    * Hands an account link on and sends the account the answer in a direct
-   * message. Never throws: the link is answered 200 either way, and a direct
+   * message. Never fails: the link is answered 200 either way, and a direct
    * message Discord refuses is only logged.
    */
-  private async accountLinked(link: DiscordAppAccountLink): Promise<void> {
-    const handle = this.config.accountLinked;
+  private accountLinked(link: DiscordAppAccountLink): Effect.Effect<void> {
+    const { accountLinked: handle, cloud } = this.config;
     if (!handle) {
-      log.warn("discord account link dropped: nothing takes it");
-      return;
+      return Effect.sync(() => log.warn("discord account link dropped: nothing takes it"));
     }
-    try {
-      const answer = await handle(link);
+    return Effect.gen(function* () {
+      const answer = yield* Effect.promise(() => handle(link));
       if (!answer) return;
-      const channelId = await this.config.cloud.openDirect(link.userId);
-      await this.config.cloud.send({ channelId, content: answer });
-    } catch (error) {
-      log.warn("discord account link: could not finish", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+      const channelId = yield* cloud.openDirect(link.userId);
+      yield* cloud.send({ channelId, content: answer });
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() => {
+          const error = Cause.squash(cause);
+          log.warn("discord account link: could not finish", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }),
+      ),
+    );
   }
 
   /** `chatId`'s history as Discord keeps it, read live as the bot through
    *  the Worker's proxy (discord-history.ts), so it holds the messages that
    *  never mentioned the bot and so never reached Rome. */
-  async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
-    const get: DiscordGet = (route, query) => this.config.cloud.get(route, query);
-    const { botId } = this.config;
-    return readDiscordHistory(
-      {
-        get,
-        botId,
-        textOf: discordInboundText,
-        // Discord answers a bot without Read Message History an empty
-        // history, so the read asks first. A refusal answers no; a failure
-        // that says nothing about access answers null, and a refused token
-        // ends the read.
-        readsHistoryIn: async (chat) => {
-          try {
-            return await botReadsHistory(get, chat, botId);
-          } catch (error) {
-            const status = (error as { status?: unknown } | null)?.status;
-            if (status === 401) throw error;
-            if (status === 403 || status === 404) return false;
-            return null;
-          }
-        },
+  readHistory(chatId: ChatId, read: TalkHistoryRead) {
+    const { botId, cloud } = this.config;
+    return Effect.tryPromise({
+      try: (signal) => {
+        const get: DiscordGet = (route, query) => runDiscordApp(cloud.get(route, query), signal);
+        return readDiscordHistory(
+          {
+            get,
+            botId,
+            textOf: discordInboundText,
+            // Discord answers a bot without Read Message History an empty
+            // history, so the read asks first. A refusal answers no; a failure
+            // that says nothing about access answers null, and a refused token
+            // ends the read.
+            readsHistoryIn: async (chat) => {
+              try {
+                return await botReadsHistory(get, chat, botId);
+              } catch (error) {
+                const status = (error as { status?: unknown } | null)?.status;
+                if (status === 401) throw error;
+                if (status === 403 || status === 404) return false;
+                return null;
+              }
+            },
+          },
+          chatId,
+          read,
+        );
       },
-      chatId,
-      read,
-    );
+      catch: (error) => error,
+    });
   }
 
   /** Shows the bot typing in `chatId`. Discord drops it after about ten
    *  seconds, or when the bot posts. */
-  async showTyping(chatId: ChatId): Promise<void> {
-    await this.config.cloud.typing(chatId);
+  showTyping(chatId: ChatId) {
+    return this.config.cloud.typing(chatId);
   }
 
   /** Reacts to message `messageId` in `chatId` with `emoji`, as the bot. */
-  async react(chatId: ChatId, messageId: string, emoji: string): Promise<void> {
+  react(chatId: ChatId, messageId: string, emoji: string) {
     if (!SNOWFLAKE.test(messageId)) {
-      throw new Error(
-        `Discord cannot react to message "${messageId}": it is not a Discord message id`,
+      return Effect.fail(
+        new DiscordAppRefused({
+          code: "invalid_id",
+          message: `Discord cannot react to message "${messageId}": it is not a Discord message id`,
+          status: 0,
+        }),
       );
     }
-    await this.config.cloud.react({ channelId: chatId, messageId, emoji });
+    return this.config.cloud.react({ channelId: chatId, messageId, emoji });
   }
 
   /** Takes the bot's own reaction `emoji` off message `messageId` in `chatId`. */
-  async unreact(chatId: ChatId, messageId: string, emoji: string): Promise<void> {
-    if (!SNOWFLAKE.test(messageId)) return;
-    await this.config.cloud.unreact({ channelId: chatId, messageId, emoji });
+  unreact(chatId: ChatId, messageId: string, emoji: string) {
+    if (!SNOWFLAKE.test(messageId)) return Effect.void;
+    return this.config.cloud.unreact({ channelId: chatId, messageId, emoji });
   }
 
   /** Posts `message` as the bot, in parts of at most 2000 characters; the
    *  first part replies to the message it answers. */
-  async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
+  send = Effect.fn("DiscordAppAdapter.send")(function* (
+    this: DiscordAppAdapter,
+    chatId: ChatId,
+    message: OutgoingMessage,
+  ) {
     refuseAttachments("Discord", message);
     const text = textToSend("Discord", message).trim();
     const replyTo = replyToShaped("Discord", message.replyToMessageId, SNOWFLAKE);
     let first: string | undefined;
     for (const chunk of splitMessage(text)) {
-      const sent = await this.config.cloud.send({
+      const sent = yield* this.config.cloud.send({
         channelId: chatId,
         content: chunk,
         ...(first === undefined && replyTo ? { replyTo } : {}),
       });
       first ??= sent.id;
     }
-    return { chatId, ...(first ? { messageId: first } : {}) };
-  }
+    const receipt: MessageReceipt = { chatId, ...(first ? { messageId: first } : {}) };
+    return receipt;
+  });
 }

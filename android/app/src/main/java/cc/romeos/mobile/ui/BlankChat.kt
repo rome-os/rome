@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,14 +53,21 @@ import cc.romeos.mobile.net.adding
 /**
  * What the main Chat and a topic chat show before their first message, the web's blank page on a
  * phone (BlankChatGreeting on iOS): the mascot, a hello and the chat's headline, resting on the
- * composer. `below` holds a new topic chat's working folders and app.
+ * composer. `below` holds a new topic chat's working folders and app. An app's main chat shows its
+ * app's icon in place of the mascot: `mark`, drawn at the size it is given.
  */
 @Composable
-fun BlankChatGreeting(headline: String, account: AccountIdentity?, modifier: Modifier = Modifier, below: @Composable () -> Unit = {}) {
+fun BlankChatGreeting(
+    headline: String,
+    account: AccountIdentity?,
+    modifier: Modifier = Modifier,
+    mark: (@Composable (Dp) -> Unit)? = null,
+    below: @Composable () -> Unit = {},
+) {
     // Rests on the composer; when the keyboard leaves too little room, it scrolls, starting at its foot.
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
-        Mascot(Modifier.width(36.dp))
+        if (mark != null) mark(36.dp) else Mascot(Modifier.width(36.dp))
         Text(
             greeting(account),
             fontFamily = FontFamily.Serif,

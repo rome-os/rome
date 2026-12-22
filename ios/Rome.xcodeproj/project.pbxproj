@@ -15,8 +15,10 @@
 		A10000000000000000000621 /* ChatLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000622 /* ChatLayout */; };
 		A10000000000000000000631 /* MermaidRender in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000632 /* MermaidRender */; };
 		A10000000000000000000633 /* MermaidLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000634 /* MermaidLayout */; };
-		A10000000000000000000074 /* RomeShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* RomeShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		A10000000000000000000075 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ShareInbox.swift */; };
+		A10000000000000000000076 /* RomeShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* RomeShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000077 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ShareInbox.swift */; };
+		A10000000000000000000074 /* colors.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* colors.json */; };
+		A10000000000000000000075 /* colors.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* colors.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,7 +60,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A10000000000000000000071 /* RomeWidget.appex in Embed Foundation Extensions */,
-				A10000000000000000000074 /* RomeShare.appex in Embed Foundation Extensions */,
+				A10000000000000000000076 /* RomeShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -73,8 +75,9 @@
 		A10000000000000000000014 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Base.xcconfig; path = Config/Base.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000015 /* RomeWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RomeWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000016 /* RomeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RomeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		A10000000000000000000018 /* RomeShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RomeShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000020 /* RomeShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RomeShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000019 /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/ShareInbox.swift; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000018 /* colors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = colors.json; path = ../design/colors.json; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -194,6 +197,7 @@
 				A10000000000000000000014 /* Base.xcconfig */,
 				A10000000000000000000017 /* Typography.swift */,
 				A10000000000000000000019 /* ShareInbox.swift */,
+				A10000000000000000000018 /* colors.json */,
 				A10000000000000000000021 /* Rome */,
 				A10000000000000000000024 /* Shared */,
 				A10000000000000000000025 /* RomeWidget */,
@@ -211,7 +215,7 @@
 				A10000000000000000000012 /* RomeTests.xctest */,
 				A10000000000000000000016 /* RomeUITests.xctest */,
 				A10000000000000000000015 /* RomeWidget.appex */,
-				A10000000000000000000018 /* RomeShare.appex */,
+				A10000000000000000000020 /* RomeShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -340,7 +344,7 @@
 			packageProductDependencies = (
 			);
 			productName = RomeShare;
-			productReference = A10000000000000000000018 /* RomeShare.appex */;
+			productReference = A10000000000000000000020 /* RomeShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -413,6 +417,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000074 /* colors.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -427,6 +432,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000075 /* colors.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -498,7 +504,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000075 /* ShareInbox.swift in Sources */,
+				A10000000000000000000077 /* ShareInbox.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

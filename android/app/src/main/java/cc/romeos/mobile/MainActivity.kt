@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
         // Back in front without the sign-in callback (it arrives in onNewIntent, before this):
         // a sign-in page left open is left. The model holds the sign-in, so it holds across a restart.
         model.signInLeft()
+        model.stays()
     }
 
     override fun onStop() {
@@ -93,6 +94,11 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data
         if (intent?.action == Intent.ACTION_VIEW && data?.scheme == CloudAuth.CALLBACK_SCHEME) {
             model.completeSignIn(data)
+            return
+        }
+        if (intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            // Opened again from Recents, the task still has the share that started it.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) model.receiveShare(intent)
             return
         }
         // Debug builds: `adb shell am start ... --es localOrigin <url> --es localUser <id> --es localPassword <pw>`

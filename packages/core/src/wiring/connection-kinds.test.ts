@@ -552,7 +552,7 @@ describe("chat rule resolution", () => {
 const BASIS: Record<string, string> = {
   // Gmail, Outlook
   "stop mail alerts": "core:concierge_unfollow",
-  "any important email today?": "a task reads the inbox with core:gmail_read or core:outlook_read",
+  "turn on mail alerts": "core:concierge_follow",
   // GitHub
   "sum up my open PRs": "a task runs gh",
   // A device's capabilities
@@ -573,7 +573,7 @@ describe("what Rome says once an account is connected", () => {
   const descriptors = everyDescriptor();
   const intros: [string, ConnectionIntro][] = [
     ...descriptors.flatMap(({ connectionKind: kind, intro, autoFollow }) =>
-      [intro, autoFollow?.intro]
+      [intro, autoFollow?.intro, autoFollow?.failed]
         .filter((words) => words !== undefined)
         .map((words): [string, ConnectionIntro] => [kind, words]),
     ),

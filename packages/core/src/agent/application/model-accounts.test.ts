@@ -213,6 +213,35 @@ describe("createModelAccounts", () => {
     accounts.close();
   });
 
+  it("ends a refresh that joined a read only once the account's change is read", async () => {
+    const codex = fakeAccount(available);
+    const accounts = createModelAccounts({
+      accounts: { openai: codex.account },
+      startRefresh: false,
+      refreshIntervalMs: null,
+      now: () => readAt,
+    });
+    codex.hold();
+    const before = accounts.refresh();
+    // The guardian logs out while that read is on its way, then the logout asks for a refresh.
+    codex.changed(unauthorized);
+    let ended = false;
+    const after = accounts.refresh("openai").then(() => {
+      ended = true;
+    });
+    codex.release(available);
+    codex.hold();
+    await settle();
+    expect(codex.reads()).toBe(2);
+    expect(ended).toBe(false);
+
+    codex.release(unauthorized);
+    await Promise.all([before, after]);
+    expect(accounts.read().openai).toBe(unauthorized);
+    expect(codex.reads()).toBe(2);
+    accounts.close();
+  });
+
   it("keeps the last answer when a read fails, and says the read settled", async () => {
     const codex = fakeAccount(available);
     const warn = rs.fn();

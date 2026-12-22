@@ -4,7 +4,7 @@ import { ensureGithubWait, GITHUB_EVENT_PREFIX } from "./ensure.js";
 
 export const githubAdapter: WaitAdapter = {
   source: "github",
-  catalog: { label: "GitHub" },
+  label: "GitHub",
   events: [`${GITHUB_EVENT_PREFIX}*`],
   ensureEvent: (env, input) => ensureGithubWait(env.app, input),
 };

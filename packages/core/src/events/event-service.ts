@@ -39,6 +39,18 @@ export class EventService implements EventPublisher, EventCatalogReader {
     payload?: Record<string, unknown>;
     id?: string;
   }): Promise<{ accepted: true }> {
+    this.publishNow(event);
+    return { accepted: true };
+  }
+
+  /** {@link publish} for a caller in core, which may have a transaction open: the event is
+   *  kept, and reaches anyone, only when that commits. */
+  publishNow(event: {
+    name: string;
+    source: string;
+    payload?: Record<string, unknown>;
+    id?: string;
+  }): void {
     const payload = event.payload ?? {};
     const result = this.events.publish(event.name, {
       id: event.id,
@@ -46,7 +58,7 @@ export class EventService implements EventPublisher, EventCatalogReader {
       data: payload,
     });
     // A repeat reaches nobody, so its data says nothing about the type.
-    if (result === "repeat") return { accepted: true };
+    if (result === "repeat") return;
     // A producer declares a watchable event type by emitting it: record it so
     // routine creation can discover what's subscribable. A namespace collision
     // (two sources claiming one type) must not break the publish — log and move
@@ -65,7 +77,6 @@ export class EventService implements EventPublisher, EventCatalogReader {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    return { accepted: true };
   }
 
   /** Observed and declared types together. An observed type keeps its

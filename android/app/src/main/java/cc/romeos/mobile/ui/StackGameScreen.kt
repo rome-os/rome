@@ -73,6 +73,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -127,22 +128,34 @@ object StackGameBest {
 }
 
 /** The game's own colors, as iOS's `Palette.stack*`: its three block tiers from light to deep, the stone base, the ground. */
-private class StackColors(dark: Boolean, primary: Color) {
-    val action = if (dark) Color(0xFFB39466) else Color(0xFFE2C79C)
-    val skill = if (dark) Color(0xFF95583A) else Color(0xFFB9784F)
-    val app = primary
-    val stone = if (dark) Color(0xFF3B342E) else Color(0xFFCBC2B4)
-    val ground = if (dark) Color(0xFF16120F) else Color(0xFFE7E1D7)
-    val dusk = if (dark) Color(0xFF1C1114) else Color(0xFFF0DCCB)
-    val wordmark = if (dark) Color(0xFF28221E) else Color(0xFFD9D1C4)
-    val horizon = if (dark) Color(0xFFF4F3EF).copy(alpha = 0.055f) else Color(0xFF1A130F).copy(alpha = 0.06f)
-
+private class StackColors(
+    val action: Color,
+    val skill: Color,
+    val app: Color,
+    val stone: Color,
+    val ground: Color,
+    val dusk: Color,
+    val wordmark: Color,
+    val horizon: Color,
+) {
     fun of(tier: StackGame.Tier) = when (tier) {
         StackGame.Tier.Action -> action
         StackGame.Tier.Skill -> skill
         StackGame.Tier.App -> app
     }
 }
+
+@Composable
+private fun stackColors() = StackColors(
+    action = colorResource(R.color.stackAction),
+    skill = colorResource(R.color.stackSkill),
+    app = MaterialTheme.colorScheme.primary,
+    stone = colorResource(R.color.stackStone),
+    ground = colorResource(R.color.stackGround),
+    dusk = colorResource(R.color.stackDusk),
+    wordmark = colorResource(R.color.stackWordmark),
+    horizon = colorResource(R.color.stackHorizon),
+)
 
 /** The widest the blocks travel, so a tablet's slide stays a phone's length. */
 private const val MAX_FIELD_WIDTH = 520f
@@ -220,7 +233,7 @@ fun StackGameScreen(launch: StackGameLaunch, update: InstanceUpdater, agentName:
     val haptics = LocalHapticFeedback.current
     val reduceMotion = !ValueAnimator.areAnimatorsEnabled()
     val dark = isSystemInDarkTheme()
-    val colors = StackColors(dark, MaterialTheme.colorScheme.primary)
+    val colors = stackColors()
     val ink = MaterialTheme.colorScheme.onBackground
     val page = MaterialTheme.colorScheme.background
     val sub = MaterialTheme.colorScheme.onSurfaceVariant

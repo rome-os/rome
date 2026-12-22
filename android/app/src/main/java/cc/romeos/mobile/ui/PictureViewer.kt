@@ -79,6 +79,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,6 +100,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
+import cc.romeos.mobile.chat.shareSheet
 import cc.romeos.mobile.net.Http
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -284,7 +286,7 @@ internal fun PictureViewer(pictures: List<Picture>, start: Int, download: FilePr
                         Spacer(Modifier.weight(1f))
                     }
                     if (sharing == current) {
-                        Surface(shape = CircleShape, color = ButtonFill, modifier = Modifier.size(44.dp)) {
+                        Surface(shape = CircleShape, color = colorResource(R.color.viewerButton), modifier = Modifier.size(44.dp)) {
                             Box(contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             }
@@ -330,17 +332,9 @@ private fun HideStatusBar(lightNavigation: Boolean) {
     }
 }
 
-/**
- * The fills under the viewer's buttons and pills: the greys iOS's white at 14% and 18%
- * make on black, but opaque, so a light picture under them (a screenshot fills the
- * screen to its top) cannot wash out their white icons and text.
- */
-private val ButtonFill = Color(0xFF242424)
-private val PillFill = Color(0xFF2E2E2E)
-
 @Composable
 private fun ViewerButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = ButtonFill, modifier = Modifier.size(44.dp)) {
+    Surface(onClick = onClick, shape = CircleShape, color = colorResource(R.color.viewerButton), modifier = Modifier.size(44.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
         }
@@ -353,7 +347,7 @@ private fun ViewerButton(icon: ImageVector, label: String, onClick: () -> Unit) 
  */
 @Composable
 private fun ViewerTitle(text: String) {
-    Surface(shape = CircleShape, color = ButtonFill) {
+    Surface(shape = CircleShape, color = colorResource(R.color.viewerButton)) {
         Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
             Text(text, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
@@ -362,7 +356,7 @@ private fun ViewerTitle(text: String) {
 
 @Composable
 private fun Pill(text: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = PillFill) {
+    Surface(onClick = onClick, shape = CircleShape, color = colorResource(R.color.viewerPill)) {
         Text(text, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
     }
 }
@@ -374,7 +368,7 @@ private fun Pill(text: String, onClick: () -> Unit) {
 @Composable
 private fun PageDots(current: Int, count: Int) {
     val label = stringResource(R.string.page_of, current + 1, count)
-    Surface(shape = CircleShape, color = PillFill, modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label }) {
+    Surface(shape = CircleShape, color = colorResource(R.color.viewerPill), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label }) {
         if (count > 10) {
             Text("${current + 1} / $count", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         } else {
@@ -681,6 +675,6 @@ private object PictureFiles {
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(file.name, uri)
-        context.startActivity(Intent.createChooser(send, null))
+        context.startActivity(shareSheet(context, send))
     }
 }

@@ -81,7 +81,11 @@ sealed interface Part {
     data class ProviderFailure(val part: ProviderFailurePart) : Part
     /** Unattended chats one provider failure stopped (`provider_outage`), in the main Chat. */
     data class ProviderOutage(val part: ProviderOutagePart) : Part
-    /** A part only the web draws (a connect card, an app's own component). */
+    /** The Concierge's card to connect a service (`connect_card`). */
+    data class Connect(val part: ConnectCardPart) : Part
+    /** Chat's card to connect Claude or ChatGPT (`ai-tools-card`), which the turn waits on. */
+    data class AiTools(val toolUseId: String) : Part
+    /** A part only the web draws (an app's own component). */
     data object WebOnly : Part
     /** A part that draws nothing in the transcript. */
     data object Hidden : Part
@@ -102,7 +106,8 @@ sealed interface Part {
             "task_chat" -> value.str("chatId")?.let { TaskChat(it, value.str("title").orEmpty(), value.str("show"), value.obj("card")) }
             "approval_card" -> value.str("approvalId")?.let { Approval(approval(value, it)) }
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
-                ?.let(::Widget) ?: WebOnly
+                ?.let(::Widget) ?: aiTools(value) ?: WebOnly
+            "connect_card" -> ConnectCardPart.of(value)?.let(::Connect)
             "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly
             "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly
             "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
@@ -112,6 +117,10 @@ sealed interface Part {
             "comment", "turn_recap" -> Hidden
             else -> WebOnly
         }
+
+        /** Chat's built-in card to connect Claude or ChatGPT, which only names its component. */
+        private fun aiTools(value: JsonObject): AiTools? =
+            value.str("toolUseId")?.takeIf { value.obj("render")?.str("componentId") == "ai-tools-card" }?.let(::AiTools)
 
         private fun widget(value: JsonObject, ui: JsonObject?, bind: JsonObject?, waits: Boolean): WidgetPart? {
             val toolUseId = value.str("toolUseId") ?: return null

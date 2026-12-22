@@ -166,22 +166,17 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // the mail credentials.
   "core:gmail_read",
   "core:gmail_download_attachment",
-  "core:source_records_query",
-  "core:source_record_detail",
-  // Pulling from a connection (connections/pull-actions.ts). Only main holds the
+  // Looking up mail, and pulling from a connection (connections/mail-search.ts,
+  // connections/pull-actions.ts). Only main holds the
   // credentials, and sees all of an account's use of its limit.
+  "core:mail_search",
+  "core:mail_read",
   "core:pull_sources",
   "core:pull_list",
   "core:pull_read",
   "core:gmail_send",
-  // Asking Rome Cloud's Google gateway for the mailbox's new-mail announcements
-  // (connections/gmail/watch.ts). It uses the Google connection main holds.
-  "core:gmail_watch",
   "core:outlook_read",
   "core:outlook_send",
-  // Asking Rome Cloud's Microsoft gateway for the inbox's new-mail notifications
-  // (connections/outlook/watch.ts). It uses the Outlook connection main holds.
-  "core:outlook_watch",
   // Following a repository through Rome's GitHub App (connections/github-app).
   // It reads the GitHub connection main holds and calls the GitHub gateway.
   "core:github_app_watch",

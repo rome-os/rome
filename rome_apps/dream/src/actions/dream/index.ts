@@ -9,7 +9,7 @@ import {
   type AgentRunnerInterface,
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
-import { createMailReadsRepository } from "../../db/repositories/mail-reads.js";
+import { createMailReadsRepository, SKIPPED_RUN } from "../../db/repositories/mail-reads.js";
 import { createRunsRepository } from "../../db/repositories/runs.js";
 import { chatReadsOf, heardSince } from "../../lib/chat-lines.js";
 import { DREAM_WINDOW_HOURS } from "../../lib/dream-routine.js";
@@ -201,10 +201,13 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
       const hasRecentActivity = async () => {
         if (await chatInWindow(windowHours)) return true;
         try {
-          return await mailWaits(mail, createMailReadsRepository(appContext.db), windowHours);
+          const reads = createMailReadsRepository(appContext.db);
+          if (await mailWaits(mail, reads, windowHours)) return true;
+          // The next dream still has to read what a mailbox could not show now.
+          await beginMail(mail, reads, SKIPPED_RUN, windowHours);
+          return false;
         } catch (err) {
-          // Mail that cannot be read is no reason to dream. A later dream reads
-          // it, from where the last one stopped.
+          // Mail that cannot be read is no reason to dream. A later dream reads it.
           log.warn("dream could not look for mail", { error: String(err) });
           return false;
         }

@@ -420,6 +420,18 @@ class AppsNavigationTest {
         space.close()
     }
 
+    @Test fun aShareOpensItsChatOverWhateverWasOpen() = runBlocking {
+        val space = workspace()
+        space.load()
+        space.openApps()
+        space.openSettings()
+        assertEquals("concierge", space.openForShare("concierge")!!.sessionId)
+        assertEquals(listOf("Chat"), space.stack())
+        assertTrue(space.settings.value.isEmpty())
+        assertTrue(space.openForShare(null)!!.blank)
+        space.close()
+    }
+
     @Test fun anIdeaGoesIntoTheMainChatsComposer() = runBlocking {
         val space = workspace()
         space.load()

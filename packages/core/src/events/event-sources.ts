@@ -5,10 +5,21 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("event-sources");
 
-/** An `eventSources` entry from an enabled app's app.yaml, tagged with the app. */
-export interface DeclaredEventSource extends RomeAppEventSource {
+/** An `eventSources` entry from an enabled app's app.yaml, tagged with the app,
+ *  or an event core itself delivers. */
+export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction"> & {
+  /** Who publishes it. */
   appId: string;
-}
+} & (
+    | { ensureAction: string; ensure?: undefined }
+    | {
+        ensureAction?: undefined;
+        /** What the action would answer, for core's own. */
+        ensure(
+          dryRun: boolean,
+        ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }>;
+      }
+  );
 
 /** Runs the source's `ensureAction`. Injected so the caller decides who the
  * call is attributed to (the agent turn for `defer`, the system for a
@@ -26,18 +37,18 @@ export type EventWaitResult =
   | { ok: false; error: string };
 
 export interface EventSourcesDeps {
-  /** Declared sources of every enabled app, read live on each call so an
-   * install or disable takes effect without a restart. */
+  /** Core's own, then the declared sources of every enabled app, read live on
+   * each call so an install or disable takes effect without a restart. */
   listSources: () => DeclaredEventSource[];
   /** Whether a producer has emitted this type since boot. */
   isKnownEventType: (eventName: string) => boolean;
 }
 
 /**
- * Event sources that apps declare in app.yaml. Core never knows a provider:
- * it finds the source whose `events` glob matches an event name, checks the
- * filter names a subscription target (`keys`), and calls the source's
- * `ensureAction` to check or create the subscription.
+ * Event sources that apps declare in app.yaml, and core's own. Which services
+ * they reach is never known here: it finds the source whose `events` glob
+ * matches an event name, checks the filter names a subscription target
+ * (`keys`), and has the source check or create the subscription.
  */
 export class EventSources {
   /** Tail of each source's queue of subscribing calls, keyed by source. */
@@ -95,8 +106,9 @@ export class EventSources {
     // One subscribing call per source at a time: a provider subscription is
     // often a read-modify-write of shared state (one webhook per repo), and
     // two at once can drop each other's event.
-    const result = await this.serialized(`${source.appId}:${source.ensureAction}`, () =>
-      this.ensure(source, eventName, filter, run, false),
+    const result = await this.serialized(
+      `${source.appId}:${source.ensureAction ?? source.events}`,
+      () => this.ensure(source, eventName, filter, run, false),
     );
     if (!result.ok) return result;
     return { ok: true, subscription: result.subscription as Subscription };
@@ -135,6 +147,7 @@ export class EventSources {
   ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }> {
     const missing = missingKeys(source.keys, filter);
     if (missing) return { ok: false, error: `${eventName} needs ${missing}` };
+    if (source.ensure) return source.ensure(dryRun);
 
     const expected = dryRun ? ["active", "inactive"] : ["existing", "created"];
     // The manifest names the declaring app's own action, by its local name or

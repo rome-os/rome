@@ -558,6 +558,9 @@ class Workspace(
     /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
     val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))
 
+    /** The chats' cards that connect a service or an AI account: their runs and answers. */
+    val cards = ChatCards(api, scope, InstanceApi.originOf(api.originUrl))
+
     private val _chatGptLogin = MutableStateFlow<ChatGptLogin?>(null)
     /** A ChatGPT login in progress on Settings' page; kept here, so turning the phone keeps its code. */
     val chatGptLogin: StateFlow<ChatGptLogin?> = _chatGptLogin.asStateFlow()
@@ -614,6 +617,12 @@ class Workspace(
             _claudeLogin.value = login.also { it.start() }
         }
         setSettings(_settings.value + page)
+    }
+
+    /** Settings, at the AI Tools page: an AI card's Connect. */
+    fun openAiTools() {
+        openSettings()
+        openSettingsPage(SettingsPage.AiTools)
     }
 
     /** Back from Settings' page on top; from Settings itself, it closes. */
@@ -795,6 +804,16 @@ class Workspace(
         _current.value?.prefill(prompt)
     }
 
+    /** Opens the chat the guardian picked for what another app shared: a new chat's blank page for null. */
+    fun openForShare(chatId: String?): ChatStore? {
+        closeSettings()
+        closeChatSettings()
+        // The share goes to the chat, not to a reply chain left open in it.
+        _current.value?.closeThread()
+        if (chatId == null) newChat() else open(chatId)
+        return _current.value
+    }
+
     /**
      * The Rome restarted on a new release, after an upgrade from this phone: every store reads again
      * from the new process, and the live socket starts over. Settings' version is read again.
@@ -811,6 +830,7 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
+            cards.returned()
             live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
@@ -920,6 +940,7 @@ class Workspace(
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()
+        cards.stop()
         _current.value?.stop()
         _pages.value.mapNotNull { it.chat }.distinct().forEach { it.stop() }
         _pages.value.forEach { (it as? Screen.AppChat)?.lists?.stop() }

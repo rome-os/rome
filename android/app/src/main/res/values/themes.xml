@@ -2,13 +2,12 @@
 <resources>
     <!-- Compose draws every screen; this theme only paints the window before it does. -->
     <style name="Theme.Rome" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowBackground">@color/bg</item>
     </style>
     <!-- Android's launch screen: the Rome mark on the page, held until the app knows what to show. -->
     <style name="Theme.Rome.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/page</item>
+        <item name="windowSplashScreenBackground">@color/bg</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_mark</item>
         <item name="postSplashScreenTheme">@style/Theme.Rome</item>
     </style>
-    <color name="page">#F4F3EF</color>
 </resources>

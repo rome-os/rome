@@ -6,8 +6,8 @@ is removed, so there is no fallback mailbox, and no Gmail drafts, labels,
 attachments, Composio tools or Composio event triggers. A grant without Gmail
 read permission answers `gmail_not_connected`, and a broken grant
 `gmail_connection_broken`; neither switches accounts. New inbox mail reaches
-the bus as `provider:event:google.gmail_new_message`, announced through Rome
-Cloud's Google gateway (`watch/adapters/google`).
+the bus as `provider:event:google.gmail_new_message`, which core publishes
+([mail watch](../../../docs/architecture/mail-watch.md)).
 
 Core keeps the Google credential inside its connection Actor, not a shared token
 file. It allows only profile, message, thread and history reads. Its separate send action

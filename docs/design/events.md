@@ -50,7 +50,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A publish is all or nothing. If a write fails partway, `publish` throws and keeps nothing: no event, nothing owed, no listener called. Inside a caller's transaction only the publish's own part is undone, so a caller that catches the error and commits keeps nothing of it, and trying again is not taken for a repeat.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
    - Apps can supply an event id through the SDK's `EventPublisher`. Without one each publish creates a new event.
-   - The Connector passes the outbox id unchanged on every attempt. GitHub supplies a delivery id. Composio supplies an event id or, in its absence, a webhook id. Mail combines the provider, mailbox and message id. For Gmail the mailbox is the email address, so it stays in the event id after the data is cleared.
+   - The Connector passes the outbox id unchanged on every attempt. GitHub supplies a delivery id. Composio supplies an event id or, in its absence, a webhook id. The [mail watch](../architecture/mail-watch.md) combines the provider, mailbox and message id. For Gmail the mailbox is the email address, so it stays in the event id after the data is cleared.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
    - The same event id published more than eight days after the first is a new event. Listeners get it and every subscription owes it, also one that still owes the first: each keeps its own data.
 
@@ -101,7 +101,7 @@ It uses no other part of Rome.
 - **Repeats are caught for eight days, when published.** GitHub, Gmail and Outlook may deliver one happening again for up to seven days. SQS FIFO catches repeats for five minutes, and Pub/Sub and Kafka not at publish.
 - **The publisher is a name per event, with no owner of a topic.** An owner taken from a topic prefix would rename the topics that apps and saved routines use today. An owner set by the first publish could be taken by whoever publishes first, for good.
 - **The fixed numbers stay in the code** (8 days, 30 seconds doubling to an hour and varied by a fifth either way, 10 at once, 4,096 characters per event id, 200 per publisher, 256 KB, 30 seconds for `stop`) until a caller needs another value.
-- **Only what has a caller.** Typed topics with data schemas, a declare step, and reading or deleting subscriptions come back with their first caller. Typed topics come back when core publishes mail itself.
+- **Only what has a caller.** Typed topics with data schemas, a declare step, and reading or deleting subscriptions come back with their first caller.
 
 ### Decided against
 
@@ -118,9 +118,8 @@ It uses no other part of Rome.
 - **A handler may get one event twice**, when Rome stops after the handler finished and before its answer was kept.
 - **A listener misses events published while Rome restarts or while it is not listening.**
 - **Mail serializes reads per topic.** Gmail and Outlook each connect one account at a time and have separate topics. A slow Gmail read lets Outlook run. Two addresses on one topic share the same slot, including during an account change. A disconnected read pauses collection on that topic for 20 seconds or until a connection change.
-- **Any app can publish on any topic under any publisher name**, as before Events. So an app that publishes a real mail's event id first keeps the real mail from every subscription for eight days. Accepted until Watch moves into core (#3552): then only core publishes `provider:event:*` topics, and apps are refused on them.
+- **Any app can publish on any topic under any publisher name**, as before Events. So an app that publishes a real mail's event id first keeps the real mail from every subscription for eight days. Accepted until all of Watch lives in core (#3552): then only core publishes `provider:event:*` topics, and apps are refused on them.
 - **A topic with no subscription and an event with no id still cost an event row each, for eight days.**
-- **Mail on a topic that core does not know at boot is lost until the topic is learned.** Core subscribes at boot to the Connector's mail topics and to those it saw before; a new mail topic from another app is subscribed when the mail reader learns it, as before Events.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
 - **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change to the form set by the Connector app (see `publish`). A redelivery of such a mail is kept as new.
 - **After a restart, a subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.

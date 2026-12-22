@@ -46,6 +46,8 @@
     <string name="chat_menu">Chat menu</string>
     <string name="close_menu">Close navigation menu</string>
     <string name="message">Message</string>
+    <string name="message_in">Message in %1$s</string>
+    <string name="reply_to_task">Reply to this task</string>
     <string name="message_in_thread">Message in thread</string>
     <string name="close_reply_chain">Close reply chain</string>
     <string name="send">Send</string>
@@ -362,6 +364,7 @@
     <string name="guardian">Guardian</string>
     <string name="blank_main_headline">What should we get done?</string>
     <string name="blank_topic_headline">What\'s this topic about?</string>
+    <string name="blank_app_headline">What should we do with %1$s?</string>
     <string name="add_working_folder">Add working folder</string>
     <string name="rome_cloud">Rome Cloud</string>
     <string name="remove_item">Remove %1$s</string>
@@ -697,6 +700,10 @@
     <string name="search_none">No matching messages</string>
     <string name="search_none_hint">Try a different word.</string>
     <string name="search_failed">Could not search messages</string>
+    <!-- The chat list for what another app shared. With several Romes on the account its title names the open one. -->
+    <string name="send_to">Send to</string>
+    <string name="send_to_rome">Send to %1$s</string>
+    <string name="no_matching_chats">No matching chats</string>
 
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">Scheduled routine</string>
@@ -830,4 +837,10 @@
     <string name="chat_with_app">Chat with %1$s</string>
     <string name="ask_rome">Ask Rome</string>
     <string name="open">Open</string>
+    <!-- Connect cards in chat (CHAT-GAPS #13) -->
+    <string name="card_connect_ai">Connect Claude or ChatGPT</string>
+    <string name="card_could_not_continue">Could not continue</string>
+    <string name="connect_connecting">Connecting…</string>
+    <string name="connect_check_failed">Could not check the connection</string>
+    <string name="connect_unavailable">Cannot be connected here</string>
 </resources>

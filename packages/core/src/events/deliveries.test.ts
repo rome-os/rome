@@ -11,7 +11,7 @@ import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createTestDbFile, createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
 import { retryDelayMs, type DeliveryAnswer } from "./deliveries.js";
-import { MailSubscriptions } from "../concierge/mail-subscriptions.js";
+import { MailSubscriptions } from "../source-records/mail-subscriptions.js";
 
 function deferred<T>() {
   let resolve!: (answer: T) => void;
@@ -75,33 +75,21 @@ describe("subscriptions", () => {
     }
   });
 
-  it("queues a saved mail topic before startup and delivers it once handlers start", async () => {
-    const saved = "provider:event:custom.new_mail";
-    const mail = new MailSubscriptions(events, [saved]);
+  it("queues mail before startup and delivers it once handlers start", async () => {
+    const mail = new MailSubscriptions(events);
     const seen: string[] = [];
     mail.register((event) => {
       seen.push(event.id);
       return "taken";
     });
-    events.publish(saved, { id: "early", publisher: "connector", data: {} });
+    publish("early");
     await settle();
     expect(seen).toEqual([]);
-    expect(owed().map((row) => row.subscription)).toEqual([`core:mail:${saved}`]);
+    expect(owed().map((row) => row.subscription)).toEqual([`core:mail:${topic}`]);
     mail.start();
     await settle();
     expect(seen).toEqual(["early"]);
     expect(owed()).toEqual([]);
-  });
-
-  it("discovers only outstanding mail topics, once per topic", () => {
-    const repo = new EventDeliveriesRepository(test.db);
-    events.subscribe(topic, "other");
-    publish("before");
-    expect(repo.mailTopics()).toEqual([]);
-    events.subscribe(topic, `core:mail:${topic}`);
-    publish("one");
-    publish("two");
-    expect(repo.mailTopics()).toEqual([topic]);
   });
 
   it("updates only future retries, leaving due rows untouched", () => {
@@ -293,7 +281,7 @@ describe("subscriptions", () => {
   });
 
   it("lets Outlook run while Gmail is busy and urgent Gmail pass a failed read", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
     mail.register(async (e) => {
@@ -317,7 +305,7 @@ describe("subscriptions", () => {
   });
 
   it("keeps Outlook independent through continuous Gmail publishes", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
     mail.register((event) => {
@@ -338,7 +326,7 @@ describe("subscriptions", () => {
   });
 
   it("takes the next due row when a serial reader frees up during a burst", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const seen: string[] = [];
     mail.register((event) => {
       seen.push(event.id);
@@ -356,7 +344,7 @@ describe("subscriptions", () => {
     const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
     const pages = rs.spyOn(EventDeliveriesRepository.prototype, "pending");
     try {
-      const mail = new MailSubscriptions(events, []);
+      const mail = new MailSubscriptions(events);
       mail.register(async () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         return "taken" as const;
@@ -411,7 +399,7 @@ describe("subscriptions", () => {
   it("reads only one payload per available provider even with a large backlog", async () => {
     const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
     try {
-      const mail = new MailSubscriptions(events, []);
+      const mail = new MailSubscriptions(events);
       const gate = deferred<DeliveryAnswer>();
       const seen = new Set<string>();
       mail.register((e) => {
@@ -435,7 +423,7 @@ describe("subscriptions", () => {
   });
 
   it("leaves the entire waiting Gmail backlog untouched when shutdown starts", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
     mail.register((event) => {
@@ -478,44 +466,8 @@ describe("subscriptions", () => {
     expect(owed()).toEqual([]);
   });
 
-  it("serializes custom mail without an explicit mailbox", async () => {
-    const custom = "provider:event:custom.new_mail";
-    const mail = new MailSubscriptions(events, [custom]);
-    const gate = deferred<DeliveryAnswer>();
-    const handle = rs.fn(() => gate.promise);
-    mail.register(handle);
-    mail.start();
-    events.publish(custom, { id: "a", publisher: "connector", data: {} });
-    events.publish(custom, { id: "b", publisher: "connector", data: { emailAddress: "  " } });
-    await settle();
-    expect(handle).toHaveBeenCalledTimes(1);
-    gate.resolve("taken");
-    await settle();
-    expect(handle).toHaveBeenCalledTimes(2);
-  });
-
-  it("shares a custom mailbox pause across payloads with and without addresses", async () => {
-    const custom = "provider:event:custom.new_mail";
-    const mail = new MailSubscriptions(events, [custom]);
-    const seen: string[] = [];
-    mail.register((e) => {
-      seen.push(e.id);
-      return "not_yet";
-    });
-    mail.start();
-    events.publish(custom, {
-      id: "1",
-      publisher: "custom",
-      data: { mailboxId: "box", emailAddress: "a@example.org" },
-    });
-    events.publish(custom, { id: "2", publisher: "custom", data: { mailboxId: "box" } });
-    await settle();
-    expect(seen).toEqual(["1"]);
-    expect(owed()).toHaveLength(2);
-  });
-
   it("shares an Outlook read and disconnect pause across old and new payloads", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
     mail.register((event) => {
@@ -534,11 +486,6 @@ describe("subscriptions", () => {
       id: "old",
       data: { emailAddress: "alice@example.org", messageId: "old" },
     });
-    events.publish(outlook, {
-      publisher: "connector",
-      id: "ambiguous",
-      data: { mailboxId: "box", messageId: "ambiguous" },
-    });
     await settle();
     expect(seen).toEqual(["new"]);
     gate.resolve("not_yet");
@@ -548,7 +495,7 @@ describe("subscriptions", () => {
   });
 
   it("ignores a disconnect answer from before a reconnect", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const gate = deferred<DeliveryAnswer>();
     let calls = 0;
     mail.register(() => (++calls === 1 ? gate.promise : "taken"));
@@ -563,7 +510,7 @@ describe("subscriptions", () => {
   });
 
   it("pauses a disconnected provider until a connection change", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     let offline = true;
     const seen: string[] = [];
     mail.register((e) => {
@@ -650,7 +597,7 @@ describe("subscriptions", () => {
   });
 
   it("keeps the stored retry deadline without holding newer mail across a restart", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     mail.register(() => "not_yet");
     mail.start();
     publish("failed", "a");
@@ -658,7 +605,7 @@ describe("subscriptions", () => {
     const due = owed()[0]!.nextAttemptAt.getTime();
     await events.stop();
     events = new Events(test.db);
-    const next = new MailSubscriptions(events, []);
+    const next = new MailSubscriptions(events);
     const seen: string[] = [];
     next.register((event) => {
       seen.push(event.id);
@@ -675,7 +622,7 @@ describe("subscriptions", () => {
   });
 
   it("resumes old mail across restart and expiry even after its id was reused", async () => {
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     publish("same", "a");
     mail.register(() => "not_yet");
     mail.start();
@@ -685,7 +632,7 @@ describe("subscriptions", () => {
     rs.setSystemTime(Date.now() + 9 * day);
     events = new Events(test.db);
     expect(() => events.subscribe("other", `core:mail:${topic}`)).toThrow();
-    const next = new MailSubscriptions(events, []);
+    const next = new MailSubscriptions(events);
     expect(publish("same", "a")).toBe("kept");
     expect(kept()).toHaveLength(2);
     const seen: string[] = [];
@@ -856,7 +803,7 @@ describe("subscriptions", () => {
 
   it("keeps an in-flight answer during shutdown and leaves the next event owed", async () => {
     const gate = deferred<DeliveryAnswer>();
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const handle = rs.fn(() => gate.promise);
     mail.register(handle);
     mail.start();
@@ -947,10 +894,8 @@ it("reads only pending deliveries in due order without sorting the backlog", () 
         },
       }),
     );
-    repo.mailTopics();
-    expect(plans.join(" ")).not.toMatch(/\bevents\b/);
-    plans.length = 0;
     repo.pending("mail", [1], 9);
+    expect(plans.join(" ")).not.toMatch(/\bevents\b/);
     expect(plans.join(" ")).toContain("event_deliveries_due_idx");
     expect(plans.join(" ")).not.toMatch(/TEMP B-TREE|SCAN |CORRELATED/);
   } finally {
@@ -1004,7 +949,7 @@ it.each([
     );
     const ids = db.prepare("SELECT event_id FROM events ORDER BY seq").pluck().all();
     expect(new Set(ids).size).toBe(2);
-    const mail = new MailSubscriptions(events, []);
+    const mail = new MailSubscriptions(events);
     const seen: string[] = [];
     mail.register((event) => {
       seen.push(String(event.data.messageId));

@@ -152,7 +152,7 @@ export function readFrom(
 }
 
 /** Records where a run starts in each mailbox, so that a later dream can start
- *  there too when this one fails before it learned from the mail. */
+ *  there too when this one is skipped, or fails before it learned from the mail. */
 export async function beginMail(
   mail: MailPull,
   reads: MailReadsRepository,

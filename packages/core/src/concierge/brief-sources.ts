@@ -1,10 +1,18 @@
-import { managedBriefOwners, BRIEF_SETTINGS_KEY } from "./brief-schedules.js";
 import type { SaidMessage } from "../chats/message.js";
 import type { ConciergeService } from "./service.js";
 import { taskChatPlace } from "./task-chat.js";
 import { mentionsDateOrTime } from "./brief-spoken-dates.js";
 import { isAppMainChat } from "./main-chat.js";
 import { type BriefCandidate, type BriefContext, briefFingerprint, briefFactKey } from "./brief.js";
+import {
+  type BriefMailDeps,
+  type BriefMailGap,
+  type BriefMailItem,
+  readBriefMail,
+  readToldMail,
+  unreadBriefMail,
+} from "./brief-mail.js";
+import { sourceRecordKey } from "../db/repositories/source-records.js";
 import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
@@ -18,10 +26,10 @@ const log = createLogger("concierge-brief");
 const DAY = 86_400_000;
 export interface BriefSourceDeps {
   service: ConciergeService;
-  mail: Pick<
-    ConciergeFollowItemsRepository,
-    "briefItems" | "expireBriefItems" | "deliveredEvidence"
-  >;
+  /** What triage kept, for an immediate brief of it. */
+  alerts: Pick<ConciergeFollowItemsRepository, "undelivered" | "marked">;
+  /** The mail of a scheduled brief, read live. */
+  mail: BriefMailDeps;
   routines: Pick<RoutinesRepository, "findAll">;
   routineRuns: Pick<RoutineRunsRepository, "findByRoutineId">;
   connections(): Promise<
@@ -32,10 +40,8 @@ export interface BriefSourceDeps {
     source: string,
     target: string,
     owner: string,
-    kind: string,
     exit: BriefContext["slot"],
-  ): Promise<{ allowed: boolean; preference: string | null; nowAllowed?: boolean }>;
-  legacyCutoff: number;
+  ): Promise<{ allowed: boolean; preference: string | null }>;
   settings: Pick<SettingsRepository, "get" | "set">;
   /** The chats a provider failure stopped, by their unsettled cards. Absent, none is known. */
   stoppedChats?(): Promise<
@@ -87,7 +93,31 @@ export function stoppedFacts(
   }`;
 }
 
-/** Reads this feature's candidates from existing stores, not from a new shared data-source layer. */
+const ADDRESSED = { direct: "to the owner", copy: "the owner in cc", other: "to a list or others" };
+
+/** What a mail says of itself, for the Concierge to judge. */
+function mailFacts({ hints, summary }: BriefMailItem): string {
+  return [
+    hints.from && `From ${hints.from}`,
+    hints.byYou ? "sent by the owner" : hints.addressedTo && ADDRESSED[hints.addressedTo],
+    ...hints.labels,
+    summary,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+    .slice(0, 900);
+}
+
+function gapFacts({ label, address, since, why }: BriefMailGap): string {
+  const mailbox = address ? `${label} (${address})` : label;
+  if (since === undefined) return `${mailbox} could not be read this time.`;
+  const from = new Date(since).toISOString();
+  if (why === "too-many")
+    return `${mailbox} has more new mail than one brief reads. Some mail since ${from} is not covered.`;
+  return `${mailbox} could not be read this time${why === "reconnect" ? ", because it needs reconnecting" : ""}. No mail since ${from} is covered.`;
+}
+
+/** Reads this feature's candidates: mail from its mailboxes, and the rest from existing stores. */
 export async function collectBriefSources(
   deps: BriefSourceDeps,
   context: BriefContext,
@@ -118,69 +148,91 @@ export async function collectBriefSources(
       log.warn("brief source unavailable", { source });
     }
   };
-  await read("mail", async () => {
-    if (
-      !managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY)).legacyOwners.has(
+  /** Adds live mail. Its content never changes, and the owner's preference may. */
+  const addMail = async (mail: BriefMailItem, evidenceOnly: boolean) => {
+    const policy = await deps.mailPolicy(mail.source, mail.address, context.owner, context.slot);
+    add({
+      id: `mail:${mail.eventId}`,
+      recordKey: sourceRecordKey(mail.connectionId, mail.id),
+      source: "mail",
+      evidenceOnly,
+      at: mail.at,
+      title: mail.title.slice(0, 200) || "(no subject)",
+      facts: mailFacts(mail),
+      url: mail.url,
+      allowed: policy.allowed,
+      preference: policy.preference,
+      version: [mail.version, policy.preference],
+    });
+  };
+  if (context.slot === "now") {
+    await read("alerts", async () => {
+      const rows = await deps.alerts.undelivered(context.owner, context.mailEventIds ?? []);
+      const told = await deps.alerts.marked(
         context.owner,
-      )
-    )
-      await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
-    const pending = await deps.mail.briefItems(context.owner, context.mailEventIds);
-    const evidence =
-      context.slot === "now"
-        ? []
-        : await deps.mail.deliveredEvidence(context.owner, new Date(context.now - 14 * DAY));
-    const rows = [...pending, ...evidence];
-    const evidenceIds = new Set(evidence.map((row) => row.id));
-    for (const row of rows) {
-      if (
-        row.createdAt.getTime() < context.now - 14 * DAY &&
-        !(row.decision === "important" && row.offeredAt === null)
-      )
-        continue;
-
-      const uncertain =
-        row.triageStatus === "unknown"
-          ? row.reason === "triage failed" ||
-            row.reason === "triage gave no decision" ||
-            row.line.startsWith("Not classified:")
-          : row.triageStatus !== "ok";
-      const policy = await deps.mailPolicy(
-        row.source,
-        row.target,
-        context.owner,
-        row.kind,
-        context.slot,
+        rows.map((row) => row.eventId),
       );
-      if (
-        !evidenceIds.has(row.id) &&
-        row.offeredAt &&
-        row.createdAt.getTime() < deps.legacyCutoff &&
-        policy.nowAllowed !== false
-      )
-        continue;
-      add({
-        id: `mail:${row.eventId}`,
-        ...(row.recordKey ? { recordKey: row.recordKey } : {}),
-        evidenceOnly: evidenceIds.has(row.id),
-        source: uncertain
-          ? "uncertain_mail"
-          : row.decision === "important"
-            ? "important_mail"
-            : "mail",
-        at: row.createdAt.getTime(),
-        title: "Open",
-        facts: row.line.slice(0, 700),
-        url: row.url ?? undefined,
-        allowed: policy.allowed,
-        preference: policy.preference,
-        ...(policy.preference
-          ? { version: { line: row.line, preference: policy.preference } }
-          : {}),
-      });
-    }
+      for (const row of rows) {
+        if (told.has(row.eventId)) continue;
+        const policy = await deps.mailPolicy(row.source, row.target, context.owner, context.slot);
+        const uncertain =
+          row.triageStatus === "unknown"
+            ? row.reason === "triage failed" ||
+              row.reason === "triage gave no decision" ||
+              row.line.startsWith("Not classified:")
+            : row.triageStatus !== "ok";
+        add({
+          id: `mail:${row.eventId}`,
+          ...(row.recordKey ? { recordKey: row.recordKey } : {}),
+          source: uncertain
+            ? "uncertain_mail"
+            : row.decision === "important"
+              ? "important_mail"
+              : "mail",
+          kind: row.kind,
+          at: row.createdAt.getTime(),
+          title: "Open",
+          facts: row.line.slice(0, 700),
+          url: row.url ?? undefined,
+          allowed: policy.allowed,
+          preference: policy.preference,
+          ...(policy.preference
+            ? { version: { line: row.line, preference: policy.preference } }
+            : {}),
+        });
+      }
+    });
+    return candidates;
+  }
+  // A brief looks its candidates up again before it is sent. The mailboxes are
+  // read once: only what was told or ignored meanwhile is read again.
+  const firstRead = !context.mail;
+  await read("mail", async () => {
+    const mail = (context.mail ??= await readBriefMail(deps.mail, context));
+    const marked = await deps.mail.marks.marked(
+      context.owner,
+      mail.mails.map(({ eventId }) => eventId),
+    );
+    for (const each of mail.mails) if (!marked.has(each.eventId)) await addMail(each, false);
   });
-  if (context.slot === "now") return candidates;
+  // The Concierge was not shown this mail, so the brief must not count it as read.
+  if (firstRead && context.sourceReadFailed) {
+    candidates.length = 0;
+    context.mail = unreadBriefMail();
+  }
+  for (const gap of context.mail?.gaps ?? []) {
+    context.sourceReadFailed = true;
+    add({
+      id: `mail_gap:${gap.connectionId ?? "all"}`,
+      source: "mail_gap",
+      mustTell: true,
+      title: gap.label,
+      facts: gapFacts(gap),
+      ...(gap.why === "reconnect" ? { url: `/settings/connections/${gap.source}` } : {}),
+      allowed: true,
+      version: [context.localDate, context.slot],
+    });
+  }
   await read("tasks", async () => {
     const { tasks, webchatRepo } = deps.service.deps;
     const listed = (await tasks.repo.listForAgent(true)).filter(
@@ -261,6 +313,15 @@ export async function collectBriefSources(
           at: row.updatedAt.getTime(),
         });
     }
+  });
+  await read("told mail", async () => {
+    // Only a postponed question cites told mail, and only what came after it was put off.
+    const putOff = candidates.flatMap((item) => (item.source === "put_off" ? item.putOffAt! : []));
+    if (firstRead && context.mail && putOff.length > 0) {
+      const since = Math.max(context.now - 14 * DAY, Math.min(...putOff));
+      context.mail.told = await readToldMail(deps.mail, context.owner, since);
+    }
+    for (const each of context.mail?.told ?? []) await addMail(each, true);
   });
   await read("routines", async () => {
     for (const row of await deps.routines.findAll()) {
