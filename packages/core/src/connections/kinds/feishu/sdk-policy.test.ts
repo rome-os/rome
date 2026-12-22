@@ -97,14 +97,21 @@ describe("a Feishu request that is never fully answered", () => {
     expect(asked).toEqual(["token", "message"]);
   });
 
-  it("keeps the app secret out of the log", async () => {
+  it.each([
+    { ends: "gets no answer", logged: "Feishu request timeout", answer: () => {} },
+    {
+      ends: "loses its connection",
+      logged: "socket hang up",
+      answer: (request: IncomingMessage) => request.socket.destroy(),
+    },
+  ])("keeps the app secret out of the log when a token request $ends", async (failing) => {
     const printed = rs.spyOn(console, "log").mockImplementation(() => {});
 
-    const { failure } = await sendTo(() => {});
+    const { failure } = await sendTo(failing.answer);
 
-    expect(failure).toMatchObject({ code: "send_timeout" });
+    expect(failure).toBeDefined();
     const output = inspect(printed.mock.calls, { depth: null });
-    expect(output).toContain("Feishu request timeout");
+    expect(output).toContain(failing.logged);
     expect(output).not.toContain("s3cret");
   });
 });
