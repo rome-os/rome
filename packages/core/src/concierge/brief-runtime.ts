@@ -285,13 +285,17 @@ export class ConciergeBriefRuntime {
         )
           throw new Error("Could not confirm brief publication");
       }
-      // Only mail this brief was shown: mail it never saw stays for the next one.
+      // Only mail this brief was shown and could still tell: mail it never saw,
+      // or that changed or left the fresh read meanwhile, stays for the next one.
       const chosen = new Set(items.map((item) => item.id));
       const passedOver =
         context.slot === "now"
           ? []
           : scope.candidates
-              .filter((item) => item.source === "mail" && !chosen.has(item.id))
+              .filter(
+                (item) =>
+                  item.source === "mail" && !chosen.has(item.id) && keys.has(briefFactKey(item)),
+              )
               .map((item) => item.id);
       if (items.length || passedOver.length) await this.settleSources(context, items, passedOver);
       scope.published = true;

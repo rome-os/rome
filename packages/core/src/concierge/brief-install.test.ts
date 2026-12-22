@@ -720,6 +720,41 @@ describe("ordinary mail a scheduled brief left out", () => {
     await s.fire();
     expect(await owed(s)).toEqual(["late"]);
   });
+  it("stays when its follow's preference changed while the brief was written", async () => {
+    const s = await setup();
+    await s.mail.add([row("ordinary")], new Date());
+    const turn = s.service.runSystemTurn.bind(s.service);
+    s.service.runSystemTurn = async (...args) => {
+      const stored = s.settings.get("conciergeFollowing") as { follows: object[] };
+      s.settings.set("conciergeFollowing", {
+        follows: stored.follows.map((follow) => ({
+          ...follow,
+          preference: "Always tell invoices",
+        })),
+      });
+      return turn(...args);
+    };
+    await s.fire();
+    expect(await owed(s)).toEqual(["ordinary"]);
+  });
+  it("stays when newer mail pushed it out and the brief was written again without it", async () => {
+    const s = await setup();
+    await s.mail.add([row("pushed-out")], new Date(Date.now() - 1000));
+    await s.mail.add(
+      Array.from({ length: 99 }, (_, index) => row(`new-${index}`)),
+      new Date(),
+    );
+    s.pool.choice = [tell("pushed-out")];
+    const turn = s.service.runSystemTurn.bind(s.service);
+    s.service.runSystemTurn = async (...args) => {
+      await s.mail.add([row("late")], new Date());
+      await expect(turn(...args)).rejects.toThrow("Write the message again without them");
+      s.pool.choice = [];
+      return turn(...args);
+    };
+    expect(await s.fire()).toMatchObject({ status: "ok" });
+    expect(await owed(s)).toEqual(["late", "pushed-out"]);
+  });
   it("is not settled by an important-mail batch", async () => {
     const s = await setup();
     const items = await s.mail.add(mixed, new Date());
