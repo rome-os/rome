@@ -317,6 +317,7 @@ import {
 import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { notionPages } from "./connections/notion/pages.js";
+import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections } from "./composio/index.js";
@@ -357,7 +358,7 @@ import {
   startConciergeFollowing,
   watchProvidersOf,
 } from "./concierge/following.js";
-import { ConnectionSuggestions } from "./concierge/suggestions.js";
+import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
   type GrantAccount,
@@ -366,7 +367,6 @@ import {
   startExpiringCredentialRenewal,
   SetupManager,
 } from "./connections/index.js";
-import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
@@ -804,38 +804,33 @@ async function main() {
   // Where each connect started, and what Rome posts once its account is
   // connected; the posting starts once the Concierge runs, below.
   const connectOrigins = new ConnectOrigins();
-  let connectionSuggestions: ConnectionSuggestions | null = null;
+  let connectionIntros: ConnectionIntros | null = null;
   // Read after the transaction that saved the connection commits.
   const announceConnected = (
     connectionKind: string,
     connectionId: string,
-    event: { profile?: ProfileRecord; account?: GrantAccount; origin?: ConnectOrigin },
+    event: { account?: GrantAccount; origin?: ConnectOrigin },
     reconnected = false,
   ) => {
-    const { profile, account } = event;
+    const { account } = event;
     // A setup's grant carries where it started; a connect through Rome
     // Cloud's own pages left it here.
     const origin = event.origin ?? connectOrigins.take(connectionKind);
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
-      if (!connectionSuggestions || !descriptor) return;
-      if (!descriptor.suggestion && !descriptor.intro && !origin?.chatId) return;
-      let display: ProfileDisplay | undefined;
-      try {
-        display = profile ? descriptor.reviveProfile?.(profile) : undefined;
-      } catch {
-        display = undefined;
-      }
-      const shownAccount = display?.handle ?? display?.email ?? display?.displayName;
-      void connectionSuggestions.connected({
+      if (!connectionIntros || !descriptor) return;
+      if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      void connectionIntros.connected({
         kind: connectionKind,
-        label: descriptor.label ?? connectionKind,
+        // Both GitHub kinds go by GitHub, as on the Connections page.
+        label: isOAuthProvider(connectionKind)
+          ? connectCardLabel(connectionKind)
+          : (descriptor.label ?? connectionKind),
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,
         connectionId,
-        ...(shownAccount ? { account: shownAccount } : {}),
-        ...(descriptor.suggestion ? { suggestion: descriptor.suggestion } : {}),
+        ...(descriptor.autoFollow ? { autoFollow: descriptor.autoFollow } : {}),
         ...(descriptor.intro ? { intro: descriptor.intro } : {}),
         ...(origin?.owner ? { owner: origin.owner } : {}),
         ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
@@ -2312,7 +2307,7 @@ async function main() {
   });
   // What Rome posts once an account is connected: a device's capabilities
   // as its report turns them on, Rome's own kinds as their grants land.
-  connectionSuggestions = new ConnectionSuggestions({
+  connectionIntros = new ConnectionIntros({
     service: concierge,
     following: () => {
       try {
@@ -2322,21 +2317,10 @@ async function main() {
       }
     },
     settings: settingsRepo,
-    webchatRepo,
-    stillConnected: async (offer) =>
-      offer.accountKey === offer.kind
-        ? deviceConnectionsRepo
-            .list()
-            .some((row) => row.capability === offer.kind && row.state === "working")
-        : // The connection the card was offered for: another account of
-          // the kind, connected since, has its own card.
-          connectionRegistry
-            .find(offer.kind)
-            .some(
-              (conn) =>
-                (offer.connectionId === undefined || conn.id === offer.connectionId) &&
-                conn.state() === "working",
-            ),
+    stillConnected: ({ kind, connectionId }) =>
+      connectionRegistry
+        .find(kind)
+        .some((conn) => conn.id === connectionId && conn.state() === "working"),
   });
   // The Concierge reaches the connector's watch actions as itself.
   const briefs = await prepareConciergeBriefs(concierge, {
@@ -3436,7 +3420,7 @@ async function main() {
       deviceConnections: deviceConnectionsRepo,
       concierge,
       connectOrigins,
-      ...(connectionSuggestions ? { connectionSuggestions } : {}),
+      ...(connectionIntros ? { connectionIntros } : {}),
       feedback: feedbackClient,
       provisionAfterLink: () => provisionAfterLink(),
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),

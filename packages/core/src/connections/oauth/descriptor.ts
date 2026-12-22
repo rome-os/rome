@@ -411,7 +411,7 @@ export function makeOAuthProviderDescriptor(
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
     // What the provider's own definition declares for once it is connected.
-    ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
+    ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     capabilities: { actor: { build: CORE_ONLY_ACTORS[provider] } },

@@ -49,7 +49,7 @@ A failed source logs its name and contributes no candidates. It does not suppres
 
 ## Connection lifecycle
 
-Gmail and Outlook auto-enable only on a new explicit connection lifecycle. A successful subscription gets a text explanation, not a choice card. A failed setup never claims notifications are on. Health keeps its schedule approval card.
+Gmail and Outlook auto-enable only on a new explicit connection lifecycle. A successful subscription gets a one-line explanation. A failed setup never claims notifications are on.
 
 Retirement keeps an explicit snapshot of queued items' delivery permission; it never revives event subscriptions. An owner's unfollow revokes that snapshot too. Unverifiable historical permissions remain closed.
 

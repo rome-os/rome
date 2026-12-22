@@ -925,10 +925,9 @@ export class ConciergeService {
   /**
    * `service` was connected from Concierge chat `chatId`: tells the Concierge
    * there, quietly, so it goes on without the guardian typing. `shown` says
-   * what Rome posted for it there: its suggestion's card, its intro, or
-   * nothing. Not awaited; a failure is logged.
+   * whether Rome posted its intro there. Not awaited; a failure is logged.
    */
-  serviceConnected(chatId: string, service: string, shown?: "card" | "intro" | "none"): void {
+  serviceConnected(chatId: string, service: string, shown?: "intro" | "none"): void {
     const said = shown ? ` shown="${shown}"` : "";
     this.runSystemTurn(chatId, `<service_connected service="${attr(service)}"${said}/>`, {
       quiet: true,
@@ -963,56 +962,6 @@ export class ConciergeService {
       messageId ? { id: messageId } : {},
     );
     return id;
-  }
-
-  /**
-   * Starts a task chat that runs on `schedule` from Concierge chat
-   * `conciergeChatId`, for `owner`: the chat, named `title`, with no first
-   * turn, since a scheduled task runs first at its time. What `chat_start`
-   * does with a schedule, for a start no turn asked for, such as a
-   * connection's suggestion: every run runs at `depth`, on the Concierge
-   * chat's provider as `chat_start` keeps it. Answers the task chat's id.
-   */
-  async startScheduledTask(input: {
-    conciergeChatId: string;
-    owner: ConciergeOwner;
-    title: string;
-    schedule: TaskSchedule;
-    depth: TaskDepth;
-  }): Promise<string> {
-    const { schedules, tasks, webchatRepo } = this.deps;
-    if (!schedules) throw new Error("Rome cannot schedule tasks here");
-    const keptOn = await this.taskProvider(input.conciergeChatId);
-    const picked = await this.taskDepth(input.depth, keptOn);
-    const chatId = await this.dashboard.chats.startChat(
-      { ...(picked.model ? { model: picked.model } : {}), reasoningEffort: picked.effort },
-      input.owner,
-    );
-    try {
-      if (keptOn) await this.deps.chatProviders?.keep(chatId, keptOn);
-      await webchatRepo.setSessionTrigger(chatId, {
-        triggerKind: TASK_CHAT_TRIGGER_KIND,
-        triggerName: input.title,
-      });
-      await webchatRepo.updateSessionName(chatId, input.title);
-      await tasks.repo.create(chatId, { chatId: input.conciergeChatId });
-      await schedules.set({ id: chatId, title: input.title, owner: input.owner }, input.schedule);
-    } catch (error) {
-      // No scheduled task was made: no chat is left behind, its row with it.
-      await webchatRepo.deleteSession(chatId).catch(() => undefined);
-      if (keptOn) await this.deps.chatProviders?.release(chatId).catch(() => undefined);
-      throw error;
-    }
-    log.info("concierge.task_depth", {
-      chatId: input.conciergeChatId,
-      taskChatId: chatId,
-      via: "suggestion",
-      depth: input.depth,
-      asked: input.depth,
-      model: picked.model ?? null,
-      effort: picked.effort,
-    });
-    return chatId;
   }
 
   /** Who each owner is. */

@@ -284,17 +284,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     connectionKind: SLACK_APP_KIND,
     needsRomeCloud: true,
     label: "Slack",
-    // What the guardian can say once connected. Every example rests on
-    // something Rome does today (wiring/connection-kinds.test.ts names it).
-    intro: {
-      examples: [
-        { en: "@Rome or DM it in Slack", "zh-CN": "在 Slack 里 @Rome 或私聊它" },
-        {
-          en: "Add Rome to #channel and have it sum up today's talk",
-          "zh-CN": "把 Rome 拉进 #频道，让它总结今天的讨论",
-        },
-      ],
-    },
     // Phase 1 connects one workspace. Adding another goes through a setup
     // that waits for whichever workspace is approved next.
     reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),

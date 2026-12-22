@@ -76,12 +76,6 @@ export const deviceReportSchema = z.object({
           .record(language, deviceLabelSchema)
           .refine((labels) => Object.keys(labels).length <= 8, "at most 8 languages")
           .optional(),
-        // What it suggests turning on once connected, and what the guardian
-        // can say then (@rome/api-types/connection-suggestions). Checked on
-        // their own, so one that does not fit is dropped and the report
-        // still lands. Optional: older apps send none.
-        suggestion: z.unknown().optional(),
-        intro: z.unknown().optional(),
       }),
     )
     .max(50)

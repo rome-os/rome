@@ -15,6 +15,7 @@ import {
   VISITOR_COOKIE_NAME,
 } from "../../access/auth.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
+import { DEVICE_INTROS } from "../../connections/device/intros.js";
 import { DeviceConnectionsRepository } from "../../connections/device/repository.js";
 import { deviceConnectionRoutes } from "./device-connections.js";
 
@@ -72,10 +73,10 @@ describe("/device-connections routes", () => {
         "/",
         deviceConnectionRoutes({
           deviceConnections: new DeviceConnectionsRepository(testDb.db),
-          connectionSuggestions: {
+          connectionIntros: {
             connected: async (account) => {
               offered.push(account as unknown as Record<string, unknown>);
-              return "card";
+              return "intro";
             },
           },
           language: async () => "zh-CN",
@@ -102,22 +103,12 @@ describe("/device-connections routes", () => {
     const declared = {
       ...health,
       labels: { en: { title: "Apple Health" }, "zh-CN": { title: "健康" } },
-      icon: "heart",
-      suggestion: {
-        id: "apple_health.daily_summary",
-        title: { en: "Daily health summary" },
-        note: { en: "Every morning at 9." },
-        schedule: {
-          name: { en: "Daily health summary" },
-          brief: "Sum up.",
-          at: "09:00",
-          report: "every_run",
-        },
-      },
+      // What the phone's app still declares, which Rome no longer reads.
+      suggestion: { id: "apple_health.daily_summary", title: { en: "Daily health summary" } },
       intro: { examples: [{ en: "One" }, { en: "Two" }] },
     };
 
-    it("asks Rome to post what it declares, once, when it first works on any device", async () => {
+    it("asks Rome to introduce it in core's own words, once, when it first works on any device", async () => {
       expect((await put(report("dev-1", [{ ...declared, live: false }]))).status).toBe(200);
       expect(offered).toEqual([]);
       await put(report("dev-1", [declared]));
@@ -127,9 +118,7 @@ describe("/device-connections routes", () => {
           label: "健康",
           accountKey: "apple_health",
           device: true,
-          icon: "heart",
-          suggestion: declared.suggestion,
-          intro: declared.intro,
+          intro: DEVICE_INTROS.apple_health,
         },
       ]);
       // Working already, here or on another device: nothing again.
@@ -138,11 +127,8 @@ describe("/device-connections routes", () => {
       expect(offered).toHaveLength(1);
     });
 
-    it("drops a declaration that does not fit, and still takes the report", async () => {
-      const res = await put(
-        report("dev-1", [{ ...declared, suggestion: { id: "bad" }, intro: { examples: [] } }]),
-      );
-      expect(res.status).toBe(200);
+    it("says nothing for a capability core has no words for", async () => {
+      await put(report("dev-1", [{ ...status, live: true }]));
       expect(offered).toEqual([]);
       expect(await list()).toHaveLength(1);
     });

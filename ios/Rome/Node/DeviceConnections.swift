@@ -59,10 +59,10 @@ struct DeviceConnectionReport: Encodable, Sendable, Equatable {
         var labels: [String: Label]? = nil
         /// The icon its chat card shows, by a name the readers draw.
         var icon: String? = nil
-        /// What it suggests turning on once connected, as the Rome's
-        /// `connectionSuggestionSchema` reads it. Optional on the Rome.
+        /// What it suggests turning on once connected. Only an older Rome
+        /// reads this and `intro`.
         var suggestion: JSONValue? = nil
-        /// What the guardian can say once connected (`connectionIntroSchema`).
+        /// What the guardian can say once connected.
         var intro: JSONValue? = nil
     }
 

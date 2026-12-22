@@ -67,13 +67,7 @@ import {
   AGENT_CARD_ITINERARY,
   CONNECT_CARD_A2UI,
 } from "../fixtures/agent-cards";
-import {
-  SUGGESTION_GITHUB_INTRO,
-  SUGGESTION_GMAIL_OPEN,
-  SUGGESTION_HEALTH_ON,
-  SUGGESTION_HEALTH_OPEN,
-  SUGGESTION_OUTLOOK_OPEN,
-} from "../fixtures/connection-suggestions";
+import { INTRO_GITHUB, INTRO_GMAIL, INTRO_HEALTH } from "../fixtures/connection-intros";
 import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -1264,23 +1258,12 @@ const settleProviderCard = (messageId: string, change: Record<string, unknown> |
   return false;
 };
 
-// What Rome posts once an account is connected: a card to turn on, one turned
-// on, and an intro for a kind with no card.
+// What Rome posts once an account is connected.
 const CONNECTED_CHAT_ID = "mock-topic-connected";
 transcripts[CONNECTED_CHAT_ID] = [
-  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [
-    SUGGESTION_GITHUB_INTRO,
-  ]),
-  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [
-    SUGGESTION_HEALTH_OPEN,
-  ]),
-  ...turn(CONNECTED_CHAT_ID, 4, "2026-08-08T09:06:00.000Z", "开了", [SUGGESTION_HEALTH_ON]),
-  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [
-    SUGGESTION_GMAIL_OPEN,
-  ]),
-  ...turn(CONNECTED_CHAT_ID, 5, "2026-08-08T09:15:00.000Z", "再连一下 Outlook", [
-    SUGGESTION_OUTLOOK_OPEN,
-  ]),
+  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [INTRO_GITHUB]),
+  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [INTRO_HEALTH]),
+  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [INTRO_GMAIL]),
 ];
 
 // A content card beside a question card: the content card reads as wide as a

@@ -202,20 +202,6 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     label: "Telegram bot",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    // What the guardian can say once connected. Every example rests on
-    // something Rome does today (wiring/connection-kinds.test.ts names it).
-    intro: {
-      examples: [
-        {
-          en: "Message your bot @{handle} in Telegram: that's talking to Rome",
-          "zh-CN": "在 Telegram 里私聊你的机器人 @{handle}，就是在和 Rome 说话",
-        },
-        {
-          en: "In Telegram: remind me to pay rent tomorrow at 9",
-          "zh-CN": "在 Telegram 里说：明早 9 点提醒我交房租",
-        },
-      ],
-    },
     severalAccounts: true,
     reviveProfile: (record) => reviveTelegramProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,

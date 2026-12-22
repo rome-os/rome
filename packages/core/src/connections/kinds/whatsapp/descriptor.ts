@@ -273,17 +273,6 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     // Finished on a computer: its setup shows a QR code that WhatsApp on the
     // guardian's phone scans, which that phone cannot do from its own screen.
     finishesOn: "computer",
-    // What the guardian can say once connected. Every example rests on
-    // something Rome does today (wiring/connection-kinds.test.ts names it).
-    intro: {
-      examples: [
-        { en: "Who messaged me on WhatsApp today?", "zh-CN": "WhatsApp 里今天谁找过我？" },
-        {
-          en: "Sum up my recent WhatsApp chat with Alex",
-          "zh-CN": "把我和 Alex 最近的 WhatsApp 聊天总结一下",
-        },
-      ],
-    },
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",

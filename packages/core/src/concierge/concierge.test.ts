@@ -11692,23 +11692,6 @@ describe("scheduled tasks", () => {
     );
   });
 
-  it("runs a scheduled task a connection suggested at the depth it is started with", async () => {
-    const s = setup();
-    s.service.deps.defaults = { current: () => "anthropic" };
-    withSchedules(s, "every_run");
-    await s.service.startScheduledTask({
-      conciergeChatId: CONCIERGE_CHAT,
-      owner: "guardian",
-      title: "Daily health summary",
-      schedule: { at: "09:00", report: "every_run", brief: "Sum up my health." },
-      depth: "quick",
-    });
-    expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" },
-      "guardian",
-    );
-  });
-
   it("refuses a put-off before chat_update writes anything", async () => {
     const s = setup();
     withSchedules(s, "every_run");

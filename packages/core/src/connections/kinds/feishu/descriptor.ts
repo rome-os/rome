@@ -539,20 +539,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     label: "Feishu",
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
     finishesOn: "web",
-    // What the guardian can say once connected. Every example rests on
-    // something Rome does today (wiring/connection-kinds.test.ts names it).
-    intro: {
-      examples: [
-        {
-          en: "Message the bot in Feishu: that's talking to Rome",
-          "zh-CN": "在飞书里私聊机器人，就是在和 Rome 说话",
-        },
-        {
-          en: "Add the bot to a group and @ it with a question",
-          "zh-CN": "把机器人拉进群，@它提问",
-        },
-      ],
-    },
     severalAccounts: true,
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.
