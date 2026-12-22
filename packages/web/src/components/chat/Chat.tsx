@@ -687,8 +687,9 @@ export function Chat({
     end: endSessionStream,
   } = useStreamingSessions();
   const [streamError, setStreamError] = useState<string | ChatErrorNotice | null>(null);
-  // Turns in this chat the server reported finished (a terminal stream event,
-  // or a 404 for a stream it no longer keeps).
+  // Turns in this chat the server reported finished: a terminal stream event,
+  // a 404 for a stream it no longer keeps, or the chat no longer running. One
+  // turn may count twice.
   // A dropped connection ends the local stream but not the turn, so it never
   // counts here.
   const [turnEnds, setTurnEnds] = useState(0);
@@ -2185,8 +2186,12 @@ export function Chat({
       // A turn queued or ended with the chat still running is one to follow.
       if (event.running) kickTurnPoll();
       // The chat stopped: what its last turn left, such as an error, may have
-      // come after the last read, and no message event announces it.
-      else resyncSessionMessages(event.sessionId);
+      // come after the last read, and no message event announces it. A turn
+      // too short for this tab to follow ends here alone.
+      else {
+        resyncSessionMessages(event.sessionId);
+        setTurnEnds((n) => n + 1);
+      }
     },
     [kickTurnPoll, resyncSessionMessages],
   );
@@ -2207,7 +2212,11 @@ export function Chat({
       resyncSessionMessages(sid);
       // A card on an older page than the reload reads how its approval stands.
       emitChatReconnected();
-      if (sid === mainSessionIdRef.current) kickTurnPoll();
+      if (sid === mainSessionIdRef.current) {
+        kickTurnPoll();
+        // A turn may have ended meanwhile.
+        setTurnEnds((n) => n + 1);
+      }
     },
     [resyncSessionMessages, kickTurnPoll],
   );

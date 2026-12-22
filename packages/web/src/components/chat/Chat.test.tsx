@@ -2054,6 +2054,8 @@ describe("Chat turn poll", () => {
     );
     await flush();
     expect(rs.mocked(listSessionMessages).mock.calls.length).toBe(reads + 1);
+    // Its models too: the turn that ended may have changed what Auto runs.
+    expect(refreshModels).toHaveBeenCalledTimes(1);
   });
 
   it.each([
