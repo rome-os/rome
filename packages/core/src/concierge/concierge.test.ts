@@ -3209,6 +3209,16 @@ describe("Concierge tools", () => {
       expect.objectContaining({ model: "anthropic/claude-haiku-5-5", modelBy: "owner" }),
       "guardian",
     );
+    // A retired model named by a session that read the older tool runs its successor.
+    await s.tool("chat_start", {
+      title: "Old",
+      brief: "Old",
+      model: "anthropic/claude-opus-5[1m]",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-6[1m]", modelBy: "owner" }),
+      "guardian",
+    );
     // A strength stays Rome's choice.
     s.service.deps.defaults = { current: () => "anthropic" };
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });

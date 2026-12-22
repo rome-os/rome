@@ -22,7 +22,7 @@ describe("webchat model selector", () => {
   it("maps Claude selections to the Anthropic provider", () => {
     expect(resolveWebchatLargeModelSelection("claude-opus")).toMatchObject({
       providerId: "anthropic",
-      model: "claude-opus-4-8[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     expect(resolveWebchatLargeModelSelection("claude-opus-5-5")).toMatchObject({
       id: "anthropic/claude-opus-5-5[1m]",
@@ -30,13 +30,13 @@ describe("webchat model selector", () => {
       model: "claude-opus-5-5[1m]",
     });
     expect(resolveWebchatLargeModelSelection("claude-opus-5")).toMatchObject({
-      id: "anthropic/claude-opus-5[1m]",
+      id: "anthropic/claude-opus-5-6[1m]",
       providerId: "anthropic",
-      model: "claude-opus-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     expect(resolveWebchatLargeModelSelection("claude-opus-4-6")).toMatchObject({
       providerId: "anthropic",
-      model: "claude-opus-4-6[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     expect(resolveWebchatLargeModelSelection("claude-sonnet")).toMatchObject({
       providerId: "anthropic",
@@ -55,7 +55,7 @@ describe("webchat model selector", () => {
   it("maps GPT selections to the Codex provider", () => {
     expect(resolveWebchatLargeModelSelection("gpt-6-astra")).toMatchObject({
       providerId: "openai",
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
     });
     expect(resolveWebchatLargeModelSelection("gpt-6-1-sol")).toMatchObject({
       id: "openai/gpt-6.1-sol",
@@ -64,7 +64,7 @@ describe("webchat model selector", () => {
     });
     expect(resolveWebchatLargeModelSelection("gpt-6-sol")).toMatchObject({
       providerId: "openai",
-      model: "gpt-6-sol",
+      model: "gpt-6.2-sol",
     });
     expect(resolveWebchatLargeModelSelection("gpt-6-luna")).toMatchObject({
       providerId: "openai",
@@ -72,7 +72,7 @@ describe("webchat model selector", () => {
     });
     expect(resolveWebchatLargeModelSelection("gpt-5-6-sol")).toMatchObject({
       providerId: "openai",
-      model: "gpt-5.6-sol",
+      model: "gpt-6.2-sol",
     });
     expect(resolveWebchatLargeModelSelection("gpt-5-6-terra")).toMatchObject({
       providerId: "openai",
@@ -80,7 +80,7 @@ describe("webchat model selector", () => {
     });
     expect(resolveWebchatLargeModelSelection("gpt-5-6-luna")).toMatchObject({
       providerId: "openai",
-      model: "gpt-5.6-luna",
+      model: "gpt-6-luna",
     });
   });
 

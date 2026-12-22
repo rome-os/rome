@@ -65,3 +65,24 @@ describe("readTaskDepthOverrides", () => {
     expect(readTaskDepthOverrides(null)).toEqual({});
   });
 });
+
+describe("readTaskDepthOverrides with a retired model", () => {
+  it("reads a retired model as its successor, keeps the effort, and still rejects another provider's", () => {
+    const overrides = readTaskDepthOverrides({
+      openai: {
+        quick: { model: "openai/gpt-5.6-luna", effort: "low" },
+        deep: { model: "anthropic/claude-opus-4-8[1m]" },
+      },
+      anthropic: { deep: { model: "anthropic/claude-opus-4-8[1m]", effort: "high" } },
+    });
+    expect(overrides.openai?.quick).toEqual({ model: "openai/gpt-6-luna", effort: "low" });
+    expect(overrides.openai?.deep).toBeUndefined();
+    expect(overrides.anthropic?.deep).toEqual({
+      model: "anthropic/claude-opus-5-6[1m]",
+      effort: "high",
+    });
+    expect(selectionOfDepth("openai", "quick", () => true, overrides).model).toBe(
+      "openai/gpt-6-luna",
+    );
+  });
+});

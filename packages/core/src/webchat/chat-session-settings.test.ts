@@ -16,7 +16,7 @@ describe("ChatSessionSettings", () => {
       "Chat",
       undefined,
       undefined,
-      "anthropic/claude-opus-4-8[1m]",
+      "anthropic/claude-opus-5-6[1m]",
     );
     const store = (id: string, channelThreadKey: string) =>
       testDb.db
@@ -37,7 +37,7 @@ describe("ChatSessionSettings", () => {
     const { settings, store } = await setup();
     store("own", webchatSessionKey("chat-1"));
     expect(await settings.savedModelSelection("own")).toEqual(
-      MODEL_SELECTIONS["anthropic/claude-opus-4-8[1m]"],
+      MODEL_SELECTIONS["anthropic/claude-opus-5-6[1m]"],
     );
   });
 

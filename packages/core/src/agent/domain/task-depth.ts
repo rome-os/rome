@@ -10,7 +10,7 @@ import {
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
-  isModelSelectionId,
+  canonicalModelSelection,
   type ModelSelectionId,
 } from "./model-selection.js";
 import { firstAllowedSelection } from "./model-strength.js";
@@ -78,10 +78,10 @@ export function readTaskDepthOverrides(value: unknown): TaskDepthOverrides {
     for (const depth of TASK_DEPTHS) {
       const rule = depths[depth];
       if (!isRecord(rule)) continue;
+      // A retired model reads as its successor (docs/adrs/fixed-model-identities.md#retiring-a-model).
+      const selection = canonicalModelSelection(rule.model);
       const model =
-        isModelSelectionId(rule.model) && MODEL_SELECTIONS[rule.model].providerId === provider
-          ? rule.model
-          : undefined;
+        selection && MODEL_SELECTIONS[selection].providerId === provider ? selection : undefined;
       const effort = EFFORTS.find((e) => e === rule.effort);
       if (!model && !effort) continue;
       overrides[provider] = {

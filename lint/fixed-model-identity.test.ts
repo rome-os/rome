@@ -12,8 +12,8 @@ describe("fixed model identity", () => {
     expect(readModelSelectionInput(old)).toBe(key);
     expect(readModelSelectionInput(key)).toBe(key);
   });
-  it("keeps the original Opus target and exact context and decimal notation", () => {
-    expect(canonicalModelSelection("claude-opus")).toBe("anthropic/claude-opus-4-8[1m]");
+  it("reads the old Opus choice as its line's newest model, with exact context and decimal notation", () => {
+    expect(canonicalModelSelection("claude-opus")).toBe("anthropic/claude-opus-5-6[1m]");
     expect(canonicalModelSelection("gpt-6-1-sol")).toBe("openai/gpt-6.1-sol");
     expect(canonicalModelSelection("anthropic/claude-opus-4-8")).toBeNull();
     for (const entry of MODEL_CATALOG)

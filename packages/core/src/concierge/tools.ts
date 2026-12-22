@@ -18,6 +18,7 @@ import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import {
   MODEL_CATALOG,
+  canonicalModelSelection,
   isModelSelectionId,
   type ModelSelectionId,
   type ReasoningEffort,
@@ -1773,10 +1774,18 @@ export async function buildConciergeTools(
               prompt ? JSON.stringify([prompt, key]) : key,
             );
             // The task chat is the owner's, private to them as their Concierge is.
-            const requestedModel = optionalEnum(args, "model", [
-              ...TASK_MODELS,
-              ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
-            ]);
+            // A session that read the tool before a model retired may still
+            // name it: the task runs its successor.
+            const named = optionalString(args, "model");
+            const successor = named?.includes("/") ? canonicalModelSelection(named) : null;
+            const requestedModel = optionalEnum(
+              successor ? { ...args, model: successor } : args,
+              "model",
+              [
+                ...TASK_MODELS,
+                ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
+              ],
+            );
             const requestedDepth = optionalEnum(args, "depth", TASK_DEPTHS);
             const requestedEffort = optionalEnum(args, "effort", TASK_EFFORTS);
             // A depth's model is Rome's choice and follows the default; an
