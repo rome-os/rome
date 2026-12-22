@@ -8,6 +8,7 @@ import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
+import { runTalker, type Settled, settled } from "./actor/talker.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
 import { type GrantAccount, type GrantValue, NO_GRANT, type PersistedCredential } from "./grant.js";
@@ -55,6 +56,7 @@ import type {
   Credential,
   GrantName,
   GrantState,
+  LiveTalker,
   MailboxContents,
   MailboxDelivery,
   MailboxRead,
@@ -141,6 +143,8 @@ interface Epoch {
   readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
   instance: Talker | Actor;
+  /** Stops the running talker; absent for an actor. */
+  stopTalker?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
@@ -380,7 +384,7 @@ export class ConnectionRegistry {
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
    *  start and no capability starts again, nor is one rebuilt after a dropped
-   *  connection; events still run. Each Talker `stop()` is AWAITED,
+   *  connection; events still run. Each Talker's end is AWAITED,
    *  so a transport that drains asynchronously (grammy's `bot.stop()`) and a
    *  capability's last save of its own state complete before the process
    *  moves on. Then the mailboxes stop, and work running beside them is dropped: a
@@ -757,7 +761,7 @@ export class ConnectionRegistry {
    *  the onUnlocked callback (via `conn.hearTalker`)
    *  are guaranteed to see the epoch's FIRST deliveries. For a fresh unlock epoch
    *  the registry fires onUnlocked before the capability's stream starts, so a
-   *  synchronous registration is wired before start() runs; a handler attached
+   *  synchronous registration is wired before the talker runs; a handler attached
    *  later (after an await, or on an already-unlocked connection whose stream is
    *  already running) may miss deliveries the stream emitted synchronously from
    *  start(). Send-before-start is permitted: the instance exists when the
@@ -1283,13 +1287,13 @@ class ConnectionImpl implements Connection {
     return { state: "unlocked" };
   }
 
-  withTalker<T>(call: (talker: Omit<Talker, "start" | "stop">) => T): T | undefined {
+  withTalker<T>(call: (talker: LiveTalker) => T): Settled<T> | undefined {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
     if (!slot || !epoch) return undefined;
-    let answer: T;
+    let answer: Settled<T>;
     try {
-      answer = call(epoch.instance as Talker);
+      answer = settled(call(epoch.instance as Talker));
     } catch (err) {
       this.handleThrownFault(slot, err, epoch);
       throw err;
@@ -1354,16 +1358,16 @@ class ConnectionImpl implements Connection {
   }
 
   /** Build a fresh epoch for an unlocked capability: instantiate the builder,
-   *  wire deliver/fault (Talker), fire onUnlocked (when `fire`), THEN
+   *  wire its events (Talker), fire onUnlocked (when `fire`), THEN
    *  start it. The prior epoch (if any) must already be torn down.
    *
    *  Ordering matters: onUnlocked fires BEFORE startInstance so that handlers a
    *  caller registers SYNCHRONOUSLY inside its onUnlocked callback are wired
-   *  into the slot before the stream starts. A Talker whose start()
-   *  delivers synchronously (e.g. flushing buffered inbound) would otherwise send
+   *  into the slot before the stream starts. A Talker that
+   *  delivers as soon as it runs (e.g. flushing buffered inbound) would otherwise send
    *  into empty handler arrays and drop its first delivery. The instance already
    *  exists when onUnlocked fires, so an onUnlocked handler may send through
-   *  `withTalker` before start() has run — send-before-start is permitted. */
+   *  `withTalker` before it runs — send-before-start is permitted. */
   private buildEpoch(slot: CapabilitySlot, fire: boolean): void {
     const cred = this.cred;
     const ticket = this.machine.credential;
@@ -1399,7 +1403,7 @@ class ConnectionImpl implements Connection {
 
   /** Hands `msg` to every handler of the chat slot. Settles once every
    *  handler has accepted it, which ends any backoff run; rejects when one did
-   *  not (Talker.start). */
+   *  not (Talker.run). */
   private accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
     return Promise.all(
       slot.messageHandlers.map((handler) =>
@@ -1479,19 +1483,20 @@ class ConnectionImpl implements Connection {
 
   /** Start a long-lived instance (Talker), wiring deliver into the
    *  current epoch's handler list and fault into the runtime decoration. Actor
-   *  has no start(). Delivery routes through the SLOT so a backoff rebuild
+   *  has no run(). Delivery routes through the SLOT so a backoff rebuild
    *  (new instance, same epoch/wrapper) keeps existing handlers wired. */
   private startInstance(slot: CapabilitySlot, epoch: Epoch): void {
-    const fault = (err: StreamFault) => this.handleFault(slot, err, epoch);
-    if (slot.kind === "talker") {
-      const talker = epoch.instance as Talker;
-      talker.start((msg) => {
+    if (slot.kind !== "talker") return;
+    epoch.stopTalker = runTalker(
+      epoch.instance as Talker,
+      (msg) => {
         epoch.disconnectStreak = 0; // a successful delivery ends any backoff run
-        // Nobody waits on it (Talker.start): the catch leaves no unhandled
+        // Nobody waits on it (Talker.run): the catch leaves no unhandled
         // rejection.
         this.accept(slot, epoch, msg).catch(() => {});
-      }, fault);
-    }
+      },
+      (err) => this.handleFault(slot, err, epoch),
+    );
   }
 
   /** Stop and discard a capability's current epoch (relock). Handler lists are
@@ -1512,10 +1517,7 @@ class ConnectionImpl implements Connection {
       // fire-and-forget: swallow any async rejection so a slow/failing drain
       // during a relock never surfaces as an unhandled rejection. Graceful
       // shutdown uses stopInstanceAwaiting() instead, which awaits the drain.
-      const ret =
-        slot.kind === "actor"
-          ? (epoch.instance as Actor).stop?.()
-          : (epoch.instance as Talker).stop();
+      const ret = slot.kind === "actor" ? (epoch.instance as Actor).stop?.() : epoch.stopTalker?.();
       if (ret instanceof Promise) {
         // A disconnect that takes back access waits for this drain too.
         const draining: Promise<void> = ret
@@ -1535,7 +1537,7 @@ class ConnectionImpl implements Connection {
       if (slot.kind === "actor") {
         await (epoch.instance as Actor).stop?.();
       } else {
-        await (epoch.instance as Talker).stop();
+        await epoch.stopTalker?.();
       }
     } catch (err) {
       this.warnStopThrew(slot, err);
@@ -1610,7 +1612,7 @@ class ConnectionImpl implements Connection {
     return out;
   }
 
-  /** Faults reported through a Talker start() fault channel. */
+  /** Faults a running talker reports or ends with. */
   private handleFault(slot: CapabilitySlot, err: StreamFault, source: Epoch): void {
     if (err instanceof Disconnected) {
       // A fault callback can outlive its epoch: transports fire terminal

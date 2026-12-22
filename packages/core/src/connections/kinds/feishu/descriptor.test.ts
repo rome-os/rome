@@ -8,6 +8,8 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
+import { settled } from "../../actor/talker.js";
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import {
   type CardActionEvent,
@@ -21,7 +23,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault, Talker } from "../../types.js";
+import type { Connection, StreamFault } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
@@ -254,7 +256,7 @@ describe("feishu talk lifecycle", () => {
         messageId: "om_1",
       }),
     );
-    await session?.finish("done");
+    await settled(session!.finish("done"));
     expect(channel.addedReactions).toEqual([
       { messageId: "om_1", emojiType: "Typing", reactionId: "reaction-1" },
     ]);
@@ -265,12 +267,14 @@ describe("feishu talk lifecycle", () => {
 describe("feishu inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const channel = new FakeLarkChannel();
-    const talker = makeDescriptor(channel).capabilities.talker!.build(validCred(), {
-      connectionId: "feishu-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      makeDescriptor(channel).capabilities.talker!.build(validCred(), {
+        connectionId: "feishu-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     const delivered: unknown[] = [];
     talker.start(
       (msg) => {
@@ -315,13 +319,15 @@ describe("feishu inbound delivery", () => {
 });
 
 // Direct-Talker harness for the raw start()/fault() contract.
-function buildTalker(channel: FakeLarkChannel): { talker: Talker; faults: StreamFault[] } {
-  const talker = makeDescriptor(channel).capabilities.talker!.build(validCred(), {
-    connectionId: "feishu-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: () => () => {},
-  });
+function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: StreamFault[] } {
+  const talker = driven(
+    makeDescriptor(channel).capabilities.talker!.build(validCred(), {
+      connectionId: "feishu-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    }),
+  );
   const faults: StreamFault[] = [];
   talker.start(
     () => {},

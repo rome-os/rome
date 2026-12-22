@@ -3,7 +3,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../types.js";
+import { driven } from "../../test-fixtures.js";
+import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
   ADD_TO_SERVER,
   createDiscordAppDescriptor,
@@ -70,10 +71,12 @@ function running(options: {
     ...(options.clock ? { clock: options.clock } : {}),
     ...people,
   });
-  const talker = descriptor.capabilities.talker?.build(
-    { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
-    kit,
-  ) as Talker;
+  const talker = driven(
+    descriptor.capabilities.talker!.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ),
+  );
   talker.start(
     () => Promise.resolve(),
     (fault) => options.onFault?.(fault),
@@ -202,23 +205,27 @@ describe("Rome's Discord bot connection", () => {
       expiresAt: "never" as const,
     };
     const kit = { registerIngress: () => () => {} } as unknown as RuntimeKit;
-    const refused = createDiscordAppDescriptor({
-      cloud: cloud({
-        get: () => Effect.fail(refusal("invalid_token", 401)),
-      }),
-      depositUrl: async () => null,
-      ...people,
-    }).capabilities.talker?.build(credential, kit) as Talker;
+    const refused = driven(
+      createDiscordAppDescriptor({
+        cloud: cloud({
+          get: () => Effect.fail(refusal("invalid_token", 401)),
+        }),
+        depositUrl: async () => null,
+        ...people,
+      }).capabilities.talker!.build(credential, kit),
+    );
     await expect(refused.history?.read("4" as never, { limit: 15 })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
-    const gone = createDiscordAppDescriptor({
-      cloud: cloud({
-        get: () => Effect.fail(refusal("http_404", 404)),
-      }),
-      depositUrl: async () => null,
-      ...people,
-    }).capabilities.talker?.build(credential, kit) as Talker;
+    const gone = driven(
+      createDiscordAppDescriptor({
+        cloud: cloud({
+          get: () => Effect.fail(refusal("http_404", 404)),
+        }),
+        depositUrl: async () => null,
+        ...people,
+      }).capabilities.talker!.build(credential, kit),
+    );
     await expect(gone.history?.read("4" as never, { limit: 15 })).rejects.toThrow(
       "This Discord account sees no chat 4",
     );

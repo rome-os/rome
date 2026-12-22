@@ -17,13 +17,14 @@
 
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
 import { createTestDb } from "../../../test/db.js";
 import { installTestClock } from "../../../test/kit/index.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type { Credential, ProfileRecord, SecretRecord, StreamFault, Talker } from "../../types.js";
+import type { Credential, ProfileRecord, SecretRecord, StreamFault } from "../../types.js";
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 
 const fakeState: {
@@ -123,17 +124,19 @@ function rpcError(code: number | undefined, errorMessage: string): Error {
 }
 
 function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}): {
-  talker: Talker;
+  talker: DrivenTalker;
   faults: StreamFault[];
   start: () => void;
 } {
   const desc = makeTelegramUserDescriptor(deps);
-  const talker = desc.capabilities.talker!.build(validCred(), {
-    connectionId: "telegram-user-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: () => () => {},
-  });
+  const talker = driven(
+    desc.capabilities.talker!.build(validCred(), {
+      connectionId: "telegram-user-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    }),
+  );
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -207,12 +210,14 @@ describe("telegram_user descriptor shape", () => {
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
     const desc = makeTelegramUserDescriptor();
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "telegram-user-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      desc.capabilities.talker!.build(validCred(), {
+        connectionId: "telegram-user-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),

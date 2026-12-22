@@ -29,7 +29,7 @@
 // reaches `fault`. WhatsAppLoggedOut (device unlinked)
 // → CredentialRejected{ grant: "session" }; any other → Disconnected.
 
-import { Cause, Deferred, Effect, Exit, Fiber, FiberHandle } from "effect";
+import { Deferred, Effect, FiberHandle } from "effect";
 import { z } from "zod";
 import type { ChatId, TalkFeatures } from "../../types.js";
 import { createLogger } from "../../../logger.js";
@@ -248,11 +248,8 @@ function asSessionMaterial(material: SecretRecord): WhatsAppAuthMaterial | null 
   return { creds: material.creds, keys: material.keys ?? "{}" };
 }
 
-/** The fault a link that ended by `cause` is reported as, or null when it was
- *  stopped. */
-function faultOf(cause: Cause.Cause<WhatsAppLinkError>): CredentialRejected | Disconnected | null {
-  if (Cause.hasInterruptsOnly(cause)) return null;
-  const error = Cause.squash(cause);
+/** The fault a link that ended with `error` is reported as. */
+function faultOf(error: WhatsAppLinkError): CredentialRejected | Disconnected {
   return error instanceof WhatsAppLoggedOut
     ? new CredentialRejected({ grant: "session", cause: error.cause })
     : new Disconnected(error);
@@ -313,38 +310,24 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
               ),
             );
           });
-          let linking: Fiber.Fiber<never, WhatsAppLinkError> | null = null;
 
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) =>
-                whatsappRuntime.runPromise(adapter.saveIncomingAttachments(message)),
+              materialize: (message) => adapter.saveIncomingAttachments(message),
             },
             // A WhatsApp direct chat is addressed by the contact's own JID,
             // so the address is already the conversation.
             directMessaging: {
-              async chatFor(address: string) {
-                const trimmed = address.trim();
-                return trimmed === "" ? null : (trimmed as ChatId);
-              },
+              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
           };
           return {
-            start(deliver, fault): void {
-              adapter.onInbound(deliver);
-              linking = whatsappRuntime.runFork(link);
-              // Told once the link has ended, never from inside it: the
-              // registry answers a fault by stopping this Talker, which waits
-              // for the link.
-              linking.addObserver((exit) => {
-                const failed = Exit.isFailure(exit) ? faultOf(exit.cause) : null;
-                if (failed) fault(failed);
-              });
-            },
-            async stop(): Promise<void> {
-              if (linking) await whatsappRuntime.runPromise(Fiber.interrupt(linking));
-            },
-            send: (chatId, message) => whatsappRuntime.runPromise(adapter.send(chatId, message)),
+            run: ({ deliver }) =>
+              Effect.suspend(() => {
+                adapter.onInbound(deliver);
+                return Effect.mapError(link, faultOf);
+              }),
+            send: (chatId, message) => adapter.send(chatId, message),
             ...features,
           };
         },

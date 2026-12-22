@@ -35,6 +35,7 @@ import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
 import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected, GrantNotWanted } from "../../errors.js";
+import { promised, promisedTransport } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type {
   AuthScheme,
@@ -300,37 +301,41 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
 
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) => adapter.saveIncomingAttachments(message),
+              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
             },
           };
           return {
-            start(deliver, fault): void {
-              faultSink = fault;
-              adapter.onInbound(async (msg) => deliver(msg));
-              unregisterIngress = kit.registerIngress(async (input) => {
-                const deposit = input as { rawBody?: unknown; signature?: unknown };
-                if (typeof deposit.rawBody !== "string" || typeof deposit.signature !== "string") {
-                  throw new Error("Invalid email ingress payload");
-                }
-                return adapter.ingestInbound(deposit.rawBody, deposit.signature);
-              });
-              // start() only touches the network for the guardian-email best-
-              // effort resolve (already try/catch'd inside EmailAdapter — never
-              // rejects) and — defensively, should the grant material ever be
-              // incomplete — the provisioning fallback. Either way, a rejection
-              // here is a Rome Cloud connectivity problem, never a credential
-              // problem: route it to Disconnected so the registry backs off and
-              // retries instead of degrading the (perfectly valid) inbox grant.
-              adapter.start().catch((err) => faultSink?.(new Disconnected(err)));
-            },
-            stop(): Promise<void> {
-              unregisterIngress?.();
-              unregisterIngress = null;
-              return adapter.stop();
-            },
-            send(chatId, msg) {
-              return adapter.send(chatId, msg);
-            },
+            run: ({ deliver }) =>
+              promisedTransport({
+                start(fault) {
+                  faultSink = fault;
+                  adapter.onInbound(async (msg) => deliver(msg));
+                  unregisterIngress = kit.registerIngress(async (input) => {
+                    const deposit = input as { rawBody?: unknown; signature?: unknown };
+                    if (
+                      typeof deposit.rawBody !== "string" ||
+                      typeof deposit.signature !== "string"
+                    ) {
+                      throw new Error("Invalid email ingress payload");
+                    }
+                    return adapter.ingestInbound(deposit.rawBody, deposit.signature);
+                  });
+                  // start() only touches the network for the guardian-email best-
+                  // effort resolve (already try/catch'd inside EmailAdapter — never
+                  // rejects) and — defensively, should the grant material ever be
+                  // incomplete — the provisioning fallback. Either way, a rejection
+                  // here is a Rome Cloud connectivity problem, never a credential
+                  // problem: route it to Disconnected so the registry backs off and
+                  // retries instead of degrading the (perfectly valid) inbox grant.
+                  adapter.start().catch((err) => faultSink?.(new Disconnected(err)));
+                },
+                stop() {
+                  unregisterIngress?.();
+                  unregisterIngress = null;
+                  return adapter.stop();
+                },
+              }),
+            send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
             ...features,
           };
         },

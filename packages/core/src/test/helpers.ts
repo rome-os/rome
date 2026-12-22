@@ -80,7 +80,10 @@ import type {
   ChatSettingsControl,
   MessageReceipt,
 } from "@rome-os/app-runtime";
-import type { Talker } from "../connections/types.js";
+import { Effect } from "effect";
+import { settled } from "../connections/actor/talker.js";
+import { promised } from "../connections/promised.js";
+import type { LiveTalker } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { LinkedInStoreRepository } from "../db/repositories/linkedin-store.js";
@@ -265,9 +268,6 @@ export class FakeTransport {
   }
 }
 
-/** What a test Connection's live talker offers: sending and its features. */
-export type TestTalker = Omit<Talker, "start" | "stop">;
-
 /** The Connections a test channel list reads: one `test:<name>` Connection per
  *  fake transport, each with a live talker over its transport. */
 export type TestConnections = ConnectionPortsDeps["registry"] &
@@ -281,7 +281,7 @@ export type TestConnections = ConnectionPortsDeps["registry"] &
  */
 export function createTestConnections(
   transports: ReadonlyMap<string, FakeTransport>,
-  talker: (connectionKind: string, talker: TestTalker) => TestTalker = (_connectionKind, talker) =>
+  talker: (connectionKind: string, talker: LiveTalker) => LiveTalker = (_connectionKind, talker) =>
     talker,
 ): TestConnections {
   const connections = new Map<string, Connection>();
@@ -291,7 +291,7 @@ export function createTestConnections(
     connections.set(id, {
       id,
       connectionKind,
-      withTalker: (call: (talker: TestTalker) => unknown) => call(live),
+      withTalker: (call: (talker: LiveTalker) => unknown) => settled(call(live)),
       hearTalker: (handler: (message: connections.Message) => Promise<void>) =>
         transport.listen(handler),
       isUnlocked: (capability: string) => capability === "chat",
@@ -328,13 +328,11 @@ export function createTestConnections(
 }
 
 /** A talker over a fake transport. */
-function talkerOver(transport: FakeTransport): TestTalker {
+function talkerOver(transport: FakeTransport): LiveTalker {
   return {
-    send: (chatId, message) => transport.send(chatId, message),
+    send: (chatId, message) => promised(() => transport.send(chatId, message)),
     directMessaging: {
-      async chatFor(channelUserId: string) {
-        return channelUserId as ChatId;
-      },
+      chatFor: (channelUserId) => Effect.succeed(channelUserId as ChatId),
     },
   };
 }

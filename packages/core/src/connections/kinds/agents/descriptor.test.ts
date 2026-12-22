@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
+import { driven } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
   type AgentMessageEnvelope,
@@ -123,7 +124,7 @@ describe("agents channel", () => {
     rs.stubEnv("HOME", home);
     rs.stubEnv("ROME_PROFILE", "agents-test");
     try {
-      const talker = createAgentsTalker(fakeClient([]));
+      const talker = driven(createAgentsTalker(fakeClient([])));
       const message = asApp(envelope({ data: { order: 41 } }))!;
       const [saved] = await talker.inboundMedia!.materialize(message);
       expect(saved?.localPath).toMatch(/\.json$/);
@@ -160,7 +161,7 @@ describe("agents channel", () => {
     });
     expect(toAgentInboundMessage(removed)).toBeNull();
     const client = fakeClient([[removed, envelope({ messageId: "msg_2" })]]);
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const delivered: ChannelMessage[] = [];
     talker.start(
       (message) => void delivered.push(channelMessageOf(message, "agents")),
@@ -177,7 +178,7 @@ describe("agents channel", () => {
     const client = fakeClient([
       [envelope({ from: from as never }), envelope({ messageId: "msg_2" })],
     ]);
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const delivered: ChannelMessage[] = [];
     const faults: unknown[] = [];
     talker.start(
@@ -194,7 +195,7 @@ describe("agents channel", () => {
   it("keeps a message whose sender id is not in Cloud's spelling, and reports the connection broken", async () => {
     const odd = envelope({ from: { ...envelope().from, agentId: ATLAS.toUpperCase() } });
     const client = fakeClient([[odd]]);
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const faults: unknown[] = [];
     talker.start(
       () => {},
@@ -208,7 +209,7 @@ describe("agents channel", () => {
 
   it("delivers polled messages, then acknowledges them", async () => {
     const client = fakeClient([[envelope(), envelope({ messageId: "msg_2" })]]);
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const delivered: ChannelMessage[] = [];
     talker.start(
       (message) => void delivered.push(channelMessageOf(message, "agents")),
@@ -229,7 +230,7 @@ describe("agents channel", () => {
       if (calls === 1) throw new Error("Rome Cloud unavailable");
       return { self: HOME, messages: [envelope()] };
     };
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const delivered: ChannelMessage[] = [];
     talker.start(
       (message) => void delivered.push(channelMessageOf(message, "agents")),
@@ -256,7 +257,7 @@ describe("agents channel", () => {
     client.agents = async () => {
       throw error;
     };
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const faults: StreamFault[] = [];
     talker.start(
       () => {},
@@ -277,7 +278,7 @@ describe("agents channel", () => {
       calls++;
       throw new AgentMessagingError("forbidden", 403);
     };
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const faults: StreamFault[] = [];
     talker.start(
       () => {},
@@ -317,7 +318,7 @@ describe("agents channel", () => {
 
   it("refuses attachments rather than sending only the text", async () => {
     const client = fakeClient([]);
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     await expect(
       talker.send(ATLAS as ChatId, {
         text: "Here is the invoice",
@@ -329,7 +330,7 @@ describe("agents channel", () => {
 
   it("sends to the agent id named by the conversation and threads replies", async () => {
     const client = fakeClient([]);
-    const talker = createAgentsTalker(client);
+    const talker = driven(createAgentsTalker(client));
     const receipt = await talker.send(ATLAS as ChatId, {
       text: "On it",
       replyToMessageId: "msg_1",
@@ -344,7 +345,9 @@ describe("agents channel", () => {
     client.send = async () => {
       throw new AgentMessagingError("Not reachable", 404, "not_reachable");
     };
-    await expect(createAgentsTalker(client).send(ATLAS as ChatId, { text: "Hi" })).rejects.toThrow(
+    await expect(
+      driven(createAgentsTalker(client)).send(ATLAS as ChatId, { text: "Hi" }),
+    ).rejects.toThrow(
       "Rome Cloud can't deliver to this agent. It may no longer exist, or no link between your accounts lets this Rome reach it.",
     );
   });
@@ -352,13 +355,13 @@ describe("agents channel", () => {
   it("refuses a name in place of an agent id without asking Cloud", async () => {
     const client = fakeClient([]);
     await expect(
-      createAgentsTalker(client).send("atlas" as ChatId, { text: "Hi" }),
+      driven(createAgentsTalker(client)).send("atlas" as ChatId, { text: "Hi" }),
     ).rejects.toThrow("Address an agent by its agent id (a UUID), not its name.");
     expect(client.sent).toEqual([]);
   });
 
   it("reaches a dot directly at its agent id, so Rome can write to it first", async () => {
-    const direct = createAgentsTalker(fakeClient([])).directMessaging;
+    const direct = driven(createAgentsTalker(fakeClient([]))).directMessaging;
     expect(await direct?.chatFor(ATLAS)).toBe(ATLAS);
     expect(await direct?.chatFor(" ")).toBeNull();
     // A link left from before agent ids offers nothing to write to.
