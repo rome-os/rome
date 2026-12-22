@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from "react";
+import { isValidElement, useContext, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { MarkdownLink, MARKDOWN_LINK_CLASS, type MarkdownLinkProps } from "@/components/markdown";
 import { resolveAppToOpen } from "@/lib/chat-helpers";
@@ -204,9 +204,16 @@ function AssetLink({ children, href }: MarkdownLinkProps) {
   );
 }
 
+/** Whether Markdown node `node` is a picture or holds one. */
+function hasPicture(node: unknown): boolean {
+  const { tagName, children } = (node ?? {}) as { tagName?: string; children?: unknown[] };
+  return tagName === "img" || (children?.some(hasPicture) ?? false);
+}
+
 function linkText(children: ReactNode): string {
   if (typeof children === "string" || typeof children === "number") return String(children);
   if (Array.isArray(children)) return children.map(linkText).join("");
+  if (isValidElement<{ children?: ReactNode }>(children)) return linkText(children.props.children);
   return "";
 }
 
@@ -287,7 +294,7 @@ function ChatLinkTarget(props: MarkdownLinkProps) {
   const taskChat = taskChatOfLink(href);
   if (taskChat !== null) return <TaskLink id={taskChat} fallback={linkText(props.children)} />;
   // On a share page a picture that links a file stays, and opens it only if the link carries it.
-  if (shared !== undefined && props.children && !linkText(props.children)) {
+  if (shared !== undefined && hasPicture(props.node)) {
     return shared ? <SharedFileLink {...props} page={shared.page} /> : <>{props.children}</>;
   }
   if (parseAssetHref(href)) return <AssetLink {...props} />;

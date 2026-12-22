@@ -1,9 +1,5 @@
-import {
-  fileOfChatLink,
-  MARKDOWN_LINK,
-  PICTURE_LINE,
-  splitUploads,
-} from "@rome/api-types/chat-file-links";
+import { fileOfChatLink, PICTURE_LINE, splitUploads } from "@rome/api-types/chat-file-links";
+import { describeFile } from "@rome/api-types/file-kinds";
 import { marked, type Token, type Tokens } from "marked";
 
 /** A file a message links or shows, with its link's label. */
@@ -13,9 +9,10 @@ export interface MessageFileLink {
 }
 
 /**
- * The files stored message `content` links or shows, in order. The Markdown
- * lexer says what is code, which links nothing. A `pictures` fence shows
- * pictures. `host` is as in {@link fileOfChatLink}.
+ * The files stored message `content` links or shows, in order, by the rules the
+ * chat draws it with: the upload list first comes off, the Markdown lexer says
+ * what is a link and what is code, and a `pictures` fence shows its pictures.
+ * `host` is as in {@link fileOfChatLink}.
  */
 export function fileLinksIn(content: string, host?: string): MessageFileLink[] {
   const found: MessageFileLink[] = [];
@@ -23,31 +20,43 @@ export function fileLinksIn(content: string, host?: string): MessageFileLink[] {
     const file = fileOfChatLink(href, host);
     if (file) found.push({ label: label.replace(/\\(.)/g, "$1"), file });
   };
-  // A link whose href holds a space, which an agent may write against the
-  // rule, is plain text to the lexer.
-  const addWritten = (text: string) => {
-    for (const match of text.matchAll(MARKDOWN_LINK)) {
-      add(match[1].replace(/^!?\[|\]$/g, ""), match[2] ?? match[3]);
-    }
-  };
-  for (const text of shownTexts(content)) {
-    marked.walkTokens(marked.lexer(text, { gfm: true, breaks: true }), (token: Token) => {
+  const visit = (tokens: Token[]) => {
+    for (const token of tokens) {
       if (token.type === "link" || token.type === "image") {
         const link = token as Tokens.Link | Tokens.Image;
         add(link.text, link.href);
-      } else if (token.type === "code") {
-        const code = token as Tokens.Code;
-        if (code.lang?.split(/\s/, 1)[0] !== "pictures") return;
-        for (const line of code.text.split("\n")) {
-          const picture = PICTURE_LINE.exec(line);
-          if (picture) add(picture[1], picture[2]);
-        }
-      } else if (token.type === "text" && !(token as Tokens.Text).tokens) {
-        addWritten(token.raw);
       }
-    });
+      if (token.type === "code") pictures(token as Tokens.Code);
+      // An image's description shows as text.
+      if (token.type !== "image") visit(childrenOf(token));
+    }
+  };
+  const pictures = (code: Tokens.Code) => {
+    if (code.lang?.split(/\s/, 1)[0] !== "pictures") return;
+    for (const line of code.text.split("\n")) {
+      const picture = PICTURE_LINE.exec(line);
+      if (!picture) continue;
+      const kind = describeFile(picture[2].replace(/[?#].*/, "")).kind;
+      // The fence draws no player.
+      if (kind !== "video" && kind !== "audio") add(picture[1], picture[2]);
+    }
+  };
+  for (const shown of shownTexts(content)) {
+    const { text, uploads } = splitUploads(shown);
+    visit(marked.lexer(text, { gfm: true, breaks: true }));
+    for (const { name, url } of uploads) found.push({ label: name, file: url });
   }
   return found;
+}
+
+/** The tokens inside `token`: a table's cells, a list's items, or its own. */
+function childrenOf(token: Token): Token[] {
+  if (token.type === "table") {
+    const table = token as Tokens.Table;
+    return [table.header, ...table.rows].flat().flatMap((cell) => cell.tokens);
+  }
+  if (token.type === "list") return (token as Tokens.List).items;
+  return "tokens" in token ? (token.tokens ?? []) : [];
 }
 
 /**

@@ -14,6 +14,7 @@ describe("fileOfChatLink", () => {
     ["https://me.romeos.cc/projects/a/b.md", "/projects/a/b.md"],
     [`${ASSET}?w=900`, ASSET],
     ["/api/projects/asset/a%20b.png?path=projects%2Fx%2Fa%20b.png", "/projects/x/a b.png"],
+    ["/api/projects/asset?v=1&path=projects%2Fx%2Fa+b%2Bc.png", "/projects/x/a b+c.png"],
   ])("reads %s", (href, file) => {
     expect(fileOfChatLink(href, "me.romeos.cc")).toBe(file);
   });
@@ -49,6 +50,7 @@ describe("fileLinksIn", () => {
         "Then [between](/projects/a/between.md).",
         "```pictures",
         "![Two](/projects/a/two.png)",
+        "![no](/projects/a/no.mp4)",
         "```",
         "- [after](/projects/a/after.md)",
         "```pictures-example",
@@ -67,10 +69,13 @@ describe("fileLinksIn", () => {
     ]);
   });
 
-  it("reads a link with spaces, a table's link, and both ends of a linked picture", () => {
+  it("reads a table's link, a reference, and both ends of a linked picture", () => {
     expect(
       files(
-        "See [plan](/projects/a/my plan.md).",
+        "See [plan][p], ![Map [no](/projects/a/no.csv)](/projects/a/map.png).",
+        "[no](/projects/a/not a link.md)",
+        "",
+        "[p]: /projects/a/plan.md",
         "",
         "| File |",
         "| --- |",
@@ -79,7 +84,8 @@ describe("fileLinksIn", () => {
         "[![cover](/projects/a/cover.png)](/projects/a/report.pdf)",
       ).map(([, file]) => file),
     ).toEqual([
-      "/projects/a/my plan.md",
+      "/projects/a/plan.md",
+      "/projects/a/map.png",
       "/projects/a/cell.csv",
       "/projects/a/report.pdf",
       "/projects/a/cover.png",
@@ -94,6 +100,12 @@ describe("fileLinksIn", () => {
     };
     expect(fileLinksIn(JSON.stringify([comment])).map(({ file }) => file)).toEqual([
       "/projects/a/plan.md",
+    ]);
+  });
+
+  it("reads an upload under a fence its message leaves open", () => {
+    expect(files("```ts", "const a = 1;", "", `- File 1: [a.png](<${ASSET}>)`)).toEqual([
+      ["a.png", ASSET],
     ]);
   });
 

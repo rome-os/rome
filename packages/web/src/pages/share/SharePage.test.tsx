@@ -144,7 +144,7 @@ describe("SharePage", () => {
     });
 
     it("read as not shared on a link made before links carried files", async () => {
-      shareText("[plan](/projects/trip/plan.pdf), [Studio](https://example.com)");
+      shareText("[`plan`](/projects/trip/plan.pdf), [Studio](https://example.com)");
       renderAt("tok");
       expect(await screen.findByText(/Not shared/)).toBeTruthy();
       expect(screen.queryByRole("link", { name: "plan" })).toBeNull();

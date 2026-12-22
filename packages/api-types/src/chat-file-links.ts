@@ -12,7 +12,7 @@ const FILE_ROOT = /^\/(?:home|Users|root|tmp|var|private|Volumes|mnt)\//;
 const PAGE_ROOT = /^\/(?:api|apps|app-assets|share|full|webhooks)(?:\/|$)/;
 
 /** Where the dashboard loads a project's or memory's picture from: `?path=<projects|memory>/…`. */
-const FILE_API = /^\/api\/(?:projects|memory)\/asset(?:\/[^?#]*)?\?(?:[^#]*&)?path=([^&#]+)/;
+const FILE_API = /^\/api\/(?:projects|memory)\/asset(?:\/[^?#]*)?\?([^#]*)/;
 
 /** `segment` with its escapes read, or as it is when they are none. */
 function decodeSegment(segment: string): string {
@@ -40,8 +40,9 @@ export function fileOfChatLink(href: string | undefined, host?: string): string 
     if (!host || origin[1]?.toLowerCase() !== host.toLowerCase()) return null;
     path = path.slice(origin[0].length);
   }
-  const loaded = FILE_API.exec(path);
-  if (loaded) path = `/${decodeSegment(loaded[1]).split("/").map(encodeURIComponent).join("/")}`;
+  const query = FILE_API.exec(path)?.[1];
+  const loaded = query === undefined ? null : new URLSearchParams(query).get("path");
+  if (loaded) path = `/${loaded.split("/").map(encodeURIComponent).join("/")}`;
   const cut = path.search(/[?#]/);
   let end = cut === -1 ? path.length : cut;
   while (end > 0 && path[end - 1] === "/") end--;
