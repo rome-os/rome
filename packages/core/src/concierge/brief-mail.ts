@@ -87,10 +87,10 @@ const eventPrefix = (source: string, address: string) => `${source}:${address}:`
 
 async function readItems(pull: Pull, ids: readonly string[]): Promise<Item[]> {
   const items: Item[] = [];
-  for (let start = 0; start < ids.length; start += READ_AT_ONCE)
-    items.push(
-      ...(await pull.read(ids.slice(start, start + READ_AT_ONCE), AbortSignal.timeout(CALL_MS))),
-    );
+  for (let start = 0; start < ids.length; start += READ_AT_ONCE) {
+    const group = ids.slice(start, start + READ_AT_ONCE);
+    for (const { item } of await pull.read(group, AbortSignal.timeout(CALL_MS))) items.push(item);
+  }
   return items;
 }
 
