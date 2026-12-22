@@ -96,6 +96,16 @@ describe("LINE API", () => {
       }),
     ));
 
+  it("reads an answer that is not JSON as LINE out of reach", async () => {
+    const { http } = fakeLine((url) =>
+      url.endsWith("/oauth2/v3/token")
+        ? new Response(JSON.stringify({ access_token: "t", expires_in: 900 }))
+        : new Response("<html>bad gateway</html>"),
+    );
+    const error = await Effect.runPromise(Effect.flip(lineApi(CREDENTIALS, { http }).botInfo()));
+    expect(error._tag).toBe("LineUnreachable");
+  });
+
   it("reads a refused id and secret as a refused credential", async () => {
     const { http } = fakeLine(() => new Response('{"error":"invalid_client"}', { status: 400 }));
     const error = await Effect.runPromise(Effect.flip(lineApi(CREDENTIALS, { http }).botInfo()));

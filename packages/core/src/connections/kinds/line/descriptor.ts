@@ -355,11 +355,15 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           // webhook off in LINE at any time, so it is read again from time to
           // time (docs/design/connections.md).
           const readWebhook = (point: boolean) =>
+            Effect.suspend(() => (reading ? Effect.void : readOnce(point)));
+          const readOnce = (point: boolean) =>
             Effect.gen(function* () {
-              if (reading) return;
               reading = true;
               lastRead = yield* Clock.currentTimeMillis;
-              const endpoint = yield* Effect.tryPromise(() => deps.webhookUrl());
+              const endpoint = yield* Effect.tryPromise({
+                try: () => deps.webhookUrl(),
+                catch: (error) => error,
+              });
               if (!endpoint) return;
               const webhookUrl = accountUrlOf(endpoint, material.botUserId);
               let current = yield* api.webhookEndpoint();

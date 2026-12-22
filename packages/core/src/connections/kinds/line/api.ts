@@ -145,7 +145,7 @@ export function lineApi(
     });
     const text = yield* response.text;
     if (!ok(response.status)) return yield* Effect.fail(refusal(response.status, TOKEN_PATH, text));
-    const issued = JSON.parse(text) as { access_token: string; expires_in: number };
+    const issued = yield* parsed<{ access_token: string; expires_in: number }>(text);
     token = { value: issued.access_token, expiresAt: now + issued.expires_in * 1000 };
     return issued.access_token;
   });
@@ -171,7 +171,7 @@ export function lineApi(
           if (response.status === 401) token = null;
           return yield* Effect.fail(refusal(response.status, path, text));
         }
-        return (text ? JSON.parse(text) : {}) as A;
+        return yield* parsed<A>(text || "{}");
       }),
       CALL_TIMEOUT_MS,
     );
@@ -205,7 +205,12 @@ export function lineApi(
         { "X-Line-Retry-Key": retryKey },
       ).pipe(
         // LINE took this key already: 409, with what that push sent.
-        onStatus(409, (error) => JSON.parse(error.body || "{}") as LineSent),
+        onStatus(409, (error) => error.body),
+        Effect.flatMap((sent) =>
+          typeof sent === "string"
+            ? limited(parsed<LineSent>(sent || "{}"), CALL_TIMEOUT_MS)
+            : Effect.succeed(sent),
+        ),
       ),
     showLoading: (userId) =>
       Effect.asVoid(
@@ -238,6 +243,11 @@ export function lineApi(
         CONTENT_TIMEOUT_MS,
       ),
   };
+}
+
+/** `text` read as JSON; an answer that is not JSON fails like no answer. */
+function parsed<A>(text: string): Effect.Effect<A, unknown> {
+  return Effect.try({ try: () => JSON.parse(text) as A, catch: (cause) => cause });
 }
 
 function ok(status: number): boolean {

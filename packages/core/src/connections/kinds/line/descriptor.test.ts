@@ -279,203 +279,188 @@ describe("what a LINE account's page shows besides its status", () => {
 describe("a running LINE connection", () => {
   it("needs setup while Use webhook is off in LINE, and reads it again from time to time", async () => {
     const clock = testClock();
-    try {
-      const apis: FakeApi[] = [];
-      const talker = createLineDescriptor({
-        clock,
-        webhookUrl: async () => "https://relay.test/h/a.b/line",
-        apiOf: (credentials) => {
-          const api = fakeApi(credentials);
-          apis.push(api);
-          return api;
-        },
-      }).capabilities.talker?.build(
-        {
-          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-          expiresAt: "never",
-        },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await advance(clock, 0);
-      expect(talker?.neededSettings?.()).toEqual([
-        {
-          id: "line.webhook",
-          params: {},
-          text: "In Response settings, turn on Webhook",
-          page: "Response settings",
-          url: "https://manager.line.biz/account/@rome/setting/response",
-        },
-      ]);
+    const apis: FakeApi[] = [];
+    const talker = createLineDescriptor({
+      clock,
+      webhookUrl: async () => "https://relay.test/h/a.b/line",
+      apiOf: (credentials) => {
+        const api = fakeApi(credentials);
+        apis.push(api);
+        return api;
+      },
+    }).capabilities.talker?.build(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      {
+        connectionId: "c1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as never,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await advance(clock, 0);
+    expect(talker?.neededSettings?.()).toEqual([
+      {
+        id: "line.webhook",
+        params: {},
+        text: "In Response settings, turn on Webhook",
+        page: "Response settings",
+        url: "https://manager.line.biz/account/@rome/setting/response",
+      },
+    ]);
 
-      for (const api of apis) api.active = true;
-      await advance(clock, WEBHOOK_REREAD_MS);
-      expect(talker?.neededSettings?.()).toEqual([]);
-      await talker?.stop();
-    } finally {
-    }
+    for (const api of apis) api.active = true;
+    await advance(clock, WEBHOOK_REREAD_MS);
+    expect(talker?.neededSettings?.()).toEqual([]);
+    await talker?.stop();
   });
 
   it("reads Use webhook again soon after a status read finds it off", async () => {
     const clock = testClock();
-    try {
-      const apis: FakeApi[] = [];
-      const talker = createLineDescriptor({
-        clock,
-        webhookUrl: async () => "https://relay.test/h/a.b/line",
-        apiOf: (credentials) => {
-          const api = fakeApi(credentials);
-          apis.push(api);
-          return api;
-        },
-      }).capabilities.talker?.build(
-        {
-          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-          expiresAt: "never",
-        },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await advance(clock, 0);
-      expect(talker?.neededSettings?.()).toHaveLength(1);
+    const apis: FakeApi[] = [];
+    const talker = createLineDescriptor({
+      clock,
+      webhookUrl: async () => "https://relay.test/h/a.b/line",
+      apiOf: (credentials) => {
+        const api = fakeApi(credentials);
+        apis.push(api);
+        return api;
+      },
+    }).capabilities.talker?.build(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      {
+        connectionId: "c1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as never,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await advance(clock, 0);
+    expect(talker?.neededSettings?.()).toHaveLength(1);
 
-      for (const api of apis) api.active = true;
-      await advance(clock, WEBHOOK_RECHECK_MS + 1);
-      // The first read after the wait still answers what was known, and asks LINE.
-      expect(talker?.neededSettings?.()).toHaveLength(1);
-      await advance(clock, 0);
-      expect(talker?.neededSettings?.()).toEqual([]);
-      await talker?.stop();
-    } finally {
-    }
+    for (const api of apis) api.active = true;
+    await advance(clock, WEBHOOK_RECHECK_MS + 1);
+    // The first read after the wait still answers what was known, and asks LINE.
+    expect(talker?.neededSettings?.()).toHaveLength(1);
+    await advance(clock, 0);
+    expect(talker?.neededSettings?.()).toEqual([]);
+    await talker?.stop();
   });
 
   it("moves an account set up on the kind's endpoint to its own path once", async () => {
     const clock = testClock();
-    try {
-      const apis: FakeApi[] = [];
-      const talker = createLineDescriptor({
-        clock,
-        webhookUrl: async () => "https://relay.test/h/a.b/line",
-        apiOf: (credentials) => {
-          const api = fakeApi(credentials);
-          // Where a setup from before accounts had their own path pointed it.
-          api.endpoint = "https://relay.test/h/a.b/line";
-          api.active = true;
-          apis.push(api);
-          return api;
-        },
-      }).capabilities.talker?.build(
-        {
-          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-          expiresAt: "never",
-        },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await advance(clock, WEBHOOK_REREAD_MS * 2);
-      expect(apis.map((api) => api.set)).toEqual([["https://relay.test/h/a.b/line/Ubot"]]);
-      await talker?.stop();
-    } finally {
-    }
+    const apis: FakeApi[] = [];
+    const talker = createLineDescriptor({
+      clock,
+      webhookUrl: async () => "https://relay.test/h/a.b/line",
+      apiOf: (credentials) => {
+        const api = fakeApi(credentials);
+        // Where a setup from before accounts had their own path pointed it.
+        api.endpoint = "https://relay.test/h/a.b/line";
+        api.active = true;
+        apis.push(api);
+        return api;
+      },
+    }).capabilities.talker?.build(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      {
+        connectionId: "c1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as never,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await advance(clock, WEBHOOK_REREAD_MS * 2);
+    expect(apis.map((api) => api.set)).toEqual([["https://relay.test/h/a.b/line/Ubot"]]);
+    await talker?.stop();
   });
 
   it("leaves an endpoint pointed elsewhere after start until the next start", async () => {
     const clock = testClock();
-    try {
-      const apis: FakeApi[] = [];
-      const talker = createLineDescriptor({
-        clock,
-        webhookUrl: async () => "https://relay.test/h/a.b/line",
-        apiOf: (credentials) => {
-          const api = fakeApi(credentials);
-          api.active = true;
-          apis.push(api);
-          return api;
-        },
-      }).capabilities.talker?.build(
-        {
-          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-          expiresAt: "never",
-        },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await advance(clock, 0);
-      // The guardian points the webhook at their own server.
-      for (const api of apis) api.endpoint = "https://elsewhere.test/hook";
-      await advance(clock, WEBHOOK_REREAD_MS * 2);
-      expect(apis.map((api) => api.endpoint)).toEqual(["https://elsewhere.test/hook"]);
-      expect(apis.map((api) => api.set)).toEqual([["https://relay.test/h/a.b/line/Ubot"]]);
-      await talker?.stop();
-    } finally {
-    }
+    const apis: FakeApi[] = [];
+    const talker = createLineDescriptor({
+      clock,
+      webhookUrl: async () => "https://relay.test/h/a.b/line",
+      apiOf: (credentials) => {
+        const api = fakeApi(credentials);
+        api.active = true;
+        apis.push(api);
+        return api;
+      },
+    }).capabilities.talker?.build(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      {
+        connectionId: "c1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as never,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await advance(clock, 0);
+    // The guardian points the webhook at their own server.
+    for (const api of apis) api.endpoint = "https://elsewhere.test/hook";
+    await advance(clock, WEBHOOK_REREAD_MS * 2);
+    expect(apis.map((api) => api.endpoint)).toEqual(["https://elsewhere.test/hook"]);
+    expect(apis.map((api) => api.set)).toEqual([["https://relay.test/h/a.b/line/Ubot"]]);
+    await talker?.stop();
   });
 
   it("keeps going when the mailbox's address cannot be read", async () => {
     const clock = testClock();
-    try {
-      let reads = 0;
-      const talker = createLineDescriptor({
-        clock,
-        webhookUrl: async () => {
-          reads++;
-          throw new Error("settings store unavailable");
-        },
-        apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.talker?.build(
-        {
-          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-          expiresAt: "never",
-        },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await advance(clock, WEBHOOK_REREAD_MS);
-      expect(reads).toBe(2);
-      expect(talker?.neededSettings?.()).toEqual([]);
-      await talker?.stop();
-    } finally {
-    }
+    let reads = 0;
+    const talker = createLineDescriptor({
+      clock,
+      webhookUrl: async () => {
+        reads++;
+        throw new Error("settings store unavailable");
+      },
+      apiOf: (credentials) => fakeApi(credentials),
+    }).capabilities.talker?.build(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      {
+        connectionId: "c1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as never,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await advance(clock, WEBHOOK_REREAD_MS);
+    expect(reads).toBe(2);
+    expect(talker?.neededSettings?.()).toEqual([]);
+    await talker?.stop();
   });
 });
