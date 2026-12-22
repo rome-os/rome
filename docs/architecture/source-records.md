@@ -16,7 +16,7 @@ It reads one message at a time per topic and waits for a free action worker.
 After a failure, the retry delay starts at 30 seconds and doubles with up to 20% jitter, capped at one hour.
 The stored retry time survives a restart. Gmail and Outlook run independently.
 A disconnected mailbox returns `not_yet` without logging a failure or reading mail.
-It follows the same retry schedule. The collector calls `retryNow()` after startup, periodically, and after a connection change, and subscribes each connected mailbox again. This makes pending mail eligible immediately.
+It follows the same retry schedule. After startup, periodically and after a connection change, one read of the sources restores every subscription: the collector subscribes each connected mailbox again and calls `retryNow()`, then Following does its follows. This makes pending mail eligible immediately.
 A handler that is slow to answer is logged, and the next message on that topic waits for it.
 Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected, and so is mail published before the current connection was made: its records went when the earlier connection was disconnected.
 The mail event types read from the sources are kept (`mailCollectionTopics`), so mail published after a restart, before the sources are read again, is still taken.

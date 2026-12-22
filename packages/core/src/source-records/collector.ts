@@ -2,10 +2,10 @@
 // through its connection, stores its metadata, and hands it on to whoever
 // tells people about mail. Contract: docs/architecture/source-records.md.
 
-import { withoutSessionActor } from "../access/session-actor.js";
 import {
   type ActionOutcome,
   failure,
+  type SourcesRead,
   type WatchSource,
   type WatchSources,
 } from "../concierge/watch-sources.js";
@@ -22,10 +22,6 @@ const log = createLogger("mail-collector");
  * published after a restart, before the sources are read again, is taken.
  */
 export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
-/** How long after boot the watches are restored, and how often after. */
-const RESTORE_DELAY_MS = 60_000;
-const RESTORE_INTERVAL_MS = 6 * 60 * 60_000;
-
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** A mail as its connection put it in the common shape. */
@@ -57,12 +53,10 @@ export interface MailCollector {
   /** Whether this source is a mailbox it collects. */
   collects(source: WatchSource): boolean;
   /**
-   * Subscribes every connected mailbox again, which also reads the mail a lost
-   * announcement missed, and asks for the mail that waits. Runs after boot and
-   * every six hours by itself. Call it when a mailbox's connection changes.
+   * Subscribes every mailbox connected in `read` again, which also reads the
+   * mail a lost announcement missed, and asks for the mail that waits.
    */
-  restore(): Promise<void>;
-  stop(): void;
+  restore(read: SourcesRead): Promise<void>;
 }
 
 export function startMailCollector(deps: MailCollectorDeps): MailCollector {
@@ -177,20 +171,24 @@ export function startMailCollector(deps: MailCollectorDeps): MailCollector {
   };
   deps.subscriptions.register(collectMailEvent);
 
-  const restore = async () => {
-    const { watch } = await sources.read(true);
+  const restore = async ({ watch }: SourcesRead) => {
     // Mail owed while a connection was broken is asked for again now.
     deps.subscriptions.retryNow();
     for (const source of watch.filter(collects)) {
       if (source.status !== "ready" || !source.account) continue;
       const kinds = source.kinds.map((k) => k.kind);
       try {
-        const outcome = await sources.run(source.provider, "ensure", {
-          source: source.source,
-          target: source.account,
-          kinds,
-          dryRun: false,
-        });
+        const outcome = await sources.run(
+          source.provider,
+          "ensure",
+          {
+            source: source.source,
+            target: source.account,
+            kinds,
+            dryRun: false,
+          },
+          { whenWorkersBusy: "queue" },
+        );
         if (outcome.status !== "ok")
           throw new Error(failure(source.provider.actions.ensure, outcome));
         sources.markArmed(source, kinds);
@@ -202,21 +200,5 @@ export function startMailCollector(deps: MailCollectorDeps): MailCollector {
       }
     }
   };
-  const runRestore = () =>
-    void restore().catch((error: unknown) =>
-      log.warn("mail collection not checked", { error: messageOf(error) }),
-    );
-  const first = withoutSessionActor(() => setTimeout(runRestore, RESTORE_DELAY_MS));
-  const timer = withoutSessionActor(() => setInterval(runRestore, RESTORE_INTERVAL_MS));
-  first.unref?.();
-  timer.unref?.();
-
-  return {
-    collects,
-    restore,
-    stop() {
-      clearTimeout(first);
-      clearInterval(timer);
-    },
-  };
+  return { collects, restore };
 }

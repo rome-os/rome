@@ -4,6 +4,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ConciergeFollowKindDto } from "@rome/api-types/concierge";
+import { withoutSessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import type { ProviderService, ProviderWatchSection } from "./connectors.js";
 
@@ -13,6 +14,9 @@ const log = createLogger("watch-sources");
 const SOURCES_TTL_MS = 30_000;
 /** How old the sources a turn's `<connections>` header lists may be before it starts a read. */
 const HEADER_SOURCES_TTL_MS = 10 * 60_000;
+/** How long after boot the subscriptions at the sources are restored, and how often after. */
+const RESTORE_DELAY_MS = 60_000;
+const RESTORE_INTERVAL_MS = 6 * 60 * 60_000;
 
 export type ActionOutcome = { status: string; data?: unknown; error?: string };
 
@@ -223,37 +227,12 @@ export function createWatchSources(deps: WatchSourcesDeps) {
       });
   };
   const watched = async (fresh = false): Promise<WatchSource[]> => (await read(fresh)).watch;
-  /**
-   * The gone sources whose follows this source takes over. Only a provider
-   * shipped with Rome may claim them: another app's claim would take the
-   * guardian's follows, with their preferences, into that app.
-   */
-  const replacedBy = (source: WatchSource) =>
-    source.provider.firstParty ? (source.replaces ?? []) : [];
-
-  const sourceOf = async (name: string, fresh = false) => {
-    const sources = await watched(fresh);
-    // A source that is gone (`gmail`) follows through the one that replaced it.
-    const found =
-      sources.find((s) => s.source === name) ?? sources.find((s) => replacedBy(s).includes(name));
-    if (!found) {
-      const names = sources.map((s) => s.source).join(", ") || "none";
-      throw new Error(
-        `Rome cannot follow "${name}". Sources that can be followed: ${names}. core:concierge_following_list says what each one needs.`,
-      );
-    }
-    return found;
-  };
-
   return {
     run,
     /** Every provider's services and watch sections; a read is reused for a short while unless `fresh`. */
     read,
     /** The watch sections alone. */
     watched,
-    /** The source of this name, or the one that replaced it. Throws naming the ones there are. */
-    find: sourceOf,
-    replacedBy,
     /** The last read, or null before the first ends. */
     last: () => sourcesCache,
     refreshIfStale: refreshSourcesIfStale,
@@ -285,6 +264,43 @@ export function createWatchSources(deps: WatchSourcesDeps) {
     },
     onRead(listener: (before: SourcesRead | null, after: SourcesRead) => void) {
       listeners.push(listener);
+    },
+  };
+}
+
+/**
+ * Restores the subscriptions at the sources, which another app may remove
+ * without a word, or an announcement may have missed. It runs after boot,
+ * every six hours, and when `restore` is called because a service's connection
+ * changed. The sources are read once each time, and every one of `restorers`
+ * works from that read, in turn, whether the one before it failed or not.
+ */
+export function startSourceRestore(
+  sources: Pick<WatchSources, "read">,
+  restorers: readonly ((read: SourcesRead) => Promise<void>)[],
+): { restore(): Promise<void>; stop(): void } {
+  const restore = async () => {
+    // It runs outside any action, so it may wait for a free worker.
+    const read = await sources.read(true, true);
+    for (const restorer of restorers) {
+      await restorer(read).catch((error: unknown) =>
+        log.warn("subscriptions not restored", { error: messageOf(error) }),
+      );
+    }
+  };
+  const run = () =>
+    void restore().catch((error: unknown) =>
+      log.warn("sources not read to restore", { error: messageOf(error) }),
+    );
+  const first = withoutSessionActor(() => setTimeout(run, RESTORE_DELAY_MS));
+  const timer = withoutSessionActor(() => setInterval(run, RESTORE_INTERVAL_MS));
+  first.unref?.();
+  timer.unref?.();
+  return {
+    restore,
+    stop() {
+      clearTimeout(first);
+      clearInterval(timer);
     },
   };
 }

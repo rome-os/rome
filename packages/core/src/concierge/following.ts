@@ -11,7 +11,6 @@ import { BRIEF_SETTINGS_KEY, managedBriefOwners } from "./brief-schedules.js";
 // each batch, and digest ones at the guardian's digest times, each in the
 // Concierge chat its follow reports to (alerts.ts).
 
-import { withoutSessionActor } from "../access/session-actor.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   CONCIERGE_FOLLOW_DEFAULT_RULES,
@@ -232,8 +231,8 @@ export interface FollowingHandle {
     mail: Record<string, unknown>,
     recordKey: string,
   ): Promise<void>;
-  /** Moves and subscribes the follows again, for a service whose connection changed. */
-  reconcile(): Promise<void>;
+  /** Ends, moves and subscribes the follows as the sources just read say. */
+  reconcile(read: SourcesRead): Promise<void>;
   stop(): void;
 }
 
@@ -287,8 +286,8 @@ export interface ConciergeFollowing {
   setTimezone(owner: ConciergeOwner, timezone: string): Promise<void>;
   /** Where an owner is: their time zone, else the guardian's. */
   timezone(owner: ConciergeOwner): Promise<string>;
-  /** Subscribes every follow again, for one whose subscription another app removed. */
-  reconcile(): Promise<void>;
+  /** Ends, moves and subscribes the follows as the sources just read say. */
+  reconcile(read: SourcesRead): Promise<void>;
   /**
    * Moves the follows and owed events of Concierge chat `chatId` to its
    * owner's main chat `to` (null for the guardian's). Answers how many follows
@@ -496,10 +495,6 @@ export function validateDelivery(input: unknown): Partial<ConciergeFollowDeliver
   return out;
 }
 
-/** How long after boot the follows are subscribed again, and how often after. */
-const RECONCILE_DELAY_MS = 60_000;
-const RECONCILE_INTERVAL_MS = 6 * 60 * 60_000;
-
 const routineKey = (source: string, target: string, eventName: string) =>
   `${FOLLOW_KEY_PREFIX}${source}:${target}:${eventName}`;
 
@@ -556,9 +551,30 @@ export function startConciergeFollowing(
   // Concierge turn runs in the context of boot instead.
   const outsideAction = AsyncLocalStorage.snapshot();
   const { sources: watchSources } = deps;
-  const { run, replacedBy } = watchSources;
+  const { run } = watchSources;
   const readSources = watchSources.watched;
-  const sourceOf = watchSources.find;
+  /**
+   * The gone sources whose follows this source takes over. Only a provider
+   * shipped with Rome may claim them: another app's claim would take the
+   * guardian's follows, with their preferences, into that app.
+   */
+  const replacedBy = (source: WatchSource) =>
+    source.provider.firstParty ? (source.replaces ?? []) : [];
+
+  const sourceOf = async (name: string, fresh = false) => {
+    const sources = await readSources(fresh);
+    // A source that is gone (`gmail`) follows through the one that replaced it.
+    const found =
+      sources.find((s) => s.source === name) ?? sources.find((s) => replacedBy(s).includes(name));
+    if (!found) {
+      const names = sources.map((s) => s.source).join(", ") || "none";
+      throw new Error(
+        `Rome cannot follow "${name}". Sources that can be followed: ${names}. ${CONCIERGE_FOLLOWING_ACTIONS.list} says what each one needs.`,
+      );
+    }
+    return found;
+  };
+
   const mailSource = deps.collects ?? (() => false);
   const readStored = async (): Promise<StoredFollowing> => {
     const value = await deps.settings.get(CONCIERGE_FOLLOWING_SETTING_KEY);
@@ -813,7 +829,6 @@ export function startConciergeFollowing(
     for (const row of deps.items.waiting(MAX_ROWS_PER_BATCH)) {
       byOwner.set(row.ownerKey, [...(byOwner.get(row.ownerKey) ?? []), row]);
     }
-    deps.items.forgetTriaged(new Date(now() - KEEP_DELIVERED_MS));
     try {
       for (const [owner, rows] of byOwner) await triageFor(owner, rows);
     } finally {
@@ -1877,10 +1892,9 @@ export function startConciergeFollowing(
       return moved;
     },
 
-    async reconcile() {
+    async reconcile(read) {
       await syncDigest();
       await keepNoPayloads();
-      const read = await watchSources.read(true);
       const sources = read.watch;
       for (const source of sources.filter(mailSource)) {
         await exclusive(() => removeMailFollowRoutines(source)).catch((error: unknown) =>
@@ -2005,6 +2019,8 @@ export function startConciergeFollowing(
       owner: ownerOfFollow(follow),
     };
     const owner = ownerOfFollow(follow);
+    // Before the event is looked up, so one forgotten by now counts as new.
+    deps.items.forgetTriaged(new Date(event.at - KEEP_DELIVERED_MS));
     const queued = deps.items.receive(owner, event.id, { ...event }, new Date(event.at));
     outsideAction(() => batcher.arm());
     return queued ? { queued: event.kind } : { ignored: "already received" };
@@ -2090,19 +2106,6 @@ export function startConciergeFollowing(
   });
   registerFollowingActions(deps.actions, following, callingChat, callingOwner);
 
-  // Another app may remove a subscription it shares with these routines (a
-  // repo's webhook), which stops them without a word. Subscribing again
-  // restores it.
-  const runReconcile = () =>
-    void following
-      .reconcile()
-      .catch((error: unknown) => log.warn("follow reconcile failed", { error: messageOf(error) }));
-  const firstReconcile = withoutSessionActor(() => setTimeout(runReconcile, RECONCILE_DELAY_MS));
-  const reconcileTimer = withoutSessionActor(() =>
-    setInterval(runReconcile, RECONCILE_INTERVAL_MS),
-  );
-  firstReconcile.unref?.();
-  reconcileTimer.unref?.();
   // Events and important items owed from before a restart.
   batcher.resumeIn(BOOT_DELIVERY_DELAY_MS);
   delivery.deliverIn(BOOT_DELIVERY_DELAY_MS);
@@ -2121,11 +2124,8 @@ export function startConciergeFollowing(
     },
     stop() {
       stopped = true;
-      clearTimeout(firstReconcile);
-      clearInterval(reconcileTimer);
       batcher.stop();
       delivery.stop();
-      service.attachFollowing(null);
     },
   };
 }

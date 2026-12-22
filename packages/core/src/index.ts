@@ -353,7 +353,11 @@ import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing } from "./concierge/following.js";
-import { createWatchSources, watchProvidersOf } from "./concierge/watch-sources.js";
+import {
+  createWatchSources,
+  startSourceRestore,
+  watchProvidersOf,
+} from "./concierge/watch-sources.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
@@ -2402,10 +2406,14 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+  const sourceRestore = startSourceRestore(watchSources, [
+    mailCollector.restore,
+    following.reconcile,
+  ]);
   mailCollectionChanged = () =>
-    void Promise.all([mailCollector.restore(), following.reconcile()]).catch((error: unknown) =>
-      log.warn("mailbox change not taken up", { error }),
-    );
+    void sourceRestore
+      .restore()
+      .catch((error: unknown) => log.warn("mailbox change not taken up", { error }));
 
   await briefs.apply();
 
@@ -3905,7 +3913,7 @@ async function main() {
     routineEngine.stop();
     shutdownLog.info("routine engine stopped");
     // Before the model providers close, so a triage they cut off is not taken for a failed one.
-    mailCollector.stop();
+    sourceRestore.stop();
     following.stop();
     nodeDevices.close();
 
