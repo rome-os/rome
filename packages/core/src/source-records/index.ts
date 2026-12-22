@@ -1,9 +1,7 @@
-import type TurndownService from "turndown";
-import { requireOnFirstUse } from "../lib/require-on-first-use.js";
-const turndown = requireOnFirstUse<typeof TurndownService>("turndown");
 import { z } from "zod";
 import type { ActionRegistry } from "../apps/actions/types.js";
 import type { ConnectionRegistry } from "../connections/index.js";
+import { gmailBody, type GmailPart, mailHtmlToText } from "../connections/mail-body.js";
 import {
   sourceRecordKey,
   type SourceRecordsRepository,
@@ -22,51 +20,6 @@ const querySchema = z
   })
   .strict();
 const detailSchema = z.object({ recordKey: z.string().min(1).max(2048) }).strict();
-
-export function mailHtmlToText(html: string): string {
-  const Turndown = turndown();
-  const converter = new Turndown();
-  converter.escape = (text) => text;
-  converter.remove(["script", "style"]);
-  converter.addRule("text-only", {
-    filter: () => true,
-    replacement: (content, node) => {
-      const block = ["P", "DIV", "BR", "LI", "TR", "H1", "H2", "H3"].includes(node.nodeName);
-      return block ? "\n" + content + "\n" : content;
-    },
-  });
-  converter.addRule("omit-executable", { filter: ["script", "style"], replacement: () => "" });
-  return converter.turndown(html);
-}
-
-type Part = {
-  mimeType?: string;
-  filename?: string;
-  body?: { data?: string; size?: number };
-  parts?: Part[];
-};
-export function gmailBody(part: Part): {
-  text: string;
-  attachments: { name: string; size: number }[];
-} {
-  const plain: string[] = [];
-  const html: string[] = [];
-  const attachments: { name: string; size: number }[] = [];
-  const visit = (p: Part) => {
-    if (p.filename) {
-      attachments.push({ name: p.filename, size: p.body?.size ?? 0 });
-      return;
-    }
-    if (p.body?.data) {
-      const text = Buffer.from(p.body.data, "base64url").toString("utf8");
-      if (p.mimeType === "text/plain") plain.push(text);
-      else if (p.mimeType === "text/html") html.push(mailHtmlToText(text));
-    }
-    for (const child of p.parts ?? []) visit(child);
-  };
-  visit(part);
-  return { text: (plain.length ? plain : html).join("\n"), attachments };
-}
 
 const config = (name: string, description: string) => ({
   name,
@@ -157,7 +110,7 @@ export function registerSourceRecordActions(
         const message = response.data ?? {};
         const body =
           record.source === "google"
-            ? gmailBody((message.payload ?? {}) as Part)
+            ? gmailBody((message.payload ?? {}) as GmailPart)
             : {
                 text:
                   (message.body as { contentType?: string })?.contentType?.toLowerCase() === "html"
