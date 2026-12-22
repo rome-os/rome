@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
+import { driven } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import { Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -293,7 +294,9 @@ describe("the Slack app talker", () => {
     const c = cloud({}, [[WORKSPACE]]);
     const d = descriptor({ api: fakeApi({ postMessage }), cloud: c });
     const k = kit();
-    const talker = d.capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, k.kit);
+    const talker = driven(
+      d.capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, k.kit),
+    );
     const faults: unknown[] = [];
     const heard: string[] = [];
     talker?.start(
@@ -350,16 +353,18 @@ describe("the Slack app talker", () => {
     let claims = 0;
     const k = kit();
     const ingressAtClaim: boolean[] = [];
-    const talker = descriptor({
-      claimMailbox: () => {
-        claims++;
-        // The claim resumes a frame the drain held, which must find the reader.
-        ingressAtClaim.push(k.reader() !== null);
-        return () => {
-          claims--;
-        };
-      },
-    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, k.kit);
+    const talker = driven(
+      descriptor({
+        claimMailbox: () => {
+          claims++;
+          // The claim resumes a frame the drain held, which must find the reader.
+          ingressAtClaim.push(k.reader() !== null);
+          return () => {
+            claims--;
+          };
+        },
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, k.kit),
+    );
     talker?.start(
       () => {},
       () => {},
@@ -375,9 +380,11 @@ describe("the Slack app talker", () => {
       connect: rs.fn(() => Effect.succeed({ depositKey: "key-2", workspaces: [WORKSPACE] })),
     });
     const k = kit();
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
+    const talker = driven(
+      descriptor({ cloud: c }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        k.kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -397,9 +404,11 @@ describe("the Slack app talker", () => {
   });
 
   it("says the connection is broken when the Worker no longer holds its workspace for this Rome (R8)", async () => {
-    const talker = descriptor({ cloud: cloud({}, [[]]) }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      kit().kit,
+    const talker = driven(
+      descriptor({ cloud: cloud({}, [[]]) }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        kit().kit,
+      ),
     );
     const faults: unknown[] = [];
     talker?.start(
@@ -422,11 +431,13 @@ describe("the Slack app talker", () => {
         message: "Link it in Settings, then connect again.",
       }),
     ]) {
-      const talker = descriptor({
-        cloud: cloud({
-          connect: rs.fn(() => Effect.fail(refusal)),
-        }),
-      }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+      const talker = driven(
+        descriptor({
+          cloud: cloud({
+            connect: rs.fn(() => Effect.fail(refusal)),
+          }),
+        }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+      );
       const faults: unknown[] = [];
       talker?.start(
         () => {},
@@ -441,17 +452,19 @@ describe("the Slack app talker", () => {
   });
 
   it("sends nothing as a refused credential while this Rome can't sign in to Rome Cloud", async () => {
-    const talker = descriptor({
-      api: fakeApi({
-        postMessage: () =>
-          Effect.fail(
-            new RomeCloudUnavailable({
-              code: "unauthorized",
-              message: "Rome can't reach Rome Cloud.",
-            }),
-          ),
-      }),
-    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+    const talker = driven(
+      descriptor({
+        api: fakeApi({
+          postMessage: () =>
+            Effect.fail(
+              new RomeCloudUnavailable({
+                code: "unauthorized",
+                message: "Rome can't reach Rome Cloud.",
+              }),
+            ),
+        }),
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+    );
     const failed = await talker
       ?.send("D1" as never, { text: "hi" } as never)
       .catch((error: unknown) => error);
@@ -466,9 +479,11 @@ describe("the Slack app talker", () => {
       ),
     });
     const k = kit();
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
+    const talker = driven(
+      descriptor({ cloud: c }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        k.kit,
+      ),
     );
     const faults: unknown[] = [];
     talker?.start(
@@ -487,9 +502,11 @@ describe("the Slack app talker", () => {
       ),
     });
     const k = kit({}, { depositKey: "key-2" });
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
+    const talker = driven(
+      descriptor({ cloud: c }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        k.kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -511,9 +528,11 @@ describe("the Slack app talker", () => {
   it("checks the first deposit with the key it kept, without waiting for Rome Cloud", async () => {
     const c = cloud({ connect: rs.fn(() => Effect.never) });
     const k = kit({}, { depositKey: "key-2" });
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
+    const talker = driven(
+      descriptor({ cloud: c }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        k.kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -534,9 +553,11 @@ describe("the Slack app talker", () => {
 
   it("asks nothing of Rome Cloud once it stopped, also when stopped right after starting", async () => {
     const connect = rs.fn(() => Effect.succeed({ depositKey: "key-1", workspaces: [WORKSPACE] }));
-    const talker = descriptor({ cloud: cloud({ connect }) }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      kit().kit,
+    const talker = driven(
+      descriptor({ cloud: cloud({ connect }) }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        kit().kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -550,19 +571,21 @@ describe("the Slack app talker", () => {
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {
     const c = cloud();
     const k = kit();
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      {
-        material: {
-          teamId: "T_A",
-          botUserId: "U_BOT",
-          botToken: "xoxb-old",
-          forwardSecret: "secret",
-          connectUrl: "wss://relay.test/c/mbx",
-          drainKey: "k",
+    const talker = driven(
+      descriptor({ cloud: c }).capabilities.talker!.build(
+        {
+          material: {
+            teamId: "T_A",
+            botUserId: "U_BOT",
+            botToken: "xoxb-old",
+            forwardSecret: "secret",
+            connectUrl: "wss://relay.test/c/mbx",
+            drainKey: "k",
+          },
+          expiresAt: "never",
         },
-        expiresAt: "never",
-      },
-      k.kit,
+        k.kit,
+      ),
     );
     const faults: unknown[] = [];
     talker?.start(
@@ -583,17 +606,21 @@ describe("the Slack app talker", () => {
 
 describe("the Slack app's channels in chat settings", () => {
   function channelTalker(memberChannels: SlackAppWebApi["memberChannels"]) {
-    return descriptor({ api: fakeApi({ memberChannels }) }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      kit().kit,
+    return driven(
+      descriptor({ api: fakeApi({ memberChannels }) }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        kit().kit,
+      ),
     );
   }
 
   it("reacts through the Worker, and takes no reaction once Slack refuses the app's reactions", async () => {
     const addReaction = rs.fn<SlackAppWebApi["addReaction"]>(() => Effect.void);
-    const talker = descriptor({ api: fakeApi({ addReaction }) }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      kit().kit,
+    const talker = driven(
+      descriptor({ api: fakeApi({ addReaction }) }).capabilities.talker!.build(
+        { material: MATERIAL, expiresAt: "never" },
+        kit().kit,
+      ),
     );
 
     await talker?.reactions?.add("C_NEWS" as never, "1.0", "👀");
@@ -615,22 +642,26 @@ describe("the Slack app's channels in chat settings", () => {
   });
 
   it("takes no reaction once the Worker refuses Slack's reaction calls", async () => {
-    const talker = descriptor({
-      api: fakeApi({
-        removeReaction: () => Effect.fail(slackRefusal("method_not_allowed")),
-      }),
-    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+    const talker = driven(
+      descriptor({
+        api: fakeApi({
+          removeReaction: () => Effect.fail(slackRefusal("method_not_allowed")),
+        }),
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+    );
 
     await expect(talker?.reactions?.remove("C_NEWS" as never, "1.0", "👀")).rejects.toThrow();
     expect(talker?.reactions).toBeUndefined();
   });
 
   it("reads a refused token on a reaction as the credential Slack no longer takes", async () => {
-    const talker = descriptor({
-      api: fakeApi({
-        addReaction: () => Effect.fail(slackRefusal("token_revoked")),
-      }),
-    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+    const talker = driven(
+      descriptor({
+        api: fakeApi({
+          addReaction: () => Effect.fail(slackRefusal("token_revoked")),
+        }),
+      }).capabilities.talker!.build({ material: MATERIAL, expiresAt: "never" }, kit().kit),
+    );
 
     await expect(talker?.reactions?.add("C_NEWS" as never, "1.0", "👀")).rejects.toBeInstanceOf(
       CredentialRejected,

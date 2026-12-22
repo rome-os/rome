@@ -17,13 +17,14 @@
 
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
 import { createTestDb } from "../../../test/db.js";
 import { installTestClock } from "../../../test/kit/index.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type { Credential, ProfileRecord, SecretRecord, StreamFault, Talker } from "../../types.js";
+import type { Credential, ProfileRecord, SecretRecord, StreamFault } from "../../types.js";
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 
 const fakeState: {
@@ -123,17 +124,19 @@ function rpcError(code: number | undefined, errorMessage: string): Error {
 }
 
 function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}): {
-  talker: Talker;
+  talker: DrivenTalker;
   faults: StreamFault[];
   start: () => void;
 } {
   const desc = makeTelegramUserDescriptor(deps);
-  const talker = desc.capabilities.talker!.build(validCred(), {
-    connectionId: "telegram-user-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: () => () => {},
-  });
+  const talker = driven(
+    desc.capabilities.talker!.build(validCred(), {
+      connectionId: "telegram-user-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    }),
+  );
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -207,12 +210,14 @@ describe("telegram_user descriptor shape", () => {
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
     const desc = makeTelegramUserDescriptor();
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "telegram-user-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      desc.capabilities.talker!.build(validCred(), {
+        connectionId: "telegram-user-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),
@@ -331,6 +336,21 @@ describe("telegram_user in-epoch session probe", () => {
       await clock.advance(1000); // one probe interval
       expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
       expect((h.faults[0] as CredentialRejected).grant).toBe("session");
+    } finally {
+      clock.uninstall();
+    }
+  });
+
+  it("reports a revoked session on every probe until it is stopped", async () => {
+    const clock = installTestClock();
+    try {
+      const h = buildTalker({ probeIntervalMs: 1000 });
+      h.start();
+      fakeState.probeError = rpcError(401, "UNAUTHORIZED");
+      await clock.advance(1000);
+      await clock.advance(1000);
+      expect(h.faults).toHaveLength(2);
+      expect(fakeState.stopped).toBe(false);
     } finally {
       clock.uninstall();
     }

@@ -10,9 +10,7 @@ import type {
   ChatSettingsControl,
   MessageReceipt,
   OutgoingMessage,
-  ChannelActivity,
-  ChannelDirectMessaging,
-  ChannelInboundMedia,
+  Attachment,
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { AutoFollow, ConnectionIntro } from "./intro.js";
@@ -22,7 +20,7 @@ import type {
   FinishesOn,
   NeededSetting,
 } from "@rome/api-types/connection-kinds";
-import type { Effect } from "effect";
+import type { Effect, Scope } from "effect";
 import type {
   CredentialRejected,
   Disconnected,
@@ -30,6 +28,7 @@ import type {
   RenewalUnavailable,
 } from "./errors.js";
 import type { Message } from "./message.js";
+import type { Settled } from "./actor/talker.js";
 import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
@@ -40,6 +39,10 @@ import type { KindChatRules } from "../chat-settings/rules.js";
 // service (actions) or a hook's `channels`. A talker delivers each message as
 // a Connections `Message` (message.ts): the platform's facts, with no
 // addressing. The ports turn it into the `ChannelMessage` apps receive.
+//
+// A talker's calls are Effects. `Connection.withTalker` runs them, and its
+// callers get promises. A call fails with `CredentialRejected` when the platform
+// refused the grant, which runs the grant's fault flow.
 
 /** The conversations a Connection can see, for conversation settings. */
 export interface TalkDirectory {
@@ -49,9 +52,9 @@ export interface TalkDirectory {
     limit: number;
     includeTopics?: boolean;
     /** Also the threads the platform has archived, read from the platform.
-     *  Implies `includeTopics`. A read that fails rejects. */
+     *  Implies `includeTopics`. */
     includeArchived?: boolean;
-  }): Promise<{ conversations: ChatDescriptor[]; nextCursor?: string }>;
+  }): Effect.Effect<{ conversations: ChatDescriptor[]; nextCursor?: string }, Error>;
 }
 
 /** What one read of a chat's history asks the platform for. Every bound is
@@ -73,8 +76,8 @@ export interface TalkHistoryRead {
  *  messages Rome never heard. */
 export interface TalkHistory {
   /** The chat's messages within the bounds, newest first, at most `limit`.
-   *  Rejects with an error naming the chat when the account may not read it. */
-  read(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]>;
+   *  Fails with an error naming the chat when the account may not read it. */
+  read(chatId: ChatId, read: TalkHistoryRead): Effect.Effect<ChannelMessage[], Error>;
 }
 
 /** Showing a chat that a message is being written: a typing indicator that
@@ -82,15 +85,15 @@ export interface TalkHistory {
  *  writing lasts. Core drives it by the same rule as the dashboard's typing
  *  dots (core/message-writing.ts). */
 export interface TalkTyping {
-  show(chatId: ChatId): Promise<void>;
+  show(chatId: ChatId): Effect.Effect<void, Error>;
 }
 
 /** Reacting to a message in a chat with an emoji, as the account. */
 export interface TalkReactions {
-  add(chatId: ChatId, messageId: string, emoji: string): Promise<void>;
+  add(chatId: ChatId, messageId: string, emoji: string): Effect.Effect<void, Error>;
   /** Takes the account's own reaction `emoji` off the message. One that is
    *  not there counts as taken off. */
-  remove(chatId: ChatId, messageId: string, emoji: string): Promise<void>;
+  remove(chatId: ChatId, messageId: string, emoji: string): Effect.Effect<void, Error>;
 }
 
 /** Messages to one account of the platform, which no other account reads. */
@@ -102,7 +105,7 @@ export interface TalkPrivateMessaging {
    * platform shows it. `options.replyToMessageId` names the message the text
    * answers, as `OutgoingMessage.replyToMessageId` does, so a kind that shows
    * the text in the chat shows it beside that message, in its thread when it
-   * is in one. Resolves once the platform took the message, and rejects with
+   * is in one. Succeeds once the platform took the message, and fails with
    * {@link PrivateMessageRefused} when the platform cannot show that account
    * a private message.
    */
@@ -111,7 +114,7 @@ export interface TalkPrivateMessaging {
     accountId: string,
     text: string,
     options?: PrivateMessageOptions,
-  ): Promise<void>;
+  ): Effect.Effect<void, Error>;
 }
 
 /** Where a private message sits among the chat's messages. */
@@ -132,16 +135,40 @@ export class PrivateMessageRefused extends Error {
   }
 }
 
+/** Saving a delivered message's attachments where Rome can read them. */
+export interface TalkInboundMedia {
+  materialize(message: ChannelMessage): Effect.Effect<Attachment[], Error>;
+}
+
+/** Showing on the platform that Rome works on a message. */
+export interface TalkActivity {
+  begin(input: {
+    chatId: ChatId;
+    messageId?: string;
+  }): Effect.Effect<TalkActivitySession | null, Error>;
+}
+
+export interface TalkActivitySession {
+  update(state: "thinking" | "working"): Effect.Effect<void, Error>;
+  finish(result: "done" | "error"): Effect.Effect<void, Error>;
+}
+
+/** Reaching one account directly. Contract: `ChannelDirectMessaging`, the port
+ *  it backs. */
+export interface TalkDirectMessaging {
+  /** The chat that reaches `channelUserId`, or null when the kind cannot
+   *  produce one. */
+  chatFor(channelUserId: string): Effect.Effect<ChatId | null, Error>;
+}
+
 export interface TalkFeatureMap {
-  inboundMedia: ChannelInboundMedia;
-  activity: ChannelActivity;
+  inboundMedia: TalkInboundMedia;
+  activity: TalkActivity;
   typing: TalkTyping;
   reactions: TalkReactions;
   directory: TalkDirectory;
   history: TalkHistory;
-  /** A talker answers only `chatFor`. The channel port adds the deprecated
-   *  `conversationFor` for callers. */
-  directMessaging: Pick<ChannelDirectMessaging, "chatFor">;
+  directMessaging: TalkDirectMessaging;
   privateMessaging: TalkPrivateMessaging;
 }
 
@@ -310,13 +337,13 @@ export interface Connection {
   isUnlocked(cap: Capability): boolean;
   /**
    * Calls `call` with the talker of the live epoch and answers what it
-   * returns, or undefined while chat is locked. Starting and stopping the
-   * talker are the registry's. A `CredentialRejected` that
-   * `call` throws, or that the promise it returns rejects with, runs the
-   * grant's fault flow before it reaches the caller. Read the talker inside
-   * `call` only: a talker held past it outlives a relock unguarded.
+   * returns, or undefined while chat is locked. An Effect it returns is run,
+   * and the caller gets its promise. Running the talker is the registry's. A
+   * `CredentialRejected` that `call` throws, or that its Effect fails with,
+   * runs the grant's fault flow before it reaches the caller. Read the talker
+   * inside `call` only: a talker held past it outlives a relock unguarded.
    */
-  withTalker<T>(call: (talker: Omit<Talker, "start" | "stop">) => T): T | undefined;
+  withTalker<T>(call: (talker: LiveTalker) => T): Settled<T> | undefined;
   /** Hears each message the live talker delivers until chat relocks, or null
    *  while chat is locked. */
   hearTalker(handler: (message: Message) => Promise<void>): (() => void) | null;
@@ -386,7 +413,7 @@ export const DELIVERY_ACCEPT_TIMEOUT_MS = 2 * 60_000;
 /** A delivery that a consumer refused to accept for now, though nothing is
  *  wrong with the message or its handler: the platform can deliver it again.
  *  Each kind of refusal is logged where it happens, so it is not a handler
- *  error (Talker.start). */
+ *  error (Talker.run). */
 export class DeliveryRefused extends Error {}
 
 /** A delivery's rejection when nothing records its message: recording
@@ -412,10 +439,25 @@ export class NotRecordedInTime extends DeliveryRefused {
   }
 }
 
-/** Builder-side Talk implementation. Long-lived; faults are REPORTED not thrown. */
+/** What a running talker tells Connections. */
+export interface TalkerEvents {
+  /** A message heard, which returns at once and gives nothing to wait on
+   *  (`Talker.run`). */
+  deliver(message: Message): void;
+  /** The platform refused the grant, from a talker that goes on running until
+   *  Connections stops it. One that cannot go on fails instead. */
+  rejected(fault: CredentialRejected): void;
+}
+
+/** Builder-side Talk implementation. */
 export interface Talker extends TalkFeatures {
   /**
-   * Starts the transport, which calls `deliver` for each message heard.
+   * The transport while it runs, which calls `events.deliver` for each message
+   * heard. An interrupt stops it. It fails with `CredentialRejected` when the
+   * platform refused the grant, and then only a new credential starts another
+   * talker. It fails with `Disconnected` when it lost the
+   * platform: Connections then builds another talker after a wait. What it acquires in
+   * its scope is released once it ends, after a fault is told.
    *
    * Order, per chat: `deliver` is called for a chat's messages in the order
    * the platform gave them, even when one needs a lookup first, such as a
@@ -429,7 +471,7 @@ export interface Talker extends TalkFeatures {
    * that tells its platform only once Chats has a message on record reads
    * its mailbox requests instead (`RuntimeKit.registerMailboxReader`).
    */
-  start(deliver: (msg: Message) => void, fault: (err: StreamFault) => void): void;
+  run(events: TalkerEvents): Effect.Effect<never, StreamFault, Scope.Scope>;
   /** The settings on the platform this account is missing, as the talker last
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
@@ -442,12 +484,11 @@ export interface Talker extends TalkFeatures {
    *  platform, such as the Discord servers Rome's bot is in, for a kind whose
    *  account is told apart by them. Absent means the kind has none. */
   communities?(): Community[];
-  /** Stop the transport. May return a promise the runtime awaits on graceful
-   *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
-   *  drain before the process exits; relock teardown does NOT await it. */
-  stop(): void | Promise<void>;
-  send(chatId: ChatId, msg: OutgoingMessage): Promise<MessageReceipt>;
+  send(chatId: ChatId, msg: OutgoingMessage): Effect.Effect<MessageReceipt, Error>;
 }
+
+/** A talker as `Connection.withTalker` shows it: running it is the registry's. */
+export type LiveTalker = Omit<Talker, "run">;
 
 /** Builder-side Act implementation. */
 export interface Actor {

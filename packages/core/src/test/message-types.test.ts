@@ -49,7 +49,7 @@ type InboundOf<A> = A extends { onInbound(handler: (message: infer M) => Promise
   ? M
   : never;
 type DeliveredBy<T> = T extends {
-  start(deliver: (message: infer M) => void, ...rest: never[]): void;
+  run(events: { deliver(message: infer M): void }): unknown;
 }
   ? M
   : never;

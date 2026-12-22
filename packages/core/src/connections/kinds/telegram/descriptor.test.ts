@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import { Bot, type Transformer } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
@@ -18,7 +19,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault, Talker } from "../../types.js";
+import type { Connection, StreamFault } from "../../types.js";
 import { makeTelegramDescriptor } from "./descriptor.js";
 
 // A fresh drizzle-backed connections repository per test;
@@ -157,12 +158,14 @@ describe("telegram descriptor shape", () => {
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "telegram-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      desc.capabilities.talker!.build(validCred(), {
+        connectionId: "telegram-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     // stop() returns the adapter's drain promise so registry.stopAll can await
     // grammy's bot.stop() letting in-flight sends / the long-poll finish.
     talker.start(
@@ -229,12 +232,14 @@ describe("telegram inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "telegram-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      desc.capabilities.talker!.build(validCred(), {
+        connectionId: "telegram-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(channelMessageOf(msg, "telegram")),
@@ -298,17 +303,19 @@ describe("telegram inbound delivery", () => {
 // A direct-Talker harness for the raw start()/fault() contract, bypassing the
 // registry so we observe exactly what the builder reports.
 function buildTalker(factory: FaultBotFactory): {
-  talker: Talker;
+  talker: DrivenTalker;
   faults: StreamFault[];
   start: () => void;
 } {
   const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-  const talker = desc.capabilities.talker!.build(validCred(), {
-    connectionId: "telegram-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: () => () => {},
-  });
+  const talker = driven(
+    desc.capabilities.talker!.build(validCred(), {
+      connectionId: "telegram-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    }),
+  );
   const faults: StreamFault[] = [];
   return {
     talker,

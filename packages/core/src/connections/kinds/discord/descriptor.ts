@@ -16,12 +16,13 @@
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ChannelActivity, ChannelInboundMedia } from "@rome-os/app-runtime";
-import type { TalkDirectory, TalkFeatures } from "../../types.js";
+import { Effect } from "effect";
+import type { TalkActivity, TalkDirectory, TalkFeatures, TalkInboundMedia } from "../../types.js";
 import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
 import type { Commands } from "../../command.js";
 import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { promised, promisedTransport } from "../../promised.js";
 import { pasted } from "../../schemes.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
@@ -268,16 +269,13 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
             );
           };
 
-          const inboundMedia: ChannelInboundMedia = {
-            materialize: (message) => adapter.saveIncomingAttachments(message),
+          const inboundMedia: TalkInboundMedia = {
+            materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
           };
-          const activity: ChannelActivity = {
-            async begin(input) {
-              await adapter.notifyTyping(input.chatId);
-              return {
-                update: async () => adapter.notifyTyping(input.chatId),
-                finish: async () => {},
-              };
+          const activity: TalkActivity = {
+            begin: (input) => {
+              const typing = promised(async () => adapter.notifyTyping(input.chatId));
+              return Effect.as(typing, { update: () => typing, finish: () => Effect.void });
             },
           };
           // A listing of archived threads reads every archive from Discord,
@@ -317,93 +315,100 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
               );
           };
           const directory: TalkDirectory = {
-            async listConversations(input) {
-              // Before the gateway logs in it names no chats, which is no
-              // listing of them.
-              if (!adapter.isReady()) {
-                throw new Error("Discord is not connected yet; list its chats again shortly");
-              }
-              const resumed = input.includeArchived ? snapshotCursor(input.cursor) : undefined;
-              const kept = resumed ? snapshots.get(resumed.token) : undefined;
-              if (resumed && !kept) {
-                throw new Error("This Discord listing has expired; list its chats from the start");
-              }
-              const items = kept ?? (await listed(input));
-              const cursor = resumed ? resumed.offset : input.cursor;
-              const page = directoryPage(items, { ...input, ...(cursor ? { cursor } : {}) });
-              let nextCursor = page.nextCursor;
-              if (input.includeArchived) {
-                const token = resumed?.token ?? randomUUID();
-                if (!nextCursor) snapshots.delete(token);
-                else {
-                  if (!resumed) {
-                    snapshots.set(token, items);
-                    const oldest = snapshots.keys().next().value;
-                    if (snapshots.size > SNAPSHOTS && oldest) snapshots.delete(oldest);
-                  }
-                  nextCursor = `${token}.${nextCursor}`;
+            listConversations: (input) =>
+              promised(async () => {
+                // Before the gateway logs in it names no chats, which is no
+                // listing of them.
+                if (!adapter.isReady()) {
+                  throw new Error("Discord is not connected yet; list its chats again shortly");
                 }
-              }
-              return {
-                conversations: page.items.map((channel) => ({
-                  ref: {
-                    connectionId: kit.connectionId,
-                    chatId: channel.id as import("@rome-os/app-runtime").ChatId,
-                  },
-                  connectionKind: "discord",
-                  service: "discord",
-                  kind: channel.type === "thread" ? ("topic" as const) : ("channel" as const),
-                  displayName: channel.name,
-                  containerName: channel.guildName,
-                  ...(channel.archived ? { archived: true } : {}),
-                  // Discord also uses parentId for a channel's category.
-                  // Only native threads inherit conversation settings.
-                  ...(channel.type === "thread" && channel.parentId
-                    ? {
-                        parent: {
-                          connectionId: kit.connectionId,
-                          chatId: channel.parentId as import("@rome-os/app-runtime").ChatId,
-                        },
-                      }
-                    : {}),
-                })),
-                ...(nextCursor ? { nextCursor } : {}),
-              };
-            },
+                const resumed = input.includeArchived ? snapshotCursor(input.cursor) : undefined;
+                const kept = resumed ? snapshots.get(resumed.token) : undefined;
+                if (resumed && !kept) {
+                  throw new Error(
+                    "This Discord listing has expired; list its chats from the start",
+                  );
+                }
+                const items = kept ?? (await listed(input));
+                const cursor = resumed ? resumed.offset : input.cursor;
+                const page = directoryPage(items, { ...input, ...(cursor ? { cursor } : {}) });
+                let nextCursor = page.nextCursor;
+                if (input.includeArchived) {
+                  const token = resumed?.token ?? randomUUID();
+                  if (!nextCursor) snapshots.delete(token);
+                  else {
+                    if (!resumed) {
+                      snapshots.set(token, items);
+                      const oldest = snapshots.keys().next().value;
+                      if (snapshots.size > SNAPSHOTS && oldest) snapshots.delete(oldest);
+                    }
+                    nextCursor = `${token}.${nextCursor}`;
+                  }
+                }
+                return {
+                  conversations: page.items.map((channel) => ({
+                    ref: {
+                      connectionId: kit.connectionId,
+                      chatId: channel.id as import("@rome-os/app-runtime").ChatId,
+                    },
+                    connectionKind: "discord",
+                    service: "discord",
+                    kind: channel.type === "thread" ? ("topic" as const) : ("channel" as const),
+                    displayName: channel.name,
+                    containerName: channel.guildName,
+                    ...(channel.archived ? { archived: true } : {}),
+                    // Discord also uses parentId for a channel's category.
+                    // Only native threads inherit conversation settings.
+                    ...(channel.type === "thread" && channel.parentId
+                      ? {
+                          parent: {
+                            connectionId: kit.connectionId,
+                            chatId: channel.parentId as import("@rome-os/app-runtime").ChatId,
+                          },
+                        }
+                      : {}),
+                  })),
+                  ...(nextCursor ? { nextCursor } : {}),
+                };
+              }),
           };
           const features: TalkFeatures = {
             directMessaging: {
-              chatFor: async (userId) =>
-                (await adapter.directConversationFor(
-                  userId,
-                )) as import("@rome-os/app-runtime").ChatId,
+              chatFor: (userId) =>
+                promised(
+                  async () =>
+                    (await adapter.directConversationFor(
+                      userId,
+                    )) as import("@rome-os/app-runtime").ChatId,
+                ),
             },
             // In the account's direct message, whatever chat or message the
             // text answers.
             privateMessaging: {
-              sendOnlyTo: (_chatId, accountId, text) => adapter.sendOnlyTo(accountId, text),
+              sendOnlyTo: (_chatId, accountId, text) =>
+                promised(() => adapter.sendOnlyTo(accountId, text)),
             },
             inboundMedia,
             activity,
             directory,
-            history: { read: (chatId, read) => adapter.readHistory(chatId, read) },
+            history: { read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)) },
           };
           return {
-            start(deliver, fault): void {
-              faultSink = fault;
-              adapter.onInbound(async (msg) => deliver(msg));
-              // adapter.start() awaits client.login(), which rejects with a
-              // DiscordjsError { code: TokenInvalid | DisallowedIntents } on a
-              // refused token; the live gateway routes terminal errors through
-              // onGatewayFault.
-              adapter.start().catch(routeStartFault);
-            },
-            stop(): Promise<void> {
-              return adapter.stop();
-            },
-            send(chatId, msg) {
-              return adapter.send(chatId, msg);
-            },
+            run: ({ deliver, rejected }) =>
+              promisedTransport({
+                rejected,
+                start(fault) {
+                  faultSink = fault;
+                  adapter.onInbound(async (msg) => deliver(msg));
+                  // adapter.start() awaits client.login(), which rejects with a
+                  // DiscordjsError { code: TokenInvalid | DisallowedIntents } on a
+                  // refused token; the live gateway routes terminal errors through
+                  // onGatewayFault.
+                  adapter.start().catch(routeStartFault);
+                },
+                stop: () => adapter.stop(),
+              }),
+            send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
             ...features,
           };
         },

@@ -18,9 +18,9 @@
 // The inbox poller mirrors history without delivering inbound agent turns.
 // Replies use the same browser session and the shared send to an account.
 
-import { Clock, Effect, Fiber, Schedule } from "effect";
+import { Clock, Effect, Schedule } from "effect";
 import { z } from "zod";
-import type { ChatId } from "@rome-os/app-runtime";
+import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import type { TalkFeatures } from "../../types.js";
 import {
   askOpencli,
@@ -36,6 +36,7 @@ import { LinkedInInboxPoller } from "./linkedin.js";
 import { linkedInMemberIdFromProfileUrl } from "./linkedin-sync.js";
 import type { LinkedInSyncSink } from "./linkedin-sync.js";
 import { CredentialRejected } from "../../errors.js";
+import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
@@ -63,18 +64,19 @@ function onClock<A, E>(effect: Effect.Effect<A, E>, clock?: Clock.Clock): Effect
   return clock ? Effect.provideService(effect, Clock.Clock, clock) : effect;
 }
 
-/** Runs `effect` for the connections framework, which takes Promises, with a
- *  signed-out session read as a refused credential. */
+/** `effect` with a signed-out session read as a refused credential. */
+function refusing<A, E>(effect: Effect.Effect<A, E>) {
+  return Effect.mapError(effect, (error) =>
+    error instanceof OpencliAuthError
+      ? new CredentialRejected({ grant: "session", cause: error })
+      : error,
+  );
+}
+
+/** Runs `effect` for the setup framework, which takes Promises. */
 function runner(clock: Clock.Clock | undefined) {
   return <A, E>(effect: Effect.Effect<A, E>, options?: { signal?: AbortSignal }): Promise<A> =>
-    Effect.runPromise(
-      Effect.mapError(onClock(effect, clock), (error) =>
-        error instanceof OpencliAuthError
-          ? new CredentialRejected({ grant: "session", cause: error })
-          : error,
-      ),
-      options,
-    );
+    Effect.runPromise(refusing(onClock(effect, clock)), options);
 }
 
 // ── Grant profile ─────────────────────────────────────────────────────────
@@ -257,7 +259,6 @@ interface LinkedInTalker extends Talker {
 
 export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): ConnectionDescriptor {
   const run = deps.run ?? runOpencli;
-  const runEffect = runner(deps.clock);
   const sessionScheme = linkedinSessionScheme(run);
   sessionScheme.setup = makeLinkedInSetup({
     run,
@@ -283,7 +284,6 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
         // delivered as an inbound turn.
         receives: false,
         build(): Talker {
-          let polling: Fiber.Fiber<never> | null = null;
           const poller = new LinkedInInboxPoller({
             sink: deps.syncSink,
             run,
@@ -295,83 +295,86 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
           const features: TalkFeatures = {};
           if (sink.findReplyTarget) {
             features.directMessaging = {
-              async chatFor(address: string) {
-                const participantId = linkedInMemberIdFromProfileUrl(address) ?? address.trim();
-                const target = await sink.findReplyTarget?.({ participantId });
-                return target ? (target.threadId as ChatId) : null;
-              },
+              chatFor: (address) =>
+                promised(async () => {
+                  const participantId = linkedInMemberIdFromProfileUrl(address) ?? address.trim();
+                  const target = await sink.findReplyTarget?.({ participantId });
+                  return target ? (target.threadId as ChatId) : null;
+                }),
             };
           }
+          /** The conversation and text of a reply, or a refusal of it. */
+          const replyOf = async (chatId: ChatId, msg: OutgoingMessage) => {
+            if (msg.kind === "email") throw new Error("LinkedIn replies support plain text only");
+            refuseAttachments("linkedin", msg);
+            refuseReplies("linkedin", msg);
+            const text = textToSend("linkedin", msg);
+            const target = await sink.findReplyTarget?.({ threadId: chatId });
+            if (!target) throw new Error("No verified LinkedIn direct conversation for this reply");
+            if (
+              target.threadId !== chatId ||
+              target.threadUrl !== `https://www.linkedin.com/messaging/thread/${chatId}/`
+            ) {
+              throw new Error("LinkedIn reply target does not match the selected conversation");
+            }
+            return { target, text };
+          };
           const talker: LinkedInTalker = {
             // v1 is a mirror: nothing is delivered into the agent pipeline, so
             // `deliver` stays unused until LinkedIn messages join the routed
             // inbound path.
-            start(_deliver, fault): void {
-              // The registry answers a fault in a later turn, so its stop()
-              // never waits for the fiber that reported it.
-              polling = Effect.runFork(
-                onClock(
-                  poller.run((cause) => fault(new CredentialRejected({ grant: "session", cause }))),
+            run: ({ rejected }) =>
+              onClock(
+                poller.run((cause) =>
+                  rejected(new CredentialRejected({ grant: "session", cause })),
+                ),
+                deps.clock,
+              ),
+            send: (chatId, msg) =>
+              Effect.gen(function* () {
+                const { target, text } = yield* promised(() => replyOf(chatId, msg));
+                const message = yield* onClock(
+                  askOpencli(
+                    run,
+                    [
+                      "linkedin",
+                      "reply",
+                      "--thread-url",
+                      target.threadUrl,
+                      "--expected-recipient",
+                      target.participantId,
+                      "--expected-self",
+                      target.selfParticipantId,
+                      "--message",
+                      text,
+                      "--send",
+                    ],
+                    (result) => parseLinkedInReply(result, chatId),
+                    { timeoutMs: 180_000 },
+                  ),
                   deps.clock,
-                ),
-              );
-            },
-            async stop(): Promise<void> {
-              if (polling) await Effect.runPromise(Fiber.interrupt(polling));
-            },
-            async send(chatId: ChatId, msg) {
-              if (msg.kind === "email") throw new Error("LinkedIn replies support plain text only");
-              refuseAttachments("linkedin", msg);
-              refuseReplies("linkedin", msg);
-              const text = textToSend("linkedin", msg);
-              const target = await deps.syncSink.findReplyTarget?.({ threadId: chatId });
-              if (!target)
-                throw new Error("No verified LinkedIn direct conversation for this reply");
-              if (
-                target.threadId !== chatId ||
-                target.threadUrl !== `https://www.linkedin.com/messaging/thread/${chatId}/`
-              ) {
-                throw new Error("LinkedIn reply target does not match the selected conversation");
-              }
-              const message = await runEffect(
-                askOpencli(
-                  run,
-                  [
-                    "linkedin",
-                    "reply",
-                    "--thread-url",
-                    target.threadUrl,
-                    "--expected-recipient",
-                    target.participantId,
-                    "--expected-self",
-                    target.selfParticipantId,
-                    "--message",
-                    text,
-                    "--send",
-                  ],
-                  (result) => parseLinkedInReply(result, chatId),
-                  { timeoutMs: 180_000 },
-                ),
-              );
-              if (message.textMatches === false) {
-                // Sent, so never resent. The mirror below holds the text LinkedIn stored.
-                log.warn("LinkedIn stored the reply with different text or line breaks", {
-                  threadId: chatId,
-                  messageId: message.messageId,
-                });
-              }
-              try {
-                await deps.syncSink.upsertMessages([message]);
-              } catch (error) {
-                // Provider acceptance survives a local mirror failure. The next poll repairs it.
-                log.warn("LinkedIn reply accepted but mirror write failed", {
-                  threadId: chatId,
-                  messageId: message.messageId,
-                  error: error instanceof Error ? error.message : String(error),
-                });
-              }
-              return { chatId, messageId: message.messageId };
-            },
+                );
+                if (message.textMatches === false) {
+                  // Sent, so never resent. The mirror below holds the text LinkedIn stored.
+                  log.warn("LinkedIn stored the reply with different text or line breaks", {
+                    threadId: chatId,
+                    messageId: message.messageId,
+                  });
+                }
+                yield* promised(() => sink.upsertMessages([message])).pipe(
+                  // Provider acceptance survives a local mirror failure. The next poll repairs it.
+                  Effect.catch((error) =>
+                    Effect.sync(() =>
+                      log.warn("LinkedIn reply accepted but mirror write failed", {
+                        threadId: chatId,
+                        messageId: message.messageId,
+                        error: error instanceof Error ? error.message : String(error),
+                      }),
+                    ),
+                  ),
+                );
+                return { chatId, messageId: message.messageId };
+              }).pipe((reply) => refusing(reply)),
             ...features,
             getRuntimeDegradation(): CapabilityDegradation | null {
               return poller.getRuntimeDegradation();

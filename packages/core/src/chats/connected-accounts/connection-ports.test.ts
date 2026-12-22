@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
@@ -38,7 +39,7 @@ describe("connection-backed send, across epochs", () => {
     const offerDirect = (answer: string) => {
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");
-      talker.directMessaging = { chatFor: async () => answer as ChatId };
+      talker.directMessaging = { chatFor: () => Effect.succeed(answer as ChatId) };
     };
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     offerDirect("first");
@@ -69,7 +70,7 @@ describe("connection-backed send, across epochs", () => {
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     const talker = fx.talkerFactory.instances.at(-1);
     if (!talker) throw new Error("talker not built");
-    talker.directMessaging = { chatFor: async () => "after-unlock" as ChatId };
+    talker.directMessaging = { chatFor: () => Effect.succeed("after-unlock" as ChatId) };
     await expect(direct!.chatFor("7")).resolves.toBe("after-unlock");
   });
 });

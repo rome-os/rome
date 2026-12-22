@@ -12,11 +12,12 @@
 
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
+import { driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "../../message.js";
 import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type { StreamFault, Talker } from "../../types.js";
+import type { StreamFault } from "../../types.js";
 
 // ── Fake DiscordAdapter (module mock) ──────────────────────────────────────
 // Captures the config the descriptor passes (so we can drive onGatewayFault)
@@ -131,18 +132,20 @@ function discordError(code: DiscordjsErrorCodes): DiscordjsError {
 }
 
 function buildTalker(startError: unknown = null): {
-  talker: Talker;
+  talker: DrivenTalker;
   faults: StreamFault[];
   start: () => void;
 } {
   fakeState.startError = startError;
   const desc = makeDiscordDescriptor(deps);
-  const talker = desc.capabilities.talker!.build(validCred(), {
-    connectionId: "discord-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: () => () => {},
-  });
+  const talker = driven(
+    desc.capabilities.talker!.build(validCred(), {
+      connectionId: "discord-test",
+      privateState: { load: async () => null, save: async () => {} },
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    }),
+  );
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -457,12 +460,14 @@ describe("discord descriptor shape", () => {
 describe("discord inbound delivery", () => {
   it("delivers the transport's message as it is, field for field", async () => {
     const desc = makeDiscordDescriptor(deps);
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "discord-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      desc.capabilities.talker!.build(validCred(), {
+        connectionId: "discord-test",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      }),
+    );
     const delivered: connections.Message[] = [];
     talker.start(
       (msg) => void delivered.push(msg),
@@ -544,6 +549,7 @@ describe("discord Talker fault mapping", () => {
     const h = buildTalker();
     h.start();
     fakeState.lastConfig?.onGatewayFault?.({ kind: "credential", cause: new Error("invalidated") });
+    await flush();
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
     expect((h.faults[0] as CredentialRejected).grant).toBe("bot");
   });
@@ -552,6 +558,7 @@ describe("discord Talker fault mapping", () => {
     const h = buildTalker();
     h.start();
     fakeState.lastConfig?.onGatewayFault?.({ kind: "transport", cause: new Error("shard died") });
+    await flush();
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });

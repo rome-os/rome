@@ -9,6 +9,8 @@
 // therefore push the fault, then `await flush()` (a macrotask) so the renewal /
 // backoff flow settles before asserting.
 
+import { promised } from "./promised.js";
+import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import type { DrizzleTx, SqliteExec } from "../db/index.js";
@@ -511,12 +513,10 @@ describe("registry faults", () => {
       return { registry, fx, conn, talker };
     }
 
-    it("degrades the grant when a feature call rejects with CredentialRejected", async () => {
+    it("degrades the grant when a feature call fails with CredentialRejected", async () => {
       const { conn, talker } = await unlocked();
       talker.directory = {
-        listConversations: async () => {
-          throw new CredentialRejected({ grant: "bot" });
-        },
+        listConversations: () => Effect.fail(new CredentialRejected({ grant: "bot" })),
       };
 
       await expect(
@@ -547,9 +547,12 @@ describe("registry faults", () => {
       let reject: (err: unknown) => void = () => {};
       talker.directory = {
         listConversations: () =>
-          new Promise((_resolve, rejectRead) => {
-            reject = rejectRead;
-          }),
+          promised(
+            () =>
+              new Promise((_resolve, rejectRead) => {
+                reject = rejectRead;
+              }),
+          ),
       };
       const pending = conn.withTalker((live) => live.directory?.listConversations({ limit: 1 }));
 
@@ -612,12 +615,13 @@ describe("registry faults", () => {
         const idx = buildIndex++;
         order.push(`build:${idx}`);
         const instance = originalBuild(cred, kit);
-        const originalStop = instance.stop.bind(instance);
-        instance.stop = () => {
-          order.push(`stop:${idx}`);
-          originalStop();
+        return {
+          ...instance,
+          run: (events) =>
+            Effect.onExit(instance.run(events), () =>
+              Effect.sync(() => void order.push(`stop:${idx}`)),
+            ),
         };
-        return instance;
       };
 
       // First authorize builds instance 0.
@@ -753,24 +757,13 @@ describe("registry faults", () => {
       });
       // A connection whose transport takes its time to stop, stopped first.
       let drained = () => {};
-      const slow = makePasteTalk();
+      const slow = makePasteTalk({
+        stop: () =>
+          new Promise<void>((resolve) => {
+            drained = resolve;
+          }),
+      });
       const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
-      const build = slow.descriptor.capabilities.talker!.build;
-      slowDescriptor.capabilities = {
-        talker: {
-          ...slow.descriptor.capabilities.talker!,
-          build(cred, kit) {
-            const talker = build(cred, kit);
-            return {
-              ...talker,
-              stop: () =>
-                new Promise<void>((resolve) => {
-                  drained = resolve;
-                }),
-            };
-          },
-        },
-      };
       registry.register(slowDescriptor);
       const first = await registry.connect("fake-slow");
       await registry.giveGrant(first.connectionKind, first.id, "bot", slow.validCredential());
@@ -782,9 +775,11 @@ describe("registry faults", () => {
       await flush();
 
       // The dropped connection's wait ends while Rome stops the first one.
-      const stopping = registry.stopAll();
+      let stopped = false;
+      const stopping = registry.stopAll().then(() => (stopped = true));
       wake();
       await flush();
+      expect(stopped).toBe(false);
       drained();
       await stopping;
 
@@ -794,7 +789,7 @@ describe("registry faults", () => {
 
   // Scenario 11 — onUnlocked fires before the stream starts (first-delivery)
   describe("scenario 11: onUnlocked fires before start()", () => {
-    it("a handler registered synchronously in onUnlocked catches a message the Talker delivers from start()", async () => {
+    it("a handler registered synchronously in onUnlocked catches a message the Talker delivers as soon as it runs", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();

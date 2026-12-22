@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
+import { driven } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import type { AuthenticationState } from "@whiskeysockets/baileys";
 import { Effect } from "effect";
@@ -56,13 +57,15 @@ const sessionCred = (): Credential => ({
 function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
   const { sockets, openSocket: open } = fakeWhatsApp();
   const auths: AuthenticationState[] = [];
-  const talker = createWhatsAppDescriptor({
-    syncSink: noSync,
-    openSocket: (auth) => {
-      auths.push(auth);
-      return (openSocket ?? open)(auth);
-    },
-  }).capabilities.talker!.build(sessionCred(), kit);
+  const talker = driven(
+    createWhatsAppDescriptor({
+      syncSink: noSync,
+      openSocket: (auth) => {
+        auths.push(auth);
+        return (openSocket ?? open)(auth);
+      },
+    }).capabilities.talker!.build(sessionCred(), kit),
+  );
   const delivered: Message[] = [];
   const faults: StreamFault[] = [];
   talker.start(
@@ -92,10 +95,12 @@ describe("whatsapp descriptor shape", () => {
   it("feeds the store sink from the socket", async () => {
     const whatsapp = fakeWhatsApp();
     const upsertContacts = rs.fn(async () => {});
-    const talker = createWhatsAppDescriptor({
-      syncSink: { ...noSync, upsertContacts },
-      openSocket: whatsapp.openSocket,
-    }).capabilities.talker!.build(sessionCred(), runtimeKit());
+    const talker = driven(
+      createWhatsAppDescriptor({
+        syncSink: { ...noSync, upsertContacts },
+        openSocket: whatsapp.openSocket,
+      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+    );
     talker.start(
       () => {},
       () => {},
@@ -225,10 +230,12 @@ describe("whatsapp Talker fault mapping", () => {
 
   it("can be stopped from its own fault, as the registry does", async () => {
     const whatsapp = fakeWhatsApp();
-    const talker = createWhatsAppDescriptor({
-      syncSink: noSync,
-      openSocket: whatsapp.openSocket,
-    }).capabilities.talker!.build(sessionCred(), runtimeKit());
+    const talker = driven(
+      createWhatsAppDescriptor({
+        syncSink: noSync,
+        openSocket: whatsapp.openSocket,
+      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+    );
     const stopped = new Promise<void>((resolve) => {
       talker.start(
         () => {},

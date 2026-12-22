@@ -304,9 +304,9 @@ export class FeishuAdapter {
 
   /** The long connection being opened, ended with the scope. The SDK can't
    *  give up on opening one, so one still being opened then is ended as soon
-   *  as it is up, with nobody waiting on it. Nor does a failure wait: ending
-   *  waits for the messages being handled, and one that hangs would keep the
-   *  failure from being told. */
+   *  as it is up, with nobody waiting on it. Nor does anyone wait after a
+   *  failure: ending waits for the messages being handled, and one that hangs
+   *  would keep Rome from shutting down. */
   private readonly connection = Effect.acquireRelease(
     Effect.forkDetach(
       Effect.tryPromise({ try: () => this.channel.connect(), catch: feishuFault }).pipe(
