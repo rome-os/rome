@@ -4,8 +4,9 @@ import { withForwardedApprovalId } from "../approved-send.js";
 import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { parseConnectionRequired } from "../connection-required.js";
-import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, registerNotionActions } from "./actions.js";
+import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, NOTION_TOOLS } from "./actions.js";
 import { NotionPrecheckFailed } from "./api.js";
+import { registerConnectionTools } from "../tool.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const trash = { operation: "trash", connectionId: "notion-1", blockId: ID, text: "Old plan" };
@@ -20,12 +21,13 @@ const comment = {
 function harness(entries?: unknown[], claim = async () => true) {
   const invoke = rs.fn().mockResolvedValue({ status: 200, data: { object: "page" }, headers: {} });
   const actions = new ActionRegistryImpl();
-  registerNotionActions(
+  registerConnectionTools(
     actions,
+    NOTION_TOOLS,
     {
       find: () => entries ?? [{ id: "notion-1", state: () => "working", act: { invoke } }],
     } as unknown as ConnectionRegistry,
-    { claimApprovedSend: claim },
+    { claimApproval: claim },
   );
   return { actions, invoke };
 }

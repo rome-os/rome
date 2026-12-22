@@ -22,7 +22,8 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
-import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, registerNotionActions } from "./actions.js";
+import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, NOTION_TOOLS } from "./actions.js";
+import { registerConnectionTools } from "../tool.js";
 
 const CLOUD = "https://rome-cloud.example";
 const PAGE = "0123456789abcdef0123456789abcdef";
@@ -140,9 +141,9 @@ async function connectedRome() {
   const connection = await registry.connect("notion");
   notion.validTokens.add("ntn_first");
   await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
-  registerNotionActions(rome.actionRegistry, registry, {
-    claimApprovedSend: (id, argsHash) =>
-      rome.repos.approvals.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
+  registerConnectionTools(rome.actionRegistry, NOTION_TOOLS, registry, {
+    claimApproval: (id, action, argsHash) =>
+      rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
   });
   const run = (name: string, args: Record<string, unknown>) => rome.actionEngine.run(name, args);
   return { registry, connection, cards, run };
