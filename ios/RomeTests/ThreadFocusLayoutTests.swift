@@ -164,6 +164,44 @@ private final class HeldAnimators {
         try await exercise(y: 440, count: 8, width: 390, pinned: true)
     }
 
+    /// The system scales the content of the scroll view under a zoomed cover
+    /// with this transform, as while the Agent page is up. The rows are drawn
+    /// smaller with it and never laid out again at a smaller width.
+    @Test func aZoomedCoverLeavesTheRowsAtFullWidth() async throws {
+        let backend = FakeBackend()
+        backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
+        backend.stored = (0..<6).map { index in
+            ChatMessage(id: "m\(index)", sessionId: "concierge", role: "user", content: "Message \(index)", createdAt: "2026-11-22T10:00:00Z")
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "zoomed-cover-\(UUID().uuidString)")
+        let workspace = Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "test", drafts: DraftStore(root: directory.appending(path: "Drafts"), instance: "test"))
+        defer { workspace.stop(); try? FileManager.default.removeItem(at: directory) }
+        await workspace.openConcierge()
+        await workspace.concierge.reload()
+        let host = UIHostingController(rootView: ChatScreen(workspace: workspace, shell: ShellActions()).environment(AppModel()))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil; window.windowScene = nil }
+        func sizes() -> [CGSize] {
+            (list(host.view, "transcript")?.visibleCells ?? []).filter { ($0 as? TranscriptCell)?.gap != nil }
+                .sorted { $0.frame.minY < $1.frame.minY }.map(\.contentView.bounds.size)
+        }
+        try await until("the rows to show") { sizes().count >= 6 }
+        try await settled("the rows") { sizes().map(\.height) }
+        let before = sizes()
+        #expect(before.allSatisfy { $0.width == 440 })
+
+        let transcript = try #require(list(host.view, "transcript"))
+        transcript.layer.sublayerTransform = CATransform3DMakeScale(0.92, 0.92, 1)
+        transcript.setNeedsLayout()
+        transcript.layoutIfNeeded()
+
+        #expect(sizes() == before)
+    }
+
     private func exercise(y: CGFloat, count: Int, width: CGFloat, reduced: Bool = false, agent: Bool = false, interrupted: Bool = false, longRows: Bool = false, pinned: Bool = false) async throws {
         let backend = FakeBackend()
         backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
