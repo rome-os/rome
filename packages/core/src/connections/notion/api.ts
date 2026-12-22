@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
+import { promised } from "../promised.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
 
 const NOTION_ORIGIN = "https://api.notion.com";
@@ -277,46 +279,47 @@ export function createNotionActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(notionWriteSchema),
       },
     ],
-    stop: () => lifetime.abort(),
-    async invoke({ operation, input }) {
-      if (operation === "call") {
-        const parsed = notionCallSchema.parse(input);
-        const check = checkNotionCall(parsed);
-        if (!check.ok || parsed.method === "DELETE") {
-          throw new Error("This Notion call is not allowed.");
+    stop: Effect.sync(() => lifetime.abort()),
+    invoke: ({ operation, input }) =>
+      promised(async () => {
+        if (operation === "call") {
+          const parsed = notionCallSchema.parse(input);
+          const check = checkNotionCall(parsed);
+          if (!check.ok || parsed.method === "DELETE") {
+            throw new Error("This Notion call is not allowed.");
+          }
+          return request({
+            method: parsed.method,
+            path: parsed.path,
+            query: parsed.query,
+            body: parsed.body,
+            version: parsed.headers?.["Notion-Version"],
+          });
         }
-        return request({
-          method: parsed.method,
-          path: parsed.path,
-          query: parsed.query,
-          body: parsed.body,
-          version: parsed.headers?.["Notion-Version"],
-        });
-      }
-      if (operation === "write") {
-        const parsed = notionWriteSchema.parse(input);
-        if (parsed.operation === "trash") {
-          const block = await request({ method: "GET", path: `/v1/blocks/${parsed.blockId}` });
-          await confirmShown(block, parsed.text, notionBlockText(block.data));
-          // Deleting a block, a page included, moves it to Notion's trash.
-          return request({ method: "DELETE", path: `/v1/blocks/${parsed.blockId}` });
-        }
-        if (parsed.operation === "comment") {
-          const page = await request({ method: "GET", path: `/v1/pages/${parsed.pageId}` });
-          await confirmShown(page, parsed.pageTitle, notionPageTitle(page.data));
+        if (operation === "write") {
+          const parsed = notionWriteSchema.parse(input);
+          if (parsed.operation === "trash") {
+            const block = await request({ method: "GET", path: `/v1/blocks/${parsed.blockId}` });
+            await confirmShown(block, parsed.text, notionBlockText(block.data));
+            // Deleting a block, a page included, moves it to Notion's trash.
+            return request({ method: "DELETE", path: `/v1/blocks/${parsed.blockId}` });
+          }
+          if (parsed.operation === "comment") {
+            const page = await request({ method: "GET", path: `/v1/pages/${parsed.pageId}` });
+            await confirmShown(page, parsed.pageTitle, notionPageTitle(page.data));
+            return request({
+              method: "POST",
+              path: "/v1/comments",
+              body: { parent: { page_id: parsed.pageId }, rich_text: richText(parsed.comment) },
+            });
+          }
           return request({
             method: "POST",
             path: "/v1/comments",
-            body: { parent: { page_id: parsed.pageId }, rich_text: richText(parsed.comment) },
+            body: { discussion_id: parsed.discussionId, rich_text: richText(parsed.comment) },
           });
         }
-        return request({
-          method: "POST",
-          path: "/v1/comments",
-          body: { discussion_id: parsed.discussionId, rich_text: richText(parsed.comment) },
-        });
-      }
-      throw new Error("Unsupported Notion operation.");
-    },
+        throw new Error("Unsupported Notion operation.");
+      }),
   };
 }

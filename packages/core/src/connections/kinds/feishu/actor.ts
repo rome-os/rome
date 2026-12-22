@@ -1,5 +1,6 @@
 import { Deferred, Effect } from "effect";
 import { z } from "zod";
+import { ProviderOperationError } from "../../errors.js";
 import type { Actor } from "../../types.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
 import { documentOperations, FEISHU_DOCUMENT_READ } from "./documents.js";
@@ -14,7 +15,6 @@ import {
   type FeishuDocumentRequest,
   type FeishuRequest,
 } from "./transport.js";
-import { feishuRuntime } from "./run.js";
 
 const operations = [
   scopesList,
@@ -42,12 +42,12 @@ export function createFeishuActor(
   const ended = Deferred.makeUnsafe<never, FeishuCallError>();
   return {
     operations: () => FEISHU_OPERATIONS,
-    stop: () => {
-      Deferred.doneUnsafe(ended, failed("provider_unavailable", true));
-    },
-    async invoke(call) {
+    stop: Effect.asVoid(
+      Deferred.fail(ended, new ProviderOperationError("provider_unavailable", true)),
+    ),
+    invoke: Effect.fnUntraced(function* (call) {
       const op = operations.find(({ descriptor }) => descriptor.name === call.operation);
-      if (!op) throw new Error("operation_not_found");
+      if (!op) return yield* Effect.fail(new Error("operation_not_found"));
       const documentRead = call.operation === FEISHU_DOCUMENT_READ;
       const requestData: RequestData = Effect.fnUntraced(function* (endpoint, schema) {
         const raw = yield* (
@@ -63,16 +63,14 @@ export function createFeishuActor(
         if (!result.success) return yield* failed("provider_response_invalid");
         return result.data;
       });
-      return feishuRuntime.runPromise(
-        op.invoke(call.input, requestData).pipe(
-          Effect.timeoutOrElse({
-            duration: OPERATION_TIMEOUT_MS,
-            orElse: () => failed("provider_unavailable", true),
-          }),
-          // First, so a call made after the grant ended asks Feishu nothing.
-          (running) => Effect.raceFirst(Deferred.await(ended), running),
-        ),
+      return yield* op.invoke(call.input, requestData).pipe(
+        Effect.timeoutOrElse({
+          duration: OPERATION_TIMEOUT_MS,
+          orElse: () => failed("provider_unavailable", true),
+        }),
+        // First, so a call made after the grant ended asks Feishu nothing.
+        (running) => Effect.raceFirst(Deferred.await(ended), running),
       );
-    },
+    }),
   };
 }

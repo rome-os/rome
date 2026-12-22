@@ -8,6 +8,7 @@ import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
+import { actOf } from "./actor/act.js";
 import { runTalker, type Settled, settled } from "./actor/talker.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
@@ -60,8 +61,6 @@ import type {
   MailboxContents,
   MailboxDelivery,
   MailboxRead,
-  OperationCall,
-  OperationResult,
   ProfileRecord,
   RuntimeKit,
   StreamFault,
@@ -1330,24 +1329,13 @@ class ConnectionImpl implements Connection {
         throw err;
       }
     };
-    const { pull } = epoch.instance as Actor;
+    const act = actOf(epoch.instance as Actor, guarded);
     return {
+      ...act,
       operations: () => {
         this.assertLive(epoch);
-        return (epoch.instance as Actor).operations();
+        return act.operations();
       },
-      invoke: (call: OperationCall): Promise<OperationResult> =>
-        guarded(() => (epoch.instance as Actor).invoke(call)),
-      ...(pull
-        ? {
-            pull: {
-              ...pull,
-              address: (signal) => guarded(() => pull.address(signal)),
-              list: (ask) => guarded(() => pull.list(ask)),
-              read: (ids, signal, opts) => guarded(() => pull.read(ids, signal, opts)),
-            },
-          }
-        : {}),
     };
   }
 
@@ -1512,33 +1500,20 @@ class ConnectionImpl implements Connection {
   }
 
   private stopInstance(slot: CapabilitySlot, epoch: Epoch): void {
-    try {
-      // stop() may return a promise (grammy's bot.stop()). Relock teardown is
-      // fire-and-forget: swallow any async rejection so a slow/failing drain
-      // during a relock never surfaces as an unhandled rejection. Graceful
-      // shutdown uses stopInstanceAwaiting() instead, which awaits the drain.
-      const ret = slot.kind === "actor" ? (epoch.instance as Actor).stop?.() : epoch.stopTalker?.();
-      if (ret instanceof Promise) {
-        // A disconnect that takes back access waits for this drain too.
-        const draining: Promise<void> = ret
-          .catch((err) => this.warnStopThrew(slot, err))
-          .finally(() => this.retiring.delete(draining));
-        this.retiring.add(draining);
-      }
-    } catch (err) {
-      this.warnStopThrew(slot, err);
-    }
+    // Nobody waits for a relock's drain, except a disconnect that takes back access.
+    const draining: Promise<void> = this.stopInstanceAwaiting(slot, epoch).finally(() =>
+      this.retiring.delete(draining),
+    );
+    this.retiring.add(draining);
   }
 
-  /** Await a capability instance's stop() (graceful shutdown). Unlike
-   *  stopInstance, this lets an async transport drain finish before returning. */
+  /** Stops a capability's instance and waits for what it drains, as a graceful
+   *  shutdown does. A stop that fails is logged. */
   private async stopInstanceAwaiting(slot: CapabilitySlot, epoch: Epoch): Promise<void> {
     try {
-      if (slot.kind === "actor") {
-        await (epoch.instance as Actor).stop?.();
-      } else {
-        await epoch.stopTalker?.();
-      }
+      await (slot.kind === "actor"
+        ? settled((epoch.instance as Actor).stop)
+        : epoch.stopTalker?.());
     } catch (err) {
       this.warnStopThrew(slot, err);
     }

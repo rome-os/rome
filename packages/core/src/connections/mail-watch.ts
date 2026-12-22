@@ -11,7 +11,7 @@ import { cloudBearer } from "../instance/instance-identity.js";
 import { createLogger } from "../logger.js";
 import { headerOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Actor } from "./types.js";
+import type { Act } from "./types.js";
 
 const log = createLogger("mail-watch");
 
@@ -78,7 +78,7 @@ export interface MailWatchKind<Position> {
   granted(scopes: unknown): boolean;
   /** Where the mailbox's own address is read, and how. */
   profile: { path: string; address(data: unknown): string | null };
-  /** Where reading starts, from what the Actor's `watch` answered. */
+  /** Where reading starts, from what the Act's `watch` answered. */
   start(watched: Record<string, unknown>, now: number): Position;
   /** What the Actor's next `watch` takes of this one. */
   renewal?(watched: Record<string, unknown>): Record<string, string>;
@@ -204,7 +204,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
   };
 
   /** The connected mailbox. Throws a {@link Refused} when there is none to read. */
-  const connected = async (): Promise<{ connectionId: string; act: Actor }> => {
+  const connected = async (): Promise<{ connectionId: string; act: Act }> => {
     const [connection, another] = deps.connections.find(kind).filter((c) => c.state() !== null);
     if (!connection) throw new Refused(`${code}_not_connected: ${label} is not connected.`, true);
     const { id: connectionId, act } = connection;
@@ -216,9 +216,9 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     return { connectionId, act };
   };
 
-  /** The Actor's `watch`: the connection's token stays there. */
+  /** The Act's `watch`: the connection's token stays there. */
   const callWatch = async (
-    act: Actor,
+    act: Act,
     input: Record<string, unknown>,
   ): Promise<Record<string, unknown> & { mailbox: string }> => {
     const instanceToken = await bearer();
@@ -339,7 +339,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     });
 
   let address: { connectionId: string; of: string } | undefined;
-  const accountOf = async ({ connectionId, act }: { connectionId: string; act: Actor }) => {
+  const accountOf = async ({ connectionId, act }: { connectionId: string; act: Act }) => {
     const state = stateOf();
     if (state?.connectionId === connectionId) return state.emailAddress;
     if (address?.connectionId !== connectionId) {

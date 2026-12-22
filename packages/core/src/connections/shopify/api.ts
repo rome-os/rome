@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import { type HttpCall, httpCallSchema, type HttpResponse, sendHttpCall } from "../http-call.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
+import { promised } from "../promised.js";
 import type { Actor, Credential } from "../types.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -84,9 +85,10 @@ export function createShopifyActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(httpCallSchema),
       },
     ],
-    async invoke({ operation, input }) {
-      if (operation === "call") return request(httpCallSchema.parse(input));
-      throw new Error("Unsupported Shopify operation.");
-    },
+    invoke: ({ operation, input }) =>
+      promised(async () => {
+        if (operation === "call") return request(httpCallSchema.parse(input));
+        throw new Error("Unsupported Shopify operation.");
+      }),
   };
 }

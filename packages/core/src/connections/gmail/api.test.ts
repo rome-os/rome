@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createGmailActor, gmailSendSchema } from "./api.js";
+import { acting } from "../test-fixtures.js";
 
 const message = {
   connectionId: "google-1",
@@ -10,9 +11,11 @@ const message = {
   inReplyTo: "<original@example.com>",
 };
 const actor = () =>
-  createGmailActor(
-    { material: { accessToken: "test-token" }, expiresAt: "never" },
-    { connectionId: "gmail" },
+  acting(
+    createGmailActor(
+      { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { connectionId: "gmail" },
+    ),
   );
 afterEach(() => {
   rs.unstubAllGlobals();

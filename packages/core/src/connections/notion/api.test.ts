@@ -8,11 +8,12 @@ import {
   notionCallSchema,
   notionPageTitle,
 } from "./api.js";
+import { acting } from "../test-fixtures.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
 const actor = () =>
-  createNotionActor({ material: { accessToken: "ntn_test" }, expiresAt: "never" });
+  acting(createNotionActor({ material: { accessToken: "ntn_test" }, expiresAt: "never" }));
 const check = (input: Record<string, unknown>) => {
   const parsed = notionCallSchema.safeParse({ method: "GET", ...input });
   return parsed.success ? checkNotionCall(parsed.data) : { ok: false, reason: "invalid" };

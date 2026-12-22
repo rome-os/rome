@@ -5,6 +5,7 @@ import {
   outlookSendMailBody,
   outlookSenderAddress,
 } from "./api.js";
+import { acting } from "../test-fixtures.js";
 
 const message = {
   connectionId: "microsoft-1",
@@ -14,7 +15,7 @@ const message = {
   body: "Exact body\nBcc: not-a-header@example.com",
 };
 const actor = () =>
-  createOutlookActor({ material: { accessToken: "test-token" }, expiresAt: "never" });
+  acting(createOutlookActor({ material: { accessToken: "test-token" }, expiresAt: "never" }));
 afterEach(() => {
   rs.unstubAllGlobals();
 });

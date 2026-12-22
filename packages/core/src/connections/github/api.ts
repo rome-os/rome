@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type HttpCall, httpCallSchema, type HttpResponse, sendHttpCall } from "../http-call.js";
+import { promised } from "../promised.js";
 import type { Actor, Credential } from "../types.js";
 
 // Under the 65 seconds an action worker waits for main.
@@ -46,9 +47,10 @@ export function createGithubActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(httpCallSchema),
       },
     ],
-    async invoke({ operation, input }) {
-      if (operation === "call") return request(httpCallSchema.parse(input));
-      throw new Error("Unsupported GitHub operation.");
-    },
+    invoke: ({ operation, input }) =>
+      promised(async () => {
+        if (operation === "call") return request(httpCallSchema.parse(input));
+        throw new Error("Unsupported GitHub operation.");
+      }),
   };
 }

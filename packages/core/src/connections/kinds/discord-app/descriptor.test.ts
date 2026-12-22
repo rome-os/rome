@@ -3,7 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import { driven } from "../../test-fixtures.js";
+import { acting, driven } from "../../test-fixtures.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
   ADD_TO_SERVER,
@@ -171,7 +171,7 @@ describe("Rome's Discord bot connection", () => {
       material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
       expiresAt: "never" as const,
     };
-    const actor = descriptor.capabilities.actor!.build(credential, {} as RuntimeKit);
+    const actor = acting(descriptor.capabilities.actor!.build(credential, {} as RuntimeKit));
     expect(actor.operations().map((operation) => operation.name)).toEqual(["discord.api.request"]);
     const input = {
       method: "GET",
@@ -187,13 +187,15 @@ describe("Rome's Discord bot connection", () => {
     expect(api).toHaveBeenCalledWith(input);
     await expect(actor.invoke({ operation: "other" })).rejects.toThrow("Unknown Discord operation");
 
-    const refused = createDiscordAppDescriptor({
-      cloud: cloud({
-        api: () => Effect.fail(refusal("invalid_token", 401)),
-      }),
-      depositUrl: async () => null,
-      ...people,
-    }).capabilities.actor!.build(credential, {} as RuntimeKit);
+    const refused = acting(
+      createDiscordAppDescriptor({
+        cloud: cloud({
+          api: () => Effect.fail(refusal("invalid_token", 401)),
+        }),
+        depositUrl: async () => null,
+        ...people,
+      }).capabilities.actor!.build(credential, {} as RuntimeKit),
+    );
     await expect(
       refused.invoke({ operation: "discord.api.request", input }),
     ).rejects.toBeInstanceOf(CredentialRejected);

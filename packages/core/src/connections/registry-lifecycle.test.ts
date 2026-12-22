@@ -912,7 +912,11 @@ describe("disconnect takes back access at the platform", () => {
       capabilities: {
         talker: { build: (cred) => makeFakeTalker(cred, { stop }) },
         ...(actorStop
-          ? { actor: { build: (cred) => ({ ...makeFakeActor(cred), stop: actorStop }) } }
+          ? {
+              actor: {
+                build: (cred) => ({ ...makeFakeActor(cred), stop: Effect.sync(actorStop) }),
+              },
+            }
           : {}),
       },
       onDisconnect: takesBackWith(async () => {
