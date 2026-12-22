@@ -290,7 +290,9 @@ export class FeishuAdapter {
 
   /** The long connection being opened, ended with the scope. The SDK can't
    *  give up on opening one, so one still being opened then is ended as soon
-   *  as it is up, with nobody waiting on it. */
+   *  as it is up, with nobody waiting on it. Nor does anyone wait after a
+   *  failure: ending waits for the messages being handled, and one that hangs
+   *  would keep Rome from shutting down. */
   private readonly connection = Effect.acquireRelease(
     Effect.forkDetach(
       Effect.tryPromise({ try: () => this.channel.connect(), catch: feishuFault }).pipe(
@@ -299,12 +301,13 @@ export class FeishuAdapter {
         Effect.onError(() => Effect.sync(() => this.channel.rawWsClient?.close())),
       ),
     ),
-    (connecting) => {
+    (connecting, exit) => {
       const ended = Fiber.await(connecting).pipe(
         Effect.andThen(Effect.promise(() => this.channel.disconnect())),
         Effect.andThen(Effect.sync(() => log.info("feishu adapter stopped"))),
       );
-      return !connecting.pollUnsafe() ? Effect.forkDetach(ended) : ended;
+      const failed = Exit.isFailure(exit) && !Exit.hasInterrupts(exit);
+      return failed || !connecting.pollUnsafe() ? Effect.forkDetach(ended) : ended;
     },
   );
 

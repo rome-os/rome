@@ -410,6 +410,8 @@ describe("feishu Talker stop", () => {
     await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
+    // Nor does stopping it afterwards, as Rome does when it shuts down.
+    await h.talker.stop();
   });
 
   it("stops the SDK from connecting again once opening has failed", async () => {
