@@ -35,7 +35,7 @@ import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { ConnectionsRepository } from "../repository.js";
 import { ConnectionRegistry } from "../registry.js";
-import { RenewalUnavailable } from "../errors.js";
+import { CredentialRejected } from "../errors.js";
 import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
@@ -432,7 +432,7 @@ describe.each([
   it("breaks a still-valid grant whose early refresh is refused", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new Error("invalid_grant");
+      throw new CredentialRejected({ cause: new Error("invalid_grant") });
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, 5 * 60_000);
 
@@ -445,7 +445,7 @@ describe.each([
   it("keeps a still-valid grant when an early refresh gets no answer, so the next pass can retry", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
+      throw new Error("Rome Cloud OAuth refresh did not complete.");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, 5 * 60_000);
 
@@ -459,7 +459,7 @@ describe.each([
   it("keeps an expired grant when Rome Cloud can't answer, and renews it on a later pass", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
+      throw new Error("Rome Cloud OAuth refresh did not complete.");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 
@@ -478,7 +478,7 @@ describe.each([
     // instance authenticates again.
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("invalid_token");
+      throw new Error("invalid_token");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 
@@ -494,7 +494,7 @@ describe.each([
   it("keeps an expired grant at boot when Rome Cloud can't answer", async () => {
     const ledger = makeLedger();
     const unavailable = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
+      throw new Error("Rome Cloud OAuth refresh did not complete.");
     });
     await connectedRegistry(ledger, unavailable, -60_000);
 
@@ -539,7 +539,7 @@ describe.each([
   it("degrades a grant that has already expired when the refresh fails", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new Error("refresh token revoked");
+      throw new CredentialRejected({ cause: new Error("refresh token revoked") });
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 

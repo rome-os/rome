@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { RenewalUnavailable } from "../errors.js";
+import { CredentialRejected } from "../errors.js";
 import { eq, lt } from "drizzle-orm";
 import { type OAuthAttemptIntent, oauthPendingAttempts } from "../../db/schema.js";
 import type { DrizzleDb } from "../../db/index.js";
@@ -251,9 +251,9 @@ const REFRESH_TIMEOUT_MS = 15_000;
  * instance's account. The instance authenticates with its enrolled token, as
  * for the handoff redeem.
  *
- * Only Rome Cloud's explicit `invalid_grant` is a refusal, after which the grant
- * needs a reconnect. Every other failure throws `RenewalUnavailable`, so the
- * grant is kept and retried: Rome Cloud not answering (network, timeout, 429,
+ * Only Rome Cloud's explicit `invalid_grant` is a refusal, thrown as
+ * `CredentialRejected`, after which the grant needs a reconnect. Every other
+ * failure is a plain error, so the grant is kept and retried: Rome Cloud not answering (network, timeout, 429,
  * 5xx), or this instance failing to authenticate to it (not enrolled, a 401 or
  * 403), says nothing about the provider grant itself.
  */
@@ -263,11 +263,11 @@ export async function refreshRomeCloudOAuthGrant(
 ): Promise<OAuthTokenBundle> {
   const romeCloudOrigin = getRomeCloudOrigin();
   if (!romeCloudOrigin) {
-    throw new RenewalUnavailable("Rome Cloud origin is not configured for OAuth refresh.");
+    throw new Error("Rome Cloud origin is not configured for OAuth refresh.");
   }
   const instanceToken = await cloudBearer();
   if (!instanceToken) {
-    throw new RenewalUnavailable("This instance is not enrolled with Rome Cloud.");
+    throw new Error("This instance is not enrolled with Rome Cloud.");
   }
 
   let response: Response;
@@ -284,7 +284,7 @@ export async function refreshRomeCloudOAuthGrant(
       signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.", error);
+    throw new Error("Rome Cloud OAuth refresh did not complete.", { cause: error });
   }
 
   // fetch resolves at the headers, so the body can still time out or drop.
@@ -293,7 +293,7 @@ export async function refreshRomeCloudOAuthGrant(
   try {
     text = await response.text();
   } catch (error) {
-    throw new RenewalUnavailable("Rome Cloud OAuth refresh response did not complete.", error);
+    throw new Error("Rome Cloud OAuth refresh response did not complete.", { cause: error });
   }
   let data: {
     provider?: unknown;
@@ -313,16 +313,16 @@ export async function refreshRomeCloudOAuthGrant(
       data?.error ||
       `Rome Cloud OAuth refresh failed with status ${response.status}.`;
     if (response.status === 400 && data?.error === "invalid_grant") {
-      throw new Error(message);
+      throw new CredentialRejected({ cause: new Error(message) });
     }
-    throw new RenewalUnavailable(message);
+    throw new Error(message);
   }
   // A 200 that isn't a complete refresh answer (an outage page, a truncated
   // body, a bundle missing its refresh token or expiry) is Rome Cloud not
   // answering properly, not a refusal of the grant. Accepting a partial bundle
   // would replace a renewable credential with one that can never renew.
   if (data?.provider !== provider || !isCompleteRefreshBundle(provider, data.tokens)) {
-    throw new RenewalUnavailable("Rome Cloud returned an invalid OAuth refresh payload.");
+    throw new Error("Rome Cloud returned an invalid OAuth refresh payload.");
   }
   return data.tokens;
 }

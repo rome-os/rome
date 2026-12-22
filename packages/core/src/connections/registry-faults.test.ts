@@ -1,4 +1,3 @@
-import { RenewalUnavailable } from "./errors.js";
 // Fault-handling contract suite. The subtlest semantics:
 // degrade relocking only dependents (scenario 5), renew-then-degrade
 // (scenario 6), every rejection renewing (scenario 7), epoch
@@ -84,7 +83,7 @@ describe("registry faults", () => {
     let calls = 0;
     fx.descriptor.auth.renew = async () => {
       calls++;
-      if (unavailable) throw new RenewalUnavailable("Cloud is offline");
+      if (unavailable) throw new Error("Cloud is offline");
       return { material: { token: "renewed" }, expiresAt: new Date(Date.now() + 3600_000) };
     };
     registry.register(fx.descriptor);
@@ -433,7 +432,8 @@ describe("registry faults", () => {
       // refuse it, since the first renewal spends it.
       const timed = registry.renewExpiring(10 * 60_000);
       await flush();
-      for (const answer of answers.slice(1)) answer(new Error("invalid_grant"));
+      for (const answer of answers.slice(1))
+        answer(new CredentialRejected({ cause: new Error("invalid_grant") }));
       answers[0]!({ material: { token: "new" }, expiresAt: new Date(Date.now() + 3_600_000) });
       await timed;
       await flush();

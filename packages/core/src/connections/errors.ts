@@ -70,7 +70,8 @@ export class AccountAlreadyConnectedError extends Error {
 }
 
 /**
- * Signals a refused credential (use → auth). The optional `grant` pins which
+ * Signals a refused credential (use → auth), from a capability or from a
+ * renewer whose platform refused to renew. The optional `grant` pins which
  * grant was refused when a capability needs several; without it, the runtime
  * treats every grant the capability needs as suspect.
  */
@@ -81,19 +82,6 @@ export class CredentialRejected extends Error {
     super("credential rejected", opts?.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = "CredentialRejected";
     this.grant = opts?.grant;
-  }
-}
-
-/**
- * A scheme's `renew()` couldn't reach the party that renews the credential (a
- * network error, a timeout, a 429 or 5xx). Unlike a refusal, the credential may
- * still renew later, so the registry keeps the grant authorized and retries on
- * its next renewal pass instead of degrading it.
- */
-export class RenewalUnavailable extends Error {
-  constructor(message: string, cause?: unknown) {
-    super(message, cause !== undefined ? { cause } : undefined);
-    this.name = "RenewalUnavailable";
   }
 }
 

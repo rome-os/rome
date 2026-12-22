@@ -1,7 +1,6 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { createTestDb } from "../../test/db.js";
-import { RenewalUnavailable } from "../errors.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
@@ -29,7 +28,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
     });
     let offline = true;
     const refresh = rs.fn(async () => {
-      if (offline) throw new RenewalUnavailable("Test Cloud outage");
+      if (offline) throw new Error("Test Cloud outage");
       return {
         material: { accessToken: "test-renewed", refreshToken: "test-stable" },
         expiresAt: new Date(Date.now() + 3600_000),
