@@ -125,6 +125,46 @@ describe("LinkWithPreview", () => {
     expect(document.querySelector("[data-changes]")).toBeNull();
   });
 
+  it("shows a pull request's CI and whether it can merge, and nothing where core has neither", async () => {
+    const pull: LinkPreview = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "Join with the invited email",
+      status: "open",
+      author: null,
+      createdAt: "2026-12-16T02:30:25Z",
+    };
+    previews[PULL] = { ...pull, checks: "failed", merge: "conflicts" };
+    fireEvent.focus(renderLink(PULL, "rome#3444"));
+    expect(await screen.findByText("CI failed")).toBeTruthy();
+    expect(screen.getByText("Has conflicts")).toBeTruthy();
+    cleanup();
+
+    previews[PULL] = pull;
+    fireEvent.focus(renderLink(PULL, "rome#3444"));
+    expect(await screen.findByText("Open")).toBeTruthy();
+    expect(document.querySelector("[data-checks], [data-merge]")).toBeNull();
+  });
+
+  it("asks again while GitHub works out whether a pull request can merge", async () => {
+    const pull: LinkPreview = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "Join with the invited email",
+      status: "open",
+      author: null,
+      createdAt: "2026-12-16T02:30:25Z",
+    };
+    previews[PULL] = { ...pull, merge: "checking" };
+    fireEvent.focus(renderLink(PULL, "rome#3444"));
+    expect(await screen.findByText("Checking merge")).toBeTruthy();
+    previews[PULL] = { ...pull, merge: "ready" };
+    expect(await screen.findByText("Can merge", {}, { timeout: 3_000 })).toBeTruthy();
+    expect(asked).toEqual([PULL, PULL]);
+  });
+
   it("reads a stale answer again when the card opens again", async () => {
     const opened: LinkPreview = {
       kind: "github_pull",

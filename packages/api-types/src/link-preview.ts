@@ -17,6 +17,27 @@ export type GithubItemStatus =
   /** An issue closed as not planned or as a duplicate. */
   | "not_planned";
 
+/** What the CI checks of a pull request's last commit add up to, as GitHub
+ *  shows it. A cancelled check counts as failed. */
+export type GithubChecks = "passed" | "failed" | "running";
+
+/** Whether GitHub would merge an open pull request, or what stops it. */
+export type GithubMergeState =
+  /** It can merge. Checks the repository does not require may have failed. */
+  | "ready"
+  | "conflicts"
+  /** The repository requires a review, and one asked for changes. */
+  | "changes_requested"
+  /** The repository requires an approval it does not have. */
+  | "review_required"
+  /** The repository requires the base branch's latest commits first. */
+  | "behind"
+  /** Another rule of the repository stops it, such as a required check. */
+  | "blocked"
+  /** GitHub is still working it out, as after a push to the base branch. Ask
+   *  again in a few seconds. */
+  | "checking";
+
 /** Who wrote an issue, a pull request or a commit. */
 export interface GithubPerson {
   /** The GitHub login, else the name in the commit. */
@@ -43,6 +64,12 @@ export interface GithubIssuePreview {
   /** For a pull request, the lines it adds and removes. Absent for an issue,
    *  and when GitHub did not say. */
   changes?: GithubChanges;
+  /** For an open or draft pull request. Absent when it has no checks, and when
+   *  GitHub did not say. */
+  checks?: GithubChecks;
+  /** For an open pull request. A draft has it only for `conflicts`. Absent when
+   *  GitHub did not say. */
+  merge?: GithubMergeState;
 }
 
 export interface GithubCommitPreview {

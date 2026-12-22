@@ -1024,6 +1024,20 @@
       "completed": "Closed",
       "not_planned": "Not planned"
     },
+    "checks": {
+      "passed": "CI passed",
+      "failed": "CI failed",
+      "running": "CI running"
+    },
+    "merge": {
+      "ready": "Can merge",
+      "conflicts": "Has conflicts",
+      "changes_requested": "Changes requested",
+      "review_required": "Review required",
+      "behind": "Behind base branch",
+      "blocked": "Merge blocked",
+      "checking": "Checking merge"
+    },
     "private": "Private",
     "stars_one": "{{count}} star",
     "stars_other": "{{count}} stars"

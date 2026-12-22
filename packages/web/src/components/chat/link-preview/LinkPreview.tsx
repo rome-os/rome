@@ -7,20 +7,25 @@ import { useQuery } from "@tanstack/react-query";
 import {
   CircleCheck,
   CircleDot,
+  CircleDotDashed,
   CircleSlash,
+  CircleX,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
   Star,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   GithubChanges,
+  GithubChecks,
   GithubItemStatus,
+  GithubMergeState,
   GithubPerson,
   LinkPreview,
   LinkPreviewResponse,
@@ -35,6 +40,10 @@ import { cn } from "@/lib/utils";
 
 /** How long a link's answer is used before it is asked again. */
 const PREVIEW_STALE_MS = 60_000;
+/** While GitHub works out whether a pull request can merge, its open card asks
+ *  again this often, and stops after this many answers. */
+const CHECKING_REFETCH_MS = 2_000;
+const CHECKING_MAX_ANSWERS = 6;
 
 /** A link to a page outside this Rome, which core may have a card for. */
 export function leavesRome(href: string | undefined): href is string {
@@ -96,7 +105,15 @@ export function LinkWithPreview(props: MarkdownLinkProps & { href: string }) {
 /** The card for `href`, drawn only when core has one. */
 function PreviewContent({ href, open }: { href: string; open: boolean }) {
   // Enabled while open, so opening the card again reads a stale answer again.
-  const { data } = useQuery({ ...linkPreviewQuery(href), enabled: open });
+  const { data } = useQuery({
+    ...linkPreviewQuery(href),
+    enabled: open,
+    refetchInterval: ({ state }) => {
+      const answer = state.data?.preview;
+      const checking = answer?.kind === "github_pull" && answer.merge === "checking";
+      return checking && state.dataUpdateCount < CHECKING_MAX_ANSWERS ? CHECKING_REFETCH_MS : false;
+    },
+  });
   const preview = data?.preview ?? null;
   if (!preview) return null;
   return (
@@ -121,6 +138,7 @@ export function LinkPreviewCard({ preview }: { preview: LinkPreview }) {
             <StatusBadge status={preview.status} pull={preview.kind === "github_pull"} />
             {preview.changes && <Changes changes={preview.changes} />}
           </div>
+          <Standing checks={preview.checks} merge={preview.merge} />
         </>
       );
     case "github_commit":
@@ -228,6 +246,48 @@ function Changes({ changes }: { changes: GithubChanges }) {
       </span>
     </span>
   );
+}
+
+const CHECKS: Record<GithubChecks, { icon: LucideIcon; tone: string }> = {
+  passed: { icon: CircleCheck, tone: "text-success-fg" },
+  failed: { icon: CircleX, tone: "text-destructive-fg" },
+  running: { icon: CircleDotDashed, tone: "text-warning-fg" },
+};
+
+const MERGE: Record<GithubMergeState, { icon: LucideIcon; tone: string }> = {
+  ready: { icon: GitMerge, tone: "text-success-fg" },
+  conflicts: { icon: TriangleAlert, tone: "text-destructive-fg" },
+  changes_requested: { icon: CircleSlash, tone: "text-destructive-fg" },
+  review_required: { icon: CircleSlash, tone: "text-warning-fg" },
+  behind: { icon: CircleSlash, tone: "text-warning-fg" },
+  blocked: { icon: CircleSlash, tone: "text-warning-fg" },
+  checking: { icon: CircleDotDashed, tone: "text-muted-foreground" },
+};
+
+/** An open pull request's CI checks and whether it can merge. */
+function Standing({ checks, merge }: { checks?: GithubChecks; merge?: GithubMergeState }) {
+  const { t } = useTranslation("chat");
+  if (!checks && !merge) return null;
+  return (
+    <Aux className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {checks && (
+        <span data-checks={checks} className="flex items-center gap-1">
+          <Mark {...CHECKS[checks]} />
+          {t(`linkPreview.checks.${checks}`)}
+        </span>
+      )}
+      {merge && (
+        <span data-merge={merge} className="flex items-center gap-1">
+          <Mark {...MERGE[merge]} />
+          {t(`linkPreview.merge.${merge}`)}
+        </span>
+      )}
+    </Aux>
+  );
+}
+
+function Mark({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
+  return <Icon aria-hidden className={cn("size-3.5 shrink-0", tone)} />;
 }
 
 const STATUS: Record<

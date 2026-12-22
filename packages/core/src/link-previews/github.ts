@@ -1,14 +1,18 @@
-// What a link to github.com names, and the card GitHub's REST API gives for it.
+// What a link to github.com names, and the card GitHub's API gives for it.
 
 import type {
   GithubChanges,
+  GithubChecks,
   GithubItemStatus,
+  GithubMergeState,
   GithubPerson,
   LinkPreview,
 } from "@rome/api-types/link-preview";
 
 const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
+/** Shorter, since the card is ready and waits only for its checks. */
+const STANDING_TIMEOUT_MS = 2_000;
 
 /** The thing on GitHub a link names. */
 export type GithubTarget =
@@ -80,7 +84,14 @@ export async function readGithubTarget(
   const repoPath = `/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
   const repo = `${target.owner}/${target.repo}`;
   const get = (path: string) => getJson(`${repoPath}${path}`, token, fetchImpl);
-  if (target.kind === "item") return readItem(target.number, target.pull, repo, get);
+  if (target.kind === "item") {
+    const read = await readItem(target.number, target.pull, repo, get);
+    if (read.result !== "found" || read.preview.kind !== "github_pull") return read;
+    const { status } = read.preview;
+    if (status !== "open" && status !== "draft") return read;
+    const standing = await readStanding(target, status === "draft", token, fetchImpl);
+    return { result: "found", preview: { ...read.preview, ...standing } };
+  }
   if (target.kind === "commit") return readCommit(target.sha, repo, get);
   return found(await get(""), repoPreview);
 }
@@ -129,6 +140,83 @@ async function readItem(
   return read;
 }
 
+// REST needs a request each for check runs and commit statuses, and does not
+// say which review a blocked pull request waits for. GraphQL has all of it.
+const STANDING_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      statusCheckRollup { state }
+    }
+  }
+}`;
+
+/** An open pull request's checks and whether it can merge. Leaves out what
+ *  GitHub does not say, such as checks the token may not read, and is empty
+ *  when the read fails. */
+async function readStanding(
+  target: { owner: string; repo: string; number: number },
+  draft: boolean,
+  token: string,
+  fetchImpl: typeof fetch,
+): Promise<{ checks?: GithubChecks; merge?: GithubMergeState }> {
+  const { owner, repo, number } = target;
+  const answer = await getJson("/graphql", token, fetchImpl, {
+    method: "POST",
+    body: JSON.stringify({ query: STANDING_QUERY, variables: { owner, repo, number } }),
+    signal: AbortSignal.timeout(STANDING_TIMEOUT_MS),
+  });
+  if (answer.result !== "body") return {};
+  const repository = record(record(record(answer.body)?.data)?.repository);
+  const pull = record(repository?.pullRequest);
+  if (!pull) return {};
+  const checks = checksOf(record(pull.statusCheckRollup)?.state);
+  const merge = mergeStateOf(pull);
+  return {
+    ...(checks ? { checks } : {}),
+    // GitHub can answer that a draft is clean, though it merges no draft.
+    ...(merge && (!draft || merge === "conflicts") ? { merge } : {}),
+  };
+}
+
+function checksOf(rollup: unknown): GithubChecks | null {
+  switch (rollup) {
+    case "SUCCESS":
+      return "passed";
+    case "FAILURE":
+    case "ERROR":
+      return "failed";
+    case "PENDING":
+    case "EXPECTED":
+      return "running";
+    default:
+      return null;
+  }
+}
+
+function mergeStateOf(pull: Record<string, unknown>): GithubMergeState | null {
+  if (pull.mergeable === "CONFLICTING") return "conflicts";
+  switch (pull.mergeStateStatus) {
+    case "CLEAN":
+    case "HAS_HOOKS":
+    case "UNSTABLE":
+      return "ready";
+    case "DIRTY":
+      return "conflicts";
+    case "BEHIND":
+      return "behind";
+    case "BLOCKED":
+      if (pull.reviewDecision === "CHANGES_REQUESTED") return "changes_requested";
+      return pull.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : "blocked";
+    case "UNKNOWN":
+      return "checking";
+    default:
+      return null;
+  }
+}
+
 /**
  * A commit, read with one changed file a page, since `/commits/{sha}`
  * otherwise lists up to 300 of them, sometimes megabytes. Its `stats` still
@@ -161,6 +249,7 @@ async function getJson(
   path: string,
   token: string,
   fetchImpl: typeof fetch,
+  init?: RequestInit,
 ): Promise<GithubAnswer> {
   let res: Response;
   try {
@@ -171,6 +260,7 @@ async function getJson(
         "X-GitHub-Api-Version": "2022-11-28",
       },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      ...init,
     });
   } catch {
     return { result: "failed" };

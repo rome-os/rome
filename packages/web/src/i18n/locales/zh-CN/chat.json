@@ -1024,6 +1024,20 @@
       "completed": "已关闭",
       "not_planned": "不计划处理"
     },
+    "checks": {
+      "passed": "CI 通过",
+      "failed": "CI 失败",
+      "running": "CI 运行中"
+    },
+    "merge": {
+      "ready": "可以合并",
+      "conflicts": "有冲突",
+      "changes_requested": "需要修改",
+      "review_required": "需要审查",
+      "behind": "落后于目标分支",
+      "blocked": "合并受阻",
+      "checking": "正在检查能否合并"
+    },
     "private": "私有",
     "stars_one": "{{count}} 个星标",
     "stars_other": "{{count}} 个星标"
