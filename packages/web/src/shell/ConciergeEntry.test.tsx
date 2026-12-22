@@ -529,7 +529,7 @@ describe("A topic chat's row menu", () => {
     const { user } = await openMenu("last");
     await user.click(screen.getByRole("menuitem", { name: "Move up" }));
     expect(sent()).toEqual([["/api/concierge/chats/last/move-pin", '{"direction":"up"}']]);
-    await waitFor(() => expect(state.refresh).toHaveBeenCalled());
+    await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
   });
 
   it("renames in the row, and shows the new name before the list is read again", async () => {

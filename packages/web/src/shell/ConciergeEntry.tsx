@@ -43,7 +43,6 @@ import {
   pinSession,
   updateChatSettings,
 } from "@/lib/chat-api";
-import { SESSION_NAME_MAX_LENGTH } from "@/lib/chat-constants";
 import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -375,7 +374,6 @@ function ConciergeTopicEntry({
     } catch {
       toast.error(t("recentChats.moveFailed"));
     }
-    onChanged();
     emitSessionsChanged();
   };
   const rename = useRenameInPlace({
@@ -387,7 +385,6 @@ function ConciergeTopicEntry({
         setRenamed(null);
         toast.error(t("recentChats.renameFailed"));
       }
-      onChanged();
       emitSessionsChanged();
     },
   });
@@ -569,7 +566,6 @@ function ConciergeTopicEntry({
         <input
           {...rename.inputProps}
           type="text"
-          maxLength={SESSION_NAME_MAX_LENGTH}
           aria-label={t("recentChats.renameLabel")}
           className="absolute right-1 left-[calc(var(--row-link-px)+1rem+var(--row-icon-gap)-0.25rem)] z-10 h-[var(--control-h-sm)] rounded-4 border border-foreground/20 bg-background px-1 text-ui text-foreground outline-none outline-1 outline-offset-0 outline-transparent focus-visible:outline-solid focus-visible:outline-ring/50"
         />
