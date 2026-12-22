@@ -153,10 +153,14 @@ export interface ChatProviders {
    */
   heldProvider(channelThreadKey: string): AccountedProviderId | undefined;
   /**
-   * Keeps one chat on `provider`, at the strength it runs now. Null for a
-   * chat its owner picked a model for.
+   * Keeps one chat on `provider`, on the model its switch offered or at
+   * its current strength. Null for a chat its owner picked a model for.
    */
-  keep(chatId: string, provider: AccountedProviderId): Promise<ModelSelectionId | null>;
+  keep(
+    chatId: string,
+    provider: AccountedProviderId,
+    accepted?: ModelSelectionId | null,
+  ): Promise<ModelSelectionId | null>;
   /**
    * The model `keep` would move the chat to on `provider`, without moving
    * it, so a card can name it. Null where `keep` stores none.
@@ -298,8 +302,9 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     agentName: string | null,
     stored: string | null,
     provider: AccountedProviderId,
+    accepted?: ModelSelectionId | null,
   ) => {
-    const selection = await on(chatId, agentName, stored, provider);
+    const selection = accepted ?? (await on(chatId, agentName, stored, provider));
     if (selection === null) return null;
     await deps.webchatRepo.updateSessionLargeModelSelection(chatId, selection, "kept");
     deps.selectModel(chatId, agentName, selection);
@@ -376,7 +381,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         });
         log.info("chats kept on the old default", { provider, chats: chats.length, added });
       }),
-    keep: (chatId, provider) =>
+    keep: (chatId, provider, accepted) =>
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat || ownersPick(chat)) return null;
@@ -385,6 +390,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
           chat.agentName ?? null,
           chat.largeModelSelection,
           provider,
+          accepted,
         );
         // Its subagents and forks stay with it.
         await changeHeld((map) => map.set(webchatSessionKey(chatId), provider));

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
+import { createChatProviders, type ChatProvidersDeps } from "./chat-providers.js";
 import type { AgentTurnFailure } from "@rome-os/app-runtime";
 import type { ProviderFailurePart, ProviderOutagePart } from "@rome/api-types/chat";
 import {
@@ -48,6 +49,7 @@ function harness(
   reports: ModelAccountReports,
   options: {
     defaultProvider?: DefaultProvider;
+    realChatProviders?: boolean;
     signedIn?: { anthropic: boolean; openai: boolean; rome_credits: boolean };
     credits?: boolean;
     swap?: boolean;
@@ -222,6 +224,13 @@ function harness(
     },
     delay: options.delay ?? (async () => {}),
   };
+  if (options.realChatProviders) {
+    deps.chats = createChatProviders({
+      webchatRepo: deps.webchatRepo as ChatProvidersDeps["webchatRepo"],
+      accounts: deps.accounts,
+      selectModel: (chatId, _, selection) => selected.push({ chatId, selection }),
+    });
+  }
   const failures = createProviderFailures(deps);
   const accountChanged = async (provider: ProviderId) => {
     for (const listener of accountListeners) listener(provider, "refreshed");
@@ -1056,6 +1065,24 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     await h.failures.switchCard(fresh!.messageId, { kind: "provider", provider: "anthropic" });
     expect(h.picked).toEqual([{ chatId: "chat", selection: "anthropic/claude-opus-5-5[1m]" }]);
     expect(chat.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+  });
+
+  it.each(["auto", "kept"] as const)("keeps the advertised Opus for a %s chat", async (by) => {
+    const chat: Row = { largeModelSelection: "openai/gpt-6.3-astra", largeModelSelectionBy: by };
+    const h = harness(
+      { chat },
+      {
+        anthropic: reportOf("available", { modelsDenied: ["claude-opus-5-6"] }),
+        openai: reportOf("usage_limit_reached"),
+      },
+      { defaultProvider: "openai", realChatProviders: true },
+    );
+    await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-5[1m]" });
+    await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "anthropic" });
+    expect(chat.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(chat.largeModelSelectionBy).toBe("kept");
   });
 
   it("removes Claude when no stand-in can run and rejects a switch without a model label", async () => {

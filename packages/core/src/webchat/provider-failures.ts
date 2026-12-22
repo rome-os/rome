@@ -962,16 +962,16 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     if (advertised && !change.makeDefault && current !== advertised) throw new StaleOption();
     if (change.makeDefault) await choose(change.provider, change.moveExisting !== false);
     const provider = providerOfDefault(change.provider);
+    const accepted = current && !change.makeDefault ? selectionOfModel(current, provider) : null;
     if (ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)) {
       const stored = chat.largeModelSelection;
-      const accepted = current && !change.makeDefault ? selectionOfModel(current, provider) : null;
       const selection = accepted ?? ownersPickOn(stored, provider);
       // Still the owner's, in one transition with its hold, so its subagents follow.
       if (selection !== stored) await deps.chats.pick(chatId, selection);
       return;
     }
     if (change.makeDefault) await deps.chats.follow(chatId);
-    else await deps.chats.keep(chatId, provider);
+    else await deps.chats.keep(chatId, provider, accepted);
   };
 
   const switchResolution = (change: ProviderSwitch, continued: boolean) =>
