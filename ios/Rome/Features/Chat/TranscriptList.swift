@@ -353,14 +353,7 @@ private struct ChatCollection<Row: View>: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UICollectionView {
         let view = context.coordinator.makeView()
-        if thread == nil {
-            // A chat can be on screen twice for a moment, the old copy fading
-            // out as a new one fades in. The newest one's list is the chat's.
-            position?.main = view
-            position?.kept = context.coordinator.cells.surfaces
-        } else if let kept = position?.kept {
-            context.coordinator.cells.surfaces = kept
-        }
+        if thread != nil, let kept = position?.kept { context.coordinator.cells.surfaces = kept }
         return view
     }
 
@@ -392,9 +385,10 @@ private struct ChatCollection<Row: View>: UIViewRepresentable {
         coordinator.focusPosition = position
         if thread != nil {
             position?.hold(rows: rows)
-        } else if position?.main === view {
-            position?.pause = { [weak coordinator] in coordinator?.pauseForFocus() }
-            position?.frame = { [weak coordinator] id in coordinator?.windowFrame(id) }
+        } else {
+            position?.add(view, kept: coordinator.cells.surfaces,
+                          pause: { [weak coordinator] in coordinator?.pauseForFocus() },
+                          frame: { [weak coordinator] id in coordinator?.windowFrame(id) })
         }
         scroll.target = coordinator
         PerfProbe.count("listUpdate")

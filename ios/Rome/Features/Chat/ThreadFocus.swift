@@ -240,14 +240,21 @@ final class ThreadBackdrop {
 /// blurs where it is.
 @MainActor
 final class TranscriptFocusPosition {
-    /// A row's frame in the window, on the chat's list.
-    var frame: (String) -> CGRect? = { _ in nil }
-    var pause: () -> Void = {}
-    weak var main: UICollectionView?
-    weak var focused: UICollectionView?
+    private struct Chat {
+        weak var list: UICollectionView?
+        weak var kept: WidgetSurfaces?
+        let pause: () -> Void
+        let frame: (String) -> CGRect?
+    }
+    /// The chat's lists on screen, oldest first. It can have two, such as the
+    /// old one fading out as a new one fades in, or the chat pushed over
+    /// itself. The newest is the chat's, and the one before it once it leaves.
+    private var chats: [Chat] = []
+    var main: UICollectionView? { chats.last?.list }
     /// What the chat's rows keep, such as an unsent answer or opened details.
     /// The chain's copies read it too, so both draw the same.
-    weak var kept: WidgetSurfaces?
+    var kept: WidgetSurfaces? { chats.last?.kept }
+    weak var focused: UICollectionView?
     let backdrop = ThreadBackdrop()
     var reduceMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
     /// Starts a handoff's animator. Tests hold it instead and step it to
@@ -273,11 +280,31 @@ final class TranscriptFocusPosition {
     /// The chain's rows changed, such as when its page arrives.
     func hold(rows: [TranscriptRow]) {
         chainRows = Set(rows.map(\.id))
-        guard opened, !transitioning else { return }
-        for (id, cell) in rowCells(main) { cell.contentView.alpha = chainRows.contains(id) ? 0 : 1 }
+        if opened, !transitioning { hideChainRows() }
     }
 
-    func begin(_ focus: ThreadFocus) { active = focus; closing = false }
+    private func hideChainRows() {
+        for (id, cell) in rowCells(main) { cell.contentView.alpha = hides(id, in: main) ? 0 : 1 }
+    }
+
+    /// A list of the chat is on screen. One already here keeps its place.
+    func add(_ list: UICollectionView, kept: WidgetSurfaces, pause: @escaping () -> Void, frame: @escaping (String) -> CGRect?) {
+        guard !chats.contains(where: { $0.list === list }) else { return }
+        chats.append(Chat(list: list, kept: kept, pause: pause, frame: frame))
+    }
+
+    func pause() { chats.last?.pause() }
+
+    /// A row's frame in the window, on the chat's list.
+    func frame(_ id: String) -> CGRect? { chats.last?.frame(id) }
+
+    func begin(_ focus: ThreadFocus) {
+        active = focus
+        closing = false
+        // A field in a card would go on taking keys behind the chain. The
+        // message box is outside the list and keeps its focus.
+        main?.endEditing(true)
+    }
 
     func ready(_ list: UICollectionView, for focus: ThreadFocus) {
         guard active === focus, focused !== list else { return }
@@ -308,11 +335,11 @@ final class TranscriptFocusPosition {
 
     /// A list left the screen.
     func detach(_ list: UICollectionView) {
-        guard list === main || list === focused else { return }
+        guard list === main || list === focused else { return chats.removeAll { $0.list === list } }
         for animator in animators where animator.state == .active { animator.stopAnimation(true) }
         animators.removeAll()
         if list === focused { reset() }
-        if list === main { main = nil }
+        chats.removeAll { $0.list === list }
         if list === focused { focused = nil }
     }
 
@@ -372,7 +399,10 @@ final class TranscriptFocusPosition {
             // A close that began meanwhile finishes for both.
             guard let self, handoff == self.handoffs else { return }
             self.animators.removeAll()
-            if !opening {
+            if opening {
+                // Rows that reached the chain meanwhile are still in the chat.
+                self.hideChainRows()
+            } else {
                 chain.alpha = 0
                 self.reset()
             }

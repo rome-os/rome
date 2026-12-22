@@ -502,6 +502,78 @@ private final class HeldAnimators {
         }
     }
 
+    /// The chat on screen with six short messages, each other one in the chain
+    /// of "m0". The chat does not know yet that "m4" is in it.
+    private func shortChat(_ body: (TranscriptStore, UIView, UICollectionView, FakeBackend, TranscriptRow) async throws -> Void) async throws {
+        let backend = FakeBackend()
+        backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
+        let messages = (0..<6).map { index in
+            ChatMessage(id: "m\(index)", sessionId: "concierge", role: "user", content: "Message \(index)", createdAt: String(format: "2026-11-22T10:%02d:00Z", index), chatThreadId: index.isMultiple(of: 2) ? "m0" : "m\(index)")
+        }
+        backend.stored = messages
+        backend.stored[4].chatThreadId = "m4"
+        backend.threadPages["open"] = ThreadPage(messages: messages.filter { $0.chatThreadId == "m0" }, hasOlder: false, hasNewer: false)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "rcf-short-\(UUID().uuidString)")
+        let workspace = Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "test", drafts: DraftStore(root: directory.appending(path: "Drafts"), instance: "test"))
+        defer { workspace.stop(); try? FileManager.default.removeItem(at: directory) }
+        await workspace.openConcierge()
+        await workspace.concierge.reload()
+        let host = UIHostingController(rootView: ChatScreen(workspace: workspace, shell: ShellActions()).environment(AppModel()))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil; window.windowScene = nil }
+        try await until("the chat to mount") { (list(host.view, "transcript")?.visibleCells.count ?? 0) >= 6 }
+        let chat = try #require(list(host.view, "transcript"))
+        try await settled("the chat") { [chat.contentOffset.y, chat.contentSize.height] }
+        let row = try #require(workspace.concierge.rows.first { $0.ownMessageId == "m2" })
+        try await body(workspace.concierge, host.view, chat, backend, row)
+    }
+
+    @Test func aRowThatJoinsTheChainDuringTheOpeningLeavesTheChat() async throws {
+        try await shortChat { store, _, chat, backend, row in
+            let animators = HeldAnimators()
+            store.focusPosition.runAnimation = { animators.all.append($0) }
+            defer { animators.release() }
+            let late = try #require(store.rows.first { $0.ownMessageId == "m4" })
+            func shown() -> CGFloat? { chat.visibleCells.first { $0.accessibilityIdentifier == late.id }?.contentView.alpha }
+            var release: CheckedContinuation<Void, Never>?
+            backend.duringThreadFetch = { await withCheckedContinuation { release = $0 } }
+            let opening = Task { await store.openThread(from: "m2", row: row.id, original: "m0") }
+            let entry = try await animators.next(after: 0)
+            #expect(shown() == 1, "The chain does not hold the row yet")
+            try await until("the read to start") { release != nil }
+            release?.resume()
+            await opening.value
+            let focus = try #require(store.threadFocus)
+            try await until("the chain to draw the row") { focus.transcript.rows.contains { $0.id == late.id } }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(store.focusPosition.transitioning)
+            animators.finish(entry)
+            try await until("the opening to finish") { !store.focusPosition.transitioning }
+            #expect(shown() == 0, "Only the chain draws the row")
+        }
+    }
+
+    @Test func openingAChainTakesTheKeyboardFromTheChatsCards() async throws {
+        try await shortChat { store, view, chat, _, row in
+            let field = UITextField(frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+            try #require(chat.visibleCells.first).contentView.addSubview(field)
+            try #require(field.becomeFirstResponder())
+            await store.openThread(from: "m2", row: row.id, original: "m0")
+            #expect(!field.isFirstResponder)
+            store.closeThread()
+            try await until("the chain to close") { store.threadFocus == nil }
+
+            let input = try #require(descendants(view).compactMap { $0 as? PastingTextView }.first)
+            try #require(input.becomeFirstResponder())
+            await store.openThread(from: "m2", row: row.id, original: "m0")
+            #expect(input.isFirstResponder, "The message box keeps its focus")
+        }
+    }
+
     /// Details opened in the chat are open in the chain too, so the row has
     /// one height in both and lands where it left.
     @Test func openedDetailsShowInBothLists() async throws {
@@ -579,6 +651,51 @@ private final class HeldAnimators {
         try await settled("the new copy") { [new.contentOffset.y, new.contentSize.height] }
         #expect(store.focusPosition.main === new)
         #expect(!new.visibleCells.isEmpty)
+    }
+
+    /// The same chat pushed over itself and popped again: a chain then opens
+    /// over the copy that stayed.
+    @Test func aChainOpensOverTheOlderCopyOnceTheNewestLeft() async throws {
+        let backend = FakeBackend()
+        backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
+        backend.stored = (0..<12).map { index in
+            ChatMessage(id: "m\(index)", sessionId: "concierge", role: "user", content: "Message \(index)", createdAt: String(format: "2026-11-22T10:%02d:00Z", index), chatThreadId: index.isMultiple(of: 2) ? "m0" : "m\(index)")
+        }
+        backend.threadPages["open"] = ThreadPage(messages: backend.stored.filter { $0.chatThreadId == "m0" }, hasOlder: false, hasNewer: false)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "rcf-popped-\(UUID().uuidString)")
+        let workspace = Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "test", drafts: DraftStore(root: directory.appending(path: "Drafts"), instance: "test"))
+        defer { workspace.stop(); try? FileManager.default.removeItem(at: directory) }
+        await workspace.openConcierge()
+        await workspace.concierge.reload()
+        let store = workspace.concierge
+        let copies = ChatCopies()
+        let host = UIHostingController(rootView: ChatCopiesView(workspace: workspace, copies: copies).environment(AppModel()))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil; window.windowScene = nil }
+        func lists() -> [UICollectionView] { descendants(host.view).compactMap { $0.accessibilityIdentifier == "transcript" ? $0 as? UICollectionView : nil } }
+        try await until("the first copy to mount") { lists().count == 1 && !(lists().first?.visibleCells.isEmpty ?? true) }
+        let old = try #require(lists().first)
+        copies.new = true
+        try await until("the second copy to mount") { lists().count == 2 }
+        copies.new = false
+        try await until("the second copy to go") { lists().count == 1 }
+        try await settled("the first copy") { [old.contentOffset.y, old.contentSize.height] }
+        #expect(lists().first === old)
+
+        let row = try #require(store.rows.first { $0.ownMessageId == "m8" })
+        let y = try bubbleY(old, store: store, row: row.id)
+        await store.openThread(from: "m8", row: row.id, original: "m0")
+        let focus = try #require(store.threadFocus)
+        try await until("the chain to open") { list(host.view, "reply-chain-transcript")?.alpha == 1 && !store.focusPosition.transitioning }
+        #expect(store.focusPosition.main === old)
+        #expect(abs((focus.bubbleY ?? 0) - y) < 1, "The chain knows where the row was")
+        let shown = store.focusPosition.backdrop.shown
+        #expect(shown, "The chat blurs behind the chain")
+        #expect(old.visibleCells.first { $0.accessibilityIdentifier == row.id }?.contentView.alpha == 0, "Only the chain draws the row")
     }
 
 }
