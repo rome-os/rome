@@ -206,7 +206,9 @@ export function createSlackAppWebApi(
       .execute(request)
       .pipe(
         Effect.flatMap((response) =>
-          response.json.pipe(
+          // A wait Slack asks for is in the headers; the scope lets go of
+          // the body unread.
+          (response.status === 429 ? Effect.succeed(null) : response.json).pipe(
             Effect.orElseSucceed(() => null),
             Effect.map(
               (body): Answer => ({

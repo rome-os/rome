@@ -1092,6 +1092,19 @@ describe("Slack app Web API", () => {
     expect(posted).toEqual({ ts: "1.0" });
     expect(asked).toEqual([0, 2_000]);
 
+    // Slack's wait is taken from the headers, whatever its body does.
+    const stalled = workerApi(
+      () =>
+        new Response(new ReadableStream({ start() {} }), {
+          status: 429,
+          headers: { "retry-after": "120" },
+        }),
+    );
+    const stalledRefusal = await run(
+      Effect.flip(stalled.conversationHistory(TEAM, { channel: "C1", limit: 15 })),
+    );
+    expect(stalledRefusal).toBeInstanceOf(SlackTooSoon);
+
     const tooLong = workerApi(
       () => new Response(null, { status: 429, headers: { "retry-after": "31" } }),
     );
