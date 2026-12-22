@@ -130,7 +130,7 @@ private func waitForKeyboard(_ app: XCUIApplication) {
 /// too, so the tap goes to the one on screen.
 @MainActor
 private func chooseFromLibrary(_ app: XCUIApplication) {
-    let buttons = app.buttons.matching(identifier: "Add photos or videos")
+    let buttons = app.buttons.matching(identifier: "Add photos or files")
     XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 10))
     let plus = buttons.allElementsBoundByIndex.first { $0.isHittable && $0.frame.width <= 60 }
     XCTAssertNotNil(plus, "no + on screen:\n\(app.debugDescription)")

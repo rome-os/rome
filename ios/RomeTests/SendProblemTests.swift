@@ -129,8 +129,8 @@ import UIKit
         #expect(store.rows.contains { $0.id == "in-9:0" })
     }
 
-    /// A resend of a document keeps it: sent as a file, and drawn as a tile
-    /// in the pending bubble, not an empty one.
+    /// A resend of a document keeps it: sent as a file, and drawn by its
+    /// name in the pending bubble, not an empty one.
     @Test func aDocumentResendShowsItsFile() async {
         let backend = FakeBackend()
         let paper = "fedcba9876543210fedcba9876543210.pdf"
@@ -142,7 +142,7 @@ import UIKit
         for _ in 0..<200 where store.pending.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         let tiles = store.rows.compactMap { row -> [UserImage]? in if case .userText(let id, _, let images, _) = row, id == store.pending.first?.id { return images } else { return nil } }.first
         #expect(tiles?.count == 1)
-        if case .stored(let upload)? = tiles?.first { #expect(upload.name == "plan.pdf" && !upload.isImage) } else { Issue.record("no tile") }
+        #expect(tiles?.first?.fileName == "plan.pdf")
     }
 
     /// A resend carries the message's files as files, read back from the
@@ -165,7 +165,7 @@ import UIKit
         // A picture goes as the file it is.
         #expect(backend.sentFiles.map(\.mimeType) == ["image/png", "application/pdf"])
         #expect(backend.sentFiles.last?.name == "plan.pdf")
-        #expect(store.pending.first?.images.count == 1)
+        #expect(store.pending.first?.images.count == 2)
     }
 
     @Test func aStoredVideoStaysFirstWhenResentWithAPhoto() async {
@@ -186,7 +186,7 @@ import UIKit
         for _ in 0..<200 where backend.sentInputIds.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(backend.sentFiles.map(\.name) == ["video-1.mov", "photo-2.png"])
         #expect(backend.sentFiles.map(\.mimeType) == ["video/quicktime", "image/png"])
-        #expect(backend.sentFiles.first?.data == movie)
+        #expect(backend.sentFiles.first?.file.flatMap { try? Data(contentsOf: $0.url) } == movie)
     }
 
     /// A resend the guardian then deletes brings the stored message back.

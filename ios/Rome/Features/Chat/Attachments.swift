@@ -219,16 +219,47 @@ struct LibraryMovie: Transferable {
     }
 }
 
-/// A photo or video in the composer or going out with a message. Equality
-/// compares ids, never the bytes.
+/// Any other file on its way into a message: the app's own copy, which stays
+/// on disk, and is gone with the last use of it.
+final class AttachedFile: Hashable, Sendable {
+    let name: String
+    let size: Int
+    let url: URL
+
+    /// The most one file may be, as on Android and the web.
+    nonisolated static let maxBytes = 80 * 1024 * 1024
+
+    /// Every copy. A kill leaves some behind, so each launch clears it.
+    nonisolated static let folder = FileManager.default.temporaryDirectory.appending(path: "Attached", directoryHint: .isDirectory)
+
+    /// Copies the file at `source`, or takes it over with `moving`. Call it
+    /// off the main actor.
+    nonisolated init(_ source: URL, name: String, moving: Bool = false) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        // Not under its own name, which another app may have made up.
+        url = Self.folder.appending(path: UUID().uuidString)
+        self.name = name
+        size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        if moving { try manager.moveItem(at: source, to: url) } else { try manager.copyItem(at: source, to: url) }
+    }
+
+    deinit { try? FileManager.default.removeItem(at: url) }
+
+    nonisolated static func == (a: AttachedFile, b: AttachedFile) -> Bool { a === b }
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
+/// A photo, a video or another file in the composer or going out with a
+/// message. Equality compares ids, never the bytes.
 struct ComposerImage: Identifiable, Hashable, Sendable {
     let id: UUID
-    /// The file that is sent.
+    /// The photo or video that is sent; empty for another file.
     let data: Data
+    /// Any other file, sent from disk as it is.
+    let file: AttachedFile?
     let fileExtension: String
     let isVideo: Bool
-    /// A video sent from another client can have its own name on retry.
-    var originalName: String? = nil
     /// Made once, for the composer and the bubble.
     let thumbnail: CGImage?
 
@@ -239,9 +270,32 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
     nonisolated init(id: UUID = UUID(), data: Data, fileExtension: String = "jpg", frame: CGImage? = nil) {
         self.id = id
         self.data = data
+        file = nil
         self.fileExtension = fileExtension
         isVideo = FileKind(name: "file.\(fileExtension)") == .video
         thumbnail = isVideo ? frame : ImageCompressor.thumbnail(from: data, maxPixel: Self.thumbnailPixels)
+    }
+
+    nonisolated init(id: UUID = UUID(), file: AttachedFile) {
+        self.id = id
+        self.file = file
+        data = Data()
+        fileExtension = (file.name as NSString).pathExtension
+        isVideo = false
+        thumbnail = nil
+    }
+
+    var size: Int { file?.size ?? data.count }
+
+    /// What fits one message, in order: every file, and photos and videos up
+    /// to `ComposerAttachments.limit`; and the photos and videos left over.
+    nonisolated static func fitting(_ items: [ComposerImage]) -> (taken: [ComposerImage], rest: [ComposerImage]) {
+        var taken: [ComposerImage] = [], rest: [ComposerImage] = [], media = 0
+        for item in items {
+            if item.file == nil { media += 1 }
+            if item.file == nil, media > ComposerAttachments.limit { rest.append(item) } else { taken.append(item) }
+        }
+        return (taken, rest)
     }
 
     /// A picture's bytes made ready to send (`ImageCompressor.upload`); nil
@@ -253,26 +307,32 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
 
     /// The MIME type its file is sent as.
     var mimeType: String {
-        UTType(filenameExtension: fileExtension)?.preferredMIMEType ?? (isVideo ? "application/octet-stream" : "image/jpeg")
+        UTType(filenameExtension: fileExtension)?.preferredMIMEType ?? (isVideo || file != nil ? "application/octet-stream" : "image/jpeg")
     }
 
     static func == (a: ComposerImage, b: ComposerImage) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-/// The photos and videos in the composer: up to four per message.
+/// What is attached in the composer: up to four photos and videos per
+/// message, and any number of other files.
 @MainActor
 @Observable
 final class ComposerAttachments {
-    static let limit = 4
+    nonisolated static let limit = 4
+    /// `MAX_MESSAGE_UPLOAD_BYTES` (packages/api-types/src/uploads.ts).
+    nonisolated static let maxMessageBytes = 90 * 1024 * 1024
     private(set) var images: [ComposerImage] = []
-    /// Slots held by items still loading or being made small: Send and the
-    /// + wait for them.
+    /// Slots held by photos and videos still loading or being made small:
+    /// Send waits for them.
     private(set) var preparing = 0
+    /// Picked files not looked at yet, which hold no slot. Send waits too.
+    private(set) var copying = 0
 
-    var remaining: Int { max(0, Self.limit - images.count - preparing) }
+    var remaining: Int { max(0, Self.limit - images.count { $0.file == nil } - preparing) }
     var isFull: Bool { remaining == 0 }
-    var isPreparing: Bool { preparing > 0 }
+    var isPreparing: Bool { preparing > 0 || copying > 0 }
+    var hasFiles: Bool { images.contains { $0.file != nil } }
 
     /// Holds up to `count` slots before the items load. Returns how many.
     func reserve(_ count: Int) -> Int {
@@ -289,7 +349,9 @@ final class ComposerAttachments {
     /// A saved draft can fill the composer while a reserved item loads.
     @discardableResult
     private func appendIfRoom(_ item: ComposerImage?) -> Bool {
-        guard let item, images.count < Self.limit else { return false }
+        guard let item, item.file != nil || images.count(where: { $0.file == nil }) < Self.limit,
+              images.reduce(item.size, { $0 + $1.size }) <= Self.maxMessageBytes
+        else { return false }
         images.append(item)
         return true
     }
@@ -324,6 +386,45 @@ final class ComposerAttachments {
             }.value
             appendIfRoom(photo)
         }
+    }
+
+    /// Adds files picked in Files. A picture or a movie goes as one from the
+    /// library does; one that cannot, such as an SVG or a long movie, goes as
+    /// the file it is, as anything else does. Returns whether all were added.
+    func add(files urls: [URL]) async -> Bool {
+        copying += urls.count
+        var complete = true
+        for url in urls {
+            let type = UTType(filenameExtension: url.pathExtension)
+            let media = type.map { $0.conforms(to: .image) || $0.conforms(to: .movie) } ?? false
+            // Held before it loads, as for the library.
+            guard !media || reserve(1) == 1 else {
+                copying -= 1
+                complete = false
+                continue
+            }
+            if media { copying -= 1 }
+            let item = await Self.item(url, media: media)
+            if media { preparing -= 1 } else { copying -= 1 }
+            if !appendIfRoom(item) { complete = false }
+        }
+        return complete
+    }
+
+    /// A picked file made ready to send; nil when it cannot be read or is too large.
+    nonisolated private static func item(_ url: URL, media: Bool) async -> ComposerImage? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+        if media {
+            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
+                if let video = try? await LibraryMovie(from: url).video { return video }
+            } else if size <= AttachedFile.maxBytes, let data = try? Data(contentsOf: url), let photo = ComposerImage.prepared(from: data) {
+                return photo
+            }
+        }
+        guard size <= AttachedFile.maxBytes, let file = try? AttachedFile(url, name: url.lastPathComponent) else { return nil }
+        return ComposerImage(file: file)
     }
 
     /// Adds image files' bytes, as many as fit. Returns how many were taken.
@@ -374,16 +475,16 @@ final class ComposerAttachments {
         return taken
     }
 
-    /// Puts back photos from a saved draft.
+    /// Puts back what a saved draft holds.
     func restore(_ photos: [ComposerImage]) {
-        images = Array(photos.prefix(Self.limit))
+        images = ComposerImage.fitting(photos).taken
     }
 
     func remove(_ id: UUID) {
         images.removeAll { $0.id == id }
     }
 
-    /// Hands the photos to a send and empties the composer.
+    /// Hands what is attached to a send and empties the composer.
     func take() -> [ComposerImage] {
         defer { images = [] }
         return images
@@ -395,17 +496,14 @@ struct OutgoingFile: Hashable, Sendable {
     var name: String
     var mimeType: String
     var data: Data
-
-    /// The type a stored file's name says, for sending it again.
-    static func mimeType(of name: String) -> String {
-        UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-    }
+    /// Sent from disk in place of `data`.
+    var file: AttachedFile? = nil
 
     /// Files named in the order they were attached.
     static func media(_ items: [ComposerImage]) -> [OutgoingFile] {
         items.enumerated().map { index, item in
             let prefix = item.isVideo ? "video" : "photo"
-            return OutgoingFile(name: item.originalName ?? "\(prefix)-\(index + 1).\(item.fileExtension)", mimeType: item.mimeType, data: item.data)
+            return OutgoingFile(name: item.file?.name ?? "\(prefix)-\(index + 1).\(item.fileExtension)", mimeType: item.mimeType, data: item.data, file: item.file)
         }
     }
 }
