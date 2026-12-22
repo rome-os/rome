@@ -155,6 +155,7 @@ const identity: DashboardIdentity = {
   avatarUrl: null,
   email: "demo@example.com",
   canSwitchAccount: true,
+  cloudDashboardUrl: "https://romeos.cc/dashboard",
 };
 
 const skills: SkillSummary[] = [

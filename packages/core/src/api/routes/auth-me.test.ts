@@ -251,7 +251,11 @@ describe("/api/auth/me", () => {
       insertGuardian();
       testDb.db.update(guardianAuth).set({ accountId: "A", email: "owner@example.com" }).run();
       const body = await meRequest({ cookies: [guardianCookie("u1")], ...proxied });
-      expect(body).toMatchObject({ email: "owner@example.com", canSwitchAccount: true });
+      expect(body).toMatchObject({
+        email: "owner@example.com",
+        canSwitchAccount: true,
+        cloudDashboardUrl: "http://localhost:3100/dashboard",
+      });
     });
 
     it("offers no switch to a caller on Rome's own machine, who stays the guardian", async () => {
@@ -265,6 +269,7 @@ describe("/api/auth/me", () => {
       insertGuardian();
       const body = await meRequest({ cookies: [guardianCookie("u1")], ...proxied });
       expect(body).toMatchObject({ email: null, canSwitchAccount: false });
+      expect(body).not.toHaveProperty("cloudDashboardUrl");
     });
 
     it("lets a member switch", async () => {
@@ -274,7 +279,11 @@ describe("/api/auth/me", () => {
         allowedEmails: ["friend@example.com"],
         ...proxied,
       });
-      expect(body).toMatchObject({ kind: "visitor", canSwitchAccount: true });
+      expect(body).toMatchObject({
+        kind: "visitor",
+        canSwitchAccount: true,
+        cloudDashboardUrl: "http://localhost:3100/dashboard",
+      });
     });
   });
 });

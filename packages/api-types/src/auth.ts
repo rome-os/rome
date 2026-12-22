@@ -10,6 +10,8 @@ export type DashboardIdentity =
       email?: string | null;
       /** Rome Cloud can sign another account in over this session. */
       canSwitchAccount?: boolean;
+      /** The Rome Cloud dashboard of the signed-in account, absent when the session has no Rome Cloud account. */
+      cloudDashboardUrl?: string;
     }
   | {
       kind: "visitor";
@@ -20,5 +22,7 @@ export type DashboardIdentity =
       avatarUrl: string | null;
       /** Rome Cloud can sign another account in over this session. */
       canSwitchAccount?: boolean;
+      /** The Rome Cloud dashboard of the signed-in account, absent when the session has no Rome Cloud account. */
+      cloudDashboardUrl?: string;
     }
   | { kind: "anonymous" };

@@ -184,6 +184,7 @@
   "profile": {
     "menuLabel": "帳號",
     "visitor": "管理員",
+    "cloudDashboard": "Rome Cloud 控制台",
     "switchAccount": "切換帳號",
     "switchAccountRefused": "這個帳號不能進入這個 Rome，你仍以原來的帳號登入。",
     "switchAccountError": "切換帳號失敗，請重試。",
