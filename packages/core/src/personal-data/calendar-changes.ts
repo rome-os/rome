@@ -77,6 +77,8 @@ export interface RomeEdit {
   occurrence?: string;
   future: boolean;
   deleted: boolean;
+  /** The new start, as given to the phone. */
+  start?: string;
   fields: readonly Field[];
 }
 
@@ -102,26 +104,60 @@ export function calendarEditsOf(runs: readonly unknown[]): RomeEdit[] {
         ...(typeof edit.occurrence === "string" ? { occurrence: edit.occurrence } : {}),
         future: edit.future === true,
         deleted,
+        ...(typeof edit.start === "string" ? { start: edit.start } : {}),
         fields,
       },
     ];
   });
 }
 
-/** Whether Rome's own edits account for all of a change. */
-function isByRome({ before, after }: Change, edits: readonly RomeEdit[]): boolean {
-  if (!before) return false;
-  const original = Date.parse(textOf(before, "occurrence"));
-  const own = edits.filter(({ eventId, occurrence, future }) => {
-    if (eventId !== eventIdOf(before)) return false;
-    if (occurrence === undefined) return true;
-    // Without an offset it is in the phone's own time zone.
-    const from = parseBound(occurrence, before.tz, false) ?? Number.NaN;
-    return future ? original >= from : original === from;
+/** The edits Rome made to `row`, taken as an occurrence of the event `eventId`. */
+function editsTo(row: SnapshotRow, edits: readonly RomeEdit[], eventId = eventIdOf(row)) {
+  const original = Date.parse(textOf(row, "occurrence"));
+  return edits.filter((edit) => {
+    if (edit.eventId !== eventId) return false;
+    if (edit.occurrence === undefined) return true;
+    const from = timeIn(row, edit.occurrence);
+    return edit.future ? original >= from : original === from;
   });
-  return after
-    ? changedFields(before, after).every((field) => own.some((edit) => edit.fields.includes(field)))
-    : own.some((edit) => edit.deleted);
+}
+
+/** A time as given to the phone: without an offset it is in the phone's own time zone. */
+const timeIn = (row: SnapshotRow, text: string) => parseBound(text, row.tz, false) ?? Number.NaN;
+
+/** Where Rome's own edits put the row. A series moves by as much as the occurrence named. */
+function movedByRome(row: SnapshotRow, edits: readonly RomeEdit[]): Span {
+  const { startAt, endAt } = row;
+  const by = editsTo(row, edits).reduce((shift, { start, occurrence, future }) => {
+    if (start === undefined) return shift;
+    const from = future && occurrence !== undefined ? timeIn(row, occurrence) : startAt;
+    return timeIn(row, start) - from || 0;
+  }, 0);
+  return { startAt: startAt + by, endAt: endAt + by };
+}
+
+/**
+ * Whether Rome's own edits account for all of a change. The phone does not say
+ * who made one, so this goes by what Rome asked of it. `eventId` is the event's
+ * id before the change, and `window` is what the sync covers.
+ */
+function isByRome(
+  { before, after }: Change,
+  eventId: string,
+  edits: readonly RomeEdit[],
+  window: Span | undefined,
+): boolean {
+  const own = editsTo((before ?? after) as SnapshotRow, edits, eventId);
+  if (before && after)
+    return changedFields(before, after).every((field) =>
+      own.some((edit) => edit.fields.includes(field)),
+    );
+  // Rome's move can also take an event out of the window, or bring one into it.
+  if (after) return own.some((edit) => edit.fields.includes("when"));
+  return (
+    own.some((edit) => edit.deleted) ||
+    (!!before && !!window && !inside(movedByRome(before, edits), window))
+  );
 }
 
 async function itemsOf(
@@ -183,19 +219,31 @@ async function itemsOf(
       !removed.some((other) => same(row, other)) &&
       inside(spanIn(row, lastZone ?? row.tz), last.window),
   );
-  changes.push(...pairMoved(gone, added));
-
   const edits = await deps.editsByRome(last.window.readAt);
-  const worth = changes.filter(
-    (change) =>
-      differs(change) &&
-      [change.before, change.after].some((row) => row && row.endAt > receivedAt) &&
-      [change.before, change.after].some((row) => row && peopleOf(row).length > 0) &&
-      !isByRome(change, edits),
+  changes.push(...pairMoved(gone, added, (row) => movedByRome(row, edits).startAt));
+
+  // An event edited from one occurrence on has a new id, and stays one event here.
+  const oldIds = new Map(
+    changes.flatMap(({ before, after }) =>
+      before && after ? [[eventIdOf(after), eventIdOf(before)] as const] : [],
+    ),
   );
-  const groups = [
-    ...groupBy(worth, (change) => eventIdOf(change.before ?? shown(change))).values(),
-  ];
+  const idOf = ({ before, after }: Change) => {
+    if (before) return eventIdOf(before);
+    const id = eventIdOf(after as SnapshotRow);
+    return oldIds.get(id) ?? id;
+  };
+  const worth = changes
+    .filter(
+      (change) =>
+        differs(change) &&
+        [change.before, change.after].some((row) => row && row.endAt > receivedAt) &&
+        [change.before, change.after].some((row) => row && peopleOf(row).length > 0) &&
+        !isByRome(change, idOf(change), edits, commits),
+    )
+    // The soonest first, since an item spells out only the first few.
+    .sort((a, b) => soonest(a) - soonest(b));
+  const groups = [...groupBy(worth, idOf).values()];
   const name = (parts: Change[]) => itemId(last.window.id, parts);
   if (groups.length > MAX_ITEMS) return [bulkItem(name(worth), groups)];
   return groups.map((group) => itemOf(name(group), group));
@@ -219,6 +267,9 @@ function spanIn(row: SnapshotRow, tz: string): Span {
   return { startAt, endAt: startAt + row.endAt - row.startAt };
 }
 
+const soonest = ({ before, after }: Change) =>
+  Math.min(before?.startAt ?? Infinity, after?.startAt ?? Infinity);
+
 const shown = (change: Change) => (change.after ?? change.before) as SnapshotRow;
 
 const textOf = (row: SnapshotRow, field: string) => {
@@ -237,21 +288,35 @@ const peopleOf = (row: SnapshotRow): string[] => {
  * A repeating event that moves gets new keys, since a key holds the
  * occurrence's original start, and editing it from one occurrence on gives it a
  * new id too. So an event gone and one added in the same sync are one that
- * moved when they share the id, or else the title, calendar and attendees. The closest
+ * changed when they share the id, or else the calendar, the attendees and
+ * either the title or the start, which `startOf` a gone one says. The closest
  * starts pair first: by order alone, one occurrence that moved across the
  * window's edge would give every later one the date of another.
  */
-function pairMoved(gone: SnapshotRow[], added: SnapshotRow[]): Change[] {
+function pairMoved(
+  gone: SnapshotRow[],
+  added: SnapshotRow[],
+  startOf: (gone: SnapshotRow) => number,
+): Change[] {
   const before = new Set(gone);
   const after = new Set(added);
   const pairs: Change[] = [];
   const sameName = (row: SnapshotRow) =>
     JSON.stringify([textOf(row, "title"), textOf(row, "calendar"), peopleOf(row)]);
-  for (const nameOf of [eventIdOf, sameName]) {
+  // One added keeps its start: only a gone one still has the id an edit names.
+  const sameStart = (row: SnapshotRow) =>
+    JSON.stringify([
+      before.has(row) ? startOf(row) : row.startAt,
+      textOf(row, "calendar"),
+      peopleOf(row),
+    ]);
+  for (const nameOf of [eventIdOf, sameName, sameStart]) {
     const named = groupBy([...after], nameOf);
     const near = [...before]
-      .flatMap((was) => (named.get(nameOf(was)) ?? []).map((is) => ({ was, is })))
-      .sort((a, b) => apart(a) - apart(b));
+      .flatMap((was) =>
+        (named.get(nameOf(was)) ?? []).map((is) => ({ was, is, by: apart(was, is) })),
+      )
+      .sort((a, b) => a.by - b.by);
     for (const { was, is } of near) {
       if (!before.has(was) || !after.has(is)) continue;
       before.delete(was);
@@ -266,7 +331,7 @@ function pairMoved(gone: SnapshotRow[], added: SnapshotRow[]): Change[] {
   ];
 }
 
-const apart = ({ was, is }: { was: SnapshotRow; is: SnapshotRow }) =>
+const apart = (was: SnapshotRow, is: SnapshotRow) =>
   Math.abs(spanIn(was, "UTC").startAt - spanIn(is, "UTC").startAt);
 
 const FIELDS = ["when", "title", "location", "status"] as const;

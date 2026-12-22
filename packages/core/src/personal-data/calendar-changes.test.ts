@@ -228,6 +228,58 @@ describe("calendar changes", () => {
     );
   });
 
+  const update = (args: Record<string, unknown>) =>
+    calendarEditsOf([{ operation: "calendar.update_event", args }]);
+
+  it("leaves out an event Rome moved out of the window or into it, not one that is gone", async () => {
+    await sync([
+      { id: "a", at: 24 },
+      { id: "b", at: 24 },
+    ]);
+    edits = [
+      ...update({ id: "a", start: "2027-01-10T09:00" }),
+      ...update({ id: "b", start: "2026-11-18T10:00" }),
+    ];
+    // Rome put b inside the window, so someone else took it off.
+    expect((await sync([])).map((item) => item.title)).toEqual(["Event b"]);
+    edits = update({ id: "a", start: "2026-11-18T09:00" });
+    expect(await sync([{ id: "a", at: 24 }])).toEqual([]);
+  });
+
+  it("leaves out a series Rome changed from one occurrence on, under its new id", async () => {
+    const weekly = (id: string, hours: number[], title: string): Event[] =>
+      hours.map((at) => ({
+        id,
+        at,
+        occurrence: at,
+        content: { title, occurrence: iso(NOW + at * HOUR) },
+      }));
+    const first = { id: "r", occurrence: "2026-11-18T09:00", future: true };
+    await sync(weekly("r", [24, 192], "Standup"));
+    edits = update({ ...first, title: "Daily sync" });
+    expect(await sync(weekly("r2", [24, 192], "Daily sync"))).toEqual([]);
+    // Two days earlier and renamed: one more occurrence comes into the window.
+    edits = update({ ...first, id: "r2", title: "Sync", start: "2026-11-16T09:00" });
+    expect(await sync(weekly("r3", [-24, 144, 312], "Sync"))).toEqual([]);
+  });
+
+  it("tells a series someone else renamed as one change", async () => {
+    await sync([{ id: "r", at: 24, occurrence: 24, content: { title: "Standup" } }]);
+    const [item, ...rest] = await sync([
+      { id: "r2", at: 24, occurrence: 24, content: { title: "Daily sync" } },
+    ]);
+    expect(rest).toEqual([]);
+    expect(item.summary).toContain("title was Standup, now Daily sync");
+  });
+
+  it("names the soonest of many changes first", async () => {
+    const week = (shift: number) =>
+      Array.from({ length: 6 }, (_, i) => ({ id: `w${i}`, at: 168 + i + shift }));
+    await sync([...week(0), { id: "today", at: 3 }]);
+    const [item] = await sync(week(1));
+    expect(item.summary?.split("\n")[1]).toContain("Event today");
+  });
+
   it("says which occurrence is gone when another of the series moved", async () => {
     const at = [24, 48].map((hour) => ({ id: "r", at: hour, occurrence: hour }));
     await sync(at);
