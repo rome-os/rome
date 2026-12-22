@@ -1,6 +1,7 @@
 name: explore
 description: Read-only exploration of files and memory.
 model: haiku
+reasoningEffort: high
 permissionMode: bypassPermissions
 tools:
   - Read

@@ -1,6 +1,7 @@
 name: concierge-triage
 description: Sorts events from what the Concierge follows by how much they matter to the guardian, important, digest or ignore.
 tier: medium
+reasoningEffort: high
 permissionMode: bypassPermissions
 # It reads text written by strangers and only returns decisions, so it holds
 # no tools and no actions: anything it could call is reachable by injection.
