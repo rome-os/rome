@@ -54,9 +54,6 @@ struct Composer: View {
     @State private var overflows = false
     @State private var voice = VoiceInputController()
     @State private var textHandle = ComposerTextHandle()
-    @State private var failedImport = false
-    /// What could not be added was picked in Files.
-    @State private var failedFiles = false
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
     @State private var takingPhoto = false
@@ -315,23 +312,18 @@ struct Composer: View {
             // A draft may have taken some or all slots while the picker was open.
             let taken = attachments.reserve(items.count)
             Task {
-                if await !attachments.fill(reserved: taken, library: items) { failedImport = true }
+                if await !attachments.fill(reserved: taken, library: items) { attachments.failed = .library }
             }
         }
         // Any file but a package, which is a folder.
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             guard let urls = try? result.get(), !urls.isEmpty, let attachments else { return }
-            Task {
-                guard await !attachments.add(files: urls) else { return }
-                failedFiles = true
-                failedImport = true
-            }
+            Task { await attachments.add(files: urls) }
         }
-        .onChange(of: failedImport) { _, shows in if !shows { failedFiles = false } }
-        .alert("Couldn’t add all attachments", isPresented: $failedImport) {
+        .alert("Couldn’t add all attachments", isPresented: Binding(get: { attachments?.failed != nil }, set: { if !$0 { attachments?.failed = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            if failedFiles || attachments?.hasFiles == true {
+            if attachments?.failed == .files || attachments?.hasFiles == true {
                 Text("One message takes up to four photos or videos, and 90 MB in all. Each file can be up to 80 MB.")
             } else if attachments?.isFull == true {
                 Text("You can send up to four photos or videos at a time. Remove one to add another.")

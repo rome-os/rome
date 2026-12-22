@@ -512,6 +512,8 @@ private struct ComposerDraft: ViewModifier {
     let prefill: Binding<String?>
     /// The prompt went in: the composer takes focus.
     let onPrefill: () -> Void
+    /// What another app shared, to put after the draft, unsent, then cleared.
+    let share: Binding<IncomingShare?>
     /// Comments to add as chips, then cleared, as `prefill` is: Ask Rome on
     /// text selected in an app hands them to the app's app main chat.
     let commentPrefill: Binding<[CommentDraft]?>
@@ -539,10 +541,12 @@ private struct ComposerDraft: ViewModifier {
                 }
                 restored = true
                 applyPrefill()
+                applyShare()
                 applyCommentPrefill()
             }
             .onChange(of: chat) { restored = false }
             .onChange(of: prefill.wrappedValue) { applyPrefill() }
+            .onChange(of: share.wrappedValue) { applyShare() }
             .onChange(of: commentPrefill.wrappedValue) { applyCommentPrefill() }
             .onChange(of: text) { save() }
             .onChange(of: attachments.images.map(\.id)) { save() }
@@ -562,6 +566,13 @@ private struct ComposerDraft: ViewModifier {
         onPrefill()
     }
 
+    private func applyShare() {
+        guard restored, let shared = share.wrappedValue else { return }
+        share.wrappedValue = nil
+        if !shared.text.isEmpty { text = ComposerPrefill.merged(draft: text, prompt: shared.text) }
+        Task { await attachments.add(shared) }
+    }
+
     /// Needs the chat's transcript, which holds the chips: without one, the
     /// comments wait.
     private func applyCommentPrefill() {
@@ -578,8 +589,8 @@ private struct ComposerDraft: ViewModifier {
 
 extension View {
     /// Keeps the composer's text and photos as the chat's draft, and puts a
-    /// `prefill` prompt after it and `commentPrefill` comments beside it.
-    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
-        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, commentPrefill: commentPrefill))
+    /// `prefill` prompt or a `share` after it and `commentPrefill` comments beside it.
+    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), share: Binding<IncomingShare?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
+        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, share: share, commentPrefill: commentPrefill))
     }
 }

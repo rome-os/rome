@@ -81,6 +81,9 @@ struct ChatScreen: View {
         .composerDraft(workspace.drafts, chat: workspace.concierge.sessionId, text: $draft, attachments: attachments, transcript: workspace.concierge, onReply: { store.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[conciergeChatID] },
             set: { workspace.composerPrefills[conciergeChatID] = $0 }
+        ), share: Binding(
+            get: { workspace.composerShares[conciergeChatID] },
+            set: { workspace.composerShares[conciergeChatID] = $0 }
         )) { composerFocused = true }
         .toolbar(.hidden, for: .navigationBar)
         #if DEBUG

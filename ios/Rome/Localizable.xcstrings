@@ -4933,6 +4933,16 @@
         }
       }
     },
+    "No matching chats" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有找到聊天"
+          }
+        }
+      }
+    },
     "No matching messages" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6589,6 +6599,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每天早上给我简报一下。"
+          }
+        }
+      }
+    },
+    "Send to" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到"
+          }
+        }
+      }
+    },
+    "Send to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到 %@"
           }
         }
       }

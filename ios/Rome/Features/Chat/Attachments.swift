@@ -333,6 +333,10 @@ final class ComposerAttachments {
     var isFull: Bool { remaining == 0 }
     var isPreparing: Bool { preparing > 0 || copying > 0 }
     var hasFiles: Bool { images.contains { $0.file != nil } }
+    /// Something picked or shared could not be added: the composer says so.
+    var failed: Failure?
+
+    enum Failure { case library, files }
 
     /// Holds up to `count` slots before the items load. Returns how many.
     func reserve(_ count: Int) -> Int {
@@ -391,6 +395,7 @@ final class ComposerAttachments {
     /// Adds files picked in Files. A picture or a movie goes as one from the
     /// library does; one that cannot, such as an SVG or a long movie, goes as
     /// the file it is, as anything else does. Returns whether all were added.
+    @discardableResult
     func add(files urls: [URL]) async -> Bool {
         copying += urls.count
         var complete = true
@@ -408,7 +413,14 @@ final class ComposerAttachments {
             if media { preparing -= 1 } else { copying -= 1 }
             if !appendIfRoom(item) { complete = false }
         }
+        if !complete { failed = .files }
         return complete
+    }
+
+    /// Adds what another app shared, which stays on disk until all of it is in.
+    func add(_ share: IncomingShare) async {
+        await add(files: share.files)
+        if share.missed { failed = .files }
     }
 
     /// A picked file made ready to send; nil when it cannot be read or is too large.

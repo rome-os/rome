@@ -206,8 +206,10 @@ enum WidgetLink: Equatable, Sendable {
     case apps
     /// Chat with "Make an app: " in the composer, unsent.
     case newApp
+    /// The list of chats for what another app shared (`ShareInbox`).
+    case share
 
-    /// Nil for shortcuts and Make an app, which open on any instance.
+    /// Nil for all but an app, which open on any instance.
     var instanceId: String? {
         if case .app(let instanceId, _) = self { return instanceId }
         return nil
@@ -232,6 +234,8 @@ enum WidgetLink: Equatable, Sendable {
             self = .apps
         case "new-app" where parts.allSatisfy(\.isEmpty):
             self = .newApp
+        case "share" where path.isEmpty:
+            self = .share
         default:
             return nil
         }
@@ -250,6 +254,8 @@ enum WidgetLink: Equatable, Sendable {
             components.host = "apps"
         case .newApp:
             components.host = "new-app"
+        case .share:
+            components.host = "share"
         }
         return components.url!
     }
