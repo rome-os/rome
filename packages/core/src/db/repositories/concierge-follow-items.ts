@@ -96,7 +96,7 @@ export class ConciergeFollowItemsRepository {
   }
 
   /**
-   * The untold mail a brief can tell, the items of `eventIds` when given:
+   * The mail a brief can still tell, the items of `eventIds` when given:
    * the oldest 100 important items, so none waits forever behind newer mail,
    * and the newest 100 of all. Ordinary mail never takes the oldest places.
    */
@@ -122,7 +122,10 @@ export class ConciergeFollowItemsRepository {
     return [...new Map([...important, ...recent].map((row) => [row.id, row])).values()];
   }
 
-  /** Delivered facts remain evidence, never a newly selectable mail item. */
+  /**
+   * Delivered important facts remain evidence, never a newly selectable mail
+   * item. Ordinary mail is no evidence, and would crowd them out of the limit.
+   */
   async deliveredEvidence(owner: string, since: Date): Promise<ConciergeFollowItemRow[]> {
     return this.db
       .select()
@@ -130,6 +133,7 @@ export class ConciergeFollowItemsRepository {
       .where(
         and(
           eq(conciergeFollowItems.ownerKey, owner),
+          eq(conciergeFollowItems.decision, "important"),
           isNotNull(conciergeFollowItems.digestedAt),
           gte(conciergeFollowItems.createdAt, since),
         ),
@@ -154,7 +158,8 @@ export class ConciergeFollowItemsRepository {
       );
   }
 
-  async publishedEvents(owner: string, eventIds: string[], at: Date): Promise<void> {
+  /** Mail a brief told, or ordinary mail a scheduled brief saw and left out. */
+  async settledEvents(owner: string, eventIds: string[], at: Date): Promise<void> {
     if (!eventIds.length) return;
     await this.db
       .update(conciergeFollowItems)

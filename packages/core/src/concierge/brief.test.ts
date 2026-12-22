@@ -238,10 +238,11 @@ describe("brief publication validation", () => {
     expect(prompt).not.toContain("mail.google.com");
     expect(prompt).toContain("the language they usually use with you");
   });
-  it("asks scheduled briefs for a digest and immediate mail for only what cannot wait", () => {
+  it("asks scheduled briefs for only what matters and immediate mail for only what cannot wait", () => {
     const morning = briefPrompt([pool[0]!], context);
     expect(morning).toContain("a digest of the items below");
-    expect(morning).toContain("Mention the rest briefly");
+    expect(morning).toContain("When unsure whether they would act on it, leave it out");
+    expect(morning).not.toContain("overall picture");
     const now = briefPrompt([pool[0]!], { ...context, slot: "now" });
     expect(now).toContain("nothing when they already know or it can wait");
     expect(now).not.toContain("digest");

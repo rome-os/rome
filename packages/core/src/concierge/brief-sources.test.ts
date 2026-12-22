@@ -414,7 +414,7 @@ it("keeps actually published mail as permission-gated evidence only, never selec
     ],
     new Date(NOW),
   );
-  await s.mail.publishedEvents("guardian", ["deadline"], new Date(NOW));
+  await s.mail.settledEvents("guardian", ["deadline"], new Date(NOW));
   const rows = await s.collect();
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id: "mail:deadline", evidenceOnly: true, allowed: true });
@@ -511,6 +511,18 @@ it("reaches a new important mail behind a backlog of older ones", async () => {
   await s.mail.add([mailRow("today", "important")], new Date(NOW - 3600000));
   const rows = await s.mail.briefItems("guardian");
   expect(rows.some((row) => row.eventId === "today")).toBe(true);
+});
+it("keeps told important mail as evidence behind many settled ordinary mails", async () => {
+  const s = setup();
+  await s.mail.add([mailRow("deadline", "important")], new Date(NOW - 2 * 86400000));
+  const ordinary = Array.from({ length: 60 }, (_, index) => mailRow(`new-${index}`, "digest"));
+  await s.mail.add(ordinary, new Date(NOW - 3600000));
+  await s.mail.settledEvents(
+    "guardian",
+    ["deadline", ...ordinary.map((row) => row.eventId)],
+    new Date(NOW),
+  );
+  expect((await s.collect()).map((row) => row.id)).toEqual(["mail:deadline"]);
 });
 it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
   const s = setup();
