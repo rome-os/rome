@@ -317,6 +317,7 @@ import {
 import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { notionPages } from "./connections/notion/pages.js";
+import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections } from "./composio/index.js";
@@ -821,7 +822,10 @@ async function main() {
       if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
       void connectionIntros.connected({
         kind: connectionKind,
-        label: descriptor.label ?? connectionKind,
+        // Both GitHub kinds go by GitHub, as on the Connections page.
+        label: isOAuthProvider(connectionKind)
+          ? connectCardLabel(connectionKind)
+          : (descriptor.label ?? connectionKind),
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,
