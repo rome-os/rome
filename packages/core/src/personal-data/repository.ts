@@ -101,6 +101,19 @@ export interface IngestLogEntry {
 const iso = (at: number | null | undefined) =>
   at === null || at === undefined ? undefined : new Date(at).toISOString();
 
+/** An entry as a snapshot type stores it, with the snapshot that sent it last. */
+export interface SnapshotRow {
+  key: string;
+  startAt: number;
+  endAt: number;
+  tz: string;
+  metadata: Record<string, unknown> | null;
+  snapshotId: string | null;
+}
+
+/** A device that has not synced for this long is not the one in use. */
+const IN_USE_MS = 2 * 86_400_000;
+
 export class PersonalDataRepository {
   constructor(
     private readonly db: DrizzleDb,
@@ -315,6 +328,89 @@ export class PersonalDataRepository {
         .run();
       return { response, repeated: false };
     });
+  }
+
+  /**
+   * What an origin's last committed snapshot of a type left: its window, and
+   * the rows from that window on. Read it before a batch of the snapshot `next`
+   * is stored. Undefined when nothing was committed yet, when `next` is what
+   * was, and when `next` is older than one the origin already sent, since such
+   * a batch changes nothing.
+   */
+  beforeSnapshot(
+    source: string,
+    origin: string,
+    type: string,
+    next: { id: string; readAt: number },
+  ): { window: SnapshotWindow; rows: SnapshotRow[] } | undefined {
+    const last = this.db
+      .select()
+      .from(personalDataTypes)
+      .where(
+        and(
+          eq(personalDataTypes.source, source),
+          eq(personalDataTypes.origin, origin),
+          eq(personalDataTypes.type, type),
+        ),
+      )
+      .get();
+    if (
+      last?.snapshotId == null ||
+      last.snapshotStartAt === null ||
+      last.snapshotEndAt === null ||
+      last.snapshotReadAt === null ||
+      last.snapshotId === next.id ||
+      isOlderSnapshot(next, { id: last.snapshotSeenId, readAt: last.snapshotSeenReadAt })
+    )
+      return undefined;
+    const rows = this.db
+      .select({
+        key: personalDataPoints.dedupeKey,
+        startAt: personalDataPoints.startAt,
+        endAt: personalDataPoints.endAt,
+        tz: personalDataPoints.tz,
+        metadata: personalDataPoints.metadata,
+        snapshotId: personalDataPoints.snapshotId,
+      })
+      .from(personalDataPoints)
+      .where(
+        and(
+          eq(personalDataPoints.source, source),
+          eq(personalDataPoints.origin, origin),
+          eq(personalDataPoints.type, type),
+          gte(personalDataPoints.endAt, last.snapshotStartAt),
+        ),
+      )
+      .all();
+    return {
+      window: {
+        id: last.snapshotId,
+        startAt: last.snapshotStartAt,
+        endAt: last.snapshotEndAt,
+        readAt: last.snapshotReadAt,
+      },
+      rows,
+    };
+  }
+
+  /**
+   * The origin that first synced a source last, among those in use at `at`: a
+   * new phone's, or a reinstalled app's. Undefined when none is in use.
+   */
+  newestOrigin(source: string, at: number): string | undefined {
+    return this.db
+      .select({ origin: personalDataSources.origin })
+      .from(personalDataSources)
+      .where(
+        and(
+          eq(personalDataSources.source, source),
+          ne(personalDataSources.state, "off"),
+          gte(personalDataSources.lastSyncAt, at - IN_USE_MS),
+        ),
+      )
+      .orderBy(desc(personalDataSources.firstSyncAt))
+      .limit(1)
+      .get()?.origin;
   }
 
   /** Every source and origin with its types, the active origins first. */
@@ -902,6 +998,18 @@ interface SnapshotSeen {
   readAt: number;
 }
 
+/** Whether a snapshot was read before the newest seen, or at the same time under another id. */
+function isOlderSnapshot(
+  snapshot: SnapshotSeen,
+  newest: { id: string | null; readAt: number | null } | undefined,
+): boolean {
+  return (
+    newest?.readAt != null &&
+    (snapshot.readAt < newest.readAt ||
+      (snapshot.readAt === newest.readAt && newest.id !== snapshot.id))
+  );
+}
+
 /**
  * For each snapshot type a batch carries items or a window of: superseded
  * when an origin already sent a newer snapshot of it (or one read at the
@@ -947,10 +1055,7 @@ function fenceSnapshot(
         ),
       )
       .get();
-    const older =
-      newest?.readAt != null &&
-      (readAt < newest.readAt || (readAt === newest.readAt && newest.id !== snapshot.id));
-    if (older) superseded.add(type);
+    if (isOlderSnapshot({ id: snapshot.id, readAt }, newest)) superseded.add(type);
     else seen.set(type, { id: snapshot.id, readAt });
   }
   return { superseded, seen };

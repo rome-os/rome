@@ -60,6 +60,39 @@ describe("/personal-data routes", () => {
   const ingest = (body: unknown, cookie?: string | null) =>
     send("/personal-data/ingest", { method: "POST", body: JSON.stringify(body) }, cookie);
 
+  it("stores a batch only once what runs before it is done", async () => {
+    const personalData = new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES);
+    let fails = true;
+    const guarded = new Hono()
+      .use(
+        "*",
+        sessionActorMiddleware(testDb.db),
+        requireEntry(dashboardAccess, () => false),
+      )
+      .route(
+        "/",
+        personalDataRoutes({
+          personalData,
+          now: () => NOV_10 + 86_400_000,
+          beforeIngest: async () => {
+            expect(personalData.catalog()).toEqual([]);
+            if (fails) throw new Error("not kept");
+          },
+        }),
+      );
+    const post = () =>
+      guarded.request("/personal-data/ingest", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: GUARDIAN_COOKIE },
+        body: JSON.stringify(batch("b1", { upserts: [stepHour(NOV_10, 100)] })),
+      });
+    expect((await post()).status).toBe(500);
+    expect(personalData.catalog()).toEqual([]);
+    fails = false;
+    expect((await post()).status).toBe(200);
+    expect(personalData.catalog()).toHaveLength(1);
+  });
+
   it("refuses a caller without a session", async () => {
     expect((await ingest(batch("b-1"), null)).status).toBe(401);
     expect((await send("/personal-data/sources", {}, null)).status).toBe(401);

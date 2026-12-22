@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { v4 as uuid } from "uuid";
 import { actionExecutions } from "../../db/schema.js";
 import type { DrizzleDb } from "../../db/index.js";
@@ -175,6 +175,21 @@ export class ActionExecutionsRepository {
       }
       return rows.length;
     });
+  }
+
+  /** The arguments of each run of `actionNames` that succeeded since `since`. */
+  async argsOfSucceeded(actionNames: string[], since: Date): Promise<unknown[]> {
+    const rows = await this.db
+      .select({ args: actionExecutions.args })
+      .from(actionExecutions)
+      .where(
+        and(
+          gte(actionExecutions.finishedAt, since),
+          inArray(actionExecutions.actionName, actionNames),
+          eq(actionExecutions.status, "success"),
+        ),
+      );
+    return rows.map((row) => row.args);
   }
 
   async findRecent(limit = 50, offset = 0) {

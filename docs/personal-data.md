@@ -87,6 +87,21 @@ A state change or a delete for an origin Rome never heard from answers 404.
 
 The ingest log keeps 90 days of rows with counts, ranges and codes, and never a value.
 
+## Calendar changes
+
+Following tells the guardian of an event that is new, moved, renamed or canceled ([Concierge Following](architecture/concierge-following.md)). The rows a snapshot replaces are the only record of the calendar before it, so `calendar-changes.ts` compares a batch with them before the store applies it, and nothing else keeps a history.
+
+- **Following keeps the changes before the store applies the batch.** A batch whose changes could not be kept is refused, and the phone sends the calendar again. A change keeps its item id until the snapshot commits, so sending it again tells nothing twice.
+- **Title, start, end, location and status decide whether an event changed.** The content hash does not: the phone lists the same attendees in another order at each sync. All-day events compare by date, so a phone in another time zone changes nothing.
+- **An event is new only when it lies inside the last committed window.** The first sync, and events the window reaches as the days pass, tell nothing.
+- **An event gone from the window is said to be gone, not canceled.** It may have moved past the window's end. One gone and one added in the same sync are one event that moved when they share the event id, or else the title and calendar. A repeating event that moves gets new keys, which would otherwise read as canceled and new.
+- **Only events with attendees that are not over are told,** and none Rome itself changed on the phone. The phone does not send who made a change, so one the guardian made there is told too.
+- **More than five events changed in one sync become one item,** since a calendar was likely turned on or off.
+- **One phone is told from:** of those that synced in the last two days, the one that began to sync last.
+- **Each batch is compared alone.** In a sync of several batches, an event that moved from one batch's part to another's can be told as gone and as new.
+
+A change triage finds unimportant is not told, and a brief does not say that an event was canceled or moved: it lists the day's events as they are now.
+
 ## Agent access
 
 `core:personal_data_catalog` takes no input and lists each source and origin: its state, when it last synced, each type with its unit, range, count and `syncedThrough`, and its [live pointer](#live). `core:personal_data_query` aggregates or lists readings. Main reaches both through `actions: ["*"]`, and the Concierge lists both in `concierge.yaml`.

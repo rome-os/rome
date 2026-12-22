@@ -293,6 +293,11 @@ import { agentToolNames, registerAgentTools } from "./wiring/agent-tools.js";
 import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
+import {
+  eventIdsChangedBy,
+  registerCalendar,
+  sendCalendarChanges,
+} from "./personal-data/calendar-changes.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
@@ -329,6 +334,7 @@ import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
 import { deviceKinds, deviceKindState } from "./connections/connect-card.js";
+import { APPLE_CALENDAR } from "./personal-data/sources/apple-calendar.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";
 import { chatsTaskChatMessages } from "./concierge/task-chat.js";
@@ -2393,6 +2399,8 @@ async function main() {
     send: following.send,
   };
   mailSubscriptions.register((event) => collectMail(collecting, event));
+  if (personalDataRepo.catalog().some((entry) => entry.source === APPLE_CALENDAR.source))
+    await registerCalendar(following);
   const serviceFollows = startServiceFollows(concierge, following, {
     sources: watchSources,
     routines: routinesRepo,
@@ -3471,6 +3479,23 @@ async function main() {
     const apiDeps: ApiDeps = {
       agentNameEvents,
       personalData: personalDataRepo,
+      beforeIngest: (source, envelope, receivedAt) =>
+        sendCalendarChanges(
+          {
+            personalData: personalDataRepo,
+            following,
+            changedByRome: async (since) =>
+              eventIdsChangedBy(
+                await actionExecutionsRepo.argsOfSucceeded(
+                  ["system:run_on_device", "core:device_run"],
+                  new Date(since),
+                ),
+              ),
+          },
+          source,
+          envelope,
+          receivedAt,
+        ),
       deviceConnections: deviceConnectionsRepo,
       concierge,
       connectOrigins,
