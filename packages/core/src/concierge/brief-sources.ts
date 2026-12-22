@@ -10,6 +10,7 @@ import {
   type BriefMailItem,
   readBriefMail,
   readToldMail,
+  unreadBriefMail,
 } from "./brief-mail.js";
 import { sourceRecordKey } from "../db/repositories/source-records.js";
 import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
@@ -109,6 +110,7 @@ function mailFacts({ hints, summary }: BriefMailItem): string {
 
 function gapFacts({ label, address, since, why }: BriefMailGap): string {
   const mailbox = address ? `${label} (${address})` : label;
+  if (since === undefined) return `${mailbox} could not be read this time.`;
   const from = new Date(since).toISOString();
   if (why === "too-many")
     return `${mailbox} has more new mail than one brief reads. Some mail since ${from} is not covered.`;
@@ -146,7 +148,7 @@ export async function collectBriefSources(
       log.warn("brief source unavailable", { source });
     }
   };
-  /** Adds live mail. Its content never changes, so one fingerprint holds for each. */
+  /** Adds live mail. Its content never changes, and the owner's preference may. */
   const addMail = async (mail: BriefMailItem, evidenceOnly: boolean) => {
     const policy = await deps.mailPolicy(mail.source, mail.address, context.owner, context.slot);
     add({
@@ -160,7 +162,7 @@ export async function collectBriefSources(
       url: mail.url,
       allowed: policy.allowed,
       preference: policy.preference,
-      version: mail.version,
+      version: [mail.version, policy.preference],
     });
   };
   if (context.slot === "now") {
@@ -211,19 +213,25 @@ export async function collectBriefSources(
       mail.mails.map(({ eventId }) => eventId),
     );
     for (const each of mail.mails) if (!marked.has(each.eventId)) await addMail(each, false);
-    if (mail.gaps.length > 0) context.sourceReadFailed = true;
-    for (const gap of mail.gaps)
-      add({
-        id: `mail_gap:${gap.connectionId}`,
-        source: "mail_gap",
-        mustTell: true,
-        title: gap.label,
-        facts: gapFacts(gap),
-        ...(gap.why === "reconnect" ? { url: `/settings/connections/${gap.source}` } : {}),
-        allowed: true,
-        version: [context.localDate, context.slot],
-      });
   });
+  // The Concierge was not shown this mail, so the brief must not count it as read.
+  if (firstRead && context.sourceReadFailed) {
+    candidates.length = 0;
+    context.mail = unreadBriefMail();
+  }
+  for (const gap of context.mail?.gaps ?? []) {
+    context.sourceReadFailed = true;
+    add({
+      id: `mail_gap:${gap.connectionId ?? "all"}`,
+      source: "mail_gap",
+      mustTell: true,
+      title: gap.label,
+      facts: gapFacts(gap),
+      ...(gap.why === "reconnect" ? { url: `/settings/connections/${gap.source}` } : {}),
+      allowed: true,
+      version: [context.localDate, context.slot],
+    });
+  }
   await read("tasks", async () => {
     const { tasks, webchatRepo } = deps.service.deps;
     const listed = (await tasks.repo.listForAgent(true)).filter(

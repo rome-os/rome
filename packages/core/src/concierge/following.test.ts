@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeWatchCapability } from "@rome/api-types/concierge";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";
+import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import { conciergeFollowInbox } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -1358,6 +1359,28 @@ describe("the follow pipeline", () => {
       { type: "following", name: expect.any(String) },
       { type: "digest", name: null },
     ]);
+    s.stop();
+  });
+
+  it("sends no alert for mail that a brief told before triage kept it", async () => {
+    rs.useFakeTimers();
+    const s = setup();
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await fire(s, "e1");
+    await fire(s, "e2");
+    const briefs = new ConciergeBriefsRepository(s.testDb.db);
+    const at = new Date();
+    const lease = (await briefs.reserve(
+      { runKey: "morning", owner: "guardian", slot: "morning", localDate: "2026-12-15" },
+      at,
+    ))!;
+    await briefs.stage(lease, [{ id: "mail:e1", fingerprint: "any" }], "main", "m1", at);
+    await briefs.published(lease, "brief", at);
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.turns).toHaveLength(1);
+    expect(s.turns[0]).toContain("line for e2");
+    expect(s.turns[0]).not.toContain("line for e1");
+    expect(await s.items.owedToConcierge()).toEqual([]);
     s.stop();
   });
 

@@ -42,7 +42,7 @@ export interface BriefMailDeps {
   marks: Pick<ConciergeFollowItemsRepository, "marked" | "toldSince">;
   /** The owner's setting for a mailbox, or for any one of the source when no address is known. */
   follow(owner: string, source: string, address?: string): Promise<FollowSetting | undefined>;
-  settings: Pick<SettingsRepository, "get" | "set">;
+  settings: Pick<SettingsRepository, "get" | "update">;
 }
 
 export interface BriefMailItem extends Item {
@@ -55,12 +55,13 @@ export interface BriefMailItem extends Item {
 
 /** A mailbox a brief does not cover, or not all of. */
 export interface BriefMailGap {
-  connectionId: string;
-  source: string;
+  /** Absent when Rome could not tell which mailboxes there are. */
+  connectionId?: string;
+  source?: string;
   label: string;
   address?: string;
   /** From when its mail is not covered, epoch ms. */
-  since: number;
+  since?: number;
   why: "reconnect" | "unread" | "too-many";
 }
 
@@ -72,6 +73,14 @@ export interface BriefMail {
   gaps: BriefMailGap[];
   next: Record<string, MailCursor>;
 }
+
+/** A brief that could not read any mail, for a failure in Rome itself. No mailbox moves. */
+export const unreadBriefMail = (): BriefMail => ({
+  mails: [],
+  told: [],
+  gaps: [{ label: "Mail", why: "unread" }],
+  next: {},
+});
 
 /** The id a mail's announcement has, which is how the watch of its service names it. */
 const eventPrefix = (source: string, address: string) => `${source}:${address}:`;
@@ -125,6 +134,7 @@ export async function readBriefMail(
   const readMailbox = async ({ connectionId, kind, label, account }: PullSource) => {
     let address = last[connectionId]?.address ?? account;
     let since = until - FIRST_READ_MS;
+    let followed = 0;
     const gap = (why: BriefMailGap["why"]) =>
       mail.gaps.push({
         connectionId,
@@ -135,8 +145,9 @@ export async function readBriefMail(
         why,
       });
     const startFor = (follow: FollowSetting) => {
-      const from =
-        last[connectionId]?.from ?? Math.max(until - FIRST_READ_MS, follow.createdAt ?? 0);
+      // Followed again since the last brief: what came in between was not followed.
+      followed = follow.createdAt ?? 0;
+      const from = Math.max(last[connectionId]?.from ?? until - FIRST_READ_MS, followed);
       since = Math.max(until - MAX_BACK_MS, from);
       starts[connectionId] = { from, address };
       mail.next[connectionId] = { from: since, address };
@@ -151,7 +162,11 @@ export async function readBriefMail(
       if (!pull || !mailbox) return void gap("reconnect");
 
       const prefix = eventPrefix(kind, mailbox);
-      const { refs, complete } = await listInbox(pull, since - OVERLAP_MS, until);
+      const { refs, complete } = await listInbox(
+        pull,
+        Math.max(since - OVERLAP_MS, followed),
+        until,
+      );
       const marked = await deps.marks.marked(
         context.owner,
         [...refs.keys()].map((id) => prefix + id),
@@ -166,7 +181,8 @@ export async function readBriefMail(
         )),
       ];
       const known = { connectionId, source: kind, address: mailbox };
-      for (const item of items) mail.mails.push({ ...item, ...known, eventId: prefix + item.id });
+      for (const item of items)
+        if (item.at >= followed) mail.mails.push({ ...item, ...known, eventId: prefix + item.id });
       if (!complete || fresh.length > wanted.length) gap("too-many");
       mail.next[connectionId] = { from: Math.max(since, until), address };
       log.info("brief mail read", {
@@ -190,7 +206,7 @@ export async function readBriefMail(
   await Promise.all((await deps.mailboxes()).map(readMailbox));
   // Kept from the first try, so that the mail of a brief that fails is in the next one.
   if (Object.keys(starts).some((id) => last[id] === undefined))
-    await deps.settings.set(nextKey(context.owner), starts);
+    moveForward(deps, context.owner, starts);
   mail.mails.sort((a, b) => b.at - a.at);
   return mail;
 }
@@ -229,5 +245,19 @@ export async function briefMailSettled(
   owner: string,
   mail: BriefMail,
 ): Promise<void> {
-  await deps.settings.set(nextKey(owner), mail.next);
+  moveForward(deps, owner, mail.next);
+}
+
+/** Two briefs may end in either order, so a mailbox never moves back. */
+function moveForward(
+  deps: Pick<BriefMailDeps, "settings">,
+  owner: string,
+  cursors: Record<string, MailCursor>,
+): void {
+  deps.settings.update(nextKey(owner), (stored) => {
+    const kept = { ...(stored as Record<string, MailCursor> | null) };
+    for (const [id, cursor] of Object.entries(cursors))
+      if (cursor.from >= (kept[id]?.from ?? 0)) kept[id] = cursor;
+    return kept;
+  });
 }

@@ -62,10 +62,15 @@ function setup() {
     ownerOfChat: async (id: string) => (id.startsWith("visitor") ? "visitor:ann" : "guardian"),
     findChatId: async () => "main",
   } as unknown as ConciergeService;
-  const settings: BriefSourceDeps["settings"] = {
+  const settings: BriefSourceDeps["settings"] & BriefSourceDeps["mail"]["settings"] = {
     get: (async (key: string) => values.get(key) ?? null) as never,
     set: async (key, value) => {
       values.set(key, value);
+    },
+    update: (key, change) => {
+      const next = change(values.get(key) ?? null);
+      values.set(key, next);
+      return next;
     },
   };
   /** The mails of the one mailbox, Gmail's. */
@@ -183,13 +188,49 @@ describe("feature-local proactive sources", () => {
       firstObservedAt: NOW - 3600000,
     });
     const reads = s.reads();
-    // An alert tells `a` while the brief is written, and the preference changes.
+    // An alert tells `a` while the brief is written.
     await s.mail.add([{ ...mailRow("google:me:a", "important") }], new Date(NOW));
     await s.mail.settledEvents("guardian", ["google:me:a"], new Date(NOW));
+    expect(await s.collect(brief)).toEqual([second]);
+    // A new preference is judged again: what was chosen under the old one no longer fits.
     s.fixture.policy.preference = "Only bills";
-    const again = await s.collect(brief);
-    expect(again).toEqual([{ ...second, preference: "Only bills" }]);
+    const [again] = await s.collect(brief);
+    expect(again).toMatchObject({ id: second?.id, preference: "Only bills" });
+    expect(again?.fingerprint).not.toBe(second?.fingerprint);
     expect(s.reads()).toBe(reads);
+  });
+  it.each([
+    "mailboxes",
+    "marked",
+  ] as const)("says that no mail was read when Rome's own lookup fails once, and does not count it as read (%s)", async (part) => {
+    const s = setup();
+    s.inbox.push("a", "b");
+    let calls = 0;
+    const marks = s.deps.mail.marks;
+    const { mailboxes } = s.deps.mail;
+    const failOnce = (at: number) => {
+      if (++calls === at) throw new Error("SQLITE_BUSY");
+    };
+    if (part === "mailboxes")
+      s.deps.mail.mailboxes = async () => {
+        failOnce(1);
+        return mailboxes();
+      };
+    else
+      s.deps.mail.marks = {
+        toldSince: async () => [],
+        marked: async (owner, ids) => {
+          failOnce(2);
+          return marks.marked(owner, ids);
+        },
+      };
+    const brief = { ...context };
+    const [gap, ...rest] = await s.collect(brief);
+    expect(rest).toEqual([]);
+    expect(gap).toMatchObject({ id: "mail_gap:all", mustTell: true });
+    expect(gap?.facts).toBe("Mail could not be read this time.");
+    expect((await s.collect({ ...brief })).map((item) => item.id)).toEqual(["mail_gap:all"]);
+    expect(brief.mail?.next).toEqual({});
   });
   it("tells which mailbox was not read, and keeps every other source", async () => {
     const s = setup();
@@ -363,7 +404,7 @@ describe("feature-local proactive sources", () => {
   });
   it("skips an unavailable source without suppressing other sources", async () => {
     const s = setup();
-    s.deps.mail.mailboxes = async () => {
+    s.deps.calendar = async () => {
       throw new Error("unavailable");
     };
     s.fixture.connections = [

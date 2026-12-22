@@ -1327,6 +1327,7 @@ class ConnectionImpl implements Connection {
         ? {
             pull: {
               ...pull,
+              address: (signal) => guarded(() => pull.address(signal)),
               list: (ask) => guarded(() => pull.list(ask)),
               read: (ids, signal, opts) => guarded(() => pull.read(ids, signal, opts)),
             },

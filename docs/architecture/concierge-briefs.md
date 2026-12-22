@@ -53,11 +53,11 @@ A failed source logs its name and contributes no candidates. It does not suppres
 
 ### Mail in a scheduled brief
 
-- A brief lists what is in the inbox now of the mail since the last brief that was sent or chose silence. The first brief of a mailbox goes back one day, and none goes back more than 14.
+- A brief lists what is in the inbox now of the mail since the last brief that was sent or chose silence. The first brief of a mailbox goes back one day, and none goes back more than 14, or to before the mailbox was followed.
 - Following marks mail and gives no content. The brief leaves out mail that the ledger or a digest says was told, and mail that triage ignored. It reads the rest from the mailbox, with a preview and not the full text.
 - Mail that triage has not reached yet has no mark, so the brief shows it. An alert never tells it again.
 - Mail that a brief was shown and left out does not come back, except the mail of its last five minutes. The next brief lists that stretch again, for mail that a service listed late. A failed brief moves nothing, so the next one reads the same mail again.
-- A mailbox that fails on any page or read contributes no mail. It becomes a `mail_gap` candidate, and the next brief starts from the same point. `brief_publish` refuses a message that leaves the gap out.
+- A mailbox that fails on any page or read contributes no mail. It becomes a `mail_gap` candidate, and the next brief starts from the same point. `brief_publish` refuses a message that leaves the gap out. When Rome cannot look up the mailboxes or the marks, one candidate says that no mail was read, and no mailbox moves.
 - One brief reads at most 100 mails of a mailbox, the newest first. The gap candidate then says that older ones are not covered.
 - The mailbox is read once per brief. Before publication, only the marks and the owner's settings are read again.
 

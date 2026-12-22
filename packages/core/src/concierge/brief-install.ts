@@ -23,7 +23,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("concierge-brief");
 export interface BriefInstallDeps {
-  settings: Pick<SettingsRepository, "get" | "set">;
+  settings: Pick<SettingsRepository, "get" | "set" | "update">;
   routines: RoutinesRepository;
   routineRuns: RoutineRunsRepository;
   engine: Pick<RoutineEngine, "activate" | "deactivate">;

@@ -21,6 +21,10 @@ it("marks what triage ignored before the decision was kept, for each owner", () 
         source text, account text, message_id text, occurred_at integer, collected_at integer
       );
       CREATE TABLE concierge_follow_items (owner_key text, event_id text);
+      CREATE TABLE events (seq integer, event_id text);
+      CREATE TABLE event_deliveries (seq integer);
+      INSERT INTO events VALUES (1, 'google:me@x.io:ignored'), (2, 'google:Me@x.io:owed');
+      INSERT INTO event_deliveries VALUES (2);
     `);
     sqlite.exec(
       readFileSync(join(dirname(MIGRATION), "0186_follow_inbox.sql"), "utf8").replaceAll(
@@ -37,7 +41,8 @@ it("marks what triage ignored before the decision was kept, for each owner", () 
       ["ignored", 60 * MINUTE],
       ["kept", 60 * MINUTE],
       ["waiting", 60 * MINUTE],
-      ["too-old", 15 * DAY],
+      ["owed", 60 * MINUTE],
+      ["too-old", 3 * DAY],
     ] as const)
       record.run(id, NOW - age, NOW - age);
     const item = sqlite.prepare("INSERT INTO concierge_follow_items VALUES (?, ?)");

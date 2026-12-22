@@ -184,6 +184,7 @@ export interface FollowingDeps {
     | "prune"
     | "moveToMainChat"
     | "expireBriefItems"
+    | "marked"
   >;
   /** Runs the triage agent. */
   agentRunner: AgentRunnerInterface;
@@ -294,6 +295,22 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return items.filter((item) => !digestOnly.includes(item));
   };
 
+  /** The items still to tell: a brief reads mail live, so it may tell one before triage keeps it. */
+  const withoutTold = async (items: ConciergeFollowItemRow[]) => {
+    if (items.length === 0) return items;
+    const marked = await deps.items.marked(
+      items[0].ownerKey,
+      items.map((item) => item.eventId),
+    );
+    const told = items.filter((item) => marked.has(item.eventId));
+    if (told.length === 0) return items;
+    await deps.items.markOffered(
+      told.map((item) => item.id),
+      new Date(now()),
+    );
+    return items.filter((item) => !told.includes(item));
+  };
+
   const delivery = new ImportantDelivery({
     now,
     quietUntil,
@@ -315,7 +332,7 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     send: async (queued, held) => {
       // A follow told only in the digest keeps its items there: offered, so
       // no turn starts for them, and still owed to the digest.
-      const items = await withoutDigestOnly(queued);
+      const items = await withoutTold(await withoutDigestOnly(queued));
       if (items.length === 0) return;
       // A chat that is gone or archived hands its items to their owner's main chat.
       const owner = items[0]?.ownerKey ?? GUARDIAN_OWNER;

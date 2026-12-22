@@ -159,6 +159,11 @@ async function setup(
       set: async (key, value) => {
         settings.set(key, value);
       },
+      update: (key, change) => {
+        const next = change(settings.get(key) ?? null);
+        settings.set(key, next);
+        return next;
+      },
     },
     routines,
     routineRuns: new RoutineRunsRepository(test.db),
@@ -638,7 +643,7 @@ describe("the live mail of a scheduled brief", () => {
   const HOUR = 3600000;
   const tell = (id: string) => ({
     id: `mail:google:me:${id}`,
-    fingerprint: briefFingerprint("1"),
+    fingerprint: briefFingerprint(["1", null]),
     text: id,
   });
   const shown = (prompt: string) =>

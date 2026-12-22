@@ -80,7 +80,11 @@ function setup(pulls: Record<string, Pull | null>) {
     follow: rs.fn(async () => follow.current),
     settings: {
       get: (async (key: string) => settings.get(key) ?? null) as never,
-      set: async (key, value) => void settings.set(key, value),
+      update: (key, change) => {
+        const next = change(settings.get(key) ?? null);
+        settings.set(key, next);
+        return next;
+      },
     },
   };
   const ignore = (eventId: string, owner = "guardian") => {
@@ -180,11 +184,18 @@ describe("the mail of a scheduled brief", () => {
   });
 
   it("does not read what was in a mailbox before it was followed", async () => {
-    const box = mailbox([[]]);
+    const box = mailbox([["new", "before"]], {
+      read: async (ids) =>
+        ids.map((id) => itemOf(id, id === "before" ? NOW - HOUR - 1 : NOW - HOUR)),
+    });
     const s = setup({ google: box.pull });
+    // Read by an earlier brief, then unfollowed, and followed again an hour ago.
+    const earlier = { ...context, now: NOW - 9 * HOUR };
+    await briefMailSettled(s.deps, "guardian", await readBriefMail(s.deps, earlier));
     s.follow.current = { ...s.follow.current!, createdAt: NOW - HOUR };
-    await readBriefMail(s.deps, context);
-    expect(box.asks[0]?.since).toBe(NOW - HOUR - 5 * 60_000);
+    const mail = await readBriefMail(s.deps, context);
+    expect(box.asks.at(-1)?.since).toBe(NOW - HOUR);
+    expect(mail.mails.map(({ id }) => id)).toEqual(["new"]);
   });
 
   it("leaves the new day to the next brief when an evening one is held past midnight", async () => {
@@ -256,10 +267,15 @@ describe("the mail of a scheduled brief", () => {
   });
 
   it("never moves a mailbox back, when a held evening brief ends after the morning one", async () => {
-    const s = setup({ google: mailbox([[]]).pull });
-    await briefMailSettled(s.deps, "guardian", await readBriefMail(s.deps, context));
+    const box = mailbox([[]]);
+    const s = setup({ google: box.pull });
     const held = { ...context, slot: "evening" as const, daylightEnd: NOW - HOUR };
-    expect((await readBriefMail(s.deps, held)).next).toMatchObject({ "c-google": { from: NOW } });
+    const evening = await readBriefMail(s.deps, held);
+    const morning = await readBriefMail(s.deps, context);
+    await briefMailSettled(s.deps, "guardian", morning);
+    await briefMailSettled(s.deps, "guardian", evening);
+    await readBriefMail(s.deps, { ...context, now: NOW + HOUR });
+    expect(box.asks.at(-1)?.since).toBe(NOW - 5 * 60_000);
   });
 
   it("reads at most 100 mails and says that there are more", async () => {
