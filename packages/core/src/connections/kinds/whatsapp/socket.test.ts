@@ -38,4 +38,16 @@ describe("readWaWebVersion", () => {
     }).pipe(Effect.provide(TestClock.layer()));
     expect(await whatsappRuntime.runPromise(read)).toBeNull();
   });
+
+  it("sends WhatsApp no trace headers", async () => {
+    let sent: string[] = [];
+    const web = HttpClient.make((request) => {
+      sent = Object.keys(request.headers);
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("")));
+    });
+    await whatsappRuntime.runPromise(
+      readWaWebVersion.pipe(Effect.provideService(HttpClient.HttpClient, web)),
+    );
+    expect(sent.sort()).toEqual(["sec-fetch-site", "user-agent"]);
+  });
 });

@@ -32,6 +32,8 @@ export const readWaWebVersion = Effect.gen(function* () {
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.text),
     Effect.timeout("5 seconds"),
+    // The request poses as a browser, which sends no trace headers.
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
   );
   const revision = text.match(/\\?"client_revision\\?":\s*(\d+)/)?.[1];
   if (!revision) return yield* Effect.fail(new Error("client_revision not found"));
