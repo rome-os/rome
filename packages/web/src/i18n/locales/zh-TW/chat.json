@@ -316,7 +316,28 @@
     "download": "下載",
     "fileDownloadOnly": "這個檔案無法在此顯示，請下載後開啟。",
     "kindChat": "對話",
-    "kindFile": "檔案"
+    "kindFile": "檔案",
+    "createWithFiles_one": "建立連結（含 {{count}} 個檔案）",
+    "createWithFiles_other": "建立連結（含 {{count}} 個檔案）",
+    "filesLabel": "這些訊息裡的檔案",
+    "filesNote": "任何拿到連結的人都能開啟這些檔案此刻的副本。",
+    "filesError": "無法檢查這些訊息裡的檔案。現在建立的連結不會帶任何檔案。",
+    "filesRetry": "重試",
+    "filesChanged": "有檔案在列出後發生了變化，所以沒有建立連結。請檢視清單後重新增立。",
+    "notShared": "未分享",
+    "fileReason": {
+      "memory": "記憶裡的檔案不會分享",
+      "unknown_source": "Rome 無法確定這是哪個檔案的副本",
+      "missing": "檔案已不存在",
+      "too_large": "超過 100 MB",
+      "on_connection": "這個對話裡的檔案不能分享",
+      "outside_projects": "指向專案資料夾之外",
+      "sensitive": "可能含有密碼或金鑰",
+      "folder": "資料夾不能隨連結分享",
+      "not_on_rome": "不在 Rome 的專案檔案裡，例如只在你電腦上的檔案"
+    },
+    "filesUnable_one": "{{count}} 個不能分享",
+    "filesUnable_other": "{{count}} 個不能分享"
   },
   "timeline": {
     "label": "提問時間線"

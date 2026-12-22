@@ -93,6 +93,7 @@
     "GET /api/setups/:cid",
     "GET /api/share/:token",
     "GET /api/share/:token/file",
+    "GET /api/share/:token/files/:fileId",
     "GET /api/share/:token/projects/asset",
     "GET /api/share/:token/projects/asset/:fileName",
     "GET /api/share/:token/projects/download",

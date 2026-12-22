@@ -1,8 +1,9 @@
 // @rstest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/i18n";
-import { createShare, listShares, revokeShare } from "@/lib/chat-api";
+import { createShare, listShareFiles, listShares, revokeShare } from "@/lib/chat-api";
 import { ShareBar } from "./ShareBar";
 
 const placements = [
@@ -18,6 +19,7 @@ rs.mock("@/lib/chat-api", () => ({
   ChatApiError: class extends Error {},
   createShare: rs.fn(),
   getSession: rs.fn(),
+  listShareFiles: rs.fn(),
   listShares: rs.fn(),
   revokeShare: rs.fn(),
 }));
@@ -26,6 +28,7 @@ beforeEach(async () => {
   const api = await import("@/lib/chat-api");
   rs.mocked(api.getSession).mockResolvedValue(null);
   rs.mocked(api.listShares).mockResolvedValue([]);
+  rs.mocked(listShareFiles).mockResolvedValue([]);
   rs.mocked(createShare).mockResolvedValue({ id: "tok", url: "/share/tok", title: "Plan" });
 });
 afterEach(() => {
@@ -33,21 +36,35 @@ afterEach(() => {
   rs.clearAllMocks();
 });
 
+const renderBar = () =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ShareBar sessionId="s" selectedTurnIds={["t1"]} agentName="Flint" onExit={() => {}} />
+    </QueryClientProvider>,
+  );
+
 describe("ShareBar", () => {
   it("includes app tiles but leaves the project workspace out until its owner opts in", async () => {
-    render(<ShareBar sessionId="s" selectedTurnIds={["t1"]} agentName="Flint" onExit={() => {}} />);
+    renderBar();
     const app = screen.getByRole("switch", { name: "Studio" });
     const projects = screen.getByRole("switch", { name: "Project workspace" });
     expect(app.getAttribute("aria-checked")).toBe("true");
     expect(projects.getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByText(/Exposes every file in this project/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+    const create = screen.getByRole("button", { name: "Create link" }) as HTMLButtonElement;
+    // The link waits for the picked turns' files.
+    expect(create.disabled).toBe(true);
+    await waitFor(() => expect(create.disabled).toBe(false));
+    fireEvent.click(create);
     await waitFor(() =>
       expect(createShare).toHaveBeenCalledWith("s", {
         turnIds: ["t1"],
         layout: [placements[0]],
         agentName: "Flint",
+        files: [],
       }),
     );
 
@@ -56,12 +73,39 @@ describe("ShareBar", () => {
     expect(screen.getByText(/Exposes every file in this project/)).toBeTruthy();
   });
 
+  it("carries each linked file until its owner takes it out, and says why one cannot go", async () => {
+    rs.mocked(listShareFiles).mockResolvedValue([
+      { id: "a", name: "plan.md", fileKind: "text", size: 2048, reason: null },
+      { id: "m", name: "notes.md", fileKind: "text", size: null, reason: "memory" },
+      { id: "b", name: "map.png", fileKind: "image", size: 10, reason: null },
+    ]);
+    renderBar();
+    const plan = await screen.findByRole("checkbox", { name: "plan.md" });
+    expect(plan.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("button", { name: "Create link with 2 files" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "notes.md" })).toBeNull();
+    expect(screen.getByText("In Rome's memory, which is never shared")).toBeTruthy();
+
+    fireEvent.click(plan);
+    fireEvent.click(screen.getByRole("button", { name: "Create link with 1 file" }));
+    await waitFor(() =>
+      expect(createShare).toHaveBeenCalledWith("s", expect.objectContaining({ files: ["b"] })),
+    );
+  });
+
+  it("says the link carries no file when they cannot be checked", async () => {
+    rs.mocked(listShareFiles).mockRejectedValue(new Error("down"));
+    renderBar();
+    expect(await screen.findByText(/A link made now carries none/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create link" })).toBeTruthy();
+  });
+
   it("revokes a link only once confirmed", async () => {
     rs.mocked(listShares).mockResolvedValue([
       { id: "old", url: "/share/old", title: "Plan", createdAt: new Date().toISOString() },
     ]);
     rs.mocked(revokeShare).mockResolvedValue(undefined);
-    render(<ShareBar sessionId="s" selectedTurnIds={["t1"]} agentName="Flint" onExit={() => {}} />);
+    renderBar();
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
     const dialog = await screen.findByRole("dialog", { name: "Revoke this link?" });
     expect(revokeShare).not.toHaveBeenCalled();

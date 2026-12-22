@@ -1,7 +1,8 @@
 import { http, HttpResponse } from "msw";
 import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
 import { describeFile } from "@rome/api-types/file-kinds";
-import type { SharedFilePayload } from "@rome/api-types/shares";
+import { fileLinksIn } from "@rome/api-types/chat-file-links";
+import type { ChatShareFile, SharedChatFile, SharedFilePayload } from "@rome/api-types/shares";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 import type { SharedChatPayload } from "@/lib/chat-api";
 import { CONCIERGE_CHAT_ID } from "@/hooks/use-concierge";
@@ -25,6 +26,23 @@ interface MockShare {
 
 let nextToken = 1;
 
+/** The files turns `turnIds` link, by the path a message gives each. The mock has no memory file to share. */
+function filesOf(messages: ChatMessage[], turnIds: ReadonlySet<string>) {
+  const files = new Map<string, ChatShareFile>();
+  for (const message of messages) {
+    if (message.role === "trace" || !message.turnId || !turnIds.has(message.turnId)) continue;
+    for (const { label, file } of fileLinksIn(message.content, window.location.host)) {
+      if (files.has(file)) continue;
+      const own = file.slice(file.lastIndexOf("/") + 1);
+      const name = file.startsWith("/api/") && /\.\w+$/.test(label) ? label : own;
+      const reason = file.startsWith("/memory/") ? ("memory" as const) : null;
+      const size = reason ? null : 48_213;
+      files.set(file, { id: file, name, fileKind: describeFile(name).kind, size, reason });
+    }
+  }
+  return files;
+}
+
 export function shareHandlers(sessions: ChatSession[], transcripts: Record<string, ChatMessage[]>) {
   const shares = new Map<string, MockShare>();
   const save = (
@@ -32,6 +50,7 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
     title: string,
     messages: ChatMessage[],
     agentName: string | undefined,
+    files: SharedChatFile[],
   ) => {
     const id = `mock-share-${nextToken++}`;
     const payload: SharedChatPayload = {
@@ -39,6 +58,7 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
       title,
       snapshot: { mainSessionId: sessionId, messages, traces: {}, agentName },
       layout: [],
+      files,
     };
     shares.set(id, { sessionId, createdAt: new Date().toISOString(), payload });
     return HttpResponse.json({ id, url: `/share/${id}`, title }, { status: 201 });
@@ -179,6 +199,11 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
         { status: existing ? 200 : 201 },
       );
     }),
+    http.post("/api/chat/sessions/:id/share/files", async ({ params, request }) => {
+      const { turnIds = [] } = (await request.json()) as { turnIds?: string[] };
+      const files = filesOf(transcripts[String(params.id)] ?? [], new Set(turnIds));
+      return HttpResponse.json({ files: [...files.values()] });
+    }),
     http.post("/api/chat/sessions/:id/share", async ({ params, request }) => {
       const sessionId = String(params.id);
       const session = sessions.find((s) => s.id === sessionId);
@@ -186,6 +211,7 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
       const body = (await request.json().catch(() => ({}))) as {
         turnIds?: string[];
         agentName?: string;
+        files?: string[];
       };
       const turnIds = new Set(body.turnIds ?? []);
       const messages = (transcripts[sessionId] ?? []).filter(
@@ -197,7 +223,24 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
           { status: 400 },
         );
       }
-      return save(sessionId, session.name, messages, body.agentName?.trim() || undefined);
+      const carried = [...filesOf(messages, turnIds)]
+        .filter(([, file]) => body.files?.includes(file.id))
+        .map(([link, { name, size }], index): SharedChatFile => {
+          const { mimeType, kind } = describeFile(name);
+          return {
+            id: `${index + 1}${name.slice(name.lastIndexOf("."))}`,
+            name,
+            mimeType,
+            fileKind: kind,
+            size: size ?? 0,
+            copiedAt: new Date().toISOString(),
+            links: [link],
+            contentUrl: link.startsWith("/projects/")
+              ? `/api/projects/asset?path=${encodeURIComponent(link.slice(1))}`
+              : link,
+          };
+        });
+      return save(sessionId, session.name, messages, body.agentName?.trim() || undefined, carried);
     }),
     http.get("/api/chat/sessions/:id/shares", ({ params }) =>
       HttpResponse.json(

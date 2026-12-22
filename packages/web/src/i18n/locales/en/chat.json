@@ -316,7 +316,28 @@
     "download": "Download",
     "fileDownloadOnly": "This file can't be shown here. Download it to open it.",
     "kindChat": "Chat",
-    "kindFile": "File"
+    "kindFile": "File",
+    "createWithFiles_one": "Create link with {{count}} file",
+    "createWithFiles_other": "Create link with {{count}} files",
+    "filesLabel": "Files in these messages",
+    "filesNote": "Anyone with the link can open a copy of each file as it is now.",
+    "filesError": "Couldn't check the files in these messages. A link made now carries none.",
+    "filesRetry": "Try again",
+    "filesChanged": "A file changed since it was listed, so no link was made. Check the list and create the link again.",
+    "notShared": "Not shared",
+    "fileReason": {
+      "memory": "In Rome's memory, which is never shared",
+      "unknown_source": "Rome can't tell which file this is a copy of",
+      "missing": "The file is gone",
+      "too_large": "Larger than 100 MB",
+      "on_connection": "Files in this chat can't be shared",
+      "outside_projects": "Leads outside the projects folder",
+      "sensitive": "May hold passwords or keys",
+      "folder": "A folder can't go with the link",
+      "not_on_rome": "Not in Rome's project files, such as a file on your computer"
+    },
+    "filesUnable_one": "{{count}} can't be shared",
+    "filesUnable_other": "{{count}} can't be shared"
   },
   "timeline": {
     "label": "Question timeline"

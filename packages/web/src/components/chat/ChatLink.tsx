@@ -13,6 +13,7 @@ import { ChatMedia, InsideLinkContext } from "./ChatImage";
 import { FileChip } from "./FileChip";
 import { LinkWithPreview, leavesRome } from "./link-preview/LinkPreview";
 import { MemoryFileSheet } from "./MemoryFileSheet";
+import { UnsharedFileLink, useSharedFile } from "./shared-files";
 import { type OutputLinks, useOutputLinks } from "./outputs/chat-outputs";
 import { TaskLink } from "./task-link/TaskLink";
 
@@ -255,6 +256,15 @@ function MemoryLink({
   );
 }
 
+// A new tab, so the reader keeps their place in the shared chat.
+function SharedFileLink({ page, children, title }: MarkdownLinkProps & { page: string }) {
+  return (
+    <a href={page} target="_blank" rel="noopener" title={title} className={MARKDOWN_LINK_CLASS}>
+      {children}
+    </a>
+  );
+}
+
 // A picture inside the link leaves the tap to the link.
 export function ChatLink(props: MarkdownLinkProps) {
   return (
@@ -272,10 +282,14 @@ function ChatLinkTarget(props: MarkdownLinkProps) {
   const eventBus = useWorkspaceEventBus();
   const outputs = useOutputLinks();
   const href = props.href;
+  const shared = useSharedFile(href);
 
   const taskChat = taskChatOfLink(href);
   if (taskChat !== null) return <TaskLink id={taskChat} fallback={linkText(props.children)} />;
   if (parseAssetHref(href)) return <AssetLink {...props} />;
+  // On a share page a file opens the copy the link carries, or says it has none.
+  if (shared === null) return <UnsharedFileLink label={linkText(props.children) || href || ""} />;
+  if (shared) return <SharedFileLink {...props} page={shared.page} />;
 
   if (store && href) {
     const projectsHref = getProjectsRouteHref(href);

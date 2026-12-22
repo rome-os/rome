@@ -1,6 +1,6 @@
-import { lstat } from "node:fs/promises";
-import { Hono, type Handler } from "hono";
-import type { SharedFilePayload } from "@rome/api-types/shares";
+import { lstat, readFile } from "node:fs/promises";
+import { type Context, Hono, type Handler } from "hono";
+import type { SharedChatFile, SharedFilePayload } from "@rome/api-types/shares";
 import {
   createAssetHandler,
   createStreamResponse,
@@ -22,7 +22,14 @@ import { createLogger } from "../../logger.js";
 import { SHARE_ROBOTS } from "../../lib/share-robots.js";
 import type { StoredSharedChat } from "../../webchat/repository.js";
 import type { ApiDeps } from "../deps.js";
-import { parseSharedFile, sharedCopyPath } from "../../webchat/shared-files.js";
+import { thumbnailResponse, thumbnailWidthFor } from "../../assets/thumbnail-response.js";
+import { imageThumbnails } from "../../assets/thumbnails.js";
+import {
+  chatShareCopies,
+  parseSharedFile,
+  type SharedFileSnapshot,
+  sharedCopyPath,
+} from "../../webchat/shared-files.js";
 import { rangeOf } from "./chat-outputs.js";
 
 // Only these open in the browser; anything else, html and svg's scripts
@@ -31,6 +38,85 @@ const INLINE_KINDS = new Set(["image", "video", "audio", "pdf"]);
 const CSP = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'";
 
 const log = createLogger("api:share");
+
+/**
+ * The bytes of `file`, a link's own copy. Never cached, so a link updated or
+ * revoked answers so at the next request. Only what a browser draws without
+ * running anything opens in it; the rest downloads, as on the asset route.
+ */
+async function serveCopy(c: Context, file: SharedFileSnapshot): Promise<Response> {
+  const notFound = () => c.json({ error: "Share not found" }, 404);
+  const path = sharedCopyPath(file);
+  let size: number;
+  try {
+    // lstat: a link planted in the store is never followed.
+    const info = await lstat(path);
+    if (!info.isFile()) return notFound();
+    size = info.size;
+  } catch {
+    return notFound();
+  }
+  const inline = INLINE_KINDS.has(file.fileKind) && c.req.query("download") === undefined;
+  const headers: Record<string, string> = {
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+    "Content-Disposition": encodeContentDispositionFileName(
+      file.name,
+      inline ? "inline" : "attachment",
+    ),
+    "Content-Type": file.mimeType,
+    "X-Content-Type-Options": "nosniff",
+  };
+  // Any policy on a PDF blanks the browser's own viewer.
+  if (file.fileKind !== "pdf") headers["Content-Security-Policy"] = `${CSP}; sandbox`;
+  const asked = rangeOf(c.req.header("range"), size);
+  if (asked === "unsatisfiable") {
+    return new Response(null, {
+      status: 416,
+      headers: { ...headers, "Content-Range": `bytes */${size}` },
+    });
+  }
+  const send = (status: number, extra: Record<string, string>, start?: number, end?: number) =>
+    c.req.method === "HEAD"
+      ? new Response(null, { status, headers: { ...headers, ...extra } })
+      : createStreamResponse(path, status, { ...headers, ...extra }, start, end);
+  const whole = (extra: Record<string, string> = {}) =>
+    send(200, { ...extra, "Content-Length": String(size) });
+  const width = thumbnailWidthFor(c.req.query("w"), file.mimeType);
+  if (width !== null) {
+    return thumbnailResponse({
+      thumbnails: imageThumbnails,
+      source: {
+        identity: `asset\0${file.asset}`,
+        size,
+        mimeType: file.mimeType,
+        read: () => readFile(path),
+      },
+      width,
+      ifNoneMatch: c.req.header("If-None-Match"),
+      headers,
+      original: (etag) => whole({ ETag: etag }),
+    });
+  }
+  if (!asked) return whole();
+  return send(
+    206,
+    {
+      "Content-Length": String(asked.end - asked.start + 1),
+      "Content-Range": `bytes ${asked.start}-${asked.end}/${size}`,
+    },
+    asked.start,
+    asked.end,
+  );
+}
+
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Public, login-free surface for shared chats. The auth edge waves through
@@ -77,63 +163,41 @@ export function shareRoutes(deps: ApiDeps): Hono {
       log.error("shared_chat_parse_failed", { token, error: String(err) });
       return c.json({ error: "Corrupt share" }, 500);
     }
-    return c.json({ id: share.id, kind: "chat", title: share.title, snapshot, layout });
+    const files = chatShareCopies(snapshot).map(
+      ({ asset: _asset, sourceHash: _sourceHash, ...shown }): SharedChatFile => ({
+        ...shown,
+        contentUrl: `/api/share/${encodeURIComponent(token)}/files/${shown.id}`,
+      }),
+    );
+    // The stored copies name files in the asset store, which stay the server's.
+    const { files: _stored, ...shown } = snapshot as { files?: unknown };
+    return c.json({
+      id: share.id,
+      kind: "chat",
+      title: share.title,
+      snapshot: shown,
+      layout,
+      files,
+    });
   });
 
-  // The copy a file link opens. Never cached, so a link updated or revoked
-  // answers so at the next request. Only what a browser draws without running
-  // anything opens in it; the rest downloads, as on the asset route.
+  // The copy a file link opens.
   app.get("/share/:token/file", async (c) => {
-    const notFound = () => c.json({ error: "Share not found" }, 404);
     const share = await deps.webchatRepo.getSharedChat(c.req.param("token"));
     // A link that reads live would read here; every link today reads its copy.
-    if (!share || share.kind !== "file" || share.mode !== "snapshot") return notFound();
-    const file = parseSharedFile(share.snapshot);
-    if (!file) return notFound();
-    const path = sharedCopyPath(file);
-    let size: number;
-    try {
-      // lstat: a link planted in the store is never followed.
-      const info = await lstat(path);
-      if (!info.isFile()) return notFound();
-      size = info.size;
-    } catch {
-      return notFound();
-    }
-    const inline = INLINE_KINDS.has(file.fileKind) && c.req.query("download") === undefined;
-    const headers: Record<string, string> = {
-      "Accept-Ranges": "bytes",
-      "Cache-Control": "no-store",
-      "Content-Disposition": encodeContentDispositionFileName(
-        file.name,
-        inline ? "inline" : "attachment",
-      ),
-      "Content-Type": file.mimeType,
-      "X-Content-Type-Options": "nosniff",
-    };
-    // Any policy on a PDF blanks the browser's own viewer.
-    if (file.fileKind !== "pdf") headers["Content-Security-Policy"] = `${CSP}; sandbox`;
-    const asked = rangeOf(c.req.header("range"), size);
-    if (asked === "unsatisfiable") {
-      return new Response(null, {
-        status: 416,
-        headers: { ...headers, "Content-Range": `bytes */${size}` },
-      });
-    }
-    const send = (status: number, extra: Record<string, string>, start?: number, end?: number) =>
-      c.req.method === "HEAD"
-        ? new Response(null, { status, headers: { ...headers, ...extra } })
-        : createStreamResponse(path, status, { ...headers, ...extra }, start, end);
-    if (!asked) return send(200, { "Content-Length": String(size) });
-    return send(
-      206,
-      {
-        "Content-Length": String(asked.end - asked.start + 1),
-        "Content-Range": `bytes ${asked.start}-${asked.end}/${size}`,
-      },
-      asked.start,
-      asked.end,
-    );
+    const file =
+      share?.kind === "file" && share.mode === "snapshot" ? parseSharedFile(share.snapshot) : null;
+    return file ? serveCopy(c, file) : c.json({ error: "Share not found" }, 404);
+  });
+
+  // One of the files a chat link carries.
+  app.get("/share/:token/files/:fileId", async (c) => {
+    const share = await deps.webchatRepo.getSharedChat(c.req.param("token"));
+    const file =
+      share?.kind === "chat"
+        ? chatShareCopies(parsed(share.snapshot)).find(({ id }) => id === c.req.param("fileId"))
+        : undefined;
+    return file ? serveCopy(c, file) : c.json({ error: "Share not found" }, 404);
   });
 
   // Whether a frozen layout actually shared a projects tile. A chat-only share

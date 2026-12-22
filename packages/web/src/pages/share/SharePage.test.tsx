@@ -6,20 +6,22 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import "@/i18n";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { fetchSharedChat } from "@/lib/chat-api";
+import type { SharedChatFile } from "@rome/api-types/shares";
 import SharePage from "./SharePage";
 
 rs.mock("@/lib/chat-api", () => ({ fetchSharedChat: rs.fn() }));
 const robots = () => document.head.querySelector('meta[name="robots"]')?.getAttribute("content");
 
-const renderAt = (token: string) =>
+const renderAt = (token: string, path = "") =>
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <ThemeProvider>
-        <MemoryRouter initialEntries={[`/share/${token}`]}>
+        <MemoryRouter initialEntries={[`/share/${token}${path}`]}>
           <Routes>
             <Route path="/share/:token" element={<SharePage />} />
+            <Route path="/share/:token/files/:fileId" element={<SharePage />} />
           </Routes>
         </MemoryRouter>
       </ThemeProvider>
@@ -70,6 +72,83 @@ describe("SharePage", () => {
     expect(robots()).toBe("noindex, nofollow");
     page.unmount();
     expect(robots()).toBeUndefined();
+  });
+
+  describe("files the messages link", () => {
+    const picture = "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.png";
+    const carry = (id: string, name: string, fileKind: "image" | "pdf", links: string[]) => ({
+      id,
+      name,
+      fileKind,
+      mimeType: fileKind === "image" ? "image/png" : "application/pdf",
+      size: 2048,
+      copiedAt: "2026-12-22T10:00:00.000Z",
+      links,
+      contentUrl: `/api/share/tok/files/${id}`,
+    });
+    const shareText = (text: string, files?: SharedChatFile[]) =>
+      rs.mocked(fetchSharedChat).mockResolvedValue({
+        id: "tok",
+        title: "Trip",
+        snapshot: {
+          mainSessionId: "s",
+          messages: [
+            {
+              id: "a1",
+              sessionId: "s",
+              turnId: "t1",
+              role: "assistant",
+              content: JSON.stringify([{ type: "text", content: text }]),
+              createdAt: "2026-11-10T10:00:00.000Z",
+            },
+          ],
+          traces: {},
+        },
+        layout: [],
+        files,
+      });
+
+    it("open the copies the link carries, and say when one was not shared", async () => {
+      shareText(
+        `Here: [plan](/projects/trip/%E8%AE%A1%E5%88%92.pdf) and [notes](/memory/notes.md)\n\n![Map](${picture})\n\n![Old](/projects/trip/old.png)`,
+        [
+          carry("1.pdf", "计划.pdf", "pdf", ["/projects/trip/计划.pdf"]),
+          carry("2.png", "map.png", "image", [picture]),
+        ],
+      );
+      renderAt("tok");
+      const plan = await screen.findByRole("link", { name: "plan" });
+      expect(plan.getAttribute("href")).toBe("/share/tok/files/1.pdf");
+      expect(screen.getByAltText("Map").getAttribute("src")).toBe(
+        "/api/share/tok/files/2.png?w=900",
+      );
+      expect(screen.queryByRole("link", { name: /notes/ })).toBeNull();
+      expect(screen.getAllByText(/Not shared/)).toHaveLength(2);
+      expect(screen.queryByAltText("Old")).toBeNull();
+    });
+
+    it("read as not shared on a link made before links carried files", async () => {
+      shareText("[plan](/projects/trip/plan.pdf), [Studio](https://example.com)");
+      renderAt("tok");
+      expect(await screen.findByText(/Not shared/)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "plan" })).toBeNull();
+      expect(screen.getByRole("link", { name: /Studio/ })).toBeTruthy();
+    });
+
+    it("show on a page of their own that leads back to the chat", async () => {
+      shareText("[plan](/projects/trip/plan.pdf)", [
+        carry("1.pdf", "plan.pdf", "pdf", ["/projects/trip/plan.pdf"]),
+      ]);
+      const page = renderAt("tok", "/files/1.pdf");
+      expect(await screen.findByRole("heading", { name: "plan.pdf" })).toBeTruthy();
+      expect(document.querySelector("iframe")?.getAttribute("src")).toBe(
+        "/api/share/tok/files/1.pdf",
+      );
+      expect(screen.getByRole("link", { name: "Trip" }).getAttribute("href")).toBe("/share/tok");
+      page.unmount();
+      renderAt("tok", "/files/9.pdf");
+      expect(await screen.findByText("This shared chat is unavailable")).toBeTruthy();
+    });
   });
 
   it("puts Rome's mark and tagline, linking to Rome's site, in one header", async () => {

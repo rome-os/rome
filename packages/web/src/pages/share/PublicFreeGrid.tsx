@@ -1,6 +1,8 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderKanban, LayoutGrid, MessageSquare } from "lucide-react";
+import type { SharedChatFile } from "@rome/api-types/shares";
+import { SharedFilesContext } from "@/components/chat/shared-files";
 import { PublicChat } from "@/components/chat/PublicChat";
 import { AppWidget } from "@/pages/free/AppWidget";
 import type { WidgetPlacement } from "@/pages/free/use-free-cells";
@@ -18,6 +20,8 @@ interface PublicFreeGridProps {
     messages: ChatMessage[];
     mainSessionId: string;
     agentName?: string;
+    /** The files the link carries. */
+    files: SharedChatFile[];
   };
 }
 
@@ -64,6 +68,7 @@ export function PublicFreeGrid({ placements, token, chat }: PublicFreeGridProps)
     () => [...placements].filter((p) => p.type !== "desktop").sort((a, b) => a.order - b.order),
     [placements],
   );
+  const sharedFiles = useMemo(() => ({ token, files: chat.files }), [token, chat.files]);
   const hasApps = sorted.length > 0;
   // "chat" or a placement id — mobile tab switcher.
   const [mobileTab, setMobileTab] = useState<"chat" | string>("chat");
@@ -115,11 +120,13 @@ export function PublicFreeGrid({ placements, token, chat }: PublicFreeGridProps)
         } ${hasApps && mobileTab !== "chat" ? "max-md:hidden" : ""}`}
       >
         <ShareHeader />
-        <PublicChat
-          messages={chat.messages}
-          mainSessionId={chat.mainSessionId}
-          agentName={chat.agentName}
-        />
+        <SharedFilesContext.Provider value={sharedFiles}>
+          <PublicChat
+            messages={chat.messages}
+            mainSessionId={chat.mainSessionId}
+            agentName={chat.agentName}
+          />
+        </SharedFilesContext.Provider>
       </div>
 
       {/* Apps strip — flush against the chat column on desktop (no sidebar here,

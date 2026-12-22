@@ -316,7 +316,28 @@
     "download": "下载",
     "fileDownloadOnly": "这个文件无法在此显示，请下载后打开。",
     "kindChat": "对话",
-    "kindFile": "文件"
+    "kindFile": "文件",
+    "createWithFiles_one": "创建链接（含 {{count}} 个文件）",
+    "createWithFiles_other": "创建链接（含 {{count}} 个文件）",
+    "filesLabel": "这些消息里的文件",
+    "filesNote": "任何拿到链接的人都能打开这些文件此刻的副本。",
+    "filesError": "无法检查这些消息里的文件。现在创建的链接不会带任何文件。",
+    "filesRetry": "重试",
+    "filesChanged": "有文件在列出后发生了变化，所以没有创建链接。请查看列表后重新创建。",
+    "notShared": "未分享",
+    "fileReason": {
+      "memory": "记忆里的文件不会分享",
+      "unknown_source": "Rome 无法确定这是哪个文件的副本",
+      "missing": "文件已不存在",
+      "too_large": "超过 100 MB",
+      "on_connection": "这个对话里的文件不能分享",
+      "outside_projects": "指向项目文件夹之外",
+      "sensitive": "可能含有密码或密钥",
+      "folder": "文件夹不能随链接分享",
+      "not_on_rome": "不在 Rome 的项目文件里，例如只在你电脑上的文件"
+    },
+    "filesUnable_one": "{{count}} 个不能分享",
+    "filesUnable_other": "{{count}} 个不能分享"
   },
   "timeline": {
     "label": "提问时间线"

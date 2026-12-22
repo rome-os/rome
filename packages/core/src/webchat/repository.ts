@@ -55,7 +55,7 @@ import {
   type ModelSelectionBy,
 } from "../db/schema.js";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { removeSharedCopy } from "./shared-files.js";
+import { removeSharedCopies, sharedCopies } from "./shared-files.js";
 import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
@@ -1521,19 +1521,20 @@ export class WebChatRepository {
     // discoverable via listSharedChatsBySession, so leaving them behind would
     // strand live, unrevokable links once the source chat is gone. Deleting
     // the chat must take its public copies with it.
-    const fileLinks = tx
+    const links = tx
       .select({ id: sharedChats.id, snapshot: sharedChats.snapshot })
       .from(sharedChats)
-      .where(and(inArray(sharedChats.sessionId, ids), eq(sharedChats.kind, "file")))
-      .all();
+      .where(inArray(sharedChats.sessionId, ids))
+      .all()
+      .filter((link) => sharedCopies(link.snapshot).length > 0);
     tx.delete(sharedChats).where(inArray(sharedChats.sessionId, ids)).run();
-    // A file link's copy is its own: it goes once the delete has committed.
-    if (fileLinks.length > 0) setImmediate(() => void this.removeFileLinkCopies(fileLinks));
+    // The copies a link opens are its own: they go once the delete has committed.
+    if (links.length > 0) setImmediate(() => void this.removeLinkCopies(links));
     tx.delete(romeSessions).where(inArray(romeSessions.id, ids)).run();
   }
 
-  /** Deletes the copies of file links `links`, unless their rows are still there. */
-  private async removeFileLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
+  /** Deletes the copies of share links `links`, unless their rows are still there. */
+  private async removeLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
     const kept = new Set(
       (
         await this.db
@@ -1548,7 +1549,7 @@ export class WebChatRepository {
       ).map((row) => row.id),
     );
     for (const link of links) {
-      if (!kept.has(link.id)) await removeSharedCopy(link.snapshot);
+      if (!kept.has(link.id)) await removeSharedCopies(link.snapshot);
     }
   }
 

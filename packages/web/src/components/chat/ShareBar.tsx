@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -18,10 +19,12 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
+import { ShareFileList } from "@/components/chat/ShareFileList";
 import {
   ChatApiError,
   createShare,
   getSession,
+  listShareFiles,
   listShares,
   revokeShare,
   type ShareSummary,
@@ -116,6 +119,36 @@ export function ShareBar({
     });
   }, []);
 
+  // The files the picked turns link. Each starts included. What the owner took
+  // out stays out while they pick more turns.
+  const filesQuery = useQuery({
+    queryKey: ["chat-share-files", sessionId, selectedTurnIds],
+    queryFn: () => listShareFiles(sessionId, selectedTurnIds),
+    enabled: selectedTurnIds.length > 0,
+    placeholderData: keepPreviousData,
+    // A file may have changed or gone since share mode was last open.
+    gcTime: 0,
+  });
+  const files = useMemo(
+    () => (selectedTurnIds.length > 0 ? (filesQuery.data ?? []) : []),
+    [selectedTurnIds.length, filesQuery.data],
+  );
+  const [leftFiles, setLeftFiles] = useState<ReadonlySet<string>>(new Set());
+  const includedFiles = useMemo(
+    () => files.filter((file) => file.reason === null && !leftFiles.has(file.id)).map((f) => f.id),
+    [files, leftFiles],
+  );
+  // Until the list is the picked turns' own, a link could miss a file it should carry.
+  const filesPending = filesQuery.isFetching || filesQuery.isPlaceholderData;
+  const refetchFiles = filesQuery.refetch;
+  const toggleFile = useCallback((id: string) => {
+    setLeftFiles((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+
   const handleCopy = useCallback(
     (url: string) => {
       void copy(url);
@@ -129,12 +162,23 @@ export function ShareBar({
     setError(null);
     try {
       const layout = widgets.filter((w) => selectedWidgets.has(w.id));
-      const result = await createShare(sessionId, { turnIds: selectedTurnIds, layout, agentName });
+      const result = await createShare(sessionId, {
+        turnIds: selectedTurnIds,
+        layout,
+        agentName,
+        files: includedFiles,
+      });
       const url = `${window.location.origin}${result.url}`;
       setCreatedUrl(url);
       handleCopy(url);
       refreshShares();
     } catch (err) {
+      // A file changed since it was listed: no link was made, and the list says why.
+      if (err instanceof ChatApiError && err.status === 422) {
+        setError(t("share.filesChanged"));
+        void refetchFiles();
+        return;
+      }
       setError(
         err instanceof ChatApiError && err.message
           ? err.message
@@ -149,6 +193,8 @@ export function ShareBar({
     agentName,
     selectedWidgets,
     widgets,
+    includedFiles,
+    refetchFiles,
     handleCopy,
     refreshShares,
     t,
@@ -165,7 +211,7 @@ export function ShareBar({
   const count = selectedTurnIds.length;
 
   return (
-    <div className="rounded-16 border border-border bg-surface/95 p-4 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80">
+    <div className="max-h-[calc(var(--rome-viewport-height)-9rem)] overflow-y-auto rounded-16 border border-border bg-surface/95 p-4 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80">
       {/* Header */}
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
@@ -254,14 +300,26 @@ export function ShareBar({
         </div>
       )}
 
+      <ShareFileList
+        files={files}
+        left={leftFiles}
+        onToggle={toggleFile}
+        failed={filesQuery.isError && !filesQuery.isFetching}
+        onRetry={() => void refetchFiles()}
+      />
+
       {/* Create */}
       <Button
         className="mt-4 w-full"
         onClick={() => void handleCreate()}
-        disabled={count === 0 || creating}
+        disabled={count === 0 || creating || filesPending}
       >
         <Link2 data-icon="inline-start" className="size-4" />
-        {creating ? t("share.creating", "Creating…") : t("share.create", "Create link")}
+        {creating
+          ? t("share.creating", "Creating…")
+          : includedFiles.length > 0
+            ? t("share.createWithFiles", { count: includedFiles.length })
+            : t("share.create", "Create link")}
       </Button>
 
       {error && <p className="mt-2 text-ui text-destructive">{error}</p>}

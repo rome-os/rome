@@ -122,7 +122,8 @@ export async function storeAssetBytes(
 // folder: keys, credentials, git internals and databases.
 const SENSITIVE_DIRECTORIES = new Set([".ssh", ".git", ".aws", ".gnupg", ".docker", ".kube"]);
 
-function isSensitiveName(name: string): boolean {
+/** Whether a file named `name` looks like a key, a credential or a database. */
+export function isSensitiveName(name: string): boolean {
   const lower = name.toLowerCase();
   if (lower.endsWith(".pub")) return false;
   return (

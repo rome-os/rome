@@ -138,6 +138,10 @@
       "reason": "Share links: the token in the path is the credential."
     },
     {
+      "route": "GET /api/share/:token/files/:fileId",
+      "reason": "One file of a shared chat, for whoever has its link: only the copies its owner put on the link."
+    },
+    {
       "route": "GET /api/share/:token/projects/tree",
       "reason": "Share links: the token in the path is the credential."
     },

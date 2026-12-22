@@ -15,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import type { ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import type {
+  ChatShareFilesResponse,
   ProjectFileShareState,
+  SharedChatFile,
   ShareLinkSummary,
   SharedFilePayload,
 } from "@rome/api-types/shares";
@@ -450,6 +452,152 @@ describe("File links", () => {
         reason: "on_connection",
       });
       expect((await shareFileAt("projects/demo/report.txt")).status).toBe(422);
+    });
+  });
+
+  describe("carried by a chat link", () => {
+    const say = (id: string, role: string, text: string, turnId = "t1") =>
+      deps.webchatRepo.addMessage(
+        id,
+        "chat-1",
+        role,
+        JSON.stringify([{ type: "text", content: text }]),
+        turnId,
+      );
+    const post = (path: string, body: object) =>
+      manage.request(`/chat/sessions/chat-1/${path}`, {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify(body),
+      });
+    const list = async (turnIds = ["t1"]) =>
+      ((await (await post("share/files", { turnIds })).json()) as ChatShareFilesResponse).files;
+    const shareChat = async (names: string[]) => {
+      const files = (await list()).filter((file) => names.includes(file.name));
+      return post("share", { turnIds: ["t1"], files: files.map((file) => file.id) });
+    };
+    const read = async (token: string) =>
+      (await (await publicApp.request(`/share/${token}`)).json()) as {
+        snapshot: Record<string, unknown>;
+        files: SharedChatFile[];
+      };
+
+    it("lists each linked file of the picked turns once, with why one cannot go along", async () => {
+      const upload = await storeAssetBytes(Buffer.from("png"), "cat.png");
+      writeFileSync(join(getProfileMemoryDir(), "notes.md"), "private");
+      writeFileSync(join(projects, "demo", "credentials.json"), "{}");
+      symlinkSync(join(getProfileMemoryDir(), "notes.md"), join(projects, "demo", "linked.md"));
+      await say("u1", "user", `Look\n\n- File 1: [cat.png](<${upload.url}>)`);
+      await say(
+        "a1",
+        "assistant",
+        [
+          `[Report](/projects/demo/report.txt), [again](${report})`,
+          "[notes](/memory/notes.md) [linked](/projects/demo/linked.md)",
+          "[keys](/projects/demo/credentials.json) [gone](/projects/demo/gone.md)",
+          "[folder](/projects/demo) [mac](/Users/eric/plan.pdf)",
+          "[app](/apps/studio) [web](https://example.com/a.pdf)",
+          "```md\n[code](/projects/demo/code.md)\n```",
+        ].join("\n"),
+      );
+      await say("a2", "assistant", "[later](/projects/demo/later.md)", "t2");
+
+      const files = await list();
+      expect(files.map(({ name, size, reason }) => [name, size, reason])).toEqual([
+        ["cat.png", 3, null],
+        ["report.txt", 11, null],
+        ["notes.md", null, "memory"],
+        ["linked.md", null, "memory"],
+        ["credentials.json", null, "sensitive"],
+        ["gone.md", null, "missing"],
+        ["demo", null, "folder"],
+        ["plan.pdf", null, "not_on_rome"],
+      ]);
+    });
+
+    it("opens the copies without signing in, and never says where they are kept", async () => {
+      const upload = await storeAssetBytes(Buffer.from("png"), "cat.png");
+      await say("u1", "user", `- File 1: [cat.png](<${upload.url}>)`);
+      await say("a1", "assistant", `[Report](/projects/demo/report.txt) [same](${report})`);
+      const created = await shareChat(["cat.png", "report.txt"]);
+      expect(created.status).toBe(201);
+      const token = await tokenOf(created);
+      writeFileSync(report, "second draft");
+
+      const page = await read(token);
+      expect(page.snapshot).not.toHaveProperty("files");
+      expect(page.files.map(({ name, links }) => [name, links])).toEqual([
+        ["cat.png", [upload.url]],
+        ["report.txt", ["/projects/demo/report.txt", report]],
+      ]);
+      for (const name of copies()) {
+        if (!upload.url.endsWith(name)) expect(JSON.stringify(page)).not.toContain(name);
+      }
+      const [picture, text] = page.files;
+      const opened = await publicApp.request(picture.contentUrl.replace("/api", ""));
+      expect(opened.headers.get("Content-Type")).toBe("image/png");
+      expect(opened.headers.get("Cache-Control")).toBe("no-store");
+      expect(await opened.text()).toBe("png");
+      expect(await (await publicApp.request(text.contentUrl.replace("/api", ""))).text()).toBe(
+        "first draft",
+      );
+      expect((await publicApp.request(`/share/${token}/files/9.txt`)).status).toBe(404);
+      expect((await publicApp.request(`/share/${token}/file`)).status).toBe(404);
+      // The file's own link is apart: it has none yet.
+      expect(await outputNamed("report.txt")).toMatchObject({ share: null });
+    });
+
+    it("carries only the files its owner left in, and none a client does not name", async () => {
+      writeFileSync(join(projects, "demo", "other.txt"), "other");
+      await say("a1", "assistant", "[a](/projects/demo/report.txt) [b](/projects/demo/other.txt)");
+      const one = await read(await tokenOf(await shareChat(["other.txt"])));
+      expect(one.files.map((file) => file.name)).toEqual(["other.txt"]);
+      const none = await read(await tokenOf(await post("share", { turnIds: ["t1"] })));
+      expect(none.files).toEqual([]);
+      expect(copies()).toHaveLength(1);
+    });
+
+    it("makes no link and keeps no copy when a file cannot go along any more", async () => {
+      writeFileSync(join(projects, "demo", "other.txt"), "other");
+      await say("a1", "assistant", "[a](/projects/demo/report.txt) [b](/projects/demo/other.txt)");
+      const files = (await list()).map((file) => file.id);
+      rmSync(join(projects, "demo", "other.txt"));
+      const refused = await post("share", { turnIds: ["t1"], files });
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({ reason: "missing", name: "other.txt" });
+      expect(copies()).toEqual([]);
+      expect(await deps.webchatRepo.listSharedChatsBySession("chat-1")).toEqual([]);
+      // A file only another turn links is not one of these.
+      const stranger = await post("share", { turnIds: ["t1"], files: ["nope"] });
+      expect(stranger.status).toBe(422);
+    });
+
+    it("refuses a shown copy of a memory file, and takes one of a project file", async () => {
+      const note = join(getProfileMemoryDir(), "plan.md");
+      writeFileSync(note, "private");
+      const secret = await storeAssetFromPath(note);
+      const shown = await storeAssetFromPath(report);
+      await record("s1", note, secret.url, note);
+      await record("s2", report, shown.url, report);
+      await say("a1", "assistant", `![Plan](${secret.url}) ![Report](${shown.url})`);
+      expect((await list()).map(({ name, reason }) => [name, reason])).toEqual([
+        ["plan.md", "memory"],
+        ["report.txt", null],
+      ]);
+    });
+
+    it("deletes its copies when it is revoked, or its chat is deleted", async () => {
+      await say("a1", "assistant", "[a](/projects/demo/report.txt)");
+      const first = await tokenOf(await shareChat(["report.txt"]));
+      const { contentUrl } = (await read(first)).files[0];
+      await shareChat(["report.txt"]);
+      expect(copies()).toHaveLength(2);
+      await manage.request(`/chat/shares/${first}`, { method: "DELETE" });
+      expect(copies()).toHaveLength(1);
+      expect((await publicApp.request(contentUrl.replace("/api", ""))).status).toBe(404);
+      await deps.webchatRepo.deleteSession("chat-1");
+      await waitFor(() => copies().length === 0);
+      expect(copies()).toEqual([]);
     });
   });
 });

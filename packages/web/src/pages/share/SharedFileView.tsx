@@ -1,29 +1,14 @@
 import type { SharedFilePayload } from "@rome/api-types/shares";
-import { Download, FileText } from "lucide-react";
+import { ArrowLeft, Download, FileText } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { CardBoundary } from "@/components/chat/entries/widget-ui/CardBoundary";
 import Markdown from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { getTextPreviewKind } from "@/lib/file-preview";
+import { sizeLabel } from "@/lib/size-label";
 import { ShareHeader } from "./ShareBranding";
-
-/** `bytes` in the largest unit that keeps it at least 1, in the page's language. */
-function sizeLabel(bytes: number, locale: string): string {
-  const units = ["byte", "kilobyte", "megabyte", "gigabyte"] as const;
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: units[unit],
-    unitDisplay: "short",
-    maximumFractionDigits: unit === 0 ? 0 : 1,
-  }).format(value);
-}
 
 // Markdown builds a tree of elements. Larger documents stay a single text node.
 const MAX_MARKDOWN_BYTES = 128 * 1024;
@@ -46,7 +31,10 @@ async function readText(contentUrl: string, signal: AbortSignal) {
   return text.includes("\0") ? null : { text, size: bytes.byteLength };
 }
 
-function TextPreview({ payload, fallback }: { payload: SharedFilePayload; fallback: ReactNode }) {
+/** A shared file as its page shows it: a file link's, or one a chat link carries. */
+type SharedFileContent = Pick<SharedFilePayload, "file" | "contentUrl">;
+
+function TextPreview({ payload, fallback }: { payload: SharedFileContent; fallback: ReactNode }) {
   const { t } = useTranslation("chat");
   const { contentUrl, file } = payload;
   const [result, setResult] = useState<Awaited<ReturnType<typeof readText>>>();
@@ -88,7 +76,14 @@ function TextPreview({ payload, fallback }: { payload: SharedFilePayload; fallba
   );
 }
 
-export function SharedFileView({ payload }: { payload: SharedFilePayload }) {
+export function SharedFileView({
+  payload,
+  chat,
+}: {
+  payload: SharedFileContent;
+  /** The shared chat the file came with, which the page links back to. */
+  chat?: { page: string; title: string };
+}) {
   const { t, i18n } = useTranslation("chat");
   const { file, contentUrl } = payload;
   const separator = contentUrl.includes("?") ? "&" : "?";
@@ -130,6 +125,15 @@ export function SharedFileView({ payload }: { payload: SharedFilePayload }) {
     <div className="flex min-h-dvh flex-col pb-safe pt-safe">
       <ShareHeader />
       <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 py-6">
+        {chat ? (
+          <Link
+            to={chat.page}
+            className="flex w-fit max-w-full items-center gap-1 rounded-4 text-ui text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/50"
+          >
+            <ArrowLeft className="size-4 shrink-0" aria-hidden />
+            <span className="truncate">{chat.title}</span>
+          </Link>
+        ) : null}
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-title text-foreground" title={file.name}>

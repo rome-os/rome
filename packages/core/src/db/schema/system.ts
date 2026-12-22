@@ -1086,7 +1086,8 @@ export const sharedChats = sqliteTable(
     // JSON ChatShareSnapshot: the selected turns' ChatMessage[] (parent + any
     // handoff child sessions, each tagged with its sessionId) plus per-trace
     // prebuilt TraceSnapshots, so the public renderer needs no app/agent
-    // resolver at read time.
+    // resolver at read time. Its `files` are the copies the link carries
+    // (`ChatShareFileCopy`, webchat/shared-files.ts).
     snapshot: text("snapshot").notNull(),
     // JSON WidgetPlacement[] — the source session's workspace layout, frozen
     // with `type: "desktop"` (browser/noVNC) stripped (it can't be scoped to a

@@ -40,8 +40,11 @@ import type {
 } from "@rome/api-types/sessions";
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import type {
+  ChatShareFile,
+  ChatShareFilesResponse,
   OutputShareResult,
   ProjectFileShareState,
+  SharedChatFile,
   ShareLinkSummary,
   SharedFilePayload,
 } from "@rome/api-types/shares";
@@ -1030,6 +1033,8 @@ export interface SharedChatPayload {
   title: string;
   snapshot: ChatShareSnapshot;
   layout: WidgetPlacement[];
+  /** The files the link carries; absent from servers whose chat links carry none. */
+  files?: SharedChatFile[];
 }
 
 export type ShareSummary = ShareLinkSummary;
@@ -1040,12 +1045,28 @@ export interface CreateShareInput {
   agentName?: string;
   title?: string;
   layout?: WidgetPlacement[];
+  /** The files to carry, by the ids `listShareFiles` gives. */
+  files?: string[];
 }
 
 export interface CreateShareResult {
   id: string;
   url: string;
   title: string;
+}
+
+/** The files turns `turnIds` of a chat link, and which of them a share link may carry. */
+export async function listShareFiles(
+  sessionId: string,
+  turnIds: readonly string[],
+): Promise<ChatShareFile[]> {
+  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}/share/files`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ turnIds }),
+  });
+  return (await jsonOrThrow<ChatShareFilesResponse>(res)).files;
 }
 
 export async function createShare(

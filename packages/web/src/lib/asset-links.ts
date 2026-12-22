@@ -67,7 +67,7 @@ export function splitUploadLines(text: string): { text: string; uploads: UploadL
 
 const ASSET_SRC = /^\/api\/(?:(?:projects|memory)\/asset(?:[/?]|$)|assets\/)/;
 // A shared page's files resize too, but are not this instance's own pictures.
-const SHARED_ASSET_SRC = /^\/api\/share\/[^/?#]+\/projects\/asset(?:[/?]|$)/;
+const SHARED_ASSET_SRC = /^\/api\/share\/[^/?#]+\/(?:projects\/asset(?:[/?]|$)|files\/)/;
 
 /** `src` as a path on this instance, when it is one: relative, or absolute on this origin. */
 function instancePath(src: string): string | null {
