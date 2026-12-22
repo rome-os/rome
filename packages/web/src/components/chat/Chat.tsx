@@ -770,7 +770,8 @@ export function Chat({
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
     DEFAULT_LARGE_MODEL_SELECTION;
-  // Counts model picks, so an answer to one a newer pick replaced is ignored.
+  // Counts model picks and Back to default, so an answer or a read that a
+  // newer one replaced is ignored.
   const pickGeneration = useRef(0);
   // Settles once the latest pick has been answered and applied.
   const pickSettled = useRef<Promise<void>>(Promise.resolve());
@@ -811,6 +812,7 @@ export function Chat({
   // selector reads Auto and the hint goes.
   const followedDefault = useCallback(
     (session: ChatSession) => {
+      pickGeneration.current += 1;
       applySession(session);
       setPickedModel(null);
     },
@@ -3005,9 +3007,10 @@ export function Chat({
     // that overlaps a model pick would put back what the pick replaced.
     let current = true;
     void (async () => {
-      await pickSettled.current;
-      if (!current) return;
+      // A newer pick's own answer says what this read would.
       const pick = pickGeneration.current;
+      await pickSettled.current;
+      if (!current || pick !== pickGeneration.current) return;
       const session = await readSession(mainSessionId).catch(() => null);
       if (current && session && pick === pickGeneration.current) applySession(session);
     })();

@@ -2334,6 +2334,81 @@ describe("Chat turn stream lifecycle", () => {
       fetched.mockRestore();
     });
 
+    /** A pinned chat whose picks and reads answer when the test says so. */
+    const pinnedChatServer = () => {
+      const applySession = rs.fn();
+      mockUseSessionIdentity.mockReturnValue({
+        sessionName: null,
+        pinnedAgentMention: null,
+        archivedAt: null,
+        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        pinnedModel: {
+          by: "owner",
+          providerId: "anthropic",
+          selection: "anthropic/claude-sonnet-5-5",
+          model: "claude-sonnet-5-5",
+        },
+        applySession,
+      });
+      const answerPicks: (() => void)[] = [];
+      const answerReads: (() => void)[] = [];
+      const held = (answers: (() => void)[], nextModel: string) =>
+        new Promise<Response>((resolve) => {
+          answers.push(() => resolve(Response.json({ id: "session-1", nextModel })));
+        });
+      const fetched = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+        url: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        if (init?.method === "PATCH") return held(answerPicks, `pick ${answerPicks.length + 1}`);
+        if (String(url).endsWith("/model/follow-default")) {
+          return Response.json({ id: "session-1", nextModel: "followed" });
+        }
+        if (String(url) === "/api/chat/sessions/session-1") return held(answerReads, "read");
+        throw new TypeError("not served here");
+      }) as typeof fetch);
+      const applied = () => applySession.mock.calls.map(([session]) => session.nextModel);
+      return { answerPicks, answerReads, applied, restore: () => fetched.mockRestore() };
+    };
+
+    it("drops the turn's read of the chat when Back to default answers first", async () => {
+      const { answerReads, applied, restore } = pinnedChatServer();
+      rs.mocked(openTurnStream).mockImplementationOnce(async () => doneStream());
+      renderChat(<Chat sessionId="session-1" />);
+      await waitFor(() => expect(answerReads).toHaveLength(1));
+      fireEvent.click(screen.getByRole("button", { name: "pinnedHint.backToDefault" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "pinnedHint.backToDefault" }));
+      await waitFor(() => expect(applied()).toEqual(["followed"]));
+      await act(async () => answerReads[0]!());
+      expect(applied()).toEqual(["followed"]);
+      restore();
+    });
+
+    it("drops the turn's read of the chat when another pick starts while it waits for one", async () => {
+      const { answerPicks, answerReads, applied, restore } = pinnedChatServer();
+      let endTurn!: () => void;
+      rs.mocked(openTurnStream).mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          endTurn = resolve;
+        });
+        return doneStream();
+      });
+      renderChat(<Chat sessionId="session-1" />);
+      await waitFor(() => expect(endTurn).toBeDefined());
+      fireEvent.click(screen.getByTestId("pick-auto"));
+      await act(async () => endTurn());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      fireEvent.click(screen.getByTestId("pick-auto"));
+      await waitFor(() => expect(answerPicks).toHaveLength(2));
+      await act(async () => answerPicks[0]!());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(answerReads).toEqual([]);
+      await act(async () => answerPicks[1]!());
+      await waitFor(() => expect(applied()).toEqual(["pick 2"]));
+      restore();
+    });
+
     const droppingStreams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const droppingStream = () =>
       new Response(
