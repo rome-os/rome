@@ -7,35 +7,27 @@ import { settled } from "../../actor/talker.js";
 import type { Message } from "../../message.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import { Api } from "telegram";
+import { Api, type TelegramClient } from "telegram";
+import {
+  type ApiCredentials,
+  signInWithPassword,
+  type UserPasswordAuthParams,
+} from "telegram/client/auth.js";
 import { returnBigInt } from "telegram/Helpers.js";
 import { telegramUserLogin, TelegramUserAdapter } from "./telegram-user.js";
 
-// The GramJS client is the process edge: its signInWithPassword call shape is
-// the outbound contract under test (onError returning false tells GramJS not
-// to retry a static password). The interactive login (telegramUserLogin) runs
-// over a fake client here, so nothing dials Telegram. The login
-// writes nothing to disk (the connected account is the setup coroutine's
-// terminal return, not a persisted row), so a rejected 2FA
-// password rejects with the GramJS error and never yields an account.
-
-type PasswordCallbacks = {
-  password: () => Promise<string>;
-  onError: (err: Error) => Promise<boolean>;
-};
+// The login runs GramJS's own password loop over a client that dials nothing,
+// so a wrong password ends as it does with Telegram.
 
 describe("TelegramUserLogin.submitPassword", () => {
-  it("does not retry a static 2FA password after GramJS rejects it", async () => {
-    const passwordError = new Error("PASSWORD_HASH_INVALID");
-    let onErrorResult: unknown;
+  it("asks Telegram once about a wrong 2FA password", async () => {
+    const invoke = rs.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      throw new Error("PASSWORD_HASH_INVALID");
+    });
     const client = {
-      signInWithPassword: rs
-        .fn()
-        .mockImplementation(async (_config: unknown, callbacks: PasswordCallbacks) => {
-          expect(await callbacks.password()).toBe("bad-password");
-          onErrorResult = await callbacks.onError(passwordError);
-          throw passwordError;
-        }),
+      signInWithPassword: (app: ApiCredentials, params: UserPasswordAuthParams) =>
+        signInWithPassword({ invoke } as unknown as TelegramClient, app, params),
     };
 
     const login = telegramUserLogin(
@@ -47,9 +39,7 @@ describe("TelegramUserLogin.submitPassword", () => {
     await expect(Effect.runPromise(login.submitPassword("bad-password"))).rejects.toMatchObject({
       message: "PASSWORD_HASH_INVALID",
     });
-
-    expect(onErrorResult).toBe(false);
-    expect(client.signInWithPassword).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
 
