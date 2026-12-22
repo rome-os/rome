@@ -290,7 +290,7 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
         error =
           err instanceof CredentialRejected
             ? "LINE didn't accept this Channel ID and secret."
-            : `LINE didn't answer (${describe(err)}).`;
+            : describe(err);
       }
     }
   };
