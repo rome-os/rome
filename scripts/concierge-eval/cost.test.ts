@@ -20,7 +20,7 @@ const turn = (over: Partial<CostRow>): CostRow => ({
 
 describe("turnUsd", () => {
   it("prices each token kind at Rome's rates", () => {
-    // Opus 5.5: $5 input, $25 output, cache read 0.1x, cache write 1.25x per million.
+    // Opus 5: $5 input, $25 output, cache read 0.1x, cache write 1.25x per million.
     const usd = turnUsd(
       turn({ input: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, output: 1_000_000 }),
     );

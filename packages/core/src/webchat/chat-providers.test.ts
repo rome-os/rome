@@ -205,6 +205,19 @@ describe("the model a kept chat stays on", () => {
     expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
   });
 
+  it("keeps the strength of a retired model its session last ran on another provider", async () => {
+    const { providers, row } = await setup({
+      lastModel: { plain: { providerId: "openai", model: "gpt-5.6-luna" } },
+    });
+    await providers.beforeDefaultChange({
+      from: "anthropic",
+      to: "openai",
+      by: "guardian",
+      moveExisting: false,
+    });
+    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
+  });
+
   it("is its agent's tier when the session never ran a model", async () => {
     const fast = await setup({ lastModel: {}, tier: "medium" });
     expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-6");
