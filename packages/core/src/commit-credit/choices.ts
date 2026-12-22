@@ -30,7 +30,8 @@ export interface CommitCreditChoices {
   decline(personId: string): Promise<void>;
   /** Forgets a never: Rome asks again before their next commit. */
   undecline(personId: string): Promise<void>;
-  /** Records that the person took their GitHub account away. */
+  /** Records that the person took their GitHub account away, and forgets
+   *  that Rome told them where no card shows. */
   markRemoved(personId: string): Promise<void>;
   /** Forgets a never and a removal, as when the person shows their GitHub account. */
   linked(personId: string): Promise<void>;
@@ -72,7 +73,12 @@ export function commitCreditChoices(
       change((stored) => ({ ...stored, declined: without(stored.declined, personId) }));
     },
     async markRemoved(personId) {
-      change((stored) => ({ ...stored, removed: adding(stored.removed, personId) }));
+      // Told once more where no card shows, too.
+      change((stored) => ({
+        ...stored,
+        removed: adding(stored.removed, personId),
+        asked: without(stored.asked, personId),
+      }));
     },
     async linked(personId) {
       change((stored) => ({

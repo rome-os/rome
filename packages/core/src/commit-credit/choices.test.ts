@@ -34,8 +34,11 @@ describe("commit credit choices", () => {
 
   it("tells a removed account from a never, and forgets both on a link", async () => {
     const choices = commitCreditChoices(memorySettings());
+    expect(await choices.markAsked("mei")).toBe(false);
     await choices.markRemoved("mei");
     expect(await choices.removed("mei")).toBe(true);
+    // Told again where no card shows.
+    expect(await choices.markAsked("mei")).toBe(false);
     expect(await choices.declined("mei")).toBe(false);
     await choices.decline("lin");
     expect(await choices.removed("lin")).toBe(false);
