@@ -139,28 +139,28 @@ private final class HeldAnimators {
         try await exercise(y: 440, count: 25, width: 834)
     }
 
-    @Test func aLongAgentRowSurvivesTheActualTwoCollectionHandoff() async throws {
+    @Test func aLongAgentRowKeepsItsPlaceInTheHandoff() async throws {
         try await exercise(y: 440, count: 25, width: 390, agent: true, longRows: true)
     }
 
-    @Test func wideAgentRoleKeepsItsOwnLiveBubble() async throws {
+    @Test func aWideAgentRowKeepsItsPlaceInTheHandoff() async throws {
         try await exercise(y: 440, count: 25, width: 834, agent: true)
     }
 
-    @Test func reducedMotionKeepsOneLivePresentationWithoutGeometricMotion() async throws {
+    @Test func reducedMotionOnlyFades() async throws {
         try await exercise(y: 440, count: 8, width: 390, reduced: true)
     }
 
     @Test(arguments: [CGFloat(180), CGFloat(440), CGFloat(660)], [8, 25])
-    func agentRoleSharesTheSameContentAtBothEdges(y: CGFloat, count: Int) async throws {
+    func agentRowsKeepTheirPlaceAtBothEdges(y: CGFloat, count: Int) async throws {
         try await exercise(y: y, count: count, width: 390, agent: true)
     }
 
-    @Test func closingDuringEntryReversesLiveContentWhileTheReadIsPending() async throws {
+    @Test func closingDuringEntryTurnsTheRowsBackWhileTheReadIsPending() async throws {
         try await exercise(y: 440, count: 8, width: 390, interrupted: true)
     }
 
-    @Test func pinnedFooterBelongsOnlyToMainAndFadesWithItsCollection() async throws {
+    @Test func pinnedFooterStaysWithTheChatsList() async throws {
         try await exercise(y: 440, count: 8, width: 390, pinned: true)
     }
 
@@ -222,23 +222,13 @@ private final class HeldAnimators {
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil; window.windowScene = nil }
         try await until("the main transcript and composer to mount") {
-            guard let main = list(host.view, "transcript"), !main.visibleCells.isEmpty, store.focusPosition.surface != nil else { return false }
+            guard let main = list(host.view, "transcript"), !main.visibleCells.isEmpty else { return false }
             return descendants(host.view).contains { $0 is PastingTextView }
         }
         let mainList = try #require(list(host.view, "transcript"))
         try await settled("the main transcript") { [mainList.contentOffset.y, mainList.contentSize.height] }
         if pinned {
             #expect(descendants(mainList).contains { $0.accessibilityIdentifier == "transcript.footer" }, "Require a real main footer cell before testing its visibility")
-            let footer = try #require(mainList.visibleCells.first { $0.accessibilityIdentifier == "transcript.footer" })
-            let surface = try #require(store.focusPosition.surface)
-            let point = footer.convert(CGPoint(x: footer.bounds.midX, y: footer.bounds.midY), to: surface)
-            let hit = try #require(surface.hitTest(point, with: nil))
-            #expect(hit === footer || hit.isDescendant(of: footer), "The common bubble surface must not swallow the incoming main footer's button")
-            #expect(mainList.panGestureRecognizer.view === mainList, "The footer keeps the same native collection pan, not a dead drag region")
-            store.focusPosition.layout()
-            #expect(mainList.panGestureRecognizer.view === mainList, "Layout while dragging the footer must not move its recognizer away")
-            _ = surface.hitTest(CGPoint(x: 3, y: 3), with: nil)
-            #expect(mainList.panGestureRecognizer.view === surface, "A subsequent list-surface touch restores the existing native input scope")
         }
         let input = try #require(descendants(host.view).compactMap { $0 as? PastingTextView }.first)
         try await settled("the empty composer") { input.convert(input.bounds, to: nil) }
@@ -301,94 +291,45 @@ private final class HeldAnimators {
         var release: CheckedContinuation<Void, Never>?
         backend.duringThreadFetch = { await withCheckedContinuation { release = $0 } }
         let opening = Task { await store.openThread(from: target, row: row.id, original: root) }
-        let originals = Dictionary(descendants(mainList).compactMap { view -> (String, UIView)? in
-            guard let slot = view as? TranscriptContentSlot, slot.isCurrent,
-                  slot.held.view.window != nil, slot.held.view.alpha > 0.01,
-                  let surface = store.focusPosition.surface,
-                  slot.held.view.frame.intersects(surface.bounds) else { return nil }
-            return (slot.held.id, slot.held.view)
-        }, uniquingKeysWith: { first, _ in first })
-        #expect(originals[row.id] != nil)
-        func markers(_ root: UIView) -> [UIView] {
-            descendants(root).filter { String(describing: type(of: $0)) == "ThreadFocusBubbleMarker" }
-        }
-        let originalMarkers = originals.mapValues(markers)
-        let pressedMarkers = try #require(originalMarkers[row.id])
-        #expect(pressedMarkers.count == 1 && pressedMarkers[0].window != nil, "Require a genuinely mounted live source bubble")
         var samples = 0
         var movingRows = Set<String>()
         var directions: [String: Set<Int>] = [:]
-        var sawPictures = false
-        var fadingMain = Set<String>()
+        func opacity(_ view: UIView) -> Float { view.layer.presentation()?.opacity ?? Float(view.alpha) }
+        /// The rows a list draws now, by id: where each shows, and where it rests.
+        func drawn(_ list: UICollectionView?) -> [String: (shown: CGFloat, rest: CGFloat)] {
+            guard let list, opacity(list) > 0.01 else { return [:] }
+            var rows: [String: (shown: CGFloat, rest: CGFloat)] = [:]
+            for case let cell as TranscriptCell in list.visibleCells where cell.gap != nil && opacity(cell.contentView) > 0.01 {
+                let glide = cell.contentView.layer.presentation()?.affineTransform().ty ?? cell.contentView.transform.ty
+                rows[cell.accessibilityIdentifier ?? ""] = (cell.contentTop + glide, cell.contentTop)
+            }
+            return rows
+        }
         func sample(_ phase: String, picture: Bool = false) throws {
             let focusList = list(host.view, "reply-chain-transcript")
             if pinned {
-                #expect(!descendants(focusList ?? UIView()).contains { $0.accessibilityIdentifier == "transcript.footer" }, "The focused collection never owns the main pinned hint")
-                let opacity = mainList.layer.presentation()?.opacity ?? Float(mainList.alpha)
-                if opacity > 0.01 && opacity < 0.99 { fadingMain.insert(phase) }
+                #expect(!descendants(focusList ?? UIView()).contains { $0.accessibilityIdentifier == "transcript.footer" }, "The chain never shows the chat's pinned hint")
                 let footer = try #require(mainList.visibleCells.first { $0.accessibilityIdentifier == "transcript.footer" })
                 let actualFooter = footer.convert(footer.bounds, to: nil)
                 let expectedFooter = try #require(footerFrame)
-                #expect(abs(actualFooter.minY - expectedFooter.minY) < 0.000001 && actualFooter.minX == expectedFooter.minX && actualFooter.size == expectedFooter.size, "The visible main footer fades at its own position, never jumps into a focused row")
-            }
-            let surface = store.focusPosition.surface
-            let pictures = surface?.subviews ?? []
-            func shownFrame(_ view: UIView) -> CGRect {
-                // A live layer can still have its PREVIOUS parent in the
-                // presentation tree until this transaction is displayed.
-                // Convert between presentation trees, not their local frames.
-                if let shown = view.layer.presentation(), let root = surface?.layer.presentation() {
-                    return shown.convert(shown.bounds, to: root)
-                }
-                return view.frame
-            }
-            let slots = descendants(host.view).compactMap { $0 as? TranscriptContentSlot }
-            for slot in slots {
-                if slot.isCurrent {
-                    var parent: UIView? = slot
-                    while let view = parent {
-                        if let cell = view as? UICollectionViewCell {
-                            #expect(cell.accessibilityIdentifier == slot.held.id, "Stable message/part identity, never positional neighbor pairing")
-                            break
-                        }
-                        parent = view.superview
-                    }
-                }
-                if let original = originals[slot.held.id] {
-                    #expect(slot.held.view === original, "Same live hosted object across both collections, never a screenshot or replacement")
-                    let before = originalMarkers[slot.held.id] ?? []
-                    let after = markers(slot.held.view)
-                    #expect(before.count == after.count && zip(before, after).allSatisfy { $0 === $1 }, "The actual rendered bubble \(slot.held.id) subtree remains mounted (\(before.count)→\(after.count)), not just the outer hosting view")
-                }
-            }
-            let liveViews = slots.map(\.held.view)
-            for id in Set(slots.map(\.held.id)) {
-                #expect(Set(liveViews.filter { $0.accessibilityIdentifier == "shared-content/\(id)" }.map(ObjectIdentifier.init)).count == 1, "One presentation per stable message/part identity")
+                #expect(abs(actualFooter.minY - expectedFooter.minY) < 0.001 && actualFooter.size == expectedFooter.size, "The chat's footer blurs in place")
             }
             if store.threadFocus != nil {
                 #expect(!descendants(host.view).contains { $0.accessibilityIdentifier == "transcript-back-to-bottom" && $0.window != nil }, "No button during entry/focused/inverse, not only after settling")
             }
-            let visiblePictures = pictures.filter { ($0.layer.presentation()?.opacity ?? Float($0.alpha)) > 0.01 && shownFrame($0).intersects(surface?.bounds ?? .zero) }
-            #expect(!visiblePictures.isEmpty, "Actual live content, not an empty retained list: \(phase)")
-            for picture in visiblePictures {
-                #expect(slots.contains { $0.held.view === picture }, "Surface shows the actual hosted content, never a bitmap/snapshot or replacement copy")
-                if abs(shownFrame(picture).minY - picture.frame.minY) > 0.5 {
-                    movingRows.insert(picture.accessibilityIdentifier ?? "")
-                    directions[phase, default: []].insert(picture.frame.minY > shownFrame(picture).minY ? 1 : -1)
-                }
-                if let id = picture.accessibilityIdentifier?.replacingOccurrences(of: "shared-content/", with: "").split(separator: ":").first.map(String.init),
-                   allIDs.contains(id), !chainIDs.contains(id) {
-                    #expect(abs(shownFrame(picture).minY - picture.frame.minY) < 0.5, "Unmatched rows fade at their own position")
-                }
-                if picture.accessibilityIdentifier == "shared-content/\(row.id)" {
-                    let frame = shownFrame(picture)
-                    let actual = surface!.convert(frame, to: nil).minY
-                    #expect(abs(actual - pressedY) < 1, "Pinned live content \(phase): \(actual) vs \(pressedY)")
-                }
+            let chat = drawn(mainList), chain = drawn(focusList)
+            #expect(!chat.isEmpty || !chain.isEmpty, "Never an empty screen: \(phase)")
+            for (id, place) in chat { #expect(place.shown == place.rest, "The chat's own rows never move: \(id)") }
+            // Only a row that fades between the two may show in both.
+            for (id, place) in chain where abs(place.shown - place.rest) > 0.5 {
+                #expect(chat[id] == nil, "A gliding row \(id) shows once")
+                movingRows.insert(id)
+                directions[phase, default: []].insert(place.rest > place.shown ? 1 : -1)
             }
-            if !pictures.isEmpty { sawPictures = true }
+            let pressed = try #require((chain[row.id] ?? chat[row.id])?.shown, "The pressed row always shows")
+            #expect(abs(pressed - pressedY) < 1, "The pressed row stays \(phase): \(pressed) vs \(pressedY)")
             // A picture of the held midpoint, for a reader of the test report.
-            if picture && width == 390 && y == 440 && (count == 25 || pinned) && (!pinned || fadingMain.contains(phase)) {
+            if picture && width == 390 && y == 440 && count == 25 {
                 let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                     window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
                 }
@@ -411,16 +352,18 @@ private final class HeldAnimators {
         await Task.yield()
         try sample("open")
         let entry = try await animators.next(after: 0)
-        #expect((entry.timingParameters?.timingCurveType == .spring) == !reduced, "Bubbles glide on a spring; Reduce Motion only fades")
+        #expect((entry.timingParameters?.timingCurveType == .spring) == !reduced, "Rows glide on a spring; Reduce Motion only fades")
         if interrupted {
             try await step(entry, "open", through: [0, 0.25])
             store.closeThread(); store.closeThread()
             let close = try await animators.next(after: 1)
-            try await step(close, "close", through: [0, 0.25, 0.5, 0.75])
-            animators.finish(close)
-            try await until("the interrupted focus to close") { store.threadFocus == nil && mainList.alpha == 1 }
+            #expect(entry.state == .active, "The close joins the opening, so the rows turn back without a stop")
+            // The two add up only while both run.
+            entry.startAnimation()
+            close.startAnimation()
+            try await until("the interrupted focus to close") { store.threadFocus == nil && drawn(mainList)[row.id] != nil }
             try sample("close")
-            #expect(animators.all.count == 2, "Closing during entry reverses the one handoff, never starts a third")
+            #expect(animators.all.count == 2, "Closing twice during entry starts one close")
             #expect(store.threadFocus == nil && mainList.alpha == 1)
             #expect(mainList.contentOffset == originalOffset)
             #expect(abs(try bubbleY(mainList, store: store, row: row.id) - pressedY) < 1)
@@ -438,12 +381,10 @@ private final class HeldAnimators {
         #expect(focus.initial == .loading && focused.alpha == 1)
         if pinned {
             #expect(PinnedHint.text(store.chatSession) == "On ChatGPT")
-            #expect(mainList.alpha == 0, "Collection-owned main footer stays hidden throughout focus")
         }
-        let surface = try #require(store.focusPosition.surface)
-        let surfaceRect = surface.convert(surface.bounds, to: nil)
-        let listRect = focused.convert(focused.bounds, to: nil)
-        #expect(abs(surfaceRect.minY - listRect.minY) < 0.001 && abs(surfaceRect.maxY - listRect.maxY) < 0.001 && abs(surfaceRect.width - listRect.width) < 0.001, "Live presentation clipping matches only the transcript viewport")
+        let backdropShown = store.focusPosition.backdrop.shown
+        #expect(backdropShown && mainList.alpha == 1, "The chat stays behind the chain, blurred")
+        #expect(Set(drawn(mainList).keys).isDisjoint(with: focus.transcript.rows.map(\.id)), "The chat hides its copies of the chain's rows")
         #expect(backend.threadReads.count == 1 && focus.transcript.message(missing) == nil)
         let focusedY = try bubbleY(focused, store: focus.transcript, row: row.id)
         #expect(abs(focusedY - pressedY) < 1, "Focused \(focusedY), pressed \(pressedY), wanted \(String(describing: focus.bubbleY))")
@@ -475,6 +416,7 @@ private final class HeldAnimators {
         let hydratedY = try bubbleY(focused, store: focus.transcript, row: readingRow)
         #expect(abs(hydratedY - readingY) < 1, "Hydration preserves CURRENT reading row \(readingRow): \(readingY) → \(hydratedY)")
         #expect(store.focusPosition.handoffs == 1 && !store.focusPosition.transitioning, "Hydration starts no second animation")
+        #expect(Set(drawn(mainList).keys).isDisjoint(with: focus.transcript.rows.map(\.id)), "Rows the read added are hidden in the chat too")
         if pinned {
             for follows in [true, false] {
                 backend.chatSessionRead = ChatSession(id: "concierge", name: "", followsDefault: follows, pinnedModel: follows ? nil : .init(by: "kept", providerId: "openai"))
@@ -483,7 +425,7 @@ private final class HeldAnimators {
                     mainList.visibleCells.contains { $0.accessibilityIdentifier == "transcript.footer" } != follows
                 }
                 try await settled("the focused list") { [focused.contentOffset.y, focused.contentSize.height] }
-                #expect(mainList.alpha == 0 && focused.alpha == 1, "A footer update belongs to the hidden main collection, never to focus")
+                #expect(focused.alpha == 1)
                 #expect(abs(try bubbleY(focused, store: focus.transcript, row: readingRow) - readingY) < 1, "Changing the main footer cannot move the current focused reading anchor")
                 #expect(mainList.contentOffset == originalOffset)
                 #expect(input.convert(input.bounds, to: nil) == inputFrame)
@@ -510,25 +452,63 @@ private final class HeldAnimators {
         #expect(input.placeholder == String(localized: "Message"))
         #expect(input.convert(input.bounds, to: nil) == inputFrame)
         #expect(descendants(host.view).compactMap { $0 as? PastingTextView }.first === input)
-        #expect(sawPictures, "The same hosted content must actually travel through the common layer")
-        if pinned {
-            #expect(fadingMain == ["open", "close"], "The main footer fades with its own list in both directions, never hard-pops at handoff")
-        }
+        #expect(!store.focusPosition.backdrop.shown)
+        #expect(mainList.visibleCells.allSatisfy { $0.contentView.alpha == 1 && $0.contentView.transform.isIdentity }, "The chat draws all its rows again")
         if reduced {
             #expect(movingRows.isEmpty, "Reduce Motion changes opacity, not message geometry")
         } else if !UIAccessibility.isReduceMotionEnabled {
             if y == 440 && count == 25 {
                 #expect(!movingRows.isEmpty, "Visible matching bubbles actually move toward their own frames")
-                let inverse = directions["open"].map { Set($0.map { -$0 }) }
-                #expect(directions["close"] == inverse, "Exit reverses the matched geometry, not a common upward fade")
+                #expect(directions["close"] == directions["open"], "Closing takes each row back to the side it came from")
             }
         }
     }
 
+    /// Details opened in the chat are open in the chain too, so the row has
+    /// one height in both and lands where it left.
+    @Test func openedDetailsShowInBothLists() async throws {
+        let pick = "```element_pick\napp: \"Safari\"\nlabel: \"Compare plans\"\nurl: \"https://acme.com/plans\"\n```"
+        let backend = FakeBackend()
+        backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
+        backend.stored = (0..<6).map { index in
+            ChatMessage(id: "m\(index)", sessionId: "concierge", role: index.isMultiple(of: 2) ? "user" : "assistant", content: index == 3 ? "Which plan?\n\n\(pick)" : "Message \(index)", createdAt: String(format: "2026-11-22T10:%02d:00Z", index), chatThreadId: index == 2 ? "m2" : "m0")
+        }
+        backend.threadPages["open"] = ThreadPage(messages: backend.stored.filter { $0.chatThreadId == "m0" }, hasOlder: false, hasNewer: false)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "rcf-details-\(UUID().uuidString)")
+        let workspace = Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "test", drafts: DraftStore(root: directory.appending(path: "Drafts"), instance: "test"))
+        defer { workspace.stop(); try? FileManager.default.removeItem(at: directory) }
+        await workspace.openConcierge()
+        await workspace.concierge.reload()
+        let store = workspace.concierge
+        let host = UIHostingController(rootView: ChatScreen(workspace: workspace, shell: ShellActions()).environment(AppModel()))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil; window.windowScene = nil }
+        let row = try #require(store.rows.first { $0.ownMessageId == "m3" })
+        func cell(_ identifier: String) -> TranscriptCell? {
+            list(host.view, identifier)?.visibleCells.first { $0.accessibilityIdentifier == row.id } as? TranscriptCell
+        }
+        func height(_ identifier: String) -> CGFloat? { cell(identifier).map { $0.bounds.height - ($0.gap?() ?? 0) } }
+        try await until("the chat to show the pick") { height("transcript") != nil }
+        try await settled("the chat") { height("transcript") }
+        let folded = try #require(height("transcript"))
+        let kept = try #require(store.focusPosition.kept)
+        kept.opened(row: row.id, part: "pick Compare plans Safari · acme.com", at: false).isOpen = true
+        try await until("the pick to open") { (height("transcript") ?? 0) > folded + 20 }
+        try await settled("the open pick") { height("transcript") }
+        let opened = try #require(height("transcript"))
+        await store.openThread(from: "m3", row: row.id, original: "m0")
+        try await until("the chain to open") { store.focusPosition.handoffs == 1 && !store.focusPosition.transitioning }
+        #expect(abs(try #require(height("reply-chain-transcript")) - opened) < 0.5)
+    }
+
     /// The same chat on screen twice, as when the shell fades out while a
-    /// new one fades in: the newest owns the shared rows, the old one never
-    /// takes them back, and the old one leaving keeps the new surface.
-    @Test func aSecondCopyOfTheChatTakesTheSharedRowsAndKeepsThem() async throws {
+    /// new one fades in: a chain opens over the newest, also once the old
+    /// one has left.
+    @Test func aChainOpensOverTheNewestCopyOfTheChat() async throws {
         let backend = FakeBackend()
         backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
         backend.stored = (0..<12).map { index in
@@ -549,21 +529,18 @@ private final class HeldAnimators {
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil; window.windowScene = nil }
         func lists() -> [UICollectionView] { descendants(host.view).compactMap { $0.accessibilityIdentifier == "transcript" ? $0 as? UICollectionView : nil } }
-        try await until("the first copy to mount") { lists().count == 1 && !(lists().first?.visibleCells.isEmpty ?? true) && store.focusPosition.surface != nil }
+        try await until("the first copy to mount") { lists().count == 1 && !(lists().first?.visibleCells.isEmpty ?? true) }
         let old = try #require(lists().first)
-        let oldSurface = try #require(store.focusPosition.surface)
         copies.new = true
-        try await until("the second copy to mount") { lists().count == 2 && store.focusPosition.surface !== oldSurface }
+        try await until("the second copy to mount") { lists().count == 2 }
         let new = try #require(lists().first { $0 !== old })
         try await settled("both copies") { [old.contentOffset.y, new.contentOffset.y, new.contentSize.height] }
-        #expect(store.focusPosition.main === new, "The newest copy owns the shared rows")
-        let surface = try #require(store.focusPosition.surface)
+        #expect(store.focusPosition.main === new, "The newest copy is the chat's list")
         copies.old = false
         try await until("the old copy to go") { lists().count == 1 }
         try await settled("the new copy") { [new.contentOffset.y, new.contentSize.height] }
         #expect(store.focusPosition.main === new)
-        #expect(store.focusPosition.surface === surface && surface.window != nil, "The old copy leaving keeps the new surface")
-        #expect(surface.subviews.contains { $0.alpha > 0 }, "The new copy still shows its rows")
+        #expect(!new.visibleCells.isEmpty)
     }
 
 }

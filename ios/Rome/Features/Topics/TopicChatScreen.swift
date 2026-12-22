@@ -235,8 +235,8 @@ struct TopicChatScreen: View {
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
         } else if let store, store.loaded {
-            TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
-                SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
+            TranscriptList(store: store, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
+                ConciergeListRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
             }
                         .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
             .threadFocus(store: store, tasks: workspace.taskChats, composerFocused: composerFocused)
