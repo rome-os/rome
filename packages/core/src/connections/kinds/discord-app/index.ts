@@ -4,6 +4,7 @@
 
 import type { KindMount } from "../../kind-mount.js";
 import { createDiscordAppDescriptor, type DiscordAppDescriptorDeps } from "./descriptor.js";
+import { runDiscordApp } from "./run.js";
 import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 
 export { romeCloudDiscordApp } from "./worker.js";
@@ -29,7 +30,7 @@ export function discordApp(
     }),
     installations: async () =>
       deps.isOn()
-        ? (await deps.cloud.bindings()).servers.flatMap((server) =>
+        ? (await runDiscordApp(deps.cloud.bindings())).servers.flatMap((server) =>
             server.installationId ? [{ id: server.installationId, name: server.serverName }] : [],
           )
         : [],

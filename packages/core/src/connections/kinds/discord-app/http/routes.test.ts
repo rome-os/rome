@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { DiscordAppCloud } from "../worker.js";
-import { DiscordAppRefused } from "../worker.js";
+import { Effect } from "effect";
+import { DiscordAppUnreachable, refusal } from "../errors.js";
 import { discordApp } from "../index.js";
 import { discordAppRoutes } from "./routes.js";
 
@@ -10,22 +11,28 @@ type Deps = Parameters<typeof discordAppRoutes>[0];
 
 function fakeCloud(over: Partial<DiscordAppCloud> = {}): DiscordAppCloud {
   return {
-    bindings: async () => ({
-      servers: [
-        { serverId: "5", serverName: "Lab", createdAt: 1, installationId: "inst-5" },
-        { serverId: "6", serverName: "Old", createdAt: 1 },
-      ],
-      users: [{ userId: "7", createdAt: 2 }],
-    }),
-    servers: async () => [
-      { id: "5", name: "Lab renamed", icon: "https://cdn.discordapp.com/icons/5/h.png?size=96" },
-    ],
-    installUrl: async (byAccountId?: string) =>
-      `https://discord.com/oauth2/authorize${byAccountId ? `?by=${byAccountId}` : ""}`,
-    removeServer: async () => ({ removed: true, left: false }),
-    accountLinkUrl: async ({ personId, byAccountId }: { personId: string; byAccountId?: string }) =>
-      `https://discord.com/oauth2/authorize?person=${personId}&by=${byAccountId ?? ""}`,
-    removeUser: async () => ({ removed: true }),
+    bindings: () =>
+      Effect.succeed({
+        servers: [
+          { serverId: "5", serverName: "Lab", createdAt: 1, installationId: "inst-5" },
+          { serverId: "6", serverName: "Old", createdAt: 1 },
+        ],
+        users: [{ userId: "7", createdAt: 2 }],
+      }),
+    servers: () =>
+      Effect.succeed([
+        { id: "5", name: "Lab renamed", icon: "https://cdn.discordapp.com/icons/5/h.png?size=96" },
+      ]),
+    installUrl: (byAccountId?: string) =>
+      Effect.succeed(
+        `https://discord.com/oauth2/authorize${byAccountId ? `?by=${byAccountId}` : ""}`,
+      ),
+    removeServer: () => Effect.succeed({ removed: true, left: false }),
+    accountLinkUrl: ({ personId, byAccountId }: { personId: string; byAccountId?: string }) =>
+      Effect.succeed(
+        `https://discord.com/oauth2/authorize?person=${personId}&by=${byAccountId ?? ""}`,
+      ),
+    removeUser: () => Effect.succeed({ removed: true }),
     ...over,
   } as DiscordAppCloud;
 }
@@ -83,9 +90,7 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
 
   it("still lists the servers, with stored names and no icons, when Discord can't say", async () => {
     const response = await app({
-      servers: async () => {
-        throw new DiscordAppRefused("http_503", "Discord is unavailable right now.", 503);
-      },
+      servers: () => Effect.fail(refusal("http_503", 503)),
     }).request("/connections/discord-app/servers");
     expect(((await response.json()) as { servers: unknown[] }).servers[0]).toEqual({
       serverId: "5",
@@ -125,16 +130,12 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
     });
     expect(crossSite.status).toBe(403);
     const down = await app({
-      bindings: async () => {
-        throw new DiscordAppRefused(
-          "discord_unavailable",
-          "Discord is unavailable right now.",
-          503,
-        );
-      },
+      bindings: () => Effect.fail(refusal("discord_unavailable", 503)),
     }).request("/connections/discord-app/servers");
     expect(down.status).toBe(502);
-    expect(await down.json()).toMatchObject({ error: "Discord is unavailable right now." });
+    expect(await down.json()).toMatchObject({
+      error: "Discord is unavailable right now. Try again later.",
+    });
   });
 });
 
@@ -149,16 +150,14 @@ describe("each person's own Discord account, for Settings → Team", () => {
       members: { "mei@example.test": { userId: "8", name: "Mei", avatarUrl: null } },
     });
     const elsewhere = await app({
-      bindings: async () => ({ servers: [], users: [{ userId: "8", createdAt: 1 }] }),
+      bindings: () => Effect.succeed({ servers: [], users: [{ userId: "8", createdAt: 1 }] }),
     }).request("/connections/discord-app/team");
     expect(((await elsewhere.json()) as { directHere: unknown }).directHere).toBe(false);
   });
 
   it("says nothing of direct messages when the Worker can't say or the bot is off", async () => {
     const down = await app({
-      bindings: async () => {
-        throw new DiscordAppRefused("http_503", "Discord is unavailable right now.", 503);
-      },
+      bindings: () => Effect.fail(refusal("http_503", 503)),
     }).request("/connections/discord-app/team");
     expect(((await down.json()) as { directHere: unknown }).directHere).toBeNull();
     const off = await app({}, { isOn: () => false }).request("/connections/discord-app/team");
@@ -194,10 +193,11 @@ describe("each person's own Discord account, for Settings → Team", () => {
     const steps: string[] = [];
     const response = await app(
       {
-        removeUser: async (userId: string) => {
-          steps.push(`stop ${userId}`);
-          return { removed: true };
-        },
+        removeUser: (userId: string) =>
+          Effect.sync(() => {
+            steps.push(`stop ${userId}`);
+            return { removed: true };
+          }),
       },
       {
         accounts: {
@@ -218,9 +218,7 @@ describe("each person's own Discord account, for Settings → Team", () => {
     let forgot = false;
     const response = await app(
       {
-        removeUser: async () => {
-          throw new DiscordAppRefused("http_503", "Discord is unavailable right now.", 503);
-        },
+        removeUser: () => Effect.fail(refusal("http_503", 503)),
       },
       {
         accounts: {
@@ -249,9 +247,8 @@ describe("each person's own Discord account, for Settings → Team", () => {
   it("fails to name the installations when Rome Cloud cannot say", async () => {
     const down = discordApp({
       ...routesDeps({
-        bindings: async () => {
-          throw new Error("Rome Cloud is down");
-        },
+        bindings: () =>
+          Effect.fail(new DiscordAppUnreachable({ message: "Rome Cloud is down", cause: null })),
       }),
       depositUrl: async () => null,
     });
