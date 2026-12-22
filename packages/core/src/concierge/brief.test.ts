@@ -240,8 +240,8 @@ describe("brief publication validation", () => {
   });
   it("asks scheduled briefs for only what matters and immediate mail for only what cannot wait", () => {
     const morning = briefPrompt([pool[0]!], context);
-    expect(morning).toContain("a digest of the items below");
-    expect(morning).toContain("When unsure whether they would act on it, leave it out");
+    expect(morning).toContain("from the items below");
+    expect(morning).toContain("only what is important to them and keep it short");
     expect(morning).not.toContain("overall picture");
     const now = briefPrompt([pool[0]!], { ...context, slot: "now" });
     expect(now).toContain("nothing when they already know or it can wait");
