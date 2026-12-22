@@ -74,9 +74,8 @@ export class FollowBatcher {
   /** Call after an event is stored. */
   arm(): void {
     if (this.timer || this.flushing || this.stopped) return;
-    const oldest = this.deps.oldest();
-    if (oldest === null) return;
-    const at = Math.max(oldest + BATCH_WINDOW_MS, this.notBefore);
+    const at = this.dueAt();
+    if (at === null) return;
     // The batch serves every owner, so it runs as no one's session actor.
     this.timer = withoutSessionActor(() =>
       setTimeout(() => void this.run(), Math.max(0, at - this.deps.now())),
@@ -87,6 +86,18 @@ export class FollowBatcher {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+  }
+
+  /** When the next batch closes, or null when nothing waits. An inbox that cannot be read is asked again a batch later. */
+  private dueAt(): number | null {
+    let oldest: number | null;
+    try {
+      oldest = this.deps.oldest();
+    } catch (error) {
+      log.warn("follow inbox could not be read", { error: message(error) });
+      oldest = this.deps.now();
+    }
+    return oldest === null ? null : Math.max(oldest + BATCH_WINDOW_MS, this.notBefore);
   }
 
   private async run(): Promise<void> {

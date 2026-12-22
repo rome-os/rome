@@ -1078,6 +1078,7 @@ export function startConciergeFollowing(
     for (const part of chunks(fresh, MAX_EVENTS_PER_TRIAGE)) await triageRun(owner, part);
   };
 
+  let stopped = false;
   const triageRun = async (owner: ConciergeOwner, rows: InboxRow[]) => {
     const events = rows.map((row) => row.event as unknown as FollowEvent);
     const stored = await readStored();
@@ -1119,6 +1120,8 @@ export function startConciergeFollowing(
       now: guardianNow(now(), timezone),
     };
     const result = await runTriage(deps.agentRunner, input, { record: deps.triageRecord });
+    // The shutdown closes the model under a running triage: its events wait for the next boot.
+    if (result.error && stopped) throw new Error(`stopped during triage: ${result.error}`);
     if (result.error)
       log.warn("triage failed; its events go to the digest", {
         events: events.length,
@@ -2472,6 +2475,7 @@ export function startConciergeFollowing(
   delivery.deliverIn(BOOT_DELIVERY_DELAY_MS);
 
   return () => {
+    stopped = true;
     clearTimeout(firstReconcile);
     clearInterval(reconcileTimer);
     batcher.stop();

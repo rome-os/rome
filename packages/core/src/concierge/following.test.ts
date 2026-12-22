@@ -2909,6 +2909,29 @@ describe("always-on mail collector", () => {
       s.stop();
     });
 
+    it("triages again a batch whose model the shutdown closed", async () => {
+      let closeModel = (_: Error) => {};
+      const before = setup({
+        ...options,
+        triageHeld: new Promise((_, reject) => {
+          closeModel = reject;
+        }),
+      });
+      await before.following().follow({ source: "google" });
+      await deliver(before, "m1");
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      before.crash();
+      closeModel(new Error("Rome is shutting down"));
+      await rs.advanceTimersByTimeAsync(0);
+      expect(await before.items.owedToDigest()).toEqual([]);
+
+      const s = setup({ ...options, after: before });
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      expect(s.triaged).toEqual([["m1"]]);
+      expect(s.turns.join().match(/line for m1/g)).toHaveLength(1);
+      s.stop();
+    });
+
     it("takes a mail delivered again after it, told, ignored or still waiting, without triaging it twice", async () => {
       const before = setup(options);
       await before.following().follow({ source: "google" });

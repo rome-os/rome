@@ -50,10 +50,13 @@ describe("FollowBatcher", () => {
   /** An inbox in memory: what waits, and each batch taken. */
   const setup = (waiting: number[] = []) => {
     const batches: number[][] = [];
-    const fail = { on: false };
+    const fail = { on: false, read: false };
     const batcher = new FollowBatcher({
       now: () => Date.now(),
-      oldest: () => waiting[0] ?? null,
+      oldest: () => {
+        if (fail.read) throw new Error("disk I/O error");
+        return waiting[0] ?? null;
+      },
       flush: async () => {
         batches.push([...waiting]);
         if (fail.on) throw new Error("no such table");
@@ -109,6 +112,17 @@ describe("FollowBatcher", () => {
     expect(s.batches.at(-1)).toHaveLength(2);
     await rs.advanceTimersByTimeAsync(HOUR_MS);
     expect(s.batches).toHaveLength(8);
+  });
+
+  it("tries again when the inbox itself cannot be read", async () => {
+    const s = setup();
+    s.receive();
+    s.fail.on = s.fail.read = true;
+    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
+    expect(s.batches).toHaveLength(1);
+    s.fail.on = s.fail.read = false;
+    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
+    expect(s.batches).toHaveLength(2);
   });
 
   it("picks up what waited out a restart once the boot delay ends", async () => {
