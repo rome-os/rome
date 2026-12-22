@@ -29,7 +29,9 @@ export class MailWatches implements MailWatchStore {
       .run();
   }
 
+  /** The old watch goes too, or the next boot would adopt it again. */
   remove(kind: MailKind): void {
+    this.db.delete(settings).where(eq(settings.key, OLD_MAIL_WATCH_KEYS[kind])).run();
     this.db.delete(watchState).where(of(kind)).run();
   }
 

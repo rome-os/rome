@@ -2,9 +2,12 @@
 // new inbox mail read from the mailbox's history. Rome Cloud's Google gateway is
 // told of a change by Pub/Sub (rome-cloud docs/google-gateway.md).
 
+import { createLogger } from "../../logger.js";
 import type { MailChanges, MailWatchKind } from "../mail-watch.js";
 import { PullFailed } from "../pull.js";
 import { GMAIL_READ_SCOPE } from "./api.js";
+
+const log = createLogger("gmail-watch");
 
 const BASE = "/gmail/v1/users/me";
 /** As many as Gmail gives at once. */
@@ -50,6 +53,7 @@ export const gmailWatch: MailWatchKind<Position> = {
         // https://developers.google.com/workspace/gmail/api/guides/sync#limitations
         const profile = await read(`${BASE}/profile`);
         if (!profile.data.historyId) throw new PullFailed("Gmail", profile.status);
+        log.warn("gmail history too old to read; reading from now on");
         yield { mails: [], position: { historyId: String(profile.data.historyId) } };
         return;
       }

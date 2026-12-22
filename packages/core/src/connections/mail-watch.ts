@@ -321,7 +321,11 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     inTurn(async () => {
       if (!started) return;
       try {
-        await subscribe();
+        // A gateway that cannot renew may announce nothing either, so the read matters more then.
+        await subscribe().catch((error: unknown) => {
+          if (error instanceof Refused && error.gone) throw error;
+          log.warn("mail watch not renewed", { kind, error: messageOf(error) });
+        });
         await readNew();
       } catch (error) {
         const state = stateOf();
@@ -330,7 +334,7 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
           await stopAtGateway(state.mailbox);
           store.remove(kind);
           claim();
-        } else log.warn("mail watch not renewed", { kind, error: messageOf(error) });
+        } else log.warn("mail not read", { kind, error: messageOf(error) });
       }
     });
 

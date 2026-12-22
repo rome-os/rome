@@ -54,7 +54,7 @@ describe("retired sources", () => {
   it("keeps a retired source's events reaching a defer", () => {
     for (const { source, events } of EVENT_ADAPTERS)
       for (const event of events)
-        expect(adapterForEvent(event.replace("*", "workflow_run"))?.source).toBe(source);
+        expect(adapterForEvent(event.replaceAll("*", "workflow_run"))?.source).toBe(source);
   });
 });
 

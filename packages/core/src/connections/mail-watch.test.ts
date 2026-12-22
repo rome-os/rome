@@ -383,7 +383,7 @@ describe("a check", () => {
     expect(s.fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the watch of a broken connection, and one the gateway did not renew", async () => {
+  it("keeps the watch of a broken connection, and reads on when the gateway did not renew it", async () => {
     const broken = setup({ kept: kept(), state: "broken" });
     broken.watch.start();
     await broken.watch.check();
@@ -393,7 +393,7 @@ describe("a check", () => {
     s.gateway.answer = { ok: false, status: 502, body: null };
     s.watch.start();
     await s.watch.check();
-    expect(s.kept()).toEqual(kept());
+    expect(s.kept()).toEqual(kept({ position: { historyId: "15" } }));
   });
 
   it("stops the former mailbox when another is connected, and starts there from now", async () => {

@@ -56,6 +56,19 @@ it("takes over Gmail's watch where the Connector stopped, once", () => {
   ).toContain("gmailWatches");
 });
 
+it("does not take over again a watch that was removed", () => {
+  set("gmailWatches", [
+    { emailAddress: "mei@example.com", depositUrl: URL, depositSecret: SECRET },
+  ]);
+  connectorSet("googleHistory", {
+    "mei@example.com": { historyId: "42", connectionId: "google-1" },
+  });
+  watches.adopt("google");
+  watches.remove("google");
+  watches.adopt("google");
+  expect(watches.get("google")).toBeUndefined();
+});
+
 it("takes over Outlook's watch with its subscription, delta tokens and floor", () => {
   const subscription = {
     subscriptionId: "sub-1",
