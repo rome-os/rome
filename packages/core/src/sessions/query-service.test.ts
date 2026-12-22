@@ -307,6 +307,59 @@ describe("SessionQueryService", () => {
     ]);
   });
 
+  // Building a formatter costs far more than formatting a date with one.
+  it("builds as many date formatters for many runs as for one", async () => {
+    const formattersFor = async (runCount: number) => {
+      for (let index = 0; index < runCount; index++) {
+        testDb.db
+          .insert(romeAgentMessages)
+          .values({
+            id: `run-${runCount}-${index}`,
+            sessionId: "busy",
+            role: "trace",
+            content: "[]",
+            turnId: `turn-${runCount}-${index}`,
+            createdAt: new Date(Date.now() - (index + 1) * 36e5),
+          })
+          .run();
+      }
+      let built = 0;
+      // A proxy, since a spy's instances are not real formatters.
+      const original = Intl.DateTimeFormat;
+      Intl.DateTimeFormat = new Proxy(original, {
+        construct(target, args) {
+          built++;
+          return Reflect.construct(target, args);
+        },
+      });
+      try {
+        const metrics = await service.queryMetrics({
+          scope: { time: { kind: "preset", value: "7d" }, timeZone: "America/Los_Angeles" },
+          projections: [{ id: "trend", groupBy: "app", interval: "day", rankBy: "runs" }],
+        });
+        return { built, runs: metrics.totals.runCount };
+      } finally {
+        Intl.DateTimeFormat = original;
+      }
+    };
+    testDb.db
+      .insert(romeSessions)
+      .values({
+        id: "busy",
+        name: "Busy",
+        type: "subagent",
+        createdAt: new Date(0),
+        activityAt: new Date(0),
+      })
+      .run();
+
+    const one = await formattersFor(1);
+    const many = await formattersFor(20);
+
+    expect([one.runs, many.runs]).toEqual([1, 21]);
+    expect(many.built).toBe(one.built);
+  });
+
   it("builds display titles from the local part of canonical agent ids", async () => {
     await webchat.ensureRomeSession({
       id: "canonical-agent-session",

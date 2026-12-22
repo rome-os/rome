@@ -3022,6 +3022,27 @@ describe("WebChatRepository", () => {
     expect(sum("costUsd")).toBeCloseTo(totals.totalCostUsd);
   });
 
+  // Parsing the terminal blocks is most of what the Projects page waits for.
+  it("reads the terminal blocks once for the totals, the month and the days", async () => {
+    const client = (testDb.db as unknown as { $client: { prepare(sql: string): unknown } }).$client;
+    const prepare = client.prepare.bind(client);
+    const statements: string[] = [];
+    client.prepare = (text: string) => {
+      statements.push(text);
+      return prepare(text);
+    };
+    try {
+      await repo.getUsageTotals({
+        dayRanges: [{ date: "2030-03-05", start: new Date(0), end: new Date(86_400_000) }],
+        monthStart: new Date(0),
+      });
+    } finally {
+      client.prepare = prepare;
+    }
+
+    expect(statements.filter((text) => text.includes("rome_agent_trace_blocks"))).toHaveLength(1);
+  });
+
   describe("turn feedback", () => {
     beforeEach(async () => {
       await repo.createSession("sess-fb", "Feedback Session");

@@ -235,26 +235,31 @@ function sessionDisplayTitle(session: SessionRow, owner: RomeSessionOwner): stri
   return clean(session.name) ?? `Chat ${shortIdentifier(session.id)}`;
 }
 
-function localDateParts(date: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+type LocalDateParts = { year: string; month: string; day: string; hour: string };
+
+/** Reads dates in `timeZone`. Building the formatter costs far more than using it, so a caller
+ *  that reads many dates keeps one reader. */
+function localDateReader(timeZone: string): (date: Date) => LocalDateParts {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(date);
-  const read = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "00";
-  return { year: read("year"), month: read("month"), day: read("day"), hour: read("hour") };
+  });
+  return (date) => {
+    const parts = formatter.formatToParts(date);
+    const read = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((part) => part.type === type)?.value ?? "00";
+    return { year: read("year"), month: read("month"), day: read("day"), hour: read("hour") };
+  };
 }
 
 function bucketKey(
-  date: Date,
+  { year, month, day, hour }: LocalDateParts,
   interval: Exclude<SessionMetricsInterval, "none" | "auto">,
-  timeZone: string,
 ) {
-  const { year, month, day, hour } = localDateParts(date, timeZone);
   if (interval === "hour") return `${year}-${month}-${day}T${hour}:00`;
   const localDay = `${year}-${month}-${day}`;
   if (interval === "day") return localDay;
@@ -629,6 +634,7 @@ export class SessionQueryService {
       null,
     );
     const interval = effectiveInterval(request.interval, scope.from, scope.to, earliest);
+    const readLocalDate = localDateReader(scope.timeZone);
     const bucketAccumulators = new Map<
       string,
       { total: MetricsAccumulator; groups: Map<string, MetricsAccumulator> }
@@ -639,7 +645,7 @@ export class SessionQueryService {
       appendAggregate(group.accumulator, run);
       totalsByKey.set(meta.key, group);
       if (interval !== "none") {
-        const key = bucketKey(run.createdAt, interval, scope.timeZone);
+        const key = bucketKey(readLocalDate(run.createdAt), interval);
         const bucket = bucketAccumulators.get(key) ?? {
           total: emptyAccumulator(),
           groups: new Map(),
@@ -694,7 +700,7 @@ export class SessionQueryService {
       if (start) {
         const step = interval === "hour" ? 36e5 : interval === "day" ? 864e5 : 7 * 864e5;
         for (let cursor = start.getTime(); cursor <= scope.to.getTime(); cursor += step) {
-          bucketKeys.add(bucketKey(new Date(cursor), interval, scope.timeZone));
+          bucketKeys.add(bucketKey(readLocalDate(new Date(cursor)), interval));
         }
       }
     }

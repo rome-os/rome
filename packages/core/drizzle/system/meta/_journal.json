@@ -1324,6 +1324,13 @@
       "when": 1797972968573,
       "tag": "0189_drop_follow_routines",
       "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "6",
+      "when": 1797977467223,
+      "tag": "0190_routine_runs_latest_index",
+      "breakpoints": true
     }
   ]
 }

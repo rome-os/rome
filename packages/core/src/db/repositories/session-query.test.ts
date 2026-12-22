@@ -156,6 +156,51 @@ describe("SessionQueryRepository", () => {
         ),
       ).toEqual({ webchat: 1, telegram: 4, null: 1 });
     });
+
+    it("takes the page, the total and the facets from one read of the runs", async () => {
+      seeded();
+      const client = (testDb.db as unknown as { $client: { prepare(sql: string): unknown } })
+        .$client;
+      const prepare = client.prepare.bind(client);
+      const statements: string[] = [];
+      client.prepare = (text: string) => {
+        statements.push(text);
+        return prepare(text);
+      };
+      const read = async () =>
+        new SessionQueryRepository(testDb.db).querySessionPage({
+          scope: { from: null, to: new Date(10_000_000) },
+          sort: { field: "activity", direction: "desc" },
+          offset: 2,
+          limit: 2,
+        });
+      let result: Awaited<ReturnType<typeof read>>;
+      try {
+        result = await read();
+      } finally {
+        client.prepare = prepare;
+      }
+
+      // All six were active at the same time, so the id orders them.
+      expect(result.rows.map((row) => [row.id, row.messageCount])).toEqual([
+        ["stray", 1],
+        ["group", 1],
+      ]);
+      expect(result.total).toBe(6);
+      expect(result.facets).toEqual({
+        types: [
+          { value: "channel", count: 4 },
+          { value: "subagent", count: 1 },
+          { value: "webchat", count: 1 },
+        ],
+        platforms: [
+          { value: null, count: 1 },
+          { value: "telegram", count: 4 },
+          { value: "webchat", count: 1 },
+        ],
+      });
+      expect(statements.filter((text) => text.includes("session_query_run_stats"))).toHaveLength(1);
+    });
   });
 
   describe("counting messages from Chats", () => {
