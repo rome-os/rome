@@ -35,10 +35,12 @@ export async function directMessageNames(
   );
   const names = new Map<string, string>();
   partners.forEach(({ id, chatId, platform, accountId }, i) => {
-    // A channel that knew no name for a sender recorded the account's id.
+    // A channel that knew no name for a sender recorded the account's id. A
+    // direct message has no threads, and saying so lets the page index answer
+    // from the newest line instead of reading the whole chat.
     const [shown] = db.all<{ name: string }>(sql`
       SELECT "sender_name" AS "name" FROM "chat_messages"
-      WHERE "chat_id" = ${chatId} AND "sender_account_id" = ${accountId}
+      WHERE "chat_id" = ${chatId} AND "thread_id" IS NULL AND "sender_account_id" = ${accountId}
         AND trim("sender_name") NOT IN ('', ${accountId})
       ORDER BY "said_at" DESC, "id" DESC LIMIT 1
     `);
