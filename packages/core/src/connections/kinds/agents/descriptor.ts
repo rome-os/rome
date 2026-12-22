@@ -31,6 +31,7 @@ import {
 } from "./rome-cloud-agents.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { catchFailure } from "../../catch-failure.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -247,7 +248,7 @@ const poll = Effect.fnUntraced(function* (
         failures = 0;
         return taken >= POLL_PAGE_SIZE ? 0 : POLL_INTERVAL_MS;
       }),
-      Effect.catch((error) =>
+      catchFailure((error) =>
         Effect.gen(function* () {
           if (error instanceof Disconnected) return yield* Effect.fail(error);
           // Only a token Cloud refuses everywhere is rejected. One the agents
@@ -258,7 +259,10 @@ const poll = Effect.fnUntraced(function* (
           }
           failures++;
           const retryInMs = Math.min(POLL_INTERVAL_MS * 2 ** failures, MAX_BACKOFF_MS);
-          log.warn("Agent message poll failed", { error: error.message, retryInMs });
+          log.warn("Agent message poll failed", {
+            error: error instanceof Error ? error.message : String(error),
+            retryInMs,
+          });
           return retryInMs;
         }),
       ),
