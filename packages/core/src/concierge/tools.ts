@@ -2940,8 +2940,8 @@ export async function buildConciergeTools(
           // Gmail and Outlook by their mail.
           const named = connectors.filter((entry) => entry.label.toLowerCase() === lower);
           // Where Rome's own connection and a Composio toolkit share a name
-          // (Notion), the one not yet working is the one to connect, Rome's own
-          // first: following Notion still needs the toolkit once Rome's works.
+          // (LinkedIn), the one not yet working is the one to connect, Rome's own
+          // first.
           const byService = connectors.filter(
             (entry) =>
               entry.service === wanted ||

@@ -93,9 +93,9 @@ describe("the chat a routine works for", () => {
   it("stays none for a shared routine, even made in a chat's turn", async () => {
     const id = await inChat("chat-a", () =>
       repo.create({
-        name: "Digest",
+        name: "Daily briefs",
         trigger: DAILY,
-        actionName: "core:concierge_digest",
+        actionName: "core:concierge_brief",
         args: {},
         chatId: null,
       }),

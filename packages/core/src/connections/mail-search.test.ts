@@ -5,6 +5,7 @@ import { gmailUsageOf } from "./gmail/usage.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
 import { createOutlookActor } from "./outlook/api.js";
 import type { ConnectionRegistry } from "./registry.js";
+import { acting } from "./test-fixtures.js";
 
 const HOUR = 3_600_000;
 const credential = { material: { accessToken: "test-token" }, expiresAt: "never" as const };
@@ -91,9 +92,9 @@ function run(name: string, args: Record<string, unknown>) {
     {
       id: gmailId,
       connectionKind: "google",
-      act: createGmailActor(credential, { connectionId: gmailId }),
+      act: acting(createGmailActor(credential, { connectionId: gmailId })),
     },
-    { id: "outlook", connectionKind: "microsoft", act: createOutlookActor(credential) },
+    { id: "outlook", connectionKind: "microsoft", act: acting(createOutlookActor(credential)) },
   ]
     .filter(({ connectionKind }) => !missing.includes(connectionKind))
     .map((connection) =>

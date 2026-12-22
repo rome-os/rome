@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { promised } from "../../promised.js";
 import type { MailProvider, RomeMailListItem } from "./rome-cloud-mail.js";
 
 const PAGE_SIZE = 100;
@@ -44,94 +46,71 @@ export interface ResolveEmailReplyTargetOptions {
  * timeout never authorizes a new email. Without a fallback, provider errors
  * propagate without a send attempt.
  */
-export async function resolveEmailReplyTarget(
+export function resolveEmailReplyTarget(
   provider: Pick<MailProvider, "listMessages">,
   threadId: string,
-  options: ResolveEmailReplyTargetOptions,
-): Promise<ResolvedEmailReplyTarget> {
-  const { isOutbound } = options;
-  const budgetMs = options.budgetMs ?? REPLY_LOOKUP_BUDGET_MS;
-  const state: ScanState = { expired: false };
-  const fallback = (): ResolvedEmailReplyTarget | undefined =>
-    state.sentFallback
-      ? { messageId: state.sentFallback, outbound: true, complete: false }
-      : undefined;
+  { isOutbound, budgetMs = REPLY_LOOKUP_BUDGET_MS }: ResolveEmailReplyTargetOptions,
+): Effect.Effect<ResolvedEmailReplyTarget, Error> {
+  return Effect.suspend(() => {
+    let sentFallback: string | undefined;
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<ResolvedEmailReplyTarget>((resolve, reject) => {
-    timer = setTimeout(() => {
-      state.expired = true;
-      const found = fallback();
-      if (found) {
-        resolve(found);
-        return;
+    const scan = Effect.gen(function* () {
+      let pageToken: string | undefined;
+      let scanned = 0;
+      const visited = new Set<string>();
+
+      for (let pageIndex = 0; pageIndex < MAX_PAGES && scanned < MAX_MESSAGES; pageIndex += 1) {
+        const page = yield* promised(() =>
+          provider.listMessages({
+            ascending: false,
+            limit: Math.min(PAGE_SIZE, MAX_MESSAGES - scanned),
+            pageToken,
+          }),
+        );
+        for (const item of page.messages) {
+          if (scanned >= MAX_MESSAGES) break;
+          scanned += 1;
+          const messageId = item.providerMessageId?.trim();
+          if (item.threadId !== threadId || !messageId) continue;
+          if (!isOutbound(item)) return { messageId, outbound: false, complete: true };
+          sentFallback ??= messageId;
+        }
+        const next = page.nextPageToken;
+        if (!next || visited.has(next)) break;
+        visited.add(next);
+        pageToken = next;
       }
-      reject(
+
+      if (sentFallback) return { messageId: sentFallback, outbound: true, complete: true };
+      return yield* Effect.fail(
         new Error(
-          `Looking up email thread "${threadId}" took longer than ${budgetMs / 1000}s. ` +
-            "No email was sent. Retry, or name the email to answer in `inReplyToMessageId` " +
-            "(`replyToMessageId` in system:send_message).",
+          `Cannot resolve email thread "${threadId}" within the reply lookup limits. ` +
+            "No email was sent. Name the email to answer in `inReplyToMessageId` " +
+            "(`replyToMessageId` in system:send_message), " +
+            "or omit `threadId` and set `to` to start a new email.",
         ),
       );
-    }, budgetMs);
-  });
-  // A message already found in the thread outranks a failed later page, as it
-  // does when the budget runs out.
-  const scanned = scan(provider, threadId, isOutbound, state).catch((err: unknown) => {
-    const found = fallback();
-    if (found) return found;
-    throw err;
-  });
-
-  try {
-    return await Promise.race([scanned, deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-interface ScanState {
-  expired: boolean;
-  sentFallback?: string;
-}
-
-async function scan(
-  provider: Pick<MailProvider, "listMessages">,
-  threadId: string,
-  isOutbound: (item: RomeMailListItem) => boolean,
-  state: ScanState,
-): Promise<ResolvedEmailReplyTarget> {
-  let pageToken: string | undefined;
-  let scanned = 0;
-  const visited = new Set<string>();
-
-  for (let pageIndex = 0; pageIndex < MAX_PAGES && scanned < MAX_MESSAGES; pageIndex += 1) {
-    // The deadline already settled the lookup; stop reading pages nobody awaits.
-    if (state.expired) break;
-    const page = await provider.listMessages({
-      ascending: false,
-      limit: Math.min(PAGE_SIZE, MAX_MESSAGES - scanned),
-      pageToken,
     });
-    for (const item of page.messages) {
-      if (scanned >= MAX_MESSAGES) break;
-      scanned += 1;
-      const messageId = item.providerMessageId?.trim();
-      if (item.threadId !== threadId || !messageId) continue;
-      if (!isOutbound(item)) return { messageId, outbound: false, complete: true };
-      state.sentFallback ??= messageId;
-    }
-    const next = page.nextPageToken;
-    if (!next || visited.has(next)) break;
-    visited.add(next);
-    pageToken = next;
-  }
 
-  if (state.sentFallback) return { messageId: state.sentFallback, outbound: true, complete: true };
-  throw new Error(
-    `Cannot resolve email thread "${threadId}" within the reply lookup limits. ` +
-      "No email was sent. Name the email to answer in `inReplyToMessageId` " +
-      "(`replyToMessageId` in system:send_message), " +
-      "or omit `threadId` and set `to` to start a new email.",
-  );
+    return scan.pipe(
+      Effect.timeoutOrElse({
+        duration: budgetMs,
+        orElse: () =>
+          Effect.fail(
+            new Error(
+              `Looking up email thread "${threadId}" took longer than ${budgetMs / 1000}s. ` +
+                "No email was sent. Retry, or name the email to answer in `inReplyToMessageId` " +
+                "(`replyToMessageId` in system:send_message).",
+            ),
+          ),
+      }),
+      // A message already found in the thread outranks a failed later page, and
+      // the end of the budget.
+      Effect.catch((error) =>
+        sentFallback
+          ? Effect.succeed({ messageId: sentFallback, outbound: true, complete: false })
+          : Effect.fail(error),
+      ),
+    );
+  });
 }

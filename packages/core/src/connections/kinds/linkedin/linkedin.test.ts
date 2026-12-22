@@ -1,12 +1,14 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { describe, expect, it, type Mock, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
+import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import {
   LinkedInInboxPoller,
-  pollDelayMs,
   threadNeedsSnapshot,
   type LinkedInPollerOptions,
 } from "./linkedin.js";
 import { OpencliAuthError, type OpencliResult } from "./linkedin-cli.js";
+import { fakeOpencli, settled } from "./test-fakes.js";
 import { createTestDb } from "../../../test/db.js";
 import { LinkedInStoreRepository } from "../../../db/repositories/linkedin-store.js";
 import type {
@@ -18,6 +20,10 @@ import type {
   LinkedInThreadInput,
   LinkedInThreadParticipantInput,
 } from "./linkedin-sync.js";
+
+const MIN_INTERVAL_MS = 15 * 60_000;
+const MAX_INTERVAL_MS = 30 * 60_000;
+const STARTUP_RETRY_MS = 30_000;
 
 function ok(payload: unknown): OpencliResult {
   return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
@@ -156,26 +162,37 @@ class ParticipantSink extends FakeSink {
 
 function makePoller(
   sink: LinkedInSyncSink,
-  run: LinkedInPollerOptions["run"],
+  answer: Parameters<typeof fakeOpencli>[0],
   overrides: Partial<LinkedInPollerOptions> = {},
 ) {
   return new LinkedInInboxPoller({
     sink,
-    run,
-    minIntervalMs: 15 * 60_000,
-    maxIntervalMs: 30 * 60_000,
+    run: fakeOpencli(answer),
+    minIntervalMs: MIN_INTERVAL_MS,
+    maxIntervalMs: MAX_INTERVAL_MS,
     ...overrides,
   });
 }
 
-describe("pollDelayMs", () => {
-  it("stays inside [min, max] across the random range", () => {
-    expect(pollDelayMs(15, 30, () => 0)).toBe(15);
-    expect(pollDelayMs(15, 30, () => 1)).toBe(30);
-    expect(pollDelayMs(15, 30, () => 0.5)).toBeGreaterThanOrEqual(15);
-    expect(pollDelayMs(15, 30, () => 0.5)).toBeLessThanOrEqual(30);
-  });
-});
+const poll = (poller: LinkedInInboxPoller) => Effect.runPromise(poller.pollOnce);
+
+/** Runs `test` while `poller` polls, on a clock only `TestClock.adjust` moves. */
+function whilePolling(
+  poller: LinkedInInboxPoller,
+  test: (onSignedOut: Mock) => Effect.Effect<void>,
+) {
+  const onSignedOut = rs.fn();
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      yield* Effect.forkScoped(poller.run(onSignedOut));
+      yield* settled;
+      yield* test(onSignedOut);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+}
+
+/** Moves the clock on by `ms`, letting the poll it starts finish. */
+const advance = (ms: number) => Effect.andThen(TestClock.adjust(ms), settled);
 
 describe("threadNeedsSnapshot", () => {
   const row = {
@@ -227,7 +244,7 @@ describe("LinkedInInboxPoller.pollOnce", () => {
     });
     const poller = makePoller(sink, run);
 
-    await poller.pollOnce();
+    await poll(poller);
 
     expect(sink.threads.map((t) => t.threadId)).toEqual(["t1"]);
     expect(sink.messages.map((m) => m.messageId)).toEqual(["m1", "m2"]);
@@ -258,7 +275,7 @@ describe("LinkedInInboxPoller.pollOnce", () => {
     });
     const poller = makePoller(sink, run);
 
-    await poller.pollOnce();
+    await poll(poller);
 
     expect(sink.synced).toEqual([]);
     expect(run).toHaveBeenCalledTimes(1);
@@ -282,7 +299,7 @@ describe("LinkedInInboxPoller.pollOnce", () => {
     });
     const poller = makePoller(sink, run, { maxSnapshotsPerTick: 2 });
 
-    await poller.pollOnce();
+    await poll(poller);
 
     expect(snapshotted).toEqual(["t1", "t2"]);
     expect(sink.synced).toEqual(["t1", "t2"]);
@@ -310,12 +327,14 @@ describe("LinkedInInboxPoller participant sync", () => {
       }),
     ]);
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
-    expect(run).toHaveBeenCalledWith(
-      ["linkedin", "thread-participants", "--thread-url", inboxRow("t1", "").thread_url],
-      expect.anything(),
-    );
+    expect(run).toHaveBeenCalledWith([
+      "linkedin",
+      "thread-participants",
+      "--thread-url",
+      inboxRow("t1", "").thread_url,
+    ]);
     expect(sink.participantSets.get("t1")).toEqual([
       { participantId: "ACoAAAda0001", isSelf: false },
       { participantId: "ACoAASelf0003", isSelf: true },
@@ -349,7 +368,7 @@ describe("LinkedInInboxPoller participant sync", () => {
       participantRow("t1", "ACoAALurk0002", { participant_index: 2, name: "Quiet One" }),
     ]);
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
     expect(sink.messages.map((m) => m.messageId)).toEqual(["m1"]);
     expect(sink.participantSets.get("t1")?.map((p) => p.participantId)).toEqual([
@@ -367,13 +386,13 @@ describe("LinkedInInboxPoller participant sync", () => {
     const run = participantRun(() => members);
     const poller = makePoller(sink, run, { membershipRefreshIntervalMs: 0 });
 
-    await poller.pollOnce();
+    await poll(poller);
     // Grace left, someone new joined; the thread is stale again next tick.
     members = [
       participantRow("t1", "ACoAAAda0001"),
       participantRow("t1", "ACoAANew00004", { participant_index: 2 }),
     ];
-    await poller.pollOnce();
+    await poll(poller);
 
     expect(sink.participantWrites).toEqual(["t1", "t1"]);
     expect(sink.participantSets.get("t1")?.map((p) => p.participantId)).toEqual([
@@ -393,7 +412,7 @@ describe("LinkedInInboxPoller participant sync", () => {
     });
     const run = participantRun(() => [participantRow("t1", "ACoAAAda0001")]);
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
     expect(run.mock.calls.map((c) => c[0][1])).toEqual(["inbox", "thread-snapshot"]);
     expect(sink.participantWrites).toEqual([]);
@@ -410,7 +429,7 @@ describe("LinkedInInboxPoller participant sync", () => {
     });
     const run = participantRun(() => [participantRow("t1", "ACoAAAda0001")]);
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
     expect(run.mock.calls.map((c) => c[0][1])).toEqual([
       "inbox",
@@ -436,7 +455,7 @@ describe("LinkedInInboxPoller participant sync", () => {
       return ok([snapshotRow(threadId, `m-${threadId}`)]);
     });
 
-    await makePoller(sink, run, { membershipRefreshIntervalMs: 0 }).pollOnce();
+    await poll(makePoller(sink, run, { membershipRefreshIntervalMs: 0 }));
 
     expect(sink.participantWrites).toEqual(["t1", "t2"]);
     expect(run.mock.calls.filter((call) => call[0][1] === "thread-participants")).toHaveLength(2);
@@ -453,7 +472,7 @@ describe("LinkedInInboxPoller participant sync", () => {
     });
     const run = participantRun(() => [participantRow("t1", "ACoAAAda0001")]);
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
     expect(sink.participantWrites).toEqual(["t1"]);
     expect(sink.profileWrites).toEqual([]);
@@ -487,7 +506,7 @@ describe("LinkedInInboxPoller participant sync", () => {
       ]);
     });
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
     expect(run.mock.calls.map((call) => call[0][1])).toEqual(["inbox", "thread-snapshot"]);
     expect(sink.participantWrites).toEqual([]);
@@ -511,7 +530,7 @@ describe("LinkedInInboxPoller participant sync", () => {
       ]);
     });
 
-    await expect(makePoller(sink, run).pollOnce()).resolves.toBeUndefined();
+    await expect(poll(makePoller(sink, run))).resolves.toBeUndefined();
 
     expect(sink.messages.map((message) => message.messageId)).toEqual(["m1"]);
     expect(sink.syncedMeta.get("t1")?.isGroup).toBe(true);
@@ -527,7 +546,7 @@ describe("LinkedInInboxPoller participant sync", () => {
     const sink = new FakeSink();
     const run = participantRun(() => [participantRow("t1", "ACoAAAda0001")]);
 
-    await makePoller(sink, run).pollOnce();
+    await poll(makePoller(sink, run));
 
     expect(run.mock.calls.map((c) => c[0][1])).toEqual(["inbox", "thread-snapshot"]);
   });
@@ -544,7 +563,7 @@ describe("LinkedInInboxPoller participant sync", () => {
 
     // Membership is a cache: a read that failed simply is not recorded, and it
     // must not cost the tick the messages it already mirrored.
-    await expect(makePoller(sink, run).pollOnce()).resolves.toBeUndefined();
+    await expect(poll(makePoller(sink, run))).resolves.toBeUndefined();
 
     expect(sink.messages.map((m) => m.messageId)).toEqual(["m1"]);
     expect(sink.synced).toEqual(["t1"]);
@@ -563,108 +582,145 @@ describe("LinkedInInboxPoller participant sync", () => {
 
     // A signed-out session is not a per-thread hiccup — the grant owner has to
     // hear about it.
-    await expect(makePoller(sink, run).pollOnce()).rejects.toBeInstanceOf(OpencliAuthError);
+    await expect(poll(makePoller(sink, run))).rejects.toBeInstanceOf(OpencliAuthError);
   });
 
   it("seeds participants from stored messages once, without calling opencli", async () => {
     const sink = new ParticipantSink();
     const run = participantRun(() => [participantRow("t1", "ACoAAAda0001")]);
-    const poller = makePoller(sink, run);
 
-    await poller.pollOnce();
-    await poller.pollOnce();
+    await whilePolling(makePoller(sink, run), () =>
+      Effect.gen(function* () {
+        yield* advance(MAX_INTERVAL_MS);
+        expect(run.mock.calls.filter(([args]) => args[1] === "inbox").length).toBeGreaterThan(1);
+      }),
+    );
 
     expect(sink.backfills).toBe(1);
-    // The seed reads rows already on disk; every opencli call in the tick
-    // belongs to the normal poll path.
+    // The seed reads rows already on disk; every opencli call belongs to the
+    // normal poll path.
     expect(new Set(run.mock.calls.map((c) => c[0][1]))).toEqual(
       new Set(["inbox", "thread-snapshot", "thread-participants"]),
     );
   });
 });
 
-describe("LinkedInInboxPoller fault handling", () => {
-  it("retries soon, without degrading, when the browser is not up yet after start", async () => {
-    const sink = new FakeSink();
-    let inboxCalls = 0;
-    const run = rs.fn(async (args: string[]): Promise<OpencliResult> => {
-      if (args[1] !== "inbox") return ok([]);
-      inboxCalls++;
-      if (inboxCalls === 1) return { code: 1, stdout: "", stderr: "cdp unreachable" };
-      return ok([]);
-    });
-    // The normal cadence is minutes, so only the startup retry can reach a second poll.
-    const poller = makePoller(sink, run, { startupRetryDelayMs: 20 });
-    const onAuthRejected = rs.fn();
+describe("LinkedInInboxPoller.run", () => {
+  const down: OpencliResult = { code: 1, stdout: "", stderr: "cdp unreachable" };
+  const authWall: OpencliResult = {
+    code: 69,
+    stdout: "ok: false\nerror:\n  code: AUTH_REQUIRED",
+    stderr: "",
+  };
 
-    poller.start({ onAuthRejected });
-    await rs.waitFor(() => expect(inboxCalls).toBe(2));
-    expect(poller.getRuntimeDegradation()).toBeNull();
-    expect(onAuthRejected).not.toHaveBeenCalled();
-    poller.stop();
-  });
-
-  it("routes an auth failure to onAuthRejected", async () => {
-    const sink = new FakeSink();
-    const run = rs.fn(
-      async (): Promise<OpencliResult> => ({
-        code: 69,
-        stdout: "ok: false\nerror:\n  code: AUTH_REQUIRED",
-        stderr: "",
+  it("polls at once, then again after a wait inside the interval", async () => {
+    const run = rs.fn(async (_args: string[]) => ok([]));
+    await whilePolling(makePoller(new FakeSink(), run), () =>
+      Effect.gen(function* () {
+        expect(run).toHaveBeenCalledTimes(1);
+        yield* advance(MIN_INTERVAL_MS - 1);
+        expect(run).toHaveBeenCalledTimes(1);
+        yield* advance(MAX_INTERVAL_MS - MIN_INTERVAL_MS + 1);
+        expect(run).toHaveBeenCalledTimes(2);
       }),
     );
-    const poller = makePoller(sink, run);
-    const onAuthRejected = rs.fn();
+  });
 
-    poller.start({ onAuthRejected });
-    await rs.waitFor(() => expect(onAuthRejected).toHaveBeenCalledTimes(1));
-    poller.stop();
-    expect(poller.getRuntimeDegradation()).toBeNull();
+  it("retries soon, without degrading, when the browser is not up yet after start", async () => {
+    let browserUp = false;
+    const run = rs.fn(async (_args: string[]) => (browserUp ? ok([]) : down));
+    const poller = makePoller(new FakeSink(), run);
+
+    await whilePolling(poller, (onSignedOut) =>
+      Effect.gen(function* () {
+        browserUp = true;
+        yield* advance(STARTUP_RETRY_MS);
+        expect(run).toHaveBeenCalledTimes(2);
+        expect(poller.getRuntimeDegradation()).toBeNull();
+        expect(onSignedOut).not.toHaveBeenCalled();
+      }),
+    );
+  });
+
+  it("reports each poll that finds the session signed out, and polls on", async () => {
+    const run = rs.fn(async (_args: string[]) => authWall);
+    const poller = makePoller(new FakeSink(), run);
+
+    await whilePolling(poller, (onSignedOut) =>
+      Effect.gen(function* () {
+        expect(onSignedOut).toHaveBeenCalledTimes(1);
+        expect(onSignedOut).toHaveBeenCalledWith(expect.any(OpencliAuthError));
+        // A renewal that gets no answer leaves the Talker running.
+        yield* advance(MAX_INTERVAL_MS);
+        expect(onSignedOut.mock.calls.length).toBeGreaterThan(1);
+        expect(poller.getRuntimeDegradation()).toBeNull();
+      }),
+    );
   });
 
   it("retries an auth wall whoami does not confirm, rather than rejecting the session", async () => {
-    const sink = new FakeSink();
-    const run = rs.fn(async (args: string[]): Promise<OpencliResult> => {
-      if (args[1] === "whoami") {
-        return { code: 0, stdout: JSON.stringify({ logged_in: true, name: "Me" }), stderr: "" };
-      }
-      return { code: 69, stdout: "ok: false\nerror:\n  code: AUTH_REQUIRED", stderr: "" };
-    });
-    const poller = makePoller(sink, run);
-    const onAuthRejected = rs.fn();
-
-    poller.start({ onAuthRejected });
-    await rs.waitFor(() =>
-      expect(run.mock.calls.some(([args]) => (args as string[])[1] === "whoami")).toBe(true),
+    const run = rs.fn(async (args: string[]) =>
+      args[1] === "whoami" ? ok({ logged_in: true, name: "Me" }) : authWall,
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    poller.stop();
-    expect(onAuthRejected).not.toHaveBeenCalled();
+
+    await whilePolling(makePoller(new FakeSink(), run), (onSignedOut) =>
+      Effect.gen(function* () {
+        yield* advance(STARTUP_RETRY_MS);
+        expect(run.mock.calls.map(([args]) => args[1])).toEqual([
+          "inbox",
+          "whoami",
+          "inbox",
+          "whoami",
+        ]);
+        expect(onSignedOut).not.toHaveBeenCalled();
+      }),
+    );
   });
 
   it("reports a runtime degradation after two consecutive transient failures, and clears it on success", async () => {
-    const sink = new FakeSink();
     let failing = true;
-    const run = rs.fn(async (args: string[]): Promise<OpencliResult> => {
-      if (failing) return { code: 1, stdout: "", stderr: "cdp unreachable" };
-      if (args[1] === "inbox") return ok([]);
-      return ok([]);
+    const poller = makePoller(new FakeSink(), async () => (failing ? down : ok([])), {
+      minIntervalMs: MIN_INTERVAL_MS,
+      maxIntervalMs: MIN_INTERVAL_MS,
     });
-    const poller = makePoller(sink, run, {
-      minIntervalMs: 1,
-      maxIntervalMs: 2,
-      startupRetryDelayMs: 1,
-    });
-    const onAuthRejected = rs.fn();
 
-    poller.start({ onAuthRejected });
-    await rs.waitFor(() => expect(poller.getRuntimeDegradation()).not.toBeNull());
-    expect(poller.getRuntimeDegradation()?.reason).toContain("failed");
-    expect(onAuthRejected).not.toHaveBeenCalled();
+    await whilePolling(poller, (onSignedOut) =>
+      Effect.gen(function* () {
+        // The startup retries are not counted.
+        for (let i = 0; i < 6; i++) yield* advance(STARTUP_RETRY_MS);
+        expect(poller.getRuntimeDegradation()).toBeNull();
+        yield* advance(MIN_INTERVAL_MS);
+        expect(poller.getRuntimeDegradation()).toEqual({
+          reason: expect.stringContaining("failed 2 times in a row (opencli linkedin inbox failed"),
+          retryAt: new Date(6 * STARTUP_RETRY_MS + 2 * MIN_INTERVAL_MS).toISOString(),
+        });
+        expect(onSignedOut).not.toHaveBeenCalled();
 
-    failing = false;
-    await rs.waitFor(() => expect(poller.getRuntimeDegradation()).toBeNull());
-    poller.stop();
+        failing = false;
+        yield* advance(MIN_INTERVAL_MS);
+        expect(poller.getRuntimeDegradation()).toBeNull();
+      }),
+    );
+  });
+
+  it("polls on after a listing it cannot process", async () => {
+    const sink = new FakeSink();
+    let broken = true;
+    sink.getThreadCursors = async () => (broken ? (undefined as never) : new Map());
+    const run = rs.fn(async (args: string[]) =>
+      args[1] === "inbox"
+        ? ok([inboxRow("t1", "2026-08-19T20:00:00.000Z")])
+        : ok([snapshotRow("t1", "m1")]),
+    );
+
+    await whilePolling(makePoller(sink, run), () =>
+      Effect.gen(function* () {
+        expect(sink.synced).toEqual([]);
+        broken = false;
+        yield* advance(STARTUP_RETRY_MS);
+        expect(sink.synced).toEqual(["t1"]);
+      }),
+    );
   });
 });
 
@@ -688,7 +744,7 @@ describe("LinkedInInboxPoller and the person graph", () => {
         return ok([snapshotRow("t1", "m1")]);
       });
 
-      await makePoller(store, run).pollOnce();
+      await poll(makePoller(store, run));
 
       // The mirror did its job...
       expect((await store.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([

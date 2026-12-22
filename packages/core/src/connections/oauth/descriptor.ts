@@ -18,6 +18,7 @@
 // grant. Shopify mints one offline token for a store, not a person → one
 // `store` grant. Notion mints one bot in a workspace → one `workspace` grant.
 
+import { Effect } from "effect";
 import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
@@ -36,7 +37,9 @@ import {
 } from "./oauth-providers.js";
 import { clearProviderTokenFile, syncProviderTokenFile } from "./provider-token-files.js";
 import { romeCloudOAuth } from "../schemes.js";
-import type { SetupFn } from "../setup/types.js";
+import { promised } from "../promised.js";
+import { askUntil } from "../setup/ask-until.js";
+import type { SetupFn, SetupInteraction } from "../setup/types.js";
 import type {
   Actor,
   ConnectionDescriptor,
@@ -322,19 +325,18 @@ const SHOPIFY_STORE_FORM = {
  * app has no install link Rome knows, and Rome Cloud picks the own app only when
  * the guardian saved one there, which this instance cannot see.
  */
-async function promptShopifyStore(interact: Parameters<SetupFn>[0]): Promise<string> {
-  let error: string | undefined;
-  for (;;) {
-    const answers = await interact.prompt({
-      ...SHOPIFY_STORE_FORM,
-      fields: [...SHOPIFY_STORE_FORM.fields],
-      ...(error ? { error } : {}),
-    });
-    const shop = normalizeShopifyShopDomain(answers.shop);
-    if (shop) return shop;
-    error =
-      "Enter a store address like acme.myshopify.com, or paste your admin address like admin.shopify.com/store/acme.";
-  }
+function promptShopifyStore(interact: SetupInteraction): Effect.Effect<string> {
+  const form = { ...SHOPIFY_STORE_FORM, fields: [...SHOPIFY_STORE_FORM.fields] };
+  return askUntil(interact, form, ({ shop }) => {
+    const domain = normalizeShopifyShopDomain(shop);
+    return domain
+      ? Effect.succeed(domain)
+      : Effect.fail(
+          new Error(
+            "Enter a store address like acme.myshopify.com, or paste your admin address like admin.shopify.com/store/acme.",
+          ),
+        );
+  });
 }
 
 /**
@@ -357,34 +359,37 @@ export function makeOAuthProviderSetup(
   provider: OAuthProvider,
   deps: OAuthProviderSetupDeps,
 ): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     const blocked = deps.blockedBy?.();
-    if (blocked) throw new Error(blocked);
-    const shop = provider === "shopify" ? await promptShopifyStore(interact) : undefined;
-    const url = await deps.beginRedirect(shop ? { shop } : undefined);
-    const returned = await interact.redirect(url);
+    if (blocked) return yield* Effect.fail(new Error(blocked));
+    const shop = provider === "shopify" ? yield* promptShopifyStore(interact) : undefined;
+    const url = yield* promised(() => deps.beginRedirect(shop ? { shop } : undefined));
+    const returned = yield* interact.redirect(url);
 
     // A denied consent (or any broker-reported error) fails the setup cleanly —
     // the guardian sees the reason and can retry from a fresh authorize.
     if (typeof returned.error === "string" && returned.error) {
-      throw new Error(
-        returned.error === "access_denied"
-          ? "Authorization was declined."
-          : `Authorization failed: ${returned.error}`,
+      return yield* Effect.fail(
+        new Error(
+          returned.error === "access_denied"
+            ? "Authorization was declined."
+            : `Authorization failed: ${returned.error}`,
+        ),
       );
     }
     const handoff = typeof returned.handoff === "string" ? returned.handoff.trim() : "";
     const state = typeof returned.state === "string" ? returned.state.trim() : "";
     if (!handoff || !state) {
-      throw new Error("The authorization return was incomplete.");
+      return yield* Effect.fail(new Error("The authorization return was incomplete."));
     }
 
     interact.show({
       body: [`Finishing the connection to ${OAUTH_PROVIDER_LABELS[provider]}…`],
       progress: true,
     });
-    const { credential, profile } = await ctx.step("oauth-redeem", () =>
-      deps.redeem(handoff, state),
+    const { credential, profile } = yield* ctx.step(
+      "oauth-redeem",
+      promised(() => deps.redeem(handoff, state)),
     );
 
     return {
@@ -395,7 +400,7 @@ export function makeOAuthProviderSetup(
         body: [`Your ${OAUTH_PROVIDER_LABELS[provider]} account is linked.`],
       },
     };
-  };
+  });
 }
 
 /**

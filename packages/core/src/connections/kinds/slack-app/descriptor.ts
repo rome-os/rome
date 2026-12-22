@@ -14,10 +14,13 @@
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { Effect, Schedule } from "effect";
+import { Deferred, Effect, Schedule } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
-import { CredentialRejected, Disconnected } from "../../errors.js";
+import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
+import { catchFailure } from "../../catch-failure.js";
+import { promised } from "../../promised.js";
+import { guardianOnly } from "../../schemes.js";
 import {
   cannot,
   RomeCloudUnavailable,
@@ -28,7 +31,6 @@ import {
 } from "./errors.js";
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
-import { runSlackEffect } from "./run.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import type { SlackAppWebApi } from "./web-api.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -42,6 +44,7 @@ import type {
   SecretRecord,
   TalkReactions,
   Talker,
+  TalkerEvents,
 } from "../../types.js";
 
 const log = createLogger("slack-app");
@@ -121,9 +124,6 @@ const REACTIONS_REFUSED = new Set(["missing_scope", "method_not_allowed"]);
  *  passed, and for how long: Rome Cloud's link lasts ten minutes. */
 const APPROVAL_POLL_MS = 2_000;
 const APPROVAL_LIMIT_MS = 10 * 60 * 1000;
-/** How long after approval a setup's hold outlasts it, for its grant to make
- *  the connection that then takes the held frames. */
-const SETUP_COMMIT_MS = 5_000;
 
 export interface SlackAppSetupDeps {
   cloud: SlackAppCloud;
@@ -172,52 +172,39 @@ const approved = Effect.fn("SlackApp.approved")(function* (
  * the guardian's from the first one.
  */
 export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
-  return async (interact, ctx) => {
-    const depositUrl = await deps.depositUrl();
+  return Effect.fnUntraced(function* (interact, ctx) {
+    const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
-      throw new Error("Rome can't receive Slack messages yet. Try again in a minute.");
-    let workspace: SlackAppWorkspace;
-    let depositKey: string;
-    let release: (() => void) | undefined;
-    try {
-      const connected = await ctx.step("slack-app-connect", (signal) =>
-        runSlackEffect(deps.cloud.connect(depositUrl), signal),
+      return yield* Effect.fail(
+        new Error("Rome can't receive Slack messages yet. Try again in a minute."),
       );
-      depositKey = connected.depositKey;
-      // From here the Worker may deposit this workspace's events.
-      release = deps.holdSlackFrames?.();
-      const url = await ctx.step("slack-app-install-url", (signal) =>
-        runSlackEffect(deps.cloud.installUrl(ctx.startedBy), signal),
-      );
-      interact.show({
-        title: "Add Rome to Slack",
-        body: [
-          "Approve Rome's Slack app for your workspace in Slack. This page moves on once Slack says it is added.",
-        ],
-        links: [{ label: "Open Slack", url }],
-        progress: true,
-      });
-      workspace = await ctx.step("slack-app-approved", (signal) =>
-        runSlackEffect(
-          approved(
-            deps.cloud,
-            connected.workspaces,
-            deps.approval ?? { pollMs: APPROVAL_POLL_MS, limitMs: APPROVAL_LIMIT_MS },
-          ),
-          signal,
-        ),
-      );
-    } catch (error) {
-      // Failed, cancelled, out of time or Rome stopping: no connection will
-      // take what is held.
-      release?.();
-      // The Worker's and Rome Cloud's refusals are written for the guardian.
-      if (error instanceof SlackRefused || error instanceof RomeCloudUnavailable) {
-        throw new Error(error.message);
-      }
-      throw error;
+    const { depositKey, workspaces } = yield* ctx.step(
+      "slack-app-connect",
+      deps.cloud.connect(depositUrl),
+    );
+    // From here the Worker may deposit this workspace's events. They are held
+    // until the setup has ended: by then a connection takes them, or none will.
+    const { holdSlackFrames } = deps;
+    if (holdSlackFrames) {
+      yield* Effect.acquireRelease(Effect.sync(holdSlackFrames), (release) => Effect.sync(release));
     }
-    if (release) setTimeout(release, SETUP_COMMIT_MS).unref?.();
+    const url = yield* ctx.step("slack-app-install-url", deps.cloud.installUrl(ctx.startedBy));
+    interact.show({
+      title: "Add Rome to Slack",
+      body: [
+        "Approve Rome's Slack app for your workspace in Slack. This page moves on once Slack says it is added.",
+      ],
+      links: [{ label: "Open Slack", url }],
+      progress: true,
+    });
+    const workspace = yield* ctx.step(
+      "slack-app-approved",
+      approved(
+        deps.cloud,
+        workspaces,
+        deps.approval ?? { pollMs: APPROVAL_POLL_MS, limitMs: APPROVAL_LIMIT_MS },
+      ),
+    );
 
     const profile = slackAppGrantProfileSchema.parse({
       teamId: workspace.teamId,
@@ -244,16 +231,14 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
         body: [`Rome is in ${name}. Send it a direct message in Slack.`],
       },
     };
-  };
+  });
 }
 
 /** Give access through the setup only. Without the guardian the grant cannot
  *  be renewed: a workspace the Worker let go needs the same sign-in again. */
 function slackAppScheme(): AuthScheme {
   return {
-    async renew() {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -306,18 +291,23 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    async onDisconnect(grant, { signal }) {
+    onDisconnect: Effect.fnUntraced(function* (grant) {
       const legacy = legacyBotToken(grant.material);
       if (legacy) {
-        const failed = await (deps.revokeLegacyToken ?? revokeLegacyBotToken)(legacy, signal);
+        const failed = yield* Effect.promise((signal) =>
+          (deps.revokeLegacyToken ?? revokeLegacyBotToken)(legacy, signal),
+        );
         if (failed) log.warn("Slack did not revoke a token Rome held before", { reason: failed });
       }
-      try {
-        await runSlackEffect(deps.cloud.disconnect(), signal);
-      } catch (error) {
-        throw new Error(`Rome's Slack service did not let go of this Rome (${describe(error)})`);
-      }
-    },
+      yield* deps.cloud.disconnect().pipe(
+        Effect.mapError(
+          (error) =>
+            new NotTakenBack({
+              message: `Rome's Slack service did not let go of this Rome (${error.message})`,
+            }),
+        ),
+      );
+    }),
     capabilities: {
       talker: {
         // Every read asks Slack (slack-app/timeline.ts).
@@ -336,26 +326,13 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               }),
             });
             return {
-              start(_deliver, fault): void {
-                queueMicrotask(() => fault(refused));
-              },
-              stop() {},
-              async send() {
-                throw refused;
-              },
+              run: () => Effect.fail(refused),
+              send: () => Effect.fail(refused),
             };
           }
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          const routeFault = (cause: unknown, kind?: "credential" | "transport"): void => {
-            const credential = kind
-              ? kind === "credential"
-              : cause instanceof SlackCredentialRefused;
-            faultSink?.(
-              credential
-                ? new CredentialRejected({ grant: "bot", cause })
-                : new Disconnected(cause),
-            );
-          };
+          /** Hears the faults the adapter reports beside any call, while the
+           *  talker runs. */
+          let onFault: SlackAppAdapterConfig["onFault"];
           const holds = (workspaces: SlackAppWorkspace[]) =>
             workspaces.some(
               (workspace) =>
@@ -370,10 +347,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             api: deps.api,
             cloud: deps.cloud,
             ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
-            onFault: ({ kind, cause }) => routeFault(cause, kind),
+            onFault: (fault) => onFault?.(fault),
           });
-          let unregister: (() => void) | null = null;
-          let releaseMailbox: (() => void) | null = null;
 
           // Each start tells the Worker where this instance's mailbox is now,
           // and checks it still holds the workspace for this instance. The
@@ -383,77 +358,76 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           // the Worker gives it again on the next start, so a save that fails
           // loses nothing. A failure to reach the Worker keeps the newest key
           // known, which still checks what the mailbox holds.
-          const useCached = async () => {
-            const cached = await kit.privateState.load().catch(() => null);
-            if (typeof cached?.depositKey === "string" && cached.depositKey) {
-              depositKey = cached.depositKey;
-              adapter.setDepositKey(depositKey);
-            }
-          };
-          // Runs in the adapter's scope, so stop ends it: nothing is asked
-          // after it, and a late answer is dropped.
-          const refresh = Effect.gen(function* () {
-            const depositUrl = yield* Effect.promise(() => deps.depositUrl());
-            if (!depositUrl) return;
-            const connected = yield* deps.cloud.connect(depositUrl);
-            if (!holds(connected.workspaces)) {
-              return routeFault(
-                new SlackCredentialRefused({
+          const useCached = kit.privateState.load.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((cached) => {
+              if (typeof cached?.depositKey === "string" && cached.depositKey) {
+                depositKey = cached.depositKey;
+                adapter.setDepositKey(depositKey);
+              }
+            }),
+          );
+          const refresh = (rejected: TalkerEvents["rejected"]) =>
+            Effect.gen(function* () {
+              const depositUrl = yield* promised(() => deps.depositUrl());
+              if (!depositUrl) return;
+              const connected = yield* deps.cloud.connect(depositUrl);
+              if (!holds(connected.workspaces)) {
+                const cause = new SlackCredentialRefused({
                   code: "app_uninstalled",
                   message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
-                }),
-                "credential",
-              );
-            }
-            if (connected.depositKey === depositKey) return;
-            depositKey = connected.depositKey;
-            adapter.setDepositKey(depositKey);
-            void kit.privateState.save({ depositKey }).catch((error: unknown) => {
-              log.warn("could not keep the new Slack key; the next start asks again", {
-                error: describe(error),
-              });
-            });
-          }).pipe(
-            // This Rome's own token refused, or not linked: its link to Rome
-            // Cloud, retried, never Slack needing approval again.
-            Effect.catchTag("RomeCloudUnavailable", (error) =>
-              Effect.sync(() => {
-                log.warn("Rome Cloud did not take this Rome's token for Slack", {
-                  error: describe(error),
                 });
-                routeFault(romeCloudUnavailable(), "transport");
-              }),
-            ),
-            Effect.catch((error) =>
-              Effect.sync(() =>
+                return rejected(new CredentialRejected({ grant: "bot", cause }));
+              }
+              if (connected.depositKey === depositKey) return;
+              depositKey = connected.depositKey;
+              adapter.setDepositKey(depositKey);
+              yield* kit.privateState.save({ depositKey }).pipe(
+                catchFailure((error) =>
+                  Effect.sync(() =>
+                    log.warn("could not keep the new Slack key; the next start asks again", {
+                      error: describe(error),
+                    }),
+                  ),
+                ),
+              );
+            }).pipe(
+              // This Rome's own token refused, or not linked: its link to Rome
+              // Cloud, retried, never Slack needing approval again.
+              catchFailure((error) => {
+                if (error instanceof RomeCloudUnavailable) {
+                  log.warn("Rome Cloud did not take this Rome's token for Slack", {
+                    error: describe(error),
+                  });
+                  return Effect.fail(new Disconnected(romeCloudUnavailable()));
+                }
                 log.warn("slack connect on start failed; keeping the newest key known", {
                   error: describe(error),
-                }),
-              ),
-            ),
-          );
+                });
+                return Effect.void;
+              }),
+            );
 
           // Refused once, the app takes no reaction until its grant is built
           // again, as when the workspace approves the app again, so a failure
           // is said as a reply and the Concierge answers in words
           // (docs/domains/chats.md#status).
           let reactionsRefused = false;
-          const reacting = async (react: () => Promise<void>) => {
-            try {
-              await react();
-            } catch (error) {
-              if (error instanceof SlackRefused && REACTIONS_REFUSED.has(error.code)) {
-                if (!reactionsRefused) {
-                  log.warn(
-                    "Slack refused the app's reactions; taking none until it is approved again",
-                    { code: error.code },
-                  );
-                }
-                reactionsRefused = true;
-              }
-              throw error;
-            }
-          };
+          const reacting = (react: () => Promise<void>) =>
+            promised(react).pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  if (!(error instanceof SlackRefused && REACTIONS_REFUSED.has(error.code))) return;
+                  if (!reactionsRefused) {
+                    log.warn(
+                      "Slack refused the app's reactions; taking none until it is approved again",
+                      { code: error.code },
+                    );
+                  }
+                  reactionsRefused = true;
+                }),
+              ),
+            );
           const reactions: TalkReactions = {
             add: (chatId, messageId, emoji) =>
               reacting(() => adapter.react(chatId, messageId, emoji)),
@@ -465,66 +439,81 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             // Every message comes through the mailbox, read here and
             // delivered by Connections, which tells the mailbox only once
             // Chats has it on record (connections/mailbox.ts).
-            start(_deliver, fault): void {
-              faultSink = fault;
-              adapter.start();
-              // A frame read before the kept key is known would be checked
-              // with an older one; Rome Cloud's answer is not waited for.
-              const cached = useCached();
-              unregister = kit.registerMailboxReader(async (request) => {
-                await cached;
-                return adapter.read(request);
-              });
-              // Last, so the first frame the mailbox delivers finds the ingress.
-              releaseMailbox = deps.claimMailbox?.() ?? null;
-              void cached.then(() => adapter.fork(refresh));
-            },
-            stop() {
-              unregister?.();
-              unregister = null;
-              releaseMailbox?.();
-              releaseMailbox = null;
-              adapter.stop();
-            },
-            send: (chatId, message) => adapter.send(chatId, message),
+            run: ({ rejected }) =>
+              Effect.gen(function* () {
+                const failed = yield* Deferred.make<never, Disconnected>();
+                yield* Effect.acquireRelease(
+                  Effect.sync(() => {
+                    onFault = ({ kind, cause }) => {
+                      if (kind === "credential") {
+                        rejected(new CredentialRejected({ grant: "bot", cause }));
+                      } else {
+                        Deferred.doneUnsafe(failed, Effect.fail(new Disconnected(cause)));
+                      }
+                    };
+                    adapter.start();
+                  }),
+                  () => Effect.sync(() => adapter.stop()),
+                );
+                // A frame read before the kept key is known would be checked
+                // with an older one; Rome Cloud's answer is not waited for.
+                const cached = yield* Effect.cached(useCached);
+                yield* kit.registerMailboxReader((request) =>
+                  Effect.andThen(
+                    cached,
+                    promised(() => adapter.read(request)),
+                  ),
+                );
+                // Last, so the first frame the mailbox delivers finds the reader.
+                yield* Effect.acquireRelease(
+                  Effect.sync(() => deps.claimMailbox?.()),
+                  (release) => Effect.sync(() => release?.()),
+                );
+                return yield* Effect.raceFirst(
+                  Deferred.await(failed),
+                  cached.pipe(Effect.andThen(refresh(rejected)), Effect.andThen(Effect.never)),
+                );
+              }),
+            send: (chatId, message) => promised(() => adapter.send(chatId, message)),
             history: {
-              read: (chatId, read) => adapter.readHistory(chatId, read),
+              read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)),
             },
             // The channels the app is a member of, by name, for chat settings
             // and for an agent that names a channel.
             directory: {
-              async listConversations(input) {
-                const query = input.query?.replace(/^#/, "").toLocaleLowerCase();
-                const channels = await adapter.channels();
-                const page = directoryPage(
-                  channels.filter(
-                    (channel) => !query || channel.name.toLocaleLowerCase().includes(query),
-                  ),
-                  input,
-                );
-                return {
-                  conversations: page.items.map((channel) => ({
-                    ref: { connectionId: kit.connectionId, chatId: channel.id as ChatId },
-                    connectionKind: SLACK_APP_KIND,
-                    service: SLACK_APP_KIND,
-                    kind: "channel" as const,
-                    displayName: `#${channel.name}`,
-                  })),
-                  ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-                };
-              },
+              listConversations: (input) =>
+                Effect.gen(function* () {
+                  const query = input.query?.replace(/^#/, "").toLocaleLowerCase();
+                  const channels = yield* promised(() => adapter.channels());
+                  const page = directoryPage(
+                    channels.filter(
+                      (channel) => !query || channel.name.toLocaleLowerCase().includes(query),
+                    ),
+                    input,
+                  );
+                  return {
+                    conversations: page.items.map((channel) => ({
+                      ref: { connectionId: kit.connectionId, chatId: channel.id as ChatId },
+                      connectionKind: SLACK_APP_KIND,
+                      service: SLACK_APP_KIND,
+                      kind: "channel" as const,
+                      displayName: `#${channel.name}`,
+                    })),
+                    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                  };
+                }),
             },
             // Slack offers a bot no typing indicator, so the app shows none.
             get reactions() {
               return reactionsRefused ? undefined : reactions;
             },
             directMessaging: {
-              chatFor: (senderId) => adapter.directConversationFor(senderId),
+              chatFor: (senderId) => promised(() => adapter.directConversationFor(senderId)),
             },
             // Slack's own "Only visible to you" message, in the chat it answers.
             privateMessaging: {
               sendOnlyTo: (chatId, accountId, text, options) =>
-                adapter.sendOnlyTo(chatId, accountId, text, options),
+                promised(() => adapter.sendOnlyTo(chatId, accountId, text, options)),
             },
           };
         },

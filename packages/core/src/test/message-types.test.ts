@@ -47,9 +47,13 @@ type Leaves<T> = T extends Date | string | number | boolean
 
 type InboundOf<A> = A extends { onInbound(handler: (message: infer M) => Promise<void>): void }
   ? M
-  : never;
+  : A extends
+        | { listen(deliver: (message: infer M) => void): void }
+        | { run(deliver: (message: infer M) => void): unknown }
+    ? M
+    : never;
 type DeliveredBy<T> = T extends {
-  start(deliver: (message: infer M) => void, ...rest: never[]): void;
+  run(events: { deliver(message: infer M): void }): unknown;
 }
   ? M
   : never;
@@ -70,7 +74,7 @@ holds<Equals<Addressed, "rome" | "others" | "nobody">>();
 
 // (h) Every kind hands over the connection's message, and so does a Talker.
 holds<Equals<InboundOf<DiscordAdapter>, Message>>();
-holds<Equals<InboundOf<EmailAdapter>, Message>>();
+holds<Equals<Parameters<Parameters<EmailAdapter["ingestInbound"]>[2]>[0], Message>>();
 holds<Equals<InboundOf<FeishuAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramUserAdapter>, Message>>();

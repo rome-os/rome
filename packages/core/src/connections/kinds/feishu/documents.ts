@@ -1,7 +1,7 @@
 import { z } from "zod";
+import { Effect } from "effect";
 import type { ProfileRecord } from "../../types.js";
-import { ProviderOperationError } from "../../errors.js";
-import { documentId, operation, token, type RequestData } from "./operation.js";
+import { documentId, failed, operation, token, type RequestData } from "./operation.js";
 export const FEISHU_DOCUMENT_READ = "feishu.document.read";
 const MAX_CONTENT_BYTES = 128 * 1024;
 /** Only public profile fields may become provider-console links. */
@@ -35,7 +35,7 @@ function paragraphs(content: string) {
   }));
 }
 
-async function append(
+const append = Effect.fnUntraced(function* (
   request: RequestData,
   url: string,
   children: ReturnType<typeof paragraphs>,
@@ -43,7 +43,7 @@ async function append(
 ) {
   // Feishu accepts at most 50 children in one insertion.
   for (let offset = 0; offset < children.length; offset += 50) {
-    const result = await request(
+    const result = yield* request(
       {
         method: "POST",
         url,
@@ -55,19 +55,23 @@ async function append(
     revisionId = result.document_revision_id;
   }
   return revisionId;
-}
+});
 
 const listedChildren = z.object({
   items: z.array(z.object({})),
   has_more: z.boolean(),
   page_token: z.string().max(4000).optional(),
 });
-async function countChildren(request: RequestData, url: string, revisionId: number) {
+const countChildren = Effect.fnUntraced(function* (
+  request: RequestData,
+  url: string,
+  revisionId: number,
+) {
   let count = 0;
   let pageToken: string | undefined;
   const tokens = new Set<string>();
   do {
-    const page = await request(
+    const page = yield* request(
       {
         method: "GET",
         url,
@@ -78,26 +82,25 @@ async function countChildren(request: RequestData, url: string, revisionId: numb
     count += page.items.length;
     if (!page.has_more) break;
     pageToken = page.page_token;
-    if (!pageToken || tokens.has(pageToken))
-      throw new ProviderOperationError("provider_response_invalid");
-    if (tokens.size >= 100) throw new ProviderOperationError("provider_response_too_large");
+    if (!pageToken || tokens.has(pageToken)) return yield* failed("provider_response_invalid");
+    if (tokens.size >= 100) return yield* failed("provider_response_too_large");
     tokens.add(pageToken);
   } while (true);
   return count;
-}
+});
 
 export const documentOperations = [
   operation(
     "document.read",
     "Read the plain text of one Docx document accessible to the connected bot.",
     z.strictObject({ documentId }),
-    async ({ documentId }, request) => {
-      const { content } = await request(
+    function* ({ documentId }, request) {
+      const { content } = yield* request(
         { method: "GET", url: `${docs}/${documentId}/raw_content` },
         z.object({ content: z.string() }),
       );
       if (Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES)
-        throw new ProviderOperationError("provider_response_too_large");
+        return yield* failed("provider_response_too_large");
       return { documentId, content, format: "plain_text", complete: true };
     },
     {
@@ -115,9 +118,9 @@ export const documentOperations = [
       content: content.optional(),
       folderToken: token.optional(),
     }),
-    async ({ title, content, folderToken }, request) => {
+    function* ({ title, content, folderToken }, request) {
       const blocks = paragraphs(content ?? "");
-      const { document } = await request(
+      const { document } = yield* request(
         { method: "POST", url: docs, data: { title, folder_token: folderToken } },
         z.object({
           document: z.object({
@@ -129,7 +132,12 @@ export const documentOperations = [
       );
       const id = document.document_id;
       const revisionId = blocks.length
-        ? await append(request, `${docs}/${id}/blocks/${id}/children`, blocks, document.revision_id)
+        ? yield* append(
+            request,
+            `${docs}/${id}/blocks/${id}/children`,
+            blocks,
+            document.revision_id,
+          )
         : document.revision_id;
       return { documentId: id, title: document.title, revisionId, blockCount: blocks.length };
     },
@@ -149,23 +157,23 @@ export const documentOperations = [
     "document.update",
     "Append or replace plain-text paragraphs in a Docx document.",
     z.strictObject({ documentId, mode: z.enum(["append", "overwrite"]), content: content.min(1) }),
-    async ({ documentId, mode, content }, request) => {
+    function* ({ documentId, mode, content }, request) {
       const blocks = paragraphs(content);
       const url = `${docs}/${documentId}/blocks/${documentId}/children`;
       let currentRevision: number | undefined;
       let existingChildCount = 0;
       if (mode === "overwrite") {
-        const { document } = await request(
+        const { document } = yield* request(
           { method: "GET", url: `${docs}/${documentId}` },
           z.object({ document: z.object({ revision_id: revisionId }) }),
         );
         currentRevision = document.revision_id;
-        existingChildCount = await countChildren(request, url, currentRevision);
+        existingChildCount = yield* countChildren(request, url, currentRevision);
       }
-      currentRevision = await append(request, url, blocks, currentRevision);
+      currentRevision = yield* append(request, url, blocks, currentRevision);
       // Keep the original prefix until every replacement block is present at the pinned revision.
       if (existingChildCount > 0) {
-        const result = await request(
+        const result = yield* request(
           {
             method: "DELETE",
             url: url + "/batch_delete",

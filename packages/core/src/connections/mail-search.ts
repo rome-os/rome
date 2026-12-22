@@ -57,14 +57,14 @@ function parsed<T>(schema: z.ZodType<T>, text: string): T | null {
 const cursorSchema = z.tuple([askSchema, z.string()]);
 
 /** Names one mail of one mailbox. A mail alert's `record_key` is the same. */
-const keyOf = (connectionId: string, id: string) => JSON.stringify([connectionId, id]);
+export const mailKey = (connectionId: string, id: string) => JSON.stringify([connectionId, id]);
 const keySchema = z.tuple([z.string().min(1), z.string().min(1)]);
 
 const placeOf = (state: readonly string[]) =>
   !state.includes("not-in-inbox") ? "inbox" : state.includes("sent") ? "sent" : "other";
 
 const mailOf = (connectionId: string, { id, at, title, summary, url, hints }: Item) => ({
-  key: keyOf(connectionId, id),
+  key: mailKey(connectionId, id),
   at: new Date(at).toISOString(),
   subject: title,
   preview: summary,

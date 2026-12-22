@@ -1,17 +1,22 @@
 import { describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
 import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import type { Endpoint } from "./transport.js";
+import { acting } from "../../test-fixtures.js";
 
 const material = { appId: "cli_fixture", appSecret: "synthetic-only" };
 function fixture(...responses: unknown[]) {
   const calls: Endpoint[] = [];
-  const actor = createFeishuActor(material, undefined, async (_, endpoint) => {
-    calls.push(endpoint);
-    if (!responses.length) throw new Error("Unexpected provider request");
-    const data = responses.shift();
-    if (data instanceof Error) throw data;
-    return { code: 0, data };
-  });
+  const actor = acting(
+    createFeishuActor(material, undefined, (_, endpoint) =>
+      Effect.suspend(() => {
+        calls.push(endpoint);
+        if (!responses.length) return Effect.fail(new Error("Unexpected provider request"));
+        const data = responses.shift();
+        return data instanceof Error ? Effect.fail(data) : Effect.succeed({ code: 0, data });
+      }),
+    ),
+  );
   return {
     calls,
     invoke: (name: string, input: unknown) => actor.invoke({ operation: "feishu." + name, input }),
@@ -438,7 +443,7 @@ it("keeps the bot usable after a missing scope or denied resource", async () => 
     ],
   ] as const) {
     let response: unknown = raw;
-    const actor = createFeishuActor(material, undefined, async () => response);
+    const actor = acting(createFeishuActor(material, undefined, () => Effect.sync(() => response)));
     await expect(
       actor.invoke({ operation: "feishu.drive.inspect", input: { token: "D", type: "docx" } }),
     ).rejects.toMatchObject({ reason });

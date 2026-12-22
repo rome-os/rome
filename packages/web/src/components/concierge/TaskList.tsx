@@ -522,10 +522,6 @@ function CheckRow({
   );
 }
 
-/** "18:00": the time of day of `at`, as the locale writes it. */
-const clockOf = (at: number, locale: string) =>
-  new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
-
 function FollowRow({
   item,
   pending,
@@ -535,15 +531,7 @@ function FollowRow({
   pending: Pending | undefined;
   onUnfollow: () => void;
 }) {
-  const { t, i18n } = useTranslation("chat");
-  const digest =
-    item.digestTimes.length > 0
-      ? t("concierge.taskList.follow.digest", {
-          times: new Intl.ListFormat(i18n.language, { style: "short", type: "unit" }).format(
-            item.digestTimes.map((time) => formatClock(time, i18n.language)),
-          ),
-        })
-      : null;
+  const { t } = useTranslation("chat");
   // Core says whether the follow's service delivers it now.
   const { state } = item;
   return (
@@ -558,9 +546,6 @@ function FollowRow({
               state === "unavailable"
                 ? t("concierge.taskList.follow.unavailable")
                 : state === "off" && t("concierge.taskList.follow.off"),
-              digest,
-              item.nextAt != null &&
-                t("concierge.taskList.follow.next", { when: clockOf(item.nextAt, i18n.language) }),
             )
       }
       dimmed={state !== "active"}

@@ -9,6 +9,8 @@
 //   4. end-to-end over the real ConnectionRegistry: a bad-signature deposit
 //      leaves the inbox grant and the connection as they were.
 
+import { Effect } from "effect";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -30,7 +32,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { ChatId, StreamFault, Talker } from "../../types.js";
+import type { ChatId, StreamFault } from "../../types.js";
 import {
   makeEmailDescriptor,
   type EmailDescriptorDeps,
@@ -156,9 +158,11 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 });
 
 describe("email descriptor shape", () => {
-  it("renew() always answers fix", async () => {
+  it("renew() always refuses", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    await expect(desc.auth.renew(validCred())).resolves.toBe("needs-fix");
+    await expect(Effect.runPromise(desc.auth.renew(validCred()))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 });
 
@@ -169,24 +173,14 @@ function buildTalker(
   material: Partial<EmailInboxMaterial> = {},
   depsOverride: Partial<EmailDescriptorDeps> = {},
 ): {
-  talker: Talker;
+  talker: DrivenTalker;
   faults: StreamFault[];
   start: () => void;
   ingest: (rawBody: string, signature: string) => Promise<EmailInboundResult>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider, depsOverride));
-  let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-  const talker = desc.capabilities.talker!.build(validCred(material), {
-    connectionId: "email-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: (handler) => {
-      ingress = handler;
-      return () => {
-        ingress = undefined;
-      };
-    },
-  });
+  const { kit, ingress } = fakeKit();
+  const talker = driven(desc.capabilities.talker!.build(validCred(material), kit));
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -197,7 +191,7 @@ function buildTalker(
         (err) => faults.push(err),
       ),
     ingest: async (rawBody, signature) =>
-      (ingress?.({ rawBody, signature }) ??
+      (ingress()?.({ rawBody, signature }) ??
         Promise.reject(new Error("ingress unavailable"))) as Promise<EmailInboundResult>,
   };
 }
@@ -265,16 +259,8 @@ describe("email Talker fault mapping", () => {
   it("delivers inbound messages through ingestInbound into deliver()", async () => {
     const provider = makeProvider();
     const desc = makeEmailDescriptor(makeDeps(provider));
-    let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-    const talker = desc.capabilities.talker!.build(validCred(), {
-      connectionId: "email-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: (handler) => {
-        ingress = handler;
-        return () => {};
-      },
-    });
+    const { kit, ingress } = fakeKit();
+    const talker = driven(desc.capabilities.talker!.build(validCred(), kit));
     const received: ChannelMessage[] = [];
     talker.start(
       (msg) => void received.push(channelMessageOf(msg, "email")),
@@ -282,7 +268,7 @@ describe("email Talker fault mapping", () => {
     );
 
     const raw = JSON.stringify(buildEvent());
-    await ingress?.({ rawBody: raw, signature: sign(raw) });
+    await ingress()?.({ rawBody: raw, signature: sign(raw) });
 
     expect(received).toHaveLength(1);
     expect(received[0].text).toBe("hello from the full body");
@@ -314,21 +300,13 @@ describe("email Talker fault mapping", () => {
 
 /** A talker whose ingress and deliveries the test drives directly. */
 function buildDeliveringTalker(provider: MailProvider): {
-  talker: Talker;
+  talker: DrivenTalker;
   delivered: ChannelMessage[];
   ingest: (event: RomeMailEvent) => Promise<unknown>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider));
-  let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-  const talker = desc.capabilities.talker!.build(validCred(), {
-    connectionId: "email-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: (handler) => {
-      ingress = handler;
-      return () => {};
-    },
-  });
+  const { kit, ingress } = fakeKit();
+  const talker = driven(desc.capabilities.talker!.build(validCred(), kit));
   const delivered: ChannelMessage[] = [];
   talker.start(
     (msg) => void delivered.push(channelMessageOf(msg, "email")),
@@ -339,7 +317,7 @@ function buildDeliveringTalker(provider: MailProvider): {
     delivered,
     ingest: async (event) => {
       const rawBody = JSON.stringify(event);
-      return ingress?.({ rawBody, signature: sign(rawBody) });
+      return ingress()?.({ rawBody, signature: sign(rawBody) });
     },
   };
 }

@@ -14,11 +14,11 @@ Browse by surface:
 - [`channels.md`](channels.md) — The server-owned setup protocol every channel connects through, and the rules that keep the connect flow generic.
 - [`notification-delivery.md`](notification-delivery.md) — How mobile push travels from an instance through the central Rome Cloud broker to the platform push service (APNs for iOS, FCM for Android), and the account-scoping, content-enforcement, and delivery invariants that hold.
 - [`host-execution.md`](host-execution.md) — How system actions delegate privileged jobs to a Linux host service and preserve its authorization boundary.
-- [`concierge.md`](concierge.md) — How one Concierge talks in its main and topic chats, hands work to task chats, and sends each result, alert and digest to the chat that should hear it.
+- [`concierge.md`](concierge.md) — How one Concierge talks in its main and topic chats, hands work to task chats, and sends each result and alert to the chat that should hear it.
 - [`concierge-activity.md`](concierge-activity.md) — How Rome works out what each Concierge chat is doing from facts it holds, and tells only that chat's owner.
-- [`concierge-following.md`](concierge-following.md) — How an event from a followed service reaches the Concierge through its connection, triage and digest, and the rules that keep service differences in the connection.
+- [`concierge-following.md`](concierge-following.md) — How an event from a followed service reaches the Concierge through its connection and triage, and the rules that keep service differences in the connection.
 - [`observability.md`](observability.md) — The OTEL → Collector → ClickHouse pipeline, required telemetry attributes, and the dev-vs-prod topology split.
 
-- [Source records](source-records.md) — bounded mail metadata that Following uses, independent of alert consent.
+- [Mail collection](mail-collection.md) — How a new mail reaches Following, and why Rome reads it only when someone follows the mailbox.
 - [Mail watch](mail-watch.md) — How Rome hears of new mail in a connected mailbox, and why it misses none and tells none twice.
 - [Pull](pull.md) — How Rome reads what a service holds now, in one shape, and how background reads leave room for new mail.

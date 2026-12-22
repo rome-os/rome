@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
+import { promised, promisedPull } from "../promised.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
 import { outlookPull } from "./pull.js";
 
@@ -335,30 +337,35 @@ export function createOutlookActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(outlookWatchSchema),
       },
     ],
-    pull: outlookPull((path, query, signal) => {
-      const parsed = outlookReadSchema.parse({ path, query });
-      return request(parsed.path, parsed.query, undefined, "GET", signal);
-    }, outlookSenderAddress),
-    stop: () => lifetime.abort(),
-    async invoke({ operation, input }) {
-      if (operation === "read") {
-        const parsed = outlookReadSchema.parse(input);
-        return request(parsed.path, parsed.query);
-      }
-      if (operation === "send") {
-        const parsed = outlookSendSchema.parse(input);
-        // A queued approval must not switch senders after a disconnect/reconnect.
-        const profile = await request("/v1.0/me");
-        if (
-          profile.status !== 200 ||
-          outlookSenderAddress(profile.data) !== parsed.from.toLowerCase()
-        ) {
-          throw new Error("The connected Outlook sender does not match the approved From address.");
+    pull: promisedPull(
+      outlookPull((path, query, signal) => {
+        const parsed = outlookReadSchema.parse({ path, query });
+        return request(parsed.path, parsed.query, undefined, "GET", signal);
+      }, outlookSenderAddress),
+    ),
+    stop: Effect.sync(() => lifetime.abort()),
+    invoke: ({ operation, input }) =>
+      promised(async () => {
+        if (operation === "read") {
+          const parsed = outlookReadSchema.parse(input);
+          return request(parsed.path, parsed.query);
         }
-        return request("/v1.0/me/sendMail", undefined, outlookSendMailBody(parsed));
-      }
-      if (operation === "watch") return watch(outlookWatchSchema.parse(input));
-      throw new Error("Unsupported Outlook operation.");
-    },
+        if (operation === "send") {
+          const parsed = outlookSendSchema.parse(input);
+          // A queued approval must not switch senders after a disconnect/reconnect.
+          const profile = await request("/v1.0/me");
+          if (
+            profile.status !== 200 ||
+            outlookSenderAddress(profile.data) !== parsed.from.toLowerCase()
+          ) {
+            throw new Error(
+              "The connected Outlook sender does not match the approved From address.",
+            );
+          }
+          return request("/v1.0/me/sendMail", undefined, outlookSendMailBody(parsed));
+        }
+        if (operation === "watch") return watch(outlookWatchSchema.parse(input));
+        throw new Error("Unsupported Outlook operation.");
+      }),
   };
 }

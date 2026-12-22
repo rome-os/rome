@@ -10,23 +10,33 @@
 
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./message.js";
-import { CredentialRejected, Disconnected } from "./errors.js";
+import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
+import { Deferred, Effect, type Scope } from "effect";
+import { actOf } from "./actor/act.js";
+import { runTalker, settled } from "./actor/talker.js";
 import type {
+  Act,
   Actor,
   AuthScheme,
   ConnectionDescriptor,
   Credential,
   GrantCustody,
   GrantName,
+  LiveTalker,
+  MailboxDelivery,
+  MailboxRead,
   OperationCall,
   OperationResult,
   OutgoingMessage,
   ProfileRecord,
+  RuntimeKit,
   SecretRecord,
+  StreamFault,
   Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
-import { pasted } from "./schemes.js";
+import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
+import { guardianOnly, pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
 
@@ -53,22 +63,22 @@ export function makeRecordingSleep(): RecordingSleep {
 // Fake Talker
 
 export interface FakeTalkerState {
-  /** The `deliver` callback passed to start(). Null until start() is called. */
+  /** Delivers a message. Null until the talker runs. */
   deliver: ((msg: connections.Message) => void) | null;
-  /** The `fault` callback passed to start(). Null until start() is called. */
+  /** Tells a fault. Null until the talker runs. A `Disconnected` ends it. */
   fault: ((err: CredentialRejected | Disconnected) => void) | null;
-  /** Every start() call is recorded here with the credential at the time. */
+  /** Every run is recorded here with the credential at the time. */
   starts: Array<{ cred: Credential }>;
   stopCount: number;
   sends: Array<{ address: ChatId; msg: OutgoingMessage }>;
   /** If set, the next send() call will throw this error (then clear). */
   nextSendError: Error | null;
-  /** If set, start() synchronously delivers these messages via the deliver
-   *  callback before returning — models a Talker flushing buffered inbound on
-   *  start. Used to prove onUnlocked fires before start() so a handler registered
-   *  synchronously in the callback catches the first delivery. */
+  /** If set, the talker delivers these messages as soon as it runs — models a
+   *  Talker flushing buffered inbound. Used to prove onUnlocked fires before the
+   *  talker runs so a handler registered synchronously in the callback catches
+   *  the first delivery. */
   flushOnStart: connections.Message[] | null;
-  /** Number of stop() drains awaited to completion. */
+  /** Number of stops awaited to completion. */
   stopResolved: number;
 }
 
@@ -80,10 +90,12 @@ export interface FakeTalker extends Talker {
 
 /** Options for makeFakeTalker. */
 export interface FakeTalkerOptions {
-  /** If true, stop() returns a promise that resolves on the next microtask AND
+  /** If true, stopping settles on the next microtask AND
    *  bumps state.stopResolved when it resolves — models grammy's async drain so
    *  awaitable-shutdown tests can prove stopAll() waits for it. */
   asyncStop?: boolean;
+  /** What stopping the talker waits for. */
+  stop?: () => Promise<void>;
 }
 
 export function makeFakeTalker(cred: Credential, opts?: FakeTalkerOptions): FakeTalker {
@@ -100,39 +112,128 @@ export function makeFakeTalker(cred: Credential, opts?: FakeTalkerOptions): Fake
 
   const talker: FakeTalker = {
     state,
-    start(deliver, fault) {
-      state.deliver = deliver;
-      state.fault = fault;
-      state.starts.push({ cred });
-      // Synchronously flush any buffered inbound (models a Talker that delivers
-      // from start()). This runs AFTER onUnlocked fired, so a handler registered
-      // synchronously in the callback is already wired.
-      if (state.flushOnStart) {
-        for (const msg of state.flushOnStart) deliver(msg);
-      }
-    },
-    stop() {
-      state.stopCount++;
-      if (opts?.asyncStop) {
-        return Promise.resolve().then(() => {
-          state.stopResolved++;
-        });
-      }
-    },
-    async send(address, msg) {
-      if (state.nextSendError !== null) {
-        const err = state.nextSendError;
-        state.nextSendError = null;
-        throw err;
-      }
-      state.sends.push({ address, msg });
-      return {
-        chatId: address,
-      } satisfies MessageReceipt;
-    },
+    run: ({ deliver, rejected }) =>
+      Effect.gen(function* () {
+        const lost = yield* Deferred.make<never, Disconnected>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            state.deliver = deliver;
+            state.fault = (fault) => {
+              if (fault instanceof CredentialRejected) rejected(fault);
+              else Deferred.doneUnsafe(lost, Effect.fail(fault));
+            };
+            state.starts.push({ cred });
+            // Flush any buffered inbound (models a Talker that delivers as
+            // soon as it runs). This is AFTER onUnlocked fired, so a handler
+            // registered synchronously in the callback is already wired.
+            for (const msg of state.flushOnStart ?? []) deliver(msg);
+          }),
+          () =>
+            Effect.promise(async () => {
+              state.stopCount++;
+              await opts?.stop?.();
+              if (!opts?.asyncStop) return;
+              await Promise.resolve();
+              state.stopResolved++;
+            }),
+        );
+        return yield* Deferred.await(lost);
+      }),
+    send: (address, msg) =>
+      Effect.suspend(() => {
+        if (state.nextSendError !== null) {
+          const err = state.nextSendError;
+          state.nextSendError = null;
+          return Effect.fail(err);
+        }
+        state.sends.push({ address, msg });
+        return Effect.succeed<MessageReceipt>({ chatId: address });
+      }),
   };
 
   return talker;
+}
+
+// A talker, driven from outside Effect
+
+type Answering<T> = T extends (...args: infer A) => Effect.Effect<infer R, infer _E>
+  ? (...args: A) => Promise<R>
+  : T extends (...args: never) => unknown
+    ? T
+    : T extends object
+      ? { [K in keyof T]: Answering<T[K]> }
+      : T;
+
+/** A talker whose calls answer promises, as `Connection.withTalker` gives them. */
+export type AnsweringTalker = Answering<LiveTalker>;
+
+/** A talker a test starts and stops, whose calls answer promises. */
+export type DrivenTalker = AnsweringTalker & {
+  start(deliver: (msg: connections.Message) => void, fault: (fault: StreamFault) => void): void;
+  stop(): Promise<void>;
+};
+
+/** `talker` as the registry drives it. */
+export function driven(talker: Talker): DrivenTalker {
+  let stop: (() => Promise<void>) | undefined;
+  const lifecycle: Pick<DrivenTalker, "start" | "stop"> = {
+    start(deliver, fault) {
+      stop = runTalker(talker, deliver, fault);
+    },
+    stop: async () => stop?.(),
+  };
+  return new Proxy(answering(talker) as unknown as DrivenTalker, {
+    get: (target, key) => Reflect.get(key in lifecycle ? lifecycle : target, key),
+  });
+}
+
+/** A kind's transport on Effect. */
+interface RunningAdapter {
+  run(deliver: (message: connections.Message) => void): Effect.Effect<never, Error, Scope.Scope>;
+}
+
+/** Runs `adapter` as its talker does, until the returned stop is called. */
+export function ran(
+  adapter: RunningAdapter,
+  deliver: (message: connections.Message) => void,
+): () => Promise<void> {
+  const run: Talker["run"] = (events) =>
+    Effect.mapError(adapter.run(events.deliver), (error) => new Disconnected(error));
+  return runTalker({ run }, deliver, () => {});
+}
+
+/** `adapter` with the start, stop and promises that the kinds not yet on Effect
+ *  have, for the tests that drive every kind's adapter alike. */
+export function startable(adapter: RunningAdapter & Pick<Talker, "send">) {
+  let deliver: (message: connections.Message) => void = () => {};
+  let stop: (() => Promise<void>) | undefined;
+  return {
+    onInbound(handler: (message: connections.Message) => Promise<void>): void {
+      deliver = (message) => void handler(message);
+    },
+    start: async () => {
+      stop = ran(adapter, (message) => deliver(message));
+    },
+    stop: async () => stop?.(),
+    send: (chatId: ChatId, message: OutgoingMessage) => settled(adapter.send(chatId, message)),
+  };
+}
+
+function answering<T extends object>(target: T): Answering<T> {
+  return new Proxy(target, {
+    get(_target, key) {
+      const value = Reflect.get(target, key) as unknown;
+      if (typeof value === "function") {
+        return (...args: unknown[]) => settled(value.apply(target, args) as unknown);
+      }
+      return typeof value === "object" && value !== null ? answering(value) : value;
+    },
+  }) as Answering<T>;
+}
+
+/** `actor` as its callers use it, with its stop, for a test without a registry. */
+export function acting(actor: Actor): Act & { stop(): Promise<void> } {
+  return { ...actOf(actor, (call) => call()), stop: async () => settled(actor.stop) };
 }
 
 // Fake Actor
@@ -158,29 +259,24 @@ export function makeFakeActor(cred: Credential): FakeActor {
   const actor: FakeActor = {
     state,
     operations: () => [],
-    async invoke(call: OperationCall): Promise<OperationResult> {
-      if (state.nextInvokeError !== null) {
-        const err = state.nextInvokeError;
-        state.nextInvokeError = null;
-        throw err;
-      }
-      state.invocations.push({ call, cred });
-      return { ok: true };
-    },
+    invoke: (call: OperationCall): Effect.Effect<OperationResult, Error> =>
+      Effect.suspend(() => {
+        if (state.nextInvokeError !== null) {
+          const err = state.nextInvokeError;
+          state.nextInvokeError = null;
+          return Effect.fail(err);
+        }
+        state.invocations.push({ call, cred });
+        return Effect.succeed({ ok: true });
+      }),
     pull: {
-      async address() {
-        await actor.invoke({ operation: "pull" });
-        return "me@x.io";
-      },
-      async list() {
-        await actor.invoke({ operation: "pull" });
-        return { refs: [] };
-      },
-      read: async () => [],
+      address: () => Effect.as(actor.invoke({ operation: "pull" }), "me@x.io"),
+      list: () => Effect.as(actor.invoke({ operation: "pull" }), { refs: [] }),
+      read: () => Effect.succeed([]),
     },
-    stop() {
+    stop: Effect.sync(() => {
       state.stopCount++;
-    },
+    }),
   };
 
   return actor;
@@ -225,12 +321,46 @@ export function makeFakeActorFactory(): FakeActorFactory {
   };
 }
 
+// A kind's calls, faked by a promise
+
+/** The renewal of a platform that answers as `answer` does: a rejection with
+ *  `CredentialRejected` refuses, any other gives no answer. */
+export function renewsWith(answer: (cred: Credential) => Promise<Credential>): AuthScheme["renew"] {
+  return (cred) =>
+    Effect.tryPromise({
+      try: () => answer(cred),
+      catch: (error) =>
+        error instanceof CredentialRejected
+          ? error
+          : new RenewalUnavailable({ message: messageOf(error) }),
+    });
+}
+
+/** The disconnect operation of a platform that lets go once `answer`
+ *  resolves. */
+export function takesBackWith(
+  answer: (
+    grant: { material: SecretRecord; profile: ProfileRecord },
+    signal: AbortSignal,
+  ) => Promise<void>,
+): NonNullable<ConnectionDescriptor["onDisconnect"]> {
+  return (grant) =>
+    Effect.tryPromise({
+      try: (signal) => answer(grant, signal),
+      catch: (error) => new NotTakenBack({ message: messageOf(error) }),
+    });
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // Fake renewable AuthScheme
 
 /**
  * A headless AuthScheme that:
  * - renew(): returns fresh credentials `successCount` times (decrements each
- *   call), then returns "needs-fix" forever. Pass Infinity to always renew.
+ *   call), then is refused forever. Pass Infinity to always renew.
  */
 export interface FakeRenewableScheme extends AuthScheme {
   /** Number of remaining successful renewals (starts at the configured value). */
@@ -252,13 +382,14 @@ export function makeFakeRenewableScheme(opts?: { successCount?: number }): FakeR
       successCount = n;
     },
 
-    async renew(_cred): Promise<Credential | "needs-fix"> {
-      if (successCount <= 0) return "needs-fix";
-      successCount--;
-      const material: SecretRecord = { token: `renewed-${materialHistory.length}` };
-      materialHistory.push(material);
-      return { material, expiresAt: "never" };
-    },
+    renew: (cred) =>
+      Effect.suspend(() => {
+        if (successCount <= 0) return guardianOnly(cred);
+        successCount--;
+        const material: SecretRecord = { token: `renewed-${materialHistory.length}` };
+        materialHistory.push(material);
+        return Effect.succeed<Credential>({ material, expiresAt: "never" });
+      }),
   };
 
   return scheme;
@@ -392,7 +523,7 @@ export interface BotAllFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
-  botScheme: AuthScheme; // pasted — renew is always "needs-fix"
+  botScheme: AuthScheme; // pasted — only the guardian renews it
   /** Valid credential for the "bot" grant. */
   botCredential: () => Credential;
 }
@@ -431,7 +562,7 @@ export function makeBotAll(): BotAllFixture {
 
 // Descriptor: renewableAct (github-like)
 //
-// One grant "user" whose scheme renews N times then "needs-fix".
+// One grant "user" whose scheme renews N times, then is refused.
 // Used to test: renew-once-then-degrade, and re-authorize after degrade.
 
 export interface RenewableActFixture {
@@ -548,11 +679,74 @@ export function updateGrant(
   return repository.update(id, (current) => ({ ...current, grant: next(current.grant) }));
 }
 
+// A setup, run without a session
+
+/** Runs `setup` to its grant, for a guardian who answers as `interact` does.
+ *  `signal` cancels it. */
+export function runSetup(
+  setup: SetupFn,
+  interact: Partial<SetupInteraction> = {},
+  { signal, ...ctx }: Omit<SetupContext, "step"> & { signal?: AbortSignal } = {},
+): Promise<SetupGrant> {
+  const effect = setup(interact as SetupInteraction, { ...ctx, step: (_label, wait) => wait });
+  return Effect.runPromise(Effect.scoped(effect), { signal });
+}
+
+/**
+ * A kit for a capability built without Connections. `reader` and `ingress`
+ * give what the capability registered, for as long as it is registered, and
+ * `saved` what it kept in its private state, where it finds `kept`.
+ */
+export function fakeKit({
+  kept = null,
+  ...over
+}: Partial<RuntimeKit> & { kept?: SecretRecord | null } = {}): {
+  kit: RuntimeKit;
+  saved: SecretRecord[];
+  reader(): ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+  ingress(): ((input: unknown) => Promise<unknown>) | undefined;
+} {
+  const saved: SecretRecord[] = [];
+  const held: {
+    reader?: Parameters<RuntimeKit["registerMailboxReader"]>[0];
+    ingress?: Parameters<RuntimeKit["registerIngress"]>[0];
+  } = {};
+  const holds = (
+    taken: typeof held,
+    released: typeof held,
+  ): Effect.Effect<void, never, Scope.Scope> =>
+    Effect.acquireRelease(
+      Effect.sync(() => void Object.assign(held, taken)),
+      () => Effect.sync(() => void Object.assign(held, released)),
+    );
+  return {
+    kit: {
+      connectionId: "conn-1",
+      privateState: {
+        load: Effect.succeed(kept),
+        save: (state) => Effect.sync(() => void saved.push(state)),
+      },
+      registerMailboxReader: (reader) => holds({ reader }, { reader: undefined }),
+      registerIngress: (ingress) => holds({ ingress }, { ingress: undefined }),
+      ...over,
+    },
+    saved,
+    reader: () => {
+      const { reader } = held;
+      return reader && ((request) => settled(reader(request)));
+    },
+    ingress: () => {
+      const { ingress } = held;
+      return ingress && ((input) => settled(ingress(input)));
+    },
+  };
+}
+
 // A kind that reads its mailbox requests, driven as Connections drives it.
 
 /** A reader of mailbox frames, as a kind's adapter is. */
 interface FrameReader<F> {
-  read(frame: F): Promise<import("./types.js").MailboxRead>;
+  read(frame: F): Promise<MailboxRead>;
 }
 
 /**
@@ -578,7 +772,7 @@ export function drainable<F, A extends FrameReader<F>>(
         const read = await adapter.read(frame);
         if (read === "not_mine") return { status: 401 };
         if (read === "rejected") return { status: 400 };
-        for (const run of read.events ?? []) await run();
+        for (const event of read.events ?? []) await settled(event);
         await Promise.all(read.messages.map(async (message) => deliver(message)));
         return { status: 200 };
       } catch (error) {

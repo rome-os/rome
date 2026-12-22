@@ -28,13 +28,16 @@
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
 
+import { Effect } from "effect";
 import type { TalkFeatures } from "../../types.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
 import type { SetupFn } from "../../setup/types.js";
-import { CredentialRejected, Disconnected, GrantNotWanted } from "../../errors.js";
+import { Disconnected, GrantNotWanted } from "../../errors.js";
+import { promised } from "../../promised.js";
+import { guardianOnly } from "../../schemes.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -116,15 +119,12 @@ export interface EmailDescriptorDeps {
 /**
  * The `inbox` grant scheme. Grant is setup-driven: the generic
  * setup surface pumps `makeEmailSetup` and performs the terminal
- * grant; `renew()` always answers
- * "needs-fix" (a refused/rotated secret needs fresh provisioning, not a
- * headless renewal).
+ * grant. A refused or rotated secret needs fresh provisioning, not a
+ * headless renewal.
  */
 function emailInboxScheme(): AuthScheme {
   return {
-    async renew(): Promise<Credential | "needs-fix"> {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -180,14 +180,17 @@ export function makeEmailSetup(deps: {
   provision: () => Promise<EmailInboxMaterial>;
   settings: EmailSetupSettings;
 }): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     interact.show({
       title: "Setting up your Rome Email",
       body: ["Provisioning your Rome email address…"],
       progress: true,
     });
-    const inbox = await ctx.step("provision", () => deps.provision());
-    await enableEmail(deps.settings);
+    const inbox = yield* ctx.step(
+      "provision",
+      promised(() => deps.provision()),
+    );
+    yield* promised(() => enableEmail(deps.settings));
     const { credential, profile } = inboxGrant(inbox);
     return {
       credential,
@@ -197,7 +200,7 @@ export function makeEmailSetup(deps: {
         body: [`Your agent's address is ${inbox.address}.`],
       },
     };
-  };
+  });
 }
 
 /** The narrow registry surface `autoConnectEmail` drives. Every
@@ -297,42 +300,30 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
           });
           deps.onAdapterBuilt?.(adapter);
 
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          let unregisterIngress: (() => void) | null = null;
-
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) => adapter.saveIncomingAttachments(message),
+              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
             },
           };
           return {
-            start(deliver, fault): void {
-              faultSink = fault;
-              adapter.onInbound(async (msg) => deliver(msg));
-              unregisterIngress = kit.registerIngress(async (input) => {
-                const deposit = input as { rawBody?: unknown; signature?: unknown };
-                if (typeof deposit.rawBody !== "string" || typeof deposit.signature !== "string") {
-                  throw new Error("Invalid email ingress payload");
-                }
-                return adapter.ingestInbound(deposit.rawBody, deposit.signature);
-              });
-              // start() only touches the network for the guardian-email best-
-              // effort resolve (already try/catch'd inside EmailAdapter — never
-              // rejects) and — defensively, should the grant material ever be
-              // incomplete — the provisioning fallback. Either way, a rejection
-              // here is a Rome Cloud connectivity problem, never a credential
-              // problem: route it to Disconnected so the registry backs off and
-              // retries instead of degrading the (perfectly valid) inbox grant.
-              adapter.start().catch((err) => faultSink?.(new Disconnected(err)));
-            },
-            stop(): Promise<void> {
-              unregisterIngress?.();
-              unregisterIngress = null;
-              return adapter.stop();
-            },
-            send(chatId, msg) {
-              return adapter.send(chatId, msg);
-            },
+            run: ({ deliver }) =>
+              Effect.gen(function* () {
+                yield* kit.registerIngress((input) => {
+                  const deposit = input as { rawBody?: unknown; signature?: unknown };
+                  if (
+                    typeof deposit.rawBody !== "string" ||
+                    typeof deposit.signature !== "string"
+                  ) {
+                    return Effect.fail(new Error("Invalid email ingress payload"));
+                  }
+                  return adapter.ingestInbound(deposit.rawBody, deposit.signature, deliver);
+                });
+                // A start that fails says nothing about the inbox grant, so it
+                // is tried again later.
+                yield* Effect.mapError(adapter.start, (error) => new Disconnected(error));
+                return yield* Effect.never;
+              }),
+            send: (chatId, msg) => adapter.send(chatId, msg),
             ...features,
           };
         },

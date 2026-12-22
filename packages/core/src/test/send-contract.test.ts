@@ -8,6 +8,8 @@
 // Each harness below builds an adapter over a fake of its platform's edge,
 // counts what reached that edge and reads back the text it got.
 
+import { emailMailbox } from "../connections/kinds/email/test-fakes.js";
+import { settled } from "../connections/actor/talker.js";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +22,7 @@ import type { WebChatRepository } from "../webchat/repository.js";
 import type { MailProvider, SendMailInput } from "../connections/kinds/email/rome-cloud-mail.js";
 import type { LarkChannel } from "@larksuiteoapi/node-sdk";
 import { DiscordAdapter } from "../connections/kinds/discord/discord.js";
-import { EmailAdapter } from "../connections/kinds/email/email.js";
+
 import { FeishuAdapter } from "../connections/kinds/feishu/feishu.js";
 import { TelegramAdapter } from "../connections/kinds/telegram/telegram.js";
 import { TelegramUserAdapter } from "../connections/kinds/telegram-user/telegram-user.js";
@@ -83,7 +85,7 @@ function telegram(): Harness {
   const api = new FakeTelegramApi();
   const adapter = new TelegramAdapter({ botToken: "test-token" }, api.createBot);
   return {
-    send: (message) => adapter.send(CHAT, message),
+    send: (message) => settled(adapter.send(CHAT, message)),
     calls: () => api.sent.length,
     texts: () =>
       api.sent.flatMap((call) =>
@@ -113,7 +115,7 @@ function telegramUser(): Harness {
     },
   });
   return {
-    send: (message) => adapter.send(CHAT, message),
+    send: (message) => settled(adapter.send(CHAT, message)),
     calls: () => sent.length,
     texts: () => sent.flatMap((params) => (params.file ? [] : [params.message ?? ""])),
   };
@@ -181,7 +183,7 @@ function email(): Harness {
       return { messageId: "m_out", threadId: "t_out" };
     },
   } as unknown as MailProvider;
-  const adapter = new EmailAdapter({
+  const adapter = emailMailbox({
     provider,
     settingsRepo: {} as unknown as SettingsRepository,
     config: { address: "slug@mail.romeos.cc", inboundSecret: "secret" },

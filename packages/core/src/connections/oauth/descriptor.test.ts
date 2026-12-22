@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runSetup } from "../test-fixtures.js";
 // The Rome Cloud-OAuth connection-state descriptors (github/google/
 // shopify), exercised over a REAL ConnectionRegistry + drizzle grant ledger. This
 // descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
@@ -9,7 +11,7 @@
 //      authorized grant on load().
 //   4. romeCloudOAuth at-load renew: an EXPIRED credential (google's and
 //      shopify's tokens do expire) renews via the scheme. With no refresh wired
-//      it answers "needs-fix" and the grant degrades until the guardian
+//      it is refused and the grant degrades until the guardian
 //      reconnects; with a refresh wired (shopify) the grant renews.
 //   5. Shopify's setup asks which store to connect before the redirect, and an
 //      expiring grant renews ahead of expiry.
@@ -36,7 +38,7 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { ConnectionsRepository } from "../repository.js";
 import { ConnectionRegistry } from "../registry.js";
 import { CredentialRejected } from "../errors.js";
-import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
+import type { SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
 
@@ -246,7 +248,7 @@ describe.each(
     expect(rehydrated.auth.grants()[grant]).toBe("authorized");
   });
 
-  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew answers fix", async () => {
+  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew is refused", async () => {
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
@@ -262,7 +264,7 @@ describe.each(
 
     // Boot: load() keeps the expired credential. The renewal pass renews it
     // once via the scheme — romeCloudOAuth has no refresh exchange, so renew()
-    // answers "needs-fix" and the grant degrades until the guardian re-runs
+    // is refused and the grant degrades until the guardian re-runs
     // the OAuth flow.
     const registry2 = new ConnectionRegistry({ repository: ledger });
     registry2.register(makeOAuthProviderDescriptor(provider));
@@ -275,20 +277,16 @@ describe.each(
 });
 
 describe("OAuth setup", () => {
-  const ctx: SetupContext = {
-    step: (_label, fn) => fn(new AbortController().signal),
-    signal: new AbortController().signal,
-  };
-
   function scriptedInteraction(answers: string[]) {
     const prompts: Array<SetupForm & { error?: string }> = [];
     const interact: SetupInteraction = {
-      prompt: async (form) => {
-        prompts.push(form);
-        return { shop: answers.shift() ?? "" };
-      },
+      prompt: (form) =>
+        Effect.sync(() => {
+          prompts.push(form);
+          return { shop: answers.shift() ?? "" };
+        }),
       show: () => {},
-      redirect: async () => ({ handoff: "handoff-code", state: "state-1" }),
+      redirect: () => Effect.succeed({ handoff: "handoff-code", state: "state-1" }),
     };
     return { interact, prompts };
   }
@@ -307,7 +305,7 @@ describe("OAuth setup", () => {
     const d = deps();
     const { interact, prompts } = scriptedInteraction(["acme.com", "https://Acme.myshopify.com/"]);
 
-    await makeOAuthProviderSetup("shopify", d)(interact, ctx);
+    await runSetup(makeOAuthProviderSetup("shopify", d), interact);
 
     expect(prompts).toHaveLength(2);
     expect(prompts[0].error).toBeUndefined();
@@ -321,7 +319,7 @@ describe("OAuth setup", () => {
     const d = deps();
     const { interact, prompts } = scriptedInteraction([]);
 
-    await makeOAuthProviderSetup("github", d)(interact, ctx);
+    await runSetup(makeOAuthProviderSetup("github", d), interact);
 
     expect(prompts).toHaveLength(0);
     expect(d.beginRedirect).toHaveBeenCalledWith(undefined);
@@ -331,7 +329,7 @@ describe("OAuth setup", () => {
     const d = { ...deps(), blockedBy: () => "GitHub (whole account) is connected." };
     const { interact } = scriptedInteraction([]);
 
-    await expect(makeOAuthProviderSetup("github_app", d)(interact, ctx)).rejects.toThrow(
+    await expect(runSetup(makeOAuthProviderSetup("github_app", d), interact)).rejects.toThrow(
       "GitHub (whole account) is connected.",
     );
     expect(d.beginRedirect).not.toHaveBeenCalled();

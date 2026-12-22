@@ -1,20 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupForm, SetupGrant, SetupView } from "../../setup/types.js";
-import { makeFeishuSetup, reviveFeishuProfile } from "./descriptor.js";
+import { FeishuSetupFailed, makeFeishuSetup, reviveFeishuProfile } from "./descriptor.js";
 
 describe("Feishu credential setup", () => {
   it("validates manual credentials and grants without granting guardian authority", async () => {
-    const probeCredentials = rs.fn(async () => {});
+    const probeCredentials = rs.fn(() => Effect.void);
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
       fn: makeFeishuSetup({
         probeCredentials,
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
-        fetchBotName: async () => null,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
+        fetchBotName: () => Effect.succeed(null),
       }),
       commit,
     });
@@ -22,10 +21,11 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ mode: "manual", domain: "lark" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    expect(probeCredentials).toHaveBeenCalledWith(
-      { appId: "app", appSecret: "secret", domain: "lark" },
-      expect.anything(),
-    );
+    expect(probeCredentials).toHaveBeenCalledWith({
+      appId: "app",
+      appSecret: "secret",
+      domain: "lark",
+    });
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).not.toHaveProperty("connectedBy");
   });
@@ -34,11 +34,9 @@ describe("Feishu credential setup", () => {
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
-        fetchBotName: async () => null,
+        probeCredentials: () => Effect.void,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
+        fetchBotName: () => Effect.succeed(null),
       }),
       commit,
       renewing: true,
@@ -56,11 +54,9 @@ describe("Feishu credential setup", () => {
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
-        fetchBotName: async () => "Rome Helper",
+        probeCredentials: () => Effect.void,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
+        fetchBotName: () => Effect.succeed("Rome Helper"),
       }),
       commit,
     });
@@ -80,13 +76,9 @@ describe("Feishu credential setup", () => {
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
-        fetchBotName: async () => {
-          throw new Error("bot info unavailable");
-        },
+        probeCredentials: () => Effect.void,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
+        fetchBotName: () => Effect.fail(new FeishuSetupFailed({ message: "bot info unavailable" })),
       }),
       commit,
     });
@@ -100,14 +92,12 @@ describe("Feishu credential setup", () => {
   });
 
   it("commits nothing when cancelled while the bot's name is read", async () => {
-    const fetchBotName = rs.fn(() => new Promise<never>(() => {}));
+    const fetchBotName = rs.fn(() => Effect.never);
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
+        probeCredentials: () => Effect.void,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
         fetchBotName,
       }),
       commit,
@@ -122,18 +112,13 @@ describe("Feishu credential setup", () => {
   });
 
   it("keeps QR registration cancellable with no durable write", async () => {
-    const registerAgentApp = rs.fn(
-      ({ signal }: { signal: AbortSignal }) =>
-        new Promise<never>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-        }),
-    );
+    const registerAgentApp = rs.fn(() => Effect.never);
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
+        probeCredentials: () => Effect.void,
         registerAgentApp,
-        fetchBotName: async () => null,
+        fetchBotName: () => Effect.succeed(null),
       }),
       commit,
     });
@@ -153,17 +138,17 @@ describe("Feishu credential setup", () => {
     });
     const session = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async ({ onQrCode }) => {
+        probeCredentials: () => Effect.void,
+        registerAgentApp: Effect.fnUntraced(function* ({ onQrCode }) {
           onQrCode({
             url: "https://accounts.feishu.cn/qr/1",
             qrDataUrl: "data:image/png;base64,QQ==",
             expiresAt: "2026-11-27T18:00:00.000Z",
           });
-          await qrReady;
+          yield* Effect.promise(() => qrReady);
           return { appId: "cli_qr", appSecret: "sec", domain: "feishu" };
-        },
-        fetchBotName: async () => "Rome",
+        }),
+        fetchBotName: () => Effect.succeed("Rome"),
       }),
       commit,
     });
@@ -305,14 +290,13 @@ describe("Feishu credential setup", () => {
     });
     const manualSession = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
-        fetchBotName: async () => {
-          await botNameReady;
-          return "Rome";
-        },
+        probeCredentials: () => Effect.void,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
+        fetchBotName: () =>
+          Effect.as(
+            Effect.promise(() => botNameReady),
+            "Rome",
+          ),
       }),
       commit: async () => {},
     });
@@ -346,11 +330,9 @@ describe("Feishu credential setup", () => {
     // 2) Renew form
     const renewSession = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async () => {
-          throw new Error("Unexpected QR setup");
-        },
-        fetchBotName: async () => null,
+        probeCredentials: () => Effect.void,
+        registerAgentApp: () => Effect.die("Unexpected QR setup"),
+        fetchBotName: () => Effect.succeed(null),
       }),
       commit: async () => {},
       renewing: true,
@@ -370,19 +352,17 @@ describe("Feishu credential setup", () => {
     const expiresAt = "2026-11-27T18:00:00.000Z";
     const qrSession = new SetupSession({
       fn: makeFeishuSetup({
-        probeCredentials: async () => {},
-        registerAgentApp: async ({ onQrCode, signal }) => {
-          await allowQr;
+        probeCredentials: () => Effect.void,
+        registerAgentApp: Effect.fnUntraced(function* ({ onQrCode }) {
+          yield* Effect.promise(() => allowQr);
           onQrCode({
             url: "https://accounts.feishu.cn/qr/1",
             qrDataUrl: "data:image/png;base64,QQ==",
             expiresAt,
           });
-          return new Promise<never>((_resolve, reject) => {
-            signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-          });
-        },
-        fetchBotName: async () => null,
+          return yield* Effect.never;
+        }),
+        fetchBotName: () => Effect.succeed(null),
       }),
       commit: async () => {},
     });

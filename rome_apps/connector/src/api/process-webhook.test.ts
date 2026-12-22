@@ -62,6 +62,7 @@ function v3TriggerMessage(opts: {
 const toolkitFromFixture: Record<string, string> = {
   GMAIL_NEW_GMAIL_MESSAGE: "gmail",
   SLACK_RECEIVE_MESSAGE: "slack",
+  NOTION_COMMENT_CREATED: "notion",
   MICROSOFT_TEAMS_NEW_MESSAGE: "microsoft_teams",
 };
 const fixtureResolver: ResolveToolkitSlug = async (slug) => toolkitFromFixture[slug] ?? null;
@@ -75,6 +76,18 @@ describe("processVerifiedWebhook", () => {
 
   afterEach(() => {
     harness.close();
+  });
+
+  it("drops an event from a Notion trigger left armed on an earlier Composio account", async () => {
+    const result = await processVerifiedWebhook(
+      harness.repo,
+      fixtureResolver,
+      v3TriggerMessage({ eventId: "n1", data: {}, triggerSlug: "NOTION_COMMENT_CREATED" }),
+      "msg_n1",
+      new Date(),
+    );
+    expect(result).toEqual({ kind: "ignored", reason: "retired_toolkit" });
+    expect(await harness.repo.listEvents({ limit: 10 })).toEqual([]);
   });
 
   it("ignores non-trigger-message events (e.g. trigger.disabled)", async () => {

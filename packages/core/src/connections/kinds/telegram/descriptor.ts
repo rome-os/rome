@@ -13,12 +13,15 @@
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
 
+import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
 import type { ChatId, TalkFeatures } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { promised } from "../../promised.js";
 import { pasted } from "../../schemes.js";
+import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -32,6 +35,10 @@ import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 export function isTelegramAuthError(err: unknown): boolean {
   return err instanceof GrammyError && err.error_code === 401;
 }
+
+/** The refused credential `error` tells of, or null when it tells of none. */
+const refusalOf = (error: Error): CredentialRejected | null =>
+  isTelegramAuthError(error) ? new CredentialRejected({ grant: "bot", cause: error }) : null;
 
 // The `bot` grant's profile — the identity @BotFather reports for the token
 // (getMe). Declared next to the material shape ({ token }); the parse OUTPUT is
@@ -138,12 +145,10 @@ export function makeTelegramSetup(deps: {
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
 }): SetupFn {
-  return async (interact, ctx) => {
-    let error: string | undefined;
-    let token: string;
-    let identity: { botId: string; botUsername: string };
-    for (;;) {
-      ({ token } = await interact.prompt({
+  return Effect.fnUntraced(function* (interact) {
+    const { token, identity } = yield* askUntil(
+      interact,
+      {
         instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
         steps: [
           {
@@ -156,19 +161,12 @@ export function makeTelegramSetup(deps: {
         ],
         links: [{ label: "Open @BotFather", url: "https://t.me/BotFather" }],
         fields: [{ name: "token", label: "Telegram bot token", secret: true }],
-        ...(error ? { error } : {}),
-      }));
-      try {
-        // Thread the setup's abort signal into the probe so a cancel interrupts
-        // the in-flight validation rather than waiting for it to return.
-        identity = await deps.probeBotIdentity(token, ctx.signal);
-        break;
-      } catch (err) {
-        // A cancel that aborted the probe must unwind the setup, not re-prompt.
-        if (ctx.signal.aborted) throw err;
-        error = err instanceof Error ? err.message : "Invalid bot token.";
-      }
-    }
+      },
+      ({ token }) =>
+        promised((signal) => deps.probeBotIdentity(token, signal)).pipe(
+          Effect.map((identity) => ({ token, identity })),
+        ),
+    );
 
     const profile =
       telegramProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
@@ -183,7 +181,7 @@ export function makeTelegramSetup(deps: {
         ],
       },
     };
-  };
+  });
 }
 
 /**
@@ -215,60 +213,26 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
       talker: {
         build(cred): Talker {
           const token = cred.material as { token: string };
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          const routeFault = (err: unknown): void => {
-            faultSink?.(
-              isTelegramAuthError(err)
-                ? new CredentialRejected({ grant: "bot", cause: err })
-                : new Disconnected(err),
-            );
-          };
-
-          const adapter = new TelegramAdapter(
-            { botToken: token.token, onPollingError: routeFault },
-            createBot,
-          );
+          const adapter = new TelegramAdapter({ botToken: token.token }, createBot);
 
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) => adapter.saveIncomingAttachments(message),
+              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
             },
             // A Telegram private chat carries the user's own id as its chat
             // id, so the address is already the conversation.
             directMessaging: {
-              async chatFor(address: string) {
-                const trimmed = address.trim();
-                return trimmed === "" ? null : (trimmed as ChatId);
-              },
+              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
           };
           return {
-            start(deliver, fault): void {
-              faultSink = fault;
-              adapter.onInbound(async (msg) => deliver(msg));
-              // adapter.start() awaits bot.init() (getMe), so a bad token rejects
-              // here; the long-poll loop routes its terminal errors through
-              // onPollingError → routeFault.
-              adapter.start().catch(routeFault);
-            },
-            stop(): Promise<void> {
-              // Return the drain promise so graceful shutdown (registry.stopAll)
-              // can await grammy's bot.stop() letting in-flight sends / the
-              // long-poll finish; relock teardown ignores the return value.
-              return adapter.stop();
-            },
-            async send(chatId, msg) {
-              try {
-                return await adapter.send(chatId, msg);
-              } catch (err) {
-                // A 401 from sendMessage is a refused credential,
-                // surfaced as CredentialRejected so the runtime renews/degrades.
-                if (isTelegramAuthError(err)) {
-                  throw new CredentialRejected({ grant: "bot", cause: err });
-                }
-                throw err;
-              }
-            },
+            run: ({ deliver }) =>
+              Effect.mapError(
+                adapter.run(deliver),
+                (error) => refusalOf(error) ?? new Disconnected(error),
+              ),
+            send: (chatId, msg) =>
+              Effect.mapError(adapter.send(chatId, msg), (error) => refusalOf(error) ?? error),
             ...features,
           };
         },

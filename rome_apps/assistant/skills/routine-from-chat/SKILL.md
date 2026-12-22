@@ -47,7 +47,7 @@ subagent. Return any event-source permission still needed with the draft too.
    - *Manual:* nothing to resolve — there is no trigger to watch or time to
      compute. Skip straight to choosing the Then (the action it runs) and
      propose with `kind: "manual"`. No `eventName`, `tzid`, `rrule`, or `date`.
-   - *Event from a third-party app* (Stripe, Linear, Google Calendar, Notion, …): go through
+   - *Event from a third-party app* (Stripe, Linear, Google Calendar, …): go through
      the connector chain — `connector:connector_event_search` → `connector:connector_event_schema` →
      *confirm with the guardian* → `connector:connector_event_subscribe`. It finds the
      trigger, gets a yes before arming it upstream, and hands you the exact
@@ -162,7 +162,7 @@ watching their third-party account:
 
 1. **Find the trigger.** `connector:connector_event_search({ toolkit, regex? })` lists the
    triggers a toolkit can emit as `{ slug, name, description }`. Use the toolkit
-   the request implies (`stripe`, `linear`, `googlecalendar`, `notion`, …) and an optional
+   the request implies (`stripe`, `linear`, `googlecalendar`, …) and an optional
    case-insensitive `regex` to narrow (`"charge.*failed"`); omit it to see them all.
    Pick the slug whose meaning matches the intent — e.g. `STRIPE_CHARGE_FAILED`.
    Never invent a slug.
@@ -170,7 +170,7 @@ watching their third-party account:
    `config` (the settings the subscribe needs), `payload` (the shape of the event
    it delivers — use it to pick `filter` field paths exactly, no guessing),
    `eventName` (the string the routine binds to), and `requiresWebhookEndpointSetup`.
-   When `requiresWebhookEndpointSetup` is true (e.g. Slack, Notion), tell the
+   When `requiresWebhookEndpointSetup` is true (e.g. Slack), tell the
    guardian the trigger needs extra provider-side webhook setup and won't fire
    until that's done.
 3. **Confirm, then subscribe.** Subscribing arms a real upstream subscription — it

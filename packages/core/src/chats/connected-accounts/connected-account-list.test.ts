@@ -1,14 +1,9 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import type {
-  ChannelMessage,
-  ChatId,
-  InboundEvent,
-  ChannelActivity,
-  ChannelDirectMessaging,
-} from "@rome-os/app-runtime";
+import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/message.js";
 import { legacyMessage } from "../../connections/test-fixtures.js";
-import type { TalkDirectory } from "../../connections/types.js";
+import type { TalkActivity, TalkDirectMessaging, TalkDirectory } from "../../connections/types.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { pasted } from "../../connections/schemes.js";
@@ -42,8 +37,8 @@ function message(
 function talkKind(
   service: string,
   ports: { sends?: boolean; receives?: boolean } = {},
-  direct: Pick<ChannelDirectMessaging, "chatFor"> | null = null,
-  activity: ChannelActivity | null = null,
+  direct: TalkDirectMessaging | null = null,
+  activity: TalkActivity | null = null,
   directory: TalkDirectory | null = null,
 ): {
   descriptor: ConnectionDescriptor;
@@ -63,13 +58,12 @@ function talkKind(
             const epoch: (typeof epochs)[number] = {};
             epochs.push(epoch);
             return {
-              start(deliver) {
-                epoch.deliver = deliver;
-              },
-              stop() {},
-              async send(chatId) {
-                return { chatId, messageId: `sent-${epochs.length}` };
-              },
+              run: ({ deliver }) =>
+                Effect.suspend(() => {
+                  epoch.deliver = deliver;
+                  return Effect.never;
+                }),
+              send: (chatId) => Effect.succeed({ chatId, messageId: `sent-${epochs.length}` }),
               ...(direct && { directMessaging: direct }),
               ...(activity && { activity }),
               ...(directory && { directory }),
@@ -145,7 +139,7 @@ describe("channelList", () => {
       grant: "user",
       auth: pasted(),
       capabilities: {
-        actor: { build: () => ({ operations: () => [], invoke: async () => null }) },
+        actor: { build: () => ({ operations: () => [], invoke: () => Effect.succeed(null) }) },
       },
     };
     const { channels } = setup([
@@ -198,7 +192,7 @@ describe("channelList", () => {
   });
 
   it("reaches an account directly only through a Connection that offers it", async () => {
-    const chatFor = rs.fn(async (id: string) => id as ChatId);
+    const chatFor = rs.fn((id: string) => Effect.succeed(id as ChatId));
     const { registry, channels } = setup([
       talkKind("telegram", {}, { chatFor }).descriptor,
       talkKind("discord").descriptor,
@@ -222,23 +216,23 @@ describe("channelList", () => {
   });
 
   it("lists the conversations its Connections see, leaving out one whose read fails", async () => {
-    const listConversations = rs.fn(async (_input: { limit: number }) => ({
-      conversations: [
-        {
-          ref: { connectionId: "unused", chatId: "general" as ChatId },
-          connectionKind: "discord",
-          service: "discord",
-          kind: "channel" as const,
-          displayName: "general",
-        },
-      ],
-    }));
+    const listConversations = rs.fn((_input: { limit: number }) =>
+      Effect.succeed({
+        conversations: [
+          {
+            ref: { connectionId: "unused", chatId: "general" as ChatId },
+            connectionKind: "discord",
+            service: "discord",
+            kind: "channel" as const,
+            displayName: "general",
+          },
+        ],
+      }),
+    );
     const { registry, channels } = setup([
       talkKind("discord", {}, null, null, { listConversations }).descriptor,
       talkKind("feishu", {}, null, null, {
-        listConversations: async () => {
-          throw new Error("provider down");
-        },
+        listConversations: () => Effect.fail(new Error("provider down")),
       }).descriptor,
     ]);
     const discord = channels.find((channel) => channel.name === "discord")!;
@@ -275,7 +269,7 @@ describe("channelList", () => {
   });
 
   it("shows typing through the send port once a Connection offers it", async () => {
-    const begin = rs.fn(async () => null);
+    const begin = rs.fn(() => Effect.succeed(null));
     const { registry, channels } = setup([talkKind("telegram", {}, null, { begin }).descriptor]);
     const send = channels.find((channel) => channel.name === "telegram")!.send!;
 

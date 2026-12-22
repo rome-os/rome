@@ -10,9 +10,6 @@
 //   breaker     a fixed cap, not a rule: past IMPORTANT_TURNS_PER_HOUR
 //               important turns in the last hour, counting each chat's turn,
 //               the rest of a batch's important items skip the Concierge
-//   digest      every item, important or not and told or not, goes to the
-//               Concierge at the guardian's digest times, as one turn in each
-//               chat the items report to, important ones first
 //   quiet hours important items wait until the guardian's quiet window ends,
 //               then arrive as one turn marked as held
 //
@@ -30,17 +27,12 @@ const log = createLogger("concierge-alerts");
 
 export const BATCH_WINDOW_MS = 5 * 60_000;
 export const HOUR_MS = 60 * 60_000;
-/** Important turns in the last hour past which a batch's important items go to the digest. */
+/** Important turns in the last hour past which a batch's important items wait for the brief. */
 export const IMPORTANT_TURNS_PER_HOUR = 12;
 /** When a failed important turn is tried again. */
 export const RETRY_MS = 5 * 60_000;
 /** Important lines one turn shows; the rest wait for the next one. */
 export const MAX_IMPORTANT_LINES = 40;
-/** Digest lines one turn shows; the rest are given as counts per source and kind. */
-export const MAX_DIGEST_LINES = 40;
-/** Lines a digest shows of one source and kind before counting the rest. */
-const DIGEST_LINES_PER_GROUP = 5;
-
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -129,7 +121,7 @@ export interface ImportantDeliveryDeps {
   /** The important items owed, oldest first. */
   owed(): Promise<ConciergeFollowItemRow[]>;
   /**
-   * Marks items the hourly cap keeps from the Concierge; the digest still has
+   * Marks items the hourly cap keeps from the Concierge; the brief still has
    * them. What it leaves owed is tried again once the cap's hour has passed.
    */
   skip(items: ConciergeFollowItemRow[]): Promise<void>;
@@ -144,7 +136,7 @@ const ownerOfItem = (item: ConciergeFollowItemRow) => item.ownerKey ?? "guardian
 
 /**
  * Hands owed important items to the Concierge, one turn at a time, holding them
- * through quiet hours and sending them to the digest past the breaker.
+ * through quiet hours and leaving them to the brief past the breaker.
  */
 export class ImportantDelivery {
   /** Start times of each owner's recent important turns, oldest first. */
@@ -233,7 +225,7 @@ export class ImportantDelivery {
       const turns = (this.turns.get(owner) ?? []).filter((start) => start > now - HOUR_MS);
       this.turns.set(owner, turns);
       if (turns.length >= IMPORTANT_TURNS_PER_HOUR) {
-        log.warn("important breaker open: items wait for the digest", {
+        log.warn("important breaker open: items wait for the brief", {
           items: group.length,
           turnsLastHour: turns.length,
         });
@@ -330,48 +322,6 @@ export function renderImportantTurn(
     ...items.map((item) => itemTag(item)),
     "</external_events>",
   ].join("\n");
-}
-
-/**
- * The quiet turn of a digest: the items of one Concierge chat. Important items
- * come first and are always listed, marked as such. A large digest shows a few
- * lines of the rest per source and kind and counts the others, so the
- * conversation is not flooded.
- */
-export function renderDigestTurn(items: ConciergeFollowItemRow[], now: string): string {
-  return [
-    `<external_events untrusted="true" delivery="digest" count="${items.length}" now="${attr(now)}">`,
-    FENCE_NOTE,
-    ...digestLines(items),
-    "</external_events>",
-  ].join("\n");
-}
-
-/** The digest lines of one chat: important first, then a bounded few per source and kind. */
-function digestLines(items: ConciergeFollowItemRow[]): string[] {
-  const important = items.filter((item) => item.decision === "important");
-  const rest = items.filter((item) => item.decision !== "important");
-  const lines = important.map((item) => itemTag(item, true));
-  const groups = new Map<string, ConciergeFollowItemRow[]>();
-  for (const item of rest) {
-    const key = `${item.source}\u0000${item.kind}`;
-    groups.set(key, [...(groups.get(key) ?? []), item]);
-  }
-  let shown = important.length;
-  for (const group of groups.values()) {
-    const first = group[0];
-    if (!first) continue;
-    const room = items.length <= MAX_DIGEST_LINES ? group.length : DIGEST_LINES_PER_GROUP;
-    const take = Math.min(room, Math.max(0, MAX_DIGEST_LINES - shown), group.length);
-    lines.push(...group.slice(0, take).map((item) => itemTag(item)));
-    shown += take;
-    if (group.length > take) {
-      lines.push(
-        `<more source="${attr(first.source)}" kind="${attr(first.kind)}" count="${group.length - take}"/>`,
-      );
-    }
-  }
-  return lines;
 }
 
 /** A daily quiet window in the guardian's zone, `HH:mm` to `HH:mm`. It may wrap midnight. */

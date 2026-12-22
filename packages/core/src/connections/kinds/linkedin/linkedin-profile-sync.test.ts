@@ -1,4 +1,6 @@
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import {
   LinkedInParticipantProfileSynchronizer,
   type LinkedInParticipantProfileStore,
@@ -64,6 +66,20 @@ class ProfileStore implements LinkedInParticipantProfileStore {
   }
 }
 
+/** Syncs `participants` on a clock that reads `now`. */
+function syncAt(
+  now: Date,
+  synchronizer: LinkedInParticipantProfileSynchronizer,
+  participants: LinkedInParticipantInput[],
+) {
+  return Effect.runPromise(
+    TestClock.setTime(now.getTime()).pipe(
+      Effect.andThen(synchronizer.sync(participants)),
+      Effect.provide(TestClock.layer()),
+    ),
+  );
+}
+
 describe("LinkedInParticipantProfileSynchronizer", () => {
   it("reuses a recent successful profile from durable state", async () => {
     const now = new Date("2026-09-11T06:00:00Z");
@@ -76,14 +92,13 @@ describe("LinkedInParticipantProfileSynchronizer", () => {
     });
     const synchronizer = new LinkedInParticipantProfileSynchronizer(store, {
       refreshIntervalMs: 24 * 60 * 60_000,
-      now: () => now,
     });
 
-    expect((await synchronizer.sync([ada])).get(ada.participantId)).toBe("fresh");
+    expect((await syncAt(now, synchronizer, [ada])).get(ada.participantId)).toBe("fresh");
     expect(store.attempts).toEqual([]);
   });
 
-  it("deduplicates concurrent work for one profile without serializing other profiles", async () => {
+  it("syncs an account listed twice once, beside the others", async () => {
     const now = new Date("2026-09-11T06:00:00Z");
     const store = new ProfileStore(() => now);
     const releases = new Map<string, () => void>();
@@ -93,19 +108,16 @@ describe("LinkedInParticipantProfileSynchronizer", () => {
       store.writes.push(participant.participantId);
     };
     const grace = { ...ada, participantId: "ACoAAGrace002", name: "Grace Hopper" };
-    const synchronizer = new LinkedInParticipantProfileSynchronizer(store, { now: () => now });
+    const synchronizer = new LinkedInParticipantProfileSynchronizer(store);
 
-    const firstAda = synchronizer.sync([ada]);
-    const secondAda = synchronizer.sync([{ ...ada, headline: "Mathematician" }]);
-    const graceSync = synchronizer.sync([grace]);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(store.attempts).toEqual([ada.participantId, grace.participantId]);
-    releases.get(ada.participantId)?.();
+    const syncing = syncAt(now, synchronizer, [ada, { ...ada, headline: "Mathematician" }, grace]);
+    await rs.waitFor(() =>
+      expect(store.attempts).toEqual([ada.participantId, grace.participantId]),
+    );
     releases.get(grace.participantId)?.();
-    await Promise.all([firstAda, secondAda, graceSync]);
-    expect(store.writes).toEqual([ada.participantId, grace.participantId]);
+    releases.get(ada.participantId)?.();
+    await syncing;
+    expect([...store.writes].sort()).toEqual([ada.participantId, grace.participantId].sort());
   });
 
   it("backs off failures without advancing success and resets after a successful retry", async () => {
@@ -123,22 +135,21 @@ describe("LinkedInParticipantProfileSynchronizer", () => {
       refreshIntervalMs: 24 * 60 * 60_000,
       retryBaseMs: 5 * 60_000,
       retryMaxMs: 6 * 60 * 60_000,
-      now: () => now,
     });
 
-    expect((await synchronizer.sync([ada])).get(ada.participantId)).toBe("failed");
+    expect((await syncAt(now, synchronizer, [ada])).get(ada.participantId)).toBe("failed");
     expect(store.states.get(ada.participantId)).toEqual({
       participantId: ada.participantId,
       lastSuccessfulSyncAt: previousSuccess,
       profileSyncFailureCount: 1,
       profileSyncRetryAt: new Date("2026-09-11T06:05:00Z"),
     });
-    expect((await synchronizer.sync([ada])).get(ada.participantId)).toBe("backoff");
+    expect((await syncAt(now, synchronizer, [ada])).get(ada.participantId)).toBe("backoff");
     expect(store.attempts).toEqual([ada.participantId]);
 
     now = new Date("2026-09-11T06:05:00Z");
     store.fail.delete(ada.participantId);
-    expect((await synchronizer.sync([ada])).get(ada.participantId)).toBe("synced");
+    expect((await syncAt(now, synchronizer, [ada])).get(ada.participantId)).toBe("synced");
     expect(store.states.get(ada.participantId)).toEqual({
       participantId: ada.participantId,
       lastSuccessfulSyncAt: now,
@@ -155,10 +166,9 @@ describe("LinkedInParticipantProfileSynchronizer", () => {
     };
     const synchronizer = new LinkedInParticipantProfileSynchronizer(store, {
       retryBaseMs: 5 * 60_000,
-      now: () => now,
     });
 
-    await expect(synchronizer.sync([ada])).resolves.toEqual(
+    await expect(syncAt(now, synchronizer, [ada])).resolves.toEqual(
       new Map([[ada.participantId, "failed"]]),
     );
     expect(store.writes).toEqual([]);
@@ -176,11 +186,10 @@ describe("LinkedInParticipantProfileSynchronizer", () => {
     const synchronizer = new LinkedInParticipantProfileSynchronizer(store, {
       retryBaseMs: 100,
       retryMaxMs: 250,
-      now: () => now,
     });
 
     for (const expectedDelay of [100, 200, 250]) {
-      expect((await synchronizer.sync([ada])).get(ada.participantId)).toBe("failed");
+      expect((await syncAt(now, synchronizer, [ada])).get(ada.participantId)).toBe("failed");
       const state = store.states.get(ada.participantId)!;
       expect(state.profileSyncRetryAt!.getTime() - now.getTime()).toBe(expectedDelay);
       now = state.profileSyncRetryAt!;

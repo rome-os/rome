@@ -2,10 +2,12 @@
 // as the wiring builds it: a bot or an app tells nothing, and a connection
 // signed in as the guardian's own account makes that account the guardian's.
 
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { createLinkedInDescriptor } from "./connections/kinds/linkedin/descriptor.js";
 import type { LinkedInSyncSink } from "./connections/kinds/linkedin/linkedin-sync.js";
+import { fakeOpencli } from "./connections/kinds/linkedin/test-fakes.js";
 import { DrizzleConnectionsRepository } from "./connections/repository-db.js";
 import { ConnectionRegistry } from "./connections/registry.js";
 import { SetupManager } from "./connections/setup/manager.js";
@@ -26,16 +28,17 @@ const KIND = "fake-telegram";
 /** A setup that reaches the account `reached`, given by the account `by`;
  *  each defaults to the account id typed in. */
 function setupReaching(reached?: string, by?: string): SetupFn {
-  return async (interact) => {
-    const { id } = await interact.prompt({
-      fields: [{ name: "id", label: "Account id", secret: false }],
+  return (interact) =>
+    Effect.gen(function* () {
+      const { id } = yield* interact.prompt({
+        fields: [{ name: "id", label: "Account id", secret: false }],
+      });
+      return {
+        credential: { material: { token: "t" }, expiresAt: "never" },
+        profile: { botId: reached ?? id },
+        connectedBy: { id: by ?? id ?? "" },
+      };
     });
-    return {
-      credential: { material: { token: "t" }, expiresAt: "never" },
-      profile: { botId: reached ?? id },
-      connectedBy: { id: by ?? id ?? "" },
-    };
-  };
 }
 
 describe("ownAccountConnected", () => {
@@ -117,7 +120,10 @@ describe("ownAccountConnected", () => {
 
 describe("a LinkedIn connect", () => {
   let testDb: TestDb | undefined;
-  afterEach(() => {
+  let registry: ConnectionRegistry | undefined;
+  afterEach(async () => {
+    await registry?.stopAll();
+    registry = undefined;
     testDb?.close();
     testDb = undefined;
   });
@@ -137,14 +143,18 @@ describe("a LinkedIn connect", () => {
     const members = memberContext(testDb.db);
     const guardian = await guardianSeatCreated(members, { accounts: [] });
     const store = new DrizzleConnectionsRepository(testDb.db);
-    const registry = new ConnectionRegistry({ repository: store });
+    registry = new ConnectionRegistry({ repository: store });
     const whoami: { current: object } = { current: withMemberId };
     registry.register(
       createLinkedInDescriptor({
         syncSink: {} as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        run: async () => ({ code: 0, stdout: JSON.stringify(whoami.current), stderr: "" }),
+        run: fakeOpencli(async () => ({
+          code: 0,
+          stdout: JSON.stringify(whoami.current),
+          stderr: "",
+        })),
         openLoginTab: async () => true,
       }),
     );

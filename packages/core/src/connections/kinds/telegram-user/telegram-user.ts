@@ -1,3 +1,4 @@
+import { Effect, type Scope } from "effect";
 import type { Api, TelegramClient } from "telegram";
 import {
   ALL_ATTACHMENT_TYPES,
@@ -9,6 +10,7 @@ import type { NewMessageEvent } from "telegram/events/NewMessage.js";
 import type { StringSession } from "telegram/sessions/StringSession.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "../../message.js";
+import { promised } from "../../promised.js";
 import type { Attachment, OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
 import { readFile } from "node:fs/promises";
@@ -76,33 +78,17 @@ export type TelegramUserLoginOutcome =
       passwordHint: string | null;
     };
 
-/**
- * One in-flight interactive login, held for the lifetime of a setup
- * coroutine: a single GramJS client + StringSession. The coroutine
- * holds exactly one handle in scope, so — unlike the retired route-era
- * `TelegramUserAuthService` — there is no attempt-id map and no `hasPendingLogin`
- * tracker; the setup session IS the pending-login state. Abandoning or cancelling
- * the setup calls `stop()`; nothing durable was ever written.
- */
-export interface TelegramUserLoginHandle {
-  /** Connect and request the phone code for `phoneNumber`. Returns whether
-   *  Telegram delivered the code in-app (vs SMS). Throws `TelegramUserAuthError`
-   *  when the request is refused. */
-  sendCode(phoneNumber: string): Promise<{ isCodeViaApp: boolean }>;
-  /** Submit the phone code. Resolves with the connected account, or signals that
-   *  2FA is required. Throws `TelegramUserAuthError` on an invalid/expired code so
-   *  the coroutine can re-prompt. */
-  submitCode(code: string): Promise<TelegramUserLoginOutcome>;
-  /** Submit the 2FA password. Resolves with the connected account; throws
-   *  `TelegramUserAuthError` on a wrong password so the coroutine can re-prompt. */
-  submitPassword(password: string): Promise<TelegramUserSettings>;
-  /** Disconnect the pending client (idempotent). */
-  stop(): Promise<void>;
-}
-
-/** Open a fresh interactive login over a throwaway client + empty session. */
-export function openTelegramUserLogin(apiId: number, apiHash: string): TelegramUserLoginHandle {
-  return new TelegramUserLogin(apiId, apiHash);
+/** One interactive login over a throwaway client and an empty session. A
+ *  request Telegram refuses can be made again. */
+export interface TelegramUserLogin {
+  /** Connects and asks for the phone code of `phoneNumber`. Answers whether
+   *  Telegram delivered the code in-app (vs SMS). */
+  sendCode(phoneNumber: string): Effect.Effect<{ isCodeViaApp: boolean }, TelegramUserAuthError>;
+  /** Submits the phone code. Answers with the connected account, or that
+   *  two-step verification is required. */
+  submitCode(code: string): Effect.Effect<TelegramUserLoginOutcome, TelegramUserAuthError>;
+  /** Submits the two-step verification password. */
+  submitPassword(password: string): Effect.Effect<TelegramUserSettings, TelegramUserAuthError>;
 }
 
 export interface TelegramUserDialogSummary {
@@ -114,14 +100,8 @@ export interface TelegramUserDialogSummary {
   pinned: boolean;
 }
 
-export class TelegramUserAuthError extends Error {
-  constructor(
-    message: string,
-    readonly statusCode = 400,
-  ) {
-    super(message);
-  }
-}
+/** Telegram refused a step of a login, or could not be reached for it. */
+export class TelegramUserAuthError extends Error {}
 
 /** GramJS RPC error messages that mean the stored session is no longer valid —
  *  the account revoked it or the auth key was unregistered. The registry maps
@@ -149,7 +129,7 @@ export function isTelegramUserSessionRejected(err: unknown): boolean {
   return typeof message === "string" && TELEGRAM_USER_SESSION_REVOKED_MESSAGES.has(message);
 }
 
-/** Thrown by {@link TelegramUserAdapter.start} when a connect succeeds but the
+/** What {@link TelegramUserAdapter.probe} fails with when Telegram answers that the
  *  stored session is no longer authorized — a refused `session` credential. */
 export class TelegramUserSessionNotAuthorizedError extends Error {
   constructor() {
@@ -165,62 +145,62 @@ export class TelegramUserSessionNotAuthorizedError extends Error {
  */
 export class TelegramUserAdapter {
   private client: TelegramClient;
-  private handler?: (msg: connections.Message) => Promise<void>;
 
   constructor(private settings: TelegramUserSettings) {
     this.client = createTelegramClient(settings.apiId, settings.apiHash, settings.sessionString);
   }
 
-  async start(): Promise<void> {
-    await this.client.connect();
-    const authorized = await this.client.checkAuthorization();
-    if (!authorized) {
-      throw new TelegramUserSessionNotAuthorizedError();
-    }
+  /** The client connected, until the scope closes. */
+  readonly connection: Effect.Effect<void, Error, Scope.Scope> = Effect.gen(
+    { self: this },
+    function* () {
+      // Before the connect, so one stopped or failed halfway is ended too.
+      yield* Effect.addFinalizer(() => Effect.promise(() => this.client.disconnect()));
+      yield* promised(() => this.client.connect());
+      log.info("telegram user adapter connected", { userId: this.settings.userId });
+    },
+  );
 
+  /**
+   * Asks Telegram whether the session is still authorized, and fails with
+   * `TelegramUserSessionNotAuthorizedError` when it is not. GramJS user
+   * sessions die silently: the account can revoke one while the socket stays
+   * open and no NewMessage ever arrives.
+   */
+  readonly probe: Effect.Effect<void, Error> = Effect.gen({ self: this }, function* () {
+    const authorized = yield* promised(() => this.client.checkAuthorization());
+    if (!authorized) return yield* Effect.fail(new TelegramUserSessionNotAuthorizedError());
+  });
+
+  /** Hands every new message to `deliver` while the client is connected. */
+  listen(deliver: (message: connections.Message) => void): void {
     this.client.addEventHandler(
       (event: NewMessageEvent) => {
-        this.handleNewMessage(event).catch((err) => {
-          log.error("telegram user message handler error", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
+        try {
+          deliver(this.normalizeMessage(event.message));
+        } catch (err) {
+          log.error("telegram user message handler error", { error: safeErrorMessage(err) });
+        }
       },
       new (newMessageEvents().NewMessage)({ incoming: true }),
     );
-    log.info("telegram user adapter started", { userId: this.settings.userId });
   }
 
-  async stop(): Promise<void> {
-    await this.client.disconnect();
-  }
-
-  /**
-   * Probe the session's authorization on THIS adapter's already-connected client
-   * (the session-health check folded into the Talk epoch). GramJS
-   * user sessions die silently: the account can revoke the session server-side
-   * while the socket stays open and no NewMessage ever arrives, so the epoch
-   * polls `checkAuthorization` to surface the death. Throws
-   * `TelegramUserSessionNotAuthorizedError` (→ CredentialRejected) when the
-   * session was revoked; a network error propagates unchanged so the caller can
-   * tell a refused credential (a fault) from a transient outage (not a fault).
-   */
-  async probe(): Promise<void> {
-    const authorized = await this.client.checkAuthorization();
-    if (!authorized) {
-      throw new TelegramUserSessionNotAuthorizedError();
-    }
-  }
-
-  async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
+  send = Effect.fn("TelegramUserAdapter.send")(function* (
+    this: TelegramUserAdapter,
+    chatId: ChatId,
+    message: OutgoingMessage,
+  ) {
     const threadId: string = chatId;
     const entity = entityFromThreadId(threadId);
-    const text = textToSend("telegram_user", message);
-    const replyTo = numericReplyTo("telegram_user", message.replyToMessageId);
-    const attachments = await attachmentsToSend("telegram_user", message, {
-      types: ALL_ATTACHMENT_TYPES,
-      urls: true,
-    });
+    const { text, replyTo, attachments } = yield* promised(async () => ({
+      text: textToSend("telegram_user", message),
+      replyTo: numericReplyTo("telegram_user", message.replyToMessageId),
+      attachments: await attachmentsToSend("telegram_user", message, {
+        types: ALL_ATTACHMENT_TYPES,
+        urls: true,
+      }),
+    }));
 
     let messageId: string | undefined;
     if (text) {
@@ -231,32 +211,30 @@ export class TelegramUserAdapter {
         (chunk) => chunk.length <= TELEGRAM_TEXT_LIMIT,
       );
       for (const [index, chunk] of chunks.entries()) {
-        const sent = await this.client.sendMessage(entity, {
-          message: chunk,
-          replyTo: index === 0 ? replyTo : undefined,
-        });
+        const sent = yield* promised(() =>
+          this.client.sendMessage(entity, {
+            message: chunk,
+            replyTo: index === 0 ? replyTo : undefined,
+          }),
+        );
         messageId ??= String(sent.id);
       }
     }
 
     // With no text, the first attachment carries the quote.
-    let quote = text ? undefined : replyTo;
-    for (const attachment of attachments) {
-      await this.client.sendMessage(entity, {
-        message: attachment.caption,
-        file: attachment.source,
-        replyTo: quote,
-      });
-      quote = undefined;
+    for (const [index, attachment] of attachments.entries()) {
+      yield* promised(() =>
+        this.client.sendMessage(entity, {
+          message: attachment.caption,
+          file: attachment.source,
+          replyTo: !text && index === 0 ? replyTo : undefined,
+        }),
+      );
     }
 
     log.info("telegram user message sent", { threadId });
-    return { chatId, ...(messageId ? { messageId } : {}) };
-  }
-
-  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
-    this.handler = handler;
-  }
+    return { chatId, ...(messageId ? { messageId } : {}) } satisfies MessageReceipt;
+  });
 
   /** Download a message's media into the profile. The media lives on the
    *  GramJS `Api.Message` in `raw`, so a message without one keeps its
@@ -339,11 +317,6 @@ export class TelegramUserAdapter {
       .filter((dialog) => dialog.id.length > 0);
   }
 
-  private async handleNewMessage(event: NewMessageEvent): Promise<void> {
-    if (!this.handler) return;
-    await this.handler(this.normalizeMessage(event.message));
-  }
-
   private normalizeMessage(message: Api.Message): connections.Message {
     const threadId = peerToThreadId(message.peerId);
     const fromId = message.fromId ? peerToThreadId(message.fromId) : threadId;
@@ -377,131 +350,110 @@ export class TelegramUserAdapter {
   }
 }
 
-/**
- * The interactive-login implementation behind {@link openTelegramUserLogin}: one
- * throwaway GramJS client + StringSession driven by the setup coroutine.
- * `sendCode` connects and requests the phone code; `submitCode` /
- * `submitPassword` complete the phone-code + optional 2FA handshake and serialize
- * the authorized session into a {@link TelegramUserSettings} account. The
- * coroutine's terminal return is the single durable write, so this class NEVER
- * touches the ledger or any settings row.
- */
-class TelegramUserLogin implements TelegramUserLoginHandle {
-  private readonly client: TelegramClient;
-  private readonly session: StringSession;
-  private phoneNumber = "";
-  private phoneCodeHash = "";
-
-  constructor(
-    private readonly apiId: number,
-    private readonly apiHash: string,
-  ) {
-    const created = createTelegramClientWithSession(apiId, apiHash, "");
-    this.client = created.client;
-    this.session = created.session;
-  }
-
-  async sendCode(phoneNumber: string): Promise<{ isCodeViaApp: boolean }> {
-    this.phoneNumber = phoneNumber;
-    try {
-      await this.client.connect();
-      const code = await this.client.sendCode(
-        { apiId: this.apiId, apiHash: this.apiHash },
-        phoneNumber,
-      );
-      this.phoneCodeHash = code.phoneCodeHash;
-      return { isCodeViaApp: code.isCodeViaApp };
-    } catch (err) {
-      await this.stop();
-      throw toTelegramUserAuthError(err, "Failed to start Telegram user login");
-    }
-  }
-
-  async submitCode(code: string): Promise<TelegramUserLoginOutcome> {
-    try {
-      const result = await this.client.invoke(
-        new (telegram().Api.auth.SignIn)({
-          phoneNumber: this.phoneNumber,
-          phoneCodeHash: this.phoneCodeHash,
-          phoneCode: code,
+/** Opens an interactive login, whose client is disconnected with the scope. */
+export const openTelegramUserLogin = Effect.fnUntraced(function* (
+  apiId: number,
+  apiHash: string,
+): Effect.fn.Return<TelegramUserLogin, never, Scope.Scope> {
+  const { client, session } = yield* Effect.acquireRelease(
+    Effect.sync(() => createTelegramClientWithSession(apiId, apiHash, "")),
+    ({ client }) =>
+      Effect.promise(() =>
+        client.disconnect().catch((err: unknown) => {
+          log.warn("telegram client disconnect failed", { error: safeErrorMessage(err) });
         }),
-      );
+      ),
+  );
+  return telegramUserLogin(client, session, { apiId, apiHash });
+});
 
-      if (result instanceof telegram().Api.auth.AuthorizationSignUpRequired) {
-        throw new TelegramUserAuthError("Telegram signup is not supported by Rome", 400);
-      }
+/** A login over `client`, which writes its keys to `session`. */
+export function telegramUserLogin(
+  client: Pick<TelegramClient, "connect" | "sendCode" | "invoke" | "signInWithPassword">,
+  session: Pick<StringSession, "save">,
+  app: { apiId: number; apiHash: string },
+): TelegramUserLogin {
+  let phone = { number: "", codeHash: "" };
 
-      return { status: "connected", account: this.finalize(result.user) };
-    } catch (err) {
-      if (isTelegramError(err, "SESSION_PASSWORD_NEEDED")) {
-        const password = await this.client.invoke(new (telegram().Api.account.GetPassword)());
-        return { status: "password_required", passwordHint: password.hint ?? null };
-      }
-      throw toTelegramUserAuthError(err, "Failed to complete Telegram user login");
-    }
-  }
+  const asked = <A>(call: () => Promise<A>, fallback: string) =>
+    Effect.tryPromise({
+      try: call,
+      catch: (err) => new TelegramUserAuthError(safeErrorMessage(err) || fallback),
+    });
 
-  async submitPassword(password: string): Promise<TelegramUserSettings> {
-    let lastPasswordError: Error | null = null;
-    try {
-      const user = await this.client.signInWithPassword(
-        { apiId: this.apiId, apiHash: this.apiHash },
-        {
-          password: async () => password,
-          onError: (err) => {
-            lastPasswordError = err;
-            log.warn("telegram user password login failed", { error: safeErrorMessage(err) });
-            // Returning false tells GramJS not to retry the same static password —
-            // the coroutine re-prompts for a fresh one instead.
-            return Promise.resolve(false);
-          },
-        },
-      );
-      return this.finalize(user);
-    } catch (err) {
-      throw toTelegramUserAuthError(
-        lastPasswordError ?? err,
-        "Failed to complete Telegram user 2FA login",
-      );
-    }
-  }
-
-  async stop(): Promise<void> {
-    try {
-      await this.client.disconnect();
-    } catch (err) {
-      log.warn("telegram client disconnect failed", { error: safeErrorMessage(err) });
-    }
-  }
-
-  /** Serialize the authorized client + session into the connected-account payload
-   *  the terminal grant records (credential material + profile). */
-  private finalize(user: Api.TypeUser): TelegramUserSettings {
+  const accountOf = (
+    user: Api.TypeUser,
+  ): Effect.Effect<TelegramUserSettings, TelegramUserAuthError> => {
     if (!(user instanceof telegram().Api.User)) {
-      throw new TelegramUserAuthError("Telegram login did not return a user account");
+      return Effect.fail(new TelegramUserAuthError("Telegram login did not return a user account"));
     }
     const names = [user.firstName, user.lastName].filter(Boolean);
-    return {
-      apiId: this.apiId,
-      apiHash: this.apiHash,
-      sessionString: this.session.save(),
-      phoneNumber: this.phoneNumber,
+    return Effect.succeed({
+      ...app,
+      sessionString: session.save(),
+      phoneNumber: phone.number,
       connectedAt: new Date().toISOString(),
       userId: user.id.toString(),
       username: user.username ? `@${user.username}` : null,
       displayName: names.length > 0 ? names.join(" ") : (user.username ?? user.id.toString()),
-    };
-  }
-}
+    });
+  };
 
-function toTelegramUserAuthError(
-  err: unknown,
-  fallback: string,
-  statusCode = 400,
-): TelegramUserAuthError {
-  if (err instanceof TelegramUserAuthError) return err;
-  const message = safeErrorMessage(err);
-  return new TelegramUserAuthError(message || fallback, statusCode);
+  return {
+    sendCode: (number) =>
+      asked(async () => {
+        await client.connect();
+        const code = await client.sendCode(app, number);
+        phone = { number, codeHash: code.phoneCodeHash };
+        return { isCodeViaApp: code.isCodeViaApp };
+      }, "Failed to start Telegram user login"),
+
+    submitCode: (code) =>
+      Effect.gen(function* () {
+        const result = yield* asked(async () => {
+          try {
+            return await client.invoke(
+              new (telegram().Api.auth.SignIn)({
+                phoneNumber: phone.number,
+                phoneCodeHash: phone.codeHash,
+                phoneCode: code,
+              }),
+            );
+          } catch (err) {
+            if (!isTelegramError(err, "SESSION_PASSWORD_NEEDED")) throw err;
+            return await client.invoke(new (telegram().Api.account.GetPassword)());
+          }
+        }, "Failed to complete Telegram user login");
+        if (result instanceof telegram().Api.account.Password) {
+          return { status: "password_required" as const, passwordHint: result.hint ?? null };
+        }
+        if (result instanceof telegram().Api.auth.AuthorizationSignUpRequired) {
+          return yield* Effect.fail(
+            new TelegramUserAuthError("Telegram signup is not supported by Rome"),
+          );
+        }
+        return { status: "connected" as const, account: yield* accountOf(result.user) };
+      }),
+
+    submitPassword: (password) =>
+      asked(async () => {
+        let refused: Error | null = null;
+        try {
+          return await client.signInWithPassword(app, {
+            password: async () => password,
+            onError: async (err) => {
+              refused = err;
+              log.warn("telegram user password login failed", { error: safeErrorMessage(err) });
+              // True stops GramJS, which would try the same password again; the
+              // setup asks for another one instead.
+              return true;
+            },
+          });
+        } catch (err) {
+          throw refused ?? err;
+        }
+      }, "Failed to complete Telegram user 2FA login").pipe(Effect.flatMap(accountOf)),
+  };
 }
 
 function createTelegramClient(

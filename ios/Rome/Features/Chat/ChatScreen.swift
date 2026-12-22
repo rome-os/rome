@@ -184,8 +184,8 @@ struct ChatScreen: View {
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
             } else {
-                TranscriptList(store: store, sharedContent: true, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store), latestRequest: workspace.latestRequest) { row, previous in
-                    SharedConciergeRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
+                TranscriptList(store: store, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store), latestRequest: workspace.latestRequest) { row, previous in
+                    ConciergeListRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
                 }
                 .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
                 .threadFocus(store: store, tasks: workspace.taskChats, composerFocused: composerFocused)
@@ -317,9 +317,9 @@ private struct ChatBanners: View {
     }
 }
 
-/// The same concrete content tree in both layout owners. Scope changes may
-/// update metadata and actions, but never replace a bubble's SwiftUI identity.
-struct SharedConciergeRow: View {
+/// A row of a Concierge chat with its share circle and the space above it,
+/// the same in the chat's list and in a reply chain's.
+struct ConciergeListRow: View {
     let row: TranscriptRow
     let info: RowInfo
     let store: TranscriptStore
@@ -332,7 +332,6 @@ struct SharedConciergeRow: View {
             .equatable()
             .environment(\.askRome, askRome)
             .shareSelectable(row, share: store.share, top: top)
-            .padding(.top, -top)
     }
 
     /// A message that takes a Reply takes comments on its text too, but not

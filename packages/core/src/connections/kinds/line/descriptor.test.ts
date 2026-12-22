@@ -1,8 +1,8 @@
 import { createHmac } from "node:crypto";
 import QRCode from "qrcode";
-import { describe, expect, it, rs } from "@rstest/core";
-import type { SetupContext, SetupInteraction } from "../../setup/types.js";
-import type { MailboxDelivery, MailboxRead } from "../../types.js";
+import { describe, expect, it } from "@rstest/core";
+import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
+import type { SetupInteraction } from "../../setup/types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { LineApi, LineCredentials } from "./api.js";
@@ -78,18 +78,13 @@ function run(
   const cancel = new AbortController();
   const apis: FakeApi[] = [];
   const errors: (string | undefined)[] = [];
-  const interact = {
-    async prompt(form: { error?: string }) {
+  const prompt: SetupInteraction["prompt"] = (form) =>
+    Effect.sync(() => {
       errors.push(form.error);
       const next = answers.shift();
       if (!next) throw new Error("no more answers");
       return next;
-    },
-  } as unknown as SetupInteraction;
-  const ctx = {
-    signal: cancel.signal,
-    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) => fn(cancel.signal),
-  } as unknown as SetupContext;
+    });
   const setup = makeLineSetup({
     webhookUrl: async () => webhookUrl,
     apiOf: (credentials) => {
@@ -99,7 +94,12 @@ function run(
       return api;
     },
   });
-  return { result: setup(interact, ctx), apis, errors, cancel: () => cancel.abort() };
+  return {
+    result: runSetup(setup, { prompt }, { signal: cancel.signal }),
+    apis,
+    errors,
+    cancel: () => cancel.abort(),
+  };
 }
 
 describe("LINE setup", () => {
@@ -189,21 +189,13 @@ describe("the LINE kind", () => {
 describe("the LINE talker", () => {
   it("reads its account's calls from the mailbox while it runs", async () => {
     const material = { channelId: "123", channelSecret: "right", botUserId: "Ubot" };
-    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
-    const talker = createLineDescriptor({
-      webhookUrl: async () => null,
-      apiOf: (credentials) => fakeApi(credentials),
-    }).capabilities.talker?.build({ material, expiresAt: "never" }, {
-      connectionId: "c1",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
-        reader = read;
-        return () => {
-          reader = null;
-        };
-      },
-      registerIngress: () => () => {},
-    } as never);
+    const { kit, reader } = fakeKit();
+    const talker = driven(
+      createLineDescriptor({
+        webhookUrl: async () => null,
+        apiOf: (credentials) => fakeApi(credentials),
+      }).capabilities.talker!.build({ material, expiresAt: "never" }, kit),
+    );
     talker?.start(
       () => {},
       () => {},
@@ -223,7 +215,7 @@ describe("the LINE talker", () => {
     );
     const sign = (secret: string) => createHmac("sha256", secret).update(body).digest("base64");
     const call = (secret: string) =>
-      (reader as unknown as (request: MailboxDelivery) => Promise<MailboxRead>)({
+      reader()!({
         body,
         headers: { "x-line-signature": sign(secret) },
       });
@@ -231,7 +223,7 @@ describe("the LINE talker", () => {
     expect(typeof read === "object" && read.messages.map((m) => m.id)).toEqual(["m1"]);
     expect(await call("another-secret")).toBe("not_mine");
     await talker?.stop();
-    expect(reader).toBeNull();
+    expect(reader()).toBeUndefined();
   });
 });
 
@@ -280,25 +272,22 @@ describe("a running LINE connection", () => {
   it("needs setup while Use webhook is off in LINE, and reads it again from time to time", async () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
-    const talker = createLineDescriptor({
-      clock,
-      webhookUrl: async () => "https://relay.test/h/a.b/line",
-      apiOf: (credentials) => {
-        const api = fakeApi(credentials);
-        apis.push(api);
-        return api;
-      },
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
+    const talker = driven(
+      createLineDescriptor({
+        clock,
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = fakeApi(credentials);
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker!.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        fakeKit().kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -324,25 +313,22 @@ describe("a running LINE connection", () => {
   it("reads Use webhook again soon after a status read finds it off", async () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
-    const talker = createLineDescriptor({
-      clock,
-      webhookUrl: async () => "https://relay.test/h/a.b/line",
-      apiOf: (credentials) => {
-        const api = fakeApi(credentials);
-        apis.push(api);
-        return api;
-      },
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
+    const talker = driven(
+      createLineDescriptor({
+        clock,
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = fakeApi(credentials);
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker!.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        fakeKit().kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -363,28 +349,25 @@ describe("a running LINE connection", () => {
   it("moves an account set up on the kind's endpoint to its own path once", async () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
-    const talker = createLineDescriptor({
-      clock,
-      webhookUrl: async () => "https://relay.test/h/a.b/line",
-      apiOf: (credentials) => {
-        const api = fakeApi(credentials);
-        // Where a setup from before accounts had their own path pointed it.
-        api.endpoint = "https://relay.test/h/a.b/line";
-        api.active = true;
-        apis.push(api);
-        return api;
-      },
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
+    const talker = driven(
+      createLineDescriptor({
+        clock,
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = fakeApi(credentials);
+          // Where a setup from before accounts had their own path pointed it.
+          api.endpoint = "https://relay.test/h/a.b/line";
+          api.active = true;
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker!.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        fakeKit().kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -398,26 +381,23 @@ describe("a running LINE connection", () => {
   it("leaves an endpoint pointed elsewhere after start until the next start", async () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
-    const talker = createLineDescriptor({
-      clock,
-      webhookUrl: async () => "https://relay.test/h/a.b/line",
-      apiOf: (credentials) => {
-        const api = fakeApi(credentials);
-        api.active = true;
-        apis.push(api);
-        return api;
-      },
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
+    const talker = driven(
+      createLineDescriptor({
+        clock,
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = fakeApi(credentials);
+          api.active = true;
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker!.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        fakeKit().kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -436,29 +416,27 @@ describe("a running LINE connection", () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
     let garbled = false;
-    const talker = createLineDescriptor({
-      clock,
-      webhookUrl: async () => "https://relay.test/h/a.b/line",
-      apiOf: (credentials) => {
-        const api = fakeApi(credentials);
-        api.endpoint = "https://relay.test/h/a.b/line/Ubot";
-        api.active = true;
-        const read = api.webhookEndpoint;
-        api.webhookEndpoint = () => (garbled ? Effect.die(new TypeError("not an answer")) : read());
-        apis.push(api);
-        return api;
-      },
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
+    const talker = driven(
+      createLineDescriptor({
+        clock,
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = fakeApi(credentials);
+          api.endpoint = "https://relay.test/h/a.b/line/Ubot";
+          api.active = true;
+          const read = api.webhookEndpoint;
+          api.webhookEndpoint = () =>
+            garbled ? Effect.die(new TypeError("not an answer")) : read();
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker!.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        fakeKit().kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -477,24 +455,21 @@ describe("a running LINE connection", () => {
   it("keeps going when the mailbox's address cannot be read", async () => {
     const clock = testClock();
     let reads = 0;
-    const talker = createLineDescriptor({
-      clock,
-      webhookUrl: async () => {
-        reads++;
-        throw new Error("settings store unavailable");
-      },
-      apiOf: (credentials) => fakeApi(credentials),
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
+    const talker = driven(
+      createLineDescriptor({
+        clock,
+        webhookUrl: async () => {
+          reads++;
+          throw new Error("settings store unavailable");
+        },
+        apiOf: (credentials) => fakeApi(credentials),
+      }).capabilities.talker!.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        fakeKit().kit,
+      ),
     );
     talker?.start(
       () => {},

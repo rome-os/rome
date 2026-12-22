@@ -1,13 +1,21 @@
 import { z } from "zod";
-import { ProviderOperationError } from "../../errors.js";
-import { number, operation, pageOf, pageParams, pagination, text, token } from "./operation.js";
+import {
+  failed,
+  number,
+  operation,
+  pageOf,
+  pageParams,
+  pagination,
+  text,
+  token,
+} from "./operation.js";
 
 export const scopesList = operation(
   "scopes.list",
   "List the tenant's scope grants for this app.",
   z.strictObject({}),
-  async (_, request) => {
-    const { scopes } = await request(
+  function* (_, request) {
+    const { scopes } = yield* request(
       { method: "GET", url: "/open-apis/application/v6/scopes" },
       z.object({
         scopes: z.array(
@@ -124,8 +132,8 @@ export const dataOperations = [
         "slides",
       ]),
     }),
-    async (input, request) => {
-      const result = await request(
+    function* (input, request) {
+      const result = yield* request(
         {
           method: "POST",
           url: "/open-apis/drive/v1/metas/batch_query",
@@ -140,11 +148,11 @@ export const dataOperations = [
         }),
       );
       const failure = result.failed_list?.find((f) => f.token === input.token);
-      if (failure?.code === 970003) throw new ProviderOperationError("provider_resource_denied");
-      if (failure?.code === 970005) throw new ProviderOperationError("provider_not_found");
-      if (failure) throw new ProviderOperationError("provider_unavailable", true);
+      if (failure?.code === 970003) return yield* failed("provider_resource_denied");
+      if (failure?.code === 970005) return yield* failed("provider_not_found");
+      if (failure) return yield* failed("provider_unavailable", true);
       const m = result.metas[0];
-      if (!m) throw new ProviderOperationError("provider_not_found");
+      if (!m) return yield* failed("provider_not_found");
       return {
         token: m.doc_token,
         type: m.doc_type,
@@ -169,8 +177,9 @@ export const dataOperations = [
     "wiki.spaces",
     "List Wiki spaces accessible to the bot.",
     z.strictObject(pagination(50)),
-    (input, request) =>
-      request({ method: "GET", url: wiki, params: pageParams(input) }, pageOf(space)),
+    function* (input, request) {
+      return yield* request({ method: "GET", url: wiki, params: pageParams(input) }, pageOf(space));
+    },
     {
       approvalPreview: {
         summary: "List Feishu Wiki spaces",
@@ -182,8 +191,8 @@ export const dataOperations = [
     "wiki.node.get",
     "Read a Wiki node.",
     z.strictObject({ nodeToken: token }),
-    async ({ nodeToken }, request) => {
-      const { node } = await request(
+    function* ({ nodeToken }, request) {
+      const { node } = yield* request(
         { method: "GET", url: wiki + "/get_node", params: { token: nodeToken } },
         z.object({ node: wikiNode.extend({ node_type: text }) }),
       );
@@ -200,15 +209,16 @@ export const dataOperations = [
     "wiki.nodes.list",
     "List the child nodes of a Wiki space or node.",
     z.strictObject({ spaceId: token, parentNodeToken: token.optional(), ...pagination(50) }),
-    (input, request) =>
-      request(
+    function* (input, request) {
+      return yield* request(
         {
           method: "GET",
           url: `${wiki}/${input.spaceId}/nodes`,
           params: { ...pageParams(input), parent_node_token: input.parentNodeToken },
         },
         pageOf(wikiNode.transform(nodeInfo)),
-      ),
+      );
+    },
     {
       approvalPreview: {
         summary: "List Feishu Wiki nodes",
@@ -223,8 +233,8 @@ export const dataOperations = [
     "base.get",
     "Read a Base's metadata.",
     z.strictObject({ appToken: token }),
-    async ({ appToken }, request) => {
-      const { app } = await request(
+    function* ({ appToken }, request) {
+      const { app } = yield* request(
         { method: "GET", url: `${bases}/${appToken}` },
         z.object({
           app: z.object({ app_token: z.string(), name: text, revision: number, time_zone: text }),
@@ -248,11 +258,12 @@ export const dataOperations = [
     "base.tables.list",
     "List tables in a Base.",
     z.strictObject({ appToken: token, ...pagination(100) }),
-    (input, request) =>
-      request(
+    function* (input, request) {
+      return yield* request(
         { method: "GET", url: `${bases}/${input.appToken}/tables`, params: pageParams(input) },
         pageOf(table),
-      ),
+      );
+    },
     {
       approvalPreview: {
         summary: "List Feishu Base tables",
@@ -264,15 +275,16 @@ export const dataOperations = [
     "base.fields.list",
     "List a Base table's fields.",
     z.strictObject({ appToken: token, tableId: token, ...pagination(100) }),
-    (input, request) =>
-      request(
+    function* (input, request) {
+      return yield* request(
         {
           method: "GET",
           url: `${bases}/${input.appToken}/tables/${input.tableId}/fields`,
           params: pageParams(input),
         },
         pageOf(field),
-      ),
+      );
+    },
     {
       approvalPreview: {
         summary: "List Feishu Base fields",
@@ -292,8 +304,8 @@ export const dataOperations = [
       viewId: token.optional(),
       ...pagination(200),
     }),
-    async (input, request) => {
-      const page = await request(
+    function* (input, request) {
+      const page = yield* request(
         {
           method: "GET",
           url: `${bases}/${input.appToken}/tables/${input.tableId}/records`,
@@ -328,13 +340,13 @@ export const dataOperations = [
     "sheets.info",
     "Read spreadsheet and sheet metadata.",
     z.strictObject({ spreadsheetToken: token }),
-    async ({ spreadsheetToken }, request) => {
+    function* ({ spreadsheetToken }, request) {
       const url = `${sheetInfo}/${spreadsheetToken}`;
-      const { spreadsheet } = await request(
+      const { spreadsheet } = yield* request(
         { method: "GET", url },
         z.object({ spreadsheet: z.object({ title: text, url: text }) }),
       );
-      const { sheets } = await request(
+      const { sheets } = yield* request(
         { method: "GET", url: url + "/sheets/query" },
         z.object({ sheets: z.array(sheet) }),
       );
@@ -367,8 +379,8 @@ export const dataOperations = [
       sheetId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
       range: z.string().regex(/^[A-Za-z]{1,4}[0-9]{1,7}(:[A-Za-z]{1,4}[0-9]{1,7})?$/),
     }),
-    async ({ spreadsheetToken, sheetId, range }, request) => {
-      const result = await request(
+    function* ({ spreadsheetToken, sheetId, range }, request) {
+      const result = yield* request(
         {
           method: "GET",
           url: `/open-apis/sheets/v2/spreadsheets/${spreadsheetToken}/values/${encodeURIComponent(sheetId + "!" + range)}`,

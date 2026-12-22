@@ -743,7 +743,7 @@
       "guardianLinked": "你的飛書帳號已繫結為守護者。"
     },
     "disconnectConfirmBodyAccess": "Rome 將無法再使用這個帳號。用到它的聊天、任務和關注都會停止，直到重新連線。",
-    "disconnectConfirmBodyMail": "Rome 將無法再讀取、傳送或關注這個電子郵件。Rome 從中收集的郵件會在這裡刪除，重新連線也不會恢復。郵件本身仍留在你的電子郵件裡。"
+    "disconnectConfirmBodyMail": "Rome 將無法再讀取、傳送或關注這個電子郵件。郵件本身仍留在你的電子郵件裡。"
   },
   "favors": {
     "payingApprovalRequest": "正在支付核准請求",

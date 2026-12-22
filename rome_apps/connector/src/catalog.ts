@@ -41,7 +41,7 @@ const CATALOG_PRESENTATION: Record<string, CatalogPresentation> = {
     romeManaged: true,
   },
   slack: { scope: "Reads and posts messages.", glyph: "slack", romeManaged: true },
-  notion: { scope: "Reads and writes your pages.", glyph: "notion" },
+  notion: { scope: "Reads and writes your pages.", glyph: "notion", romeManaged: true },
   googledrive: { scope: "Finds and manages your files.", glyph: "drive" },
   googlesheets: { scope: "Reads and updates your spreadsheets.", glyph: "sheets" },
   googledocs: { scope: "Reads and writes your documents.", glyph: "docs" },

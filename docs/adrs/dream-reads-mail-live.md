@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-21
-- **Amends**: [Keep mail collection independent of alerts](mail-collection-independent-of-alerts.md)
+- **Supersedes**: [Keep mail collection independent of alerts](mail-collection-independent-of-alerts.md)
 - **Architecture**: [Pull](../architecture/pull.md)
 
 ## Context
@@ -22,6 +22,8 @@ Dream pulls mail live from the connection and keeps no copy. It waits whenever n
 ## Consequences
 
 A busy mailbox makes a dream some minutes longer. While a mailbox is disconnected Dream learns nothing from it, and catches up on at most 14 days once it is back.
+
+Nothing else needs a stored copy of mail, so Rome keeps none, and it reads new mail only for [someone who follows the mailbox](../architecture/mail-collection.md).
 
 Dream's mail follows the mailbox: a deleted mail is gone from it, and an archived one is marked.
 

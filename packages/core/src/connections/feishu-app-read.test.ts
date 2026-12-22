@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
 import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -16,12 +17,13 @@ function harness(request?: FeishuDescriptorDeps["request"]) {
     chatSettings: {} as never,
     pressed: async () => false,
     listAgents: () => [],
-    documentRequest: async (material, documentId) => {
-      calls.push({ bot: material.appId, documentId });
-      entered();
-      await gate;
-      return reply;
-    },
+    documentRequest: (material, documentId) =>
+      Effect.promise(async () => {
+        calls.push({ bot: material.appId, documentId });
+        entered();
+        await gate;
+        return reply;
+      }),
   });
   if (!full) throw new Error("Expected Feishu descriptor");
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
@@ -122,10 +124,12 @@ describe("Feishu document access through the App gateway", () => {
 
 it("runs a Feishu write without approval", async () => {
   const providerCalls: string[] = [];
-  const h = harness(async (_, endpoint) => {
-    providerCalls.push(endpoint.url);
-    return { code: 0, data: { document_revision_id: 3 } };
-  });
+  const h = harness((_, endpoint) =>
+    Effect.sync(() => {
+      providerCalls.push(endpoint.url);
+      return { code: 0, data: { document_revision_id: 3 } };
+    }),
+  );
   try {
     const connection = await h.connect("cli_writer");
     const request = {

@@ -743,7 +743,7 @@
       "guardianLinked": "你的飞书账号已绑定为守护者。"
     },
     "disconnectConfirmBodyAccess": "Rome 将无法再使用这个账号。用到它的聊天、任务和关注都会停止，直到重新连接。",
-    "disconnectConfirmBodyMail": "Rome 将无法再读取、发送或关注这个邮箱。Rome 从中收集的邮件会在这里删除，重新连接也不会恢复。邮件本身仍留在你的邮箱里。"
+    "disconnectConfirmBodyMail": "Rome 将无法再读取、发送或关注这个邮箱。邮件本身仍留在你的邮箱里。"
   },
   "favors": {
     "payingApprovalRequest": "正在支付审批请求",

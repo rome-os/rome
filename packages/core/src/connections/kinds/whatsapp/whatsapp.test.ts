@@ -3,6 +3,7 @@ import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
+import { PassThrough, Readable } from "node:stream";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -810,7 +811,7 @@ describe("WhatsAppAdapter", () => {
         yield Buffer.from("image-");
         yield Buffer.from("data");
       }
-      mockDownloadMediaMessage.mockResolvedValue(mediaStream());
+      mockDownloadMediaMessage.mockResolvedValue(Readable.from(mediaStream()));
 
       const raw = makeWAMessage({
         message: {
@@ -836,6 +837,29 @@ describe("WhatsAppAdapter", () => {
         ),
       );
       await expect(readFile(attachments[0].localPath!)).resolves.toEqual(Buffer.from("image-data"));
+    });
+
+    it("fails a download that takes longer than two minutes, and stops reading it", async () => {
+      // The media server keeps the download open and never finishes it. Baileys
+      // pipes its response into the stream it answers.
+      const response = new PassThrough();
+      response.write("image-");
+      mockDownloadMediaMessage.mockResolvedValue(response.pipe(new PassThrough()));
+
+      const saved = await Effect.runPromise(
+        Effect.gen(function* () {
+          const saving = yield* Effect.forkChild(
+            Effect.exit(adapter.saveIncomingAttachments(imageMessage({ raw: makeWAMessage({}) }))),
+          );
+          yield* TestClock.adjust("119 seconds");
+          expect(saving.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("1 second");
+          return saving.pollUnsafe();
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+
+      expect(saved).toMatchObject({ value: { _tag: "Failure" } });
+      expect(response.destroyed).toBe(true);
     });
 
     it("keeps the attachments unsaved when the message carries no raw", async () => {

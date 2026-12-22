@@ -154,7 +154,7 @@ describe("/concierge/connectors", () => {
         watch: null,
       },
     ],
-    rules: { digestTimes: ["09:00", "18:00"], quietHours: null },
+    rules: { quietHours: null },
   };
 
   const app = () => {

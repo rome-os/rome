@@ -27,7 +27,6 @@ import type { RoutineEngine } from "../routines/engine.js";
 import type { Routine } from "../routines/types.js";
 import { createLogger } from "../logger.js";
 import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
-import { CONCIERGE_DIGEST_ACTION } from "./following.js";
 import { CONCIERGE_FOLLOW_ACTION, type ConciergeFollowing } from "./service-follows.js";
 import type { TaskChecks } from "./task-checks.js";
 import { CONCIERGE_TASK_RUN_ACTION, scheduleOfRoutine } from "./task-schedule.js";
@@ -40,12 +39,11 @@ const log = createLogger("concierge-task-list");
 /** How long changes are gathered before the list is told, so a burst tells it once. */
 const CHANGE_SETTLE_MS = 150;
 
-/** The routines a chat's list shows apart, or never: checks, task schedules, follows and digests. */
+/** The routines a chat's list shows apart, or never: checks, task schedules, and follows. */
 const NOT_A_CHAT_ROUTINE = new Set([
   RESUME_SESSION_ACTION,
   CONCIERGE_TASK_RUN_ACTION,
   CONCIERGE_FOLLOW_ACTION,
-  CONCIERGE_DIGEST_ACTION,
 ]);
 
 export interface ChatTaskListDeps {
@@ -165,8 +163,7 @@ export class ChatTaskList {
   /**
    * The owner's daily briefs, as a row of their main chat's list: only there,
    * since the briefs come to it, and only when the owner reads it, since
-   * pausing them is the owner's choice. None before the brief routine exists,
-   * or for an owner who kept an older digest schedule.
+   * pausing them is the owner's choice. None before the brief routine exists.
    */
   private async briefsIn(
     chatId: string,

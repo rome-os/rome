@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { promised } from "./promised.js";
 import { describe, expect, it, rs } from "@rstest/core";
 import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -70,9 +72,7 @@ function harness(
     connectionKind: "fake-docs",
     grant: "account",
     auth: {
-      async renew(credential) {
-        return credential;
-      },
+      renew: (credential) => Effect.succeed(credential),
     },
     reviveProfile: (profile) => ({
       displayName: String(profile.displayName),
@@ -89,19 +89,20 @@ function harness(
           }
           return {
             operations: () => actorOperations,
-            async invoke(call) {
-              invocations.push({ connectionId: kit.connectionId, call });
-              if ((call.input as { title?: string })?.title === "uncertain") {
-                throw new Error("socket closed after send");
-              }
-              if ((call.input as { title?: string })?.title === "huge-output") {
-                return { value: "x".repeat(1024 * 1024 + 1) };
-              }
-              if ((call.input as { documentId?: string })?.documentId === "typed-output") {
-                return { fetchedAt: new Date("2026-10-26T00:00:00.000Z") };
-              }
-              return { secretResult: "not-for-audit", operation: call.operation };
-            },
+            invoke: (call) =>
+              promised(async () => {
+                invocations.push({ connectionId: kit.connectionId, call });
+                if ((call.input as { title?: string })?.title === "uncertain") {
+                  throw new Error("socket closed after send");
+                }
+                if ((call.input as { title?: string })?.title === "huge-output") {
+                  return { value: "x".repeat(1024 * 1024 + 1) };
+                }
+                if ((call.input as { documentId?: string })?.documentId === "typed-output") {
+                  return { fetchedAt: new Date("2026-10-26T00:00:00.000Z") };
+                }
+                return { secretResult: "not-for-audit", operation: call.operation };
+              }),
           };
         },
       },

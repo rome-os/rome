@@ -14,7 +14,11 @@ const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 export type ProcessResult =
   | {
       kind: "ignored";
-      reason: "not_a_trigger_message" | "missing_trigger_slug" | "unknown_trigger_slug";
+      reason:
+        | "not_a_trigger_message"
+        | "missing_trigger_slug"
+        | "unknown_trigger_slug"
+        | "retired_toolkit";
     }
   | { kind: "emitted"; event: SubscriptionEvent; topic: string }
   | { kind: "deduped"; event: SubscriptionEvent; topic: string };
@@ -153,6 +157,9 @@ export async function processVerifiedWebhook(
   if (!toolkit) return { kind: "ignored", reason: "unknown_trigger_slug" };
 
   const provider = toolkit.toLowerCase();
+  // A trigger left armed on an earlier account still deposits: Rome offers no
+  // Notion events.
+  if (provider === "notion") return { kind: "ignored", reason: "retired_toolkit" };
   const eventType = triggerSlug.toLowerCase();
   const topic = buildTopic(provider, eventType);
 

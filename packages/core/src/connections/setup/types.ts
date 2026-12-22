@@ -1,20 +1,20 @@
 // Connection setup contracts. Vocabulary: docs/design/connections.md.
 //
 // A setup is a server-owned coroutine that walks a guardian through
-// connecting one grant of one connection kind. Builders write linear async code
-// (`setup(interact, ctx)`) suspended at interaction points; the runtime pumps
-// the coroutine and clients poll the resulting state. The verb set is
+// connecting one grant of one connection kind. Builders write one linear Effect
+// (`setup(interact, ctx)`) suspended at interaction points; the runtime runs
+// it and clients poll the resulting state. The verb set is
 // deliberately closed — `prompt` (blocking input), `show` (non-blocking
 // presentation), `redirect` (blocking hand-off out and back) — and every
-// external-event await flows through `ctx.step` so cancellation can genuinely
-// interrupt an in-flight wait and (later) journal replay can resurrect a
-// setup across restarts.
+// external-event wait flows through `ctx.step` so clients see the setup working
+// and (later) journal replay can resurrect a setup across restarts.
 //
 // Content payloads are the HARD RULE: they are semantically complete
 // (copy authored server-side, next to the setup), so any surface — the
 // dashboard, a chat-driven grant — can narrate any setup from the payload
 // alone. Custom per-`(connectionKind, state)` components override RENDERING only.
 
+import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
 import type { Credential, ProfileRecord } from "../types.js";
 
@@ -163,34 +163,29 @@ export interface SetupDoneView {
  *  closed: no `poll`, no RPC. */
 export interface SetupInteraction {
   /**
-   * Blocking: present a form and resolve with the guardian's answers. Re-prompt
+   * Blocking: present a form and answer what the guardian filled in. Re-prompt
    * by calling `prompt` again with an `error` — the runtime re-renders the same
    * form carrying the error until the guardian submits acceptable input.
    */
-  prompt(form: SetupForm & { error?: string }): Promise<Record<string, string>>;
+  prompt(form: SetupForm & { error?: string }): Effect.Effect<Record<string, string>>;
   /** Non-blocking: present a view. The coroutine continues immediately; the view
    *  becomes the snapshot rendered during subsequent `ctx.step` waits. */
   show(view: SetupView): void;
   /**
-   * Blocking: hand the guardian off to an external URL and resolve with the
+   * Blocking: hand the guardian off to an external URL and answer the
    * return-leg payload once they come back (the OAuth round-trip). Not used by
    * the Discord pilot; part of the closed verb set for the OAuth cutover.
    */
-  redirect(url: string): Promise<Record<string, string>>;
+  redirect(url: string): Effect.Effect<Record<string, string>>;
 }
 
 /** The runtime context handed to a setup coroutine alongside the verbs. */
 export interface SetupContext {
   /**
-   * Wrap EVERY external-event await. `label` is the future journal key;
-   * `signal` is mandatory so builders cannot write an un-cancellable wait. The
-   * runtime both passes the signal to `fn` AND races the abort itself, so a
-   * `fn` that ignores its signal is still interrupted on cancel
-   * (defense-in-depth).
+   * Wrap EVERY external-event wait: until it ends, clients see the last shown
+   * view. `label` is the future journal key.
    */
-  step<T>(label: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T>;
-  /** The setup's cancellation signal — aborts when the guardian cancels. */
-  readonly signal: AbortSignal;
+  step<A, E, R>(label: string, wait: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
   /** The setup renews a connection that already names its account. Another
    *  account would be refused, so a flow that
    *  always creates a new account offers only the existing one's credentials
@@ -202,11 +197,16 @@ export interface SetupContext {
 }
 
 /**
- * A builder-written setup coroutine. Linear async code that suspends at the
- * verbs and returns its terminal grant. Lives on the integration descriptor
- * next to the grant it grants.
+ * A builder-written setup coroutine: one Effect that suspends at the verbs and
+ * answers its terminal grant. A cancel interrupts it, and it fails with a
+ * message the guardian reads. What it acquires in its scope is released once
+ * the setup has ended, after the grant is written. Lives on the integration
+ * descriptor next to the grant it grants.
  */
-export type SetupFn = (interact: SetupInteraction, ctx: SetupContext) => Promise<SetupGrant>;
+export type SetupFn = (
+  interact: SetupInteraction,
+  ctx: SetupContext,
+) => Effect.Effect<SetupGrant, Error, Scope.Scope>;
 
 /** What a setup's terminal write made: the connection it wrote. */
 export interface SetupCommitted {

@@ -7,7 +7,7 @@ import { assertWidgetAlone } from "../webchat/widget-message.js";
 import { withAskingDevice } from "../connections/device/live-route.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
-import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
+import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP } from "./service.js";
 import type {
   Account,
   AgentTurnFinishedEvent,
@@ -7116,8 +7116,6 @@ describe("Concierge events", () => {
     expect(s.backendTurns[0].prompt).toContain('changes="turn_end:completed by=system"');
     expect(s.backendTurns[0].prompt).toContain("answer:\nCI passed on PR #7.");
     expect(s.backendTurns[0].prompt).not.toContain("quiet=");
-    // The digest lists no such run.
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 
   it("tells a turn whose conclusion has nothing to report too, and keeps its result waiting for the report", async () => {
@@ -7135,19 +7133,6 @@ describe("Concierge events", () => {
     await rs.advanceTimersByTimeAsync(2_000);
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain('changes="turn_end:completed by=system"');
-  });
-
-  it("keeps a digest's no-response notes until a digest that lists them runs to its end", async () => {
-    const s = setup();
-    const unanswered = await s.makeTaskRow({ title: "Pick a seat", chatId: CONCIERGE_CHAT });
-    await s.taskRepo.markWaitExpired(unanswered!.id, new Date(Date.now() - 2 * 86_400_000));
-    // A digest turn that failed marked nothing: the next digest reads the same notes.
-    const first = await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian");
-    const again = await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian");
-    expect(again).toEqual(first);
-    expect(first.text).toContain(`<ended_no_response task="${unanswered!.id}"`);
-    await s.service.markTaskNotesListed(again);
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 
   it("takes a task with its chat when the chat is deleted, and tells no one of a task that is gone", async () => {
@@ -7340,7 +7325,6 @@ describe("Concierge pushes", () => {
   const quietNow = (s: ReturnType<typeof setup>, owner = "guardian") =>
     s.service.attachFollowing({
       rules: async () => ({
-        digestTimes: ["09:00"],
         quietHours: { start: hhmm(Date.now() - 3_600_000), end: hhmm(Date.now() + 3_600_000) },
       }),
       quietUntil: async (_at: number, asked: string) =>
@@ -9017,31 +9001,6 @@ describe("Concierge chats", () => {
       );
     });
   });
-
-  it("flags in the digest a task still waiting on a check it scheduled three times", async () => {
-    const s = setup({ startEvents: false });
-    const often = await s.makeTaskRow({ title: "CI run", chatId: CONCIERGE_CHAT });
-    const once = await s.makeTaskRow({ title: "Reply", chatId: CONCIERGE_CHAT });
-    s.tasks.attachFacts({
-      now: () => Date.now(),
-      running: () => false,
-      openWaits: async () => new Map(),
-      reportPending: () => [],
-      laterOf: async (ids) => new Map(ids.map((id) => [id, Date.now() + 60_000])),
-    });
-    s.deps.checks = {
-      timesScheduled: async () =>
-        new Map([
-          [often.id, POSTPONED_CHECKS],
-          [once.id, 1],
-        ]),
-    } as never;
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe(
-      `<task_review>\n<check_postponed task="${often.id}" title="CI run" checks="3"/>\n</task_review>`,
-    );
-    s.deps.checks = { timesScheduled: async () => new Map() } as never;
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
-  });
 });
 
 describe("Concierge connect_service", () => {
@@ -9187,11 +9146,11 @@ describe("Concierge connect_service", () => {
     expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
   });
 
-  it("connects the Notion not yet working, Rome's own first", async () => {
+  it("connects the LinkedIn not yet working, Rome's own first", async () => {
     const romeConnect = { kind: "dashboard" } as const;
-    const notion = (origin: string, state: string | null, connect: unknown) => ({
-      service: "notion",
-      label: "Notion",
+    const linkedin = (origin: string, state: string | null, connect: unknown) => ({
+      service: "linkedin",
+      label: "LinkedIn",
       origin,
       state,
       connect,
@@ -9200,38 +9159,38 @@ describe("Concierge connect_service", () => {
     // Neither works: Rome's own, though the toolkit comes first in the list.
     const neither = setup();
     withServices(neither, [
-      notion("composio", null, MAIL_CONNECT),
-      notion("connection", null, romeConnect),
+      linkedin("composio", null, MAIL_CONNECT),
+      linkedin("connection", null, romeConnect),
     ]);
-    await neither.tool("connect_service", { kind: "notion" });
-    expect(cards(neither)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+    await neither.tool("connect_service", { kind: "linkedin" });
+    expect(cards(neither)[0][0]).toMatchObject({ service: "linkedin", connect: romeConnect });
 
-    // Rome's works: the toolkit, which following Notion needs.
+    // Rome's works: the toolkit.
     const romeWorks = setup();
     withServices(romeWorks, [
-      notion("composio", null, MAIL_CONNECT),
-      notion("connection", "working", null),
+      linkedin("composio", null, MAIL_CONNECT),
+      linkedin("connection", "working", null),
     ]);
-    const shown = await romeWorks.tool("connect_service", { kind: "notion" });
+    const shown = await romeWorks.tool("connect_service", { kind: "linkedin" });
     expect(shown.isError).toBeFalsy();
-    expect(cards(romeWorks)[0][0]).toMatchObject({ service: "notion", connect: MAIL_CONNECT });
+    expect(cards(romeWorks)[0][0]).toMatchObject({ service: "linkedin", connect: MAIL_CONNECT });
 
     // Rome's broken: Rome's own, to reconnect it.
     const romeBroken = setup();
     withServices(romeBroken, [
-      notion("composio", "working", null),
-      notion("connection", "broken", romeConnect),
+      linkedin("composio", "working", null),
+      linkedin("connection", "broken", romeConnect),
     ]);
-    await romeBroken.tool("connect_service", { kind: "notion" });
-    expect(cards(romeBroken)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+    await romeBroken.tool("connect_service", { kind: "linkedin" });
+    expect(cards(romeBroken)[0][0]).toMatchObject({ service: "linkedin", connect: romeConnect });
 
     // Both work: no card.
     const both = setup();
     withServices(both, [
-      notion("composio", "working", null),
-      notion("connection", "working", null),
+      linkedin("composio", "working", null),
+      linkedin("connection", "working", null),
     ]);
-    expect(text(await both.tool("connect_service", { kind: "notion" }))).toMatchObject({
+    expect(text(await both.tool("connect_service", { kind: "linkedin" }))).toMatchObject({
       connected: true,
     });
   });
@@ -9336,24 +9295,29 @@ describe("Concierge connect_service", () => {
     expect(cards(s).map((card) => card[0].service)).toEqual(["google", "google"]);
   });
 
-  it("takes a name two services share, such as Notion, as their service id", async () => {
+  it("takes a name two services share, such as LinkedIn, as their service id", async () => {
     const s = setup();
     withServices(s, [
-      { service: "notion", label: "Notion", origin: "connection", state: "working", connect: null },
       {
-        service: "notion",
-        label: "Notion",
+        service: "linkedin",
+        label: "LinkedIn",
+        origin: "connection",
+        state: "working",
+        connect: null,
+      },
+      {
+        service: "linkedin",
+        label: "LinkedIn",
         origin: "composio",
         state: null,
         connect: MAIL_CONNECT,
       },
     ]);
 
-    await s.tool("connect_service", { kind: "Notion" });
+    await s.tool("connect_service", { kind: "LinkedIn" });
 
-    // Following Notion still needs the toolkit once Rome's own works.
     expect(cards(s)).toEqual([
-      [expect.objectContaining({ type: "connect_card", service: "notion" })],
+      [expect.objectContaining({ type: "connect_card", service: "linkedin" })],
     ]);
   });
 
@@ -12156,7 +12120,6 @@ describe("scheduled tasks", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain(`<task chat_id="${taskId}"`);
     expect(s.backendTurns[0].prompt).toContain("report: when_it_matters");
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 
   it("gives an every-run task's event no report line", async () => {

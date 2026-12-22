@@ -20,7 +20,7 @@
 //      drives it over a TRANSIENT socket whose mutating auth state lives in
 //      setup memory only; the coroutine's return is the one durable write, so
 //      an abandoned or cancelled pairing leaves zero durable state. renew() is
-//      "needs-fix": a dead session can only be re-linked.
+//      refused: a dead session can only be re-linked.
 //
 // The Talker and the setup each run the link as one fiber, whose scope holds
 // the socket, the reconnect wait and the last save: stopping interrupts it.
@@ -29,7 +29,7 @@
 // reaches `fault`. WhatsAppLoggedOut (device unlinked)
 // → CredentialRejected{ grant: "session" }; any other → Disconnected.
 
-import { Cause, Deferred, Effect, Exit, Fiber, FiberHandle } from "effect";
+import { Deferred, Effect, FiberHandle } from "effect";
 import { z } from "zod";
 import type { ChatId, TalkFeatures } from "../../types.js";
 import { createLogger } from "../../../logger.js";
@@ -40,11 +40,11 @@ import {
   WhatsAppSessionUnsaved,
   WhatsAppUnavailable,
 } from "./errors.js";
-import { whatsappRuntime } from "./run.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { WhatsAppAdapter } from "./whatsapp.js";
 import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
+import { guardianOnly } from "../../schemes.js";
 import type { SetupFn, SetupView } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -81,13 +81,11 @@ export type WhatsAppSessionMaterial = WhatsAppAuthMaterial;
 
 /**
  * The `session` auth scheme: grant is driven by the setup attached
- * in `createWhatsAppDescriptor`. A linked session cannot renew without re-pairing, so renew() is "needs-fix".
+ * in `createWhatsAppDescriptor`. A linked session cannot renew without re-pairing.
  */
 export function whatsappSessionScheme(): AuthScheme {
   return {
-    async renew(): Promise<Credential | "needs-fix"> {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -208,22 +206,20 @@ const pairDevice = Effect.fn("WhatsApp.pair")(function* (
  * nothing.
  */
 export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
-  return async (interact, ctx) => {
+  return Effect.fnUntraced(function* (interact, ctx) {
     interact.show(whatsappPreparingView());
-    const { selfJid, material } = await ctx.step("paired", (signal) =>
-      whatsappRuntime.runPromise(
-        pairDevice(deps, (view) => interact.show(view)).pipe(
-          Effect.mapError(
-            (error) =>
-              new Error(
-                error instanceof WhatsAppLoggedOut
-                  ? "WhatsApp rejected the pairing. Start over and try again."
-                  : "WhatsApp connection failed during pairing.",
-                { cause: error },
-              ),
-          ),
+    const { selfJid, material } = yield* ctx.step(
+      "paired",
+      pairDevice(deps, (view) => interact.show(view)).pipe(
+        Effect.mapError(
+          (error) =>
+            new Error(
+              error instanceof WhatsAppLoggedOut
+                ? "WhatsApp rejected the pairing. Start over and try again."
+                : "WhatsApp connection failed during pairing.",
+              { cause: error },
+            ),
         ),
-        { signal },
       ),
     );
     const profile = whatsappProfileFromJid(selfJid) ?? undefined;
@@ -236,7 +232,7 @@ export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
         body: [`${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked.`],
       },
     };
-  };
+  });
 }
 
 /**
@@ -249,11 +245,8 @@ function asSessionMaterial(material: SecretRecord): WhatsAppAuthMaterial | null 
   return { creds: material.creds, keys: material.keys ?? "{}" };
 }
 
-/** The fault a link that ended by `cause` is reported as, or null when it was
- *  stopped. */
-function faultOf(cause: Cause.Cause<WhatsAppLinkError>): CredentialRejected | Disconnected | null {
-  if (Cause.hasInterruptsOnly(cause)) return null;
-  const error = Cause.squash(cause);
+/** The fault a link that ended with `error` is reported as. */
+function faultOf(error: WhatsAppLinkError): CredentialRejected | Disconnected {
   return error instanceof WhatsAppLoggedOut
     ? new CredentialRejected({ grant: "session", cause: error.cause })
     : new Disconnected(error);
@@ -291,18 +284,17 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
           // one the grant was given, and every mutation is written through to
           // that state; the grant never changes with it.
           const link = Effect.gen(function* () {
-            const saved = yield* Effect.tryPromise({
-              try: () => kit.privateState.load(),
-              catch: (cause) => new WhatsAppUnavailable({ message: describeCause(cause), cause }),
-            });
+            const saved = yield* Effect.mapError(
+              kit.privateState.load,
+              (cause) => new WhatsAppUnavailable({ message: describeCause(cause), cause }),
+            );
             const auth = createWhatsAppAuthState(
               (saved && asSessionMaterial(saved)) ?? material,
               (next) =>
-                Effect.tryPromise({
-                  try: () => kit.privateState.save(next),
-                  catch: (cause) =>
-                    new WhatsAppSessionUnsaved({ message: describeCause(cause), cause }),
-                }),
+                Effect.mapError(
+                  kit.privateState.save(next),
+                  (cause) => new WhatsAppSessionUnsaved({ message: describeCause(cause), cause }),
+                ),
             );
             // Once the socket has ended, so no key changes after it.
             return yield* Effect.ensuring(
@@ -314,38 +306,24 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
               ),
             );
           });
-          let linking: Fiber.Fiber<never, WhatsAppLinkError> | null = null;
 
           const features: TalkFeatures = {
             inboundMedia: {
-              materialize: (message) =>
-                whatsappRuntime.runPromise(adapter.saveIncomingAttachments(message)),
+              materialize: (message) => adapter.saveIncomingAttachments(message),
             },
             // A WhatsApp direct chat is addressed by the contact's own JID,
             // so the address is already the conversation.
             directMessaging: {
-              async chatFor(address: string) {
-                const trimmed = address.trim();
-                return trimmed === "" ? null : (trimmed as ChatId);
-              },
+              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
           };
           return {
-            start(deliver, fault): void {
-              adapter.onInbound(deliver);
-              linking = whatsappRuntime.runFork(link);
-              // Told once the link has ended, never from inside it: the
-              // registry answers a fault by stopping this Talker, which waits
-              // for the link.
-              linking.addObserver((exit) => {
-                const failed = Exit.isFailure(exit) ? faultOf(exit.cause) : null;
-                if (failed) fault(failed);
-              });
-            },
-            async stop(): Promise<void> {
-              if (linking) await whatsappRuntime.runPromise(Fiber.interrupt(linking));
-            },
-            send: (chatId, message) => whatsappRuntime.runPromise(adapter.send(chatId, message)),
+            run: ({ deliver }) =>
+              Effect.suspend(() => {
+                adapter.onInbound(deliver);
+                return Effect.mapError(link, faultOf);
+              }),
+            send: (chatId, message) => adapter.send(chatId, message),
             ...features,
           };
         },

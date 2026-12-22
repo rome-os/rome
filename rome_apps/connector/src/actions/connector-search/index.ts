@@ -8,13 +8,19 @@ import {
 } from "@rome-os/app-runtime";
 
 import { Composio, type SearchedTool } from "../../api/composio.js";
-import { composioActionError, isSupportedToolkit, unsupportedToolkitHint } from "../../shared.js";
+import {
+  composioActionError,
+  isRetiredComposioToolkit,
+  isSupportedToolkit,
+  romeManagedToolExecuteHint,
+  unsupportedToolkitHint,
+} from "../../shared.js";
 
 const log = createAppLogger("connector_search");
 
 /**
  * Keep only tools whose toolkit Rome can actually connect (the supported
- * catalog), then trim to `limit`. Composio's tool search ranks across its entire
+ * catalog) and still runs through Composio, then trim to `limit`. Composio's tool search ranks across its entire
  * catalog, including toolkits Rome can't OAuth into — surfacing those lets the
  * agent propose a tool the owner can never authorize. Filtering at the search
  * boundary is the single place that decides what's reachable, so a dead-end
@@ -24,7 +30,11 @@ export function selectSupportedTools<T extends { toolkitSlug: string }>(
   tools: T[],
   limit: number,
 ): T[] {
-  return tools.filter((tool) => isSupportedToolkit(tool.toolkitSlug)).slice(0, limit);
+  return tools
+    .filter(
+      (tool) => isSupportedToolkit(tool.toolkitSlug) && !isRetiredComposioToolkit(tool.toolkitSlug),
+    )
+    .slice(0, limit);
 }
 
 const inputSchema = z.object({
@@ -57,6 +67,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // connector_connect gives, rather than silently returning an empty list.
       if (toolkit && !isSupportedToolkit(toolkit)) {
         return { status: "error", error: unsupportedToolkitHint(toolkit) };
+      }
+      if (toolkit && isRetiredComposioToolkit(toolkit)) {
+        return { status: "error", error: romeManagedToolExecuteHint(toolkit) };
       }
       const composio = new Composio(deps.appContext);
       const requested = limit ?? 10;

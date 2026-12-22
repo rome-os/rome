@@ -2,6 +2,7 @@
 // Connection of the service already holds, directly and through a SetupManager
 // setup. Observed through the ledger and the setup state.
 
+import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { createTestDb, testAccountLinkOf } from "../test/db.js";
@@ -212,15 +213,16 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("fails the second Connection's setup with the guardian-readable reason", async () => {
-    const pasteBot: SetupFn = async (interact) => {
-      const { token, botId } = await interact.prompt({
-        fields: [
-          { name: "token", label: "Token", secret: true },
-          { name: "botId", label: "Bot id", secret: false },
-        ],
+    const pasteBot: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        const { token, botId } = yield* interact.prompt({
+          fields: [
+            { name: "token", label: "Token", secret: true },
+            { name: "botId", label: "Bot id", secret: false },
+          ],
+        });
+        return { credential: credentialFor(token!), profile: { botId } };
       });
-      return { credential: credentialFor(token!), profile: { botId } };
-    };
     const { ledger, registry, close } = setupRegistry(pasteBot);
     try {
       const manager = new SetupManager({
@@ -246,15 +248,16 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("fails a fix's setup that reaches another bot with the guardian-readable reason", async () => {
-    const pasteBot: SetupFn = async (interact) => {
-      const { token, botId } = await interact.prompt({
-        fields: [
-          { name: "token", label: "Token", secret: true },
-          { name: "botId", label: "Bot id", secret: false },
-        ],
+    const pasteBot: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        const { token, botId } = yield* interact.prompt({
+          fields: [
+            { name: "token", label: "Token", secret: true },
+            { name: "botId", label: "Bot id", secret: false },
+          ],
+        });
+        return { credential: credentialFor(token!), profile: { botId } };
       });
-      return { credential: credentialFor(token!), profile: { botId } };
-    };
     const { registry, close } = setupRegistry(pasteBot);
     try {
       const manager = new SetupManager({ registry });

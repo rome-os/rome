@@ -318,8 +318,7 @@ describe("TaskList", () => {
         label: "GitHub",
         target: "rome-os/rome",
         state: "active",
-        digestTimes: ["09:00", "18:00"],
-        nextAt: new Date(2026, 10, 20, 18, 0).getTime(),
+        digestTimes: [],
       },
     ];
     renderList();
@@ -338,11 +337,7 @@ describe("TaskList", () => {
         /^Daily at .* · in \d+ (hr|min) · From Rome releases$/,
       ),
     ).toBeTruthy();
-    expect(
-      within(rowOf("rome-os/rome")).getByText(
-        "GitHub · Digest daily at 9:00 AM, 6:00 PM · next 6:00 PM",
-      ),
-    ).toBeTruthy();
+    expect(within(rowOf("rome-os/rome")).getByText("GitHub")).toBeTruthy();
     // One ⋯ button on the right, shown on hover and focus only.
     const more = within(rowOf("Pick a hotel")).getByRole("button", {
       name: "More actions for Pick a hotel",

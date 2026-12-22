@@ -8,6 +8,7 @@ import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
 import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
 import { SLACK_DEPOSIT_HEADER, isSlackFrame } from "../connections/kinds/slack-app/deposit.js";
 import { kindReceiver, SetupHolds } from "../connections/mailbox.js";
+import { runSetup } from "../connections/test-fixtures.js";
 import type { SlackAppCloud } from "../connections/kinds/slack-app/rome-cloud.js";
 import { RelayDrainer } from "../relay/drainer.js";
 import { statusOfAnswer } from "../relay/router.js";
@@ -67,18 +68,6 @@ const neverApproved: SlackAppCloud = {
   accountLinkUrl: () => Effect.succeed("https://slack.com/openid/connect/authorize"),
 };
 
-const ctx = {
-  step: <T>(_label: string, fn: (signal: AbortSignal) => Promise<T>) =>
-    fn(new AbortController().signal),
-  signal: new AbortController().signal,
-};
-
-const interact = {
-  prompt: async () => ({}),
-  show: () => {},
-  redirect: async () => ({}),
-};
-
 describe("a Slack setup's hold on the shared mailbox", () => {
   let drainer: RelayDrainer | null = null;
   let relay: ReturnType<typeof fakeRelay> | null = null;
@@ -112,12 +101,15 @@ describe("a Slack setup's hold on the shared mailbox", () => {
       { initialBackoffMs: 10, maxBackoffMs: 100, stableResetMs: 60_000 },
     );
     let setupEnded = false;
-    const setup = makeSlackAppSetup({
-      cloud: neverApproved,
-      depositUrl: async () => "https://relay.example/h/a.b",
-      approval: { pollMs: 5, limitMs: 300 },
-      holdSlackFrames: () => holds.hold(),
-    })(interact, ctx).catch(() => {
+    const setup = runSetup(
+      makeSlackAppSetup({
+        cloud: neverApproved,
+        depositUrl: async () => "https://relay.example/h/a.b",
+        approval: { pollMs: 5, limitMs: 300 },
+        holdSlackFrames: () => holds.hold(),
+      }),
+      { show: () => {} },
+    ).catch(() => {
       setupEnded = true;
     });
     await waitFor(() => holds.any);

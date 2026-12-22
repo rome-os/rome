@@ -1,13 +1,16 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
-import { Effect } from "effect";
+import { Effect, type Scope } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import type { ConnectOrigin } from "./connect-origins.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
+import { actOf } from "./actor/act.js";
+import { runTalker, type Settled, settled } from "./actor/talker.js";
+import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
 import { type GrantAccount, type GrantValue, NO_GRANT, type PersistedCredential } from "./grant.js";
@@ -55,11 +58,9 @@ import type {
   Credential,
   GrantName,
   GrantState,
+  LiveTalker,
   MailboxContents,
   MailboxDelivery,
-  MailboxRead,
-  OperationCall,
-  OperationResult,
   ProfileRecord,
   RuntimeKit,
   StreamFault,
@@ -128,6 +129,21 @@ function fromPersisted(persisted: PersistedCredential): Credential {
   return { material: persisted.material.record, expiresAt: persisted.expiresAt };
 }
 
+type IngressHandler = Parameters<RuntimeKit["registerIngress"]>[0];
+type MailboxReader = Parameters<RuntimeKit["registerMailboxReader"]>[0];
+
+/** Keeps `value` under `key` until the scope closes, unless another took its
+ *  place. */
+function registered<K, V>(held: Map<K, V>, key: K, value: V) {
+  return Effect.acquireRelease(
+    Effect.sync(() => void held.set(key, value)),
+    () =>
+      Effect.sync(() => {
+        if (held.get(key) === value) held.delete(key);
+      }),
+  );
+}
+
 /** A capability's live epoch: the built instance plus the runtime-facing
  *  wrapper. The wrapper delegates to a MUTABLE current-instance slot so a
  *  Disconnected backoff rebuild can swap the instance while callers keep the
@@ -141,6 +157,8 @@ interface Epoch {
   readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
   instance: Talker | Actor;
+  /** Stops the running talker; absent for an actor. */
+  stopTalker?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
@@ -168,13 +186,12 @@ interface RegisteredDescriptor {
   readonly descriptor: ConnectionDescriptor;
 }
 
-/** How long a disconnect's operation waits for the transports' drain, and
- *  for each try of the take-back at the platform. It runs beside the group's
- *  mailbox, so nothing else waits for it but the guardian who disconnects,
- *  whose request the iOS and Android apps give up on after 30 s: the drain,
- *  three tries and the 1 and 2 s between them end within 26 s. */
+/** How long a disconnect's operation waits for the transports' drain. It runs
+ *  beside the group's mailbox, so nothing else waits for it but the guardian
+ *  who disconnects, whose request the iOS and Android apps give up on after
+ *  30 s: the drain, three tries of 6 s (actor/disconnect-operation.ts) and
+ *  the 1 and 2 s between them end within 26 s. */
 const DRAIN_TIMEOUT_MS = 5 * 1000;
-const TAKE_BACK_TIMEOUT_MS = 6 * 1000;
 
 /** What a guardian's disconnect answers: why the platform may still hold the
  *  access, when taking it back failed. */
@@ -218,11 +235,8 @@ export class ConnectionRegistry {
   private tickets = 0;
   /** Set by stopAll: commands are refused from then on. */
   private stopping = false;
-  private readonly ingressHandlers = new Map<ConnectionId, (input: unknown) => Promise<unknown>>();
-  private readonly mailboxReaders = new Map<
-    ConnectionId,
-    (request: MailboxDelivery) => Promise<MailboxRead>
-  >();
+  private readonly ingressHandlers = new Map<ConnectionId, IngressHandler>();
+  private readonly mailboxReaders = new Map<ConnectionId, MailboxReader>();
   private capabilityActivationPaused = false;
 
   constructor(deps: ConnectionRegistryDeps) {
@@ -381,7 +395,7 @@ export class ConnectionRegistry {
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
    *  start and no capability starts again, nor is one rebuilt after a dropped
-   *  connection; events still run. Each Talker `stop()` is AWAITED,
+   *  connection; events still run. Each Talker's end is AWAITED,
    *  so a transport that drains asynchronously (grammy's `bot.stop()`) and a
    *  capability's last save of its own state complete before the process
    *  moves on. Then the mailboxes stop, and work running beside them is dropped: a
@@ -758,7 +772,7 @@ export class ConnectionRegistry {
    *  the onUnlocked callback (via `conn.hearTalker`)
    *  are guaranteed to see the epoch's FIRST deliveries. For a fresh unlock epoch
    *  the registry fires onUnlocked before the capability's stream starts, so a
-   *  synchronous registration is wired before start() runs; a handler attached
+   *  synchronous registration is wired before the talker runs; a handler attached
    *  later (after an await, or on an already-unlocked connection whose stream is
    *  already running) may miss deliveries the stream emitted synchronously from
    *  start(). Send-before-start is permitted: the instance exists when the
@@ -772,23 +786,16 @@ export class ConnectionRegistry {
 
   registerIngress(
     connectionId: ConnectionId,
-    handler: (input: unknown) => Promise<unknown>,
-  ): () => void {
-    this.ingressHandlers.set(connectionId, handler);
-    return () => {
-      if (this.ingressHandlers.get(connectionId) === handler)
-        this.ingressHandlers.delete(connectionId);
-    };
+    handler: IngressHandler,
+  ): Effect.Effect<void, never, Scope.Scope> {
+    return registered(this.ingressHandlers, connectionId, handler);
   }
 
   registerMailboxReader(
     connectionId: ConnectionId,
-    read: (request: MailboxDelivery) => Promise<MailboxRead>,
-  ): () => void {
-    this.mailboxReaders.set(connectionId, read);
-    return () => {
-      if (this.mailboxReaders.get(connectionId) === read) this.mailboxReaders.delete(connectionId);
-    };
+    read: MailboxReader,
+  ): Effect.Effect<void, never, Scope.Scope> {
+    return registered(this.mailboxReaders, connectionId, read);
   }
 
   /**
@@ -805,7 +812,7 @@ export class ConnectionRegistry {
     if (!read) return null;
     const conn = this.connections.get(connectionId);
     if (!conn) throw new IngressUnavailable(connectionId);
-    const contents = await read(request);
+    const contents = await settled(read(request));
     if (typeof contents === "string") return contents;
     return conn.takeFromMailbox(contents);
   }
@@ -813,7 +820,7 @@ export class ConnectionRegistry {
   async ingest(connectionId: ConnectionId, input: unknown): Promise<unknown> {
     const handler = this.ingressHandlers.get(connectionId);
     if (!handler) throw new IngressUnavailable(connectionId);
-    return handler(input);
+    return settled(handler(input));
   }
 
   /** Fire every registered handler for a capability's fresh unlock epoch. */
@@ -1217,7 +1224,8 @@ class ConnectionImpl implements Connection {
    *  business: a gateway lets go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
-    if (this.descriptor.onDisconnect === undefined) return Effect.succeed(null);
+    const { onDisconnect } = this.descriptor;
+    if (!onDisconnect) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
       if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
@@ -1225,9 +1233,20 @@ class ConnectionImpl implements Connection {
         });
       }
     });
+    const takeBack = Effect.gen({ self: this }, function* () {
+      const held = yield* Effect.promise(() => this.store.grantOf(this.id));
+      if (!held?.credential) return;
+      const { material } = fromPersisted(held.credential);
+      yield* onDisconnect({ material, profile: held.profile ?? {} });
+    });
     return Effect.andThen(
       drained,
-      disconnectOperation(() => this.takeBack(), this.registry.getBackoff().baseMs),
+      disconnectOperation(takeBack, this.registry.getBackoff().baseMs, (reason) =>
+        this.log.warn("could not take back access at the platform on disconnect", {
+          connectionId: this.id,
+          error: reason,
+        }),
+      ),
     );
   }
 
@@ -1272,13 +1291,13 @@ class ConnectionImpl implements Connection {
     return { state: "unlocked" };
   }
 
-  withTalker<T>(call: (talker: Omit<Talker, "start" | "stop">) => T): T | undefined {
+  withTalker<T>(call: (talker: LiveTalker) => T): Settled<T> | undefined {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
     if (!slot || !epoch) return undefined;
-    let answer: T;
+    let answer: Settled<T>;
     try {
-      answer = call(epoch.instance as Talker);
+      answer = settled(call(epoch.instance as Talker));
     } catch (err) {
       this.handleThrownFault(slot, err, epoch);
       throw err;
@@ -1315,24 +1334,13 @@ class ConnectionImpl implements Connection {
         throw err;
       }
     };
-    const { pull } = epoch.instance as Actor;
+    const act = actOf(epoch.instance as Actor, guarded);
     return {
+      ...act,
       operations: () => {
         this.assertLive(epoch);
-        return (epoch.instance as Actor).operations();
+        return act.operations();
       },
-      invoke: (call: OperationCall): Promise<OperationResult> =>
-        guarded(() => (epoch.instance as Actor).invoke(call)),
-      ...(pull
-        ? {
-            pull: {
-              ...pull,
-              address: (signal) => guarded(() => pull.address(signal)),
-              list: (ask) => guarded(() => pull.list(ask)),
-              read: (ids, signal, opts) => guarded(() => pull.read(ids, signal, opts)),
-            },
-          }
-        : {}),
     };
   }
 
@@ -1343,16 +1351,16 @@ class ConnectionImpl implements Connection {
   }
 
   /** Build a fresh epoch for an unlocked capability: instantiate the builder,
-   *  wire deliver/fault (Talker), fire onUnlocked (when `fire`), THEN
+   *  wire its events (Talker), fire onUnlocked (when `fire`), THEN
    *  start it. The prior epoch (if any) must already be torn down.
    *
    *  Ordering matters: onUnlocked fires BEFORE startInstance so that handlers a
    *  caller registers SYNCHRONOUSLY inside its onUnlocked callback are wired
-   *  into the slot before the stream starts. A Talker whose start()
-   *  delivers synchronously (e.g. flushing buffered inbound) would otherwise send
+   *  into the slot before the stream starts. A Talker that
+   *  delivers as soon as it runs (e.g. flushing buffered inbound) would otherwise send
    *  into empty handler arrays and drop its first delivery. The instance already
    *  exists when onUnlocked fires, so an onUnlocked handler may send through
-   *  `withTalker` before start() has run — send-before-start is permitted. */
+   *  `withTalker` before it runs — send-before-start is permitted. */
   private buildEpoch(slot: CapabilitySlot, fire: boolean): void {
     const cred = this.cred;
     const ticket = this.machine.credential;
@@ -1388,7 +1396,7 @@ class ConnectionImpl implements Connection {
 
   /** Hands `msg` to every handler of the chat slot. Settles once every
    *  handler has accepted it, which ends any backoff run; rejects when one did
-   *  not (Talker.start). */
+   *  not (Talker.run). */
   private accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
     return Promise.all(
       slot.messageHandlers.map((handler) =>
@@ -1428,7 +1436,7 @@ class ConnectionImpl implements Connection {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
     if (!slot || !epoch) throw new IngressUnavailable(this.id);
-    for (const run of contents.events ?? []) await run();
+    for (const event of contents.events ?? []) await settled(event);
     const chats = new Map<string, Message[]>();
     for (const msg of contents.messages) {
       const chat = chats.get(msg.where.chatId);
@@ -1436,7 +1444,7 @@ class ConnectionImpl implements Connection {
       else chats.set(msg.where.chatId, [msg]);
     }
     // Every chat settles before the mailbox is answered.
-    const settled = await Promise.allSettled(
+    const delivered = await Promise.allSettled(
       [...chats].map(([chatId, messages]) =>
         this.afterChat(chatId, async () => {
           for (const msg of messages) {
@@ -1448,7 +1456,7 @@ class ConnectionImpl implements Connection {
         }),
       ),
     );
-    const failures = settled.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
+    const failures = delivered.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
     const failure = failures.find((err) => !(err instanceof DeliveryRefused));
     if (failure !== undefined) throw failure;
     return failures.length > 0 ? "not_yet" : "taken";
@@ -1468,19 +1476,20 @@ class ConnectionImpl implements Connection {
 
   /** Start a long-lived instance (Talker), wiring deliver into the
    *  current epoch's handler list and fault into the runtime decoration. Actor
-   *  has no start(). Delivery routes through the SLOT so a backoff rebuild
+   *  has no run(). Delivery routes through the SLOT so a backoff rebuild
    *  (new instance, same epoch/wrapper) keeps existing handlers wired. */
   private startInstance(slot: CapabilitySlot, epoch: Epoch): void {
-    const fault = (err: StreamFault) => this.handleFault(slot, err, epoch);
-    if (slot.kind === "talker") {
-      const talker = epoch.instance as Talker;
-      talker.start((msg) => {
+    if (slot.kind !== "talker") return;
+    epoch.stopTalker = runTalker(
+      epoch.instance as Talker,
+      (msg) => {
         epoch.disconnectStreak = 0; // a successful delivery ends any backoff run
-        // Nobody waits on it (Talker.start): the catch leaves no unhandled
+        // Nobody waits on it (Talker.run): the catch leaves no unhandled
         // rejection.
         this.accept(slot, epoch, msg).catch(() => {});
-      }, fault);
-    }
+      },
+      (err) => this.handleFault(slot, err, epoch),
+    );
   }
 
   /** Stop and discard a capability's current epoch (relock). Handler lists are
@@ -1496,36 +1505,20 @@ class ConnectionImpl implements Connection {
   }
 
   private stopInstance(slot: CapabilitySlot, epoch: Epoch): void {
-    try {
-      // stop() may return a promise (grammy's bot.stop()). Relock teardown is
-      // fire-and-forget: swallow any async rejection so a slow/failing drain
-      // during a relock never surfaces as an unhandled rejection. Graceful
-      // shutdown uses stopInstanceAwaiting() instead, which awaits the drain.
-      const ret =
-        slot.kind === "actor"
-          ? (epoch.instance as Actor).stop?.()
-          : (epoch.instance as Talker).stop();
-      if (ret instanceof Promise) {
-        // A disconnect that takes back access waits for this drain too.
-        const draining: Promise<void> = ret
-          .catch((err) => this.warnStopThrew(slot, err))
-          .finally(() => this.retiring.delete(draining));
-        this.retiring.add(draining);
-      }
-    } catch (err) {
-      this.warnStopThrew(slot, err);
-    }
+    // Nobody waits for a relock's drain, except a disconnect that takes back access.
+    const draining: Promise<void> = this.stopInstanceAwaiting(slot, epoch).finally(() =>
+      this.retiring.delete(draining),
+    );
+    this.retiring.add(draining);
   }
 
-  /** Await a capability instance's stop() (graceful shutdown). Unlike
-   *  stopInstance, this lets an async transport drain finish before returning. */
+  /** Stops a capability's instance and waits for what it drains, as a graceful
+   *  shutdown does. A stop that fails is logged. */
   private async stopInstanceAwaiting(slot: CapabilitySlot, epoch: Epoch): Promise<void> {
     try {
-      if (slot.kind === "actor") {
-        await (epoch.instance as Actor).stop?.();
-      } else {
-        await (epoch.instance as Talker).stop();
-      }
+      await (slot.kind === "actor"
+        ? settled((epoch.instance as Actor).stop)
+        : epoch.stopTalker?.());
     } catch (err) {
       this.warnStopThrew(slot, err);
     }
@@ -1587,8 +1580,8 @@ class ConnectionImpl implements Connection {
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {
-        load: () => this.store.privateStateOf(this.id, grantEpoch),
-        save: (state) => this.store.savePrivateState(this.id, grantEpoch, state),
+        load: promised(() => this.store.privateStateOf(this.id, grantEpoch)),
+        save: (state) => promised(() => this.store.savePrivateState(this.id, grantEpoch, state)),
       },
     };
   }
@@ -1599,44 +1592,7 @@ class ConnectionImpl implements Connection {
     return out;
   }
 
-  /** Null when the kind took back the access or holds nothing to take back;
-   *  otherwise why it failed or did not answer in time, which is logged. A
-   *  take-back that runs out of time never calls the kind later, and the kind's signal aborts, so it
-   *  changes nothing at the platform once the connection is gone. */
-  private async takeBack(): Promise<string | null> {
-    const onDisconnect = this.descriptor.onDisconnect;
-    if (!onDisconnect) return null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = new AbortController();
-    try {
-      const held = await this.store.grantOf(this.id);
-      if (!held?.credential) return null;
-      const { material } = fromPersisted(held.credential);
-      const taking = onDisconnect(
-        { material, profile: held.profile ?? {} },
-        { signal: stop.signal },
-      );
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          stop.abort();
-          reject(new Error(`no answer within ${TAKE_BACK_TIMEOUT_MS / 1000}s`));
-        }, TAKE_BACK_TIMEOUT_MS);
-      });
-      await Promise.race([taking, timeout]);
-      return null;
-    } catch (err) {
-      this.log.warn("could not take back access at the platform on disconnect", {
-        connectionId: this.id,
-        error: errMsg(err),
-      });
-      // An empty reason still says the take-back failed.
-      return errMsg(err) || "the service gave no reason";
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** Faults reported through a Talker start() fault channel. */
+  /** Faults a running talker reports or ends with. */
   private handleFault(slot: CapabilitySlot, err: StreamFault, source: Epoch): void {
     if (err instanceof Disconnected) {
       // A fault callback can outlive its epoch: transports fire terminal

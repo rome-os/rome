@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { Effect } from "effect";
 import { v4 as uuid } from "uuid";
 import type {
   Attachment,
@@ -10,6 +11,7 @@ import type {
 } from "@rome-os/app-runtime";
 import { createLogger } from "../../../logger.js";
 import type * as connections from "../../message.js";
+import { promised } from "../../promised.js";
 import { SendRefused } from "@rome-os/app-runtime";
 import {
   EMAIL_MESSAGE_ID,
@@ -17,18 +19,18 @@ import {
   refuseUnshownParts,
   replyToShaped,
 } from "../../outbound/send-refusals.js";
+import type { EmailInboundResult } from "./email-control.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
 import {
   type EmailReplyTarget,
-  type ResolvedEmailReplyTarget,
   REPLY_LOOKUP_BUDGET_MS,
   resolveEmailReplyTarget,
 } from "./email-reply-target.js";
 import type {
   MailProvider,
   RomeMailEvent,
-  SendMailResult,
+  SendMailInput,
   EmailAddress,
   EmailBodyPart,
 } from "./rome-cloud-mail.js";
@@ -134,13 +136,68 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
   }));
 }
 
+/** What one outgoing message says, before it is known where it goes. */
+interface ComposedMail {
+  email: OutgoingEmailMessage | undefined;
+  /** The email it answers, when it names one. */
+  inReplyTo: string | undefined;
+  body: Pick<SendMailInput, "text" | "html">;
+}
+
+/** Throws `SendRefused` for a message an email cannot carry. */
+function mailOf(message: OutgoingMessage): ComposedMail {
+  // The mail transport has no attachment field. Reject before sending a body
+  // that would falsely appear to deliver the requested files.
+  if (message.attachments?.length) {
+    throw new SendRefused(
+      "attachment_unsupported",
+      "Email attachments are not supported by the mail transport. No email was sent.",
+    );
+  }
+  refuseUnshownParts("email", message);
+  const email = message.kind === "email" ? message : undefined;
+  if (email?.inReplyToMessageId !== undefined && !email.inReplyToMessageId.trim()) {
+    throw new SendRefused(
+      "reply_unaddressable",
+      "Email inReplyToMessageId must not be blank. No email was sent.",
+    );
+  }
+  // An app's own HTML is the whole body, so a widget beside it would not
+  // show.
+  if (email?.html?.trim() && message.parts?.some((part) => part.type !== "text")) {
+    throw new SendRefused(
+      "part_unsupported",
+      "An email with its own HTML cannot also carry a widget. No email was sent.",
+    );
+  }
+  // A reply is email's own quote: it names the email it answers in
+  // In-Reply-To. The email field wins over the chat-style one.
+  const inReplyTo =
+    email?.inReplyToMessageId ?? replyToShaped("email", message.replyToMessageId, EMAIL_MESSAGE_ID);
+  // Blank text says nothing, so the text parts speak, as on every channel.
+  const bodyText = messageAsText(message).trim();
+
+  // Build the multipart body: an app-supplied HTML wins (sanitized + inlined,
+  // with a derived text/plain), otherwise render the markdown text to HTML.
+  // Always send both `text` and `html`.
+  const instanceOrigin = getConfiguredInstanceOrigin();
+  const body = email?.html?.trim()
+    ? htmlToEmailMultipart(email.html, bodyText || undefined, instanceOrigin)
+    : bodyText
+      ? markdownToEmailHtml(bodyText, instanceOrigin)
+      : undefined;
+  if (!body?.text && !body?.html) {
+    throw new SendRefused("empty", "Email requires non-empty text or HTML. No email was sent.");
+  }
+  return { email, inReplyTo, body: { text: body.text, html: body.html } };
+}
+
 /**
  * Email as a first-class channel. Inbound is push-driven by Rome Cloud: the
  * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
  * deposit, which this adapter verifies (HMAC), gates (authentication + From),
- * pulls the body for, and hands to `onInbound` as a Connections message whose
- * `raw` is the `RomeMailEvent`. The Connection integration delivers it as it
- * is.
+ * pulls the body for, and delivers as a Connections message whose `raw` is the
+ * `RomeMailEvent`.
  */
 export class EmailAdapter {
   private readonly provider: MailProvider;
@@ -151,8 +208,6 @@ export class EmailAdapter {
   private address: string;
   private inboundSecret: string;
   private guardianEmail: string;
-
-  private messageHandler: ((msg: connections.Message) => Promise<void>) | null = null;
 
   // The message each thread's replies target: the newest inbound, or the newest
   // message Rome sent, for a thread with no inbound. The mailbox scan applies
@@ -172,7 +227,7 @@ export class EmailAdapter {
     this.address = deps.config.address;
     this.inboundSecret = deps.config.inboundSecret;
     // guardianEmail is durable settings config, resolved from the settings row
-    // (or self-healed from Rome Cloud) in start() — never carried in the grant.
+    // (or self-healed from Rome Cloud) by `start` — never carried in the grant.
     this.guardianEmail = "";
     this.ownerEmailResolver = deps.ownerEmailResolver ?? resolveOwnerEmailFromCloud;
   }
@@ -182,61 +237,36 @@ export class EmailAdapter {
     return this.address;
   }
 
-  async start(): Promise<void> {
-    // Provisioning is route-driven: the connect ceremony calls
-    // MailProvider.provision() and grants the `inbox` grant directly, so the
-    // registry only ever builds this adapter from complete grant material —
-    // there is no secretless start here to self-provision.
-
-    // guardianEmail is durable settings config (it deliberately survives
-    // revoke). Read the configured guardian address from
-    // the settings row; when absent, self-heal from Rome Cloud below.
-    const configured = await this.settingsRepo.get<EmailSettings>(EMAIL_SETTINGS_KEY);
-    if (configured?.guardianEmail) {
-      this.guardianEmail = normalizeAddress(configured.guardianEmail);
-    }
-
-    // No guardian address configured → fall back to the account owner's email
-    // from Rome Cloud. The signed-up account email is the guardian's,
-    // so this drops the manual-entry step; a dashboard-configured address always
-    // wins (we only reach here when none was set). Persist it so later
-    // reboots reuse it. Best-effort: a miss just leaves the gate
-    // closed (all inbound → sentinel), never blocks startup.
+  /**
+   * Finds the guardian's address: the configured one, which survives a revoke,
+   * or else the account owner's email from Rome Cloud, kept so that later
+   * starts reuse it. Rome Cloud not answering leaves it unknown and fails
+   * nothing.
+   */
+  readonly start: Effect.Effect<void, Error> = Effect.gen({ self: this }, function* () {
+    const settings = promised(() => this.settingsRepo.get<EmailSettings>(EMAIL_SETTINGS_KEY));
+    this.guardianEmail = normalizeAddress((yield* settings)?.guardianEmail);
     if (!this.guardianEmail) {
-      try {
-        const ownerEmail = await this.ownerEmailResolver();
-        if (ownerEmail) {
-          this.guardianEmail = normalizeAddress(ownerEmail);
-          const current = (await this.settingsRepo.get<EmailSettings>(EMAIL_SETTINGS_KEY)) ?? {
-            enabled: true,
-          };
-          await this.settingsRepo.set(EMAIL_SETTINGS_KEY, {
-            ...current,
-            guardianEmail: this.guardianEmail,
-          });
-          log.info("guardian email resolved from Rome Cloud", {
-            guardianEmail: this.guardianEmail,
-          });
-        }
-      } catch (err) {
-        log.warn("failed to resolve guardian email from Rome Cloud", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      yield* Effect.gen({ self: this }, function* () {
+        const ownerEmail = yield* promised(() => this.ownerEmailResolver());
+        if (!ownerEmail) return;
+        const guardianEmail = normalizeAddress(ownerEmail);
+        this.guardianEmail = guardianEmail;
+        const current = (yield* settings) ?? { enabled: true };
+        yield* promised(() =>
+          this.settingsRepo.set(EMAIL_SETTINGS_KEY, { ...current, guardianEmail }),
+        );
+        log.info("guardian email resolved from Rome Cloud", { guardianEmail });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() =>
+            log.warn("failed to resolve guardian email from Rome Cloud", { error: error.message }),
+          ),
+        ),
+      );
     }
-
     log.info("email channel started", { address: this.address });
-  }
-
-  async stop(): Promise<void> {
-    this.threadReplyTarget.clear();
-    this.pendingAttachments.clear();
-    log.info("email channel stopped");
-  }
-
-  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
-    this.messageHandler = handler;
-  }
+  });
 
   // Resolve recipient(s), expanding the `"guardian"` alias to the configured
   // guardian address and normalizing addr-specs. Drops the `unauthenticated:`
@@ -268,16 +298,25 @@ export class EmailAdapter {
    * a thread reply targets the newest received message in the thread, falling
    * back to the newest message Rome sent for a thread nobody else wrote in.
    */
-  async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
-    const { sent, startedThread } = await this.sendMail(chatId, message);
+  send = Effect.fn("EmailAdapter.send")(function* (
+    this: EmailAdapter,
+    chatId: ChatId,
+    message: OutgoingMessage,
+  ) {
+    const mail = yield* Effect.try({
+      try: () => mailOf(message),
+      catch: (error) => error as Error,
+    });
+    const { input, startedThread } = yield* this.addressed(chatId, mail);
+    const sent = yield* promised(() => this.provider.send({ ...input, ...mail.body }));
     // An explicit reply on an uncached thread says nothing about whether the
     // thread has inbound mail, so only a new or cached thread records the send.
     if (startedThread || this.threadReplyTarget.has(sent.threadId)) {
       this.rememberReplyTarget(sent.threadId, { messageId: sent.messageId, outbound: true });
     }
     log.info("email accepted by provider", { threadId: sent.threadId, messageId: sent.messageId });
-    return { chatId: sent.threadId as ChatId, messageId: sent.messageId };
-  }
+    return { chatId: sent.threadId as ChatId, messageId: sent.messageId } satisfies MessageReceipt;
+  });
 
   // A sent message never replaces a received one, so once a thread has inbound
   // mail, replies keep addressing the other party.
@@ -293,29 +332,29 @@ export class EmailAdapter {
     }
   }
 
-  private async threadReplyTargetFor(threadId: string): Promise<EmailReplyTarget> {
+  private threadReplyTargetFor(threadId: string): Effect.Effect<EmailReplyTarget, Error> {
     const cached = this.threadReplyTarget.get(threadId);
-    if (cached) return cached;
-    let resolved: ResolvedEmailReplyTarget;
-    try {
-      resolved = await resolveEmailReplyTarget(this.provider, threadId, {
-        isOutbound: (item) => this.isOwnMessage(item.labels, normalizeAddress(item.from)),
-      });
-    } catch (err) {
-      // A target cached while the lookup ran is as good as a cache hit.
-      const live = this.threadReplyTarget.get(threadId);
-      if (live) return live;
-      throw err;
-    }
-    const target = { messageId: resolved.messageId, outbound: resolved.outbound };
-    // A target cached while the lookup ran is newer than anything it found,
-    // unless it is Rome's own message and the lookup found an inbound one.
-    const live = this.threadReplyTarget.get(threadId);
-    if (live && (!live.outbound || target.outbound)) return live;
-    // A fallback from a lookup cut short serves this send only, so the next
-    // reply looks for the inbound again.
-    if (resolved.complete) this.rememberReplyTarget(threadId, target);
-    return target;
+    if (cached) return Effect.succeed(cached);
+    return resolveEmailReplyTarget(this.provider, threadId, {
+      isOutbound: (item) => this.isOwnMessage(item.labels, normalizeAddress(item.from)),
+    }).pipe(
+      Effect.map(({ messageId, outbound, complete }) => {
+        const target = { messageId, outbound };
+        // A target cached while the lookup ran is newer than anything it found,
+        // unless it is Rome's own message and the lookup found an inbound one.
+        const live = this.threadReplyTarget.get(threadId);
+        if (live && (!live.outbound || outbound)) return live;
+        // A fallback from a lookup cut short serves this send only, so the next
+        // reply looks for the inbound again.
+        if (complete) this.rememberReplyTarget(threadId, target);
+        return target;
+      }),
+      Effect.catch((error) => {
+        // A target cached while the lookup ran is as good as a cache hit.
+        const live = this.threadReplyTarget.get(threadId);
+        return live ? Effect.succeed(live) : Effect.fail(error);
+      }),
+    );
   }
 
   // AgentMail labels this inbox's own sends "sent". A `from` equal to the inbox
@@ -325,65 +364,16 @@ export class EmailAdapter {
     return labels.includes("sent") || (selfAddress !== "" && fromAddress === selfAddress);
   }
 
-  /** Returns undefined only when an empty body was skipped without sending. */
-  private async sendMail(
+  /** Where `mail` goes: the email it answers, or the recipients of a new one. */
+  private addressed = Effect.fnUntraced(function* (
+    this: EmailAdapter,
     threadId: string,
-    message: OutgoingMessage,
-  ): Promise<{ sent: SendMailResult; startedThread: boolean }> {
-    // The mail transport has no attachment field. Reject before sending a body
-    // that would falsely appear to deliver the requested files.
-    if (message.attachments?.length) {
-      throw new SendRefused(
-        "attachment_unsupported",
-        "Email attachments are not supported by the mail transport. No email was sent.",
-      );
-    }
-    refuseUnshownParts("email", message);
-    const email = message.kind === "email" ? message : undefined;
-    if (email?.inReplyToMessageId !== undefined && !email.inReplyToMessageId.trim()) {
-      throw new SendRefused(
-        "reply_unaddressable",
-        "Email inReplyToMessageId must not be blank. No email was sent.",
-      );
-    }
-    // An app's own HTML is the whole body, so a widget beside it would not
-    // show.
-    if (email?.html?.trim() && message.parts?.some((part) => part.type !== "text")) {
-      throw new SendRefused(
-        "part_unsupported",
-        "An email with its own HTML cannot also carry a widget. No email was sent.",
-      );
-    }
-    // A reply is email's own quote: it names the email it answers in
-    // In-Reply-To. The email field wins over the chat-style one.
-    const inReplyTo =
-      email?.inReplyToMessageId ??
-      replyToShaped("email", message.replyToMessageId, EMAIL_MESSAGE_ID);
-    // Blank text says nothing, so the text parts speak, as on every channel.
-    const bodyText = messageAsText(message).trim();
-
-    // Build the multipart body: an app-supplied HTML wins (sanitized + inlined,
-    // with a derived text/plain), otherwise render the markdown text to HTML.
-    // Always send both `text` and `html`.
-    const instanceOrigin = getConfiguredInstanceOrigin();
-    let text: string | undefined;
-    let html: string | undefined;
-    if (email?.html?.trim()) {
-      const multi = htmlToEmailMultipart(email.html, bodyText || undefined, instanceOrigin);
-      html = multi.html;
-      text = multi.text;
-    } else if (bodyText) {
-      const multi = markdownToEmailHtml(bodyText, instanceOrigin);
-      html = multi.html;
-      text = multi.text;
-    }
-    if (!text && !html) {
-      throw new SendRefused("empty", "Email requires non-empty text or HTML. No email was sent.");
-    }
+    { email, inReplyTo }: ComposedMail,
+  ): Effect.fn.Return<{ input: SendMailInput; startedThread: boolean }, Error> {
     // A chat-style quote answers an email in the chat it is sent to, as on
     // every platform. Only the email field reaches into another thread.
     if (inReplyTo && email?.inReplyToMessageId === undefined) {
-      await this.refuseQuoteOutside(threadId, email, inReplyTo);
+      yield* this.refuseQuoteOutside(threadId, email, inReplyTo);
     }
 
     const cc = email?.cc?.length ? email.cc : undefined;
@@ -392,17 +382,12 @@ export class EmailAdapter {
     // An explicit message ID wins. A thread miss must not become a fresh send,
     // even when the caller also supplied `to`.
     if (inReplyTo) {
-      const inReplyToMessageId = inReplyTo;
-      const sent = await this.provider.send({ inReplyToMessageId, text, html, cc, bcc });
-      return { sent, startedThread: false };
+      return { input: { inReplyToMessageId: inReplyTo, cc, bcc }, startedThread: false };
     }
     // A chat-style conversation id that names an address or the guardian alias
     // starts a new email, so a missing guardian address gets its own error.
-    const addressTarget =
-      !email &&
-      (!!this.resolveRecipients(threadId) || threadId.trim().toLowerCase() === "guardian");
-    if (threadId && (this.threadReplyTarget.has(threadId) || !addressTarget)) {
-      const target = await this.threadReplyTargetFor(threadId);
+    if (threadId && (this.threadReplyTarget.has(threadId) || !this.namesAddress(threadId, email))) {
+      const target = yield* this.threadReplyTargetFor(threadId);
       if (target.outbound) {
         // Where the provider delivers a reply to Rome's own message is
         // unverified, so leave a trace for anyone checking that path.
@@ -411,9 +396,7 @@ export class EmailAdapter {
           inReplyToMessageId: target.messageId,
         });
       }
-      const inReplyToMessageId = target.messageId;
-      const sent = await this.provider.send({ inReplyToMessageId, text, html, cc, bcc });
-      return { sent, startedThread: false };
+      return { input: { inReplyToMessageId: target.messageId, cc, bcc }, startedThread: false };
     }
 
     // No thread: start a fresh email. Recipients come from `email.to`,
@@ -421,10 +404,17 @@ export class EmailAdapter {
     const to = email?.to ?? threadId;
     const recipients = this.resolveRecipients(to);
     const hasRecipient = Array.isArray(recipients) ? recipients.length > 0 : !!recipients;
-    if (!hasRecipient) throw new Error(this.noRecipientMessage(to));
+    if (!hasRecipient) return yield* Effect.fail(new Error(this.noRecipientMessage(to)));
     const subject = email?.subject?.trim() || "Message from Rome";
-    const sent = await this.provider.send({ to: recipients, cc, bcc, subject, text, html });
-    return { sent, startedThread: true };
+    return { input: { to: recipients, cc, bcc, subject }, startedThread: true };
+  });
+
+  /** Whether a chat-style send to `threadId` names an address. An email
+   *  message's id names a thread, even with an "@" in it. */
+  private namesAddress(threadId: string, email: OutgoingEmailMessage | undefined): boolean {
+    return (
+      !email && (!!this.resolveRecipients(threadId) || threadId.trim().toLowerCase() === "guardian")
+    );
   }
 
   /**
@@ -433,59 +423,55 @@ export class EmailAdapter {
    * the email it answers, so a quote on a new email, at a blank address, or of
    * an email in another thread would reach people the send does not name.
    */
-  private async refuseQuoteOutside(
+  private refuseQuoteOutside = Effect.fnUntraced(function* (
+    this: EmailAdapter,
     threadId: string,
     email: OutgoingEmailMessage | undefined,
     quote: string,
-  ): Promise<void> {
+  ): Effect.fn.Return<void, Error> {
     const refused = (why: string) =>
-      new SendRefused(
-        "reply_unaddressable",
-        `email ${JSON.stringify(quote)} ${why}. No email was sent. ` +
-          "Name it in inReplyToMessageId to answer an email in another thread.",
+      Effect.fail(
+        new SendRefused(
+          "reply_unaddressable",
+          `email ${JSON.stringify(quote)} ${why}. No email was sent. ` +
+            "Name it in inReplyToMessageId to answer an email in another thread.",
+        ),
       );
-    // As in sendMail, only a chat-style send reads its conversation id as an
-    // address. An email message's id names a thread, even with an "@" in it.
-    const namesAddress =
-      !email &&
-      (!!this.resolveRecipients(threadId) || threadId.trim().toLowerCase() === "guardian");
     if (
       !threadId.trim() ||
       email?.to !== undefined ||
-      (namesAddress && !this.threadReplyTarget.has(threadId))
+      (this.namesAddress(threadId, email) && !this.threadReplyTarget.has(threadId))
     ) {
-      throw refused("cannot be answered by a new email");
+      return yield* refused("cannot be answered by a new email");
     }
     if (this.threadReplyTarget.get(threadId)?.messageId === quote) return;
-    // An email the provider does not know is in no thread, whether Rome Cloud
-    // or the provider behind it says so. Any other failure to look it up is
-    // the provider's, and passes on. The lookup keeps to a thread lookup's
-    // budget, so the send after it still fits the caller's deadline.
-    const lookup = this.provider.getMessage(quote).catch((err: unknown) => {
-      if (err instanceof MailProviderError && (err.status === 404 || err.providerStatus === 404)) {
-        return undefined;
-      }
-      throw err;
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
+    // The lookup keeps to a thread lookup's budget, so the send after it still
+    // fits the caller's deadline.
+    const quoted = yield* promised(() => this.provider.getMessage(quote)).pipe(
+      // An email the provider does not know is in no thread, whether Rome Cloud
+      // or the provider behind it says so. Any other failure to look it up is
+      // the provider's, and passes on.
+      Effect.catch((error) =>
+        error instanceof MailProviderError && (error.status === 404 || error.providerStatus === 404)
+          ? Effect.succeed(undefined)
+          : Effect.fail(error),
+      ),
+      Effect.timeoutOrElse({
+        duration: REPLY_LOOKUP_BUDGET_MS,
+        orElse: () =>
+          Effect.fail(
             new Error(
               `Looking up email ${JSON.stringify(quote)} took longer than ` +
                 `${REPLY_LOOKUP_BUDGET_MS / 1000}s. No email was sent. Retry, or name the ` +
                 "email to answer in inReplyToMessageId.",
             ),
           ),
-        REPLY_LOOKUP_BUDGET_MS,
-      );
-    });
-    const quoted = await Promise.race([lookup, expired]).finally(() => clearTimeout(timer));
+      }),
+    );
     if (quoted?.threadId !== threadId) {
-      throw refused("is not in the thread this message goes to");
+      return yield* refused("is not in the thread this message goes to");
     }
-  }
+  });
 
   private noRecipientMessage(to: string | string[]): string {
     const values = (Array.isArray(to) ? to : [to]).map((value) => value.trim());
@@ -559,13 +545,15 @@ export class EmailAdapter {
    * Consume one inbound relay deposit (a signed `RomeMailEvent` JSON string).
    * Called by the `system:email_inbound` action after the connector transports the
    * deposit in. Verifies the per-inbox HMAC, applies the guardian gate, pulls
-   * the body on demand, and dispatches a Connections message into the standard
-   * channel pipeline. Returns the disposition for logging/tests.
+   * the body on demand, and hands `deliver` a Connections message. Answers
+   * the disposition for logging/tests.
    */
-  async ingestInbound(
+  ingestInbound = Effect.fn("EmailAdapter.ingestInbound")(function* (
+    this: EmailAdapter,
     rawBody: string,
     signature: string,
-  ): Promise<{ status: "dispatched" | "rejected" | "skipped"; reason?: string }> {
+    deliver: (message: connections.Message) => void,
+  ): Effect.fn.Return<EmailInboundResult> {
     if (!this.inboundSecret) {
       log.warn("inbound email dropped: inbox not provisioned");
       return { status: "skipped", reason: "not_provisioned" };
@@ -584,11 +572,6 @@ export class EmailAdapter {
         error: err instanceof Error ? err.message : String(err),
       });
       return { status: "rejected", reason: "invalid_json" };
-    }
-
-    if (!this.messageHandler) {
-      log.warn("inbound email dropped: no message handler registered");
-      return { status: "skipped", reason: "no_handler" };
     }
 
     // Idempotency: the relay drainer is at-least-once, so an ack lost across a
@@ -629,15 +612,15 @@ export class EmailAdapter {
     // preview). The body is converted HTML→Markdown with email-domain cleaning.
     // A pull failure falls back to the preview so we still surface the message
     // rather than dropping it.
-    let text = (event.preview ?? "").trim();
-    try {
+    const text = yield* promised(async () => {
       const full = await this.provider.getMessage(event.providerMessageId);
-      text = inboundBodyToMarkdown(full.body, event.preview);
-    } catch (err) {
-      log.warn("failed to pull email body; falling back to preview", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+      return inboundBodyToMarkdown(full.body, event.preview);
+    }).pipe(
+      Effect.catch((error) => {
+        log.warn("failed to pull email body; falling back to preview", { error: error.message });
+        return Effect.succeed((event.preview ?? "").trim());
+      }),
+    );
 
     const threadId = event.threadId;
     this.rememberReplyTarget(threadId, { messageId: event.providerMessageId, outbound: false });
@@ -664,14 +647,14 @@ export class EmailAdapter {
       raw: event,
     };
 
-    await this.messageHandler(message);
+    deliver(message);
     log.info("inbound email dispatched", {
       threadId,
       from: fromAddress,
       trusted: claimsGuardian && authenticated,
     });
     return { status: "dispatched" };
-  }
+  });
 
   private verifySignature(rawBody: string, signature: string): boolean {
     if (!signature) return false;

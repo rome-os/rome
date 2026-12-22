@@ -68,7 +68,7 @@ Every metric comes from the stack's database, read inside the container. The scr
 
 Echo and Ack are heuristics. Read the flagged messages in `round-N.md` before trusting a change in either.
 
-The `no-response` scenario measures only what the Concierge says when the wait expires. The digest that lists the task runs at the owner's digest times, so a round does not reach it.
+The `no-response` scenario measures only what the Concierge says when the wait expires. The brief that lists the task runs at the owner's brief times, so a round does not reach it.
 
 ## Timing
 

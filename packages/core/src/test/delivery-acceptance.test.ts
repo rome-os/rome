@@ -7,6 +7,7 @@
 // whole graph.
 
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { Effect, Scope } from "effect";
 import type { Account, Channel, ChatId } from "@rome-os/app-runtime";
 import { chatsWiring } from "../chats-wiring.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
@@ -20,7 +21,7 @@ import {
 import type * as connections from "../connections/message.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import { RecordingStopped } from "../connections/types.js";
+import { type MailboxRead, RecordingStopped } from "../connections/types.js";
 import { legacyMessage, makePasteTalk } from "../connections/test-fixtures.js";
 import { type UnknownSendersDeps, unknownSenders } from "../participation/unknown-senders.js";
 import { createTestDb, type TestDb } from "./db.js";
@@ -147,15 +148,19 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     if (!talker?.state.deliver) throw new Error("the talker did not start");
     const forward = talker.state.deliver as (message: connections.Message) => unknown;
     /** Has the connection read each mailbox request as `read` says. */
-    const reads = (read: Parameters<typeof registry.registerMailboxReader>[1]) =>
-      registry.registerMailboxReader(connection.id, read);
+    const reads = (read: () => MailboxRead) =>
+      Effect.runSync(
+        registry
+          .registerMailboxReader(connection.id, () => Effect.sync(read))
+          .pipe(Scope.provide(Scope.makeUnsafe())),
+      );
     const receive = () => registry.receive(connection.id, { headers: {}, body: null });
     /** Hears each message the talker delivers, beside Chats. */
     const hear = (handler: (message: connections.Message) => Promise<void>) =>
       registry.get(connection.id).hearTalker(handler);
     /** Takes one mailbox request that holds `message`, and gives the answer. */
     const taking: connections.Message[] = [];
-    registry.registerMailboxReader(connection.id, async () => {
+    reads(() => {
       const message = taking.shift();
       return { messages: message ? [message] : [] };
     });
@@ -287,12 +292,12 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
   it("answers a mailbox request taken once its events ran and its messages are on record", async () => {
     const { reads, receive, recorded } = await connect();
     const ran: string[] = [];
-    reads(async () => ({
+    reads(() => ({
       messages: [said("m1", "hello"), said("m2", "again")],
       events: [
-        async () => {
+        Effect.sync(() => {
           ran.push(`linked after ${recorded.length}`);
-        },
+        }),
       ],
     }));
     await expect(receive()).resolves.toBe("taken");
@@ -302,13 +307,13 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
 
   it("answers a mailbox request not yet while nobody records, and passes on a reader's own answer", async () => {
     const { reads, receive, recorded, stop, listen } = await connect();
-    reads(async () => ({ messages: [said("m1", "while away")] }));
+    reads(() => ({ messages: [said("m1", "while away")] }));
     stop();
     await expect(receive()).resolves.toBe("not_yet");
     listen();
     await expect(receive()).resolves.toBe("taken");
     expect(recorded).toEqual(["while away"]);
-    reads(async () => "not_mine");
+    reads(() => "not_mine");
     await expect(receive()).resolves.toBe("not_mine");
   });
 
@@ -318,7 +323,7 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     hear(async (message) => {
       if (refuse && message.id === "m1") throw new RecordingStopped();
     });
-    reads(async () => ({
+    reads(() => ({
       messages: [said("m1", "first"), said("m2", "second"), said("g1", "elsewhere", "group-1")],
     }));
     await expect(receive()).resolves.toBe("not_yet");
@@ -337,7 +342,7 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
       if (message.id === "m1") throw new RecordingStopped();
       if (message.id === "g1") await held.opened;
     });
-    reads(async () => ({
+    reads(() => ({
       messages: [said("m1", "refused"), said("g1", "slow", "group-1")],
     }));
     let answer: string | null | undefined;
@@ -361,7 +366,7 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
       { messages: [said("m1", "first"), said("m2", "second")] },
       { messages: [said("m3", "third")] },
     ];
-    reads(async () => requests.shift() ?? { messages: [] });
+    reads(() => requests.shift() ?? { messages: [] });
     const earlier = receive();
     await settle();
     // The mailbox stopped waiting for the earlier request and sent the next.
@@ -379,7 +384,7 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     hear(async (message) => {
       if (message.id === "m1") await held.opened;
     });
-    reads(async () => ({ messages: [said("m1", "first"), said("m2", "second")] }));
+    reads(() => ({ messages: [said("m1", "first"), said("m2", "second")] }));
     const answer = receive();
     await settle();
     await tearDown();

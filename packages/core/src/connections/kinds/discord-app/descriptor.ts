@@ -2,11 +2,14 @@
 // docs/architecture/channels.md.
 
 import type { Community } from "@rome/api-types/connection-kinds";
-import { Cause, Clock, Effect, Fiber, Latch } from "effect";
+import { Clock, Effect, Latch } from "effect";
 import { z } from "zod";
 import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
-import { CredentialRejected } from "../../errors.js";
+import { CredentialRejected, NotTakenBack } from "../../errors.js";
+import { catchFailure } from "../../catch-failure.js";
+import { promised } from "../../promised.js";
+import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
@@ -19,14 +22,14 @@ import type {
   ProfileRecord,
   SecretRecord,
   Talker,
+  TalkerEvents,
 } from "../../types.js";
 import {
   DISCORD_SIGNATURE_HEADER,
   DiscordAppAdapter,
   type DiscordAppAccountLink,
 } from "./adapter.js";
-import { DiscordAppCredentialRefused, isDiscordAppRefusal } from "./errors.js";
-import { discordAppRuntime, runDiscordApp } from "./run.js";
+import { DiscordAppCredentialRefused } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -114,35 +117,24 @@ export interface DiscordAppDescriptorDeps {
 
 const refusedCredential = (cause: unknown) => new CredentialRejected({ grant: "bot", cause });
 
-/** Runs a call made with the grant for the framework, which reads a refusal of
- *  this Rome's token as a refused credential. */
-function runWithGrant<A, E>(effect: Effect.Effect<A, E>): Promise<A> {
-  return runDiscordApp(
-    Effect.mapError(effect, (error) =>
-      error instanceof DiscordAppCredentialRefused ? refusedCredential(error) : error,
-    ),
+/** A call made with the grant: a refusal of this Rome's token is a refused
+ *  credential. */
+function withGrant<A, E>(effect: Effect.Effect<A, E>) {
+  return Effect.mapError(effect, (error) =>
+    error instanceof DiscordAppCredentialRefused ? refusedCredential(error) : error,
   );
 }
-
-/** Whether `cause` is a failure rather than a stop. */
-const failed = (cause: Cause.Cause<unknown>) => !Cause.hasInterruptsOnly(cause);
 
 /** Connect, with no form: the Worker starts depositing into this instance's
  *  mailbox. The card then offers Add server. */
 export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
-  return async (_interact, ctx) => {
-    const depositUrl = await deps.depositUrl();
+  return Effect.fnUntraced(function* (_interact, ctx) {
+    const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
-      throw new Error("Rome can't receive Discord messages yet. Try again in a minute.");
-    let connected: Effect.Success<ReturnType<DiscordAppCloud["connect"]>>;
-    try {
-      connected = await ctx.step("discord-app-connect", () =>
-        runDiscordApp(deps.cloud.connect(depositUrl), ctx.signal),
+      return yield* Effect.fail(
+        new Error("Rome can't receive Discord messages yet. Try again in a minute."),
       );
-    } catch (error) {
-      if (isDiscordAppRefusal(error)) throw new Error(error.message);
-      throw error;
-    }
+    const connected = yield* ctx.step("discord-app-connect", deps.cloud.connect(depositUrl));
     return {
       credential: {
         material: {
@@ -161,15 +153,13 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
         body: ["Add Rome to a server you manage, then mention it there."],
       },
     };
-  };
+  });
 }
 
 /** Access comes through the setup only. A refused token needs the setup again. */
 function discordAppScheme(): AuthScheme {
   return {
-    async renew() {
-      return "needs-fix";
-    },
+    renew: guardianOnly,
   };
 }
 
@@ -195,13 +185,15 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     auth: scheme,
     // Every binding of this instance goes at the Worker, and the bot leaves
     // servers no other Rome uses.
-    async onDisconnect(_grant, { signal }) {
-      try {
-        await runDiscordApp(deps.cloud.disconnect(), signal);
-      } catch (error) {
-        throw new Error(`Discord's service did not let go of this Rome (${describe(error)})`);
-      }
-    },
+    onDisconnect: () =>
+      deps.cloud.disconnect().pipe(
+        Effect.mapError(
+          (error) =>
+            new NotTakenBack({
+              message: `Discord's service did not let go of this Rome (${error.message})`,
+            }),
+        ),
+      ),
     capabilities: {
       talker: {
         // Discord keeps every message of a chat, so a read finds the ones
@@ -210,8 +202,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
         build(cred, kit): Talker {
           let { depositKey, botId, botUsername } = materialOf(cred.material);
           let adapter = makeAdapter();
-          /** The running connection, null while stopped. */
-          let running: Fiber.Fiber<never, unknown> | null = null;
+          let running = false;
           // Whether the Worker binds the bot anywhere for this Rome: a server,
           // or a person's direct messages. Null until it has said, so an
           // unread answer needs nothing.
@@ -249,35 +240,38 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             adapter = makeAdapter();
             return true;
           };
-          const useCached = async () => {
-            const cached = await kit.privateState
-              .load()
-              .then((state) => (state ? materialOf(state) : null))
-              .catch(() => null);
-            if (cached) use(cached);
-          };
+          const useCached = kit.privateState.load.pipe(
+            Effect.map((state) => {
+              const cached = state ? materialOf(state) : null;
+              if (cached) use(cached);
+            }),
+            catchFailure(() => Effect.void),
+          );
           // A refused token is told and the connection runs on: its mailbox
           // must be read until Connections, on hearing the fault, stops it.
-          // The stop may come before `onFault` returns, and interrupts only
+          // The stop may come before `rejected` returns, and interrupts only
           // the read of the servers that would follow.
-          const refresh = (onFault: (error: CredentialRejected) => void) =>
+          const refresh = (rejected: TalkerEvents["rejected"]) =>
             Effect.gen(function* () {
               const depositUrl = yield* Effect.promise(() => deps.depositUrl());
               if (!depositUrl) return;
               const { depositKey, botId, botUsername } = yield* deps.cloud.connect(depositUrl);
               const next: DiscordAppMaterial = { depositKey, botId, botUsername };
               if (!use(next)) return;
-              void kit.privateState.save(next).catch((error: unknown) => {
-                log.warn("could not keep the new Discord key; the next start asks again", {
-                  error: describe(error),
-                });
-              });
+              yield* kit.privateState.save(next).pipe(
+                catchFailure((error) =>
+                  Effect.sync(() =>
+                    log.warn("could not keep the new Discord key; the next start asks again", {
+                      error: describe(error),
+                    }),
+                  ),
+                ),
+              );
             }).pipe(
-              Effect.catchCauseIf(failed, (cause) =>
+              catchFailure((error) =>
                 Effect.sync(() => {
-                  const error = Cause.squash(cause);
                   if (error instanceof DiscordAppCredentialRefused) {
-                    onFault(refusedCredential(error));
+                    rejected(refusedCredential(error));
                     return;
                   }
                   log.warn("discord connect on start failed; keeping the newest key known", {
@@ -323,10 +317,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               ),
             );
           }).pipe(
-            Effect.catchCauseIf(failed, (cause) =>
+            catchFailure((error) =>
               Effect.sync(() =>
                 log.warn("discord bindings read failed; keeping the last answer", {
-                  error: describe(Cause.squash(cause)),
+                  error: describe(error),
                 }),
               ),
             ),
@@ -334,50 +328,38 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // The whole connection while it runs: interrupting it lets the
           // mailbox go and ends the request in flight, its answer dropped.
           // One loop makes every read of the servers, so no two overlap.
-          const connection = (
-            cached: Promise<void>,
-            onFault: (error: CredentialRejected) => void,
-          ) =>
+          const connection = ({ rejected }: TalkerEvents) =>
             Effect.gen(function* () {
               yield* Effect.acquireRelease(
-                Effect.sync(() =>
-                  kit.registerMailboxReader(async (request) => {
-                    // A frame read before the kept key is known would be
-                    // checked with an older one; the Worker's answer is not
-                    // waited for.
-                    await cached;
-                    return adapter.read(
-                      request.body ?? new Uint8Array(0),
-                      headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
-                    );
-                  }),
-                ),
-                (unregister) => Effect.sync(unregister),
+                Effect.sync(() => (running = true)),
+                () => Effect.sync(() => (running = checking = false)),
               );
-              yield* Effect.promise(() => cached);
-              yield* refresh(onFault);
+              // A frame read before the kept key is known would be checked with
+              // an older one; the Worker's answer is not waited for.
+              const cached = yield* Effect.cached(useCached);
+              yield* kit.registerMailboxReader((request) =>
+                Effect.map(cached, () =>
+                  adapter.read(
+                    request.body ?? new Uint8Array(0),
+                    headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
+                  ),
+                ),
+              );
+              yield* cached;
+              yield* refresh(rejected);
               return yield* readServers.pipe(
                 Effect.andThen(Effect.timeoutOption(wake.await, SERVERS_REREAD_MS)),
                 Effect.forever,
               );
-            }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => (checking = false))));
+            });
 
           return {
             // Every message comes through the mailbox, read here and
             // delivered by Connections (connections/mailbox.ts).
-            start(_deliver, onFault): void {
-              const work = connection(useCached(), onFault);
-              running = discordAppRuntime.runFork(
-                deps.clock ? Effect.provideService(work, Clock.Clock, deps.clock) : work,
-              );
-            },
-            stop() {
-              const ended = running
-                ? discordAppRuntime.runPromise(Fiber.interrupt(running))
-                : undefined;
-              running = null;
-              return ended;
-            },
+            run: (events) =>
+              deps.clock
+                ? Effect.provideService(connection(events), Clock.Clock, deps.clock)
+                : connection(events),
             // A bot bound nowhere hears nothing, so it needs adding to a
             // server before it is of use (docs/design/connections.md). Each
             // status read past the recheck asks again, so the last server
@@ -399,17 +381,15 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             communities: () => servers,
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).
-            typing: { show: (chatId) => runDiscordApp(adapter.showTyping(chatId)) },
+            typing: { show: (chatId) => adapter.showTyping(chatId) },
             history: {
-              read: (chatId, read) => runWithGrant(adapter.readHistory(chatId, read)),
+              read: (chatId, read) => withGrant(adapter.readHistory(chatId, read)),
             },
             reactions: {
-              add: (chatId, messageId, emoji) =>
-                runDiscordApp(adapter.react(chatId, messageId, emoji)),
-              remove: (chatId, messageId, emoji) =>
-                runDiscordApp(adapter.unreact(chatId, messageId, emoji)),
+              add: (chatId, messageId, emoji) => adapter.react(chatId, messageId, emoji),
+              remove: (chatId, messageId, emoji) => adapter.unreact(chatId, messageId, emoji),
             },
-            send: (chatId, message) => runWithGrant(adapter.send(chatId, message)),
+            send: (chatId, message) => withGrant(adapter.send(chatId, message)),
           };
         },
       },
@@ -425,12 +405,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 inputSchema: { type: "object" },
               },
             ],
-            async invoke(call) {
-              if (call.operation !== "discord.api.request") {
-                throw new Error(`Unknown Discord operation "${call.operation}"`);
-              }
-              return runWithGrant(deps.cloud.api(call.input as ConnectionApiRequest));
-            },
+            invoke: (call) =>
+              call.operation === "discord.api.request"
+                ? withGrant(deps.cloud.api(call.input as ConnectionApiRequest))
+                : Effect.fail(new Error(`Unknown Discord operation "${call.operation}"`)),
           };
         },
       },

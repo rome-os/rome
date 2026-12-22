@@ -115,7 +115,7 @@ export function normalizeShopifyShopDomain(value: string | null | undefined): st
 }
 
 /** Providers whose expiring grants Rome Cloud can refresh. Any other provider's
- *  expiring grant answers "needs-fix" without a round trip, and degrades at
+ *  expiring grant is refused without a round trip, and degrades at
  *  expiry until the guardian reconnects. */
 export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new Set([
   "google",
@@ -174,7 +174,7 @@ export function showGithubAppOAuth(): boolean {
   return !["0", "false", "no", "off"].includes(value);
 }
 
-/** Opt-in until a real Notion consent, read, edit and approved write have been verified. */
+/** Hosted Romes turn it on. Without it, this Rome cannot connect Notion. */
 export function showNotionOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_NOTION_OAUTH);
 }

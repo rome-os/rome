@@ -1,7 +1,9 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import { FEISHU_DOCUMENT_READ, feishuAppAccessGuidance } from "./documents.js";
 import { CredentialRejected, ProviderOperationError } from "../../errors.js";
+import { acting } from "../../test-fixtures.js";
 rs.mock("@larksuiteoapi/node-sdk", () => ({
   Domain: { Feishu: "https://open.feishu.cn", Lark: "https://open.larksuite.com" },
   DefaultCache: class {},
@@ -68,14 +70,18 @@ describe("Feishu document reads", () => {
   });
   it("uses the selected bot and returns only bounded plain text", async () => {
     let seen: unknown;
-    const actor = createFeishuActor(material, async (credential, id) => {
-      seen = { appId: credential.appId, id };
-      return {
-        code: 0,
-        data: { content: "synthetic document", extra: "not returned" },
-        extra: "not returned",
-      };
-    });
+    const actor = acting(
+      createFeishuActor(material, (credential, id) =>
+        Effect.sync(() => {
+          seen = { appId: credential.appId, id };
+          return {
+            code: 0,
+            data: { content: "synthetic document", extra: "not returned" },
+            extra: "not returned",
+          };
+        }),
+      ),
+    );
     expect(await actor.invoke(call)).toEqual({
       documentId: "DocumentA",
       content: "synthetic document",
@@ -86,10 +92,14 @@ describe("Feishu document reads", () => {
   });
   it("rejects URLs, traversal, extra inputs and other operations before the network", async () => {
     let calls = 0;
-    const actor = createFeishuActor(material, async () => {
-      calls++;
-      return {};
-    });
+    const actor = acting(
+      createFeishuActor(material, () =>
+        Effect.sync(() => {
+          calls++;
+          return {};
+        }),
+      ),
+    );
     for (const input of [
       { documentId: "../D" },
       { documentId: "https://evil.test/D" },
@@ -108,37 +118,44 @@ describe("Feishu document reads", () => {
       [1770032, "provider_resource_denied"],
       [1770002, "provider_not_found"],
     ] as const) {
-      const actor = createFeishuActor(material, async () => ({
-        code,
-        msg: "SYNTHETIC_PRIVATE_PROVIDER_MESSAGE",
-      }));
+      const actor = acting(
+        createFeishuActor(material, () =>
+          Effect.succeed({ code, msg: "SYNTHETIC_PRIVATE_PROVIDER_MESSAGE" }),
+        ),
+      );
       await expect(actor.invoke(call)).rejects.toThrow(reason);
     }
-    const refused = createFeishuActor(material, async () => ({ code: 99991663 }));
+    const refused = acting(createFeishuActor(material, () => Effect.succeed({ code: 99991663 })));
     await expect(refused.invoke(call)).rejects.toBeInstanceOf(CredentialRejected);
   });
   it("maps the Axios response ceiling to a permanent size failure, not a retryable outage", async () => {
-    const actor = createFeishuActor(material, async () => {
-      throw Object.assign(new Error("maxContentLength size of 262144 exceeded"), {
-        code: "ERR_BAD_RESPONSE",
-      });
-    });
+    const actor = acting(
+      createFeishuActor(material, () =>
+        Effect.fail(
+          Object.assign(new Error("maxContentLength size of 262144 exceeded"), {
+            code: "ERR_BAD_RESPONSE",
+          }),
+        ),
+      ),
+    );
     await expect(actor.invoke(call)).rejects.toEqual(
       new ProviderOperationError("provider_response_too_large"),
     );
-    const unrelated = createFeishuActor(material, async () => {
-      throw Object.assign(new Error("unrelated failure"), { code: "ERR_BAD_RESPONSE" });
-    });
+    const unrelated = acting(
+      createFeishuActor(material, () =>
+        Effect.fail(Object.assign(new Error("unrelated failure"), { code: "ERR_BAD_RESPONSE" })),
+      ),
+    );
     await expect(unrelated.invoke(call)).rejects.toEqual(
       new ProviderOperationError("provider_unavailable", true),
     );
   });
   it("does not degrade the bot for missing document permission, but rejects invalid app tokens", async () => {
     await expect(
-      createFeishuActor(material, async () => ({ code: 99991679 })).invoke(call),
+      acting(createFeishuActor(material, () => Effect.succeed({ code: 99991679 }))).invoke(call),
     ).rejects.toEqual(new ProviderOperationError("provider_scope_required"));
     await expect(
-      createFeishuActor(material, async () => ({ code: 99991664 })).invoke(call),
+      acting(createFeishuActor(material, () => Effect.succeed({ code: 99991664 }))).invoke(call),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
   it("rejects oversized, partial and malformed responses, never claiming a truncated result is complete", async () => {
@@ -147,21 +164,24 @@ describe("Feishu document reads", () => {
       { data: { content: "x" } },
       { code: 0, data: { content: 42 } },
     ]) {
-      await expect(createFeishuActor(material, async () => value).invoke(call)).rejects.toThrow(
-        "provider_response_invalid",
-      );
+      await expect(
+        acting(createFeishuActor(material, () => Effect.succeed(value))).invoke(call),
+      ).rejects.toThrow("provider_response_invalid");
     }
     await expect(
-      createFeishuActor(material, async () => ({
-        code: 0,
-        data: { content: "界".repeat(50000) },
-      })).invoke(call),
+      acting(
+        createFeishuActor(material, () =>
+          Effect.succeed({ code: 0, data: { content: "界".repeat(50000) } }),
+        ),
+      ).invoke(call),
     ).rejects.toThrow("provider_response_too_large");
   });
   it("discards thrown request details and stops in-flight reads on revocation", async () => {
-    const unsafe = createFeishuActor(material, async () => {
-      throw { config: { headers: { Authorization: "SYNTHETIC_AUTH" } } };
-    });
+    const unsafe = acting(
+      createFeishuActor(material, () =>
+        Effect.fail({ config: { headers: { Authorization: "SYNTHETIC_AUTH" } } }),
+      ),
+    );
     await expect(unsafe.invoke(call)).rejects.toEqual(
       new ProviderOperationError("provider_unavailable", true),
     );
@@ -169,12 +189,9 @@ describe("Feishu document reads", () => {
     const ready = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const actor = createFeishuActor(material, async (_credential, _id, signal) => {
-      started();
-      return await new Promise((_resolve, reject) =>
-        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
-      );
-    });
+    const actor = acting(
+      createFeishuActor(material, () => Effect.andThen(Effect.sync(started), Effect.never)),
+    );
     const pending = actor.invoke(call);
     await ready;
     actor.stop?.();
@@ -183,7 +200,7 @@ describe("Feishu document reads", () => {
   });
   it("uses only the fixed official GET path with bounded transport on both provider domains", async () => {
     for (const domain of ["feishu", "lark"] as const) {
-      const actor = createFeishuActor({ ...material, domain });
+      const actor = acting(createFeishuActor({ ...material, domain }));
       const result = (await actor.invoke(call)) as { content: string };
       expect(JSON.parse(result.content)).toEqual({
         domain: domain === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn",

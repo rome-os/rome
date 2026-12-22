@@ -26,7 +26,6 @@ export const catalog: ComposioCatalogEntry[] = [
     scope: "Reads your schedule and books time.",
     glyph: "calendar",
   },
-  { slug: "notion", name: "Notion", scope: "Reads and writes your pages.", glyph: "notion" },
   { slug: "googledrive", name: "Drive", scope: "Finds and manages your files.", glyph: "drive" },
   {
     slug: "googlesheets",
@@ -93,7 +92,7 @@ export const catalog: ComposioCatalogEntry[] = [
 // One working connection and one whose access Composio no longer has.
 export const accounts: ComposioAccount[] = [
   { id: "ca_calendar", toolkitSlug: "googlecalendar", status: "ACTIVE" },
-  { id: "ca_notion", toolkitSlug: "notion", status: "EXPIRED" },
+  { id: "ca_linear", toolkitSlug: "linear", status: "EXPIRED" },
 ];
 
 export const connectorHandlers = [

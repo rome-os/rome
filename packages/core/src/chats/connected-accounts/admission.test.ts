@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/message.js";
@@ -38,14 +39,16 @@ describe("a channel's Connection across epochs", () => {
             };
             instances.push(state);
             return {
-              start(deliver) {
-                state.deliver = deliver;
-              },
-              stop() {},
-              async send(chatId, message) {
-                state.sends.push(message.text ?? "");
-                return { chatId, messageId: `sent-${state.epoch}` };
-              },
+              run: ({ deliver }) =>
+                Effect.suspend(() => {
+                  state.deliver = deliver;
+                  return Effect.never;
+                }),
+              send: (chatId, message) =>
+                Effect.sync(() => {
+                  state.sends.push(message.text ?? "");
+                  return { chatId, messageId: `sent-${state.epoch}` };
+                }),
             };
           },
         },
@@ -147,11 +150,12 @@ describe("a channel's Connection across epochs", () => {
       capabilities: {
         talker: {
           build: (): Talker => ({
-            start(next) {
-              deliver = next;
-            },
-            stop() {},
-            send: async (chatId) => ({ chatId }),
+            run: (events) =>
+              Effect.suspend(() => {
+                deliver = events.deliver;
+                return Effect.never;
+              }),
+            send: (chatId) => Effect.succeed({ chatId }),
           }),
         },
       },

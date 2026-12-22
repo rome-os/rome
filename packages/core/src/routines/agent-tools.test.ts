@@ -449,11 +449,8 @@ describe("changing a routine", () => {
     }
   });
 
-  it.each([
-    "concierge-task-schedule:chat-1",
-    "concierge-digest:09:00",
-  ])("leaves what core's %s routine runs and when to the Concierge's records, but renames it", async (key) => {
-    const routineId = await createSendRoutine({ key });
+  it("leaves what a task's schedule runs and when to the Concierge's records, but renames it", async () => {
+    const routineId = await createSendRoutine({ key: "concierge-task-schedule:chat-1" });
 
     expect(await change({ routineId, args: { threadId: "chat-1", text: "x" } })).toMatchObject({
       status: "error",

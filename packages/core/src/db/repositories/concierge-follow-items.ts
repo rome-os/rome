@@ -39,8 +39,7 @@ export interface InboxRow {
 
 /**
  * The events Following received, and those the Concierge's triage kept. An `important` one is owed to the
- * Concierge after its batch, and every one is owed to the next digest, whether
- * the Concierge told the guardian of it or not.
+ * Concierge after its batch, and a brief leaves out what was told or ignored.
  */
 export class ConciergeFollowItemsRepository {
   constructor(private db: DrizzleDb) {}
@@ -156,15 +155,6 @@ export class ConciergeFollowItemsRepository {
       .orderBy(asc(conciergeFollowItems.createdAt));
   }
 
-  /** Every item of `owner` no digest has included yet, important or not, oldest first. */
-  async owedToDigest(owner = "guardian"): Promise<ConciergeFollowItemRow[]> {
-    return this.db
-      .select()
-      .from(conciergeFollowItems)
-      .where(and(isNull(conciergeFollowItems.digestedAt), eq(conciergeFollowItems.ownerKey, owner)))
-      .orderBy(asc(conciergeFollowItems.createdAt));
-  }
-
   /** The items of `eventIds` that were not delivered yet, for an immediate brief of them. */
   async undelivered(owner: string, eventIds: string[]): Promise<ConciergeFollowItemRow[]> {
     if (eventIds.length === 0) return [];
@@ -208,7 +198,7 @@ export class ConciergeFollowItemsRepository {
             inArray(conciergeFollowInbox.eventId, ids),
           ),
         );
-      // Told by a digest, or in a chat on a connection, which the ledger does not keep.
+      // Told in a chat on a connection, or by the digest of an earlier build: the ledger keeps neither.
       const delivered = await this.db
         .select({ id: conciergeFollowItems.eventId })
         .from(conciergeFollowItems)
@@ -242,13 +232,12 @@ export class ConciergeFollowItemsRepository {
     return rows.map(({ topic }) => topic.slice(TOLD_PREFIX.length));
   }
 
-  /** Stale ordinary/previously offered items expire; unoffered important items never age out. */
-  async expireBriefItems(owner: string, before: Date): Promise<void> {
+  /** Everyone's stale ordinary/previously offered items expire; unoffered important items never age out. */
+  async expireBriefItems(before: Date): Promise<void> {
     await this.db
       .delete(conciergeFollowItems)
       .where(
         and(
-          eq(conciergeFollowItems.ownerKey, owner),
           lt(conciergeFollowItems.createdAt, before),
           or(
             ne(conciergeFollowItems.decision, "important"),
@@ -258,7 +247,7 @@ export class ConciergeFollowItemsRepository {
       );
   }
 
-  /** What a brief told, so that no alert or digest tells it again. */
+  /** What a brief told, so that no alert tells it again. */
   async settledEvents(owner: string, eventIds: string[], at: Date): Promise<void> {
     if (!eventIds.length) return;
     await this.db
@@ -270,15 +259,6 @@ export class ConciergeFollowItemsRepository {
           inArray(conciergeFollowItems.eventId, eventIds),
         ),
       );
-  }
-
-  /** The owners with an item no digest has included yet. */
-  async ownersOwedToDigest(): Promise<string[]> {
-    const rows = await this.db
-      .selectDistinct({ ownerKey: conciergeFollowItems.ownerKey })
-      .from(conciergeFollowItems)
-      .where(isNull(conciergeFollowItems.digestedAt));
-    return rows.map((row) => row.ownerKey);
   }
 
   /** Moves the items of Concierge chat `from` to its owner's main chat `to` (null for the guardian's). */
@@ -298,7 +278,7 @@ export class ConciergeFollowItemsRepository {
       .where(inArray(conciergeFollowItems.id, ids));
   }
 
-  /** Items a digest included. */
+  /** Items delivered for good: no brief tells them again. */
   async markDigested(ids: string[], at: Date): Promise<void> {
     if (ids.length === 0) return;
     await this.db
@@ -329,17 +309,5 @@ export class ConciergeFollowItemsRepository {
       )
       .orderBy(desc(conciergeFollowItems.createdAt))
       .limit(limit);
-  }
-
-  /** Deletes digested items older than `before`. */
-  async prune(before: Date): Promise<void> {
-    await this.db
-      .delete(conciergeFollowItems)
-      .where(
-        and(
-          isNotNull(conciergeFollowItems.digestedAt),
-          lt(conciergeFollowItems.digestedAt, before),
-        ),
-      );
   }
 }

@@ -8,7 +8,11 @@ import {
 } from "@rome-os/app-runtime";
 
 import { Composio } from "../../api/composio.js";
-import { composioActionError } from "../../shared.js";
+import {
+  composioActionError,
+  isRetiredComposioToolkit,
+  romeManagedToolExecuteHint,
+} from "../../shared.js";
 
 const log = createAppLogger("connector_tool_schema");
 
@@ -16,7 +20,7 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Owning toolkit slug of the tool, e.g. 'googlecalendar', 'notion', 'linear'"),
+    .describe("Owning toolkit slug of the tool, e.g. 'googlecalendar', 'linear', 'stripe'"),
   slug: z
     .string()
     .min(1)
@@ -30,6 +34,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, slug }) => {
+      if (isRetiredComposioToolkit(toolkit)) {
+        return { status: "error", error: romeManagedToolExecuteHint(toolkit) };
+      }
       try {
         const schema = await new Composio(deps.appContext).toolSchema(slug);
         // The slug already encodes a toolkit, but deriving the owner by splitting

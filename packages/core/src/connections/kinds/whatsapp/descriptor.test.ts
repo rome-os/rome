@@ -1,9 +1,11 @@
 // The WhatsApp descriptor over the real adapter and a fake socket: write-through
 // to the capability's own state, fault mapping, starting and stopping.
 
+import { promised } from "../../promised.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
+import { fakeKit, driven } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import type { AuthenticationState } from "@whiskeysockets/baileys";
 import { Effect } from "effect";
@@ -35,14 +37,15 @@ function makeLedger(): DrizzleConnectionsRepository {
 }
 
 const runtimeKit = (
-  persist: RuntimeKit["privateState"]["save"] = async () => {},
+  persist: (state: SecretRecord) => Promise<void> = async () => {},
   kept: SecretRecord | null = null,
-): RuntimeKit => ({
-  connectionId: "whatsapp-test",
-  privateState: { load: async () => kept, save: persist },
-  registerMailboxReader: () => () => {},
-  registerIngress: () => () => {},
-});
+): RuntimeKit =>
+  fakeKit({
+    privateState: {
+      load: Effect.succeed(kept),
+      save: (state) => promised(() => persist(state)),
+    },
+  }).kit;
 
 /** Minimal session material: empty strings → createWhatsAppAuthState uses
  *  initAuthCreds()/{} (the descriptor asSessionMaterial default path). */
@@ -56,13 +59,15 @@ const sessionCred = (): Credential => ({
 function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
   const { sockets, openSocket: open } = fakeWhatsApp();
   const auths: AuthenticationState[] = [];
-  const talker = createWhatsAppDescriptor({
-    syncSink: noSync,
-    openSocket: (auth) => {
-      auths.push(auth);
-      return (openSocket ?? open)(auth);
-    },
-  }).capabilities.talker!.build(sessionCred(), kit);
+  const talker = driven(
+    createWhatsAppDescriptor({
+      syncSink: noSync,
+      openSocket: (auth) => {
+        auths.push(auth);
+        return (openSocket ?? open)(auth);
+      },
+    }).capabilities.talker!.build(sessionCred(), kit),
+  );
   const delivered: Message[] = [];
   const faults: StreamFault[] = [];
   talker.start(
@@ -84,16 +89,20 @@ const closed = (statusCode: number) => ({
 describe("whatsapp descriptor shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
     const scheme = createWhatsAppDescriptor({ syncSink: noSync }).auth;
-    await expect(scheme.renew(sessionCred())).resolves.toBe("needs-fix");
+    await expect(Effect.runPromise(scheme.renew(sessionCred()))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 
   it("feeds the store sink from the socket", async () => {
     const whatsapp = fakeWhatsApp();
     const upsertContacts = rs.fn(async () => {});
-    const talker = createWhatsAppDescriptor({
-      syncSink: { ...noSync, upsertContacts },
-      openSocket: whatsapp.openSocket,
-    }).capabilities.talker!.build(sessionCred(), runtimeKit());
+    const talker = driven(
+      createWhatsAppDescriptor({
+        syncSink: { ...noSync, upsertContacts },
+        openSocket: whatsapp.openSocket,
+      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+    );
     talker.start(
       () => {},
       () => {},
@@ -121,10 +130,12 @@ describe("whatsapp descriptor shape", () => {
       ...kit,
       privateState: {
         ...kit.privateState,
-        load: () =>
-          new Promise((resolve) => {
-            load = resolve;
-          }),
+        load: Effect.promise(
+          () =>
+            new Promise((resolve) => {
+              load = resolve;
+            }),
+        ),
       },
     });
     const stopped = talker.stop();
@@ -184,7 +195,7 @@ describe("whatsapp descriptor — the session as the capability's own state", ()
     const { talker, socket } = startTalker(
       runtimeKit(
         (material) =>
-          new Promise((resolve, reject) => {
+          new Promise<void>((resolve, reject) => {
             const { keys } = material as { keys: string };
             writes.push({ keys, land: resolve, fail: () => reject(new Error("disk full")) });
           }),
@@ -223,10 +234,12 @@ describe("whatsapp Talker fault mapping", () => {
 
   it("can be stopped from its own fault, as the registry does", async () => {
     const whatsapp = fakeWhatsApp();
-    const talker = createWhatsAppDescriptor({
-      syncSink: noSync,
-      openSocket: whatsapp.openSocket,
-    }).capabilities.talker!.build(sessionCred(), runtimeKit());
+    const talker = driven(
+      createWhatsAppDescriptor({
+        syncSink: noSync,
+        openSocket: whatsapp.openSocket,
+      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+    );
     const stopped = new Promise<void>((resolve) => {
       talker.start(
         () => {},

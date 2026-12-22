@@ -8,6 +8,8 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
+import { settled } from "../../actor/talker.js";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import {
   type CardActionEvent,
@@ -21,7 +23,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault, Talker } from "../../types.js";
+import type { Connection, StreamFault } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
@@ -49,6 +51,13 @@ class FakeLarkChannel {
   connected = false;
   botIdentity = { openId: "ou_bot", name: "Rome" };
   connectError: Error | null = null;
+  /** The SDK's socket client, which keeps trying after connect() fails. */
+  rawWsClient = {
+    trying: true,
+    close(): void {
+      this.trying = false;
+    },
+  };
 
   on(name: string, handler: (arg: unknown) => unknown): () => void {
     this.handlers.set(name, handler);
@@ -247,7 +256,7 @@ describe("feishu talk lifecycle", () => {
         messageId: "om_1",
       }),
     );
-    await session?.finish("done");
+    await settled(session!.finish("done"));
     expect(channel.addedReactions).toEqual([
       { messageId: "om_1", emojiType: "Typing", reactionId: "reaction-1" },
     ]);
@@ -258,12 +267,9 @@ describe("feishu talk lifecycle", () => {
 describe("feishu inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const channel = new FakeLarkChannel();
-    const talker = makeDescriptor(channel).capabilities.talker!.build(validCred(), {
-      connectionId: "feishu-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    });
+    const talker = driven(
+      makeDescriptor(channel).capabilities.talker!.build(validCred(), fakeKit().kit),
+    );
     const delivered: unknown[] = [];
     talker.start(
       (msg) => {
@@ -308,13 +314,10 @@ describe("feishu inbound delivery", () => {
 });
 
 // Direct-Talker harness for the raw start()/fault() contract.
-function buildTalker(channel: FakeLarkChannel): { talker: Talker; faults: StreamFault[] } {
-  const talker = makeDescriptor(channel).capabilities.talker!.build(validCred(), {
-    connectionId: "feishu-test",
-    privateState: { load: async () => null, save: async () => {} },
-    registerMailboxReader: () => () => {},
-    registerIngress: () => () => {},
-  });
+function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: StreamFault[] } {
+  const talker = driven(
+    makeDescriptor(channel).capabilities.talker!.build(validCred(), fakeKit().kit),
+  );
   const faults: StreamFault[] = [];
   talker.start(
     () => {},
@@ -339,6 +342,7 @@ describe("feishu Talker fault mapping", () => {
     const h = buildTalker(channel);
     await flush();
     channel.emitError(new LarkChannelError("not_connected", "ws dropped"));
+    await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
@@ -349,14 +353,69 @@ describe("feishu Talker fault mapping", () => {
     const h = buildTalker(channel);
     await flush();
     channel.emitError(new LarkChannelError("permission_denied", "revoked"));
+    await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
     expect((h.faults[0] as CredentialRejected).grant).toBe("app");
   });
 });
 
+describe("feishu Talker stop", () => {
+  it("closes the long connection and reports no fault", async () => {
+    const channel = new FakeLarkChannel();
+    const h = buildTalker(channel);
+    await flush();
+    expect(channel.connected).toBe(true);
+    await h.talker.stop();
+    expect(channel.connected).toBe(false);
+    expect(channel.handlers.size).toBe(0);
+    expect(h.faults).toEqual([]);
+  });
+
+  it("closes a connection that opens only after the stop, without waiting for it", async () => {
+    const channel = new FakeLarkChannel();
+    let opened!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    channel.connect = async () => {
+      await opening;
+      channel.connected = true;
+    };
+    const h = buildTalker(channel);
+    await flush();
+    await h.talker.stop();
+    opened();
+    await flush();
+    expect(channel.connected).toBe(false);
+    expect(h.faults).toEqual([]);
+  });
+
+  it("tells a fault once, without waiting for messages still being handled", async () => {
+    const channel = new FakeLarkChannel();
+    channel.disconnect = () => new Promise(() => {});
+    const h = buildTalker(channel);
+    await flush();
+    channel.emitError(new Error("socket hung up"));
+    await flush();
+    expect(h.faults).toHaveLength(1);
+    expect(h.faults[0]).toBeInstanceOf(Disconnected);
+    // Nor does stopping it afterwards, as Rome does when it shuts down.
+    await h.talker.stop();
+  });
+
+  it("stops the SDK from connecting again once opening has failed", async () => {
+    const channel = new FakeLarkChannel();
+    channel.connectError = new Error("WebSocket handshake did not complete within 15000ms");
+    const h = buildTalker(channel);
+    await flush();
+    expect(h.faults).toHaveLength(1);
+    expect(channel.rawWsClient.trying).toBe(false);
+  });
+});
+
 describe("feishu app-auth fault drives renew-once-then-degrade", () => {
-  it("relocks talk after an auth error (a pasted grant's renew answers fix)", async () => {
+  it("relocks talk after an auth error (a pasted grant's renew is refused)", async () => {
     const channel = new FakeLarkChannel();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeDescriptor(channel));

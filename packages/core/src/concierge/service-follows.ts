@@ -6,10 +6,9 @@
 // event in the common shape (watch-sources.ts). Core never names a source.
 // Each event goes to Following (following.ts) as an item, which knows none of
 // this. A collected source, which is core's own mail, sends its items itself
-// (source-records/collector.ts), so its follows need no routines here.
+// (concierge/mail-collector.ts), so its follows need no routines here.
 
 import {
-  CONCIERGE_FOLLOW_MAX_DIGEST_TIMES,
   CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH,
   type ConciergeChatRef,
   type ConciergeConnectorsResponse,
@@ -25,16 +24,15 @@ import type { Action } from "../apps/actions/types.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "../routines/engine.js";
-// Digest keys are `concierge-digest:<HH:mm>`; follow keys are
-// `concierge-follow:<source>:<target>:<eventName>`.
-import { DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
+// Follow keys are `concierge-follow:<source>:<target>:<eventName>`.
+import { FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, storedChatId } from "../webchat/owner.js";
 import { parseQuietHours } from "./alerts.js";
 import { agentViewOf, mergeConnectors, type ProviderService } from "./connectors.js";
 import type { AddressedTo } from "./event-shape.js";
 import { optionValue, renderOptions } from "./follow-options.js";
-import { type FollowSetting, parseDigestTimes, type StoredFollowing } from "./follow-settings.js";
-import { type Following, type FollowItem, routineControls } from "./following.js";
+import { type FollowSetting, type StoredFollowing } from "./follow-settings.js";
+import { type Following, type FollowItem } from "./following.js";
 import { MAIN_CHAT_NAME, mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService } from "./service.js";
 import {
@@ -206,9 +204,8 @@ export interface ConciergeFollowing
     owner: ConciergeOwner,
   ): Promise<{ source: string; label: string; target: string }[]>;
   /**
-   * The owner's follows whose alerts go to Concierge chat `chatId`, with the
-   * times of the owner's digest while it still runs. Each follow's label and state come from the sources
-   * read last, without waiting for them; when that read is stale another
+   * The owner's follows whose alerts go to Concierge chat `chatId`. Each
+   * follow's label and state come from the sources read last, without waiting for them; when that read is stale another
    * starts, and `onChange` tells when it changes a follow's label or state. A follow of a
    * chat that is archived or gone counts as its owner's main chat's.
    */
@@ -232,28 +229,9 @@ export interface ConciergeFollowing
   ): Promise<{ source: string; label: string; target: string }[]>;
 }
 
-/** Whether `rrule` fires once a day at its trigger's time: `FREQ=DAILY`, with at most `INTERVAL=1`. */
-const isPlainDaily = (rrule: string | undefined): boolean => {
-  const fields = (rrule ?? "")
-    .toUpperCase()
-    .replace(/^RRULE:/, "")
-    .split(";")
-    .filter((field) => field !== "INTERVAL=1");
-  return fields.length === 1 && fields[0] === "FREQ=DAILY";
-};
-
 /** Checks a change of the rules. Throws with what is wrong. */
 export function validateRulesChange(input: Record<string, unknown>): Partial<ConciergeFollowRules> {
   const change: Partial<ConciergeFollowRules> = {};
-  if (input.digestTimes !== undefined) {
-    const times = parseDigestTimes(input.digestTimes);
-    if (!times) {
-      throw new Error(
-        `digestTimes needs 1 to ${CONCIERGE_FOLLOW_MAX_DIGEST_TIMES} different HH:mm times, such as ["09:00", "18:00"]`,
-      );
-    }
-    change.digestTimes = times;
-  }
   if (input.quietHours !== undefined) {
     if (input.quietHours === null) change.quietHours = null;
     else {
@@ -349,8 +327,8 @@ const itemOf = (
 
 /**
  * What an owner reads once the follows of retired sources end: what is no
- * longer followed, that owed items still come in the next digest, and for
- * GitHub, what to ask for instead. Rome's own words, in the guardian's language.
+ * longer followed, and for GitHub, what to ask for instead. Rome's own words,
+ * in the guardian's language.
  */
 export function retiredNotice(
   ended: readonly string[],
@@ -360,7 +338,7 @@ export function retiredNotice(
   const zh = language?.startsWith("zh") === true;
   const lines = zh
     ? [
-        `Rome 不再关注这些了：${ended.join("、")}。还没汇总的条目会在下一次汇总里照常给你。`,
+        `Rome 不再关注这些了：${ended.join("、")}。`,
         ...(sources.has("github")
           ? [
               "想继续知道 GitHub 的动静，可以跟我说「每天早上汇总我的 PR 和 issue」，或者「这个 PR 的 CI 跑完告诉我」。",
@@ -368,7 +346,7 @@ export function retiredNotice(
           : []),
       ]
     : [
-        `Rome no longer follows these: ${ended.join(", ")}. Anything not yet in a digest still comes in the next one.`,
+        `Rome no longer follows these: ${ended.join(", ")}.`,
         ...(sources.has("github")
           ? [
               'To keep up with GitHub, ask me "Every morning, sum up my PRs and issues", or "Tell me when this PR\'s CI finishes".',
@@ -415,7 +393,7 @@ export function startServiceFollows(
     return found;
   };
 
-  const { store, syncDigest } = core;
+  const { store } = core;
   const readStored = store.read;
   const writeStored = store.write;
 
@@ -529,7 +507,20 @@ export function startServiceFollows(
     }
   };
 
-  const { reactivate, removeRoutine } = routineControls(deps);
+  const reactivate = async (id: string) => {
+    await deps.routineEngine.deactivate(id);
+    const row = await deps.routines.findById(id);
+    if (row?.enabled) await deps.routineEngine.activate(toRoutine(row));
+  };
+
+  const removeRoutine = async (id: string) => {
+    const result = await deps.routines.deleteIfNoActiveRuns(id);
+    if (result.status === "active-runs") {
+      // A run is in flight; turn it off now, so it is gone for every later event.
+      await deps.routines.update(id, { enabled: false });
+    }
+    await deps.routineEngine.deactivate(id);
+  };
 
   /** Follows of a collected source have no routines. Removes the ones made before it was collected. */
   const removeCollectedRoutines = async (source: WatchSource) => {
@@ -773,7 +764,6 @@ export function startServiceFollows(
       ),
     );
     for (const follow of ending) await removeRoutinesOf(follow.source, follow.target);
-    await syncDigest();
     // One notice per owner and chat the follows reported to.
     const notices = new Map<
       string,
@@ -1092,8 +1082,6 @@ export function startServiceFollows(
           existing.target,
           followsAt(written, source.source, existing.target),
         );
-      // Whether this person gets a digest follows whether any follow asks for one.
-      if (!existing || change.delivery) await syncDigest();
       return toDto(withArmed(source, kinds), next, await chatRefOf(next.chat, owner));
     },
 
@@ -1117,7 +1105,6 @@ export function startServiceFollows(
       const written = withChanges(stored, [{ owner, key: existing.key, setting: next }]);
       await syncRoutines(source, target, followsAt(written, source.source, target));
       await writeStored(written);
-      if (change.delivery) await syncDigest();
       return toDto(
         withArmed(source, source.status === "ready" ? added : []),
         next,
@@ -1169,7 +1156,6 @@ export function startServiceFollows(
       }
       if (gone.length > 0) await writeStored(left);
       if (existing) {
-        await syncDigest();
         // Nothing is released yet; the connector answers so (rome-os/rome#1658).
         const provider = (await readSources().catch(() => [])).find(
           (s) => s.source === sourceName,
@@ -1199,7 +1185,6 @@ export function startServiceFollows(
   };
 
   const reconcile = async (read: SourcesRead) => {
-    await syncDigest();
     await keepNoPayloads();
     const sources = read.watch;
     for (const source of sources.filter(collected)) {
@@ -1302,27 +1287,6 @@ export function startServiceFollows(
       // providers costs a round trip to each service. When that read is
       // stale it starts another, and tells the list if a follow shows otherwise.
       const stored = await readStored();
-      // The digest times come from the owner's digest routines that still run,
-      // never from the rules: the daily brief replaced the digest and removed
-      // those routines, except for an owner who kept an older digest schedule.
-      const keyPrefix =
-        owner === GUARDIAN_OWNER
-          ? DIGEST_KEY_PREFIX
-          : `${DIGEST_KEY_PREFIX}${mainChatIdOf(owner)}:`;
-      const ownKey = (key: string) =>
-        key.startsWith(keyPrefix) && /^\d\d:\d\d$/.test(key.slice(keyPrefix.length));
-      const digestTimes = new Set<string>();
-      let nextAt: number | null = null;
-      for (const routine of await deps.routines.listRoutines()) {
-        if (!routine.enabled || !routine.key || !ownKey(routine.key)) continue;
-        const { trigger } = routine;
-        // Apps call these times daily, so a schedule that is not daily names
-        // neither a time nor a next digest.
-        if (trigger.type !== "schedule" || trigger.date || !isPlainDaily(trigger.rrule)) continue;
-        digestTimes.add(trigger.localTime);
-        const at = routine.nextRunAt?.getTime();
-        if (at !== undefined && (nextAt === null || at < nextAt)) nextAt = at;
-      }
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         const { chat, createdAt } = follow.setting;
@@ -1334,8 +1298,8 @@ export function startServiceFollows(
           label,
           target: follow.target,
           state,
-          digestTimes: [...digestTimes].sort(),
-          nextAt,
+          digestTimes: [],
+          nextAt: null,
           ...(createdAt !== undefined ? { createdAt } : {}),
         });
       }
@@ -1492,7 +1456,7 @@ const CHANGE_SCHEMA_PROPERTIES = {
   delivery: {
     type: "object",
     description:
-      "Where its items go: now (an important one is told at once) and digest (every one kept goes into the digest). A switch left out keeps its value; both off is refused.",
+      "Where its items go: now (an important one is told at once) and digest (its mail goes into the daily brief). A switch left out keeps its value; both off is refused.",
     properties: { now: { type: "boolean" }, digest: { type: "boolean" } },
     additionalProperties: false,
   },
@@ -1612,7 +1576,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.configure,
-      "Change what the Concierge follows when the guardian asks. With source (and target), change that follow's kinds, options, preference or delivery (now: important items told at once; digest: items in the digest; one stays on), by the names the following list gives, or move its alerts to another Concierge chat with chatId. The rules hold for every source: digestTimes (when the digest comes each day, HH:mm in the guardian's timezone) and quietHours (a daily window in which nothing urgent is told, null for off).",
+      "Change what the Concierge follows when the guardian asks. With source (and target), change that follow's kinds, options, preference or delivery (now: important items told at once; digest: its mail in the daily brief; one stays on), by the names the following list gives, or move its alerts to another Concierge chat with chatId. One rule holds for every source: quietHours (a daily window in which nothing urgent is told, null for off).",
       "write",
     ),
     inputSchema: {
@@ -1626,12 +1590,6 @@ function registerFollowingActions(
             start: { type: "string", description: "HH:mm, 24-hour, e.g. 22:00" },
             end: { type: "string", description: "HH:mm, 24-hour, e.g. 08:00" },
           },
-        },
-        digestTimes: {
-          type: "array",
-          items: { type: "string", description: "HH:mm, 24-hour, e.g. 09:00" },
-          minItems: 1,
-          maxItems: CONCIERGE_FOLLOW_MAX_DIGEST_TIMES,
         },
       },
     },

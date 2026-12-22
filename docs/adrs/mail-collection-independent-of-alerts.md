@@ -1,8 +1,7 @@
 # Keep mail collection independent of alerts
 
-Status: Accepted
+Status: Superseded by [Dream reads mail live](dream-reads-mail-live.md)
 Date: 2026-12-15
-Amended by: [Dream reads mail live](dream-reads-mail-live.md), so collection now serves Following alone
 
 ## Context
 

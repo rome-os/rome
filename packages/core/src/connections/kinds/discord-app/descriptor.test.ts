@@ -3,7 +3,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../types.js";
+import { runSetup, acting, driven, fakeKit } from "../../test-fixtures.js";
+import type { RuntimeKit, SecretRecord } from "../../types.js";
 import {
   ADD_TO_SERVER,
   createDiscordAppDescriptor,
@@ -48,37 +49,29 @@ const WALL_STREET: Bindings = {
 function running(options: {
   cloud?: Partial<DiscordAppCloud>;
   depositUrl?: () => Promise<string | null>;
-  privateState?: RuntimeKit["privateState"];
+  /** What the connection kept in its private state last time. */
+  kept?: SecretRecord;
   onFault?: (fault: unknown) => void;
   clock?: TestClock.TestClock;
 }) {
-  const mailbox: { reader?: (request: MailboxDelivery) => Promise<MailboxRead> } = {};
-  const kit = {
-    connectionId: "conn-1",
-    privateState: options.privateState ?? { load: async () => null, save: async () => {} },
-    registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
-      mailbox.reader = read;
-      return () => {
-        mailbox.reader = undefined;
-      };
-    },
-    registerIngress: () => () => {},
-  } as unknown as RuntimeKit;
+  const { kit, saved, reader } = fakeKit({ kept: options.kept });
   const descriptor = createDiscordAppDescriptor({
     cloud: cloud(options.cloud),
     depositUrl: options.depositUrl ?? (async () => "https://ingest.test/h/a.b"),
     ...(options.clock ? { clock: options.clock } : {}),
     ...people,
   });
-  const talker = descriptor.capabilities.talker?.build(
-    { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
-    kit,
-  ) as Talker;
+  const talker = driven(
+    descriptor.capabilities.talker!.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ),
+  );
   talker.start(
     () => Promise.resolve(),
     (fault) => options.onFault?.(fault),
   );
-  return { talker, mailbox, descriptor };
+  return { talker, reader, saved, descriptor };
 }
 
 function testClock(): TestClock.TestClock {
@@ -94,11 +87,6 @@ async function advance(clock: TestClock.TestClock, ms: number): Promise<void> {
   await settled();
 }
 
-const ctx = {
-  step: <T>(_label: string, fn: () => Promise<T>) => fn(),
-  signal: new AbortController().signal,
-} as never;
-
 describe("Rome's Discord bot connection", () => {
   it("connects with no form, keeping the Worker's key and the bot it answers as", async () => {
     const setup = makeDiscordAppSetup({
@@ -106,7 +94,7 @@ describe("Rome's Discord bot connection", () => {
       depositUrl: async () => "https://ingest.test/h/a.b",
       ...people,
     });
-    const grant = await setup({} as never, ctx);
+    const grant = await runSetup(setup);
     expect(grant.credential.material).toEqual({
       depositKey: "key-1",
       botId: "1",
@@ -117,20 +105,19 @@ describe("Rome's Discord bot connection", () => {
 
   it("says why it cannot connect yet, in the guardian's words", async () => {
     await expect(
-      makeDiscordAppSetup({ cloud: cloud(), depositUrl: async () => null, ...people })(
-        {} as never,
-        ctx,
-      ),
+      runSetup(makeDiscordAppSetup({ cloud: cloud(), depositUrl: async () => null, ...people })),
     ).rejects.toThrow("Rome can't receive Discord messages yet");
     const refusing = cloud({
       connect: () => Effect.fail(refusal("discord_unavailable", 503)),
     });
     await expect(
-      makeDiscordAppSetup({
-        cloud: refusing,
-        depositUrl: async () => "https://ingest.test/h/a.b",
-        ...people,
-      })({} as never, ctx),
+      runSetup(
+        makeDiscordAppSetup({
+          cloud: refusing,
+          depositUrl: async () => "https://ingest.test/h/a.b",
+          ...people,
+        }),
+      ),
     ).rejects.toThrow("Discord is unavailable right now.");
   });
 
@@ -149,10 +136,7 @@ describe("Rome's Discord bot connection", () => {
       chatRules: { offers: [] },
     });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
-    await descriptor.onDisconnect?.(
-      { material: {}, profile: {} },
-      { signal: new AbortController().signal },
-    );
+    await Effect.runPromise(descriptor.onDisconnect!({ material: {}, profile: {} }));
     expect(disconnect).toHaveBeenCalled();
   });
 
@@ -171,7 +155,7 @@ describe("Rome's Discord bot connection", () => {
       material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
       expiresAt: "never" as const,
     };
-    const actor = descriptor.capabilities.actor!.build(credential, {} as RuntimeKit);
+    const actor = acting(descriptor.capabilities.actor!.build(credential, {} as RuntimeKit));
     expect(actor.operations().map((operation) => operation.name)).toEqual(["discord.api.request"]);
     const input = {
       method: "GET",
@@ -187,13 +171,15 @@ describe("Rome's Discord bot connection", () => {
     expect(api).toHaveBeenCalledWith(input);
     await expect(actor.invoke({ operation: "other" })).rejects.toThrow("Unknown Discord operation");
 
-    const refused = createDiscordAppDescriptor({
-      cloud: cloud({
-        api: () => Effect.fail(refusal("invalid_token", 401)),
-      }),
-      depositUrl: async () => null,
-      ...people,
-    }).capabilities.actor!.build(credential, {} as RuntimeKit);
+    const refused = acting(
+      createDiscordAppDescriptor({
+        cloud: cloud({
+          api: () => Effect.fail(refusal("invalid_token", 401)),
+        }),
+        depositUrl: async () => null,
+        ...people,
+      }).capabilities.actor!.build(credential, {} as RuntimeKit),
+    );
     await expect(
       refused.invoke({ operation: "discord.api.request", input }),
     ).rejects.toBeInstanceOf(CredentialRejected);
@@ -204,40 +190,37 @@ describe("Rome's Discord bot connection", () => {
       material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
       expiresAt: "never" as const,
     };
-    const kit = { registerIngress: () => () => {} } as unknown as RuntimeKit;
-    const refused = createDiscordAppDescriptor({
-      cloud: cloud({
-        get: () => Effect.fail(refusal("invalid_token", 401)),
-      }),
-      depositUrl: async () => null,
-      ...people,
-    }).capabilities.talker?.build(credential, kit) as Talker;
+    const { kit } = fakeKit();
+    const refused = driven(
+      createDiscordAppDescriptor({
+        cloud: cloud({
+          get: () => Effect.fail(refusal("invalid_token", 401)),
+        }),
+        depositUrl: async () => null,
+        ...people,
+      }).capabilities.talker!.build(credential, kit),
+    );
     await expect(refused.history?.read("4" as never, { limit: 15 })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
-    const gone = createDiscordAppDescriptor({
-      cloud: cloud({
-        get: () => Effect.fail(refusal("http_404", 404)),
-      }),
-      depositUrl: async () => null,
-      ...people,
-    }).capabilities.talker?.build(credential, kit) as Talker;
+    const gone = driven(
+      createDiscordAppDescriptor({
+        cloud: cloud({
+          get: () => Effect.fail(refusal("http_404", 404)),
+        }),
+        depositUrl: async () => null,
+        ...people,
+      }).capabilities.talker!.build(credential, kit),
+    );
     await expect(gone.history?.read("4" as never, { limit: 15 })).rejects.toThrow(
       "This Discord account sees no chat 4",
     );
   });
 
   it("reads its requests from the mailbox, and keeps a key the Worker made anew on start", async () => {
-    const persisted: unknown[] = [];
-    const { talker, mailbox, descriptor } = running({
+    const { talker, reader, saved, descriptor } = running({
       cloud: {
         connect: () => Effect.succeed({ botId: "1", botUsername: "Rome", depositKey: "key-2" }),
-      },
-      privateState: {
-        load: async () => null,
-        save: async (state) => {
-          persisted.push(state);
-        },
       },
     });
     // Typing, by the dashboard's rule, and reactions, through the Worker.
@@ -246,30 +229,27 @@ describe("Rome's Discord bot connection", () => {
     // A chat's history, read from Discord.
     expect(talker.history).toBeDefined();
     expect(descriptor.capabilities.talker?.reads).toBe(true);
-    expect(mailbox.reader).toBeDefined();
+    expect(reader()).toBeDefined();
     await settled();
-    expect(persisted).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
+    expect(saved).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
     // A frame not signed with the key is not this connection's.
     const unsigned = { body: new Uint8Array(), headers: { "x-rome-discord-signature": "00" } };
-    expect(await mailbox.reader?.(unsigned)).toBe("not_mine");
+    expect(await reader()?.(unsigned)).toBe("not_mine");
     await talker.stop();
-    expect(mailbox.reader).toBeUndefined();
+    expect(reader()).toBeUndefined();
   });
 
   it("checks the first request with the key it kept, without waiting for the Worker", async () => {
-    const { talker, mailbox } = running({
+    const { talker, reader } = running({
       cloud: { connect: () => Effect.never },
-      privateState: {
-        load: async () => ({ depositKey: "key-2", botId: "1", botUsername: "Rome" }),
-        save: async () => {},
-      },
+      kept: { depositKey: "key-2", botId: "1", botUsername: "Rome" },
     });
     const body = new TextEncoder().encode("{}");
     const signature = createHmac("sha256", "key-2").update(body).digest("hex");
     // Signed with the kept key, so read: the body itself is no deposit.
-    expect(
-      await mailbox.reader?.({ body, headers: { "x-rome-discord-signature": signature } }),
-    ).toBe("rejected");
+    expect(await reader()?.({ body, headers: { "x-rome-discord-signature": signature } })).toBe(
+      "rejected",
+    );
     await talker.stop();
   });
 
@@ -315,13 +295,13 @@ describe("Rome's Discord bot connection", () => {
   });
 
   it("reads its mailbox after a refusal until Connections stops it", async () => {
-    const { talker, mailbox } = running({
+    const { talker, reader } = running({
       cloud: { connect: () => Effect.fail(refusal("invalid_token", 401)) },
     });
     await settled();
-    expect(mailbox.reader).toBeDefined();
+    expect(reader()).toBeDefined();
     await talker.stop();
-    expect(mailbox.reader).toBeUndefined();
+    expect(reader()).toBeUndefined();
   });
 
   it("reads where it is bound also when connecting on start fails", async () => {

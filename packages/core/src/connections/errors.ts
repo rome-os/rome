@@ -7,6 +7,7 @@
 // (timeouts, 500s, disconnects) must NOT use this — they're `Disconnected`,
 // answered with backoff + rebuild, and never touch grant state.
 
+import { Data } from "effect";
 import type { ConnectionId, GrantName } from "./types.js";
 
 /** A connection kind that has more than one connection, with the offending connection
@@ -84,6 +85,19 @@ export class CredentialRejected extends Error {
     this.grant = opts?.grant;
   }
 }
+
+/** A renewal the platform gave no answer to, which says nothing about the
+ *  credential. */
+export class RenewalUnavailable extends Data.TaggedError("RenewalUnavailable")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+/** The platform may still hold the access a disconnect was to take back.
+ *  `message` says why, in words the guardian reads. */
+export class NotTakenBack extends Data.TaggedError("NotTakenBack")<{
+  readonly message: string;
+}> {}
 
 /**
  * Signals a terminal transport failure the builder could not recover. Never

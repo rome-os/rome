@@ -1,11 +1,15 @@
 // The shipped auth-scheme builders.
 
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { CredentialRejected } from "./errors.js";
 import { pasted, romeCloudOAuth } from "./schemes.js";
 
 describe("pasted", () => {
-  it("answers fix from renew: only the guardian gives a new credential", async () => {
-    await expect(pasted().renew({ material: {}, expiresAt: "never" })).resolves.toBe("needs-fix");
+  it("refuses to renew: only the guardian gives a new credential", async () => {
+    await expect(
+      Effect.runPromise(pasted().renew({ material: {}, expiresAt: "never" })),
+    ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("carries the kind's setup", () => {
@@ -17,14 +21,16 @@ describe("pasted", () => {
 });
 
 describe("romeCloudOAuth", () => {
-  it("answers fix from renew when no refresh is wired", async () => {
+  it("refuses to renew when no refresh is wired", async () => {
     const scheme = romeCloudOAuth({});
     await expect(
-      scheme.renew({
-        material: { accessToken: "gho_x", refreshToken: "ghr_y" },
-        expiresAt: "never",
-      }),
-    ).resolves.toBe("needs-fix");
+      Effect.runPromise(
+        scheme.renew({
+          material: { accessToken: "gho_x", refreshToken: "ghr_y" },
+          expiresAt: "never",
+        }),
+      ),
+    ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("renews through the wired refresh with the credential's refresh token", async () => {
@@ -33,21 +39,43 @@ describe("romeCloudOAuth", () => {
     const scheme = romeCloudOAuth({ refresh });
 
     await expect(
-      scheme.renew({
-        material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
-        expiresAt: new Date(0),
-      }),
+      Effect.runPromise(
+        scheme.renew({
+          material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
+          expiresAt: new Date(0),
+        }),
+      ),
     ).resolves.toBe(next);
     expect(refresh).toHaveBeenCalledWith("shprt_old");
   });
 
-  it("answers fix when the credential carries no refresh token", async () => {
+  it("tells the provider's refusal from no answer", async () => {
+    const renewing = (failure: Error) =>
+      Effect.runPromise(
+        Effect.flip(
+          romeCloudOAuth({ refresh: () => Promise.reject(failure) }).renew({
+            material: { accessToken: "old", refreshToken: "spent" },
+            expiresAt: new Date(0),
+          }),
+        ),
+      );
+    const refused = new CredentialRejected({ cause: new Error("invalid_grant") });
+    expect(await renewing(refused)).toBe(refused);
+    expect(await renewing(new Error("Rome Cloud is offline"))).toMatchObject({
+      _tag: "RenewalUnavailable",
+      message: "Rome Cloud is offline",
+    });
+  });
+
+  it("refuses when the credential carries no refresh token", async () => {
     const refresh = rs.fn(async () => ({ material: {}, expiresAt: "never" as const }));
     const scheme = romeCloudOAuth({ refresh });
 
     await expect(
-      scheme.renew({ material: { accessToken: "shpat_old" }, expiresAt: new Date(0) }),
-    ).resolves.toBe("needs-fix");
+      Effect.runPromise(
+        scheme.renew({ material: { accessToken: "shpat_old" }, expiresAt: new Date(0) }),
+      ),
+    ).rejects.toBeInstanceOf(CredentialRejected);
     expect(refresh).not.toHaveBeenCalled();
   });
 });

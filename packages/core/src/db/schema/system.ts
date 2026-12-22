@@ -900,7 +900,7 @@ export const taskChats = sqliteTable("task_chats", {
    * handled its expiry, so a restart never handles one wait twice.
    */
   expiredWaitAt: integer("expired_wait_at", { mode: "timestamp_ms" }),
-  /** Set when the task ended for no response, until a digest of its chat listed it. */
+  /** Set when the task ended for no response, until a brief listed it. */
   noResponseUnlisted: integer("no_response_unlisted", { mode: "boolean" }).notNull().default(false),
   /**
    * Set when Rome gave up telling the Concierge the task chat's result, so
@@ -990,10 +990,9 @@ export const conciergeMessageTasks = sqliteTable(
 
 /**
  * Events from what the Concierge follows that its triage kept. An `important`
- * one goes to the Concierge after its batch, and every one, important or not,
- * goes into the next digest. Only the triage's one-line description is kept,
- * never the event's text. A row is owed until it was offered and digested, so
- * a restart loses none.
+ * one goes to the Concierge after its batch. Only the triage's one-line
+ * description is kept, never the event's text. An important row is owed until
+ * it was offered, so a restart loses none.
  */
 export const conciergeFollowItems = sqliteTable(
   "concierge_follow_items",
@@ -1028,7 +1027,7 @@ export const conciergeFollowItems = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     /** Set once an important item went to the Concierge, or the hourly cap skipped it. */
     offeredAt: integer("offered_at", { mode: "timestamp_ms" }),
-    /** Set once a digest included the item. */
+    /** Set once the item was delivered for good, so no brief tells it. Named for the digest of earlier builds. */
     digestedAt: integer("digested_at", { mode: "timestamp_ms" }),
   },
   (table) => [
@@ -1464,7 +1463,7 @@ export const routines = sqliteTable(
 
     // The chat the routine works for: the chat its args send into, else the
     // chat it was made in. Null for a routine of no one chat, such as the
-    // Concierge's follows and digests. A chat's task list reads it.
+    // Concierge's follows and daily briefs. A chat's task list reads it.
     chatId: text("chat_id"),
 
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
@@ -1883,34 +1882,6 @@ export const conciergeBriefRuns = sqliteTable(
   (table) => [
     index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt),
     index("idx_concierge_brief_runs_pending").on(table.ownerKey, table.phase, table.createdAt),
-  ],
-);
-
-export const sourceRecords = sqliteTable(
-  "source_records",
-  {
-    recordKey: text("record_key").primaryKey(),
-    source: text("source", { enum: ["google", "microsoft"] }).notNull(),
-    connectionId: text("connection_id").notNull(),
-    messageId: text("message_id").notNull(),
-    threadId: text("thread_id"),
-    account: text("account").notNull(),
-    actorName: text("actor_name").notNull(),
-    subject: text("subject").notNull(),
-    excerpt: text("excerpt").notNull(),
-    url: text("url"),
-    byYou: integer("by_you", { mode: "boolean" }).notNull(),
-    addressedTo: text("addressed_to", { enum: ["direct", "copy", "other"] }).notNull(),
-    labels: text("labels", { mode: "json" }).$type<string[]>().notNull(),
-    occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
-    collectedAt: integer("collected_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (t) => [
-    index("source_records_time_idx").on(t.occurredAt, t.recordKey),
-    index("source_records_source_time_idx").on(t.source, t.occurredAt, t.recordKey),
-    index("source_records_connection_time_idx").on(t.connectionId, t.occurredAt, t.recordKey),
-    index("source_records_thread_time_idx").on(t.threadId, t.occurredAt, t.recordKey),
-    index("source_records_addressed_time_idx").on(t.addressedTo, t.occurredAt, t.recordKey),
   ],
 );
 

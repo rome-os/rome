@@ -3,6 +3,7 @@
 
 import { rs } from "@rstest/core";
 import { channelOver, describeAdapterConformance } from "./kit/im/adapter-conformance.js";
+import { startFeishu } from "../connections/kinds/feishu/test-fakes.js";
 import { requestBarrier } from "./kit/im/peer.js";
 import {
   DISCORD_CHANNEL,
@@ -45,11 +46,11 @@ describeAdapterConformance(
     const peer = await FeishuPeer.start();
     const adapter = peer.createAdapter();
     const channel = channelOver("feishu", "00000000-0000-4000-8000-000000000001", adapter);
-    await adapter.start();
+    const stop = await startFeishu(adapter);
     // A second of Rome's accounts, a second app in the same group. Feishu
     // pushes a group message to every app in the group under the one id.
     const second = peer.createAdapter(FEISHU_SECOND_APP_ID);
-    await second.start();
+    const stopSecond = await startFeishu(second);
     return {
       account: { platform: "feishu", id: FEISHU_BOT },
       channel,
@@ -97,8 +98,8 @@ describeAdapterConformance(
           });
       },
       stop: async () => {
-        await second.stop();
-        await adapter.stop();
+        await stopSecond();
+        await stop();
         await peer.close();
         peer.server.assertClean();
       },
@@ -291,7 +292,7 @@ describeAdapterConformance(
       group: { at: "thread-g", personWrites: (text) => peer.personWrites(text, "thread-g") },
       visible: (at) => peer.visible(at),
       refuseNextSend: () => peer.refuseNextSend(),
-      stop: () => peer.adapter.stop(),
+      stop: async () => {},
     };
   },
   {

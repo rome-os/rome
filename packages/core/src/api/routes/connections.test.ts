@@ -20,6 +20,7 @@ import {
   makePasteTalk,
   makeRenewableAct,
   updateGrant,
+  takesBackWith,
 } from "../../connections/test-fixtures.js";
 import type { Credential, ProfileRecord } from "../../connections/types.js";
 import { domainOf } from "../../connections/platform.js";
@@ -1228,10 +1229,10 @@ describe("DELETE /connections/:id", () => {
     const taken: unknown[] = [];
     registry.register({
       ...fixture.descriptor,
-      onDisconnect: async ({ material }) => {
+      onDisconnect: takesBackWith(async ({ material }) => {
         taken.push(material);
         throw new Error("platform unreachable");
-      },
+      }),
     });
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());

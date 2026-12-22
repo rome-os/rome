@@ -743,7 +743,7 @@
       "guardianLinked": "Your Feishu account is linked as guardian."
     },
     "disconnectConfirmBodyAccess": "Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again.",
-    "disconnectConfirmBodyMail": "Rome can no longer read, send or watch this mailbox. The mail Rome collected from it is deleted here and does not come back when you connect again. The mail itself stays in your mailbox."
+    "disconnectConfirmBodyMail": "Rome can no longer read, send or watch this mailbox. The mail itself stays in your mailbox."
   },
   "favors": {
     "payingApprovalRequest": "Paying approval request",

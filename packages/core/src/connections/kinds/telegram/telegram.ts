@@ -1,3 +1,4 @@
+import { Effect, type Scope } from "effect";
 import { Bot, type Context, InputFile } from "grammy";
 import type { MessageEntity } from "grammy/types";
 import { Marked, Renderer, type Token } from "marked";
@@ -10,6 +11,7 @@ import {
 } from "../../inbound/attachment-files.js";
 import { createLogger } from "../../../logger.js";
 import type * as connections from "../../message.js";
+import { promised } from "../../promised.js";
 import {
   ALL_ATTACHMENT_TYPES,
   attachmentsToSend,
@@ -128,23 +130,39 @@ export type CreateTelegramBot = (botToken: string) => Bot;
  */
 export class TelegramAdapter {
   private bot: Bot;
-  private handler?: (msg: connections.Message) => Promise<void>;
-  private onPollingError?: (err: unknown) => void;
 
   constructor(
-    private config: { botToken: string; onPollingError?: (err: unknown) => void },
+    private config: { botToken: string },
     createBot: CreateTelegramBot = (botToken) => new Bot(botToken),
   ) {
     this.bot = createBot(config.botToken);
-    this.onPollingError = config.onPollingError;
   }
 
-  async start(): Promise<void> {
+  /** Hands each message to `deliver` until the scope closes, or fails with what
+   *  ended the long poll. A refused token fails it before any message. */
+  run(deliver: (message: connections.Message) => void): Effect.Effect<never, Error, Scope.Scope> {
+    return Effect.gen({ self: this }, function* () {
+      this.listen(deliver);
+      // Waits for grammy to let in-flight updates and the long poll finish.
+      yield* Effect.addFinalizer(() => Effect.promise(() => this.bot.stop()));
+      // Calls getMe, so a refused token shows before the first poll.
+      // The signal ends grammy's own retries. Its type is a polyfill's.
+      yield* promised((signal) => this.bot.init(signal as Parameters<Bot["init"]>[0]));
+      log.info("bot started");
+      // Polls until the bot is stopped, and rejects when it cannot go on.
+      yield* promised(() => this.bot.start()).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => log.error("polling error", { error: error.message })),
+        ),
+      );
+      return yield* Effect.never;
+    });
+  }
+
+  private listen(deliver: (message: connections.Message) => void): void {
     // Telegram sends "message" updates for private/group chats
     // and "channel_post" updates for broadcast channels.
-    this.bot.on(["message", "channel_post"], async (ctx: Context) => {
-      if (!this.handler) return;
-
+    this.bot.on(["message", "channel_post"], (ctx: Context) => {
       const rawMsg = ctx.message ?? ctx.channelPost;
       if (!rawMsg) return;
 
@@ -199,119 +217,86 @@ export class TelegramAdapter {
 
       log.info("message received", { from: msg.sender.accountId, chatId: msg.where.chatId });
 
-      try {
-        await this.handler!(msg);
-      } catch (err) {
-        log.error("message handler error", {
-          messageId: msg.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      deliver(msg);
     });
-
-    // bot.init() validates the token (calls getMe). Await it so startup
-    // fails fast on a bad token instead of silently dropping messages.
-    await this.bot.init();
-
-    // bot.start() runs the long-polling loop and its promise only resolves
-    // when bot.stop() is called.  Do NOT await it — that would block the
-    // entire startup sequence and prevent other adapters / the event
-    // scheduler from initialising.
-    this.bot.start().catch((err) => {
-      log.error("polling error", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      // The Connection Talker routes terminal polling failures to its fault
-      // channel; ChannelManager passes no callback, so failures are only
-      // logged, never surfaced.
-      this.onPollingError?.(err);
-    });
-
-    log.info("bot started");
   }
 
-  async stop(): Promise<void> {
-    await this.bot.stop();
-  }
+  send = Effect.fn("TelegramAdapter.send")(
+    function* (this: TelegramAdapter, chatId: ChatId, message: OutgoingMessage) {
+      const threadId: string = chatId;
+      const { text, replyId, attachments } = yield* promised(async () => ({
+        text: textToSend("telegram", message),
+        replyId: numericReplyTo("telegram", message.replyToMessageId),
+        attachments: await attachmentsToSend("telegram", message, {
+          types: ALL_ATTACHMENT_TYPES,
+          urls: true,
+        }),
+      }));
+      const replyParams =
+        replyId === undefined ? {} : { reply_parameters: { message_id: replyId } };
 
-  async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
-    const threadId: string = chatId;
-    const text = textToSend("telegram", message);
-    const replyId = numericReplyTo("telegram", message.replyToMessageId);
-    const attachments = await attachmentsToSend("telegram", message, {
-      types: ALL_ATTACHMENT_TYPES,
-      urls: true,
-    });
-    const replyParams = replyId === undefined ? {} : { reply_parameters: { message_id: replyId } };
-
-    try {
       let messageId: string | undefined;
       if (text) {
         // One message holds 4096 characters, so a longer text goes as several,
         // the first quoting the message it replies to.
         const chunks = splitMarkdown(tablesAsLists(text), fitsOneMessage);
         for (const [index, chunk] of chunks.entries()) {
-          const sent = await this.sendText(threadId, chunk, index === 0 ? replyParams : {});
+          const sent = yield* this.sendText(threadId, chunk, index === 0 ? replyParams : {});
           messageId ??= sent;
         }
       }
 
       // With no text, the first attachment carries the quote.
-      let quote = text ? {} : replyParams;
-      for (const att of attachments) {
-        await this.sendAttachment(threadId, att, quote);
-        quote = {};
+      for (const [index, attachment] of attachments.entries()) {
+        const quote = !text && index === 0 ? replyParams : {};
+        yield* promised(() => this.sendAttachment(threadId, attachment, quote));
       }
 
       log.info("message sent", { threadId });
-      return { chatId, ...(messageId ? { messageId } : {}) };
-    } catch (err) {
-      log.error("failed to send message", {
-        threadId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      throw err;
-    }
-  }
+      return { chatId, ...(messageId ? { messageId } : {}) } satisfies MessageReceipt;
+    },
+    (sending, chatId) =>
+      Effect.tapError(sending, (error) =>
+        Effect.sync(() =>
+          log.error("failed to send message", { threadId: chatId, error: error.message }),
+        ),
+      ),
+  );
 
   /** Sends one message's Markdown as Telegram HTML, or as plain text when
    *  that fails, and gives its id. */
-  private async sendText(
+  private sendText(
     threadId: string,
     text: string,
     replyParams: { reply_parameters?: { message_id: number } },
-  ): Promise<string> {
+  ): Effect.Effect<string, Error> {
+    const sendAs = (body: string, options: { parse_mode?: "HTML" }) =>
+      promised(() => this.bot.api.sendMessage(threadId, body, { ...options, ...replyParams })).pipe(
+        Effect.map((sent) => String(sent.message_id)),
+      );
+
     const html = telegramHtmlOf(text);
     if (html === null) {
       log.warn("markdown→html conversion failed, will send as plain text", {
         threadId,
         input: text.slice(0, 500),
       });
-    } else {
-      log.info("markdown→html conversion", {
-        input: text.slice(0, 500),
-        output: html.slice(0, 500),
-      });
-      try {
-        const sent = await this.bot.api.sendMessage(threadId, html, {
-          parse_mode: "HTML",
-          ...replyParams,
-        });
-        return String(sent.message_id);
-      } catch (parseErr) {
+      return sendAs(text, {});
+    }
+    log.info("markdown→html conversion", {
+      input: text.slice(0, 500),
+      output: html.slice(0, 500),
+    });
+    return sendAs(html, { parse_mode: "HTML" }).pipe(
+      Effect.catch((error) => {
         log.warn("HTML parse failed, sending as plain text", {
           threadId,
-          error: parseErr instanceof Error ? parseErr.message : String(parseErr),
+          error: error.message,
           html: html.slice(0, 500),
         });
-      }
-    }
-    const sent = await this.bot.api.sendMessage(threadId, text, replyParams);
-    return String(sent.message_id);
-  }
-
-  onInbound(handler: (msg: connections.Message) => Promise<void>): void {
-    this.handler = handler;
+        return sendAs(text, {});
+      }),
+    );
   }
 
   /** Download a message's files into the profile. Each attachment's `url` is

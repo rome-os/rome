@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,11 +108,12 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
   /** A setup signed in as the account `id`, which is also the one it reaches. */
   const signedInAs =
     (id: string): SetupFn =>
-    async () => ({
-      credential: { material: { token: "t" }, expiresAt: "never" },
-      profile: { botId: id },
-      connectedBy: { id },
-    });
+    () =>
+      Effect.succeed({
+        credential: { material: { token: "t" }, expiresAt: "never" },
+        profile: { botId: id },
+        connectedBy: { id },
+      });
 
   it("lets a message from that account in as the guardian, writing no row to `persons`", async () => {
     const deps = { ...(await buildTestDeps(testDb.db)), isCloudAuthEnabled: async () => false };
