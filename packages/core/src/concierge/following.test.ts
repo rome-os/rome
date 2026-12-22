@@ -911,7 +911,7 @@ describe("follows in several Concierge chats", () => {
     s.calling.chat = "calendar";
     await s.following().follow({ source: "google" });
     await s.following().follow({ source: "microsoft" });
-    await s.core.register("meetings", "Meetings", { now: true, digest: true });
+    await s.core.register("meetings", "Meetings");
     await s.following().configure({ source: "meetings", chatId: "calendar" });
     s.calling.chat = null;
     // A delete's move marks nothing; an archive's marks each follow it moves.
@@ -1219,7 +1219,7 @@ describe("the follows of an older version", () => {
 
   it("leaves a source core sends from alone, whatever a service was called", async () => {
     const s = setup();
-    await s.core.register("calendar", "Calendar", { now: true, digest: true });
+    await s.core.register("calendar", "Calendar");
     const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
     seed(s, { guardian: { calendar: { ...older(), ...guardian!.calendar } } });
     await s.refresh();
@@ -1736,12 +1736,9 @@ describe("a source that core sends from", () => {
   afterEach(() => {
     rs.useRealTimers();
   });
-  const start = async (
-    options: Parameters<typeof setup>[0] = {},
-    first = { now: true, digest: true },
-  ) => {
+  const start = async (options: Parameters<typeof setup>[0] = {}) => {
     const s = setup(options);
-    await s.core.register("calendar", "Calendar", first);
+    await s.core.register("calendar", "Calendar");
     return s;
   };
   const meeting = (at: string): FollowItem => ({
@@ -1751,39 +1748,135 @@ describe("a source that core sends from", () => {
   });
   const batch = () => rs.advanceTimersByTimeAsync(5 * 60_000);
 
-  it("is told as it asks at first, and as the guardian says after that", async () => {
-    const before = await start({}, { now: false, digest: true });
+  it("has alerts alone, on at first and then as the guardian says", async () => {
+    const before = await start();
     expect(await before.core.send("calendar", [meeting("10:00")])).toBe(1);
     await batch();
-    expect(before.triaged).toEqual([["calendar:standup:10:00"]]);
-    // In the brief only: no turn of its own.
-    expect(before.turns).toEqual([]);
-    expect(await undelivered(before)).toHaveLength(1);
+    expect(before.turns).toHaveLength(1);
 
     // Listed alone too when asked for as a service.
     for (const args of [{}, { service: "calendar" }]) {
-      expect(
-        await before.action("core:concierge_following_list").execute(args, {} as never),
-      ).toMatchObject({
-        status: "ok",
-        data: {
-          own: [{ source: "calendar", label: "Calendar", on: true, now: false, digest: true }],
+      const listed = await before
+        .action("core:concierge_following_list")
+        .execute(args, {} as never);
+      expect((listed as { data: { own: unknown[] } }).data.own).toEqual([
+        {
+          source: "calendar",
+          label: "Calendar",
+          on: true,
+          preference: null,
+          chat: expect.anything(),
         },
-      });
+      ]);
     }
+    await expect(
+      before.following().configure({ source: "calendar", delivery: { now: false, digest: true } }),
+    ).rejects.toThrow(/has no delivery/);
     await before.following().configure({ source: "calendar", preference: "Only with others." });
     await before.following().unfollow("calendar", "");
     before.crash();
 
     // Turned off stays off across a boot, and on again keeps the words.
-    const s = await start({ after: before }, { now: false, digest: true });
+    const s = await start({ after: before });
     expect(await s.core.send("calendar", [meeting("11:00")])).toBe(0);
     expect(await s.following().follow({ source: "calendar" })).toMatchObject({
       state: "active",
       preference: "Only with others.",
-      delivery: { now: false, digest: true },
+      delivery: { now: true, digest: false },
     });
     expect(await s.core.send("calendar", [meeting("11:00")])).toBe(1);
+    s.stop();
+  });
+
+  /** A run whose calendar an older version kept with this delivery, and one change it still held. */
+  const upgraded = async (delivery: { now: boolean; digest: boolean; off?: true }) => {
+    const before = await start();
+    await before.core.send("calendar", [meeting("10:00")]);
+    before.crash();
+    const { guardian } = before.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const calendar = { ...guardian!.calendar!, ...delivery, preference: "Only with others." };
+    before.settings.set(FOLLOW_SETTINGS_KEY, { guardian: { ...guardian, calendar } });
+    return start({ after: before });
+  };
+  const own = async (s: Awaited<ReturnType<typeof start>>) =>
+    (await s.following().ownSources(GUARDIAN_OWNER))[0];
+
+  it("goes on with alerts when an older version had it in the brief too", async () => {
+    const s = await upgraded({ now: true, digest: true });
+    expect(await own(s)).toMatchObject({ on: true, preference: "Only with others." });
+    await batch();
+    expect(s.turns).toHaveLength(1);
+    s.stop();
+  });
+
+  it("is off when an older version had it in the brief alone, and tells nothing until turned on", async () => {
+    const s = await upgraded({ now: false, digest: true });
+    expect(await own(s)).toMatchObject({ on: false, preference: "Only with others." });
+    expect(await s.core.send("calendar", [meeting("11:00")])).toBe(0);
+    s.crash();
+    const later = await start({ after: s });
+    expect(await own(later)).toMatchObject({ on: false });
+    // On again before the inbox is next triaged: what the older version held stays untold.
+    await later.following().follow({ source: "calendar" });
+    expect(await later.core.send("calendar", [meeting("10:00")])).toBe(0);
+    await rs.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect([...s.turns, ...later.turns]).toEqual([]);
+    expect(await later.core.send("calendar", [meeting("11:00")])).toBe(1);
+    await batch();
+    expect(later.turns).toHaveLength(1);
+    later.stop();
+  });
+
+  it("tells no change it still owed once an older version had it in the brief alone", async () => {
+    const before = await start();
+    before.turnFails.on = true;
+    await before.core.send("calendar", [meeting("10:00")]);
+    await batch();
+    before.crash();
+    const { guardian } = before.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const calendar = { ...guardian!.calendar!, now: false, digest: true };
+    before.settings.set(FOLLOW_SETTINGS_KEY, { guardian: { ...guardian, calendar } });
+    const s = await start({ after: before });
+    await s.following().follow({ source: "calendar" });
+    await rs.advanceTimersByTimeAsync(60 * 60_000);
+    expect(s.turns).toEqual([]);
+    s.stop();
+  });
+
+  it("stays off when an older version had it off", async () => {
+    const s = await upgraded({ now: true, digest: true, off: true });
+    expect(await own(s)).toMatchObject({ on: false });
+    s.stop();
+  });
+
+  it("tells a change past the hourly cap once the hour is over", async () => {
+    // The older version left such a change to the brief, which never told it.
+    const s = await upgraded({ now: true, digest: true });
+    // Another source that tells in another chat, so that each batch takes two turns.
+    await s.core.register("calls", "Calls");
+    await s.following().configure({ source: "calls", chatId: "calendar" });
+    const call = (n: number) => ({ id: `calls:${n}`, kind: "Missed call", title: `Call ${n}` });
+    for (let n = 1; n <= 6; n++) {
+      await s.core.send("calls", [call(n)]);
+      if (n > 1) await s.core.send("calendar", [meeting(`change ${n}`)]);
+      await batch();
+    }
+    expect(s.turns).toHaveLength(12);
+    await s.core.send("calendar", [meeting("change 7")]);
+    await batch();
+    expect(s.turns).toHaveLength(12);
+    await rs.advanceTimersByTimeAsync(60 * 60_000);
+    expect(s.turns).toHaveLength(13);
+    expect(s.turns[12]).toContain("change 7");
+    s.stop();
+  });
+
+  it("tells a change triage could not judge", async () => {
+    const s = await start({ triageFails: true });
+    await s.core.send("calendar", [meeting("10:00")]);
+    await batch();
+    expect(s.turns).toHaveLength(1);
+    expect(s.turns[0]).toContain("Not classified:");
     s.stop();
   });
 
@@ -1799,7 +1892,7 @@ describe("a source that core sends from", () => {
 
     await s.following().unfollow("calendar", "");
     // Each sync of the phone registers it again.
-    await s.core.register("calendar", "Calendar", { now: true, digest: false });
+    await s.core.register("calendar", "Calendar");
     expect(await main()).toEqual([]);
     expect(await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER)).toEqual([]);
     expect(await s.following().restoreToChat("calendar", null, GUARDIAN_OWNER, true)).toBe(0);

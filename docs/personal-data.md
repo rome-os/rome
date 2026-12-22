@@ -100,7 +100,7 @@ Following tells the guardian of an event that is new, moved, renamed or canceled
 - **One phone is told from:** of the one syncing now and the active ones that synced in the last two days, the one that began to sync last.
 - **An origin's batches are compared and stored one at a time, each alone.** In a sync of several batches, an event that moved from one batch's part to another's can be told as gone and as new.
 
-A change triage finds unimportant is not told, and a brief does not say that an event was canceled or moved: it lists the day's events as they are now.
+The guardian turns these alerts off and on, and nothing else. A change triage finds unimportant is not told, and a brief does not say that an event was canceled or moved: it lists the day's events as they are now.
 
 ## Agent access
 
