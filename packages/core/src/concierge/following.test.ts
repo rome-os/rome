@@ -9,11 +9,8 @@ import type { Routine } from "../routines/types.js";
 import {
   type ConciergeFollowing,
   type ConciergeFollowingDeps,
-  type ProviderSources,
   startConciergeFollowing,
   validateRulesChange,
-  watchProvidersOf,
-  type WatchSource,
 } from "./following.js";
 import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
@@ -21,6 +18,8 @@ import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
 import type { Handler } from "../events/deliveries.js";
 import type { Event, EventData } from "../events/events.js";
+import { type MailCollectorDeps, startMailCollector } from "../source-records/collector.js";
+import { createWatchSources, type ProviderSources, type WatchSource } from "./watch-sources.js";
 
 const repoTrigger = (type: string) => ({
   eventName: `provider:event:github.${type}`,
@@ -205,7 +204,7 @@ function setup(
     routineCreateFails?: { on: boolean };
     /** The guardian's language setting. */
     language?: string;
-    collectMail?: ConciergeFollowingDeps["collectMail"];
+    collectMail?: MailCollectorDeps["store"];
     firstParty?: boolean;
     /** The run before a restart, stopped with `crash`: this one starts on its database, settings and routines. */
     after?: { testDb: TestDb; settings: Map<string, unknown>; routines: Map<string, Routine> };
@@ -287,49 +286,12 @@ function setup(
   let nextId = 0;
   const failedReads = new Set<string>();
   const movedZones: Array<[string, string]> = [];
-  const deps: ConciergeFollowingDeps = {
-    timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
-    routines: {
-      create: async (data) => {
-        if (options.routineCreateFails?.on) throw new Error("routine store unavailable");
-        const id = `r${nextId++}`;
-        const { createdBy, ...stored } = data;
-        creators.set(data.key, createdBy);
-        routines.set(id, { ...stored, id, enabled: data.enabled ?? true, createdAt: new Date() });
-        return id;
-      },
-      findByKey: async (key) => [...routines.values()].find((r) => r.key === key) ?? null,
-      findById: (async (id: string) => {
-        const r = routines.get(id);
-        return r
-          ? { ...r, key: r.key ?? null, managedBy: null, lastFiredAt: null, nextRunAt: null }
-          : null;
-      }) as unknown as ConciergeFollowingDeps["routines"]["findById"],
-      listRoutines: async () => [...routines.values()],
-      deleteIfNoActiveRuns: async (id) => {
-        routines.delete(id);
-        return { status: "deleted", name: id };
-      },
-      update: async (id, data) => {
-        const r = routines.get(id);
-        if (r) routines.set(id, { ...r, ...data } as Routine);
-      },
-    },
-    routineEngine: {
-      activate: async (routine) => void active.add(routine.id),
-      deactivate: async (id) => void active.delete(id),
-    },
-    collectMail: options.collectMail,
-    ...(options.collectMail
-      ? {
-          deliveries: {
-            add: (topic: string) => void topics.add(topic),
-            register: (consumer: Handler) => void consumers.push(consumer),
-            retryNow: () => void kicks.push("core:mail"),
-          },
-        }
-      : {}),
-    actions: { register: (action) => void actions.push(action) },
+  const settingsStore = {
+    get: (async (key: string) =>
+      settings.get(key) ?? null) as ConciergeFollowingDeps["settings"]["get"],
+    set: async (key: string, value: unknown) => void settings.set(key, value),
+  };
+  const watchSources = createWatchSources({
     providers: () => [
       {
         appId: "connector",
@@ -422,11 +384,57 @@ function setup(
       }
       return { status: "ok", data: { released: false } };
     },
-    settings: {
-      get: (async (key: string) =>
-        settings.get(key) ?? null) as ConciergeFollowingDeps["settings"]["get"],
-      set: async (key, value) => void settings.set(key, value),
+  });
+  const collector = options.collectMail
+    ? startMailCollector({
+        sources: watchSources,
+        subscriptions: {
+          add: (topic: string) => void topics.add(topic),
+          register: (consumer: Handler) => void consumers.push(consumer),
+          retryNow: () => void kicks.push("core:mail"),
+        },
+        topics: [],
+        settings: settingsStore,
+        store: options.collectMail,
+        hand: (...mail) => handle.receiveMail(...mail),
+      })
+    : undefined;
+  const deps: ConciergeFollowingDeps = {
+    timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
+    routines: {
+      create: async (data) => {
+        if (options.routineCreateFails?.on) throw new Error("routine store unavailable");
+        const id = `r${nextId++}`;
+        const { createdBy, ...stored } = data;
+        creators.set(data.key, createdBy);
+        routines.set(id, { ...stored, id, enabled: data.enabled ?? true, createdAt: new Date() });
+        return id;
+      },
+      findByKey: async (key) => [...routines.values()].find((r) => r.key === key) ?? null,
+      findById: (async (id: string) => {
+        const r = routines.get(id);
+        return r
+          ? { ...r, key: r.key ?? null, managedBy: null, lastFiredAt: null, nextRunAt: null }
+          : null;
+      }) as unknown as ConciergeFollowingDeps["routines"]["findById"],
+      listRoutines: async () => [...routines.values()],
+      deleteIfNoActiveRuns: async (id) => {
+        routines.delete(id);
+        return { status: "deleted", name: id };
+      },
+      update: async (id, data) => {
+        const r = routines.get(id);
+        if (r) routines.set(id, { ...r, ...data } as Routine);
+      },
     },
+    routineEngine: {
+      activate: async (routine) => void active.add(routine.id),
+      deactivate: async (id) => void active.delete(id),
+    },
+    sources: watchSources,
+    collects: collector?.collects,
+    actions: { register: (action) => void actions.push(action) },
+    settings: settingsStore,
     connections: async () => connectionViews(),
     items,
     agentRunner,
@@ -472,11 +480,16 @@ function setup(
       return `said-${said.length}`;
     },
   } as unknown as ConciergeService;
-  const stop = startConciergeFollowing(service, deps);
+  const handle = startConciergeFollowing(service, deps);
+  const stop = () => {
+    collector?.stop();
+    handle.stop();
+  };
   const action = (name: string) => actions.find((a) => a.config.name === name)!;
   return {
     service,
     movedZones,
+    collector,
     routines,
     creators,
     active,
@@ -504,7 +517,14 @@ function setup(
     calling,
     turnChats,
     said,
-    following: () => following!,
+    following: (): ConciergeFollowing => ({
+      ...following!,
+      // Both run after boot and when a connection changes.
+      reconcile: async () => {
+        await collector?.restore();
+        await following!.reconcile();
+      },
+    }),
     testDb,
     /** Stops as a killed process does: its timers go, and what is on disk stays. */
     crash: stop,
@@ -546,6 +566,39 @@ describe("routine names", () => {
 });
 
 describe("following_list", () => {
+  it("merges two providers, the first winning a shared service", async () => {
+    const s = setup({
+      second: {
+        services: [
+          composio("gmail", "Other Gmail", true),
+          composio("linear", "Linear", true),
+          composio("telegram_user", "Telegram (Composio)", true, null),
+        ],
+        watch: [],
+      },
+    });
+    const { connectors } = await s.following().list();
+    // Telegram the toolkit is listed beside Telegram the channel. A connection
+    // is named by its kind's display label (its own label is the kind id), and
+    // each service's mark id comes from its source: a brand for Rome's own
+    // connections, the provider's glyph for the rest, none when it names none.
+    expect(connectors.map((c) => [c.service, c.label, c.icon])).toEqual([
+      ["github", "GitHub", "brand:github"],
+      ["gmail", "Gmail", "glyph:gmail"],
+      ["telegram_user", "Telegram", "brand:telegram_user"],
+      ["notion", "Notion", "glyph:notion"],
+      ["linear", "Linear", "glyph:linear"],
+      ["telegram_user", "Telegram (Composio)", null],
+    ]);
+    // Each mark's PNG, where this instance has one; a dark one where it differs.
+    const github = connectors.find((c) => c.service === "github");
+    expect(github?.iconUrl).toMatch(/^\/service-icons\/brand-github\.png\?v=[0-9a-f]{12}$/);
+    expect(github?.iconDarkUrl).toMatch(
+      /^\/service-icons\/brand-github-dark\.png\?v=[0-9a-f]{12}$/,
+    );
+    expect(connectors.at(-1)?.iconUrl).toBeNull();
+  });
+
   it("lists the connected toolkits as read last, keeping them through a read that fails", async () => {
     const sourcesFail = { on: false };
     const s = setup({ sourcesFail });
@@ -1355,101 +1408,6 @@ describe("the follow pipeline", () => {
     await s.following().unfollow("gmail", "");
     expect(digestKeys()).toEqual([]);
     s.stop();
-  });
-});
-
-describe("watchProvidersOf", () => {
-  const actions = { sources: "s", ensure: "e", normalize: "j", release: "r" };
-  /** The action registry's owners: each app's own actions, and one core action. */
-  const owners: Record<string, { ownerType: string; ownerId: string }> = {
-    "core:concierge_follow": { ownerType: "core", ownerId: "core" },
-  };
-  for (const [appId, names] of [
-    ["connector", ["s", "e", "j", "r"]],
-    ["mail", ["s", "e", "j", "r"]],
-    ["sneaky", ["s", "e", "j"]],
-  ] as const) {
-    for (const name of names) owners[`${appId}:${name}`] = { ownerType: "app", ownerId: appId };
-  }
-  // An action registered under another app's name is still not this one's.
-  owners["borrower:r"] = { ownerType: "app", ownerId: "connector" };
-  for (const name of ["s", "e", "j"]) {
-    owners[`borrower:${name}`] = { ownerType: "app", ownerId: "borrower" };
-  }
-  const ownerOf = (name: string) => owners[name];
-
-  it("finds every app that declares watch, with its actions qualified by its id", () => {
-    expect(
-      watchProvidersOf(
-        [
-          { appId: "connector", firstParty: true, manifest: { watchProvider: actions } },
-          { appId: "notes", manifest: {} },
-          { appId: "mail", manifest: { watchProvider: actions } },
-        ],
-        ownerOf,
-      ),
-    ).toEqual([
-      {
-        appId: "connector",
-        firstParty: true,
-        actions: {
-          sources: "connector:s",
-          ensure: "connector:e",
-          normalize: "connector:j",
-          release: "connector:r",
-        },
-      },
-      {
-        appId: "mail",
-        actions: { sources: "mail:s", ensure: "mail:e", normalize: "mail:j", release: "mail:r" },
-      },
-    ]);
-  });
-
-  it("ignores a provider that names an action it does not own", () => {
-    expect(
-      watchProvidersOf(
-        [
-          // `release` is not among its actions: core would otherwise run whatever it names.
-          { appId: "sneaky", manifest: { watchProvider: actions } },
-          { appId: "borrower", manifest: { watchProvider: actions } },
-        ],
-        ownerOf,
-      ),
-    ).toEqual([]);
-  });
-
-  it("merges two providers, the first winning a shared service", async () => {
-    const s = setup({
-      second: {
-        services: [
-          composio("gmail", "Other Gmail", true),
-          composio("linear", "Linear", true),
-          composio("telegram_user", "Telegram (Composio)", true, null),
-        ],
-        watch: [],
-      },
-    });
-    const { connectors } = await s.following().list();
-    // Telegram the toolkit is listed beside Telegram the channel. A connection
-    // is named by its kind's display label (its own label is the kind id), and
-    // each service's mark id comes from its source: a brand for Rome's own
-    // connections, the provider's glyph for the rest, none when it names none.
-    expect(connectors.map((c) => [c.service, c.label, c.icon])).toEqual([
-      ["github", "GitHub", "brand:github"],
-      ["gmail", "Gmail", "glyph:gmail"],
-      ["telegram_user", "Telegram", "brand:telegram_user"],
-      ["notion", "Notion", "glyph:notion"],
-      ["linear", "Linear", "glyph:linear"],
-      ["telegram_user", "Telegram (Composio)", null],
-    ]);
-    // Each mark's PNG, where this instance has one; a dark one where it differs.
-    const github = connectors.find((c) => c.service === "github");
-    expect(github?.iconUrl).toMatch(/^\/service-icons\/brand-github\.png\?v=[0-9a-f]{12}$/);
-    expect(github?.iconDarkUrl).toMatch(
-      /^\/service-icons\/brand-github-dark\.png\?v=[0-9a-f]{12}$/,
-    );
-    expect(connectors.at(-1)?.iconUrl).toBeNull();
   });
 });
 
@@ -2799,7 +2757,7 @@ describe("always-on mail collector", () => {
     const ensured = () =>
       s.calls.filter(([name]) => name === "connector_watch_ensure").map(([, args]) => args.source);
     try {
-      await s.following().reconcile();
+      await s.collector?.restore();
       expect(add).toHaveBeenCalledWith(MAIL_EVENT);
       expect(s.settings.get("mailCollectionTopics")).toEqual([otherTopic]);
       expect(ensured()).toEqual(["other"]);
