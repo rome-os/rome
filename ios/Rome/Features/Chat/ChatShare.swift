@@ -129,8 +129,9 @@ final class ChatShareFlow {
 
     func isIncluded(_ file: ChatShareFile) -> Bool { file.reason == nil && !leftOut.contains(file.id) }
 
+    /// Not while the link is made: it already carries the files as picked.
     func toggle(_ file: ChatShareFile) {
-        guard file.reason == nil else { return }
+        guard file.reason == nil, !creating else { return }
         if leftOut.remove(file.id) == nil { leftOut.insert(file.id) }
         error = nil
     }
@@ -431,6 +432,13 @@ private struct ShareModeBar: View {
 private struct ShareModeComposer: ViewModifier {
     @Bindable var share: ChatShareFlow
     @Environment(\.shareAgentName) private var agentName
+    @State private var barHeight: CGFloat = 0
+
+    /// The files row makes the bar much taller than the composer, so the
+    /// transcript gets room to scroll its last row clear of it.
+    private var reservedHeight: CGFloat? {
+        share.isSelecting && (share.filesFailed || !share.files.isEmpty) ? barHeight : nil
+    }
 
     // The composer stays in the layout, faded out, and the bar lies over it:
     // swapping them would change the space under the transcript, which then
@@ -440,6 +448,7 @@ private struct ShareModeComposer: ViewModifier {
             .opacity(share.isSelecting ? 0 : 1)
             .allowsHitTesting(!share.isSelecting)
             .accessibilityHidden(share.isSelecting)
+            .frame(minHeight: reservedHeight, alignment: .bottom)
             .overlay(alignment: .bottom) {
                 if share.isSelecting {
                     VStack(spacing: 8) {
@@ -450,10 +459,12 @@ private struct ShareModeComposer: ViewModifier {
                                 .transition(.opacity)
                         }
                         ShareFilesRow(share: share)
+                            .disabled(share.creating)
                         PrimaryButton(title: "Create link", loadingTitle: "Creating…", loading: share.creating, disabled: share.count == 0 || share.listingFiles) {
                             Task { await share.create(agentName: agentName) }
                         }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                     .transition(.opacity)
                     .onAppear { Keyboard.dismiss() }
                 }

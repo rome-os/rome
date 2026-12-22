@@ -39,8 +39,8 @@ struct ShareFilesRow: View {
     @ViewBuilder private var detail: some View {
         if share.refusedFiles > 0 {
             Text("\(share.refusedFiles) can't be shared")
-        } else {
-            Text(verbatim: share.files.map(\.name).formatted(.list(type: .and)))
+        } else if !share.includedFiles.isEmpty {
+            Text(verbatim: share.includedFiles.map(\.name).formatted(.list(type: .and)))
         }
     }
 

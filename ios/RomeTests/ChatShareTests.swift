@@ -266,6 +266,21 @@ private let twoTurns = [
         #expect(backend.shareFilesListed.count == 2)
     }
 
+    @Test func filesHoldStillWhileTheLinkIsMade() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .success(Self.threeFiles)
+        let store = await chat(backend, twoTurns)
+        let share = store.share
+        backend.duringShare = { @MainActor in
+            share.toggle(Self.threeFiles[0])
+            #expect(share.isIncluded(Self.threeFiles[0]))
+        }
+        share.begin(turn: "t1")
+        await share.create()
+        #expect(backend.shareRequests.first?.files == ["f1", "f2"])
+        #expect(share.outgoing != nil)
+    }
+
     @Test func aFailedFileListSaysSoAndCancelClearsIt() async {
         let backend = FakeBackend()
         backend.shareFilesAnswer = .failure(.network)
@@ -404,7 +419,9 @@ private struct ShareModeHost: View {
 /// the same, and the space under the transcript stays the same.
 @MainActor
 @Suite struct ShareModeLayoutTests {
-    @Test func rowsHoldStillAsShareModeComesAndGoes() async throws {
+    /// Shows a chat of long turns on a phone-sized screen, and hands `check`
+    /// its rows' frames and the screen.
+    private func onPhone(files: [ChatShareFile]? = nil, _ check: @MainActor (TranscriptStore, RowFrames, CGRect) async throws -> Void) async throws {
         // Long lines, so a narrower row would wrap differently and grow.
         let line = "Sure — here is the plan for the whole week, with the times, the places and who to call first."
         var messages: [ChatMessage] = []
@@ -415,6 +432,7 @@ private struct ShareModeHost: View {
         }
         let backend = FakeBackend()
         backend.stored = messages
+        if let files { backend.shareFilesAnswer = .success(files) }
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
         store.start()
         for _ in 0..<50 where !store.loaded { try await Task.sleep(for: .milliseconds(10)) }
@@ -434,30 +452,48 @@ private struct ShareModeHost: View {
         }
         try await Task.sleep(for: .milliseconds(800))
 
-        let screen = window.bounds
-        func onScreen() -> [String: CGRect] { log.frames.filter { $0.value.intersects(screen) } }
-        let before = onScreen()
-        // A turn in the middle of the screen, entered from its reply's Share.
-        let middle = try #require(before.filter { $0.key.hasPrefix("a") }.min { abs($0.value.midY - screen.midY) < abs($1.value.midY - screen.midY) })
-        #expect(before.count > 4)
+        try await check(store, log, window.bounds)
+    }
 
-        store.share.begin(fromRow: middle.key)
-        #expect(store.share.isSelecting)
-        try await Task.sleep(for: .milliseconds(600))
-        let selecting = log.frames
-        for (id, frame) in before {
-            let now = try #require(selecting[id])
-            #expect(abs(now.minY - frame.minY) < 0.5, "\(id) moved from \(frame.minY) to \(now.minY)")
-            #expect(abs(now.height - frame.height) < 0.5, "\(id) changed height from \(frame.height) to \(now.height)")
-            // The same width, so the same line breaks.
-            #expect(abs(now.width - frame.width) < 0.5, "\(id) changed width from \(frame.width) to \(now.width)")
+    @Test func rowsHoldStillAsShareModeComesAndGoes() async throws {
+        try await onPhone { store, log, screen in
+            @MainActor func onScreen() -> [String: CGRect] { log.frames.filter { $0.value.intersects(screen) } }
+            let before = onScreen()
+            // A turn in the middle of the screen, entered from its reply's Share.
+            let middle = try #require(before.filter { $0.key.hasPrefix("a") }.min { abs($0.value.midY - screen.midY) < abs($1.value.midY - screen.midY) })
+            #expect(before.count > 4)
+
+            store.share.begin(fromRow: middle.key)
+            #expect(store.share.isSelecting)
+            try await Task.sleep(for: .milliseconds(600))
+            let selecting = log.frames
+            for (id, frame) in before {
+                let now = try #require(selecting[id])
+                #expect(abs(now.minY - frame.minY) < 0.5, "\(id) moved from \(frame.minY) to \(now.minY)")
+                #expect(abs(now.height - frame.height) < 0.5, "\(id) changed height from \(frame.height) to \(now.height)")
+                // The same width, so the same line breaks.
+                #expect(abs(now.width - frame.width) < 0.5, "\(id) changed width from \(frame.width) to \(now.width)")
+            }
+
+            store.share.cancel()
+            try await Task.sleep(for: .milliseconds(600))
+            for (id, frame) in before {
+                let now = try #require(log.frames[id])
+                #expect(abs(now.minY - frame.minY) < 0.5 && abs(now.height - frame.height) < 0.5 && abs(now.width - frame.width) < 0.5, "\(id) did not come back")
+            }
         }
+    }
 
-        store.share.cancel()
-        try await Task.sleep(for: .milliseconds(600))
-        for (id, frame) in before {
-            let now = try #require(log.frames[id])
-            #expect(abs(now.minY - frame.minY) < 0.5 && abs(now.height - frame.height) < 0.5 && abs(now.width - frame.width) < 0.5, "\(id) did not come back")
+    /// The files row makes the bar taller; the chat's last row still scrolls clear of it.
+    @Test func theLastRowClearsTheFilesRow() async throws {
+        try await onPhone(files: [ChatShareFile(id: "f1", name: "plan.md", size: 10)]) { store, log, _ in
+            @MainActor func lastRow() -> CGRect? { log.frames.first { $0.key.hasPrefix("a23") }?.value }
+            let before = try #require(lastRow())
+            store.share.begin(turn: "t23")
+            try await Task.sleep(for: .milliseconds(1200))
+            let after = try #require(lastRow())
+            // The button (54), the space (8) and a row of two lines (over 50) against a 52 pt composer.
+            #expect(before.maxY - after.maxY > 55, "moved \(before.maxY - after.maxY)")
         }
     }
 }
