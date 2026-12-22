@@ -243,6 +243,27 @@ describe("agents channel", () => {
     await talker.stop();
   });
 
+  it("backs off from a page it cannot read, like from any failure", async () => {
+    rs.useFakeTimers();
+    const client = fakeClient([]);
+    let calls = 0;
+    client.poll = async () => {
+      calls++;
+      return { self: HOME, messages: [{ ...envelope(), data: undefined as never }] };
+    };
+    const talker = driven(createAgentsTalker(client));
+    const faults: StreamFault[] = [];
+    talker.start(
+      () => {},
+      (fault) => faults.push(fault),
+    );
+    await until(() => calls === 1, true);
+    await rs.advanceTimersByTimeAsync(20_000);
+    await until(() => calls === 2, true);
+    expect(faults).toEqual([]);
+    await talker.stop();
+  });
+
   it.each([
     ["an unknown or revoked token", new AgentMessagingError("unauthorized", 401)],
     ["a forbidden token", new AgentMessagingError("forbidden", 403)],
