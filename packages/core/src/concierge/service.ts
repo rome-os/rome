@@ -134,13 +134,6 @@ import { isCoreMainAgentId } from "../apps/artifact-id.js";
 
 const log = createLogger("concierge");
 
-/** What a digest adds about a chat's tasks, and which notes it lists. */
-export interface DigestTaskNotes {
-  text: string;
-  /** Tasks that ended for no response. */
-  noResponse: string[];
-}
-
 /** How long a stopped task's failed approval turn-down waits to be tried again, doubling up to the most. */
 const STOP_RETRY_FIRST_MS = 30_000;
 const STOP_RETRY_MAX_MS = 60 * 60 * 1000;
@@ -169,9 +162,6 @@ function parseStoppedRuns(value: unknown): StoppedRun[] {
       : [];
   });
 }
-
-/** A task checked this many times and still waiting is flagged in the digest. */
-export const POSTPONED_CHECKS = 3;
 
 export { CONCIERGE_CHAT_ID, GUARDIAN_LANGUAGE_SETTING_KEY };
 export {
@@ -3271,50 +3261,6 @@ export class ConciergeService {
         return [] as string[];
       });
     return stopped.map((key) => `<stopped_request message_id="${attr(key)}"/>`).join("\n");
-  }
-
-  /**
-   * What a digest of Concierge chat `chatId` adds about its tasks: each task
-   * still waiting on a check it scheduled `POSTPONED_CHECKS` times or more,
-   * so the Concierge asks the guardian rather than check again, and each
-   * task that ended for no response, listed once. `text` is empty when there is nothing to say.
-   * Read only: {@link markTaskNotesListed} settles them once the digest's
-   * turn ran to its end, so a failed digest leaves them for the next one.
-   */
-  async digestTaskNotes(chatId: string, owner: ConciergeOwner): Promise<DigestTaskNotes> {
-    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const rows = (await this.deps.tasks.repo.listForConciergeChat(chatId, owner, since)).map(
-      (task) => task.row,
-    );
-    const ids = rows.map((row) => row.id);
-    const status = await this.deps.tasks.statusOf(rows);
-    const later = rows.filter((row) => status.get(row.id)?.status === "later");
-    const counts =
-      (await this.deps.checks?.timesScheduled(later.map((row) => row.id))) ?? new Map();
-    const lines = later.flatMap((row) => {
-      const checks = counts.get(row.id) ?? 0;
-      return checks >= POSTPONED_CHECKS
-        ? [
-            `<check_postponed task="${attr(row.id)}" title="${attr(row.title)}" checks="${checks}"/>`,
-          ]
-        : [];
-    });
-    // Each task that ended for no response is listed once, so it can be resumed.
-    const noResponse = await this.deps.tasks.repo.noResponseUnlisted(ids);
-    for (const row of rows) {
-      if (noResponse.includes(row.id)) {
-        lines.push(`<ended_no_response task="${attr(row.id)}" title="${attr(row.title)}"/>`);
-      }
-    }
-    return {
-      text: lines.length > 0 ? `<task_review>\n${lines.join("\n")}\n</task_review>` : "",
-      noResponse,
-    };
-  }
-
-  /** Settles the notes a digest listed, once its turn ran to its end. */
-  async markTaskNotesListed(notes: DigestTaskNotes): Promise<void> {
-    await this.deps.tasks.repo.markNoResponseListed(notes.noResponse);
   }
 
   /**

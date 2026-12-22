@@ -2385,9 +2385,6 @@ async function main() {
       await taskSchedules.rezone(owner, timezone);
       await briefs.rezone(owner, timezone);
     },
-    routines: routinesRepo,
-    routineEngine,
-    actions: actionRegistry,
     settings: settingsRepo,
     items: new ConciergeFollowItemsRepository(db),
     agentRunner,

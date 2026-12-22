@@ -2,12 +2,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
-import {
-  ConciergeBriefSchedules,
-  BRIEF_SETTINGS_KEY,
-  briefRoutineKey,
-  managedBriefOwners,
-} from "./brief-schedules.js";
+import { ConciergeBriefSchedules, BRIEF_SETTINGS_KEY, briefRoutineKey } from "./brief-schedules.js";
 
 const closes: (() => void)[] = [];
 afterEach(() => {
@@ -41,7 +36,7 @@ function setup() {
     ownerOfChat: async () => "guardian",
     now: () => 100,
   });
-  const legacy = (time: string, enabled = true, extra: Record<string, unknown> = {}) =>
+  const digest = (time: string, enabled = true, extra: Record<string, unknown> = {}) =>
     routines.create({
       name: "Digest",
       key: `concierge-digest:${time}`,
@@ -59,24 +54,13 @@ function setup() {
         ...extra,
       },
     });
-  return { schedules, routines, routineRuns, values, active, legacy };
+  return { schedules, routines, routineRuns, values, active, digest };
 }
 
 describe("brief schedule migration", () => {
-  it("retains evening-only legacy cadence without reopening a disabled morning", async () => {
-    const s = setup();
-    const first = await s.legacy("09:00", false);
-    const second = await s.legacy("18:00", true);
-    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
-    await s.schedules.apply();
-    expect(state.owners.guardian?.phase).toBe("legacy");
-    expect((await s.routines.findById(first))?.enabled).toBe(false);
-    expect((await s.routines.findById(second))?.enabled).toBe(true);
-    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toBeNull();
-  });
   it("does not reenable a brief paused after migration on restart or reconcile", async () => {
     const s = setup();
-    await s.legacy("09:00");
+    await s.digest("09:00");
     await s.schedules.prepare([{ owner: "guardian", existing: true }]);
     await s.schedules.apply();
     const routine = await s.routines.findByKey(briefRoutineKey("guardian", "morning"));
@@ -87,7 +71,7 @@ describe("brief schedule migration", () => {
   });
   it("preserves a single custom time and leaves the other brief paused", async () => {
     const s = setup();
-    await s.legacy("08:15");
+    await s.digest("08:15");
     await s.schedules.prepare([{ owner: "guardian", existing: true }]);
     await s.schedules.apply();
     expect(
@@ -97,24 +81,14 @@ describe("brief schedule migration", () => {
       (await s.routines.findAll()).filter((row) => row.actionName === "core:concierge_brief"),
     ).toHaveLength(1);
   });
-  it("preserves an explicitly pinned legacy timezone", async () => {
+  it("preserves an explicitly pinned timezone", async () => {
     const s = setup();
-    await s.legacy("08:15", true, { tzid: "Asia/Tokyo", tzMode: "fixed" });
+    await s.digest("08:15", true, { tzid: "Asia/Tokyo", tzMode: "fixed" });
     await s.schedules.prepare([{ owner: "guardian", existing: true }]);
     await s.schedules.apply();
     expect(
       (await s.routines.findByKey(briefRoutineKey("guardian", "morning")))?.trigger,
     ).toMatchObject({ tzid: "Asia/Tokyo", tzMode: "fixed" });
-  });
-  it("keeps unsupported legacy frequency intact rather than folding or reenabling it", async () => {
-    const s = setup();
-    const old = await s.legacy("08:00", true, { rrule: "FREQ=WEEKLY;BYDAY=MO" });
-    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
-    await s.schedules.apply();
-    expect(state.owners.guardian?.phase).toBe("legacy");
-    expect((await s.routines.findById(old))?.enabled).toBe(true);
-    expect(await s.routines.findByKey(briefRoutineKey("guardian", "morning"))).toBeNull();
-    expect(managedBriefOwners(s.values.get(BRIEF_SETTINGS_KEY)).owners.has("guardian")).toBe(false);
   });
   it("keeps conservative plans paused but enables both times for a default-on plan", async () => {
     const old = setup();
@@ -154,25 +128,10 @@ describe("brief schedule migration", () => {
   });
 });
 
-it("preserves every unsupported custom pause and lets an owner pause them all without choosing a new cadence", async () => {
-  const s = setup();
-  const first = await s.legacy("08:00", false);
-  const second = await s.legacy("10:00", true);
-  const third = await s.legacy("18:30", true);
-  const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
-  await s.schedules.apply();
-  expect(state.owners.guardian?.phase).toBe("legacy");
-  expect(managedBriefOwners(state).oldKeys.size).toBe(3);
-  expect((await s.routines.findById(first))?.enabled).toBe(false);
-  await s.schedules.configure("guardian", false);
-  for (const id of [first, second, third])
-    expect((await s.routines.findById(id))?.enabled).toBe(false);
-});
-
 it("combines exact custom pairs in one enabled routine and preserves a later unified pause", async () => {
   const s = setup();
-  await s.legacy("08:15");
-  await s.legacy("19:30");
+  await s.digest("08:15");
+  await s.digest("19:30");
   await s.schedules.prepare([{ owner: "guardian", existing: true }]);
   await s.schedules.apply();
   expect(await s.schedules.configure("guardian", undefined)).toEqual({
@@ -332,7 +291,7 @@ it("rejects evening-only configuration instead of silently losing overnight cand
     times: ["09:00", "18:00"],
   });
 });
-it("rezones system-fixed legacy visitor digests while preserving a different explicitly pinned zone", async () => {
+it("rezones system-fixed visitor digests while preserving a different explicitly pinned zone", async () => {
   const s = setup();
   await s.routines.create({
     name: "Visitor digest",
@@ -369,15 +328,6 @@ it("rezones system-fixed legacy visitor digests while preserving a different exp
   });
 });
 
-it("does not resume an ambiguous paused single-evening migration without a morning choice", async () => {
-  const s = setup();
-  await s.legacy("18:00", false);
-  await s.schedules.prepare([{ owner: "guardian", existing: true }]);
-  await s.schedules.apply();
-  await expect(s.schedules.configure("guardian", true)).rejects.toThrow("morning occurrence");
-  expect((await s.routines.findByKey(briefRoutineKey("guardian")))?.enabled).toBe(false);
-});
-
 it("recreates a deleted brief only on an explicit configure request and keeps its last chosen times", async () => {
   const s = setup();
   await s.schedules.prepare([{ owner: "guardian", existing: false }]);
@@ -390,5 +340,170 @@ it("recreates a deleted brief only on an explicit configure request and keeps it
   expect(await s.schedules.configure("guardian", true)).toEqual({
     enabled: true,
     times: ["07:30", "18:30"],
+  });
+});
+
+describe("a digest whose times fit no brief", () => {
+  const daily = async (s: ReturnType<typeof setup>, owner = "guardian") => {
+    const row = await s.routines.findByKey(briefRoutineKey(owner));
+    return { enabled: row?.enabled, trigger: row?.trigger };
+  };
+  const digestsLeft = async (s: ReturnType<typeof setup>) =>
+    (await s.routines.findAll()).filter((row) => row.key?.startsWith("concierge-digest:"));
+
+  it.each([
+    { name: "more than two a day", on: ["08:00", "13:00", "18:30"], times: ["08:00", "18:30"] },
+    { name: "only an evening", on: ["18:00"], times: ["09:00", "18:00"] },
+    { name: "two in one morning", on: ["07:15", "10:00"], times: ["07:15"] },
+    { name: "two in one evening", on: ["13:00", "20:00"], times: ["09:00", "20:00"] },
+    {
+      name: "an evening beside a paused time",
+      on: ["18:00"],
+      off: ["08:00"],
+      times: ["09:00", "18:00"],
+    },
+  ])("moves $name to the nearest brief times", async ({ on, off = [], times }) => {
+    const s = setup();
+    for (const time of on) await s.digest(time);
+    for (const time of off) await s.digest(time, false);
+    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    expect(state.owners.guardian).toMatchObject({ times, enabled: true, timesChanged: true });
+    await s.schedules.apply();
+    expect(await s.schedules.configure("guardian", undefined)).toEqual({ enabled: true, times });
+    expect((await daily(s)).trigger).toMatchObject({ tzMode: "floating" });
+    expect(await digestsLeft(s)).toEqual([]);
+    const brief = await s.routines.findByKey(briefRoutineKey("guardian"));
+    expect([...s.active]).toEqual([brief!.id]);
+  });
+
+  it("makes a schedule that is not daily a daily one", async () => {
+    const s = setup();
+    await s.digest("08:00", true, { rrule: "FREQ=WEEKLY;BYDAY=MO" });
+    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    expect(state.owners.guardian).toMatchObject({ times: ["08:00"], timesChanged: true });
+    expect(await daily(s)).toMatchObject({
+      enabled: true,
+      trigger: { rrule: "FREQ=DAILY;BYHOUR=8" },
+    });
+  });
+
+  it("reads times of different zones in the owner's own", async () => {
+    const s = setup();
+    await s.digest("08:00", true, { tzid: "Asia/Tokyo", tzMode: "fixed" });
+    await s.digest("18:00");
+    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    expect(state.owners.guardian).toMatchObject({ times: ["08:00", "18:00"], timesChanged: true });
+    expect((await daily(s)).trigger).toMatchObject({
+      tzid: "America/Los_Angeles",
+      tzMode: "floating",
+    });
+  });
+
+  it("keeps a paused one paused, and can turn it on", async () => {
+    const s = setup();
+    await s.digest("18:00", false);
+    await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    expect((await daily(s)).enabled).toBe(false);
+    expect(s.active.size).toBe(0);
+    expect(await s.schedules.configure("guardian", true)).toEqual({
+      enabled: true,
+      times: ["09:00", "18:00"],
+    });
+  });
+
+  /** As an earlier build stored an owner it kept on the digest. */
+  const keptOnDigest = async (s: ReturnType<typeof setup>, owners: Record<string, string[]>) => {
+    const rows = await s.routines.findAll();
+    s.values.set(BRIEF_SETTINGS_KEY, {
+      version: 2,
+      cutoff: 90,
+      unusedBriefsRemoved: true,
+      owners: Object.fromEntries(
+        Object.entries(owners).map(([owner, ids]) => [
+          owner,
+          {
+            phase: "legacy",
+            times: ["09:00", "18:00"],
+            enabled: false,
+            ownerZone: "America/Los_Angeles",
+            old: rows
+              .filter((row) => ids.includes(row.id))
+              // The saved copy is older than the routine, which its owner paused since.
+              .map((row) => ({ id: row.id, key: row.key, enabled: true, trigger: row.trigger })),
+          },
+        ]),
+      ),
+    });
+  };
+
+  it("moves an owner an earlier build kept on the digest, as their routines stand now", async () => {
+    const s = setup();
+    const on = [await s.digest("08:00"), await s.digest("13:00"), await s.digest("18:30")];
+    const visitor = await s.routines.create({
+      name: "Digest",
+      key: "concierge-digest:visitor:18:00",
+      actionName: "core:concierge_digest",
+      args: { owner: "visitor:ann" },
+      enabled: false,
+      chatId: null,
+      createdBy: { owner: "visitor:ann" },
+      trigger: {
+        type: "schedule",
+        localTime: "18:00",
+        rrule: "FREQ=DAILY",
+        tzid: "Europe/London",
+        tzMode: "fixed",
+      },
+    });
+    await keptOnDigest(s, { guardian: on, "visitor:ann": [visitor] });
+    await s.schedules.prepare([{ owner: "guardian", existing: false }]);
+    await s.schedules.apply();
+    expect((await s.schedules.state())?.owners).toMatchObject({
+      guardian: { phase: "active", times: ["08:00", "18:30"], enabled: true },
+      "visitor:ann": { phase: "active", times: ["09:00", "18:00"], enabled: false },
+    });
+    expect((await daily(s, "visitor:ann")).enabled).toBe(false);
+    expect(await digestsLeft(s)).toEqual([]);
+    // The next boot changes nothing.
+    const after = structuredClone(await s.schedules.state());
+    await s.schedules.prepare([{ owner: "guardian", existing: false }]);
+    await s.schedules.apply();
+    expect(await s.schedules.state()).toEqual(after);
+  });
+
+  it("turns nothing on for an owner who deleted the digest an earlier build kept", async () => {
+    const s = setup();
+    await keptOnDigest(s, { guardian: [], "visitor:ann": [] });
+    await s.schedules.prepare([{ owner: "guardian", existing: false }]);
+    await s.schedules.apply();
+    expect((await daily(s)).enabled).toBe(false);
+    expect((await s.schedules.state())?.owners["visitor:ann"]).toBeUndefined();
+    expect(s.active.size).toBe(0);
+  });
+
+  it("removes a digest whose owner is unknown", async () => {
+    const s = setup();
+    await s.routines.create({
+      name: "Digest",
+      key: "concierge-digest:gone:09:00",
+      actionName: "core:concierge_digest",
+      args: {},
+      enabled: true,
+      chatId: null,
+      createdBy: { kind: "anonymous" },
+      trigger: {
+        type: "schedule",
+        localTime: "09:00",
+        rrule: "FREQ=DAILY",
+        tzid: "America/Los_Angeles",
+        tzMode: "fixed",
+      },
+    });
+    await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    expect(await digestsLeft(s)).toEqual([]);
   });
 });

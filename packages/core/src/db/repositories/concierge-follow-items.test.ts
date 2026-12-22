@@ -23,7 +23,7 @@ describe("ConciergeFollowItemsRepository", () => {
   });
   afterEach(() => testDb.close());
 
-  it("keeps an event once; important ones are owed to the Concierge, every one to the digest", async () => {
+  it("keeps an event once; important ones are owed to the Concierge until offered", async () => {
     const t0 = new Date(1_000);
     const added = await repo.add([item("e1", "important"), item("e2", "digest")], t0);
     expect(added.map((row) => row.eventId)).toEqual(["e1", "e2"]);
@@ -37,13 +37,6 @@ describe("ConciergeFollowItemsRepository", () => {
     expect(important.map((row) => row.eventId)).toEqual(["e1", "e3"]);
     await repo.markOffered([important[0]!.id], new Date(3_000));
     expect((await repo.owedToConcierge()).map((row) => row.eventId)).toEqual(["e3"]);
-    // Offered or not, every item stays owed to the digest until one includes it.
-    expect((await repo.owedToDigest()).map((row) => row.eventId)).toEqual(["e1", "e2", "e3"]);
-    await repo.markDigested(
-      (await repo.owedToDigest()).map((row) => row.id),
-      new Date(4_000),
-    );
-    expect(await repo.owedToDigest()).toEqual([]);
   });
 
   it("lists the important items the Concierge had recently", async () => {
@@ -58,12 +51,19 @@ describe("ConciergeFollowItemsRepository", () => {
     expect(await repo.recentImportant(new Date(10_001), 10)).toEqual([]);
   });
 
-  it("prunes digested items only", async () => {
-    const [a] = await repo.add([item("a", "digest"), item("b", "digest")], new Date(1_000));
-    await repo.markDigested([a!.id], new Date(2_000));
-    await repo.prune(new Date(5_000));
-    expect((await repo.owedToDigest()).map((row) => row.eventId)).toEqual(["b"]);
-    expect(await repo.known(["a"])).toEqual(new Set());
+  it("expires everyone's old items, but no important one the Concierge never had", async () => {
+    await repo.add(
+      [
+        item("old", "digest"),
+        { ...item("theirs", "digest"), ownerKey: "visitor:ann" },
+        item("owed", "important"),
+      ],
+      new Date(1_000),
+    );
+    await repo.add([item("new", "digest")], new Date(3_000));
+    await repo.expireBriefItems(new Date(2_000));
+    expect(await repo.known(["old", "owed", "new"])).toEqual(new Set(["owed", "new"]));
+    expect(await repo.known(["theirs"], "visitor:ann")).toEqual(new Set());
   });
 });
 
@@ -76,11 +76,7 @@ it("persists structured triage status, with unknown for legacy callers", async (
       new Date(),
     );
     expect(rows.map((row) => row.triageStatus)).toEqual(["failed", "unknown"]);
-    expect(
-      (await new ConciergeFollowItemsRepository(db.db).owedToDigest()).find(
-        (row) => row.eventId === "failed",
-      )?.triageStatus,
-    ).toBe("failed");
+    expect((await repo.undelivered("guardian", ["failed"]))[0]?.triageStatus).toBe("failed");
   } finally {
     db.close();
   }

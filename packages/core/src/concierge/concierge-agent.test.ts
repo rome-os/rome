@@ -551,7 +551,7 @@ describe("the Concierge agent", () => {
     const waiting = section("## Waiting on the guardian");
     expect(waiting).toContain("or a question you asked them yourself, on a card or in words");
     expect(waiting).toContain("A passing question is not one");
-    expect(waiting).toContain("a reply to the guardian, a task's result, a digest");
+    expect(waiting).toContain("a reply to the guardian or a task's result");
     expect(waiting).toContain("`<follow_up_due>` lists the tasks whose question is due a reminder");
     expect(waiting).toContain("A task's question this turn already brings needs none");
     expect(waiting).not.toContain("among the last few messages");
@@ -704,7 +704,7 @@ describe("the Concierge agent", () => {
       expect(prompt).not.toContain(removed);
   });
 
-  it("mentions a task that ended for no response once, in the digest", () => {
+  it("mentions a task that ended for no response once, in the brief", () => {
     const rule = line("- A question or approval nobody answered");
     expect(rule).toContain("send nothing then, and do not ask again");
     expect(rule).toContain("mention it there in one line, and only there");
@@ -715,7 +715,6 @@ describe("the Concierge agent", () => {
     for (const text of [
       "Add the task's `chatId` when it is about a task",
       "`deadline`",
-      "<task_review>",
       "`system:search_routine`",
       "`system:delete_routine`",
       "<task_events>",
@@ -725,7 +724,7 @@ describe("the Concierge agent", () => {
       "`archived: true`",
       "ask which in one bubble",
       "A `<task_events>` batch needs no write",
-      "when `<task_review>` lists a check you postponed three times or more (`<check_postponed>`)",
+      "Do not postpone a check again and again",
     ])
       expect(tasks).toContain(text);
     expect(tasks).not.toContain('`Stop "Title"`');

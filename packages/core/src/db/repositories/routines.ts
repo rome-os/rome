@@ -46,7 +46,7 @@ export function publicRoutineRow<T extends RoutineRow>(row: T): Omit<T, "created
 
 /**
  * Who a routine its creator names for a person serves, by owner key
- * ("guardian", "visitor:<account>"), such as a Concierge's digest.
+ * ("guardian", "visitor:<account>"), such as a Concierge's daily briefs.
  */
 export interface RoutineOwner {
   owner: string;

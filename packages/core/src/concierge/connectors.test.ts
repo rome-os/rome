@@ -78,7 +78,7 @@ describe("agentViewOf", () => {
       watch: { state: "unsupported" },
     },
   };
-  const rules = { digestTimes: ["09:00"], quietHours: null } as never;
+  const rules = { quietHours: null };
 
   it("leaves out what only a client needs, and the watch catalog", () => {
     expect(agentViewOf({ connectors: [github, gmail], rules })).toEqual({

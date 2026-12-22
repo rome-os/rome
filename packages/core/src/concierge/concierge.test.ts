@@ -7,7 +7,7 @@ import { assertWidgetAlone } from "../webchat/widget-message.js";
 import { withAskingDevice } from "../connections/device/live-route.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
-import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
+import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP } from "./service.js";
 import type {
   Account,
   AgentTurnFinishedEvent,
@@ -7116,8 +7116,6 @@ describe("Concierge events", () => {
     expect(s.backendTurns[0].prompt).toContain('changes="turn_end:completed by=system"');
     expect(s.backendTurns[0].prompt).toContain("answer:\nCI passed on PR #7.");
     expect(s.backendTurns[0].prompt).not.toContain("quiet=");
-    // The digest lists no such run.
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 
   it("tells a turn whose conclusion has nothing to report too, and keeps its result waiting for the report", async () => {
@@ -7135,19 +7133,6 @@ describe("Concierge events", () => {
     await rs.advanceTimersByTimeAsync(2_000);
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain('changes="turn_end:completed by=system"');
-  });
-
-  it("keeps a digest's no-response notes until a digest that lists them runs to its end", async () => {
-    const s = setup();
-    const unanswered = await s.makeTaskRow({ title: "Pick a seat", chatId: CONCIERGE_CHAT });
-    await s.taskRepo.markWaitExpired(unanswered!.id, new Date(Date.now() - 2 * 86_400_000));
-    // A digest turn that failed marked nothing: the next digest reads the same notes.
-    const first = await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian");
-    const again = await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian");
-    expect(again).toEqual(first);
-    expect(first.text).toContain(`<ended_no_response task="${unanswered!.id}"`);
-    await s.service.markTaskNotesListed(again);
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 
   it("takes a task with its chat when the chat is deleted, and tells no one of a task that is gone", async () => {
@@ -7340,7 +7325,6 @@ describe("Concierge pushes", () => {
   const quietNow = (s: ReturnType<typeof setup>, owner = "guardian") =>
     s.service.attachFollowing({
       rules: async () => ({
-        digestTimes: ["09:00"],
         quietHours: { start: hhmm(Date.now() - 3_600_000), end: hhmm(Date.now() + 3_600_000) },
       }),
       quietUntil: async (_at: number, asked: string) =>
@@ -9016,31 +9000,6 @@ describe("Concierge chats", () => {
         '<concierge_chat_retired name="Calendar" how="deleted" follows="0" tasks="2"/>',
       );
     });
-  });
-
-  it("flags in the digest a task still waiting on a check it scheduled three times", async () => {
-    const s = setup({ startEvents: false });
-    const often = await s.makeTaskRow({ title: "CI run", chatId: CONCIERGE_CHAT });
-    const once = await s.makeTaskRow({ title: "Reply", chatId: CONCIERGE_CHAT });
-    s.tasks.attachFacts({
-      now: () => Date.now(),
-      running: () => false,
-      openWaits: async () => new Map(),
-      reportPending: () => [],
-      laterOf: async (ids) => new Map(ids.map((id) => [id, Date.now() + 60_000])),
-    });
-    s.deps.checks = {
-      timesScheduled: async () =>
-        new Map([
-          [often.id, POSTPONED_CHECKS],
-          [once.id, 1],
-        ]),
-    } as never;
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe(
-      `<task_review>\n<check_postponed task="${often.id}" title="CI run" checks="3"/>\n</task_review>`,
-    );
-    s.deps.checks = { timesScheduled: async () => new Map() } as never;
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 });
 
@@ -12156,7 +12115,6 @@ describe("scheduled tasks", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain(`<task chat_id="${taskId}"`);
     expect(s.backendTurns[0].prompt).toContain("report: when_it_matters");
-    expect((await s.service.digestTaskNotes(CONCIERGE_CHAT, "guardian")).text).toBe("");
   });
 
   it("gives an every-run task's event no report line", async () => {

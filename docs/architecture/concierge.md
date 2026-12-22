@@ -1,6 +1,6 @@
 # Concierge
 
-How each person's Concierge talks with them in several [Concierge chats](../domains/chats.md#concierge-chat), hands work to [task chats](../domains/chats.md#task-chat), and sends each result, alert and digest to the chat that should hear it. What the Concierge follows, and how an event reaches it, is in [Concierge following](concierge-following.md). Why there is one Concierge with several chats is in the [ADR](../adrs/one-concierge-with-several-chats.md), and why each person has their own in [a Concierge for each person](../adrs/a-concierge-for-each-person.md).
+How each person's Concierge talks with them in several [Concierge chats](../domains/chats.md#concierge-chat), hands work to [task chats](../domains/chats.md#task-chat), and sends each result and alert to the chat that should hear it. What the Concierge follows, and how an event reaches it, is in [Concierge following](concierge-following.md). Why there is one Concierge with several chats is in the [ADR](../adrs/one-concierge-with-several-chats.md), and why each person has their own in [a Concierge for each person](../adrs/a-concierge-for-each-person.md).
 
 ## Flow
 
@@ -10,21 +10,20 @@ flowchart LR
         Memory["Memory<br/><i>every owner's</i>"]
         Follows["Follows<br/><i>each names one chat</i>"]
         Tasks["Task list<br/><i>each row names one chat</i>"]
-        Rules["Digest times, quiet hours, time zone"]
+        Rules["Brief times, quiet hours, time zone"]
     end
     Main["Main chat"]
     Topic["Topic chat"]
     TaskChat["Task chat"]
     Events["Followed events"]
-    Digest["Digest"]
+    Brief["Daily brief"]
 
     Main -- starts --> TaskChat
     Topic -- starts --> TaskChat
     TaskChat -- result, question, approval --> Topic
     Events -- important --> Topic
     Events -- important --> Main
-    Digest -- its own items --> Topic
-    Digest -- its own items --> Main
+    Brief --> Main
     Main -. reads, writes .-> Shared
     Topic -. reads, writes .-> Shared
 
@@ -38,7 +37,7 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 
 ### One Concierge, many chats
 
-- **Every Concierge chat of one owner is the same Concierge.** Follows, the task list, digest times, quiet hours and time zone exist once per owner, and any of that owner's chats reads and changes them. Nothing about them is kept per chat except the chat each follow and each task row reports to. Memory exists once for every owner.
+- **Every Concierge chat of one owner is the same Concierge.** Follows, the task list, brief times, quiet hours and time zone exist once per owner, and any of that owner's chats reads and changes them. Nothing about them is kept per chat except the chat each follow and each task row reports to. Memory exists once for every owner.
 - **Each Concierge chat has its own transcript and its own agent session.** What is said in one chat is never in another chat's context. The Concierge reads another of its owner's Concierge chats only through its chat-reading tool, when a question needs it.
 - **A rule written for "the Concierge chat" holds in every Concierge chat,** unless it names the main chat. No path checks for the main chat's id to decide behaviour another Concierge chat should share, such as quota failover or the model a resumed session restores.
 - **A Concierge chat's session carries what was agreed across a renewal.** When its setup changes, or a turn ends with its context past the limit, the retired session writes a [handoff](../concepts/sessions.md#handoff) for the next one, and the open tasks come from the task list, not from the handoff.
@@ -71,7 +70,7 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 - **Each Concierge chat keeps its own [instructions](../domains/chats.md#chat-instructions).** They sit on the chat's row (`rome_sessions.chat_instructions`, JSON: notes and at most 20 decisions), for the main chat and topic chats alike, and change through the repository with a conditional write, so a change made meanwhile is never overwritten. The Concierge records them with `topic_update` (`notes`, `addDecisions`, `removeDecisions`), which changes them only in a turn a team member's own message started, the guardian's or a member's in any Concierge chat, whatever a decision's scope, never a task event's, a community account's or a stranger's (a loopback turn on the guardian's seat only in the guardian's own chats and chats on connections), and reads them in a sticky `<chat_instructions>` header that comes again only when they change. A task chat gets the instructions of the chat it was started from through the agent context's `chatInstructions` hook, in its system prompt when its session opens; Rome remembers what each task read, and the next `chat_send` after a change carries the new instructions. When the owner hands over a class of decisions by pointing at the case at hand, the Concierge reads the class from that case, records it and says in one line what it took it to cover, rather than asking first. Memory stays for facts about the owner. The chat settings API (`/api/concierge/chats/:chatId/settings`), for the main chat and topic chats alike, answers `notes`, `decisions`, `canEdit`, whether the caller edits the chat's settings at all, which everyone on the team does ([chat settings](../domains/chats.md#chat-settings); `canChangeInstructions` carries the same for older app builds), and `owner`, the owner's name on a chat that is not the caller's, and takes `notes` with `expectedNotes`, the notes as the client read them (409 `conflict` when they changed since), and `removeDecisions`. The main chat's working folders sit on the same row as a topic chat's, and `topic_update` changes them in either; only the main chat's name stays.
 - **Code says when an open question is due a follow-up.** Each Concierge turn's header carries `<follow_up_due>` with every task of the chat that waits on the owner, unless one of the chat's last six messages names the task or shows its card. The Concierge ends a message about something else with one line about one of them.
 - **A Concierge chat's task panel shows that chat's rows only,** the main chat's included. There is no view of every chat's rows. A row shows on the main chat's panel while its chat is archived or deleted, and the row itself never moves.
-- **A Concierge turn's chat is decided when it is sent, in one place.** Alerts, digests, task events, recoveries and the wake-ups of `defer` all pass through it, and a chat that is archived or gone resolves to the main chat, so nothing waits on a chat the guardian closed and nothing stored is rewritten when one closes. A chat that never had a turn gets its runtime first, after the same quota check a message makes. A turn runs in its chat's current session, whichever session asked for it, so a wake-up set in a session since renewed still wakes its chat.
+- **A Concierge turn's chat is decided when it is sent, in one place.** Alerts, briefs, task events, recoveries and the wake-ups of `defer` all pass through it, and a chat that is archived or gone resolves to the main chat, so nothing waits on a chat the guardian closed and nothing stored is rewritten when one closes. A chat that never had a turn gets its runtime first, after the same quota check a message makes. A turn runs in its chat's current session, whichever session asked for it, so a wake-up set in a session since renewed still wakes its chat.
 - **Whatever is left to do or look at later is the Concierge's to come back to.** It sets a check with `defer`, at a time or on an event, rather than asking the owner to remind it. This includes a time its own answer names within a day when Rome can read what settles the question. It sets one check per question and mentions it in that answer.
 - **A check the Concierge schedules belongs to its chat, and to its task when it names one.** The chat shows it until it wakes, and its owner can cancel it there. The task is later until then, and stopping or archiving the task cancels its checks. A check that waits for an event says what it waits for and has a deadline, and wakes the chat then if the event never came. The Concierge's agent policy asks for both. Another agent's event wait takes neither. A check whose time passed while Rome was down wakes its chat when Rome starts.
 - **A task's news is delivered once.** A Concierge turn that ran to its end with it settles it, and the Concierge owes no row write, since Rome keeps the status. A turn that did not run is tried again, and one its owner stopped is not.
@@ -79,10 +78,10 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 - **A task's schedule sends its brief into the task's own task chat, never into a Concierge chat,** and wakes no Concierge turn to do it. The run reports as a turn the Concierge started, or, when the task reports only when it matters, as a scheduled run. A task has one schedule, its next run is the task's check, and anything that cancels the task's checks removes it. Recurring work the owner asks of a task chat becomes that task's schedule, which the Concierge sets: a task chat sets up no routine or schedule for it, says the wish to the Concierge in a recurring line, and keeps only the checks it defers for its own work. [ADR](../adrs/scheduled-tasks.md)
 - **Telling the owner something at a later time is the Concierge's, never a task's,** and it picks by whether that time needs work. Words alone are a check the Concierge sets with `defer`, naming no task, whose wake-up it tells: once at a time, or with `every` at a local time every day or on some weekdays until it is deleted, from the chat's check list or the Routines page. Work to do at a time is a scheduled task. A wake-up that needs work starts a task, as a request does. A task chat sets none up: it says in its answer what to tell and when, and the Concierge sets it. [ADR](../adrs/scheduled-tasks.md) A task chat's own checks, such as looking at CI again in a few minutes, stay its own, since their wake-up turns reach the Concierge as any turn's end does.
 - **Only a task chat's own turns write in it.** A message that a routine, an app or another chat sends there starts no turn, so the Concierge would never hear of it. Rome refuses such a send, refuses to create or change a routine whose `system:send_message` names a task chat, and keeps a task chat's routine from changing to an action that names no chat, such as `system:summon`, whose run could send anywhere. Each refusal says how to tell the owner later instead.
-- **News that needs no word wakes no turn.** A scheduled run of a task chat that finished with no question, approval or error goes with the next delivery, or into the next digest, never into a turn of its own.
+- **News that needs no word wakes no turn.** A scheduled run of a task chat that finished with no question, approval or error goes with the next delivery, never into a turn of its own.
 - **One chat's failed delivery never holds back another's.** Each chat's turn is kept owed and tried again on its own.
 - **One delivery is one Concierge turn per chat.** A batch of important items or task events that spans chats becomes one turn in each, and each turn counts against the hourly cap of important turns.
-- **Each chat gets the digest of its own follows,** as one turn listing only its items. A chat with nothing new gets none, and the main chat gets an empty one when nothing is new anywhere. A chat's items are marked delivered only after its own turn ran to its end. [ADR](../adrs/digest-to-the-chat-its-follow-reports-to.md)
+- **The [daily brief](concierge-briefs.md) goes to the main chat,** whichever chats the follows report to.
 
 ### The main chat stays
 
@@ -102,7 +101,7 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 - **Triage runs once per batch for each owner,** with that owner's follows, what that owner was told recently and that owner's time zone. Two owners who follow the same thing each hear its events, and the subscription at the source stays while anyone follows it.
 - **Each person's follows, rules and time zone are read and written only through their own Concierge,** never through the generic settings.
 - **An event already queued for an owner stays theirs,** even after they stop following its target, and reaches their own main chat.
-- **Quiet hours, the hourly cap of important turns and the digest are each owner's own.** A visitor's digest comes at their times in their own zone, and follows it when it changes. The guardian's follows the guardian's zone, as every floating routine does. One owner's quiet hours never hold another's alerts.
+- **Quiet hours, the hourly cap of important turns and the daily brief are each owner's own.** A visitor's brief comes at their times in their own zone, and follows it when it changes. The guardian's follows the guardian's zone, as every floating routine does. One owner's quiet hours never hold another's alerts.
 - **A Concierge turn acts only within its owner's Concierge:** the chats, task chats, rows and follows its tools reach are that owner's.
 
 ### On a connection
@@ -116,7 +115,7 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 
 ### What each turn may do
 
-- **Each turn runs with the tools of its [tier](../design/access.md), checked when a tool runs.** A turn that the guardian or a member started, or that Rome started for its owner, has every tool. A turn that a community account started, or that something from outside started (a mail alert, a digest, a brief, or what an app or another agent sent that is not the owner's own setup), has limited tools. The session is one for the chat, so its turns of different tiers share what was said, and each turn opens with `<turn_tier>` when its tools are limited. The prompt tells the Concierge to answer such a turn only from what it read itself. A limited turn's provider tools are refused before each call by a PreToolUse hook on Claude, and on Codex the turn starts `untrusted` in a read-only sandbox with no network, so every command asks, and Rome declines. A limited turn may call only its tier's list of Rome's own tools, checked in one place before any of them runs, and a refusal names nothing. Those it may call read only the tasks its own chat started, and the list of actions it may call is its tier's too.
+- **Each turn runs with the tools of its [tier](../design/access.md), checked when a tool runs.** A turn that the guardian or a member started, or that Rome started for its owner, has every tool. A turn that a community account started, or that something from outside started (a mail alert, a brief, or what an app or another agent sent that is not the owner's own setup), has limited tools. The session is one for the chat, so its turns of different tiers share what was said, and each turn opens with `<turn_tier>` when its tools are limited. The prompt tells the Concierge to answer such a turn only from what it read itself. A limited turn's provider tools are refused before each call by a PreToolUse hook on Claude, and on Codex the turn starts `untrusted` in a read-only sandbox with no network, so every command asks, and Rome declines. A limited turn may call only its tier's list of Rome's own tools, checked in one place before any of them runs, and a refusal names nothing. Those it may call read only the tasks its own chat started, and the list of actions it may call is its tier's too.
 
 | Tool | Team or Rome turn | Community turn | Event turn |
 | --- | --- | --- | --- |

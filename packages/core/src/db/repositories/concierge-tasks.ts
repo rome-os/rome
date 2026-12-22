@@ -1360,27 +1360,6 @@ export class ConciergeTasksRepository {
     if (cleared.length > 0) await this.announce(id, "refresh");
   }
 
-  /** The tasks of `taskIds` that ended for no response and no digest listed yet. */
-  async noResponseUnlisted(taskIds: readonly string[]): Promise<string[]> {
-    if (taskIds.length === 0) return [];
-    const rows = await this.db
-      .select({ id: taskChats.sessionId })
-      .from(taskChats)
-      .where(
-        and(inArray(taskChats.sessionId, [...taskIds]), eq(taskChats.noResponseUnlisted, true)),
-      );
-    return rows.map((row) => row.id);
-  }
-
-  /** Tasks `taskIds` were listed in a digest that ran to its end, as ended for no response. */
-  async markNoResponseListed(taskIds: readonly string[]): Promise<void> {
-    if (taskIds.length === 0) return;
-    await this.db
-      .update(taskChats)
-      .set({ noResponseUnlisted: false })
-      .where(inArray(taskChats.sessionId, [...taskIds]));
-  }
-
   /** Settles only the expired wait version actually published, not a newer unanswered question. */
   async markNoResponseVersionListed(id: string, version: number): Promise<void> {
     await this.db

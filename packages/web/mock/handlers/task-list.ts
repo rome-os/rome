@@ -167,8 +167,8 @@ function fixture(): TaskListParts {
         label: "GitHub",
         target: "rome-os/rome",
         state: "active",
-        digestTimes: ["09:00", "18:00"],
-        nextAt: now + 4 * HOUR,
+        digestTimes: [],
+        nextAt: null,
       },
       {
         kind: "follow",
@@ -176,8 +176,8 @@ function fixture(): TaskListParts {
         label: "Gmail",
         target: "billing@acme.example",
         state: "active",
-        digestTimes: ["09:00", "18:00"],
-        nextAt: now + 4 * HOUR,
+        digestTimes: [],
+        nextAt: null,
       },
     ],
     routines: [

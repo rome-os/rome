@@ -28,7 +28,6 @@ import { buildTestDeps } from "../../test/helpers.js";
 import type { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { routinesRoutes } from "./routines.js";
 import { approvalWaits } from "../../test/open-waits.js";
-import { CONCIERGE_DIGEST_ACTION } from "../../concierge/following.js";
 import { CONCIERGE_FOLLOW_ACTION } from "../../concierge/service-follows.js";
 import { CONCIERGE_TASK_RUN_ACTION } from "../../concierge/task-schedule.js";
 import { chatTaskListRoutes } from "./task-list.js";
@@ -807,19 +806,6 @@ describe("/chats/:chatId/tasks", () => {
         trigger: { type: "event-bus", eventName: "github.push" },
         actionName: CONCIERGE_FOLLOW_ACTION,
         args: { source: "github" },
-        chatId: "concierge",
-      });
-      await routines.create({
-        name: "Digest",
-        trigger: {
-          type: "schedule",
-          localTime: "18:00",
-          tzid: "UTC",
-          tzMode: "fixed",
-          rrule: "FREQ=DAILY",
-        },
-        actionName: CONCIERGE_DIGEST_ACTION,
-        args: {},
         chatId: "concierge",
       });
       await routines.create({

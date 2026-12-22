@@ -146,10 +146,8 @@
         "waiting": "Waiting for {{what}}"
       },
       "follow": {
-        "digest": "Digest daily at {{times}}",
         "unavailable": "Not available",
-        "off": "Off",
-        "next": "next {{when}}"
+        "off": "Off"
       },
       "routine": {
         "paused": "Paused",

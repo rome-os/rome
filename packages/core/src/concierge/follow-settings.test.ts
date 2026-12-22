@@ -121,6 +121,7 @@ describe("the follow store", () => {
     });
 
   it("reads the older form until the first change, which writes the new one beside it", async () => {
+    const quietHours = { start: "22:00", end: "08:00" };
     const older = { digestTimes: ["08:00"], quietHours: null, follows: [mailbox()] };
     const values: Record<string, unknown> = { [CONCIERGE_FOLLOWING_SETTING_KEY]: older };
     const store = storeOf(values);
@@ -128,11 +129,11 @@ describe("the follow store", () => {
     expect(read.follows).toEqual(migrated(mailbox()));
     expect(values[FOLLOW_SETTINGS_KEY]).toBeUndefined();
 
-    await store.write({ ...read, digestTimes: ["07:00"] });
+    await store.write({ ...read, quietHours });
     expect(values[FOLLOW_SETTINGS_KEY]).toEqual(migrated(mailbox()));
     // An older Rome still finds its follows.
-    expect(values[CONCIERGE_FOLLOWING_SETTING_KEY]).toEqual({ ...older, digestTimes: ["07:00"] });
-    expect(await store.read()).toEqual({ ...read, digestTimes: ["07:00"] });
+    expect(values[CONCIERGE_FOLLOWING_SETTING_KEY]).toEqual({ ...older, quietHours });
+    expect(await store.read()).toEqual({ ...read, quietHours });
   });
 
   it("does not bring an unfollowed source back from the older form", async () => {

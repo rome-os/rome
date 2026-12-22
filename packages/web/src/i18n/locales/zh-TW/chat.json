@@ -146,10 +146,8 @@
         "waiting": "等待 {{what}}"
       },
       "follow": {
-        "digest": "每天 {{times}} 彙總",
         "unavailable": "不可用",
-        "off": "已關閉",
-        "next": "下次 {{when}}"
+        "off": "已關閉"
       },
       "routine": {
         "paused": "已暫停",
