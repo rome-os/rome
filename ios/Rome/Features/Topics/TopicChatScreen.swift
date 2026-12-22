@@ -136,6 +136,9 @@ struct TopicChatScreen: View {
         ), commentPrefill: Binding(
             get: { chatId.flatMap { workspace.commentPrefills[$0] } },
             set: { if let chatId { workspace.commentPrefills[chatId] = $0 } }
+        ), share: Binding(
+            get: { workspace.composerShares[chatId ?? draftKey] },
+            set: { workspace.composerShares[chatId ?? draftKey] = $0 }
         )) { composerFocused = true }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -175,11 +178,11 @@ struct TopicChatScreen: View {
             store?.start()
         }
         // A new topic chat is for typing: the field takes the keyboard once
-        // the page has slid in.
+        // the page has slid in. One that opened with a share shows it instead.
         .task(id: chatId == nil) {
             guard chatId == nil, !archived else { return }
             try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, chatId == nil else { return }
+            guard !Task.isCancelled, chatId == nil, draft.isEmpty, attachments.images.isEmpty, !attachments.isPreparing else { return }
             composerFocused = true
         }
         // A chat on a connection hears nothing live: its people speak on

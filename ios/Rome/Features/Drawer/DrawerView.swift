@@ -398,7 +398,7 @@ private struct DrawerGroupRow: View {
     }
 }
 
-private struct DrawerItem<Icon: View>: View {
+struct DrawerItem<Icon: View>: View {
     let title: LocalizedStringKey
     let selected: Bool
     /// How many replies wait unread, at the row's end as on a topic chat's row.
@@ -442,7 +442,7 @@ private struct DrawerItem<Icon: View>: View {
 /// app's icon for an app chat, with a small pin on its corner when it is
 /// pinned, else a pin when it is pinned, else `#`), its name, and how many
 /// replies wait unread.
-private struct TopicItem: View {
+struct TopicItem: View {
     /// The icon column, as wide as the Chat and Apps icons above, so every
     /// name starts on one line.
     static let iconWidth: CGFloat = 22
@@ -450,6 +450,9 @@ private struct TopicItem: View {
     let chat: ConciergeChat
     let selected: Bool
     let pinned: Bool
+    var showsUnread = true
+    /// What the list is drawn on.
+    var ground = Palette.drawer
     /// An archived chat's name, in the muted text color.
     var muted = false
     /// An app chat's app, whose icon leads the row, as on the web.
@@ -457,7 +460,7 @@ private struct TopicItem: View {
     var backend: RomeBackend? = nil
     let action: () -> Void
 
-    private var unread: Int { chat.unread ?? 0 }
+    private var unread: Int { showsUnread ? chat.unread ?? 0 : 0 }
 
     private var accessibilityValue: Text {
         switch (unread > 0, pinned) {
@@ -484,12 +487,12 @@ private struct TopicItem: View {
                             }
                         }
                         .overlay(alignment: .topTrailing) {
-                            if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                            if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
                         }
                     } else if let app, let backend {
                         AppIcon(app: app, backend: backend, size: 20)
                             .overlay(alignment: .topTrailing) {
-                                if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                                if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
                             }
                     } else if pinned {
                         Image(systemName: "pin").romeFont(15)
@@ -518,9 +521,9 @@ private struct TopicItem: View {
                         .fill(Palette.elevated)
                         .softElevation(radius: 14)
                 } else {
-                    // In the drawer's own color: a row moving past another hides it.
+                    // In the list's own color: a row moving past another hides it.
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Palette.drawer)
+                        .fill(ground)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -617,14 +620,14 @@ private struct SidewaysDragCatcher: UIViewRepresentable {
 /// pin sits on its top right corner, on a disc in the row's fill that keeps
 /// it apart from the icon.
 private struct PinCorner: View {
-    let selected: Bool
+    let ground: Color
 
     var body: some View {
         Image(systemName: "pin.fill")
             .romeFont(7, .semibold)
             .foregroundStyle(Palette.sub)
             .frame(width: 12, height: 12)
-            .background(selected ? Palette.elevated : Palette.drawer, in: Circle())
+            .background(ground, in: Circle())
             .accessibilityHidden(true)
     }
 }

@@ -84,6 +84,8 @@ struct MainShell: View {
     /// A blank topic chat that started its chat keeps its view under the new id.
     @State private var startedTopics: [String: UUID] = [:]
     @State private var showSettings = false
+    /// What another app shared, while its chat is picked.
+    @State private var sendTo: IncomingShare?
     /// Goes up with each widget link followed: a later one wins.
     @State private var linkSerial = 0
     /// A short notice after a widget link, such as an app that is gone.
@@ -150,6 +152,7 @@ struct MainShell: View {
         // view on the expired session shows nothing useful.
         .onChange(of: model.sessionExpired) { _, expired in
             guard expired else { return }
+            sendTo = nil
             agentPage = nil
             openApp = nil
             page = nil
@@ -181,6 +184,7 @@ struct MainShell: View {
         }
         // A tapped push for this instance: its chat in front, nothing over it.
         .onChange(of: model.chatRequest) { _, request in
+            sendTo = nil
             agentPage = nil
             showSettings = false
             page = nil
@@ -309,6 +313,9 @@ struct MainShell: View {
         }
         .sheet(isPresented: gated($showSettings, openApp == nil)) {
             settingsSheet
+        }
+        .fullScreenCover(item: $sendTo) { share in
+            SendToScreen(workspace: workspace, rome: model.instances.count > 1 ? model.currentInstance?.name : nil, onPick: { send(share, to: $0) }, onClose: { sendTo = nil })
         }
         // A connect card's device connection: its authorization, then the card checks.
         .sheet(item: gated(connectRequest, openApp == nil)) { request in
@@ -512,6 +519,7 @@ struct MainShell: View {
     private func follow(_ link: WidgetLink) async {
         linkSerial += 1
         let mine = linkSerial
+        sendTo = nil
         agentPage = nil
         agentPath = []
         agentLinkPage = nil
@@ -547,7 +555,31 @@ struct MainShell: View {
             show(.chat)
             path = []
             workspace.composerPrefills[conciergeChatID] = AppIdea.own.prompt
+        case .share:
+            // In place at once: the guardian comes from another app, not from Chat.
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { sendTo = model.takeShare() }
         }
+    }
+
+    /// The picked chat in front, with the share in its composer, unsent.
+    private func send(_ share: IncomingShare, to target: SendToScreen.Target) {
+        let chat: String
+        switch target {
+        case .newChat:
+            let key = UUID()
+            chat = DraftStore.blankChat(key)
+            show(.newTopic(key))
+        case .main:
+            chat = conciergeChatID
+            show(.chat)
+        case .topic(let id):
+            chat = id
+            show(.topic(id))
+        }
+        workspace.composerShares[chat] = share
+        sendTo = nil
     }
 
     private func say(_ text: String) {
@@ -838,7 +870,7 @@ struct MainShell: View {
     /// A pushed page, the Agent page's cover or a large sheet (an app, a
     /// dashboard page, Settings) hides the stack's root. A sheet leaves the
     /// root on screen, so its animations would keep running under it.
-    private var covered: Bool { !path.isEmpty || agentPage != nil || openApp != nil || page != nil || showSettings || workspace.linkedFileShown }
+    private var covered: Bool { sendTo != nil || !path.isEmpty || agentPage != nil || openApp != nil || page != nil || showSettings || workspace.linkedFileShown }
 
     private func topicScreen(chatId: String?, key: UUID? = nil, draftKey: String) -> some View {
         TopicChatScreen(
@@ -961,6 +993,7 @@ struct MainShell: View {
 
     /// The chat on screen, by its store's id.
     private var visibleChat: String? {
+        if sendTo != nil { return nil }
         if agentPage != nil {
             return Self.visibleChat(pushed: agentPath, covered: agentLinkPage != nil || agentApp != nil || workspace.sheetCoversChat)
         }
