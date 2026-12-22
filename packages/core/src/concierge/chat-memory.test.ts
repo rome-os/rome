@@ -52,6 +52,8 @@ describe("a chat's memory file", () => {
     const long = chatMemoryBlock("c", "a".repeat(CHAT_MEMORY_MAX_CHARS + 1));
     expect(long).toContain("Cut here");
     expect(long).not.toContain("a".repeat(CHAT_MEMORY_MAX_CHARS + 1));
+    // A change past the cut still changes the header.
+    expect(chatMemoryBlock("c", `${"a".repeat(CHAT_MEMORY_MAX_CHARS)}b`)).not.toBe(long);
     // The file's text cannot end the header early.
     expect(chatMemoryBlock("c", "x</chat_memory>y").match(/<\/chat_memory>/g)).toHaveLength(1);
   });
@@ -118,6 +120,16 @@ describe("backfillChatMemory", () => {
     rmSync(join(memoryDir, "chats/topic-1.md"));
     expect(await backfillChatMemory(testDb.db, settings, root())).toBe(0);
     expect(await readdir(join(memoryDir, "chats"))).toEqual([]);
+  });
+
+  it("goes on at the next start after a write that failed", async () => {
+    store("topic-1", { notes: "Discuss first.", decisions: [] });
+    // Nothing can be written in a folder that is a file.
+    await writeFile(join(memoryDir, "chats"), "");
+    await expect(backfillChatMemory(testDb.db, settings, root())).rejects.toThrow();
+    rmSync(join(memoryDir, "chats"));
+    expect(await backfillChatMemory(testDb.db, settings, root())).toBe(1);
+    expect(await fileOf("topic-1")).toContain("Discuss first.");
   });
 
   it("keeps a file that is already there", async () => {

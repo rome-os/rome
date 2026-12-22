@@ -35,7 +35,7 @@ export function memoryOfInstructions(name: string, stored: StoredChatInstruction
   return `${[`# ${name}`, stored.notes, decisions.join("\n")].filter(Boolean).join("\n\n")}\n`;
 }
 
-/** Answers how many files it wrote. A failure leaves the rest for the next start. */
+/** Answers how many files it wrote. Throws on a failure, and the next run goes on from there. */
 export async function backfillChatMemory(
   db: DrizzleDb,
   settings: Pick<SettingsRepository, "get" | "set">,

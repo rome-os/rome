@@ -2978,12 +2978,17 @@ describe("AgentRunner", () => {
       await run("two");
       header = "<connections/>";
       await run("three");
+      // An input that waited in the queue holds the block as it was when it
+      // was sent: the one read as its turn starts holds.
+      await run("<connections>\n- github · GitHub · working\n</connections>\n\nfour");
 
-      expect(asked).toEqual(["core:test-main", "core:test-main", "core:test-main"]);
+      expect(asked).toEqual(Array(4).fill("core:test-main"));
       expect(prompts[0]).not.toContain("<connections");
       expect(prompts[1]).toContain("- github · GitHub · working");
       expect(prompts[2]).not.toContain("<connections");
       expect(prompts[3]).toContain("<connections/>");
+      expect(prompts[4]).toContain("four");
+      expect(prompts[4]).not.toContain("<connections");
       await manager.shutdown();
     });
 

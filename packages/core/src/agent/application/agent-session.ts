@@ -4607,6 +4607,10 @@ class AgentSessionImpl implements AgentSession {
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {
+        // The headers read as the turn starts, unchanged ones included.
+        const readNow = new Set(
+          withoutRepeatedHeaders(settingsOpening, stickyHeaders, new Map()).headers.keys(),
+        );
         const openingKept = settingsOpening
           ? withoutRepeatedHeaders(settingsOpening, stickyHeaders, this.sentHeaders)
           : null;
@@ -4615,6 +4619,7 @@ class AgentSessionImpl implements AgentSession {
           userPrompt,
           stickyHeaders,
           openingKept?.headers ?? this.sentHeaders,
+          readNow,
         );
         userPrompt = kept.prompt;
         sink.sentHeaders = kept.headers;

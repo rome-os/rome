@@ -14,5 +14,10 @@ export const STICKY_HEADERS: readonly string[] = [
   "workspace_context",
 ];
 
+/** The headers a turn opens with, one after the other, or null for none. */
+export function joinHeaders(headers: readonly (string | null)[]): string | null {
+  return headers.filter((header) => header !== null).join("\n") || null;
+}
+
 /** The workspace header of an input sent with nothing open in the workspace. */
 export const EMPTY_WORKSPACE_CONTEXT = "<workspace_context/>";

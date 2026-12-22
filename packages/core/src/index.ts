@@ -2,7 +2,7 @@ import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
-import { STICKY_HEADERS } from "./core/sticky-headers.js";
+import { joinHeaders, STICKY_HEADERS } from "./core/sticky-headers.js";
 import { readConnectionsHeader, registryServices } from "./core/connections-header.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
@@ -1873,7 +1873,7 @@ async function main() {
           agentName === CONCIERGE_AGENT_ID ||
           agentName === "concierge" ||
           isCoreMainAgentId(agentName)
-            ? readConnectionsHeader({
+            ? await readConnectionsHeader({
                 connections: () => registryServices(connectionRegistry),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
@@ -1894,7 +1894,7 @@ async function main() {
         // A task's every turn opens with its chat's memory, one Rome starts
         // itself, such as a scheduled run, included.
         const memory = await concierge.taskChatMemoryHeader(romeSessionId).catch(() => null);
-        return [connections, memory].filter(Boolean).join("\n") || null;
+        return joinHeaders([connections, memory]);
       },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
@@ -3252,8 +3252,9 @@ async function main() {
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
   // Instructions chats kept on their rows move to their memory files, before
-  // any chat runs (src/concierge/chat-memory-backfill.ts).
-  await backfillChatMemory(db, settingsRepo).catch(logStepFailure("chat memory backfill failed"));
+  // any chat runs (src/concierge/chat-memory-backfill.ts). A failure stops the
+  // start, as a chat would otherwise run without what its team told it.
+  await backfillChatMemory(db, settingsRepo);
   // A voice terms list left off from when it was off by default turns on once,
   // before Dream or Memory can write it (src/voice-input/voice-terms.ts).
   await turnVoiceTermsOnOnce(settingsRepo);

@@ -265,13 +265,16 @@ export type SentHeaders = ReadonlyMap<string, string>;
  * thread already read: a block named in `names` that starts the prompt,
  * either one self-closing tag on its own line (`<concierge_chat … />`) or an
  * element to its closing tag (`<workspace_context>…</workspace_context>`).
- * Only the run of such blocks at the very start counts. Returns the prompt and
- * the headers the thread will have read once it reads it.
+ * Only the run of such blocks at the very start counts. A block named in
+ * `replaced` goes whatever it says: Rome read it again when the turn started,
+ * and a prompt that waited in the queue holds an older copy. Returns the prompt
+ * and the headers the thread will have read once it reads it.
  */
 export function withoutRepeatedHeaders(
   prompt: string,
   names: readonly string[],
   sent: SentHeaders,
+  replaced: ReadonlySet<string> = new Set(),
 ): { prompt: string; headers: Map<string, string> } {
   const headers = new Map(sent);
   const kept: string[] = [];
@@ -292,8 +295,10 @@ export function withoutRepeatedHeaders(
       end = close + name.length + 3;
     }
     const block = trimmed.slice(0, end);
-    if (sent.get(name) !== block) kept.push(block);
-    headers.set(name, block);
+    if (!replaced.has(name)) {
+      if (sent.get(name) !== block) kept.push(block);
+      headers.set(name, block);
+    }
     rest = trimmed.slice(end);
   }
   if (rest === prompt) return { prompt, headers };

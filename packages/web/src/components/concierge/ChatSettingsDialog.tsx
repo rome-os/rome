@@ -150,6 +150,7 @@ export function ChatSettingsDialog({
     setCanEdit(true);
     setError(null);
     setPickerOpen(false);
+    setMemory(undefined);
     setModel(null);
     setReadModel(undefined);
     getSession(chatId)
@@ -484,9 +485,9 @@ export function ChatSettingsDialog({
               >
                 {memory.content}
               </div>
-            ) : (
+            ) : loaded ? (
               <p className="text-ui text-subtle-foreground">{t("chatSettings.noMemory")}</p>
-            )}
+            ) : null}
           </section>
           {error ? (
             <p id={errorId} role="alert" className="text-ui text-destructive-fg">

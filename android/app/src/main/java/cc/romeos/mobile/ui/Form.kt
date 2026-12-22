@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.sp
 internal val RowTitle @Composable get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp)
 internal val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
 
-/** A header over a section, as a grouped list has it; [part] is a part of a group, a size smaller. */
+/** A header over a section, as a grouped list has it. */
 @Composable
 internal fun SectionHeader(text: String) {
     Text(
@@ -59,7 +59,7 @@ internal fun SectionHeader(text: String) {
 /** The color of a group's card: the page's own, which the app's Settings set to theirs. */
 internal val LocalFormCard = compositionLocalOf<Color?> { null }
 
-/** One group of the page: its header, a rounded card of rows (none when [empty]), and a footer under it. */
+/** One group of the page: its header, a rounded card of rows, and a footer under it. */
 @Composable
 internal fun FormSection(
     header: String? = null,
@@ -68,15 +68,13 @@ internal fun FormSection(
 ) {
     header?.let { SectionHeader(it) }
     if (header == null) Spacer(Modifier.size(16.dp))
-    if (!empty) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(LocalFormCard.current ?: surfaceColors().elevated),
-            content = content,
-        )
-    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(LocalFormCard.current ?: surfaceColors().elevated),
+        content = content,
+    )
     footer()
 }
 

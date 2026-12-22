@@ -101,6 +101,13 @@ describe("ChatSettingsDialog", () => {
     expect(shownMemory()).toBeNull();
   });
 
+  it("does not call the memory empty when the settings fail to load", async () => {
+    rs.mocked(getChatSettings).mockRejectedValue(new Error("offline"));
+    render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
+    expect(await screen.findByText("Couldn't load the settings.")).toBeTruthy();
+    expect(screen.queryByText(/^Nothing saved for this chat yet/)).toBeNull();
+  });
+
   it("saves only what changed, and never the memory", async () => {
     const user = userEvent.setup();
     const onClose = rs.fn();

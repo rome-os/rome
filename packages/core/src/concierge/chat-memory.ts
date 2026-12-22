@@ -5,6 +5,7 @@
 // a resumed thread never reads its system prompt again.
 // docs/domains/chats.md#chat-memory
 
+import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createLogger } from "../logger.js";
@@ -61,16 +62,20 @@ const attr = (value: string) =>
  * The header a turn in Concierge chat `chatId`, or in a task started from it,
  * reads the chat's memory in. It is sticky (core/sticky-headers.ts): the
  * session leaves it out while it is unchanged, so a chat with none says so
- * with an empty block once.
+ * with an empty block once. A file too long to show whole carries a hash of
+ * all of it, so a change past the cut sends the header again.
  */
 export function chatMemoryBlock(chatId: string, text: string): string {
   const open = `<chat_memory chat="${attr(chatId)}" path="${chatMemoryPath(chatId)}"`;
   if (!text) return `${open}/>`;
   const chars = Array.from(text);
-  const shown =
-    chars.length > CHAT_MEMORY_MAX_CHARS
-      ? `${chars.slice(0, CHAT_MEMORY_MAX_CHARS).join("")}\n(Cut here: the file goes on. Read the rest there.)`
-      : text;
+  const cut = chars.length > CHAT_MEMORY_MAX_CHARS;
+  const shown = cut
+    ? `${chars.slice(0, CHAT_MEMORY_MAX_CHARS).join("")}\n(Cut here: the file goes on. Read the rest there.)`
+    : text;
+  const revision = cut
+    ? ` revision="${createHash("sha256").update(text).digest("hex").slice(0, 12)}"`
+    : "";
   // A closing tag in the file would end the header early.
-  return `${open}>\n${shown.replaceAll("</chat_memory", "&lt;/chat_memory")}\n</chat_memory>`;
+  return `${open}${revision}>\n${shown.replaceAll("</chat_memory", "&lt;/chat_memory")}\n</chat_memory>`;
 }
