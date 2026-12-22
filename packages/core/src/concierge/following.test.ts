@@ -22,6 +22,8 @@ import type { ConciergeService, DigestTaskNotes } from "./service.js";
 import type { Handler } from "../events/deliveries.js";
 import type { Event, EventData } from "../events/events.js";
 
+const DAY = 24 * 60 * 60_000;
+
 const repoTrigger = (type: string) => ({
   eventName: `provider:event:github.${type}`,
   filter: [{ field: "repository.full_name", equals: "{target}" }],
@@ -2929,6 +2931,22 @@ describe("always-on mail collector", () => {
       await rs.advanceTimersByTimeAsync(5 * 60_000);
       expect(s.triaged).toEqual([["m1"]]);
       expect(s.turns.join().match(/line for m1/g)).toHaveLength(1);
+      s.stop();
+    });
+
+    it("forgets an ignored mail after 30 days, even when nothing else came", async () => {
+      const s = setup(options);
+      await s.following().follow({ source: "google" });
+      await deliver(s, "noise");
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      await rs.advanceTimersByTimeAsync(29 * DAY);
+      await deliver(s, "noise");
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      expect(s.triaged).toEqual([["noise"]]);
+      await rs.advanceTimersByTimeAsync(DAY);
+      await deliver(s, "noise");
+      await rs.advanceTimersByTimeAsync(5 * 60_000);
+      expect(s.triaged).toEqual([["noise"], ["noise"]]);
       s.stop();
     });
 

@@ -1048,7 +1048,6 @@ export function startConciergeFollowing(
     for (const row of deps.items.waiting(MAX_ROWS_PER_BATCH)) {
       byOwner.set(row.ownerKey, [...(byOwner.get(row.ownerKey) ?? []), row]);
     }
-    deps.items.forgetTriaged(new Date(now() - KEEP_DELIVERED_MS));
     try {
       for (const [owner, rows] of byOwner) await triageFor(owner, rows);
     } finally {
@@ -2290,6 +2289,8 @@ export function startConciergeFollowing(
       owner: ownerOfFollow(follow),
     };
     const owner = ownerOfFollow(follow);
+    // Before the event is looked up, so one forgotten by now counts as new.
+    deps.items.forgetTriaged(new Date(event.at - KEEP_DELIVERED_MS));
     const queued = deps.items.receive(owner, event.id, { ...event }, new Date(event.at));
     outsideAction(() => batcher.arm());
     return queued ? { queued: event.kind } : { ignored: "already received" };
@@ -2480,7 +2481,6 @@ export function startConciergeFollowing(
     clearInterval(reconcileTimer);
     batcher.stop();
     delivery.stop();
-    service.attachFollowing(null);
   };
 }
 
