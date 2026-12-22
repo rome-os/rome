@@ -438,7 +438,7 @@ describe("a digest whose times fit no brief", () => {
     const manual = { type: "manual" } as const;
     const alone = setup();
     await alone.routines.update(await alone.digest("09:00"), { trigger: manual });
-    await alone.schedules.prepare([]);
+    await alone.schedules.prepare([{ owner: "guardian", existing: false }]);
     await alone.schedules.apply();
     expect((await daily(alone)).enabled).toBe(false);
     expect(await digestsLeft(alone)).toEqual([]);

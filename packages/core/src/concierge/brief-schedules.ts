@@ -136,9 +136,10 @@ export class ConciergeBriefSchedules {
       ownerZone: zone,
       old,
     };
-    // A row that runs at no time of day says nothing about when briefs should run.
+    if (!rows.length) return base;
+    // A row that runs at no time of day says nothing about when briefs should run, so none start.
     const scheduled = rows.filter((row) => (row.trigger as ScheduleTrigger).type === "schedule");
-    if (!scheduled.length) return base;
+    if (!scheduled.length) return { ...base, enabled: false };
     // Only the enabled rows count, or all of them when every one is paused.
     const enabled = scheduled.filter((row) => row.enabled);
     const counted = enabled.length ? enabled : scheduled;
