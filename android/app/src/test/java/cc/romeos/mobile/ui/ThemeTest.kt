@@ -6,28 +6,43 @@ import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ThemeTest {
+    private fun colors(dark: Boolean): RomeColors {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        return RomeColors(RuntimeEnvironment.getApplication().resources, dark)
+    }
+
     @Test fun raisedControlsStayAboveTheChatPage() {
-        for ((scheme, surfaces) in listOf(Light to LightSurfaces, Dark to DarkSurfaces)) {
-            val page = scheme.background
-            val glass = surfaces.glass.compositeOver(page)
+        for (colors in listOf(colors(dark = false), colors(dark = true))) {
+            val page = colors.scheme.background
+            val glass = colors.surfaces.glass.compositeOver(page)
             assertTrue(glass.luminance() > page.luminance())
-            assertTrue(surfaces.elevated.luminance() > page.luminance())
+            assertTrue(colors.surfaces.elevated.luminance() > page.luminance())
         }
     }
 
     @Test fun floatingControlsUseTheIosGlassAndAvatarColors() {
-        assertEquals(Color.White.copy(alpha = 0.78f), LightSurfaces.glass)
-        assertEquals(Color(0xFF1E1A17).copy(alpha = 0.80f), DarkSurfaces.glass)
-        assertEquals(Color.White, LightSurfaces.elevated)
-        assertEquals(Color(0xFF191513), DarkSurfaces.elevated)
+        val light = colors(dark = false).surfaces
+        val dark = colors(dark = true).surfaces
+        assertEquals(Color.White.copy(alpha = 0.78f), light.glass)
+        assertEquals(Color(0xFF1E1A17).copy(alpha = 0.80f), dark.glass)
+        assertEquals(Color.White, light.elevated)
+        assertEquals(Color(0xFF191513), dark.elevated)
     }
 
     @Test fun theChatPageStaysDistinctFromTheDrawerAndBubbles() {
-        assertTrue(LightDrawer.board.luminance() < Light.background.luminance())
-        assertTrue(Light.surfaceContainerHigh.luminance() < Light.background.luminance())
-        assertTrue(DarkDrawer.board.luminance() < Dark.background.luminance())
-        assertTrue(Dark.background.luminance() < Dark.surfaceContainerHigh.luminance())
+        val light = colors(dark = false)
+        val dark = colors(dark = true)
+        assertTrue(light.drawer.board.luminance() < light.scheme.background.luminance())
+        assertTrue(light.scheme.surfaceContainerHigh.luminance() < light.scheme.background.luminance())
+        assertTrue(dark.drawer.board.luminance() < dark.scheme.background.luminance())
+        assertTrue(dark.scheme.background.luminance() < dark.scheme.surfaceContainerHigh.luminance())
     }
 }

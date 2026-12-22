@@ -1,6 +1,9 @@
 package cc.romeos.mobile.ui
 
+import android.content.res.Resources
+import androidx.annotation.ColorRes
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
@@ -8,64 +11,115 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
+import cc.romeos.mobile.R
 
-// Rome's colors (ios/Rome/Design/Theme.swift `Palette`) laid on Material 3's roles.
-//
-// Each platform keeps its own copy of these colors, and nothing checks that the copies agree:
-// iOS `Palette` in ios/Rome/Design/Theme.swift, the web's Ember theme in
-// packages/web/src/lib/themes.ts, and this file. A color changed here changes in those two files
-// in the same PR, unless the PR says why Android keeps its own value. `background` is also
-// repeated as `page` in res/values/themes.xml and res/values-night/themes.xml.
-internal val Light = lightColorScheme(
-    primary = Color(0xFFD86F4C),
-    onPrimary = Color(0xFFFFFFFF),
+// Rome's colors laid on Material 3's roles. The values are in design/colors.json, which iOS reads
+// too. The build writes them as color resources, light and dark (`sharedColors` in
+// app/build.gradle.kts), so `R.color.fill` here is `Palette.fill` on iOS.
+
+private fun Resources.color(@ColorRes id: Int) = Color(getColor(id, null))
+
+/** Every color of one theme. [resources] picks the light or dark values, so [dark] must agree with its configuration. */
+@Immutable
+internal class RomeColors(resources: Resources, dark: Boolean) {
+    val scheme: ColorScheme = if (dark) darkScheme(resources) else lightScheme(resources)
+
+    val surfaces = SurfaceColors(
+        elevated = resources.color(R.color.elevated),
+        glass = resources.color(R.color.glass),
+        hair = resources.color(R.color.hair),
+        fill = resources.color(R.color.fill),
+        markFill = resources.color(R.color.markFill),
+        taskChip = resources.color(R.color.taskChip),
+        primarySoft = resources.color(R.color.primarySoft),
+        dangerSoft = resources.color(R.color.dangerSoft),
+        sheet = resources.color(R.color.sheet),
+        sheetScrim = resources.color(R.color.sheetScrim),
+        chartBar = resources.color(R.color.chartBar),
+    )
+
+    val status = StatusColors(
+        running = resources.color(R.color.running),
+        runningSoft = resources.color(R.color.runningSoft),
+        warning = resources.color(R.color.warning),
+        warningText = resources.color(R.color.warningText),
+        warnSoft = resources.color(R.color.warnSoft),
+        success = resources.color(R.color.success),
+        successSoft = resources.color(R.color.successSoft),
+    )
+
+    val drawer = DrawerColors(
+        board = resources.color(R.color.drawer),
+        field = resources.color(R.color.drawerField),
+        selected = resources.color(R.color.elevated),
+        hair = resources.color(R.color.hair),
+        shadow = resources.color(R.color.softShadow),
+        unread = resources.color(R.color.unread),
+    )
+
+    val settings = SettingsColors(
+        page = resources.color(R.color.secondaryPage),
+        card = resources.color(R.color.secondaryCard),
+        fill = resources.color(R.color.secondaryFill),
+    )
+}
+
+// The container colors written out here are Material's own: iOS draws nothing with them.
+private fun lightScheme(resources: Resources) = lightColorScheme(
+    primary = resources.color(R.color.primary),
+    onPrimary = Color.White,
     primaryContainer = Color(0xFFF6DED3),
     onPrimaryContainer = Color(0xFF5A2410),
-    secondaryContainer = Color(0xFFE8E1D7),
-    onSecondaryContainer = Color(0xFF1A130F),
-    // iOS `primaryText`: a link in a message.
-    tertiary = Color(0xFFB4532F),
-    background = Color(0xFFF4F3EF),
-    onBackground = Color(0xFF1A130F),
-    surface = Color(0xFFF4F3EF),
-    onSurface = Color(0xFF1A130F),
-    surfaceVariant = Color(0xFFEBE4DA),
-    onSurfaceVariant = Color(0xFF7A6857),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF1ECE5),
-    surfaceContainer = Color(0xFFEFE9E1),
-    surfaceContainerHigh = Color(0xFFEBE4DA),
-    surfaceContainerHighest = Color(0xFFE8E1D7),
-    outline = Color(0xFFA3968A),
-    outlineVariant = Color(0xFFE3DCD1),
-    error = Color(0xFFE0232B),
+    secondaryContainer = resources.color(R.color.fillStrong),
+    onSecondaryContainer = resources.color(R.color.fg),
+    tertiary = resources.color(R.color.primaryText),
+    background = resources.color(R.color.bg),
+    onBackground = resources.color(R.color.fg),
+    surface = resources.color(R.color.bg),
+    onSurface = resources.color(R.color.fg),
+    surfaceVariant = resources.color(R.color.bubble),
+    onSurfaceVariant = resources.color(R.color.sub),
+    surfaceContainerLowest = resources.color(R.color.elevated),
+    surfaceContainerLow = resources.color(R.color.pressed),
+    surfaceContainer = resources.color(R.color.fill),
+    surfaceContainerHigh = resources.color(R.color.bubble),
+    surfaceContainerHighest = resources.color(R.color.fillStrong),
+    outline = resources.color(R.color.faint),
+    outlineVariant = resources.color(R.color.drawerField),
+    error = resources.color(R.color.destructive),
 )
 
-internal val Dark = darkColorScheme(
-    primary = Color(0xFFD86F4C),
-    onPrimary = Color(0xFFFFFFFF),
+private fun darkScheme(resources: Resources) = darkColorScheme(
+    primary = resources.color(R.color.primary),
+    onPrimary = Color.White,
     primaryContainer = Color(0xFF4A2618),
-    onPrimaryContainer = Color(0xFFEE9A7C),
-    secondaryContainer = Color(0xFF2A2523),
-    onSecondaryContainer = Color(0xFFF4F3EF),
-    tertiary = Color(0xFFEE9A7C),
-    background = Color(0xFF0B0907),
-    onBackground = Color(0xFFF4F3EF),
-    surface = Color(0xFF0B0907),
-    onSurface = Color(0xFFF4F3EF),
-    surfaceVariant = Color(0xFF1C1916),
-    onSurfaceVariant = Color(0xFFB0A294),
-    surfaceContainerLowest = Color(0xFF050404),
-    surfaceContainerLow = Color(0xFF120F0D),
-    surfaceContainer = Color(0xFF191513),
-    surfaceContainerHigh = Color(0xFF1C1916),
-    surfaceContainerHighest = Color(0xFF272320),
-    outline = Color(0xFF80756B),
-    outlineVariant = Color(0xFF2A2523),
-    error = Color(0xFFFF6056),
+    onPrimaryContainer = resources.color(R.color.primaryText),
+    secondaryContainer = resources.color(R.color.fillStrong),
+    onSecondaryContainer = resources.color(R.color.fg),
+    tertiary = resources.color(R.color.primaryText),
+    background = resources.color(R.color.bg),
+    onBackground = resources.color(R.color.fg),
+    surface = resources.color(R.color.bg),
+    onSurface = resources.color(R.color.fg),
+    surfaceVariant = resources.color(R.color.bubble),
+    onSurfaceVariant = resources.color(R.color.sub),
+    surfaceContainerLowest = resources.color(R.color.drawer),
+    surfaceContainerLow = resources.color(R.color.sheet),
+    surfaceContainer = resources.color(R.color.elevated),
+    surfaceContainerHigh = resources.color(R.color.bubble),
+    surfaceContainerHighest = resources.color(R.color.fill),
+    outline = resources.color(R.color.faint),
+    outlineVariant = resources.color(R.color.fillStrong),
+    error = resources.color(R.color.destructive),
 )
+
+private val LocalRomeColors = staticCompositionLocalOf<RomeColors> { error("Rome's colors are read inside RomeTheme") }
 
 /** iOS Palette colors for surfaces that don't map to one Material role in both themes. */
 @Immutable
@@ -83,36 +137,9 @@ internal class SurfaceColors(
     val chartBar: Color,
 )
 
-internal val LightSurfaces = SurfaceColors(
-    elevated = Color.White,
-    glass = Color.White.copy(alpha = 0.78f),
-    hair = Light.onSurface.copy(alpha = 0.09f),
-    fill = Light.surfaceContainer,
-    markFill = Color.White,
-    taskChip = Light.onSurface.copy(alpha = 0.09f),
-    primarySoft = Light.primary.copy(alpha = 0.14f),
-    dangerSoft = Light.error.copy(alpha = 0.09f),
-    sheet = Light.background,
-    sheetScrim = Color.Black.copy(alpha = 0.20f),
-    chartBar = Color(0xFFE3DBCF),
-)
-
-internal val DarkSurfaces = SurfaceColors(
-    elevated = Dark.surfaceContainer,
-    glass = Color(0xFF1E1A17).copy(alpha = 0.80f),
-    hair = Color.White.copy(alpha = 0.08f),
-    fill = Dark.surfaceContainerHighest,
-    markFill = Color(0xFF4B433C),
-    taskChip = Color.White.copy(alpha = 0.12f),
-    primarySoft = Dark.primary.copy(alpha = 0.20f),
-    dangerSoft = Dark.error.copy(alpha = 0.14f),
-    sheet = Dark.surfaceContainerLow,
-    sheetScrim = Color.Black.copy(alpha = 0.45f),
-    chartBar = Color(0xFF45403B),
-)
-
 @Composable
-internal fun surfaceColors(): SurfaceColors = if (isSystemInDarkTheme()) DarkSurfaces else LightSurfaces
+@ReadOnlyComposable
+internal fun surfaceColors(): SurfaceColors = LocalRomeColors.current.surfaces
 
 /**
  * Rome's status hues, which Material 3 has no role for (iOS `Palette.running`, `warning`,
@@ -121,41 +148,26 @@ internal fun surfaceColors(): SurfaceColors = if (isSystemInDarkTheme()) DarkSur
 @Immutable
 class StatusColors(
     val running: Color,
+    val runningSoft: Color,
     val warning: Color,
     val warningText: Color,
+    val warnSoft: Color,
     val success: Color,
-    dark: Boolean,
-) {
-    val runningSoft = running.copy(alpha = if (dark) 0.16f else 0.10f)
-    val warnSoft = warning.copy(alpha = if (dark) 0.14f else 0.17f)
-    val successSoft = success.copy(alpha = if (dark) 0.14f else 0.12f)
-}
-
-private val LightStatus = StatusColors(
-    dark = false,
-    running = Color(0xFF0089ED),
-    warning = Color(0xFFE9AB2B),
-    warningText = Color(0xFF8A5600),
-    success = Color(0xFF5B7A4A),
-)
-private val DarkStatus = StatusColors(
-    dark = true,
-    running = Color(0xFF39A3FF),
-    warning = Color(0xFFF3B94C),
-    warningText = Color(0xFFF7C15F),
-    success = Color(0xFF4AC06C),
+    val successSoft: Color,
 )
 
 /** The status hues of the theme on screen, light or dark. */
-val LocalStatusColors = staticCompositionLocalOf { LightStatus }
+val LocalStatusColors = staticCompositionLocalOf<StatusColors> { error("Status colors are read inside RomeTheme") }
 
 /** Material 3 Expressive with Rome's colors: its components' current shapes and its springier motion. */
 @Composable
 fun RomeTheme(content: @Composable () -> Unit) {
+    val resources = LocalResources.current
     val dark = isSystemInDarkTheme()
-    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
+    val colors = remember(resources, LocalConfiguration.current) { RomeColors(resources, dark) }
+    CompositionLocalProvider(LocalRomeColors provides colors, LocalStatusColors provides colors.status) {
         MaterialExpressiveTheme(
-            colorScheme = if (dark) Dark else Light,
+            colorScheme = colors.scheme,
             motionScheme = MotionScheme.expressive(),
             content = content,
         )
@@ -176,26 +188,9 @@ class DrawerColors(
     val unread: Color,
 )
 
-internal val LightDrawer = DrawerColors(
-    board = Color(0xFFECE7DF),
-    field = Color(0xFFE3DCD1),
-    selected = LightSurfaces.elevated,
-    hair = LightSurfaces.hair,
-    shadow = Color(0x0F1A130F),
-    unread = Color(0xFFE80010),
-)
-
-internal val DarkDrawer = DrawerColors(
-    board = Color(0xFF050404),
-    field = Color(0xFF1E1A17),
-    selected = DarkSurfaces.elevated,
-    hair = DarkSurfaces.hair,
-    shadow = Color(0x4D000000),
-    unread = Color(0xFFE80010),
-)
-
 @Composable
-fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else LightDrawer
+@ReadOnlyComposable
+fun drawerColors(): DrawerColors = LocalRomeColors.current.drawer
 
 /**
  * The app's Settings and the pages it opens, as iOS draws a second-level page: its board
@@ -203,8 +198,6 @@ fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else Li
  */
 class SettingsColors(val page: Color, val card: Color, val fill: Color)
 
-private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color.White, fill = LightSurfaces.fill)
-private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623), fill = Color(0xFF3A3430))
-
 @Composable
-fun settingsColors(): SettingsColors = if (isSystemInDarkTheme()) DarkSettings else LightSettings
+@ReadOnlyComposable
+fun settingsColors(): SettingsColors = LocalRomeColors.current.settings

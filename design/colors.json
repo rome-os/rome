@@ -1,0 +1,104 @@
+{
+  "bg": { "light": "#F4F3EF", "dark": "#0B0907" },
+  "sheet": { "light": "#F4F3EF", "dark": "#120F0D" },
+  "elevated": { "light": "#FFFFFF", "dark": "#191513" },
+  "markFill": { "light": "#FFFFFF", "dark": "#4B433C" },
+  "bubble": { "light": "#EBE4DA", "dark": "#1C1916" },
+  "fill": { "light": "#EFE9E1", "dark": "#272320" },
+  "taskChip": {
+    "light": { "hex": "#1A130F", "alpha": 0.09 },
+    "dark": { "hex": "#FFFFFF", "alpha": 0.12 }
+  },
+  "fillStrong": { "light": "#E8E1D7", "dark": "#2A2523" },
+  "pressed": { "light": "#F1ECE5", "dark": "#221E1C" },
+  "drawer": { "light": "#ECE7DF", "dark": "#050404" },
+  "drawerField": { "light": "#E3DCD1", "dark": "#1E1A17" },
+  "secondaryPage": { "light": "#EBE8E2", "dark": "#1C1916" },
+  "secondaryCard": { "light": "#FFFFFF", "dark": "#2A2623" },
+  "secondaryFill": { "light": "#EFE9E1", "dark": "#3A3430" },
+  "segmentThumb": { "light": "#FFFFFF", "dark": "#5A524B" },
+  "fg": { "light": "#1A130F", "dark": "#F4F3EF" },
+  "sub": { "light": "#7A6857", "dark": "#B0A294" },
+  "faint": { "light": "#A3968A", "dark": "#80756B" },
+  "hair": {
+    "light": { "hex": "#1A130F", "alpha": 0.09 },
+    "dark": { "hex": "#FFFFFF", "alpha": 0.08 }
+  },
+  "glass": {
+    "light": { "hex": "#FFFFFF", "alpha": 0.78 },
+    "dark": { "hex": "#1E1A17", "alpha": 0.8 }
+  },
+  "grabber": {
+    "light": { "hex": "#1A130F", "alpha": 0.18 },
+    "dark": { "hex": "#FFFFFF", "alpha": 0.22 }
+  },
+  "scrim": {
+    "light": { "hex": "#1A130F", "alpha": 0.25 },
+    "dark": { "hex": "#000000", "alpha": 0.55 }
+  },
+  "sheetScrim": {
+    "light": { "hex": "#000000", "alpha": 0.2 },
+    "dark": { "hex": "#000000", "alpha": 0.45 }
+  },
+  "drawerPage": { "light": "#E4DED4", "dark": "#151210" },
+  "cardShadow": {
+    "light": { "hex": "#3C2814", "alpha": 0.16 },
+    "dark": { "hex": "#000000", "alpha": 0.5 }
+  },
+  "softShadow": {
+    "light": { "hex": "#1A130F", "alpha": 0.06 },
+    "dark": { "hex": "#000000", "alpha": 0.3 }
+  },
+  "avatarShadow": {
+    "light": { "hex": "#3C2814", "alpha": 0.18 },
+    "dark": { "hex": "#000000", "alpha": 0.35 }
+  },
+  "primary": { "light": "#D86F4C", "dark": "#D86F4C" },
+  "primaryIcon": { "light": "#D86F4C", "dark": "#E07C5A" },
+  "primarySoft": {
+    "light": { "hex": "#D86F4C", "alpha": 0.14 },
+    "dark": { "hex": "#D86F4C", "alpha": 0.2 }
+  },
+  "primaryText": { "light": "#B4532F", "dark": "#EE9A7C" },
+  "destructive": { "light": "#E0232B", "dark": "#FF6056" },
+  "unread": { "light": "#E80010", "dark": "#E80010" },
+  "dangerSoft": {
+    "light": { "hex": "#E0232B", "alpha": 0.09 },
+    "dark": { "hex": "#FF6056", "alpha": 0.14 }
+  },
+  "warning": { "light": "#E9AB2B", "dark": "#F3B94C" },
+  "warningText": { "light": "#8A5600", "dark": "#F7C15F" },
+  "warnSoft": {
+    "light": { "hex": "#E9AB2B", "alpha": 0.17 },
+    "dark": { "hex": "#F3B94C", "alpha": 0.14 }
+  },
+  "warnRing": {
+    "light": { "hex": "#E9AB2B", "alpha": 0.55 },
+    "dark": { "hex": "#F3B94C", "alpha": 0.45 }
+  },
+  "running": { "light": "#0089ED", "dark": "#39A3FF" },
+  "runningText": { "light": "#0069CA", "dark": "#58B0FF" },
+  "runningSoft": {
+    "light": { "hex": "#0089ED", "alpha": 0.1 },
+    "dark": { "hex": "#39A3FF", "alpha": 0.16 }
+  },
+  "success": { "light": "#5B7A4A", "dark": "#4AC06C" },
+  "chartBar": { "light": "#E3DBCF", "dark": "#45403B" },
+  "successSoft": {
+    "light": { "hex": "#5B7A4A", "alpha": 0.12 },
+    "dark": { "hex": "#4AC06C", "alpha": 0.14 }
+  },
+  "viewerButton": { "light": "#242424", "dark": "#242424" },
+  "viewerPill": { "light": "#2E2E2E", "dark": "#2E2E2E" },
+  "healthPink": { "light": "#FF2D55", "dark": "#FF375F" },
+  "stackAction": { "light": "#E2C79C", "dark": "#B39466" },
+  "stackSkill": { "light": "#B9784F", "dark": "#95583A" },
+  "stackStone": { "light": "#CBC2B4", "dark": "#3B342E" },
+  "stackGround": { "light": "#E7E1D7", "dark": "#16120F" },
+  "stackDusk": { "light": "#F0DCCB", "dark": "#1C1114" },
+  "stackWordmark": { "light": "#D9D1C4", "dark": "#28221E" },
+  "stackHorizon": {
+    "light": { "hex": "#1A130F", "alpha": 0.06 },
+    "dark": { "hex": "#F4F3EF", "alpha": 0.055 }
+  }
+}

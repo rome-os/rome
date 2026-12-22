@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -86,6 +88,50 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
     }
+}
+
+/**
+ * Writes the colors both native apps share (design/colors.json) as Android
+ * color resources, light in values/ and dark in values-night/.
+ */
+abstract class SharedColorsTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val colors = JsonSlurper().parse(source.get().asFile) as Map<*, *>
+        for ((mode, folder) in listOf("light" to "values", "dark" to "values-night")) {
+            val lines = colors.map { (name, pair) ->
+                "    <color name=\"$name\">${argb("$name.$mode", (pair as Map<*, *>)[mode])}</color>"
+            }
+            output.file("$folder/colors.xml").get().asFile.apply { parentFile.mkdirs() }
+                .writeText(lines.joinToString("\n", "<resources>\n", "\n</resources>\n"))
+        }
+    }
+
+    /** `"#F4F3EF"`, or `{ "hex": "#FFFFFF", "alpha": 0.78 }`, as Android's #AARRGGBB. */
+    private fun argb(at: String, shade: Any?): String {
+        val fields = shade as? Map<*, *> ?: mapOf("hex" to shade, "alpha" to 1)
+        val hex = fields["hex"] as? String
+        val alpha = (fields["alpha"] as? Number)?.toDouble()
+        require(hex != null && Regex("#[0-9A-Fa-f]{6}").matches(hex) && alpha != null && alpha in 0.0..1.0) {
+            "colors.json: $at must be \"#RRGGBB\" or { hex, alpha }, got $shade"
+        }
+        return "#%02X%s".format((alpha * 255 + 0.5).toInt(), hex.drop(1))
+    }
+}
+
+val sharedColors = tasks.register<SharedColorsTask>("sharedColors") {
+    source = rootProject.layout.projectDirectory.file("../design/colors.json")
+}
+
+androidComponents {
+    onVariants { it.sources.res?.addGeneratedSourceDirectory(sharedColors, SharedColorsTask::output) }
 }
 
 dependencies {
