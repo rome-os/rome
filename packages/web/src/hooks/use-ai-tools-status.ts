@@ -45,6 +45,18 @@ export function useApiProviders<T>() {
   });
 }
 
+/** Puts a saved provider's answer into the list, so its environment is there before the list is read again. */
+export function useKeepSavedApiProvider<C>() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (configured: C | null) =>
+      queryClient.setQueryData<{ configured?: C | null }>(API_PROVIDERS_QUERY_KEY, (list) =>
+        list ? { ...list, configured } : list,
+      ),
+    [queryClient],
+  );
+}
+
 /** The account's Rome credits. A failed read keeps the last known balance. */
 export function useRomeCredits(enabled: boolean) {
   return useQuery<RomeCreditsView | null>({

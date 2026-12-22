@@ -72,6 +72,7 @@ import {
   AI_TOOLS_REFETCH_MS,
   useAiToolsStatus,
   useApiProviders,
+  useKeepSavedApiProvider,
   useRereadAiTools,
   useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
@@ -836,6 +837,7 @@ export function AiToolsPanel({
     if (logoutProvider || removeAnthropicProviderOpen) setLogoutMovesExisting(true);
   }, [logoutProvider, removeAnthropicProviderOpen]);
   const reread = useRereadAiTools();
+  const keepSavedApiProvider = useKeepSavedApiProvider<AnthropicCompatibleConfiguredSummary>();
   const status = useAiToolsStatus<AiToolsStatus>();
   const toolStatus: AIToolStatusMap = {
     ...(status.data?.claude ? { claude: status.data.claude } : {}),
@@ -848,6 +850,10 @@ export function AiToolsPanel({
   const { data: apiProviders } = useApiProviders<ApiProviders>();
   const anthropicProviders = apiProviders?.providers ?? [];
   const configuredAnthropicProvider = configuredApiProvider(status.data, apiProviders);
+  // A save replaces the whole environment, so the editor waits until it has the current one.
+  const customEnvUnread =
+    configuredAnthropicProvider?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
+    configuredAnthropicProvider.env === undefined;
   const [pickedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
   const suggestedAnthropicProvider =
     configuredAnthropicProvider?.provider || anthropicProviders[0]?.id || "";
@@ -1048,6 +1054,10 @@ export function AiToolsPanel({
           await getApiErrorMessage(res, t("aiTools.otherProviders.saveFailedFallback")),
         );
       }
+      const data = (await res.json()) as {
+        configured?: AnthropicCompatibleConfiguredSummary | null;
+      };
+      keepSavedApiProvider(data.configured ?? null);
       setAnthropicApiKey("");
       await reread();
       closeAnthropicProviderDialog();
@@ -1268,6 +1278,7 @@ export function AiToolsPanel({
                   <Button
                     variant="outline"
                     className={AI_TOOL_ACTION_BUTTON_CLASS}
+                    disabled={customEnvUnread}
                     onClick={openAnthropicProviderDialog}
                   >
                     {t("aiTools.otherProviders.changeProvider")}

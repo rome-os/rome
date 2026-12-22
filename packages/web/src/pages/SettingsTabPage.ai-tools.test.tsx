@@ -947,6 +947,72 @@ describe("AI Tools provider presentation", () => {
     });
   });
 
+  it("edits the environment just saved when the provider list cannot be read again", async () => {
+    const custom = { provider: "custom", providerName: "Custom", hasApiKey: true };
+    let updatedAt = "1";
+    let env = { ANTHROPIC_MODEL: "ep-one" };
+    let saved = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        return ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible" },
+          codex: { loggedIn: false },
+          anthropicCompatible: { ...custom, updatedAt },
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        if (saved) return new Response(null, { status: 503 });
+        return ok({
+          providers: [{ id: "custom", name: "Custom", kind: "custom" }],
+          configured: { ...custom, updatedAt, env },
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-credentials") {
+        saved = true;
+        updatedAt = "2";
+        env = JSON.parse(String(init?.body)).env;
+        return ok({ configured: { ...custom, updatedAt, env } });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    const openEditor = async () => {
+      const change = await screen.findByRole("button", { name: "Change" });
+      await waitFor(() => expect(change.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(change);
+      return screen.getByRole("textbox", {
+        name: "Custom environment JSON",
+      }) as HTMLTextAreaElement;
+    };
+    const editor = await openEditor();
+    fireEvent.change(editor, { target: { value: editor.value.replace("ep-one", "ep-two") } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    expect((await openEditor()).value).toContain("ep-two");
+  });
+
+  it("waits for the environment before it offers to change a custom provider", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/anthropic-compatible-providers")
+        return new Response(null, { status: 503 });
+      return ok({
+        claude: { loggedIn: true, authMethod: "stored-compatible" },
+        anthropicCompatible: {
+          provider: "custom",
+          providerName: "Custom",
+          hasApiKey: true,
+          updatedAt: "1",
+        },
+      });
+    });
+    render(<AiToolsPanel />);
+    const change = await screen.findByRole("button", { name: "Change" });
+    expect(change.hasAttribute("disabled")).toBe(true);
+  });
+
   it("explains that an environment API key must be removed from runtime configuration", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
       const url = String(input);
