@@ -448,6 +448,72 @@ describe("/concierge/chats", () => {
     expect((await routes.request("/concierge/chats?scope=invalid", guardian)).status).toBe(400);
   });
 
+  it("moves a pinned chat among its owner's own pins, in every list after", async () => {
+    const { mainChatIdOf } = await import("../../concierge/main-chat.js");
+    const chats = [
+      ["guardian", mainChatIdOf("guardian")],
+      ["guardian", "one"],
+      ["guardian", "two"],
+      ["guardian", "three"],
+      ["guardian", "loose"],
+      ["visitor:acct-ann", "ann-pin"],
+    ] as const;
+    for (const [ownerKey, id] of chats) {
+      await webchatRepo.createSession(
+        id,
+        id,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "core:concierge",
+        "webchat",
+        null,
+        { ownerKey },
+      );
+    }
+    // Two pinned in the same second, which their times alone cannot order.
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
+    await webchatRepo.pinSession("one", { now: at(9) });
+    await webchatRepo.pinSession("two", { now: at(5) });
+    await webchatRepo.pinSession("three", { now: at(5) });
+    await webchatRepo.pinSession("ann-pin", { now: at(7) });
+    const service = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo,
+      tasks: { repo: { listForConciergeChat: async () => [] } },
+    } as unknown as ConciergeDeps);
+    const routes = mount(testDb, service, webchatRepo);
+    const pins = async () => {
+      const response = await routes.request("/concierge/chats", guardian);
+      const body = (await response.json()) as { chats: { id: string; pinnedAt: string | null }[] };
+      return body.chats.filter((chat) => chat.pinnedAt).map((chat) => chat.id);
+    };
+    const move = async (id: string, direction: unknown) =>
+      (
+        await routes.request(`/concierge/chats/${id}/move-pin`, {
+          method: "POST",
+          headers: { ...guardian.headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ direction }),
+        })
+      ).status;
+    const [first, second, third] = await pins();
+    expect(first).toBe("one");
+    expect(await move(third, "up")).toBe(204);
+    expect(await pins()).toEqual([first, third, second]);
+    expect(await move(first, "down")).toBe(204);
+    expect(await pins()).toEqual([third, first, second]);
+    expect(await move(third, "up")).toBe(204);
+    expect(await pins()).toEqual([third, first, second]);
+    // A chat not pinned, another owner's pin, and a direction there is not.
+    expect(await move("loose", "up")).toBe(404);
+    expect(await move("ann-pin", "up")).toBe(404);
+    expect(await move("two", "sideways")).toBe(400);
+    // The next chat pinned still goes on top.
+    await webchatRepo.pinSession("loose");
+    expect(await pins()).toEqual(["loose", third, first, second]);
+  });
+
   it("starts a topic chat by name, and refuses one with no name", async () => {
     const post = (body: unknown) =>
       app().request("/concierge/chats", {

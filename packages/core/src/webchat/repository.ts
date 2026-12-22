@@ -1942,6 +1942,21 @@ export class WebChatRepository {
       .where(and(eq(romeSessions.id, id), isChannelConversation));
   }
 
+  /**
+   * Stores new pin times for chats already pinned, dashboard chats and chats
+   * on connections alike, together. One unpinned meanwhile stays unpinned.
+   */
+  async setPinTimes(pins: readonly { id: string; pinnedAt: number }[]): Promise<void> {
+    await this.db.transaction((tx) => {
+      for (const { id, pinnedAt } of pins) {
+        tx.update(romeSessions)
+          .set({ pinnedAt: new Date(pinnedAt) })
+          .where(and(eq(romeSessions.id, id), isNotNull(romeSessions.pinnedAt)))
+          .run();
+      }
+    });
+  }
+
   async listProjectPaths() {
     const rows = await this.listProjects();
     return rows.map((row) => row.path);

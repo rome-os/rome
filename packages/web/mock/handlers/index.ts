@@ -1,5 +1,5 @@
 import { MODEL_CATALOG, readModelSelectionInput } from "@rome/api-types/models";
-import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -26,6 +26,7 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
   type ConciergeChatStartRequest,
+  type ConciergePinMoveRequest,
   type ConciergeChatWorkResponse,
   type ChatInstructions,
   type ConciergeChatSettings,
@@ -2196,6 +2197,24 @@ export const handlers = [
   http.get("/api/concierge/chats/:chatId/follows-and-tasks", () =>
     HttpResponse.json({ follows: [], openTasks: [] } satisfies ConciergeChatWorkResponse),
   ),
+  // Moves a pinned chat among the pinned ones, kept in memory like the pin.
+  http.post("/api/concierge/chats/:chatId/move-pin", async ({ params, request }) => {
+    const { direction } = (await request.json()) as ConciergePinMoveRequest;
+    const chats = [...chatSessions, ...mockConnectionChats];
+    const pins = chats
+      .flatMap((s) =>
+        s.pinnedAt && !s.archivedAt ? [{ id: s.id, pinnedAt: Date.parse(s.pinnedAt) }] : [],
+      )
+      .sort((a, b) => b.pinnedAt - a.pinnedAt);
+    if (!pins.some((pin) => pin.id === params.chatId)) {
+      return HttpResponse.json({ error: "No such pinned chat" }, { status: 404 });
+    }
+    for (const pin of movePinnedChat(pins, String(params.chatId), direction)) {
+      const moved = chats.find((s) => s.id === pin.id);
+      if (moved) moved.pinnedAt = new Date(pin.pinnedAt).toISOString();
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
   // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
   // working folders and instructions, kept in memory.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {

@@ -6,7 +6,11 @@ import type {
   DeviceFolderCreate,
   DeviceFolderCreated,
 } from "@rome/api-types/devices";
-import type { ConciergeChatSettings, ConciergeChatSettingsUpdate } from "@rome/api-types/concierge";
+import type {
+  ConciergeChatSettings,
+  ConciergeChatSettingsUpdate,
+  ConciergePinMoveRequest,
+} from "@rome/api-types/concierge";
 import type {
   AgentCatalogGroup,
   ApprovalRecord,
@@ -179,6 +183,17 @@ export async function pinSession(sessionId: string, pinned: boolean): Promise<Ch
     body: JSON.stringify({ pinned }),
   });
   return jsonOrThrow<ChatSession>(res);
+}
+
+/** Move a pinned topic chat one place up or down among the pinned ones. */
+export async function movePinnedChat(chatId: string, direction: "up" | "down"): Promise<void> {
+  const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/move-pin`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ direction } satisfies ConciergePinMoveRequest),
+  });
+  if (!res.ok) await jsonOrThrow(res);
 }
 
 /** Rename a top-level webchat session. `name` should be trimmed by the caller;

@@ -14,6 +14,40 @@ export interface TopicChatPlace {
   onConnection?: boolean;
 }
 
+/** A pinned topic chat and when it was pinned, in milliseconds. */
+export interface TopicChatPin {
+  id: string;
+  pinnedAt: number;
+}
+
+/**
+ * The pin times that move pinned chat `id` one place up or down. `pins` are one
+ * owner's pinned chats in list order. A list is ordered by pin time alone, so
+ * the chat trades times with its neighbor. Pin times are stored in whole
+ * seconds, so ones that would tie are set a second apart, always earlier and
+ * never later: the next chat pinned still goes on top. Answers only the pins
+ * whose time changes, and none when the chat is already at that end.
+ */
+export function movePinnedChat(
+  pins: readonly TopicChatPin[],
+  id: string,
+  direction: "up" | "down",
+): TopicChatPin[] {
+  const from = pins.findIndex((pin) => pin.id === id);
+  const to = direction === "up" ? from - 1 : from + 1;
+  if (from === -1 || to < 0 || to >= pins.length) return [];
+  const ids = pins.map((pin) => pin.id);
+  [ids[from], ids[to]] = [ids[to], ids[from]];
+  const before = new Map(pins.map((pin) => [pin.id, pin.pinnedAt]));
+  let latest = Number.POSITIVE_INFINITY;
+  return ids
+    .map((pinId, index) => {
+      latest = Math.min(pins[index].pinnedAt, latest - 1000);
+      return { id: pinId, pinnedAt: latest };
+    })
+    .filter((pin) => before.get(pin.id) !== pin.pinnedAt);
+}
+
 /**
  * `chats` in list order: the pinned ones first, the latest pinned on top, then
  * the rest, latest activity first; chats with the same times keep their order.

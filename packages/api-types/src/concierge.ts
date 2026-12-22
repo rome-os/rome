@@ -134,7 +134,10 @@ export interface ConciergeChatDto extends ConciergeChatRef {
    * Absent from servers before it.
    */
   activityAt?: string;
-  /** When its owner pinned it, ISO, or null. Absent from servers before it. */
+  /**
+   * When its owner pinned it, ISO, or null. Pins are ordered by it, so moving
+   * one changes it. Absent from servers before it.
+   */
   pinnedAt?: string | null;
   /**
    * The topic chat is in the Older group (docs/domains/chats.md#topic-chat).
@@ -177,6 +180,14 @@ export interface ConciergeChatsResponse {
    * show (docs/domains/chats.md#app-icon-badge). Absent from servers before it.
    */
   unreadTotal?: number;
+}
+
+/**
+ * `POST /api/concierge/chats/:id/move-pin`: moves one of the caller's pinned
+ * chats one place among them. Answers 204, also when it is already at that end.
+ */
+export interface ConciergePinMoveRequest {
+  direction: "up" | "down";
 }
 
 /**

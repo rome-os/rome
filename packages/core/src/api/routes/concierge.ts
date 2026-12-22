@@ -3,6 +3,7 @@ import {
   type ConciergeChatWorkResponse,
   type ConciergeChatStartRequest,
   type ConciergeConnectorsResponse,
+  type ConciergePinMoveRequest,
   type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
 import {
@@ -251,6 +252,25 @@ export function conciergeRoutes(
       if (!(error instanceof ChatSettingsError)) throw error;
       return c.json({ error: error.message, code: error.code }, 400);
     }
+  });
+
+  // Moves one of the caller's pinned chats one place up or down among them.
+  // Already at that end, it stays. 404 without the Concierge service, or when
+  // it is no pinned chat of theirs.
+  app.post("/concierge/chats/:chatId/move-pin", async (c) => {
+    const concierge = deps.concierge;
+    if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
+    const body = await c.req.json<Partial<ConciergePinMoveRequest> | null>().catch(() => null);
+    const direction = body?.direction;
+    if (direction !== "up" && direction !== "down") {
+      return c.json({ error: "direction is up or down" }, 400);
+    }
+    const moved = await concierge.movePinnedChat(
+      c.req.param("chatId"),
+      enteredOwnerKey(c),
+      direction,
+    );
+    return moved ? c.body(null, 204) : c.json({ error: "No such pinned chat" }, 404);
   });
 
   // Another owner's name, as All chats labels their chats and Settings name

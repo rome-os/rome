@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   AppWindow,
   ChevronRight,
@@ -11,6 +13,7 @@ import {
   Hash,
   MessageCircle,
   MessagesSquare,
+  Pencil,
   Pin,
   PinOff,
   Settings2,
@@ -34,7 +37,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { readStored, writeStored } from "@/lib/stored-preference";
 import { IconButton } from "@/components/ui/icon-button";
-import { archiveSession, deleteSession, pinSession } from "@/lib/chat-api";
+import {
+  archiveSession,
+  deleteSession,
+  movePinnedChat,
+  pinSession,
+  updateChatSettings,
+} from "@/lib/chat-api";
 import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -51,6 +60,7 @@ import { formatChatActivityTime } from "@/lib/chat-activity-time";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged, useSessionsChanged } from "@/lib/session-events";
 import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
+import { useRenameInPlace } from "@/hooks/use-rename-in-place";
 import { useListEnd } from "@/hooks/use-list-end";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
@@ -329,10 +339,13 @@ export function ConciergeChats({
   const endMarker = hasMore ? (
     <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end />
   ) : null;
+  const pins = topics.filter((chat) => chat.pinnedAt && !chat.archived);
   const renderTopic = (chat: ConciergeChatDto) => (
     <ConciergeTopicEntry
       key={chat.id}
       chat={chat}
+      firstPin={pins[0]?.id === chat.id}
+      lastPin={pins.at(-1)?.id === chat.id}
       active={activeSessionId === chat.id}
       onChanged={refresh}
       onGone={() => {
@@ -375,11 +388,17 @@ export function ConciergeChats({
 
 function ConciergeTopicEntry({
   chat,
+  firstPin,
+  lastPin,
   active,
   onChanged,
   onGone,
 }: {
   chat: ConciergeChatDto;
+  /** The first of the pinned chats, which cannot move up. */
+  firstPin: boolean;
+  /** The last of the pinned chats, which cannot move down. */
+  lastPin: boolean;
   active: boolean;
   onChanged: () => void;
   onGone: () => void;
@@ -389,9 +408,13 @@ function ConciergeTopicEntry({
   // app main chat the app's name as it is now.
   const { apps } = useAppsList({ enabled: chat.appId !== undefined });
   const app = chat.appId ? apps?.find((candidate) => candidate.id === chat.appId) : undefined;
+  // A new name shows at once, until the list says it too.
+  const [renamed, setRenamed] = useState<{ from: string; to: string } | null>(null);
+  if (renamed && renamed.from !== chat.name) setRenamed(null);
+  const ownName = renamed?.to ?? chat.name;
   // An untitled chat shows as a new chat until its first message names it.
   const title =
-    (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : chat.name) ||
+    (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : ownName) ||
     t("recentChats.newChat");
   const name = chat.owner ? `${title} · ${chat.owner}` : title;
   // A chat on a connection is read here and spoken in on its platform: it
@@ -412,6 +435,26 @@ function ConciergeTopicEntry({
     onChanged();
     emitSessionsChanged();
   };
+  const move = async (direction: "up" | "down") => {
+    try {
+      await movePinnedChat(chat.id, direction);
+    } catch {
+      toast.error(t("recentChats.moveFailed"));
+    }
+    emitSessionsChanged();
+  };
+  const rename = useRenameInPlace({
+    onCommit: async (id, to) => {
+      setRenamed({ from: chat.name, to });
+      try {
+        await updateChatSettings(id, { name: to });
+      } catch {
+        setRenamed(null);
+        toast.error(t("recentChats.renameFailed"));
+      }
+      emitSessionsChanged();
+    },
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   // `choice` stops the follows and open tasks of a delete or an archive, and
   // moves an unarchived chat's follows back.
@@ -530,14 +573,12 @@ function ConciergeTopicEntry({
             className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
           />
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="bottom" align="end" className="min-w-[180px]">
-          {/* An archived topic chat's settings change once it is unarchived. */}
-          {chat.archived ? null : (
-            <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-              <Settings2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.topicSettings")}
-            </DropdownMenuItem>
-          )}
+        <DropdownMenuContent
+          side="bottom"
+          align="end"
+          className="min-w-[180px]"
+          {...rename.menuContentProps}
+        >
           {chat.archived || chat.owner ? null : (
             <DropdownMenuItem onSelect={() => void togglePin()}>
               {pinned ? (
@@ -546,6 +587,33 @@ function ConciergeTopicEntry({
                 <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden />
               )}
               {pinned ? t("recentChats.unpin") : t("recentChats.pin")}
+            </DropdownMenuItem>
+          )}
+          {pinned ? (
+            <>
+              <DropdownMenuItem disabled={firstPin} onSelect={() => void move("up")}>
+                <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("recentChats.moveUp")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={lastPin} onSelect={() => void move("down")}>
+                <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("recentChats.moveDown")}
+              </DropdownMenuItem>
+            </>
+          ) : null}
+          {/* An app main chat keeps its app's name, a chat on a connection its
+              platform's, and an archived one its own until it is unarchived. */}
+          {chat.archived || chat.appMain || connection ? null : (
+            <DropdownMenuItem onSelect={() => rename.start(chat.id, ownName)}>
+              <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {t("recentChats.rename")}
+            </DropdownMenuItem>
+          )}
+          {/* An archived topic chat's settings change once it is unarchived. */}
+          {chat.archived ? null : (
+            <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+              <Settings2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {t("recentChats.topicSettings")}
             </DropdownMenuItem>
           )}
           {/* An app main chat stays, as the main chat does, and a chat on a
@@ -569,6 +637,15 @@ function ConciergeTopicEntry({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {rename.editingId === null ? null : (
+        // Over the name, from where it starts to the row's end, the menu button included.
+        <input
+          {...rename.inputProps}
+          type="text"
+          aria-label={t("recentChats.renameLabel")}
+          className="absolute right-1 left-[calc(var(--row-link-px)+1rem+var(--row-icon-gap)-0.25rem)] z-10 h-[var(--control-h-sm)] rounded-4 border border-foreground/20 bg-background px-1 text-ui text-foreground outline-none outline-1 outline-offset-0 outline-transparent focus-visible:outline-solid focus-visible:outline-ring/50"
+        />
+      )}
       <ChatSettingsDialog
         open={settingsOpen}
         chatId={chat.id}

@@ -173,6 +173,7 @@
     "POST /api/chats/:chatId/tasks/routines/:routineId/pause",
     "POST /api/chats/:chatId/tasks/routines/:routineId/resume",
     "POST /api/concierge/chats",
+    "POST /api/concierge/chats/:chatId/move-pin",
     "POST /api/concierge/chats/:chatId/service-connected",
     "POST /api/connections/:id/grants/:name/setup",
     "POST /api/connections/:idOrKind/start",
