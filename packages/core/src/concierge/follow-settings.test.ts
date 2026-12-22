@@ -95,6 +95,22 @@ describe("follows of the older form", () => {
     expect(settings.guardian!["github:acme/a"]!.ended).toBeUndefined();
     expect(settings.guardian!["github:acme/b"]!.ended).toBe(true);
   });
+
+  it("keep the ended ones of several accounts apart", () => {
+    const account = (name: string) => ({
+      ...mailbox({ source: "linear", target: name, account: name }),
+      preference: name,
+    });
+    const settings = settingsOfLegacyFollows(
+      { follows: [] },
+      { follows: [account("a"), account("b")] },
+    );
+    for (const target of ["a", "b"])
+      expect(settingOfItem(settings, "guardian", { source: "linear", target })).toMatchObject({
+        ended: true,
+        preference: target,
+      });
+  });
 });
 
 describe("the follow store", () => {

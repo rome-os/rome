@@ -162,10 +162,14 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
     const directly = options.recipients === "to";
     const senders = stringsOf(options.vipSenders).filter((sender) => sender.trim());
     const mine = (settings[wordsOf(f.owner) ?? GUARDIAN_OWNER] ??= {});
-    const named = mailbox || target === f.account ? source : `${source}:${target}`;
+    const own = `${source}:${target}`;
+    let named = mailbox || target === f.account ? source : own;
     const taken = mine[named];
-    if (ended && taken) return;
-    if (taken?.target && taken.target !== target) mine[`${source}:${taken.target}`] = taken;
+    if (ended && taken) {
+      // One that ended never takes the place of another, only its own beside it.
+      if (taken.target === target || mine[own]) return;
+      named = own;
+    } else if (taken?.target && taken.target !== target) mine[`${source}:${taken.target}`] = taken;
     mine[named] = parseSetting({
       ...parseDelivery(f.delivery),
       ...(kinds.length === 0 ? { off: true } : {}),

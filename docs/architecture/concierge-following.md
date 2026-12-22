@@ -98,7 +98,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 ### Each person has one setting per source
 
 - **A setting says whether the source is on, where its items go, the person's preference in their own words, and the chat it reports to.** The settings are in `conciergeFollowSettings`, by person and then source. A source followed at several targets has one per target.
-- **A mailbox has no options.** What a person wants of their mail is in the preference. A setting names its mailbox, so connecting another mailbox tells nothing of it until it is followed. Following it moves the same setting there, with its preference and chat.
+- **A mailbox has no options.** What a person wants of their mail is in the preference. A setting names its mailbox, so connecting another mailbox tells nothing of it until it is followed. Following it moves the same setting there, with its preference and chat, and leaves an ended one for what the mailbox before is still owed.
 - **Follows stored in `conciergeFollowing` before that are read as settings until the first change writes them.** A mailbox's chosen options become words in its preference. The older follows stay in place, for a Rome that goes back to an older version.
 
 ### The connection owns every service difference

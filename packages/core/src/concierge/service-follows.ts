@@ -1076,6 +1076,18 @@ export function startServiceFollows(
       await ensure(source.provider, source.source, target, kinds, false);
       watchSources.markArmed(source, kinds);
       const written = withChanges(stored, [
+        // The one the account before left ended, when this goes back to that account.
+        { owner, key: `${source.source}:${target}`, setting: null },
+        // What the account before is still owed goes where its follow said.
+        ...(existing && existing.target !== target
+          ? [
+              {
+                owner,
+                key: `${source.source}:${existing.target}`,
+                setting: { ...existing.setting, ended: true as const },
+              },
+            ]
+          : []),
         { owner, key: existing?.key ?? keyOf(source, target), setting: next },
       ]);
       await syncRoutines(source, target, followsAt(written, source.source, target));

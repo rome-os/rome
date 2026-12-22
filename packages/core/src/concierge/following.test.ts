@@ -2927,6 +2927,39 @@ describe("always-on mail collector", () => {
     rs.useRealTimers();
   });
 
+  it("still delivers what a mailbox is owed as its follow said, after another one is followed", async () => {
+    rs.useFakeTimers();
+    const catalogRef = { current: mailCatalog() };
+    const s = setup({ catalogRef, collectMail: () => "record" });
+    const connect = async (account: string) => {
+      catalogRef.current = mailCatalog();
+      catalogRef.current.watch[0]!.account = account;
+      await s.restore();
+      await s.following().follow({ source: "google" });
+    };
+    const mail = (id: string, emailAddress: string) =>
+      mailConsumer(s)(mailEvent({ keep: true, id, kind: "new_mail", emailAddress }));
+    await s.following().follow({ source: "google", chatId: "calendar" });
+    await mail("a1", "me@example.com");
+    await connect("new@example.com");
+    // Nothing new is taken for the mailbox before.
+    const late = { id: "google:a2", kind: "New mail", target: "me@example.com" };
+    expect(await s.core.send("google", [late])).toBe(0);
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged).toEqual([["a1"]]);
+    expect(s.turnChats).toEqual(["calendar"]);
+
+    // Back to it, it is followed again.
+    await connect("me@example.com");
+    await mail("a3", "me@example.com");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged).toEqual([["a1"], ["a3"]]);
+    expect(guardianFollows(s).filter((follow) => !follow.ended)).toMatchObject([
+      { source: "google", target: "me@example.com", chat: "calendar" },
+    ]);
+    s.stop();
+  });
+
   it("has no options for a collected source, and turns it off by its kind", async () => {
     const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
     await s.following().follow({ source: "google" });
@@ -3268,6 +3301,10 @@ describe("a source that core sends from", () => {
       /cannot follow "calendar"/,
     );
     expect(await s.following().ownSources("visitor:ann")).toEqual([]);
+    // A setting they have by that name, from a service Rome had, takes nothing either.
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    s.settings.set(FOLLOW_SETTINGS_KEY, { guardian, "visitor:ann": guardian });
+    expect(await s.core.send("calendar", [meeting("10:00")])).toBe(1);
     s.stop();
   });
 });

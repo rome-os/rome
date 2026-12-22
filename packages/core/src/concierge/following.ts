@@ -109,7 +109,7 @@ export interface FollowItem {
 export interface Following {
   /**
    * Keeps `items` until triage has graded them, for `owner`, or for every
-   * person who follows `source`. Kept once this resolves; one that throws is
+   * person who follows `source`: the guardian alone for a registered one. Kept once this resolves; one that throws is
    * safe to send again. Answers how many were new to someone.
    */
   send(source: string, items: readonly FollowItem[], owner?: ConciergeOwner): Promise<number>;
@@ -780,12 +780,15 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return moved;
   };
 
+  const registered = new Map<string, string>();
   const send: Following["send"] = async (source, items, owner) => {
     const { follows } = await readStored();
     // Before the items are looked up, so one forgotten by now counts as new.
     deps.items.forgetTriaged(new Date(now() - KEEP_DELIVERED_MS));
     let received = 0;
-    for (const person of owner ? [owner] : Object.keys(follows)) {
+    // What core itself sends is the guardian's, whoever else has a setting by that name.
+    const everyone = registered.has(source) ? [GUARDIAN_OWNER] : Object.keys(follows);
+    for (const person of owner ? [owner] : everyone) {
       for (const item of items) {
         const target = item.target ?? "";
         const setting = settingOfItem(follows, person, { source, target });
@@ -815,7 +818,6 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return received;
   };
 
-  const registered = new Map<string, string>();
   const register: Following["register"] = async (source, label, first) => {
     registered.set(source, label);
     await store.exclusive(async () => {
