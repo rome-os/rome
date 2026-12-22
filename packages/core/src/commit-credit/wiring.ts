@@ -42,6 +42,9 @@ export interface CommitCreditDeps {
   member: () => Promise<string | null>;
   /** The Rome Cloud account of the person the request runs for. */
   requester: () => Promise<string | undefined>;
+  /** Whether the work in the chat that holds card `widgetId` was stopped or
+   *  marked done since. Absent, none was. */
+  cardWorkStopped?: (widgetId: string) => Promise<boolean>;
 }
 
 export interface CommitCredit {
@@ -138,6 +141,9 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     waiting.delete(personId);
     // As the member's own browser: the card's check reads who pressed it.
     const headers = new Headers(request.headers);
+    // Work the member stopped stays stopped: their account is recorded, and
+    // the card waits for a press.
+    if (await deps.cardWorkStopped?.(widgetId).catch(() => true)) return;
     headers.set("content-type", "application/json");
     headers.delete("content-length");
     const path = `/api/chat/widgets/${encodeURIComponent(widgetId)}/events`;

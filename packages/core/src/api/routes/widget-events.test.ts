@@ -1228,23 +1228,21 @@ describe("an event on the card that asks before a member's first commit", () => 
   it("opens the page Settings → Team opens on Link GitHub, for the card pressed", async () => {
     const { credit, started } = port();
     const { fire, forwarded } = withCard(credit);
-    expect(await (await fire("m", { name: "connect" })).json()).toEqual({
+    const pressed = { name: "connect", returnOrigin: "http://localhost" };
+    expect(await (await fire("m", pressed)).json()).toEqual({
       open: "https://cloud.example/github?state=s",
     });
     expect(started).toEqual(["mei:m"]);
     expect(forwarded).toEqual([]);
-    const crossSite = await fire("m", { name: "connect" }, { "sec-fetch-site": "cross-site" });
+    const crossSite = await fire("m", pressed, { "sec-fetch-site": "cross-site" });
     expect(crossSite.status).toBe(403);
   });
 
-  it("sends a phone app's press to Settings → Team, where its browser signs in", async () => {
+  it("sends a press from an app whose links open in the system browser to Settings → Team", async () => {
     const { credit, started } = port();
     const { fire } = withCard(credit);
-    const res = await fire(
-      "m",
-      { name: "connect" },
-      { "sec-fetch-site": "", origin: "http://localhost" },
-    );
+    // The phone apps and the Mac app name no page origin.
+    const res = await fire("m", { name: "connect" });
     expect(await res.json()).toEqual({ open: "https://lab.romeos.cc/settings/team" });
     expect(started).toEqual(["settings mei:m"]);
   });

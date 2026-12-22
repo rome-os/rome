@@ -153,7 +153,7 @@ describe("the chat card that asks before a member's first commit", () => {
   let root: string;
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  function wired() {
+  function wired(stopped = false) {
     root = mkdtempSync(join(tmpdir(), "rome-commit-credit-"));
     const accounts = new Map<
       string,
@@ -193,6 +193,7 @@ describe("the chat card that asks before a member's first commit", () => {
       hasMembers: async () => true,
       member: async () => "mei",
       requester: async () => undefined,
+      cardWorkStopped: async () => stopped,
     });
     const forwarded: { url: string; body: unknown; cookie: string | null }[] = [];
     credit.answerCardsThrough(async (request) => {
@@ -237,6 +238,15 @@ describe("the chat card that asks before a member's first commit", () => {
     await credit.routes.request("/team/github/return?result=r");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(forwarded.map((sent) => sent.url)).toEqual(["/api/chat/widgets/msg-1/events"]);
+  });
+
+  it("records the account but answers no card whose work the member stopped", async () => {
+    const { credit, forwarded } = wired(true);
+    await credit.card.start("mei", "msg-1");
+    await credit.routes.request("/team/github/return?result=r");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(forwarded).toEqual([]);
+    expect(await credit.card.linked("mei")).toBe(true);
   });
 
   it("answers no card for a link started in Settings", async () => {

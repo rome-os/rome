@@ -1738,6 +1738,11 @@ async function main() {
       return (await createAccess(db).roleOf(personId)) === "guardian" ? null : personId;
     },
     requester: requestRomeCloudAccount,
+    cardWorkStopped: async (widgetId) => {
+      const message = await webchatRepo.widgetMessage(widgetId);
+      if (!message) return true;
+      return !!(await concierge.deps.tasks.repo.findBySession(message.chatId))?.stoppedAt;
+    },
   });
   const openingFor = sessionOpeningFor({
     channelSurface,
