@@ -97,7 +97,7 @@ import { GUARDIAN_OWNER, ownerOf } from "../webchat/owner.js";
 import { PRIVATE_CHILD_TRIGGER_KIND } from "../webchat/privacy.js";
 import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
 import { isConciergeOnConnection } from "./on-connection.js";
-import { TASK_DEPTH_DESCRIPTION, TASK_DEPTH_MOVE_DESCRIPTION } from "./task-depth-copy.js";
+import { TASK_DEPTH_DESCRIPTION } from "./task-depth-copy.js";
 import {
   parseTaskSchedule,
   SCHEDULE_REPORTS,
@@ -1800,7 +1800,7 @@ export async function buildConciergeTools(
               !(exactModel && requestedEffort)
             ) {
               throw new Error(
-                "Not started: a scheduled task needs a depth, since every run uses it. Pick it by one run's work and start it again.",
+                "Not started, nothing made: a scheduled task needs a depth, since every run uses it. Start it again with one.",
               );
             }
             const depth: TaskDepth | undefined =
@@ -2064,7 +2064,8 @@ export async function buildConciergeTools(
           depth: {
             type: "string",
             enum: TASK_DEPTHS,
-            description: TASK_DEPTH_MOVE_DESCRIPTION,
+            description:
+              "Moves the task to this depth from its next turn; when to is in your instructions. A depth only goes up: pass a lower one only when the guardian asks. Leave it out to keep the depth it runs at.",
           },
           answers: {
             type: "string",
@@ -2386,7 +2387,7 @@ export async function buildConciergeTools(
     {
       name: "chat_update",
       description:
-        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. depth moves it to another depth without sending it anything, as for a scheduled task between runs. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
+        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. depth moves it without sending it anything; pass one with a new schedule. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
       inputSchema: {
         type: "object",
         required: ["chatId"],
@@ -2417,7 +2418,7 @@ export async function buildConciergeTools(
             description:
               "Add, change or remove (null) the task's repeating schedule. Only a task that is not stopped.",
           },
-          depth: { type: "string", enum: TASK_DEPTHS, description: TASK_DEPTH_MOVE_DESCRIPTION },
+          depth: { type: "string", enum: TASK_DEPTHS, description: "As chat_send's depth." },
         },
       },
       handler: (input) =>
