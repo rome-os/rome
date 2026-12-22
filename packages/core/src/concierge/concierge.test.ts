@@ -11665,7 +11665,7 @@ describe("scheduled tasks", () => {
     // Refused before anything started, so the same start goes through with a depth.
     await startScheduled(s);
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" }),
       "guardian",
     );
     // An exact model and effort the guardian named need no depth.
@@ -11694,7 +11694,7 @@ describe("scheduled tasks", () => {
       depth: "quick",
     });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" },
+      { model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" },
       "guardian",
     );
   });
@@ -11713,7 +11713,7 @@ describe("scheduled tasks", () => {
     const effort = rs.mocked(s.service.deps.webchatRepo.updateSessionReasoningEffort);
     const result = await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
     expect(result.isError).toBeFalsy();
-    expect(update).toHaveBeenLastCalledWith(started.chatId, "anthropic/claude-sonnet-5-5", "auto");
+    expect(update).toHaveBeenLastCalledWith(started.chatId, "anthropic/claude-sonnet-5-6", "auto");
     expect(effort).toHaveBeenLastCalledWith(started.chatId, "medium");
     expect(s.send).not.toHaveBeenCalled();
     const invalid = await s.tool("chat_update", { chatId: started.chatId, depth: "huge" });
@@ -11744,7 +11744,7 @@ describe("scheduled tasks", () => {
     });
     update.mockClear();
     await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
-    expect(update).toHaveBeenCalledWith(started.chatId, "anthropic/claude-sonnet-5-5", "auto");
+    expect(update).toHaveBeenCalledWith(started.chatId, "anthropic/claude-sonnet-5-6", "auto");
     // One its owner picked stays.
     s.sessions.set(started.chatId, {
       ...s.sessions.get(started.chatId),
