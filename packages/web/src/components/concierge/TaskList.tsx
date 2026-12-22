@@ -522,6 +522,9 @@ function CheckRow({
   );
 }
 
+/** A follow is named by what it follows, or by its service when that has no name. */
+const followTitle = (item: TaskListFollowItem) => item.target || item.label;
+
 function FollowRow({
   item,
   pending,
@@ -537,12 +540,12 @@ function FollowRow({
   return (
     <Row
       glyph={<Radio className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
-      title={item.target}
+      title={followTitle(item)}
       state={
         pending
           ? t(`concierge.taskList.pending.${pending}`)
           : stateLine(
-              item.label,
+              item.target && item.label,
               state === "unavailable"
                 ? t("concierge.taskList.follow.unavailable")
                 : state === "off" && t("concierge.taskList.follow.off"),
@@ -685,7 +688,7 @@ function confirmWords(
   switch (asked?.kind) {
     case "unfollow":
       return {
-        title: t("concierge.taskList.unfollowConfirm.title", { target: asked.item.target }),
+        title: t("concierge.taskList.unfollowConfirm.title", { target: followTitle(asked.item) }),
         description: t("concierge.taskList.unfollowConfirm.description"),
         confirmLabel: t("concierge.taskList.actions.unfollow"),
       };

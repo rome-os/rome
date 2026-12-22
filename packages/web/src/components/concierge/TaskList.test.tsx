@@ -183,6 +183,33 @@ describe("TaskList", () => {
     expect(requests.filter((r) => r.url === "/api/concierge/connectors")).toHaveLength(0);
   });
 
+  it("names a follow with no target by its service, once, and unfollows it by its empty target", async () => {
+    const calendar = {
+      kind: "follow" as const,
+      source: "calendar",
+      label: "iPhone Calendar",
+      target: "",
+      state: "active" as const,
+      digestTimes: [],
+    };
+    parts = { tasks: [], checks: [], follows: [calendar], routines: [] };
+    renderList();
+
+    expect((await screen.findAllByText("iPhone Calendar")).length).toBe(1);
+    expect(screen.getByText("iPhone Calendar").className).toContain("text-foreground");
+    await openMenu("iPhone Calendar");
+    choose("Unfollow");
+    const dialog = await screen.findByRole("dialog", { name: "Unfollow iPhone Calendar?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unfollow" }));
+    await waitFor(() =>
+      expect(posts()).toEqual(["POST /api/chats/concierge/tasks/follows/unfollow"]),
+    );
+    const unfollow = rs
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/follows/unfollow"))?.[1];
+    expect(JSON.parse(String(unfollow?.body))).toEqual({ source: "calendar", target: "" });
+  });
+
   it("reads the list again when a follow changes, and not when only another chat's task does", async () => {
     parts = {
       tasks: [],

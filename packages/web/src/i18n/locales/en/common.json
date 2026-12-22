@@ -61,7 +61,7 @@
     "topicChatDeleteEmpty": "This chat is deleted permanently.",
     "topicChatDeleteWithWork": "This chat is deleted permanently. It has:",
     "topicChatDeleteMoves": "This chat is deleted permanently. Its follows and open tasks move to the main {{name}} chat.",
-    "topicChatDeleteFollow": "Following {{source}} · {{target}}",
+    "topicChatDeleteFollow": "Following {{name}}",
     "topicChatDeleteTask": "Open task: {{title}}",
     "topicChatDeleteMore": "and {{count}} more",
     "topicChatDeleteChoice": "What happens to them?",

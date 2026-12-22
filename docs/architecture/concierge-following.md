@@ -99,7 +99,7 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 - **`send` is the one way in.** It resolves once each item is stored for every person who follows the source. A sender that fails, or restarts before then, sends the same items again, and the repeat is ignored.
 - **An item names one occurrence, with an id that never changes.** The id starts with the source's name, and a change worth telling is an item of its own.
 - **The sender decides what is worth considering.** Following never compares states of an outside thing. A sender that starts with old content does not send it.
-- **A source core itself sends from calls `register` at boot.** The first time, the source is turned on for the guardian with the delivery it names. The guardian then changes it or turns it off through the same actions as any follow, and the choice outlives a restart. No other person can have it. The following list shows such sources under `own`.
+- **A source core itself sends from calls `register` at boot.** The first time, the source is turned on for the guardian with the delivery it names. The guardian then changes it or turns it off through the same actions as any follow, and the choice outlives a restart and the next `register`. Unfollowed, it leaves the task list and the topic chat dialogs as any follow does, and following it again brings it back in the chat that asks. No other person can have it. The following list shows such sources under `own`, one not followed with `on` false.
 
 ### Each person has one setting per source
 

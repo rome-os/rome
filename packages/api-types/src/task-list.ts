@@ -57,6 +57,7 @@ export interface TaskListFollowItem {
   source: string;
   /** The service's name as a person reads it. */
   label: string;
+  /** What is followed there, such as a repository. Empty for a source with nothing to name, such as iPhone Calendar. */
   target: string;
   /**
    * `unavailable` while the follow's source cannot deliver it, else `off`
