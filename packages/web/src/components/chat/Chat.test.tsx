@@ -121,7 +121,7 @@ rs.mock("@/hooks/use-dashboard-identity", () => ({
 }));
 
 rs.mock("@/components/chat/use-session-identity", () => ({
-  useSessionIdentity: () => ({ refreshModels, ...mockUseSessionIdentity() }),
+  useSessionIdentity: (id?: string | null) => ({ refreshModels, ...mockUseSessionIdentity(id) }),
 }));
 
 // The activity and the task list are tested on their own; here only what the
