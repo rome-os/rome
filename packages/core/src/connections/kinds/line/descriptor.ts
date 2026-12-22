@@ -420,12 +420,14 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               );
             },
             stop() {
-              if (scope) void Effect.runPromise(Scope.close(scope, Exit.void));
+              // Settles once the webhook reads in flight have ended.
+              const closing = scope ? Effect.runPromise(Scope.close(scope, Exit.void)) : undefined;
               scope = null;
               unregister?.();
               unregister = null;
               releaseMailbox?.();
               releaseMailbox = null;
+              return closing;
             },
             neededSettings(): NeededSetting[] {
               if (!webhookOff) return [];
