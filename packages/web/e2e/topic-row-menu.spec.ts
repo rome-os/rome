@@ -52,3 +52,22 @@ for (const [where, path] of [
     expect(hovered.buttonLeft).toBeLessThan(hovered.nameRight);
   });
 }
+
+test("a chat's row shows when it last moved, beside its menu button", async ({ page }) => {
+  await page.goto("/message");
+  const row = page.locator('[data-concierge-topic="mock-topic-travel"]');
+  const time = row.locator("time");
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await expect(time).toHaveCSS("opacity", "0");
+
+  await row.locator("a").hover();
+  await expect(time).toHaveCSS("opacity", "1");
+  const button = row.getByRole("button");
+  const [timeBox, buttonBox] = [await time.boundingBox(), await button.boundingBox()];
+  expect(timeBox!.x + timeBox!.width).toBeLessThanOrEqual(buttonBox!.x + 0.5);
+
+  // It stays while the menu is open, wherever the pointer goes.
+  await button.click();
+  await page.mouse.move(900, 600);
+  await expect(time).toHaveCSS("opacity", "1");
+});
