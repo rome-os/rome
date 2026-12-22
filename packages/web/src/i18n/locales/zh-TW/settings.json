@@ -221,6 +221,16 @@
           "separator": "、"
         }
       },
+      "notion": {
+        "pages": {
+          "listed": "頁面：{{names}}",
+          "listedMore": "頁面：{{names}}，還有 {{more}} 個",
+          "listedUncounted": "頁面：{{names}} 等",
+          "none": "Rome 沒找到分享的頁面",
+          "untitled": "未命名",
+          "separator": "、"
+        }
+      },
       "shopify": {
         "connect": "在 Shopify 中連線",
         "ownApp": "使用你自己的 Shopify 應用程式",

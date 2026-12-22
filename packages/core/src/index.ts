@@ -316,6 +316,7 @@ import {
 } from "./connections/github-app/actions.js";
 import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { notionPages } from "./connections/notion/pages.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections } from "./composio/index.js";
@@ -3569,6 +3570,8 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      // The pages shared with Notion, on its card in Settings only.
+      notionPages: notionPages(),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       connectionSources: [composioSource(composioConnections)],
     };

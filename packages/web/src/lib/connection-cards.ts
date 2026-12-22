@@ -19,6 +19,7 @@ import type {
   ConnectHint,
   ConnectionState,
   GithubAppInstall,
+  NotionPages,
   GrantDisplay,
   Kind,
 } from "@/lib/connections-api";
@@ -85,6 +86,8 @@ export interface ConnectionCard {
   /** Rome's GitHub App only: where to install it, and how many installations
    *  the connection reaches. */
   install?: GithubAppInstall;
+  /** A working Notion connection only: the pages shared with it. */
+  notionPages?: NotionPages;
   /** Another way to the same account, under "Advanced": the kind's
    *  `otherWays`, such as Rome's OAuth app under Rome's GitHub App. */
   advanced?: ConnectionCard[];
@@ -195,6 +198,7 @@ export function accountCard(
     linkReported: connection.agent !== undefined,
     link: connection.link ?? null,
     ...(connection.install ? { install: connection.install } : {}),
+    ...(connection.notionPages ? { notionPages: connection.notionPages } : {}),
   };
 }
 

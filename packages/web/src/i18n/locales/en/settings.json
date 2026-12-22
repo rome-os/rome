@@ -221,6 +221,16 @@
           "separator": ", "
         }
       },
+      "notion": {
+        "pages": {
+          "listed": "Pages: {{names}}",
+          "listedMore": "Pages: {{names}}, and {{more}} more",
+          "listedUncounted": "Pages: {{names}}, and more",
+          "none": "Rome found no shared pages",
+          "untitled": "Untitled",
+          "separator": ", "
+        }
+      },
       "shopify": {
         "connect": "Connect in Shopify",
         "ownApp": "Use your own Shopify app",
