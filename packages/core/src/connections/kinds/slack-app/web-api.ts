@@ -220,6 +220,8 @@ export function createSlackAppWebApi(
           ),
         ),
         Effect.scoped,
+        // The Worker gets the headers it reads and no trace headers.
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         Effect.timeout(SLACK_API_TIMEOUT_MS),
         Effect.mapError(
           (cause) =>

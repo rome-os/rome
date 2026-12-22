@@ -952,6 +952,10 @@ describe("Slack app Web API", () => {
     for (const call of calls) {
       expect(call.headers.authorization).toBe("Bearer instance-jwt");
       expect(call.headers["x-slack-team"]).toBe(TEAM);
+      // Nothing beyond what the Worker reads.
+      expect(Object.keys(call.headers).sort()).toEqual(
+        ["authorization", "content-length", "content-type", "x-slack-team"].sort(),
+      );
     }
     expect(bodyOf(calls[0] as HttpClientRequest.HttpClientRequest)).toEqual({
       channel: "D1",
