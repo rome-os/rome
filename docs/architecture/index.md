@@ -19,5 +19,5 @@ Browse by surface:
 - [`concierge-following.md`](concierge-following.md) — How an event from a followed service reaches the Concierge through its connection, triage and digest, and the rules that keep service differences in the connection.
 - [`observability.md`](observability.md) — The OTEL → Collector → ClickHouse pipeline, required telemetry attributes, and the dev-vs-prod topology split.
 
-- [Source records](source-records.md) — bounded mail metadata that Following and mail lookups share, independent of alert consent.
+- [Source records](source-records.md) — bounded mail metadata that Following uses, independent of alert consent.
 - [Pull](pull.md) — How Rome reads what a service holds now, in one shape, and how background reads leave room for new mail.

@@ -1,4 +1,3 @@
-import { registerSourceRecordActions } from "../source-records/index.js";
 import { z } from "zod";
 import type { ActionRegistry, ActionResult } from "../apps/actions/types.js";
 import { callMain, isTransportUncertain } from "../apps/actions/worker-rpc-client.js";
@@ -12,6 +11,7 @@ import {
   OUTLOOK_WATCH_ACTION,
   registerOutlookWatchActionProxy,
 } from "../connections/outlook/watch.js";
+import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
 import { SERVICE_TOOLS } from "../connections/service-tools.js";
 import { registerConnectionTools } from "../connections/tool.js";
@@ -21,8 +21,7 @@ const paramsSchema = z
   .object({
     name: z.enum([
       ...SERVICE_TOOLS.map((tool) => tool.name),
-      "core:source_records_query",
-      "core:source_record_detail",
+      ...MAIL_ACTIONS,
       ...PULL_ACTIONS,
       GMAIL_WATCH_ACTION,
       OUTLOOK_WATCH_ACTION,
@@ -68,7 +67,7 @@ export function registerConnectionToolProxies(
     }
   };
   registerConnectionTools(actions, SERVICE_TOOLS, undefined, { forward });
-  registerSourceRecordActions(actions, undefined, undefined, forward);
+  registerMailActions(actions, undefined, forward);
   registerPullActions(actions, undefined, forward);
   registerGmailWatchActionProxy(actions, (args) => forward(GMAIL_WATCH_ACTION, args));
   registerOutlookWatchActionProxy(actions, (args) => forward(OUTLOOK_WATCH_ACTION, args));
