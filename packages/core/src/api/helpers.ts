@@ -1,4 +1,5 @@
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
+import { knownModelName } from "@rome/api-types/models";
 import { publicDeviceFolder } from "../webchat/device-folder.js";
 import type { TraceEventDto } from "@rome/api-types/trace-segments";
 import type { AgentEvent } from "../types.js";
@@ -147,7 +148,11 @@ export function toWebchatSessionResponse(
     // model it is pinned to: its owner's pick, or one a card or a change of the
     // default kept. docs/domains/agents.md#pinned-chat
     followsDefault: pinnedModel === null,
-    pinnedModel,
+    // Named here too, so an app older than the model shows its name, not its id.
+    pinnedModel: pinnedModel && {
+      ...pinnedModel,
+      modelName: (pinnedModel.model && knownModelName(pinnedModel.model)) || null,
+    },
     // The effort the chat stores, which every turn runs at whatever its message
     // names, as a task chat stores its depth's. Null: the message's, else the dashboard's.
     savedReasoningEffort: session.reasoningEffort ?? null,

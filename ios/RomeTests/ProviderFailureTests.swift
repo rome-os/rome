@@ -294,11 +294,26 @@ import Testing
         #expect(older == [.notice("Opus 5.5 limit reached, switched to Sonnet 5.5")])
     }
 
+    @Test func aModelNewerThanTheAppReadsByTheNameTheServerSends() {
+        #expect(parts([["type": "quota_switch", "from": "anthropic", "to": "anthropic", "reason": "model_limit", "fromModel": "next-a", "fromModelName": "Next A", "model": "next-b", "modelName": "Next B"]]) == [.notice("Next A limit reached, switched to Next B")])
+        let wait = failure(["provider": "anthropic", "reason": "capacity", "card": "wait", "model": "next-a", "modelName": "Next A", "alternatives": ["openai"], "alternativeModels": ["openai": "next-c"], "alternativeModelNames": ["openai": "Next C"]])
+        #expect(ProviderFailureCopy.reason(wait) == "Next A is unavailable for now")
+        #expect(ProviderFailureAction.switchTo(.openai).title(in: wait) == "Switch to ChatGPT (Next C)")
+        let model = failure(["provider": "anthropic", "reason": "model_unavailable", "card": "model", "model": "next-a", "modelName": "Next A", "replacement": ["selection": "s", "model": "next-b", "modelName": "Next B"], "resolved": ["by": "switched", "model": "next-b", "modelName": "Next B"]])
+        #expect(ProviderFailureCopy.reason(model) == "Next A is unavailable")
+        #expect(model.replacement.map { ProviderFailureAction.switchModel($0).title } == "Switch to Next B")
+        #expect(model.resolved.map(ProviderFailureCopy.resolved) == "Switched to Next B, continued")
+    }
+
     // MARK: Pinned chats
 
     @Test func aPinnedChatSaysWhereItRunsAndWhoPinnedIt() {
         #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai", model: "gpt-6-luna"))) == "On ChatGPT")
         #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic", selection: "claude-haiku", model: "claude-haiku-5-5"))) == "You picked Haiku 5.5")
+        // A model newer than this build reads by the name the server sends.
+        let newer = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic", model: "claude-next[1m]", modelName: "Next 9"))
+        #expect(PinnedHint.text(newer) == "You picked Next 9")
+        #expect(PinnedHint.confirmBody(newer, default: .openai) == "This chat stops using Next 9 and follows your default, ChatGPT, from its next reply.")
         // An owner pick the server names no model for reads its provider.
         #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic"))) == "You picked Claude")
         // A chat that follows the default, or a server that does not say: none.

@@ -186,6 +186,23 @@ class ProviderFailureTest {
             PinnedHint.confirm(owner, "openai"),
         )
         assertEquals(Words(R.string.pinned_confirm_follows), PinnedHint.confirm(owner, null))
+        val newer = ChatSession("c1", followsDefault = false, pinnedModel = ChatSession.PinnedModel("owner", "anthropic", model = "next-a", modelName = "Next A"))
+        assertEquals(Words(R.string.pinned_you_picked, Words.Arg.Text("Next A")), PinnedHint.of(newer)!!.text)
+    }
+
+    @Test fun aModelNewerThanTheAppReadsByTheNameTheServerSends() {
+        val part = ProviderFailurePart.of(
+            RomeJson.parseToJsonElement(
+                """{"provider":"anthropic","reason":"model_unavailable","card":"model","model":"next-a","modelName":"Next A",
+                "alternativeModels":{"openai":"next-c"},"alternativeModelNames":{"openai":"Next C"},
+                "replacement":{"selection":"s","model":"next-b","modelName":"Next B"},
+                "resolved":{"by":"switched","model":"next-b","modelName":"Next B"}}""",
+            ) as JsonObject,
+        )!!
+        assertEquals(Words(R.string.failure_model_is_unavailable, Words.Arg.Text("Next A")), FailureCopy.reason(part))
+        assertEquals(Words(R.string.failure_switch_to_model, Words.Arg.Provider("openai"), Words.Arg.Text("Next C")), FailureAction.SwitchTo("openai").title(part))
+        assertEquals(Words(R.string.failure_switch_to, Words.Arg.Text("Next B")), FailureAction.SwitchModel(part.replacement!!).title)
+        assertEquals(Words(R.string.failure_switched_continued, Words.Arg.Text("Next B")), FailureCopy.resolved(part.resolved!!))
     }
 
     @Test fun readsWhetherAChatFollowsTheDefault() {

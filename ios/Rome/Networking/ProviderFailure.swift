@@ -14,20 +14,23 @@ struct ProviderFailurePart: Hashable, Sendable {
         let by: String
         let provider: DefaultModelProvider?
         let model: String?
+        /// The model's name, when the server sent it.
+        let modelName: String?
         /// Whether the stopped turn ran again; a card written before the
         /// server sent it reads as true.
         let continued: Bool?
 
-        init(by: String, provider: DefaultModelProvider? = nil, model: String? = nil, continued: Bool? = nil) {
+        init(by: String, provider: DefaultModelProvider? = nil, model: String? = nil, modelName: String? = nil, continued: Bool? = nil) {
             self.by = by
             self.provider = provider
             self.model = model
+            self.modelName = modelName
             self.continued = continued
         }
 
         init?(_ value: JSONValue?) {
             guard let value, let by = value["by"]?.string else { return nil }
-            self.init(by: by, provider: value["provider"]?.string.map(DefaultModelProvider.init(wire:)), model: value["model"]?.string, continued: value["continued"]?.bool)
+            self.init(by: by, provider: value["provider"]?.string.map(DefaultModelProvider.init(wire:)), model: value["model"]?.string, modelName: value["modelName"]?.string, continued: value["continued"]?.bool)
         }
     }
 
@@ -35,6 +38,7 @@ struct ProviderFailurePart: Hashable, Sendable {
     struct Replacement: Hashable, Sendable {
         let selection: String
         let model: String
+        var modelName: String? = nil
     }
 
     let provider: DefaultModelProvider
@@ -49,11 +53,15 @@ struct ProviderFailurePart: Hashable, Sendable {
     /// The model each alternative runs this chat on, by its wire name, so its
     /// button names it. Absent on older cards.
     var alternativeModels: [String: String] = [:]
+    /// Their names, when the server sent them.
+    var alternativeModelNames: [String: String] = [:]
     let chatId: String
     /// Absent on cards written before it: read from the reason.
     var card: Kind? = nil
     /// The model the turn needed, for `capacity` and `model_unavailable`.
     var model: String? = nil
+    /// The model's name, when the server sent it.
+    var modelName: String? = nil
     var replacement: Replacement? = nil
     /// "Use Rome credits": no AI account is logged in and a balance is left.
     var credits = false
@@ -63,16 +71,18 @@ struct ProviderFailurePart: Hashable, Sendable {
     var retrying = false
     var resolved: Resolution? = nil
 
-    init(provider: DefaultModelProvider, reason: String, until: String? = nil, continues: Bool = false, alternatives: [DefaultModelProvider] = [], alternativeModels: [String: String] = [:], chatId: String, card: Kind? = nil, model: String? = nil, replacement: Replacement? = nil, credits: Bool = false, detail: String? = nil, retrying: Bool = false, resolved: Resolution? = nil) {
+    init(provider: DefaultModelProvider, reason: String, until: String? = nil, continues: Bool = false, alternatives: [DefaultModelProvider] = [], alternativeModels: [String: String] = [:], alternativeModelNames: [String: String] = [:], chatId: String, card: Kind? = nil, model: String? = nil, modelName: String? = nil, replacement: Replacement? = nil, credits: Bool = false, detail: String? = nil, retrying: Bool = false, resolved: Resolution? = nil) {
         self.provider = provider
         self.reason = reason
         self.until = until
         self.continues = continues
         self.alternatives = alternatives
         self.alternativeModels = alternativeModels
+        self.alternativeModelNames = alternativeModelNames
         self.chatId = chatId
         self.card = card
         self.model = model
+        self.modelName = modelName
         self.replacement = replacement
         self.credits = credits
         self.detail = detail
@@ -84,7 +94,7 @@ struct ProviderFailurePart: Hashable, Sendable {
         guard let provider = value["provider"]?.string, let reason = value["reason"]?.string else { return nil }
         let replacement = value["replacement"].flatMap { item -> Replacement? in
             guard let selection = item["selection"]?.string, let model = item["model"]?.string else { return nil }
-            return Replacement(selection: selection, model: model)
+            return Replacement(selection: selection, model: model, modelName: item["modelName"]?.string)
         }
         self.init(
             provider: DefaultModelProvider(wire: provider),
@@ -93,9 +103,11 @@ struct ProviderFailurePart: Hashable, Sendable {
             continues: value["continues"]?.bool ?? false,
             alternatives: (value["alternatives"]?.array ?? []).compactMap(\.string).map(DefaultModelProvider.init(wire:)),
             alternativeModels: (value["alternativeModels"]?.object ?? [:]).compactMapValues(\.string),
+            alternativeModelNames: (value["alternativeModelNames"]?.object ?? [:]).compactMapValues(\.string),
             chatId: value["chatId"]?.string ?? "",
             card: value["card"]?.string.flatMap(Kind.init(rawValue:)),
             model: value["model"]?.string,
+            modelName: value["modelName"]?.string,
             replacement: replacement,
             credits: value["credits"]?.bool ?? false,
             detail: value["detail"]?.string,
@@ -203,7 +215,7 @@ enum ProviderFailureAction: Hashable, Sendable {
     /// model it runs this chat on, when the card says.
     func title(in part: ProviderFailurePart) -> String {
         if case .switchTo(let provider) = self, let model = part.alternativeModels[provider.wire] {
-            return String(localized: "Switch to \(provider.name) (\(ModelNames.display(model)))")
+            return String(localized: "Switch to \(provider.name) (\(ModelNames.display(model, sent: part.alternativeModelNames[provider.wire])))")
         }
         return title
     }
@@ -216,7 +228,7 @@ enum ProviderFailureAction: Hashable, Sendable {
         case .switchTo(let provider): return String(localized: "Switch to \(provider.name)")
         case .switchAndMakeDefault: return String(localized: "Switch all chats and make default")
         case .useCredits: return String(localized: "Use Rome credits")
-        case .switchModel(let replacement): return String(localized: "Switch to \(ModelNames.display(replacement.model))")
+        case .switchModel(let replacement): return String(localized: "Switch to \(ModelNames.display(replacement.model, sent: replacement.modelName))")
         }
     }
 
@@ -288,17 +300,17 @@ enum ProviderFailureCopy {
         switch part.reason {
         case "quota": return String(localized: "\(provider) quota used up")
         case "temporary": return String(localized: "\(provider) is unavailable for now")
-        case "capacity": return String(localized: "\(part.model.map(ModelNames.display) ?? provider) is unavailable for now")
+        case "capacity": return String(localized: "\(part.model.map { ModelNames.display($0, sent: part.modelName) } ?? provider) is unavailable for now")
         default:
             if part.kind == .wait { return String(localized: "\(provider) is unavailable for now") }
-            return text(provider: part.provider, reason: part.reason, until: part.until, continues: part.continues, card: part.card, model: part.model, now: now)
+            return text(provider: part.provider, reason: part.reason, until: part.until, continues: part.continues, card: part.card, model: part.model, modelName: part.modelName, now: now)
         }
     }
 
     /// The one line on what stopped, for a notice and an account or model card.
-    static func text(provider: DefaultModelProvider, reason: String, until: String?, continues: Bool, card: ProviderFailurePart.Kind?, model: String?, now: Date = .now) -> String {
+    static func text(provider: DefaultModelProvider, reason: String, until: String?, continues: Bool, card: ProviderFailurePart.Kind?, model: String?, modelName sent: String? = nil, now: Date = .now) -> String {
         let name = provider.name
-        let modelName = model.map(ModelNames.display) ?? name
+        let modelName = model.map { ModelNames.display($0, sent: sent) } ?? name
         switch reason {
         case "quota":
             guard let date = RomeDate.parse(until) else { return String(localized: "\(name) hit its usage limit. You can continue once it resets.") }
@@ -329,7 +341,7 @@ enum ProviderFailureCopy {
 
     /// The one line a settled card or notice reads as.
     static func resolved(_ resolution: ProviderFailurePart.Resolution) -> String {
-        let target = resolution.model.map(ModelNames.display) ?? resolution.provider?.name
+        let target = resolution.model.map { ModelNames.display($0, sent: resolution.modelName) } ?? resolution.provider?.name
         let ran = resolution.continued != false
         if resolution.by == "switched", let target {
             return ran ? String(localized: "Switched to \(target), continued") : String(localized: "Switched to \(target)")

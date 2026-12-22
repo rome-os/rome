@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ConciergeTaskRow } from "../db/repositories/concierge-tasks.js";
 import type { ConciergeBriefSchedules } from "./brief-schedules.js";
 import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
+import { knownModelName } from "@rome/api-types/models";
 import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
 import { automatedInputLabel } from "./automated-input.js";
 // Concierge: texting-style chats that hand work to task chats. One Concierge
@@ -2321,7 +2322,9 @@ export class ConciergeService {
         to: target.provider,
         reason: "model_limit",
         fromModel,
+        fromModelName: knownModelName(fromModel),
         model: MODEL_SELECTIONS[target.selectionId].model,
+        modelName: knownModelName(MODEL_SELECTIONS[target.selectionId].model),
         oneTurn: true,
       },
     ]);

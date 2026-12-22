@@ -226,7 +226,14 @@ data class ChatSession(
      * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
      */
     @Serializable
-    data class PinnedModel(val by: String = "kept", val providerId: String = "unknown", val selection: String? = null, val model: String? = null)
+    data class PinnedModel(
+        val by: String = "kept",
+        val providerId: String = "unknown",
+        val selection: String? = null,
+        val model: String? = null,
+        /** The model's name; absent from an older server. */
+        val modelName: String? = null,
+    )
 }
 
 /** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */
