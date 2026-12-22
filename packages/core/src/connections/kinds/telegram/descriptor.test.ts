@@ -388,7 +388,7 @@ describe("telegram Talker fault mapping", () => {
 });
 
 describe("telegram send-401 drives renew-once-then-degrade", () => {
-  it("relocks talk after a send() 401 (a pasted grant's renew answers fix)", async () => {
+  it("relocks talk after a send() 401 (a pasted grant's renew is refused)", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     factory.sendMessage = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const registry = setup(factory);
@@ -397,7 +397,7 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
-    // the async grant flow: pasted().renew() → "needs-fix" → degrade "bot".
+    // the async grant flow: pasted().renew() → refused → degrade "bot".
     await expect(sendThrough(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
       CredentialRejected,
     );

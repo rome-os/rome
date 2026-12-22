@@ -20,6 +20,7 @@ import type { ConnectionsRepository, StoredConnection } from "./repository.js";
 import { ConnectionRegistry } from "./registry.js";
 import type {
   Act,
+  AuthScheme,
   Connection,
   ConnectionDescriptor,
   ConnectionId,
@@ -37,7 +38,9 @@ import {
   makeRenewableAct,
   makePasteTalk,
   makeBotAll,
+  renewsWith,
 } from "./test-fixtures.js";
+import { guardianOnly } from "./schemes.js";
 
 // A macrotask flush: lets the async `void handle…` fault flows (which chain
 // awaits over the ledger + reconcile) settle before assertions run.
@@ -81,11 +84,11 @@ describe("registry faults", () => {
     const fx = makeRenewableAct();
     let unavailable = true;
     let calls = 0;
-    fx.descriptor.auth.renew = async () => {
+    fx.descriptor.auth.renew = renewsWith(async () => {
       calls++;
       if (unavailable) throw new Error("Cloud is offline");
       return { material: { token: "renewed" }, expiresAt: new Date(Date.now() + 3600_000) };
-    };
+    });
     registry.register(fx.descriptor);
     const conn = await registry.connect("fake-github");
     await registry.giveGrant(conn.connectionKind, conn.id, "user", {
@@ -167,7 +170,7 @@ describe("registry faults", () => {
     it("first rejection renews (old actor discarded, new material), original error rethrown; a refused renewal degrades", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
-      // successCount:1 → the first renewal succeeds, the next answers fix.
+      // successCount:1 → the first renewal succeeds, the next is refused.
       const fx = makeRenewableAct({ successCount: 1 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
@@ -379,7 +382,10 @@ describe("registry faults", () => {
         if (token === "A") await parked;
         return { material: { token: `${token}+` }, expiresAt: new Date(Date.now() + 3_600_000) };
       };
-      registry.register({ ...fx.descriptor, auth: { ...fx.descriptor.auth, renew } });
+      registry.register({
+        ...fx.descriptor,
+        auth: { ...fx.descriptor.auth, renew: renewsWith(renew) },
+      });
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
         material: { token: "A" },
@@ -418,7 +424,10 @@ describe("registry faults", () => {
         new Promise((resolve, reject) => {
           answers.push((answer) => (answer instanceof Error ? reject(answer) : resolve(answer)));
         });
-      registry.register({ ...fx.descriptor, auth: { ...fx.descriptor.auth, renew } });
+      registry.register({
+        ...fx.descriptor,
+        auth: { ...fx.descriptor.auth, renew: renewsWith(renew) },
+      });
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
         material: { token: "old" },
@@ -842,7 +851,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const registry = new ConnectionRegistry({ repository: ledger });
     const talkerFactory = makeFakeTalkerFactory();
     // A session-like scheme whose renew() parks on a test-controlled gate before
-    // answering "needs-fix" — the widest await in the fault flow.
+    // being refused — the widest await in the fault flow.
     let releaseRenew!: () => void;
     const renewGate = new Promise<void>((resolve) => {
       releaseRenew = resolve;
@@ -852,11 +861,11 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       grant: "session",
       auth: {
-        async renew(): Promise<Credential | "needs-fix"> {
+        renew: renewsWith(async () => {
           renewStarted = true;
           await renewGate;
-          return "needs-fix";
-        },
+          throw new CredentialRejected();
+        }),
       },
       capabilities: {
         talker: { build: (cred) => talkerFactory.build(cred) },
@@ -887,7 +896,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const epochBTalker = talkerFactory.instances.at(-1);
     expect(epochBTalker).not.toBe(epochATalker);
 
-    // The parked flow now resumes and answers "needs-fix" — but its source epoch
+    // The parked flow now resumes and is refused — but its source epoch
     // is dead, so it must NOT persist `degraded` over the fresh grant.
     releaseRenew();
     await flush();
@@ -938,7 +947,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
 
   function makeSessionDescriptor(
     talkerFactory: ReturnType<typeof makeFakeTalkerFactory>,
-    renew: () => Promise<Credential | "needs-fix">,
+    renew: AuthScheme["renew"],
   ): ConnectionDescriptor {
     return {
       connectionKind: "fake-session-svc",
@@ -957,7 +966,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const { ledger, release } = makeGatedLedger((grant) => grant.state === "degraded");
     const registry = new ConnectionRegistry({ repository: ledger });
     const talkerFactory = makeFakeTalkerFactory();
-    registry.register(makeSessionDescriptor(talkerFactory, async () => "needs-fix"));
+    registry.register(makeSessionDescriptor(talkerFactory, guardianOnly));
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, "session", {
       material: { token: "tok-old" },
@@ -966,7 +975,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const epochATalker = talkerFactory.instances.at(-1);
     if (!epochATalker) throw new Error("epoch A talker not built");
 
-    // Fault → renew answers "needs-fix" → degradeGrant starts its write under
+    // Fault → the renewal is refused → degradeGrant starts its write under
     // the grant's lock and parks inside it.
     epochATalker.state.fault?.(new CredentialRejected({ grant: "session" }));
     await flush();
@@ -1004,10 +1013,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const registry = new ConnectionRegistry({ repository: ledger });
     const talkerFactory = makeFakeTalkerFactory();
     registry.register(
-      makeSessionDescriptor(talkerFactory, async () => ({
-        material: { token: "tok-renewed" },
-        expiresAt: "never" as const,
-      })),
+      makeSessionDescriptor(
+        talkerFactory,
+        renewsWith(async () => ({ material: { token: "tok-renewed" }, expiresAt: "never" })),
+      ),
     );
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, "session", {

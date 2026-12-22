@@ -168,13 +168,12 @@ interface RegisteredDescriptor {
   readonly descriptor: ConnectionDescriptor;
 }
 
-/** How long a disconnect's operation waits for the transports' drain, and
- *  for each try of the take-back at the platform. It runs beside the group's
- *  mailbox, so nothing else waits for it but the guardian who disconnects,
- *  whose request the iOS and Android apps give up on after 30 s: the drain,
- *  three tries and the 1 and 2 s between them end within 26 s. */
+/** How long a disconnect's operation waits for the transports' drain. It runs
+ *  beside the group's mailbox, so nothing else waits for it but the guardian
+ *  who disconnects, whose request the iOS and Android apps give up on after
+ *  30 s: the drain, three tries of 6 s (actor/disconnect-operation.ts) and
+ *  the 1 and 2 s between them end within 26 s. */
 const DRAIN_TIMEOUT_MS = 5 * 1000;
-const TAKE_BACK_TIMEOUT_MS = 6 * 1000;
 
 /** What a guardian's disconnect answers: why the platform may still hold the
  *  access, when taking it back failed. */
@@ -1217,7 +1216,8 @@ class ConnectionImpl implements Connection {
    *  business: a gateway lets go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
-    if (this.descriptor.onDisconnect === undefined) return Effect.succeed(null);
+    const { onDisconnect } = this.descriptor;
+    if (!onDisconnect) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
       if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
@@ -1225,9 +1225,20 @@ class ConnectionImpl implements Connection {
         });
       }
     });
+    const takeBack = Effect.gen({ self: this }, function* () {
+      const held = yield* Effect.promise(() => this.store.grantOf(this.id));
+      if (!held?.credential) return;
+      const { material } = fromPersisted(held.credential);
+      yield* onDisconnect({ material, profile: held.profile ?? {} });
+    });
     return Effect.andThen(
       drained,
-      disconnectOperation(() => this.takeBack(), this.registry.getBackoff().baseMs),
+      disconnectOperation(takeBack, this.registry.getBackoff().baseMs, (reason) =>
+        this.log.warn("could not take back access at the platform on disconnect", {
+          connectionId: this.id,
+          error: reason,
+        }),
+      ),
     );
   }
 
@@ -1597,43 +1608,6 @@ class ConnectionImpl implements Connection {
     const out: Record<GrantName, GrantState> = {};
     out[this.descriptor.grant] = this.grantState();
     return out;
-  }
-
-  /** Null when the kind took back the access or holds nothing to take back;
-   *  otherwise why it failed or did not answer in time, which is logged. A
-   *  take-back that runs out of time never calls the kind later, and the kind's signal aborts, so it
-   *  changes nothing at the platform once the connection is gone. */
-  private async takeBack(): Promise<string | null> {
-    const onDisconnect = this.descriptor.onDisconnect;
-    if (!onDisconnect) return null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = new AbortController();
-    try {
-      const held = await this.store.grantOf(this.id);
-      if (!held?.credential) return null;
-      const { material } = fromPersisted(held.credential);
-      const taking = onDisconnect(
-        { material, profile: held.profile ?? {} },
-        { signal: stop.signal },
-      );
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          stop.abort();
-          reject(new Error(`no answer within ${TAKE_BACK_TIMEOUT_MS / 1000}s`));
-        }, TAKE_BACK_TIMEOUT_MS);
-      });
-      await Promise.race([taking, timeout]);
-      return null;
-    } catch (err) {
-      this.log.warn("could not take back access at the platform on disconnect", {
-        connectionId: this.id,
-        error: errMsg(err),
-      });
-      // An empty reason still says the take-back failed.
-      return errMsg(err) || "the service gave no reason";
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   /** Faults reported through a Talker start() fault channel. */

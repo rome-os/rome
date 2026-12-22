@@ -417,7 +417,7 @@ describe("feishu Talker stop", () => {
 });
 
 describe("feishu app-auth fault drives renew-once-then-degrade", () => {
-  it("relocks talk after an auth error (a pasted grant's renew answers fix)", async () => {
+  it("relocks talk after an auth error (a pasted grant's renew is refused)", async () => {
     const channel = new FakeLarkChannel();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeDescriptor(channel));

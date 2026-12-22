@@ -281,7 +281,7 @@ describe("importProviderBundle records the grant profile", () => {
       { displayName: "u", email: "u@g.com" },
     );
     // Boot: load() keeps it; the renewal pass renews once (romeCloudOAuth
-    // answers "needs-fix") → the grant degrades.
+    // is refused) → the grant degrades.
     const registry2 = makeRegistry(db);
     await registry2.load();
     await registry2.renewExpiring(60_000);

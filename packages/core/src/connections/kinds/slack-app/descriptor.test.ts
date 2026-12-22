@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
+import type { SecretRecord } from "../../types.js";
 import { Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { depositSignature, SLACK_SIGNATURE_HEADER } from "./deposit.js";
@@ -671,14 +672,12 @@ describe("the Slack app's channels in chat settings", () => {
 });
 
 describe("disconnecting the Slack app in Rome (R8)", () => {
-  const signal = new AbortController().signal;
+  const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
+    Effect.runPromise(descriptor(overrides).onDisconnect!({ material, profile: {} }));
 
   it("asks the Worker to revoke the token at Slack and let go of the workspace", async () => {
     const c = cloud();
-    await descriptor({ cloud: c }).onDisconnect?.(
-      { material: MATERIAL, expiresAt: "never" } as never,
-      { signal } as never,
-    );
+    await disconnect({ cloud: c }, MATERIAL);
     expect(c.disconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -686,15 +685,15 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
     for (const answer of [null, "ratelimited"]) {
       const c = cloud();
       const revoked: string[] = [];
-      await descriptor({
-        cloud: c,
-        revokeLegacyToken: async (token) => {
-          revoked.push(token);
-          return answer;
+      await disconnect(
+        {
+          cloud: c,
+          revokeLegacyToken: async (token) => {
+            revoked.push(token);
+            return answer;
+          },
         },
-      }).onDisconnect?.(
-        { material: { botToken: "xoxb-old", teamId: "T_A" }, expiresAt: "never" } as never,
-        { signal } as never,
+        { botToken: "xoxb-old", teamId: "T_A" },
       );
       expect(revoked).toEqual(["xoxb-old"]);
       expect(c.disconnect).toHaveBeenCalledTimes(1);
@@ -703,12 +702,15 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
 
   it("makes no call to Slack for a grant with no token", async () => {
     const revoked: string[] = [];
-    await descriptor({
-      revokeLegacyToken: async (token) => {
-        revoked.push(token);
-        return null;
+    await disconnect(
+      {
+        revokeLegacyToken: async (token) => {
+          revoked.push(token);
+          return null;
+        },
       },
-    }).onDisconnect?.({ material: MATERIAL, expiresAt: "never" } as never, { signal } as never);
+      MATERIAL,
+    );
     expect(revoked).toEqual([]);
   });
 
@@ -718,11 +720,6 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
         Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
-    await expect(
-      descriptor({ cloud: c }).onDisconnect?.(
-        { material: MATERIAL, expiresAt: "never" } as never,
-        { signal } as never,
-      ),
-    ).rejects.toThrow(/did not let go of this Rome/);
+    await expect(disconnect({ cloud: c }, MATERIAL)).rejects.toThrow(/did not let go of this Rome/);
   });
 });

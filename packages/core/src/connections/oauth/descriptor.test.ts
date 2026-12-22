@@ -9,7 +9,7 @@
 //      authorized grant on load().
 //   4. romeCloudOAuth at-load renew: an EXPIRED credential (google's and
 //      shopify's tokens do expire) renews via the scheme. With no refresh wired
-//      it answers "needs-fix" and the grant degrades until the guardian
+//      it is refused and the grant degrades until the guardian
 //      reconnects; with a refresh wired (shopify) the grant renews.
 //   5. Shopify's setup asks which store to connect before the redirect, and an
 //      expiring grant renews ahead of expiry.
@@ -246,7 +246,7 @@ describe.each(
     expect(rehydrated.auth.grants()[grant]).toBe("authorized");
   });
 
-  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew answers fix", async () => {
+  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew is refused", async () => {
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
@@ -262,7 +262,7 @@ describe.each(
 
     // Boot: load() keeps the expired credential. The renewal pass renews it
     // once via the scheme — romeCloudOAuth has no refresh exchange, so renew()
-    // answers "needs-fix" and the grant degrades until the guardian re-runs
+    // is refused and the grant degrades until the guardian re-runs
     // the OAuth flow.
     const registry2 = new ConnectionRegistry({ repository: ledger });
     registry2.register(makeOAuthProviderDescriptor(provider));
