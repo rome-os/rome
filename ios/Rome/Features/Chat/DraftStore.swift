@@ -545,6 +545,7 @@ private struct ComposerDraft: ViewModifier {
                 applyCommentPrefill()
             }
             .onChange(of: chat) { restored = false }
+            .onChange(of: restored, initial: true) { attachments.draftSettled = restored }
             .onChange(of: prefill.wrappedValue) { applyPrefill() }
             .onChange(of: share.wrappedValue) { applyShare() }
             .onChange(of: commentPrefill.wrappedValue) { applyCommentPrefill() }

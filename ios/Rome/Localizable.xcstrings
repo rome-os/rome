@@ -10910,6 +10910,66 @@
           }
         }
       }
+    },
+    "Edit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改字"
+          }
+        }
+      }
+    },
+    "Release to send" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "松手发送"
+          }
+        }
+      }
+    },
+    "Release to cancel" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "松手取消"
+          }
+        }
+      }
+    },
+    "Release to edit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "松手后先改字"
+          }
+        }
+      }
+    },
+    "Next time, hold the microphone while you talk and release to send." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次可以按住话筒说，松手就发送。"
+          }
+        }
+      }
+    },
+    "The microphone is allowed. Hold it again to talk." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允许使用麦克风。请再次按住话筒说话。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
