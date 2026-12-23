@@ -2,24 +2,36 @@ import { Effect } from "effect";
 import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { exchange, type HttpCall, type HttpResponse, httpCallSchema } from "../http-call.js";
-import type { Service } from "../service.js";
-import type { Credential } from "../types.js";
+import type { Link, Service } from "../service.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
 const REQUEST_TIMEOUT_MS = 60_000;
 // Under the 30 seconds a renewal has (ANSWER_LIMIT_MS).
 const CONFIRM_TIMEOUT_MS = 10_000;
 
+/** GitHub's API, and the token of the account that uses it. */
+interface Api {
+  address: string;
+  token: string;
+}
+
+const apiOf = ({ address, credential }: Link): Api => ({
+  address,
+  token: credential.material.accessToken?.trim() ?? "",
+});
+
 /** Where a call goes, or why it may not: GitHub's token goes only to github.com
  *  and its subdomains. */
-function endpointOf({ path, host = "api.github.com" }: HttpCall): URL | string {
+function endpointOf({ address }: Api, { path, host }: HttpCall): URL | string {
   if (!path.startsWith("/")) return `path must begin with "/"; got "${path}".`;
-  const text = `https://${host}${path}`;
+  const text = `${host === undefined ? address : `https://${host}`}${path}`;
   if (!URL.canParse(text)) return `"${text}" is not a valid URL.`;
   const url = new URL(text);
   // `host` has the port, and a login in the address would never be sent.
   const isGithub = url.host === "github.com" || url.host.endsWith(".github.com");
-  return isGithub && !url.username && !url.password ? url : `"${host}" is not a GitHub host.`;
+  return isGithub && !url.username && !url.password
+    ? url
+    : `"${host ?? address}" is not a GitHub host.`;
 }
 
 /** Whether GitHub refused the token itself. Its other 401s are about the
@@ -32,7 +44,7 @@ const rejected = ({ data }: HttpResponse) =>
   new CredentialRejected({ cause: new Error(JSON.stringify(data)) });
 
 /** Sends `call` with the account's token. */
-const send = (url: URL, call: HttpCall, token: string, timeoutMs: number) =>
+const send = (url: URL, call: HttpCall, { token }: Api, timeoutMs: number) =>
   exchange(url, call, {
     defaults: {
       Authorization: `Bearer ${token}`,
@@ -45,11 +57,11 @@ const send = (url: URL, call: HttpCall, token: string, timeoutMs: number) =>
 
 /** Asks GitHub whether it still takes a token that cannot be renewed. GitHub may
  *  refuse a good token for a moment, and only the guardian can replace this one. */
-const confirm = Effect.fnUntraced(function* (credential: Credential) {
+const confirm = Effect.fnUntraced(function* (link: Link) {
   const answer = yield* send(
-    new URL("https://api.github.com/user"),
+    new URL("/user", link.address),
     { path: "/user", method: "GET" },
-    credential.material.accessToken?.trim() ?? "",
+    apiOf(link),
     CONFIRM_TIMEOUT_MS,
   ).pipe(
     Effect.mapError(
@@ -61,7 +73,7 @@ const confirm = Effect.fnUntraced(function* (credential: Credential) {
     return yield* Effect.fail(
       new RenewalUnavailable({ message: `GitHub answered ${answer.status}` }),
     );
-  return credential;
+  return link.credential;
 });
 
 const call = defineTool({
@@ -72,16 +84,16 @@ const call = defineTool({
   // A webhook's body carries its signing secret, and headers may carry a token.
   rome: { secretArgs: ["body", "headers"] },
   input: httpCallSchema,
-  run: Effect.fnUntraced(function* (token: string, input) {
-    if (!token) return toolError("The GitHub connection has no token. Reconnect GitHub.");
-    const url = endpointOf(input);
+  run: Effect.fnUntraced(function* (api: Api, input) {
+    if (!api.token) return toolError("The GitHub connection has no token. Reconnect GitHub.");
+    const url = endpointOf(api, input);
     if (typeof url === "string") return toolError(`Refusing to proxy: ${url}`);
     // It would make the call as another account.
     if (Object.keys(input.headers ?? {}).some((name) => name.toLowerCase() === "authorization"))
       return toolError(
         "Refusing to proxy: a call may not carry an Authorization header. It runs as the connected GitHub account. Leave the header out.",
       );
-    const answer = yield* send(url, input, token, REQUEST_TIMEOUT_MS).pipe(
+    const answer = yield* send(url, input, api, REQUEST_TIMEOUT_MS).pipe(
       Effect.catchTag("NotSent", ({ message }) => Effect.succeed({ notSent: message })),
     );
     if ("notSent" in answer)
@@ -97,14 +109,14 @@ const tools = [call];
  *  act for the same user. */
 export const github = (signIn: Pick<Service, "connect" | "renew">): Service => ({
   ...signIn,
-  renew: (credential) =>
-    credential.expiresAt === "never" && !credential.material.refreshToken
-      ? confirm(credential)
-      : signIn.renew(credential),
+  renew: (link) =>
+    link.credential.expiresAt === "never" && !link.credential.material.refreshToken
+      ? confirm(link)
+      : signIn.renew(link),
   tools: () => tools,
   events: [],
-  open: (_account, { material }) => ({
-    callTool: callerOf(tools, material.accessToken?.trim() ?? ""),
+  open: (link) => ({
+    callTool: callerOf(tools, apiOf(link)),
     close: Effect.void,
   }),
 });

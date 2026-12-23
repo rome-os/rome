@@ -167,11 +167,10 @@ describe("githubAppInstall", () => {
     try {
       // The account's real tool, so that the limit has to reach the request.
       const { callTool } = actOf(
-        oauthDescriptor("github_app").service!.open(
-          { connectionId: "c1", profile: {} },
-          { material: { accessToken: "ghu_x" }, expiresAt: "never" },
-          { saveProfile: () => {} },
-        ),
+        oauthDescriptor("github_app").service!.open({
+          address: "https://api.github.com",
+          credential: { material: { accessToken: "ghu_x" }, expiresAt: "never" },
+        }),
         (call) => call(),
       );
       const read = githubAppInstall({
