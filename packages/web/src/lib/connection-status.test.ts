@@ -8,7 +8,7 @@ import { connectionStatus } from "@/lib/connection-status";
  */
 describe("connectionStatus", () => {
   it("words a working account green", () => {
-    expect(connectionStatus({ state: "working" })).toEqual({ label: "Working", tone: "success" });
+    expect(connectionStatus({ state: "working" })).toEqual({ label: "Connected", tone: "success" });
   });
 
   it("words an account that needs setting up amber, with what to set up", () => {
