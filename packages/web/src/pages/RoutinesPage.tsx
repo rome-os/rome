@@ -1027,7 +1027,7 @@ function RoutineCard({
   const runNow = useRunRoutineNow();
 
   const triggerPhrase = describeTrigger(routine.trigger);
-  const outcomePhrase = describeOutcome(routine.actionName, routine.args);
+  const outcomePhrase = describeOutcome(routine);
   const title = routineDisplayName(routine);
   const accessibleName = hasOwnName(routine) ? title : `${triggerPhrase}, ${outcomePhrase}`;
 
