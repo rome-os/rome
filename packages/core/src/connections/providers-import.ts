@@ -46,16 +46,12 @@ export function credentialFromBundle(bundle: OAuthTokenBundle): Credential | nul
  * redeem's `metadata` bag is dropped here and never reaches the ledger. A value
  * the kind refuses throws, and fails the grant before anything is saved.
  */
-export async function grantProfileFromBundle(
+export function grantProfileFromBundle(
   provider: OAuthProvider,
   bundle: OAuthTokenBundle,
   account: unknown,
-): Promise<ProfileRecord> {
-  const { complete, profile } = oauthKindOf(provider);
-  const whole = complete
-    ? await Effect.runPromise(complete(account, bundle.accessToken?.trim() ?? ""))
-    : account;
-  return profile.read(whole, normalizeScopes(bundle.scope));
+): ProfileRecord {
+  return oauthKindOf(provider).profile.read(account, normalizeScopes(bundle.scope));
 }
 
 /**
@@ -88,9 +84,11 @@ export async function importProviderBundle(
   const credential = credentialFromBundle(bundle);
   if (!credential) return false;
 
-  const profile =
-    account !== undefined ? await grantProfileFromBundle(provider, bundle, account) : undefined;
-  const grant = oauthKindOf(provider).grant;
+  const { complete, grant } = oauthKindOf(provider);
+  let profile =
+    account !== undefined ? grantProfileFromBundle(provider, bundle, account) : undefined;
+  if (profile && complete)
+    profile = await Effect.runPromise(complete(profile, credential.material.accessToken ?? ""));
   // A turn of the kind's mailbox like every other grant: refused while a
   // disconnect of the connection runs, a fresh connection once it is deleted.
   // A sign-in during that disconnect grants nothing and is not refused.

@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
+import type { ProfileRecord } from "../types.js";
 import { Mailbox, OUTLOOK_ADDRESS, outlookSenderAddress } from "./api.js";
 import { outlook } from "./service.js";
 
@@ -19,9 +20,8 @@ const schema = z
 /** Microsoft's sign-in gives some work accounts no email, and two of them could
  *  then show the same name. A call names its account by what it shows, so the
  *  mailbox's own address is asked for. */
-const withAddress = Effect.fnUntraced(function* (raw: unknown, accessToken: string) {
-  const account = raw as { email?: unknown } | null;
-  if (account?.email) return raw;
+const withAddress = Effect.fnUntraced(function* (record: ProfileRecord, accessToken: string) {
+  if (record.email) return record;
   const me = yield* new Mailbox(OUTLOOK_ADDRESS, accessToken)
     .read("/v1.0/me")
     .pipe(Effect.orElseSucceed(() => null));
@@ -30,7 +30,7 @@ const withAddress = Effect.fnUntraced(function* (raw: unknown, accessToken: stri
     return yield* Effect.fail(
       new Error("Microsoft did not say which address this mailbox has. Connect Outlook again."),
     );
-  return { ...account, email };
+  return { ...record, email };
 });
 
 /** An old call that depended on the mailbox named its connection, which only ever

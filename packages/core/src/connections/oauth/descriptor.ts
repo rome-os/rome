@@ -139,9 +139,15 @@ export function makeOAuthProviderSetup(
       body: [`Finishing the connection to ${label}…`],
       progress: true,
     });
+    const { complete } = oauthKindOf(provider);
     const { credential, profile } = yield* ctx.step(
       "oauth-redeem",
-      promised(() => deps.redeem(handoff, state)),
+      Effect.gen(function* () {
+        const redeemed = yield* promised(() => deps.redeem(handoff, state));
+        if (!complete) return redeemed;
+        const token = redeemed.credential.material.accessToken ?? "";
+        return { ...redeemed, profile: yield* complete(redeemed.profile ?? {}, token) };
+      }),
     );
 
     return {
