@@ -16,7 +16,7 @@ import { cloudBearer } from "../../../instance/instance-identity.js";
 import { getRomeCloudOrigin } from "../../../instance/rome-cloud-origin.js";
 import { type RomeCloudRequest, romeCloudRequest } from "../../../instance/rome-cloud-request.js";
 import { exchange, type HttpResponse, NotSent } from "../../http-call.js";
-import type { NoAnswer } from "../../service.js";
+import type { NoAnswer } from "../../service-adapter.js";
 import {
   credentialRefusal,
   type DiscordAppCredentialRefused,

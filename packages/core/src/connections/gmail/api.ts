@@ -4,7 +4,7 @@
 import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
-import { NoAnswer } from "../service.js";
+import { NoAnswer } from "../service-adapter.js";
 import { gmailUnits, GmailUsage } from "./usage.js";
 
 export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -33,7 +33,7 @@ export interface GmailPost {
 type GmailFailure = CredentialRejected | NoAnswer | NotSent;
 
 export class Mailbox {
-  /** How much of the mailbox's limit this session used. */
+  /** How much of the mailbox's limit this client used. */
   readonly usage = new GmailUsage();
   readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 

@@ -16,9 +16,9 @@ import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import type { GrantValue } from "./grant.js";
 import type { ToolFailure } from "./built-in-tool.js";
-import { NotRun, type RomeConnectors } from "./connectors/connectors.js";
+import { NotRun, type RomeConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
-import { NoAnswer, type ToolResult } from "./service.js";
+import { NoAnswer, type ToolResult } from "./service-adapter.js";
 import type { Connection, OperationDescriptor, ProfileDisplay } from "./types.js";
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -141,7 +141,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private readonly ajv = new Ajv2020({ allErrors: true, strict: false });
   private readonly validators = new WeakMap<Record<string, unknown>, ValidateFunction>();
   private readonly isAppActive: (appId: string) => boolean;
-  private readonly connectors: Pick<RomeConnectors, "callToolOn">;
+  private readonly connections: Pick<RomeConnections, "callToolOn">;
   private readonly log = createLogger("app-connections");
 
   constructor(
@@ -151,10 +151,10 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
        *  after it was disabled or removed must not reach a connection. */
       isAppActive?: (appId: string) => boolean;
       /** Runs the tools. */
-      connectors: Pick<RomeConnectors, "callToolOn">;
+      connections: Pick<RomeConnections, "callToolOn">;
     },
   ) {
-    this.connectors = options.connectors;
+    this.connections = options.connections;
     this.isAppActive = options.isAppActive ?? (() => true);
   }
 
@@ -337,7 +337,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     try {
       const tool = call.operation.slice(call.operation.indexOf(".") + 1);
       const args = (call.input ?? {}) as Record<string, unknown>;
-      const data = dataOf(await this.connectors.callToolOn(connectionId, tool, args));
+      const data = dataOf(await this.connections.callToolOn(connectionId, tool, args));
       // The App may have been disabled or removed while the provider answered.
       // A read result must not reach it then; a write already happened.
       if (!call.write && !this.isAppActive(appId)) return appInactive();
@@ -456,14 +456,14 @@ export function appAccessibleOperations(
   identity: string,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
   const descriptor = registry.getDescriptor(connection.connectionKind);
-  if (!descriptor?.service && !descriptor?.capabilities.actor) {
+  if (!descriptor?.adapter && !descriptor?.capabilities.actor) {
     return failure("capability_unavailable", "This connection cannot act.");
   }
   if (descriptor.grant !== identity) {
     return failure("identity_not_found", "The identity cannot be isolated for App access.");
   }
   const declared: readonly OperationDescriptor[] =
-    descriptor.service?.tools().map(({ rome, description = "", ...tool }) => ({
+    descriptor.adapter?.tools().map(({ rome, description = "", ...tool }) => ({
       ...tool,
       // On this path an app names a tool with its service, as `feishu.document.read`.
       // It goes with the path, in milestone 5 of rome-os/rome#4034.

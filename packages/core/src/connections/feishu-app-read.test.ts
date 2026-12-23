@@ -4,8 +4,8 @@ import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { AppConnectionBroker } from "./app-connections.js";
-import { RomeConnectors } from "./connectors/connectors.js";
-import { signedInAccounts } from "./signed-in-accounts.js";
+import { RomeConnections } from "./connection-layer/connections.js";
+import { heldConnections } from "./held-connections.js";
 import { feishu } from "./kinds/feishu/index.js";
 import type { Endpoint } from "./kinds/feishu/transport.js";
 const operation = "feishu.document.read";
@@ -36,12 +36,12 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
     repository: new DrizzleConnectionsRepository(db),
   });
   registry.register({ ...full, capabilities: {} });
-  const connectors = new RomeConnectors({
-    accounts: signedInAccounts(registry),
+  const connections = new RomeConnections({
+    held: heldConnections(registry),
     claimApproval: async () => false,
     offersCard: () => false,
   });
-  const broker = new AppConnectionBroker(registry, { connectors });
+  const broker = new AppConnectionBroker(registry, { connections });
   const connect = async (bot: string, another = false) => {
     const connection = another
       ? await registry.connectAnother("feishu", bot)

@@ -2,7 +2,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { openFeishu } from "./test-fakes.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer } from "../../service.js";
+import { NoAnswer } from "../../service-adapter.js";
 rs.mock("@larksuiteoapi/node-sdk", () => ({
   DefaultCache: class {},
   defaultHttpInstance: {

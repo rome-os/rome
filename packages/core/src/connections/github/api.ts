@@ -2,7 +2,8 @@ import { Effect } from "effect";
 import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { exchange, type HttpCall, type HttpResponse, httpCallSchema } from "../http-call.js";
-import type { Link, Service } from "../service.js";
+import type { ServiceAdapter } from "../service-adapter.js";
+import type { Credential } from "../types.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -15,7 +16,7 @@ interface Api {
   token: string;
 }
 
-const apiOf = ({ address, credential }: Link): Api => ({
+const apiOf = (address: string, credential: Credential): Api => ({
   address,
   token: credential.material.accessToken?.trim() ?? "",
 });
@@ -57,11 +58,11 @@ const send = (url: URL, call: HttpCall, { token }: Api, timeoutMs: number) =>
 
 /** Asks GitHub whether it still takes a token that cannot be renewed. GitHub may
  *  refuse a good token for a moment, and only the guardian can replace this one. */
-const confirm = Effect.fnUntraced(function* (link: Link) {
+const confirm = Effect.fnUntraced(function* (address: string, credential: Credential) {
   const answer = yield* send(
-    new URL("/user", link.address),
+    new URL("/user", address),
     { path: "/user", method: "GET" },
-    apiOf(link),
+    apiOf(address, credential),
     CONFIRM_TIMEOUT_MS,
   ).pipe(
     Effect.mapError(
@@ -73,7 +74,7 @@ const confirm = Effect.fnUntraced(function* (link: Link) {
     return yield* Effect.fail(
       new RenewalUnavailable({ message: `GitHub answered ${answer.status}` }),
     );
-  return link.credential;
+  return credential;
 });
 
 const call = defineTool({
@@ -107,16 +108,18 @@ const tools = [call];
 
 /** Both GitHub connections: the whole account, and by repository. Their tokens
  *  act for the same user. */
-export const github = (signIn: Pick<Service, "connect" | "renew">): Service => ({
-  ...signIn,
-  renew: (link) =>
-    link.credential.expiresAt === "never" && !link.credential.material.refreshToken
-      ? confirm(link)
-      : signIn.renew(link),
+export const github = (
+  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
+): ServiceAdapter => ({
+  ...access,
+  renewAccess: (address, credential) =>
+    credential.expiresAt === "never" && !credential.material.refreshToken
+      ? confirm(address, credential)
+      : access.renewAccess(address, credential),
   tools: () => tools,
   events: [],
-  open: (link) => ({
-    callTool: callerOf(tools, apiOf(link)),
+  createClient: (address, credential) => ({
+    callTool: callerOf(tools, apiOf(address, credential)),
     close: Effect.void,
   }),
 });

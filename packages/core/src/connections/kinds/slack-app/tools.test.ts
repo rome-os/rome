@@ -1,12 +1,12 @@
 // Rome's Slack app's tools against a fake of the Worker that makes its calls
-// at Slack. What every service's tools share is in connectors/contract.test.ts.
+// at Slack. What every service's tools share is in connection-layer/contract.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { driven, fakeKit } from "../../test-fixtures.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer } from "../../service.js";
+import { NoAnswer } from "../../service-adapter.js";
 import { makeSlackAppDescriptor, REAPPROVE_FOR_GATEWAY } from "./descriptor.js";
 import { bodyOf, fakeSlackCloud, fakeWorker, onTestClock } from "./test-fakes.js";
 import { SlackWorkspaceGates } from "./read-gate.js";
@@ -18,7 +18,7 @@ type Slack = (asked: Asked, nth: number) => Response;
 
 const MATERIAL = { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" };
 
-/** The account's session, with every request its calls make. */
+/** The account's client, with every request its calls make. */
 function open(
   slack: Slack,
   material: Record<string, string> = MATERIAL,
@@ -36,17 +36,14 @@ function open(
     asked.push({ method, args });
     return slack({ method, args }, asked.length);
   });
-  const { service } = makeSlackAppDescriptor({
+  const { adapter } = makeSlackAppDescriptor({
     readBack: async () => {},
     api: createSlackAppWebApi("https://slack.test", { http, bearer: async () => "token" }),
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
   });
-  const session = service!.open({
-    address: "https://slack.com/api",
-    credential: { material, expiresAt: "never" },
-  });
-  return { asked, session };
+  const client = adapter!.createClient("https://slack.com/api", { material, expiresAt: "never" });
+  return { asked, client };
 }
 
 const ts = (micros: number) => `1700000000.${String(micros).padStart(6, "0")}`;
@@ -62,9 +59,9 @@ const page = (messages: unknown[], extra: Record<string, unknown> = {}) =>
 const posted = (_: Asked, nth: number) => Response.json({ ok: true, ts: ts(nth) });
 
 const call = (slack: ReturnType<typeof open>, tool: string, args: Record<string, unknown>) =>
-  onTestClock(slack.session.callTool(tool, args));
+  onTestClock(slack.client.callTool(tool, args));
 const failure = (slack: ReturnType<typeof open>, tool: string, args: Record<string, unknown>) =>
-  onTestClock(Effect.flip(slack.session.callTool(tool, args)));
+  onTestClock(Effect.flip(slack.client.callTool(tool, args)));
 const textOf = (result: { content: readonly unknown[] }) =>
   (result.content[0] as { text: string }).text;
 
@@ -144,9 +141,9 @@ describe("send_message", () => {
     expect(slack.asked).toHaveLength(2);
   });
 
-  it("sends nothing when the account's session closes while the channel is looked up", async () => {
+  it("sends nothing when the client closes while the channel is looked up", async () => {
     const slack = open(() => {
-      Effect.runSync(slack.session.close);
+      Effect.runSync(slack.client.close);
       return Response.json({ ok: true, channels: [{ id: "C1", name: "news", is_member: true }] });
     });
     const result = await call(slack, "send_message", { channel: "#news", text: "hi" });
@@ -163,11 +160,11 @@ describe("send_message", () => {
     expect(textOf(result)).toMatch(/took the first 1 of .*Whether it took part 2 is unknown/);
   });
 
-  it("finishes a message already sent when the account's session closes", async () => {
+  it("finishes a message already sent when the client closes", async () => {
     let slack: ReturnType<typeof open>;
     slack = open((asked, nth) => {
       // Closed while Slack is answering.
-      Effect.runSync(slack.session.close);
+      Effect.runSync(slack.client.close);
       return posted(asked, nth);
     });
     const result = await call(slack, "send_message", { channel: "C1", text: "hi" });
@@ -281,7 +278,7 @@ describe("read_thread", () => {
     const pages = [[said(100), said(200)], [said(300)], []];
     const slack = open((_, nth) => page(pages[nth - 1]));
     const read = (args = {}) =>
-      slack.session.callTool("read_thread", { channel: "C1", ts: ts(100), ...args });
+      slack.client.callTool("read_thread", { channel: "C1", ts: ts(100), ...args });
 
     const [one, two, three] = await onTestClock(
       Effect.gen(function* () {
@@ -345,9 +342,9 @@ describe("list_channels", () => {
     expect(textOf(result)).toContain("A directory lists at most");
   });
 
-  it("asks for no further page once the account's session closes", async () => {
+  it("asks for no further page once the client closes", async () => {
     const slack = open(() => {
-      Effect.runSync(slack.session.close);
+      Effect.runSync(slack.client.close);
       return Response.json({
         ok: true,
         channels: [{ id: "C_NEWS", name: "news", is_member: true }],
@@ -403,16 +400,13 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       material: { ...MATERIAL, teamId },
       expiresAt: "never" as const,
     });
-    const session = (teamId: string) =>
-      descriptor.service!.open({
-        address: "https://slack.com/api",
-        credential: credential(teamId),
-      });
+    const client = (teamId: string) =>
+      descriptor.adapter!.createClient("https://slack.com/api", credential(teamId));
     const talker = driven(descriptor.capabilities.talker!.build(credential("T_A"), fakeKit().kit))!;
     return {
       reads,
-      session,
-      tool: (opened = session("T_A")) =>
+      client,
+      tool: (opened = client("T_A")) =>
         runSlackEffect(opened.callTool("read_channel", { channel: "C1" })),
       chat: () => talker.history!.read("C1" as never, { limit: 10 }),
     };
@@ -441,16 +435,16 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
   });
 
   it("does not hold up one workspace for another", async () => {
-    const { reads, session, tool } = limited();
+    const { reads, client, tool } = limited();
     await tool();
-    await tool(session("T_B"));
+    await tool(client("T_B"));
     expect(reads).toEqual(["T_A", "T_B"]);
   });
 
   it("takes a closed account's read out of the line", async () => {
-    const { reads, session, tool, chat } = limited();
+    const { reads, client, tool, chat } = limited();
     await chat();
-    const closing = session("T_A");
+    const closing = client("T_A");
     const waiting = tool(closing);
     await rs.advanceTimersByTimeAsync(1_000);
     await runSlackEffect(closing.close);

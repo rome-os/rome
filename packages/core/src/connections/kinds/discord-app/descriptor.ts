@@ -26,7 +26,7 @@ import {
   DiscordAppAdapter,
   type DiscordAppAccountLink,
 } from "./adapter.js";
-import { discordAppService } from "./api.js";
+import { discordAppServiceAdapter } from "./api.js";
 import { DiscordAppCredentialRefused } from "./errors.js";
 import { DISCORD_WORKER_ORIGIN, type DiscordAppCloud } from "./worker.js";
 
@@ -173,14 +173,14 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     grant: "bot",
     address: DISCORD_WORKER_ORIGIN,
     serviceId: "discord",
-    service: discordAppService(
+    adapter: discordAppServiceAdapter(
       {
-        connect: makeDiscordAppSetup(deps),
+        requestAccess: makeDiscordAppSetup(deps),
         // Access comes through the setup only. A refused token needs the setup again.
-        renew: ({ credential }) => guardianOnly(credential),
+        renewAccess: (_address, credential) => guardianOnly(credential),
         // Every binding of this instance goes at the Worker, and the bot leaves
         // servers no other Rome uses.
-        disconnect: () =>
+        revokeAccess: () =>
           deps.cloud.disconnect().pipe(
             Effect.mapError(
               (error) =>

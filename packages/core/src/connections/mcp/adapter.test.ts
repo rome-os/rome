@@ -4,30 +4,30 @@ import { node } from "@opentelemetry/sdk-node";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Fiber, Result } from "effect";
 import { CredentialRejected } from "../errors.js";
-import { NoAnswer, type Session } from "../service.js";
+import { NoAnswer, type ServiceClient } from "../service-adapter.js";
 import { keyCredential } from "./credential.js";
-import { remoteMcp } from "./service.js";
+import { remoteMcp } from "./adapter.js";
 import { type StandInMcpServer, standInMcpServer } from "./stand-in-server.js";
 
 let server: StandInMcpServer;
-let session: Session;
+let client: ServiceClient;
 const open = (key?: string) =>
   remoteMcp({
-    connect: () => Effect.die("not used"),
+    requestAccess: () => Effect.die("not used"),
     tools: () => server.tools,
-  }).open({ address: `${server.address}?key=secret`, credential: keyCredential(key) });
+  }).createClient(`${server.address}?key=secret`, keyCredential(key));
 
 beforeEach(async () => {
   server = await standInMcpServer();
-  session = open();
+  client = open();
 });
 afterEach(async () => {
-  await Effect.runPromise(session.close);
+  await Effect.runPromise(client.close);
   await server.close();
 });
 
 const call = (name = "write", args = {}) =>
-  Effect.runPromise(Effect.result(session.callTool(name, args)));
+  Effect.runPromise(Effect.result(client.callTool(name, args)));
 const resultOf = async (answer: ReturnType<typeof call>) => Result.getOrThrow(await answer);
 const failureOf = async (answer: ReturnType<typeof call>) => {
   const result = await answer;
@@ -57,7 +57,7 @@ describe("a call", () => {
 
   it("gives a result that breaks the tool's own output schema", async () => {
     server.tools[1].outputSchema = { type: "object", required: ["id"] };
-    await Effect.runPromise(session.listTools!());
+    await Effect.runPromise(client.listTools!());
     expect(await resultOf(call())).toMatchObject({ content: [{ text: "write ran" }] });
   });
 
@@ -182,7 +182,7 @@ describe("a call", () => {
 
 describe("a caller that stops waiting", () => {
   const stopped = async (tool: string) => {
-    const fiber = Effect.runFork(session.callTool(tool, {}));
+    const fiber = Effect.runFork(client.callTool(tool, {}));
     await expect.poll(() => server.calls().length).toBe(1);
     await Effect.runPromise(Fiber.interrupt(fiber));
     return server.calls()[0];
@@ -198,26 +198,26 @@ describe("a caller that stops waiting", () => {
   it("leaves no connection when it stops at once", async () => {
     await call();
     await expect.poll(() => server.listeners).toBe(1);
-    await Effect.runPromise(Fiber.interrupt(Effect.runFork(session.callTool("search", {}))));
-    await Effect.runPromise(session.close);
+    await Effect.runPromise(Fiber.interrupt(Effect.runFork(client.callTool("search", {}))));
+    await Effect.runPromise(client.close);
     await expect.poll(() => server.listeners).toBe(0);
   });
 
-  it("leaves a write to finish, also when the session closes", async () => {
+  it("leaves a write to finish, also when the client closes", async () => {
     const release = hold();
     const { gone } = await stopped("write");
-    await Effect.runPromise(session.close);
+    await Effect.runPromise(client.close);
     await new Promise((done) => setTimeout(done, 50));
     expect(gone.aborted).toBe(false);
     release();
   });
 });
 
-describe("a closed session", () => {
+describe("a closed client", () => {
   it("leaves no connection to the server", async () => {
     await call();
     await expect.poll(() => server.listeners).toBe(1);
-    await Effect.runPromise(session.close);
+    await Effect.runPromise(client.close);
     await expect.poll(() => server.listeners).toBe(0);
   });
 
@@ -225,7 +225,7 @@ describe("a closed session", () => {
     const release = hold();
     const [read, write] = [call("search"), call("write")];
     await expect.poll(() => server.calls().length).toBe(2);
-    await Effect.runPromise(session.close);
+    await Effect.runPromise(client.close);
     expect(await failureOf(read)).toBeInstanceOf(NoAnswer);
     release();
     expect(await resultOf(write)).toMatchObject({ content: [{ text: "late" }] });
@@ -240,7 +240,7 @@ describe("a closed session", () => {
     server.instead = async () => void (await held);
     const write = call("write");
     await expect.poll(() => server.requests.length).toBe(1);
-    await Effect.runPromise(session.close);
+    await Effect.runPromise(client.close);
     release();
     expect(await resultOf(write)).toMatchObject({ isError: true });
     expect(server.calls()).toEqual([]);
@@ -251,7 +251,7 @@ describe("a closed session", () => {
 describe("the list of tools", () => {
   it("is what the server has now", async () => {
     const names = async () =>
-      (await Effect.runPromise(session.listTools!())).map(({ name }) => name);
+      (await Effect.runPromise(client.listTools!())).map(({ name }) => name);
     expect(await names()).toEqual(["search", "write"]);
     server.tools = [{ name: "find", inputSchema: { type: "object" } }];
     expect(await names()).toEqual(["find"]);
@@ -259,7 +259,7 @@ describe("the list of tools", () => {
 
   it("is refused with a 401", async () => {
     server.instead = () => ({ status: 401 });
-    const listed = await Effect.runPromise(Effect.result(session.listTools!()));
+    const listed = await Effect.runPromise(Effect.result(client.listTools!()));
     expect(Result.isFailure(listed) && listed.failure).toBeInstanceOf(CredentialRejected);
   });
 });

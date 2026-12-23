@@ -1,7 +1,7 @@
 // Routines saved while a tool had a global name and found its account in its
 // arguments. Goes once no instance has a routine saved under an old name.
 
-import type { SignedInAccounts } from "./connectors.js";
+import type { HeldConnections } from "./connections.js";
 
 /** Each old action name, with the same call of the service's tool. `account` is
  *  the account as Rome shows it, when the old call named one, and `connection`
@@ -24,7 +24,7 @@ export type OldCalls = Readonly<
  *  or several. That one stays as it is, so it fails and never reaches another
  *  account. */
 export function currentCallOf(
-  accounts: Pick<SignedInAccounts, "all" | "services">,
+  accounts: Pick<HeldConnections, "all" | "services">,
   oldCallsOf: (kind: string) => OldCalls | undefined,
   actionName: string,
   saved: Record<string, unknown>,

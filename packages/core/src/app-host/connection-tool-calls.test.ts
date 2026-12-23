@@ -17,14 +17,14 @@ import { hashArgs } from "../apps/actions/replay.js";
 import { callAction } from "../apps/actions/call-action.js";
 import { mailAccount } from "../connections/mail-test-account.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import { signedInAccounts } from "../connections/signed-in-accounts.js";
+import { heldConnections } from "../connections/held-connections.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
-import { ConnectorActions } from "../connections/connector-actions.js";
-import { RomeConnectors } from "../connections/connectors/connectors.js";
+import { ConnectionActions } from "../connections/connection-actions.js";
+import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { toolData } from "../connections/built-in-tool.js";
 import {
   connectionToolWorkerCalls,
-  findConnectorTool,
+  findConnectionTool,
   registerConnectionToolProxies,
 } from "./connection-tool-calls.js";
 
@@ -95,13 +95,13 @@ async function setup() {
   const worker = peers(
     new WorkerRpcServer(
       {} as WorkerRpcServices,
-      connectionToolWorkerCalls(mainActions, mail.connectorActions),
+      connectionToolWorkerCalls(mainActions, mail.connectionActions),
     ),
   );
   const call = (method: string, params: unknown) =>
     worker.call<unknown, ActionResult>(method, params);
   rome = await createTestRome({
-    engine: { findAction: (name, account) => findConnectorTool(name, account, call) },
+    engine: { findAction: (name, account) => findConnectionTool(name, account, call) },
   });
   registerConnectionToolProxies(rome.actionRegistry, call);
 
@@ -259,8 +259,8 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
 });
 
 it("answers a lost reply instead of throwing, which a routine would run again", async () => {
-  const found = await findConnectorTool("shopify:call", undefined, async (method) => {
-    if (method !== "connectorTool.find") throw new IpcRpcTimeoutError(method, 65_000);
+  const found = await findConnectionTool("shopify:call", undefined, async (method) => {
+    if (method !== "connectionTool.find") throw new IpcRpcTimeoutError(method, 65_000);
     return { config: { name: "shopify:call" }, timeoutMs: 65_000 };
   });
   expect(await found!.execute({}, {} as never)).toMatchObject({
@@ -284,8 +284,8 @@ it("a worker reaches a service's tool on the account it names, while that is con
     },
   };
   let claim = async () => true;
-  const connectors = new RomeConnectors({
-    accounts: signedInAccounts({
+  const connections = new RomeConnections({
+    held: heldConnections({
       all: () => (connected ? [{ ...store, state: () => "working" }] : []),
       registeredKinds: () => ["shopify"],
       getDescriptor: () => ({
@@ -293,18 +293,18 @@ it("a worker reaches a service's tool on the account it names, while that is con
         connectionKind: "shopify",
         reviveProfile: ({ login }: typeof profile) => ({ handle: login }),
         serviceId: "shopify",
-        service: { tools: () => [tool, send] },
+        adapter: { tools: () => [tool, send] },
       }),
     } as unknown as ConnectionRegistry),
     claimApproval: () => claim(),
     offersCard: () => true,
   });
-  const connectorActions = new ConnectorActions(connectors);
-  mainActions.provide(connectorActions);
+  const connectionActions = new ConnectionActions(connections);
+  mainActions.provide(connectionActions);
   const worker = peers(
     new WorkerRpcServer(
       {} as WorkerRpcServices,
-      connectionToolWorkerCalls(mainActions, connectorActions),
+      connectionToolWorkerCalls(mainActions, connectionActions),
     ),
   );
   const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
@@ -315,7 +315,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
   };
   rome = await createTestRome({
     engine: {
-      findAction: (name, account) => findConnectorTool(name, account, call),
+      findAction: (name, account) => findConnectionTool(name, account, call),
       processRole: "worker",
       actionSubprocessRunner: { dispatch } as unknown as ActionSubprocessRunner,
     },
@@ -335,7 +335,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
   expect(callTool).toHaveBeenCalledWith("call", args, expect.anything());
 
   const sendApproved = async (id?: string) => {
-    const action = (await findConnectorTool("shopify:send", undefined, call))!;
+    const action = (await findConnectionTool("shopify:send", undefined, call))!;
     expect(action.config.requiresApproval).toBe(true);
     expect(await action.preview!(args)).toMatchObject({ title: "Send" });
     return withForwardedApprovalId(id, () =>

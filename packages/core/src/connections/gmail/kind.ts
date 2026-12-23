@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import { gmail } from "./service.js";
+import { gmail } from "./adapter.js";
 
 /** Google's grant profile: OIDC identity. Google mints no handle — there is
  *  deliberately no `login` key in this schema. */
@@ -37,7 +37,7 @@ export const gmailKind: OAuthKind = {
     avatarUrl: profile.avatarUrl,
   })),
   serviceId: "gmail",
-  service: gmail,
+  adapter: gmail,
   address: "https://gmail.googleapis.com",
   oldCalls: {
     "core:gmail_read": to("read"),

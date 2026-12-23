@@ -22,9 +22,9 @@ let scopes: string[];
 beforeEach(() => {
   connectionId = crypto.randomUUID();
   act = acting(
-    google.service!.open({
-      address: "https://gmail.googleapis.com",
-      credential: { material: { accessToken: "test-token" }, expiresAt: "never" },
+    google.adapter!.createClient("https://gmail.googleapis.com", {
+      material: { accessToken: "test-token" },
+      expiresAt: "never",
     }),
   );
   refuse = null;

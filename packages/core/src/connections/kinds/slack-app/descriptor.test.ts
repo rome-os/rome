@@ -694,9 +694,9 @@ describe("a Slack workspace as a call names it", () => {
 describe("disconnecting the Slack app in Rome (R8)", () => {
   const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
     Effect.runPromise(
-      descriptor(overrides).service!.disconnect!({
-        address: "https://slack.com/api",
-        credential: { material, expiresAt: "never" },
+      descriptor(overrides).adapter!.revokeAccess!("https://slack.com/api", {
+        material,
+        expiresAt: "never",
       }),
     );
 

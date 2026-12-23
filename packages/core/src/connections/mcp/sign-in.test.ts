@@ -4,7 +4,7 @@ import { Effect, Result } from "effect";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import type { SetupForm } from "../setup/types.js";
 import type { Credential } from "../types.js";
-import { renew } from "./credential.js";
+import { renewAccess } from "./credential.js";
 import { signIn } from "./sign-in.js";
 import { type StandInMcpServer, standInMcpServer, type StandInOptions } from "./stand-in-server.js";
 
@@ -75,7 +75,7 @@ async function failureOf(who: ReturnType<typeof person>, address?: string) {
 }
 
 const renewed = (credential: Credential) =>
-  Effect.runPromise(Effect.result(renew({ address: server.address, credential })));
+  Effect.runPromise(Effect.result(renewAccess(server.address, credential)));
 
 describe("a server without a sign-in", () => {
   it("connects at once, with its tools and its own name", async () => {

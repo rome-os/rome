@@ -1,4 +1,4 @@
-import { findConnectorTool, registerConnectionToolProxies } from "./connection-tool-calls.js";
+import { findConnectionTool, registerConnectionToolProxies } from "./connection-tool-calls.js";
 import { registerGithubWatchActionProxies } from "./github-watch-calls.js";
 import { registerComposioActionProxies } from "./composio-calls.js";
 import { answerMessageAction } from "../chats/answering/answer-action.js";
@@ -184,7 +184,7 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
     {
       processRole: "worker",
-      findAction: (name, account) => findConnectorTool(name, account),
+      findAction: (name, account) => findConnectionTool(name, account),
       // Main sends the card, on the connections it records sends on.
       onApprovalCreated: async ({ approvalId, actionName, preview, channelContext }) => {
         await callMain<void>("approvals.sendCard", {

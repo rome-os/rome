@@ -36,7 +36,7 @@ import { SlackChats } from "./chats.js";
 import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
-import type { Service } from "../../service.js";
+import type { ServiceAdapter } from "../../service-adapter.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   ConnectionDescriptor,
@@ -276,18 +276,18 @@ const needsApproval = () =>
     cause: new SlackCredentialRefused({ code: "not_authed", message: REAPPROVE_FOR_GATEWAY }),
   });
 
-function slackService(deps: SlackAppDescriptorDeps): Service {
+function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
   return {
-    connect: makeSlackAppSetup(deps),
+    requestAccess: makeSlackAppSetup(deps),
     // A workspace the Worker let go needs the same sign-in again.
-    renew: ({ credential }) => guardianOnly(credential),
+    renewAccess: (_address, credential) => guardianOnly(credential),
     // The Worker revokes each of this instance's tokens at Slack and lets go
     // of its workspaces, so another Rome may connect them. Removing the app in
     // Slack does neither on the instance's side, so a fix through the same
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    disconnect: Effect.fnUntraced(function* ({ credential: { material } }) {
+    revokeAccess: Effect.fnUntraced(function* (_address, { material }) {
       const legacy = legacyBotToken(material);
       if (legacy) {
         const failed = yield* Effect.promise((signal) =>
@@ -306,7 +306,7 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
     }),
     tools: () => slackTools,
     events: [],
-    open({ credential }) {
+    createClient(_address, credential) {
       const material = materialOf(credential.material);
       if (!material) return { callTool: () => Effect.fail(needsApproval()), close: Effect.void };
       const { teamId, botUserId } = material;
@@ -357,7 +357,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     chatRules: { offers: [] },
     grant: "bot",
     serviceId: "slack",
-    service: slackService(deps),
+    adapter: slackServiceAdapter(deps),
     // Reached through the Worker, which holds the workspace's token.
     address: "https://slack.com/api",
     capabilities: {

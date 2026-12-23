@@ -9,8 +9,8 @@ import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
-import { linkOf, signInOf } from "./sign-in.js";
-import type { Session } from "./service.js";
+import { accessOf, addressOf } from "./access.js";
+import type { ServiceClient } from "./service-adapter.js";
 import { runTalker, type Settled, settled } from "./actor/talker.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
@@ -158,7 +158,7 @@ interface Epoch {
   /** The kit it was built with, which a backoff rebuild gets again. */
   readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: Talker | Actor | Session;
+  instance: Talker | Actor | ServiceClient;
   /** Stops the running talker; absent for an actor. */
   stopTalker?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
@@ -922,7 +922,7 @@ class ConnectionImpl implements Connection {
     this.createdAt = record.createdAt;
     for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
-      if (!descriptor.capabilities[kind] && !(kind === "actor" && descriptor.service)) continue;
+      if (!descriptor.capabilities[kind] && !(kind === "actor" && descriptor.adapter)) continue;
       this.slots.set(cap, {
         cap,
         kind,
@@ -1111,7 +1111,7 @@ class ConnectionImpl implements Connection {
    *  with `ticket`. Settles once the answer's turn has run. */
   private startRenewal(ticket: number): Promise<void> {
     const cred = this.cred;
-    const signIn = signInOf(this.descriptor);
+    const access = accessOf(this.descriptor);
     if (!cred) throw new Error("renewal started with no credential in use");
     const answer = (outcome: RenewalOutcome) =>
       this.registry
@@ -1127,7 +1127,7 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.flatMap(
           renewal(
-            () => signIn.renew(cred, this.profile),
+            () => access.renewAccess(cred, this.profile),
             this.registry.getBackoff().baseMs,
             () => this.machine.renewal === ticket,
           ),
@@ -1237,8 +1237,8 @@ class ConnectionImpl implements Connection {
    *  business: a gateway lets go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
-    const signIn = signInOf(this.descriptor);
-    if (!signIn.disconnect) return Effect.succeed(null);
+    const access = accessOf(this.descriptor);
+    if (!access.revokeAccess) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
       if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
@@ -1249,7 +1249,7 @@ class ConnectionImpl implements Connection {
     const takeBack = Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.store.grantOf(this.id));
       if (!held?.credential) return;
-      yield* signIn.disconnect!(fromPersisted(held.credential), held.profile ?? {});
+      yield* access.revokeAccess!(fromPersisted(held.credential), held.profile ?? {});
     });
     return Effect.andThen(
       drained,
@@ -1397,12 +1397,12 @@ class ConnectionImpl implements Connection {
     this.startInstance(slot, epoch);
   }
 
-  /** The capability of `slot`, on `credential`. A kind with a service acts
-   *  through the session that service opens. */
+  /** The capability of `slot`, on `credential`. A kind with an adapter acts
+   *  through the client its adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
-    return kind === "actor" && descriptor.service
-      ? descriptor.service.open(linkOf(descriptor, this.profile, credential))
+    return kind === "actor" && descriptor.adapter
+      ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential)
       : descriptor.capabilities[kind]!.build(credential, kit);
   }
 

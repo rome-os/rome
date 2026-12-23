@@ -6,7 +6,7 @@
 // docs/github-gateway.md.
 
 import { Effect } from "effect";
-import type { Connectors } from "../connectors/connectors.js";
+import type { Connections } from "../connection-layer/connections.js";
 import type { HttpResponse } from "../http-call.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { NeededSetting } from "../status.js";
@@ -56,9 +56,9 @@ export interface GithubAppInstallOptions {
   /** The GitHub gateway Worker's origin (`config.githubGatewayUrl`). */
   gatewayUrl: string;
   fetchImpl?: typeof fetch;
-  connections: Pick<ConnectionRegistry, "find" | "grantOf">;
+  registry: Pick<ConnectionRegistry, "find" | "grantOf">;
   /** Reaches GitHub as the connected account. */
-  connectors: Pick<Connectors, "callTool">;
+  connections: Pick<Connections, "callTool">;
   now?: () => number;
 }
 
@@ -162,7 +162,7 @@ export function githubAppInstall(
   options: GithubAppInstallOptions,
 ): (connected: boolean) => Promise<GithubAppInstall> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const { connections, connectors } = options;
+  const { registry, connections } = options;
   const now = options.now ?? Date.now;
 
   let url: string | null = null;
@@ -193,8 +193,8 @@ export function githubAppInstall(
    *  so nothing read before it counts: they may have come back from installing
    *  the app. */
   async function currentSignIn(): Promise<string | null> {
-    const connection = connections.find("github_app").find((each) => each.state() !== null);
-    const grant = connection && (await connections.grantOf(connection.id).catch(() => null));
+    const connection = registry.find("github_app").find((each) => each.state() !== null);
+    const grant = connection && (await registry.grantOf(connection.id).catch(() => null));
     return grant ? `${connection.id}:${grant.grantEpoch}` : null;
   }
 
@@ -202,7 +202,7 @@ export function githubAppInstall(
    *  `timeoutMs`. Rome has one GitHub connection at a time, so no account is named. */
   const githubGet = (path: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<unknown> =>
     Effect.runPromise(
-      connectors.callTool({ service: "github", tool: "call", args: { method: "GET", path } }).pipe(
+      connections.callTool({ service: "github", tool: "call", args: { method: "GET", path } }).pipe(
         Effect.timeout(timeoutMs),
         Effect.map(({ structuredContent }) => {
           const answer = structuredContent as HttpResponse | undefined;
