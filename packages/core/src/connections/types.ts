@@ -27,7 +27,7 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
-import type { Service, ToolResult } from "./service.js";
+import type { Service, ServiceTool, ToolResult } from "./service.js";
 import type { OldCalls } from "./connectors/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
@@ -230,6 +230,8 @@ export interface Act {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => Promise<ToolResult>;
+  /** Reads the tools the service has now (`Session.listTools`). */
+  readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
   /** Present when the kind's new mail can be watched. */

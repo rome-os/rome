@@ -3,6 +3,7 @@
 // reaches a connector.
 
 import { createLogger } from "../logger.js";
+import { hostOfAddedServiceId } from "./added-service-id.js";
 import type { SignedInAccounts } from "./connectors/connectors.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ConnectionDescriptor, ProfileRecord } from "./types.js";
@@ -35,6 +36,7 @@ export function signedInAccounts(
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">,
 ): SignedInAccounts {
   return {
+    addedAt: hostOfAddedServiceId,
     all: () =>
       registry.all().flatMap((connection) => {
         const descriptor = registry.getDescriptor(connection.connectionKind);

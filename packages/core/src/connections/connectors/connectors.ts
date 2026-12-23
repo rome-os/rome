@@ -89,8 +89,9 @@ export interface Connectors {
   /** Every tool there is now, one set for each service. */
   tools(): readonly Tool[];
   /** The account a call means, by the rule `callTool` follows, for whoever keeps
-   *  or shows the call before it runs. */
-  accountFor(call: Pick<ToolCall, "service" | "account">): Effect.Effect<string, NotRun>;
+   *  or shows the call before it runs. It fails, as the call would, when that
+   *  account has no such tool. */
+  accountFor(call: Pick<ToolCall, "service" | "account" | "tool">): Effect.Effect<string, NotRun>;
   /** Runs a tool. It never runs one twice by itself. A caller that stops waiting
    *  is back at once: a read is cancelled, and a write already sent goes on to its
    *  own end, with an outcome the caller does not know. */
@@ -120,6 +121,8 @@ export interface SignedInAccounts {
   all(): SignedInAccount[];
   /** Every built-in service and every one the person added, with its kind. */
   services(): readonly { id: string; label: string; kind: string }[];
+  /** The host of `service` when it is one the person added, connected or not. */
+  addedAt?(service: string): string | undefined;
 }
 
 export interface ConnectorsDeps {
@@ -131,6 +134,9 @@ export interface ConnectorsDeps {
     call: Required<Omit<ToolCall, "approval">>,
     card: ApprovalCard,
   ): Promise<boolean>;
+  /** Hears that a call failed as it does when the tools of `service` are no
+   *  longer those Rome lists. */
+  toolsDoubted?(service: string): void;
   /** Whether the agent tool `connect_service` connects accounts of the kind. */
   offersCard(kind: string): boolean;
 }
@@ -202,8 +208,11 @@ export class RomeConnectors implements Connectors {
     return [...tools.values()];
   }
 
-  accountFor(call: Pick<ToolCall, "service" | "account">): Effect.Effect<string, NotRun> {
-    return Effect.map(this.#meant(call), ({ account }) => account);
+  accountFor(call: Pick<ToolCall, "service" | "account" | "tool">): Effect.Effect<string, NotRun> {
+    return this.#meant(call).pipe(
+      Effect.tap((account) => this.#toolOf(account, call.tool)),
+      Effect.map(({ account }) => account),
+    );
   }
 
   callTool({
@@ -213,14 +222,12 @@ export class RomeConnectors implements Connectors {
     ...ref
   }: ToolCall): Effect.Effect<ToolResult, NotRun | NoAnswer> {
     return Effect.flatMap(this.#meant(ref), (account) => {
-      const found = account.tools.find(({ name }) => name === tool);
-      if (!found) return Effect.fail(this.#unknownTool(account, tool));
-      return this.#run(account, found, args, approval).pipe(
+      return this.#run(account, tool, args, approval).pipe(
         Effect.mapError((error) =>
           error instanceof CredentialRejected
             ? // It was refused before it ran. The connection renews its sign-in now, or breaks.
               refusal(
-                found,
+                account.tools.find(({ name }) => name === tool),
                 "needs_sign_in",
                 `${account.label} refused its sign-in, so ${account.service}:${tool} did not run. Call it once more: Rome renews the sign-in when it can, and otherwise the next error says how to reconnect.`,
               )
@@ -241,10 +248,8 @@ export class RomeConnectors implements Connectors {
     const account = this.deps.accounts.all().find((each) => each.connectionId === connectionId);
     if (!account)
       throw new NotRun({ reason: "not_connected", message: "This account is not connected." });
-    const tool = account.tools.find((each) => each.name === name);
-    if (!tool) throw this.#unknownTool(account, name);
     const answer = await Effect.runPromise(
-      Effect.result(this.#run(account, tool, args, undefined)),
+      Effect.result(this.#run(account, name, args, undefined)),
     );
     if (Result.isFailure(answer)) throw answer.failure;
     return answer.success;
@@ -274,10 +279,18 @@ export class RomeConnectors implements Connectors {
   }
 
   #notConnected(service: string, account?: string): NotRun {
-    const { kind, label } = this.deps.accounts.services().find(({ id }) => id === service) ?? {
-      kind: service,
-      label: service,
-    };
+    const known = this.deps.accounts.services().find(({ id }) => id === service);
+    const host = known ? undefined : this.deps.accounts.addedAt?.(service);
+    if (host !== undefined)
+      return new NotRun({
+        reason: "not_connected",
+        message: connectionRequiredError(
+          codeOf(service, "not_connected"),
+          { kind: service, service: host, state: "not_connected", connect: "settings" },
+          `It is a service the guardian added by its URL, and it is no longer connected. Added again with the same URL${account === undefined ? "" : `, as "${account}"`}, it answers this call again.`,
+        ),
+      });
+    const { kind, label } = known ?? { kind: service, label: service };
     return new NotRun({
       reason: "not_connected",
       message: connectionRequiredError(
@@ -295,11 +308,22 @@ export class RomeConnectors implements Connectors {
     });
   }
 
-  #unknownTool({ label, account }: SignedInAccount, tool: string): NotRun {
-    return new NotRun({
-      reason: "unknown_tool",
-      message: `${named(label, account)} has no tool "${tool}".`,
-    });
+  #doubted({ service }: SignedInAccount) {
+    return Effect.sync(() => this.deps.toolsDoubted?.(service));
+  }
+
+  #toolOf(account: SignedInAccount, name: string): Effect.Effect<ServiceTool, NotRun> {
+    const tool = account.tools.find((each) => each.name === name);
+    if (tool) return Effect.succeed(tool);
+    return Effect.andThen(
+      this.#doubted(account),
+      Effect.fail(
+        new NotRun({
+          reason: "unknown_tool",
+          message: `${named(account.label, account.account)} has no tool "${name}".`,
+        }),
+      ),
+    );
   }
 
   /** What connects a kind that is not connected. */
@@ -307,9 +331,30 @@ export class RomeConnectors implements Connectors {
     return this.deps.offersCard(kind) ? "connect_service" : "settings";
   }
 
+  /** Runs the tool `name`. When the call fails as it does once the tools changed,
+   *  it says so. A result does not tell that from the tool's own failure, so
+   *  either counts. */
+  #run(
+    account: SignedInAccount,
+    name: string,
+    args: Record<string, unknown>,
+    approval: string | undefined,
+  ): Effect.Effect<ToolResult, NotRun | NoAnswer | CredentialRejected> {
+    const doubted = this.#doubted(account);
+    return this.#toolOf(account, name).pipe(
+      Effect.flatMap((tool) => this.#checkAndSend(account, tool, args, approval)),
+      Effect.tap(({ isError }) => (isError ? doubted : Effect.void)),
+      Effect.tapError((error) =>
+        error instanceof NoAnswer || (error instanceof NotRun && error.reason === "bad_arguments")
+          ? doubted
+          : Effect.void,
+      ),
+    );
+  }
+
   /** The one way to a service: checks the state, the arguments, the permission
    *  and the approval, then calls. */
-  #run(
+  #checkAndSend(
     account: SignedInAccount,
     tool: ServiceTool,
     args: Record<string, unknown>,
@@ -380,14 +425,14 @@ export class RomeConnectors implements Connectors {
 
 /** Why `tool` did not run, with what the service says of a call that did not. */
 function refusal(
-  tool: ServiceTool,
+  tool: ServiceTool | undefined,
   reason: NotRun["reason"],
   why: string,
   card?: ApprovalCard,
 ): NotRun {
   return new NotRun({
     reason,
-    message: [/[.!?]$/.test(why) ? why : `${why}.`, tool.rome?.approval?.untouched]
+    message: [/[.!?]$/.test(why) ? why : `${why}.`, tool?.rome?.approval?.untouched]
       .filter(Boolean)
       .join(" "),
     ...(card ? { card } : {}),

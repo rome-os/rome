@@ -14,8 +14,10 @@ import {
   type PreviewPayload,
   withAccounts,
   withApprovalPerCall,
+  withMissingTool,
 } from "../apps/actions/types.js";
 import { createLogger } from "../logger.js";
+import { hostOfAddedServiceId } from "./added-service-id.js";
 import { approvedSendId } from "./approved-send.js";
 import { type Connectors, NotRun, type Tool } from "./connectors/connectors.js";
 import type { ToolResult } from "./service.js";
@@ -70,18 +72,23 @@ export class ConnectorActions implements ActionSource {
   }
 
   /** Also stands for the tools of a service with no account connected, which a
-   *  routine or an app may still name: a call says what to connect. No agent is
-   *  offered that one, as it has no `inputSchema`. */
+   *  saved call may still name: a call says what to connect. So it does for a
+   *  tool that an added service does not list, or whose service was removed. No
+   *  agent is offered such an action, as it has no `inputSchema`. */
   get(name: string): Action | undefined {
     const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
     if (tool) return this.#actionOf(tool);
     const { service } = partsOf(name);
     const label = this.#labelOf(service);
-    if (!label || this.connectors.list().some((each) => each.service === service)) return undefined;
+    const connected = this.connectors.list().some((each) => each.service === service);
+    const host = hostOfAddedServiceId(service);
+    if (host === undefined && (!label || connected)) return undefined;
     const config: ActionConfig & SecretArgsConfig = {
       name,
       type: "system",
-      description: `A tool of ${label}, which is not connected.`,
+      description: connected
+        ? `A tool that ${label} does not have.`
+        : `A tool of ${label ?? host}, which is not connected.`,
       complexity: "simple",
       speed: "fast",
       reliability: "high",
@@ -89,7 +96,8 @@ export class ConnectorActions implements ActionSource {
       // Which arguments of the tool are secret went with the account.
       secretArgs: "all",
     };
-    return this.#withAccounts(config);
+    const action = this.#withAccounts(config);
+    return host === undefined ? action : withMissingTool(action);
   }
 
   /** The service whose tool action `name` is, with the accounts that have it. */
@@ -136,7 +144,7 @@ export class ConnectorActions implements ActionSource {
   #on(config: ActionConfig, tool: Tool | undefined, asked: string | undefined): AccountAction {
     const { service, tool: name } = partsOf(config.name);
     const meant = Effect.runSync(
-      Effect.result(this.connectors.accountFor({ service, account: asked })),
+      Effect.result(this.connectors.accountFor({ service, account: asked, tool: name })),
     );
     if (Result.isFailure(meant)) {
       const { message } = meant.failure;
