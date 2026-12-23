@@ -171,10 +171,6 @@
       "keep": "Leave empty to keep the current URL on {{host}}.",
       "signInAs": "Sign in to the same account as before: {{account}}"
     },
-    "composioServices": {
-      "more": "More services",
-      "fewer": "Fewer services"
-    },
     "loadFailedFallback": "Failed to load connections.",
     "accounts": {
       "add": "Add another account",
@@ -193,6 +189,8 @@
       "disconnectedUnnamed": "Disconnected the account."
     },
     "tile": {
+      "connected": "Connected",
+      "attention": "Needs attention",
       "fix": "Resolve",
       "fixOf": "Resolve {{name}}"
     },
@@ -342,11 +340,6 @@
     "reconnectService": "Reconnect {{name}}",
     "openPlatform": "Continue in {{name}}",
     "cancelFailed": "Couldn't cancel. It may still connect.",
-    "sections": {
-      "attention": "Needs attention",
-      "connected": "Connected · {{count}}",
-      "add": "Add a connection"
-    },
     "setup": {
       "actions": {
         "submit": "Continue",
@@ -1321,7 +1314,6 @@
     "tagline": "Svmmvs · Civitatis"
   },
   "devices": {
-    "title": "Devices",
     "loadFailed": "Failed to load devices",
     "connectionLabel": "Rome connection",
     "connection": {

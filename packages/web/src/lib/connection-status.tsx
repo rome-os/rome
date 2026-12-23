@@ -8,7 +8,7 @@
  * Core says each account's status, and each kind's: the status of its account
  * that most needs the guardian (docs/design/connections.md). This module only
  * words it ("Disconnected" is banned vocabulary):
- *   working        → green dot, "Working"
+ *   working        → green dot, "Connected"
  *   needs-setup    → amber dot, "Needs setup"
  *   broken         → amber dot, "Broken" (why, as a tooltip)
  *   no account, connect unavailable → muted dot, "Unavailable" (reason tooltip)
@@ -40,7 +40,7 @@ export function connectionStatus(
   status: Status | null,
   connect: Connect | null = null,
 ): ConnectionStatus {
-  if (status?.state === "working") return { label: "Working", tone: "success" };
+  if (status?.state === "working") return { label: "Connected", tone: "success" };
   if (status?.state === "needs-setup") {
     return {
       label: "Needs setup",

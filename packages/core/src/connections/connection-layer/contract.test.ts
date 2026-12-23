@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { NO_EVENTS } from "../../test/no-events.js";
 import { SERVICE_CASES } from "../../test/service-cases.js";
 import { createTestDb } from "../../test/db.js";
 import { parseConnectionRequired } from "../connection-required.js";
@@ -57,6 +58,7 @@ describe.each(
       });
       registry.register(descriptor);
       const connections = new RomeConnections({
+        events: NO_EVENTS,
         held: heldConnections(registry),
         claimApproval: async (id, exact, card) =>
           approvals.delete(JSON.stringify([id, exact, card])),

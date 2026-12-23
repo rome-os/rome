@@ -1,4 +1,5 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
+import { NO_EVENTS } from "../../test/no-events.js";
 import { createTestDb } from "../../test/db.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
@@ -66,6 +67,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       .mockResolvedValue(Response.json({ emailAddress: "guardian@example.com" }));
     rs.stubGlobal("fetch", fetch);
     const connections = new RomeConnections({
+      events: NO_EVENTS,
       held: heldConnections(registry),
       claimApproval: async () => false,
       offersCard: () => true,

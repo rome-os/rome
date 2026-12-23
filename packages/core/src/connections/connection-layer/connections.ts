@@ -1,18 +1,26 @@
 // The connection layer: every connection Rome has to a service with tools, and
 // those tools. A service has one set of tools, however many accounts it has, and
 // a call names the account beside the arguments. Which connection that reaches is
-// decided here and nowhere else, each time a tool is called.
+// decided here and nowhere else, each time a tool is called. The same rule finds the
+// account whose events are asked for; following.ts runs what brings them.
 //
-// Nothing here is kept: which accounts are connected, and how each stands, is
-// asked each time. `HeldConnections` is all this layer knows of how a
-// connection is kept.
+// Which accounts are connected, and how each stands, is asked each time.
+// `HeldConnections` is all this layer knows of how a connection is kept.
 
 import { Data, Effect, Result } from "effect";
 import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
 import { createLogger } from "../../logger.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
-import { NoAnswer, type ServiceTool, type ToolResult } from "../service-adapter.js";
+import {
+  type EventSource,
+  NoAnswer,
+  type ServiceClient,
+  type ServiceEventType,
+  type ServiceTool,
+  type ToolResult,
+} from "../service-adapter.js";
+import { type EventsDeps, Following, SourceRefused, sameAccount } from "./following.js";
 
 const log = createLogger("connections");
 
@@ -64,16 +72,20 @@ export interface ApprovalCard {
   fields?: { label: string; value: string }[];
 }
 
-/** The tool did not run, so nothing happened at the service. */
+/** The tool did not run, so nothing happened at the service. Of `subscribe`: there
+ *  is no such subscription. */
 export class NotRun extends Data.TaggedError("NotRun")<{
   readonly reason:
     | "not_connected"
     | "which_account"
     | "unknown_tool"
+    | "unknown_event"
     | "bad_arguments"
     | "needs_reconnect"
     | "not_permitted"
-    | "needs_approval";
+    | "needs_approval"
+    /** The service does not send these events. */
+    | "refused";
   /** Why, and what to do next. */
   readonly message: string;
   /** With `which_account`: those there are. */
@@ -97,6 +109,18 @@ export interface Connections {
    *  is back at once: a read is cancelled, and a write already sent goes on to its
    *  own end, with an outcome the caller does not know. */
   callTool(call: ToolCall): Effect.Effect<ToolResult, NotRun | NoAnswer>;
+  /** What can happen at each service, and the accounts it can happen in. */
+  events(): readonly (ServiceEventType & { service: string; accounts: readonly string[] })[];
+  /** From now on, what happens there is published on Events, as
+   *  `provider:event:<service>.<event>`, until `unsubscribe(id)`. The service has
+   *  accepted it when this succeeds. When it fails, `id` is what it was before. The
+   *  caller makes `id` and saves it first. The same id again is the same subscription. */
+  subscribe(
+    id: string,
+    to: EventSource & { service: string; account?: string },
+  ): Effect.Effect<void, NotRun | NoAnswer>;
+  /** Ends this subscription and no other. */
+  unsubscribe(id: string): Effect.Effect<void>;
 }
 
 /** One connection, as the rest of Connections keeps it. */
@@ -114,14 +138,21 @@ export interface HeldConnection extends ConnectionRef {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => Promise<ToolResult>;
+  /** Absent while it needs reconnecting. */
+  followEvents?: ServiceClient["followEvents"];
 }
 
 /** The connections Rome has, and the services it knows. */
 export interface HeldConnections {
   /** Each connection as it is now. */
   all(): HeldConnection[];
-  /** Every built-in service and every one the person added, with its kind. */
-  services(): readonly { id: string; label: string; kind: string }[];
+  /** Every built-in service and every one the person added, once for each of its kinds. */
+  services(): readonly {
+    id: string;
+    label: string;
+    kind: string;
+    events: readonly ServiceEventType[];
+  }[];
   /** The host of `service` when it is one the person added, connected or not. */
   addedAt?(service: string): string | undefined;
 }
@@ -140,6 +171,7 @@ export interface ConnectionsDeps {
   toolsDoubted?(service: string): void;
   /** Whether the agent tool `connect_service` connects accounts of the kind. */
   offersCard(kind: string): boolean;
+  events: EventsDeps;
 }
 
 /** The code an error starts with, such as `gmail_not_connected`. */
@@ -148,8 +180,6 @@ const codeOf = (service: string, what: string) => `${service.replaceAll("-", "_"
 /** The service with its account, said once when the service names no account. */
 const named = (label: string, account: string) =>
   account.startsWith(label) ? account : `${label} (${account})`;
-
-const sameAccount = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 
 /** The approval card of a call. It always names the account. */
 function cardOf(
@@ -169,7 +199,23 @@ function cardOf(
 }
 
 export class RomeConnections implements Connections {
-  constructor(private readonly deps: ConnectionsDeps) {}
+  readonly #following: Following;
+
+  /** Make it at boot: events are published in the async context it is made in. */
+  constructor(private readonly deps: ConnectionsDeps) {
+    this.#following = new Following(deps.held, deps.events);
+  }
+
+  /** Follows what is subscribed to. Call it once routines and the other listeners
+   *  listen: what is published before that reaches none of them. */
+  start(): void {
+    this.#following.start();
+  }
+
+  /** Follows nothing more, once each round with a service has ended. */
+  stop(): Promise<void> {
+    return this.#following.stop();
+  }
 
   services() {
     return this.deps.held.services().map(({ id, label }) => ({ id, label }));
@@ -236,6 +282,59 @@ export class RomeConnections implements Connections {
         ),
       );
     });
+  }
+
+  events() {
+    const types = new Map<string, ServiceEventType & { service: string; accounts: string[] }>();
+    for (const { id: service, kind, events } of this.deps.held.services()) {
+      const accounts = this.deps.held
+        .all()
+        .flatMap((each) => (each.kind === kind ? each.account : []));
+      for (const type of events) {
+        const known = types.get(`${service}:${type.name}`);
+        if (known) known.accounts.push(...accounts);
+        else types.set(`${service}:${type.name}`, { ...type, service, accounts: [...accounts] });
+      }
+    }
+    return [...types.values()];
+  }
+
+  subscribe(
+    id: string,
+    { service, account, event, args }: EventSource & { service: string; account?: string },
+  ): Effect.Effect<void, NotRun | NoAnswer> {
+    return Effect.gen({ self: this }, function* () {
+      const meant = yield* this.#meant({ service, account });
+      if (!meant.followEvents) return yield* Effect.fail(broken(meant));
+      const type = this.deps.held
+        .services()
+        .find(({ kind }) => kind === meant.kind)
+        ?.events.find(({ name }) => name === event);
+      if (!type)
+        return yield* Effect.fail(
+          new NotRun({
+            reason: "unknown_event",
+            message: `${meant.label} has no event "${event}".`,
+          }),
+        );
+      const invalid = validateActionArgs(`${service}.${event}`, args, type.inputSchema);
+      if (invalid) return yield* Effect.fail(refusal(undefined, "bad_arguments", invalid));
+      yield* this.#following.subscribe(meant, id, { event, args }).pipe(
+        Effect.catchTag("SourceRefused", ({ message }) =>
+          Effect.fail(refusal(undefined, "refused", `${meant.label} refused: ${message}`)),
+        ),
+        Effect.catch((error) =>
+          error instanceof CredentialRejected
+            ? // It may have been disconnected meanwhile.
+              Effect.flatMap(this.#meant({ service, account }), (now) => Effect.fail(broken(now)))
+            : Effect.fail(error),
+        ),
+      );
+    });
+  }
+
+  unsubscribe(id: string): Effect.Effect<void> {
+    return this.#following.unsubscribe(id);
   }
 
   /** Runs a tool on the connection an app names by its id, which the App SDK does
@@ -361,32 +460,20 @@ export class RomeConnections implements Connections {
     args: Record<string, unknown>,
     approval: string | undefined,
   ): Effect.Effect<ToolResult, NotRun | NoAnswer | CredentialRejected> {
-    const { kind, label, service, connectionId, scopes } = account;
-    const required = (
-      reason: NotRun["reason"],
-      code: string,
-      state: "broken" | "missing_scope",
-      detail?: string,
-    ) =>
-      refusal(
-        tool,
-        reason,
-        connectionRequiredError(
-          codeOf(service, code),
-          { kind, service: named(label, account.account), state, connect: "settings" },
-          detail,
-        ),
-      );
-    const broken = () => required("needs_reconnect", "connection_broken", "broken");
+    const { service, connectionId, scopes } = account;
     const { permission } = tool.rome ?? {};
     const deps = this.deps;
     return Effect.gen(function* () {
-      if (!account.callTool) return yield* Effect.fail(broken());
+      if (!account.callTool) return yield* Effect.fail(broken(account, tool));
       const invalid = validateActionArgs(`${service}:${tool.name}`, args, tool.inputSchema);
       if (invalid) return yield* Effect.fail(refusal(tool, "bad_arguments", invalid));
       if (permission && !permission.granted(scopes))
         return yield* Effect.fail(
-          required("not_permitted", "permission_missing", "missing_scope", permission.detail),
+          refusal(
+            tool,
+            "not_permitted",
+            requiredError(account, "permission_missing", "missing_scope", permission.detail),
+          ),
         );
       if (!tool.rome?.approval) return yield* sent(account.callTool);
 
@@ -409,7 +496,7 @@ export class RomeConnections implements Connections {
       if (!claimed) return yield* unapproved("This exact call has no unused guardian approval.");
       // Read again: a renewal while the approval was claimed replaces the handle.
       const live = deps.held.all().find((each) => each.connectionId === connectionId);
-      return yield* live?.callTool ? sent(live.callTool) : Effect.fail(broken());
+      return yield* live?.callTool ? sent(live.callTool) : Effect.fail(broken(account, tool));
     });
 
     function sent(callTool: NonNullable<HeldConnection["callTool"]>) {
@@ -423,6 +510,22 @@ export class RomeConnections implements Connections {
     }
   }
 }
+
+/** What an agent is told when `connection` cannot be used until the person acts. */
+const requiredError = (
+  { service, kind, label, account }: HeldConnection,
+  code: string,
+  state: "broken" | "missing_scope",
+  detail?: string,
+) =>
+  connectionRequiredError(
+    codeOf(service, code),
+    { kind, service: named(label, account), state, connect: "settings" },
+    detail,
+  );
+
+const broken = (connection: HeldConnection, tool?: ServiceTool) =>
+  refusal(tool, "needs_reconnect", requiredError(connection, "connection_broken", "broken"));
 
 /** Why `tool` did not run, with what the service says of a call that did not. */
 function refusal(

@@ -171,10 +171,6 @@
       "keep": "留空则继续使用 {{host}} 上的现有网址。",
       "signInAs": "登录时请选原来的账号：{{account}}"
     },
-    "composioServices": {
-      "more": "更多服务",
-      "fewer": "收起"
-    },
     "loadFailedFallback": "加载连接失败。",
     "accounts": {
       "add": "添加另一个账号",
@@ -193,6 +189,8 @@
       "disconnectedUnnamed": "已断开这个账号。"
     },
     "tile": {
+      "connected": "已连接",
+      "attention": "需要处理",
       "fix": "处理",
       "fixOf": "处理 {{name}}"
     },
@@ -342,11 +340,6 @@
     "reconnectService": "重新连接 {{name}}",
     "openPlatform": "前往 {{name}} 继续",
     "cancelFailed": "没能取消，它可能仍会连上。",
-    "sections": {
-      "attention": "需要处理",
-      "connected": "已连接 · {{count}}",
-      "add": "添加连接"
-    },
     "setup": {
       "actions": {
         "submit": "继续",
@@ -1321,7 +1314,6 @@
     "tagline": "Svmmvs · Civitatis"
   },
   "devices": {
-    "title": "设备",
     "loadFailed": "设备加载失败",
     "connectionLabel": "Rome 连接",
     "connection": {

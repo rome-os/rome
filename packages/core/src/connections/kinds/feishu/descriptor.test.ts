@@ -179,10 +179,14 @@ describe("where the tools reach an app", () => {
         return () => Effect.never;
       },
     });
-    adapter!.createClient((address as (profile: ProfileRecord) => string)({ domain: stored }), {
-      material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
-      expiresAt: "never",
-    });
+    adapter!.createClient(
+      (address as (profile: ProfileRecord) => string)({ domain: stored }),
+      {
+        material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
+        expiresAt: "never",
+      },
+      "c1",
+    );
     expect(asked).toEqual([reached]);
   });
 });

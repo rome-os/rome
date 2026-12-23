@@ -42,6 +42,8 @@ export default defineConfig({
     "connections",
     "connection_grants",
     "added_services",
+    "event_subscriptions",
+    "connection_sync_states",
     "channels",
     "rome_sessions",
     "task_chats",

@@ -1555,6 +1555,25 @@ export const addedServices = sqliteTable("added_services", {
   toolsReadAt: integer("tools_read_at", { mode: "timestamp" }).notNull(),
 });
 
+// The events Rome asked a service for. A row belongs to whoever made its id, and
+// outlives the connection: the same account connected again is followed again.
+export const eventSubscriptions = sqliteTable("event_subscriptions", {
+  id: text("id").primaryKey(),
+  service: text("service").notNull(),
+  account: text("account").notNull(),
+  event: text("event").notNull(),
+  args: text("args", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+});
+
+// Where following a connection's events stands. Only its service's adapter reads
+// `state`. It may hold a signing secret, so it is kept as closely as a credential.
+export const connectionSyncStates = sqliteTable("connection_sync_states", {
+  connectionId: text("connection_id")
+    .primaryKey()
+    .references(() => connections.id, { onDelete: "cascade" }),
+  state: text("state", { mode: "json" }).notNull(),
+});
+
 // One row per channel a Connection backs: Rome's presence on a platform, with
 // an id minted once and never changed. The first channel of a connection kind takes
 // the connection kind's name as its id, and later ones get an opaque id. A linkable

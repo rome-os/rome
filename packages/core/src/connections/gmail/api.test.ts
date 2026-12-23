@@ -12,10 +12,14 @@ const message = {
 };
 const open = () =>
   acting(
-    oauthDescriptor("google").adapter!.createClient("https://gmail.googleapis.com", {
-      material: { accessToken: "test-token" },
-      expiresAt: "never",
-    }),
+    oauthDescriptor("google").adapter!.createClient(
+      "https://gmail.googleapis.com",
+      {
+        material: { accessToken: "test-token" },
+        expiresAt: "never",
+      },
+      "c1",
+    ),
   );
 const refused = { isError: true };
 afterEach(() => {
