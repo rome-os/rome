@@ -1,6 +1,8 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { actOf } from "../actor/act.js";
 import type { Connector } from "../connectors/connectors.js";
 import { CredentialRejected } from "../errors.js";
+import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { githubAppInstall } from "./install.js";
 
 const GATEWAY = "https://github.gateway.test";
@@ -145,22 +147,45 @@ describe("githubAppInstall", () => {
     expect(down.calls(GATEWAY)).toHaveLength(2);
   });
 
-  it("does not wait longer than 5 seconds for GitHub", async () => {
-    rs.useFakeTimers();
+  it("ends its request when GitHub takes longer than 5 seconds", async () => {
+    const late = new AbortController();
+    const timeout = rs
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => (ms === 5_000 ? late.signal : new AbortController().signal));
+    const requests: AbortSignal[] = [];
+    rs.stubGlobal("fetch", (_url: URL, { signal }: { signal: AbortSignal }) => {
+      requests.push(signal);
+      return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    });
     try {
+      // The account's real tool, so that the limit has to reach the request.
+      const { callTool } = actOf(
+        oauthDescriptor("github_app").service!.open(
+          { connectionId: "c1", profile: {} },
+          { material: { accessToken: "ghu_x" }, expiresAt: "never" },
+        ),
+        (call) => call(),
+      );
       const read = githubAppInstall({
         gatewayUrl: GATEWAY,
         fetchImpl: async () => Response.json({ installUrl: INSTALL_URL }),
         connectors: {
           accounts: () => [{ connectionId: "c1", kind: "github_app" } as Connector],
-          callTool: () => new Promise(() => {}),
+          callTool: (_id, ...call) => callTool!(...call),
         },
       });
       const answer = read(true);
-      await rs.advanceTimersByTimeAsync(5_000);
+      await rs.waitFor(() => expect(requests).toHaveLength(1));
+      const [request] = requests;
+      expect(request.aborted).toBe(false);
+      late.abort(new DOMException("late", "TimeoutError"));
       expect(await answer).toMatchObject({ url: INSTALL_URL, installations: null });
+      expect(request.aborted).toBe(true);
     } finally {
-      rs.useRealTimers();
+      timeout.mockRestore();
+      rs.unstubAllGlobals();
     }
   });
 

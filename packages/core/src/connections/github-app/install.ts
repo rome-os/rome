@@ -202,27 +202,23 @@ export function githubAppInstall(
   }
 
   /** What GitHub answers the account, or null when it refuses or takes longer
-   *  than `timeoutMs`, which is shorter than the tool's own limit. */
+   *  than `timeoutMs`. */
   async function githubGet(
     { connectionId }: Account,
     path: string,
     timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<unknown> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs);
-    });
     try {
-      const result = await Promise.race([
-        connectors.callTool(connectionId, "call", { method: "GET", path }),
-        late,
-      ]);
-      const answer = result?.structuredContent as HttpResponse | undefined;
+      const { structuredContent } = await connectors.callTool(
+        connectionId,
+        "call",
+        { method: "GET", path },
+        AbortSignal.timeout(timeoutMs),
+      );
+      const answer = structuredContent as HttpResponse | undefined;
       return answer && answer.status < 300 ? answer.data : null;
     } catch {
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
