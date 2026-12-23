@@ -19,17 +19,17 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService } from "./service.js";
-import type { MailKind, MailWatchStatus } from "../connections/mail-watch.js";
 import { createComposioServices } from "./composio-services.js";
 import { createWatchSources } from "./watch-sources.js";
+import type { MailSource, MailStatus } from "./watch-sources.js";
 
 const DAY = 24 * 60 * 60_000;
 
 /** The addresses of the connected mailboxes. */
 const ME = "me@example.com";
 const WORK = "me@work.example";
-const ready = (account = ME): MailWatchStatus => ({ status: "ready", account });
-const NOT_CONNECTED: MailWatchStatus = {
+const ready = (account = ME): MailStatus => ({ status: "ready", account });
+const NOT_CONNECTED: MailStatus = {
   status: "not_connected",
   reason: "Gmail is not connected.",
 };
@@ -99,7 +99,7 @@ function setup(
     /** The guardian's language setting. */
     language?: string;
     /** What Gmail says of its mailbox now: a test may change it. */
-    mailbox?: { current: MailWatchStatus };
+    mailbox?: { current: MailStatus };
     /** The run before a restart, stopped with `crash`: this one starts on its database and settings. */
     after?: { testDb: TestDb; settings: Map<string, unknown> };
     /** Holds every triage run until it settles. */
@@ -170,7 +170,7 @@ function setup(
     set: async (key: string, value: unknown) => void settings.set(key, value),
   };
   const mailbox = options.mailbox ?? { current: ready() };
-  const mailSource = (kind: MailKind, label: string, status: () => MailWatchStatus) => ({
+  const mailSource = (kind: MailSource["kind"], label: string, status: () => MailStatus) => ({
     kind,
     label,
     status: async () => {
@@ -323,7 +323,7 @@ const undelivered = async (s: Pick<ReturnType<typeof setup>, "testDb">, owner = 
 const fire = (
   s: Pick<ReturnType<typeof setup>, "core">,
   id: string,
-  { source = "google", ...more }: Partial<FollowItem> & { source?: MailKind } = {},
+  { source = "google", ...more }: Partial<FollowItem> & { source?: MailSource["kind"] } = {},
 ) => {
   const target = source === "google" ? ME : WORK;
   return s.core.send(source, [
@@ -386,7 +386,7 @@ describe("following_list", () => {
   });
 
   it("says what keeps a mailbox from being followed", async () => {
-    const mailbox: { current: MailWatchStatus } = { current: NOT_CONNECTED };
+    const mailbox: { current: MailStatus } = { current: NOT_CONNECTED };
     const s = setup({ mailbox });
     expect(watchIn(await s.following().list(), "google")).toMatchObject({ state: "needs-auth" });
     mailbox.current = { status: "no_relay", reason: "No relay mailbox." };
@@ -708,7 +708,7 @@ describe("follows in several Concierge chats", () => {
   });
 
   /** The chat the guardian's follow of `source` reports to, as the list shows it. */
-  const chatOf = async (s: ReturnType<typeof setup>, source: MailKind = "google") =>
+  const chatOf = async (s: ReturnType<typeof setup>, source: MailSource["kind"] = "google") =>
     watchIn(await s.following().list(), source)?.follows?.[0]?.chat;
 
   it("reports a new follow to the chat that asked, and the main chat when none did", async () => {
@@ -860,7 +860,7 @@ describe("follows in several Concierge chats", () => {
   });
 
   it("answers a follow's state from the mailboxes read last, and tells the list when a fresh read changes it", async () => {
-    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const mailbox: { current: MailStatus } = { current: ready() };
     const options: Parameters<typeof setup>[0] = { mailbox };
     const s = setup(options);
     s.calling.chat = "calendar";
@@ -1215,7 +1215,7 @@ describe("the follows of an older version", () => {
   });
 
   it("moves those of Composio's Gmail once Gmail reads a mailbox, with their words and chat", async () => {
-    const mailbox: { current: MailWatchStatus } = { current: NOT_CONNECTED };
+    const mailbox: { current: MailStatus } = { current: NOT_CONNECTED };
     const s = setup({ mailbox });
     seed(s, {
       guardian: {
@@ -1456,7 +1456,7 @@ describe("collected mail", () => {
 
   it("goes on with a mailbox followed in the older form, and leaves another mailbox's mail out", async () => {
     rs.useFakeTimers();
-    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const mailbox: { current: MailStatus } = { current: ready() };
     const s = setup({ mailbox });
     s.settings.set("conciergeFollowing", {
       digestTimes: ["09:00", "18:00"],
@@ -1520,7 +1520,7 @@ describe("collected mail", () => {
   });
 
   it("changes and unfollows mailboxes followed in the older form", async () => {
-    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const mailbox: { current: MailStatus } = { current: ready() };
     const s = setup({ mailbox });
     const older = (target: string, createdAt: number) => ({
       source: "google",
@@ -1581,7 +1581,7 @@ describe("collected mail", () => {
 
   it("still delivers what a mailbox is owed as its follow said, after another one is followed", async () => {
     rs.useFakeTimers();
-    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const mailbox: { current: MailStatus } = { current: ready() };
     const s = setup({ mailbox });
     const connect = async (account: string) => {
       mailbox.current = ready(account);

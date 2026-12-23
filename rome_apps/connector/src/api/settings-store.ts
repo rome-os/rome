@@ -7,7 +7,7 @@ import { settings } from "../db/schema.js";
 //
 // Core owns three more keys, and reads each once to go on from it:
 // `googleHistory` and `microsoftDelta`, where the mail was read to
-// (db/repositories/mail-watches.ts), and `githubWebhookSecret`, the secret on
+// (db/repositories/old-mail-watches.ts), and `githubWebhookSecret`, the secret on
 // the GitHub webhooks this app made (db/repositories/github-webhooks.ts).
 export type SettingsKey = "composioDepositSecret";
 

@@ -8,17 +8,11 @@ import type {
   Connections,
   NotRun,
 } from "../connections/connection-layer/connections.js";
-import {
-  MAIL_TOPICS,
-  type MailKind,
-  type MailWatchAnswer,
-  type MailWatchStatus,
-} from "../connections/mail-watch.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { NO_RELAY } from "../connections/posted-events.js";
 import type { NoAnswer } from "../connections/service-adapter.js";
 import { createLogger } from "../logger.js";
-import type { MailSource } from "./watch-sources.js";
+import type { MailAnswer, MailSource, MailStatus } from "./watch-sources.js";
 
 const log = createLogger("new-mail");
 
@@ -27,17 +21,25 @@ const AGAIN_MS = 60_000;
 const LONGEST_MS = 60 * 60_000;
 const ADDRESS_MS = 30_000;
 
-/** The mailboxes whose new mail comes through Connections. */
-export const MAILBOXES = [
-  { kind: "google", service: "gmail", label: "Gmail", topic: MAIL_TOPICS.google },
-] as const satisfies readonly Mailbox[];
-
-interface Mailbox {
-  kind: MailKind;
+interface Mailbox extends Pick<MailSource, "kind" | "label" | "topic"> {
   service: string;
-  label: string;
-  topic: string;
 }
+
+/** The services whose new mail Rome asks for. */
+export const MAILBOXES: readonly Mailbox[] = [
+  {
+    kind: "google",
+    service: "gmail",
+    label: "Gmail",
+    topic: "provider:event:gmail.new_message",
+  },
+  {
+    kind: "microsoft",
+    service: "outlook",
+    label: "Outlook",
+    topic: "provider:event:outlook.new_message",
+  },
+];
 
 /** The one subscription to an account's new mail, whoever asks for it. */
 export const newMailOf = ({ service, account }: Pick<Connection, "service" | "account">) => ({
@@ -93,7 +95,7 @@ export class NewMail {
         label,
         topic,
         ensure: (dryRun) => this.#ensure(mailbox, dryRun),
-        status: async (): Promise<MailWatchStatus> => {
+        status: async (): Promise<MailStatus> => {
           const connection = this.deps.mailboxes
             .all()
             .find((each) => each.connectionKind === kind && each.state() === "working");
@@ -121,7 +123,7 @@ export class NewMail {
   }
 
   /** Subscribes to the mailbox's new mail, or with `dryRun` only says whether Rome has. */
-  async #ensure({ service, label }: Mailbox, dryRun: boolean): Promise<MailWatchAnswer> {
+  async #ensure({ service, label }: Mailbox, dryRun: boolean): Promise<MailAnswer> {
     const connection = this.deps.connections.list().find((each) => each.service === service);
     if (!connection)
       return { ok: false, error: `${service}_not_connected: ${label} is not connected.` };

@@ -8,17 +8,28 @@ import { Events } from "../events/events.js";
 import { createTestDb } from "../test/db.js";
 import { routines } from "./schema.js";
 
-const MIGRATION = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../drizzle/system/0198_gmail_new_message_topic.sql",
-);
-const OLD = "provider:event:google.gmail_new_message";
-const NEW = "provider:event:gmail.new_message";
+const migrationOf = (name: string) =>
+  resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle/system", name);
 
-it("moves routines, waits and mail still to be taken to Gmail's new topic, and nothing else", async () => {
+it.each([
+  [
+    "Gmail",
+    "0198_gmail_new_message_topic.sql",
+    "provider:event:google.gmail_new_message",
+    "provider:event:gmail.new_message",
+  ],
+  [
+    "Outlook",
+    "0199_outlook_new_message_topic.sql",
+    "provider:event:microsoft.outlook_new_message",
+    "provider:event:outlook.new_message",
+  ],
+])("moves routines, waits and mail still to be taken to %s's new topic, and nothing else", async (_name, file, OLD, NEW) => {
   const { db, close } = createTestDb();
   const migrate = () => {
-    for (const statement of readFileSync(MIGRATION, "utf8").split("--> statement-breakpoint"))
+    for (const statement of readFileSync(migrationOf(file), "utf8").split(
+      "--> statement-breakpoint",
+    ))
       db.run(sql.raw(statement));
   };
   const routine = (id: string, trigger: object, args: unknown = {}) =>
@@ -33,7 +44,7 @@ it("moves routines, waits and mail still to be taken to Gmail's new topic, and n
   routine("daily", { type: "schedule", cron: "0 9 * * *" }, ["about", OLD]);
   const before = new Events(db);
   before.subscribe(OLD, `core:mail:${OLD}`);
-  before.publish(OLD, { id: "google:me:m1", publisher: "connector", data: { messageId: "m1" } });
+  before.publish(OLD, { id: "old:me:m1", publisher: "connector", data: { messageId: "m1" } });
   await before.stop();
 
   migrate();

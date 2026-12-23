@@ -31,7 +31,6 @@ import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./s
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
-import type { LiveMailWatcher, MailWatcher } from "./mail-watch.js";
 import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
@@ -237,8 +236,6 @@ export interface Act {
   readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
-  /** Present when the kind's new mail can be watched. */
-  readonly watch?: LiveMailWatcher;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
