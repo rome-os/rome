@@ -164,6 +164,11 @@
       "connect": "用網址連線",
       "label": "網址",
       "help": "服務的幫助文件裡給出的 MCP 伺服器網址。",
+      "newLabel": "新網址（可選）",
+      "changeLabel": "新網址",
+      "change": "更換網址",
+      "changeOf": "更換{{name}}的網址",
+      "keep": "留空則繼續使用 {{host}} 上的現有網址。",
       "signInAs": "登入時請選原來的帳號：{{account}}"
     },
     "composioServices": {

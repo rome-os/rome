@@ -164,6 +164,11 @@
       "connect": "Connect by URL",
       "label": "URL",
       "help": "The MCP server URL from the service's help pages.",
+      "newLabel": "New URL (optional)",
+      "changeLabel": "New URL",
+      "change": "Change URL",
+      "changeOf": "Change URL of {{name}}",
+      "keep": "Leave empty to keep the current URL on {{host}}.",
       "signInAs": "Sign in to the same account as before: {{account}}"
     },
     "composioServices": {

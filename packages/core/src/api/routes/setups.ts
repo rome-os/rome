@@ -19,7 +19,7 @@ import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
-import { ADDED_SERVICE_GRANT } from "../../connections/added-services.js";
+import { ADDED_SERVICE_GRANT, alreadyConnectedAs } from "../../connections/added-services.js";
 import { startConnectionSetup } from "../../connections/index.js";
 import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
@@ -63,6 +63,20 @@ async function originOf(chatId: unknown): Promise<{ owner: string | null; fromCh
   };
 }
 
+/** What a client sends to start a setup. */
+interface StartBody {
+  force?: unknown;
+  /** The new address of a service added by its address, for a reconnect that
+   *  changes it. It can hold a key, so no answer repeats it. */
+  address?: unknown;
+  returnOrigin?: unknown;
+  chatId?: unknown;
+}
+
+/** The address a start names, where it names one. */
+const addressIn = ({ address }: StartBody) =>
+  address === undefined ? {} : { address: typeof address === "string" ? address : "" };
+
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -70,9 +84,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
   app.post("/connections/:id/grants/:name/setup", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
-    const body = await c.req
-      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
-      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
+    const body = await c.req.json<StartBody>().catch((): StartBody => ({}));
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
@@ -80,11 +92,13 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry: requireConnectionRegistry(deps),
         manager: requireSetupManager(deps),
         offered: kindOffered,
+        ...(deps.addedServices ? { addedServices: deps.addedServices } : {}),
       },
       {
         idOrKind: c.req.param("id"),
         grant: c.req.param("name"),
         force: body.force === true,
+        ...addressIn(body),
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),
         ...(await originOf(body.chatId)),
@@ -123,9 +137,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         state: { status: "awaiting-redirect", url: link.connectUrl },
       });
     }
-    const body = await c.req
-      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
-      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
+    const body = await c.req.json<StartBody>().catch((): StartBody => ({}));
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
@@ -133,6 +145,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry,
         manager: requireSetupManager(deps),
         offered: kindOffered,
+        ...(deps.addedServices ? { addedServices: deps.addedServices } : {}),
       },
       {
         ...(await originOf(body.chatId)),
@@ -140,6 +153,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         grant: descriptor.grant,
         // Cancels the live setup and starts over, as the grant's setup route does.
         force: body.force === true,
+        ...addressIn(body),
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),
       },
@@ -167,7 +181,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     );
     if (prepared.status === "not_an_address") return c.json({ error: prepared.message }, 400);
     if (prepared.status === "already_added") {
-      return c.json({ error: `This address is already connected as ${prepared.name}.` }, 409);
+      return c.json({ error: alreadyConnectedAs(prepared.name) }, 409);
     }
     try {
       const outcome = await startConnectionSetup(

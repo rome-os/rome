@@ -91,8 +91,13 @@ export interface AccountEntry {
   /** The account's handle, email or number, such as "@rome_guardian_bot". */
   handle: string | null;
   status: ConnectionStatus;
-  /** Only on a broken account: what fixes it. */
+  /** Only on a broken account: what fixes it. For a kind with a `host`, the
+   *  body a client POSTs may carry `address`, the service's new full URL. */
   reconnect?: ConnectStart;
+  /** Only on an account of a kind with a `host` that is not broken: where a
+   *  client POSTs `address`, the service's new full URL, once the service has
+   *  moved. A broken one takes it at `reconnect`. */
+  changeAddress?: ConnectStart;
   /** Only while Rome is still asking the platform how the account stands,
    *  as right after Rome's GitHub App connects and before GitHub says which
    *  repositories it reaches. Its status may change within seconds, so a

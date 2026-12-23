@@ -173,7 +173,11 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     name: display?.displayName ?? null,
     handle: display?.handle ?? display?.email ?? null,
     status: view.status,
-    ...(view.status.state === "broken" ? { reconnect: startOf(view, view.id) } : {}),
+    ...(view.status.state === "broken"
+      ? { reconnect: startOf(view, view.id) }
+      : view.host
+        ? { changeAddress: startOf(view, view.id) }
+        : {}),
     ...(view.checking ? { checking: true as const } : {}),
     ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
     ...(view.chatLink ? { chatLink: view.chatLink } : {}),
