@@ -20,6 +20,8 @@ export interface ListedService {
   account?: string | null;
   /** A service the Connector app connects through Composio. */
   connector?: boolean;
+  /** Leads the name of each of the account's tools, as `gmail` in `gmail:send`. */
+  prefix?: string;
 }
 
 /** What the header reads its services from. */
@@ -66,6 +68,7 @@ export function connectionsBlock(
         service.state,
         ...(account ? [account] : []),
         ...(service.connector ? ["via connector"] : []),
+        ...(service.prefix ? [`actions ${service.prefix}:*`] : []),
       ].join(" · "),
     );
   }
@@ -113,7 +116,11 @@ export interface HeaderRegistry {
  * Settings names it. A connection a disconnect kept with no access, and a kind
  * Settings does not list, are left out.
  */
-export async function registryServices(registry: HeaderRegistry): Promise<ListedService[]> {
+export async function registryServices(
+  registry: HeaderRegistry,
+  connectorOf: (connectionId: string) => { prefix: string; account: string } | undefined = () =>
+    undefined,
+): Promise<ListedService[]> {
   const listed = await Promise.all(
     registry.all().map(async (connection): Promise<ListedService | null> => {
       const state = connection.state();
@@ -133,11 +140,14 @@ export async function registryServices(registry: HeaderRegistry): Promise<Listed
       } catch {
         display = undefined;
       }
+      const connector = connectorOf(connection.id);
       return {
         kind: connection.connectionKind,
         label: descriptor?.label ?? connection.connectionKind,
         state,
-        account: display?.email ?? display?.handle ?? display?.displayName ?? null,
+        account:
+          connector?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
+        ...(connector ? { prefix: connector.prefix } : {}),
       };
     }),
   );

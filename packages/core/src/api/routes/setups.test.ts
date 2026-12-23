@@ -6,6 +6,7 @@
 // terminal grant (a connection is minted and its credential imported),
 // cancel, idempotent late delivery, and the same-origin guard.
 
+import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import { runWithSessionActor } from "../../access/session-actor.js";
 import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
 import { KIND_GATES } from "../kinds-on-trial.js";
@@ -1087,7 +1088,7 @@ describe("POST /connections/:idOrKind/start", () => {
     it("sends Shopify to its install page, which asks for the store", async () => {
       process.env.PANTHEON_BASE_ORIGIN = "https://cloud.example";
       const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("shopify"));
+      registry.register(oauthDescriptor("shopify"));
       const { res, json } = await startAt(app, "shopify");
       expect(res.status).toBe(200);
       expect(json.state).toEqual({ status: "awaiting-redirect", url: SHOPIFY_INSTALL_URL });
@@ -1136,7 +1137,7 @@ describe("POST /connections/:idOrKind/start", () => {
       delete process.env.PANTHEON_BASE_ORIGIN;
       delete process.env.PANTHEON_DOMAIN;
       const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("shopify"));
+      registry.register(oauthDescriptor("shopify"));
       const { res, json } = await startAt(app, "shopify");
       expect(res.status).toBe(409);
       expect(json.error).toMatch(/Rome Cloud/);

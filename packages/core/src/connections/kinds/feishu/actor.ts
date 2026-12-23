@@ -42,7 +42,7 @@ export function createFeishuActor(
   const ended = Deferred.makeUnsafe<never, FeishuCallError>();
   return {
     operations: () => FEISHU_OPERATIONS,
-    stop: Effect.asVoid(
+    close: Effect.asVoid(
       Deferred.fail(ended, new ProviderOperationError("provider_unavailable", true)),
     ),
     invoke: Effect.fnUntraced(function* (call) {

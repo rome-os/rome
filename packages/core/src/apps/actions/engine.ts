@@ -184,8 +184,9 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",
-  // The Shopify action (connections/shopify). Only main holds the store's token.
-  "system:call_shopify",
+  // Calls a connected account's tool (connections/connectors). Only main holds
+  // the credentials.
+  "system:call_account_tool",
   // The GitHub action (connections/github). Only main calls GitHub with its connection.
   "system:call_github",
   // Composio through Rome Cloud's gateway (composio/). Only main
@@ -347,7 +348,10 @@ interface ActionEngineOptions {
   /** Main-only: actions core registers in main alone, such as its agent tools
    *  (agent-tool.ts). Each runs as a root in main while the registry says core
    *  owns it, whatever any app's first-party flag says. */
-  mainActions?: ReadonlySet<string>;
+  mainActions?: Pick<ReadonlySet<string>, "has">;
+  /** Finds an action the registry does not know, as a worker asks main for a
+   *  connected account's tool. */
+  findAction?(name: string): Promise<Action | undefined>;
 }
 
 /** The arguments as an execution record keeps them, without the action's
@@ -370,14 +374,14 @@ export function recordedArgs(
 
 /**
  * What a core action's config may add: the top-level argument names whose
- * values are secrets, such as a signing key. The action gets them; execution
+ * values are secrets, such as a signing key, or `all` of them. The action gets them; execution
  * records and journal rows keep `{ secret: true }` in their place. App actions
  * cannot declare it: their config comes from `action.yaml`, which has no such
  * field. An approval keeps the raw arguments it replays, so an action with
  * secrets must not ask for approval or call an action that does.
  */
 export interface SecretArgsConfig {
-  secretArgs?: readonly string[];
+  secretArgs?: readonly string[] | "all";
 }
 
 /** The arguments with each of the action's `secretArgs` replaced by a marker,
@@ -387,7 +391,8 @@ export function withoutSecrets(
   args: Record<string, unknown>,
 ): Record<string, unknown> {
   const out = { ...args };
-  for (const key of (action.config as SecretArgsConfig).secretArgs ?? []) {
+  const { secretArgs = [] } = action.config as SecretArgsConfig;
+  for (const key of secretArgs === "all" ? Object.keys(args) : secretArgs) {
     if (key in out) out[key] = { secret: true };
   }
   return out;
@@ -504,7 +509,8 @@ export class ActionEngine {
   private actionSubprocessRunner: ActionSubprocessRunner | null;
   private actionWorkerFork: ActionEngineOptions["actionWorkerFork"];
   private isFirstPartyAction: ActionEngineOptions["isFirstPartyAction"];
-  private mainActions: ReadonlySet<string>;
+  private mainActions: Pick<ReadonlySet<string>, "has">;
+  private findAction: ActionEngineOptions["findAction"];
   private onWorkerInterrupted: ActionEngineOptions["onWorkerInterrupted"];
   private onApprovalCreated: ActionEngineOptions["onApprovalCreated"];
   private clock: Clock;
@@ -542,6 +548,7 @@ export class ActionEngine {
     this.actionWorkerFork = options?.actionWorkerFork;
     this.isFirstPartyAction = options?.isFirstPartyAction;
     this.mainActions = options?.mainActions ?? new Set();
+    this.findAction = options?.findAction;
     this.workerWarmPoolSize =
       this.processRole === "main"
         ? Math.max(0, Math.floor(options?.workerWarmPoolSize ?? DEFAULT_WORKER_WARM_POOL_SIZE))
@@ -624,10 +631,7 @@ export class ActionEngine {
     actionEventObserver?: ActionInvocationObserver,
     onRootAccepted?: () => void,
   ): Promise<ActionResult> {
-    const action = this.registry.get(name);
-    if (!action) {
-      throw new ActionNotFoundError(name);
-    }
+    const action = await this.actionNamed(name);
     const runContext = withCurrentHookInvocationContext(context);
 
     const inheritedObserver = observer ?? actionExecutionContext.getStore()?.runtimeObserver;
@@ -654,15 +658,18 @@ export class ActionEngine {
     );
   }
 
+  private async actionNamed(name: string): Promise<Action> {
+    const action = this.registry.get(name) ?? (await this.findAction?.(name));
+    if (!action) throw new ActionNotFoundError(name);
+    return action;
+  }
+
   async dispatch(
     name: string,
     args: Record<string, unknown>,
     context?: ActionRunContext,
   ): Promise<ActionDispatchReceipt> {
-    const action = this.registry.get(name);
-    if (!action) {
-      throw new ActionNotFoundError(name);
-    }
+    const action = await this.actionNamed(name);
     const store = replayContext.getStore();
     if (store?.coordinationRoot) {
       throw new Error(
@@ -2431,7 +2438,7 @@ export class ActionEngine {
     const caller = actionExecutionContext.getStore();
     // The preview is the action's own code, so it runs with what its execute
     // would get (executeNestedInvocation): the caller's accountable human.
-    const action = this.registry.get(actionName);
+    const action = this.registry.get(actionName) ?? (await this.findAction?.(actionName));
     const previewStore: ActionExecutionStore = {
       actionName,
       executionId: context?.executionId ?? store.rootExecutionId,

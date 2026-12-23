@@ -22,6 +22,8 @@ export interface AgentAction {
   requiresApproval: boolean;
   cancellable: boolean;
   inputSchema: Record<string, unknown>;
+  /** The connected account whose tool it is. */
+  connector?: { prefix: string; service: string; account: string };
 }
 
 /** Port. What an agent may call, for the turn that calls it. */
@@ -74,6 +76,27 @@ export function toActionSummary(action: AgentAction): ActionSummary {
     requiresApproval: action.requiresApproval,
     cancellable: action.cancellable,
   };
+}
+
+/** Every action, with one row for each connected account in place of its tools. */
+export function listActions(actions: readonly AgentAction[]) {
+  const rows = new Map<string, ActionSummary | { name: string; description: string }>();
+  for (const action of actions) {
+    const { connector } = action;
+    if (!connector) {
+      rows.set(action.name, toActionSummary(action));
+      continue;
+    }
+    const { prefix, service, account } = connector;
+    const name = `${prefix}:*`;
+    if (rows.has(name)) continue;
+    const tools = actions.filter((each) => each.connector?.prefix === prefix).length;
+    rows.set(name, {
+      name,
+      description: `${service}, ${account}: ${tools} actions. search_actions with ^${prefix}: lists them.`,
+    });
+  }
+  return [...rows.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
 
 const MAX_SIGNATURE_LENGTH = 300;

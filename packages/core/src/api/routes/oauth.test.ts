@@ -68,7 +68,7 @@ rs.mock("../../connections/oauth/oauth-providers.js", () => ({
 import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
+import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import type { ApiDeps } from "../deps.js";
 import { verifySession } from "../../access/auth.js";
 import { oauthRoutes } from "./oauth.js";
@@ -85,7 +85,7 @@ function makeLedger(): DrizzleConnectionsRepository {
 function makeRegistry(): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository: makeLedger() });
   for (const provider of ["github", "google"] as const) {
-    registry.register(makeOAuthProviderDescriptor(provider));
+    registry.register(oauthDescriptor(provider));
   }
   return registry;
 }

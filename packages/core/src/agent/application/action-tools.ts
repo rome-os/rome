@@ -3,8 +3,8 @@
 import {
   actionToolOutput,
   describeAction,
+  listActions,
   searchActions,
-  toActionSummary,
   type AgentAction,
   type AgentActions,
 } from "../domain/agent-action.js";
@@ -46,12 +46,7 @@ export function actionTools(
       name: "list_actions",
       description: "List the actions available to this agent.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler: (input) =>
-        run("list_actions", input, async () =>
-          [...actions.list(turn)]
-            .sort((left, right) => left.name.localeCompare(right.name))
-            .map(toActionSummary),
-        ),
+      handler: (input) => run("list_actions", input, async () => listActions(actions.list(turn))),
     },
     {
       name: "read_action",

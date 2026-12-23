@@ -47,6 +47,8 @@ export interface Routine {
   enabled: boolean;
   trigger: Trigger;
   actionName: string;
+  // The service, such as `gmail`, when the action is a tool of a connected account.
+  service?: string;
   args: Record<string, unknown>;
   createdAt: string;
   lastFiredAt: string | null;
@@ -295,8 +297,18 @@ function pickMessageArg(args: Record<string, unknown>): string | null {
   return null;
 }
 
-export function describeOutcome(actionName: string, args: Record<string, unknown>): string {
+export function describeOutcome({
+  actionName,
+  args,
+  service,
+}: Pick<Routine, "actionName" | "args" | "service">): string {
   const localName = artifactLocalName(actionName);
+  // A tool of an account has a short name, such as `call`, which reads only with
+  // its service. While no account is connected the call names the tool itself.
+  if (service) {
+    const tool = actionName === "system:call_account_tool" ? String(args.tool) : localName;
+    return `${humanizeActionName(tool)} ${service}`;
+  }
   const base = KNOWN_OUTCOMES[localName] ?? humanizeActionName(localName);
   const msg = pickMessageArg(args);
   // Only fold in a message arg for message-shaped actions, where quoting it
@@ -305,6 +317,11 @@ export function describeOutcome(actionName: string, args: Record<string, unknown
     return `${base}: "${msg}"`;
   }
   return base;
+}
+
+/** The action a routine runs, in the short form a list has room for. */
+export function actionLabel(routine: Pick<Routine, "actionName" | "args" | "service">): string {
+  return routine.service ? describeOutcome(routine) : artifactLocalName(routine.actionName);
 }
 
 // Agent-created routines often name themselves after the action they run,
@@ -320,9 +337,11 @@ export function hasOwnName(routine: Pick<Routine, "name" | "actionName">): boole
 
 /** What the routine is called: its own name, else the humanized outcome. Never
  * surfaces the snake_case action id. */
-export function routineDisplayName(routine: Pick<Routine, "name" | "actionName" | "args">): string {
+export function routineDisplayName(
+  routine: Pick<Routine, "name" | "actionName" | "args" | "service">,
+): string {
   if (hasOwnName(routine)) return routine.name.trim();
-  const outcome = describeOutcome(routine.actionName, routine.args);
+  const outcome = describeOutcome(routine);
   return outcome.charAt(0).toUpperCase() + outcome.slice(1);
 }
 

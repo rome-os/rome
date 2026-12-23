@@ -4,6 +4,8 @@ import mime from "mime";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import { promised, promisedPull } from "../promised.js";
+import { askMailGateway, type MailWatchAsk, type MailWatchStart } from "../mail-watch.js";
+import { NoAnswer } from "../service.js";
 import type { Actor, Credential, RuntimeKit, SecretRecord } from "../types.js";
 import {
   approvedBytes,
@@ -75,37 +77,6 @@ export const gmailSendSchema = z
   .strict()
   .refine((input) => input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) <= 50);
 export type GmailSendInput = z.infer<typeof gmailSendSchema>;
-
-/**
- * Asking Gmail to announce this mailbox's new inbox mail through Rome Cloud's
- * Google gateway. The gateway reads the profile once with this connection's
- * token to learn whose mailbox it is and names the Pub/Sub topic; Gmail's
- * `users.watch` then publishes to it. A dry run asks the gateway only.
- */
-export const gmailWatchSchema = z
-  .object({
-    gatewayUrl: z.url(),
-    /** This instance's Rome Cloud token, which the gateway checks. */
-    instanceToken: z.string().min(1),
-    depositUrl: z.url().optional(),
-    depositSecret: z.string().min(32).optional(),
-    dryRun: z.boolean().optional(),
-  })
-  .strict();
-export type GmailWatchInput = z.infer<typeof gmailWatchSchema>;
-
-/** What a watch answers: the gateway's refusal as it came, or the watch made. */
-export type GmailWatchResult =
-  | { ok: false; status: number; body: Record<string, unknown> | null }
-  | {
-      ok: true;
-      emailAddress: string;
-      topicName: string;
-      /** Gmail's history id when the watch began. Absent on a dry run. */
-      historyId?: string;
-      /** When Gmail stops announcing unless the watch is renewed, in epoch ms. */
-      expiration?: string;
-    };
 
 export interface GmailResponse {
   status: number;
@@ -263,36 +234,15 @@ export function createGmailActor(
       headers: { "content-type": "application/json" },
     };
   };
-  /**
-   * The token goes to Rome Cloud's gateway for one profile read and is never
-   * stored there (rome-cloud docs/google-gateway.md). It leaves Core nowhere else.
-   */
-  const watch = async (input: GmailWatchInput): Promise<GmailWatchResult> => {
+  const watch = async (ask: MailWatchAsk): Promise<MailWatchStart> => {
     lifetime.signal.throwIfAborted();
     const token = (await material()).accessToken;
     if (!token) throw new Error("Google access token is unavailable.");
-    const response = await fetch(new URL("/v1/watch", input.gatewayUrl), {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.instanceToken}`,
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-      },
-      cache: "no-store",
-      body: JSON.stringify(
-        input.dryRun
-          ? { userToken: token, dryRun: true }
-          : { depositUrl: input.depositUrl, depositSecret: input.depositSecret, userToken: token },
-      ),
-      redirect: "manual",
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]),
-    });
-    const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { ok, status, body } = await Effect.runPromise(askMailGateway(ask, token));
     const emailAddress = typeof body?.emailAddress === "string" ? body.emailAddress : "";
     const topicName = typeof body?.topicName === "string" ? body.topicName : "";
-    if (!response.ok || !emailAddress || !topicName)
-      return { ok: false, status: response.status, body };
-    if (input.dryRun) return { ok: true, emailAddress, topicName };
+    if (!ok || !emailAddress || !topicName) return { ok: false, status, body };
+    if (!ask.deposit) return { ok: true, emailAddress, topicName };
     // https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/watch
     const started = await request("/gmail/v1/users/me/watch", undefined, undefined, {
       topicName,
@@ -317,6 +267,8 @@ export function createGmailActor(
       ...(data.expiration !== undefined ? { expiration: String(data.expiration) } : {}),
     };
   };
+  const failed = (error: Error) =>
+    error instanceof CredentialRejected ? error : new NoAnswer({ cause: error });
   return {
     operations: () => [
       {
@@ -334,11 +286,6 @@ export function createGmailActor(
         description: "Send an exact message approved through core:gmail_send.",
         inputSchema: z.toJSONSchema(gmailSendSchema),
       },
-      {
-        name: "watch",
-        description: "Have Gmail announce new inbox mail through Rome Cloud's Google gateway.",
-        inputSchema: z.toJSONSchema(gmailWatchSchema),
-      },
     ],
     pull: promisedPull(
       gmailPull((path, query, signal, counted) => {
@@ -346,7 +293,15 @@ export function createGmailActor(
         return request(parsed.path, parsed.query, undefined, undefined, signal, counted);
       }, usage),
     ),
-    stop: Effect.sync(() => lifetime.abort()),
+    watch: {
+      start: (ask) => promised(() => watch(ask)).pipe(Effect.mapError(failed)),
+      read: (path, query) =>
+        promised(async () => {
+          const parsed = gmailReadSchema.parse({ path, query });
+          return request(parsed.path, parsed.query);
+        }).pipe(Effect.mapError(failed)),
+    },
+    close: Effect.sync(() => lifetime.abort()),
     invoke: ({ operation, input }) =>
       promised(async () => {
         if (operation === "read") {
@@ -369,7 +324,6 @@ export function createGmailActor(
           const send = await sendRequest(parsed);
           return request(send.path, undefined, send);
         }
-        if (operation === "watch") return watch(gmailWatchSchema.parse(input));
         throw new Error("Unsupported Gmail operation.");
       }),
   };

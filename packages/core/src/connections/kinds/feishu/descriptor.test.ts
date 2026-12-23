@@ -187,7 +187,7 @@ describe("feishu descriptor shape", () => {
       "feishu.im.messages.list",
     ]);
     const actor = desc.capabilities.actor!;
-    expect(actor.build(validCred(), {} as never).operations()).toBe(actor.operations);
+    expect(actor.build(validCred(), {} as never).operations!()).toBe(actor.operations);
     expect(
       actor.operations?.filter((op) => op.appAccess?.sideEffects === "write").map((op) => op.name),
     ).toEqual(["feishu.document.create", "feishu.document.update", "feishu.calendar.event.create"]);

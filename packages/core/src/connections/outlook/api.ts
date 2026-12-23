@@ -2,6 +2,8 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import { promised, promisedPull } from "../promised.js";
+import { askMailGateway, type MailWatchAsk, type MailWatchStart } from "../mail-watch.js";
+import { NoAnswer } from "../service.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
 import { outlookPull } from "./pull.js";
 
@@ -56,45 +58,6 @@ export const outlookSendSchema = z
   })
   .strict();
 export type OutlookSendInput = z.infer<typeof outlookSendSchema>;
-
-/**
- * Asking Rome Cloud's Microsoft gateway for the inbox's new-mail notifications.
- * The gateway reads `/me` once with this connection's token to learn whose
- * mailbox it is and answers what Graph's subscription is made with; the Actor
- * then makes or renews that subscription. A dry run asks the gateway only.
- */
-export const outlookWatchSchema = z
-  .object({
-    gatewayUrl: z.url(),
-    /** This instance's Rome Cloud token, which the gateway checks. */
-    instanceToken: z.string().min(1),
-    depositUrl: z.url().optional(),
-    depositSecret: z.string().min(32).optional(),
-    dryRun: z.boolean().optional(),
-    /** The subscription this Rome made or renewed last, to renew it again. */
-    subscriptionId: z.string().min(1).max(200).optional(),
-    /** The clientState it was made with: a subscription keeps its clientState for life. */
-    clientState: z.string().min(1).max(128).optional(),
-    /** Where it posts: the gateway's URL names the key its clientState was made with. */
-    notificationUrl: z.url().optional(),
-  })
-  .strict();
-export type OutlookWatchInput = z.infer<typeof outlookWatchSchema>;
-
-/** What a watch answers: a refusal of the gateway or Graph as it came, or the watch made. */
-export type OutlookWatchResult =
-  | { ok: false; status: number; body: Record<string, unknown> | null }
-  | {
-      ok: true;
-      /** Graph's id of the mailbox's user, in lower case. */
-      mailboxId: string;
-      emailAddress: string;
-      /** Absent on a dry run. */
-      subscriptionId?: string;
-      clientState?: string;
-      notificationUrl?: string;
-      expirationDateTime?: string;
-    };
 
 /** The inbox's new messages, as every subscription of a Rome names them. */
 export const OUTLOOK_SUBSCRIPTION_RESOURCE = "me/mailFolders('inbox')/messages";
@@ -255,31 +218,11 @@ export function createOutlookActor(credential: Credential): Actor {
     const id = (created.data as { id?: unknown } | null)?.id;
     return created.status === 201 && typeof id === "string" ? { id, expirationDateTime } : created;
   };
-  /**
-   * The token goes to Rome Cloud's gateway for one read of `/me` and is never
-   * stored there (rome-cloud docs/microsoft-gateway.md). It leaves Core nowhere else.
-   */
-  const watch = async (input: OutlookWatchInput): Promise<OutlookWatchResult> => {
+  const watch = async (ask: MailWatchAsk): Promise<MailWatchStart> => {
     lifetime.signal.throwIfAborted();
     const token = (await material()).accessToken;
     if (!token) throw new Error("Microsoft access token is unavailable.");
-    const response = await fetch(new URL("/v1/watch", input.gatewayUrl), {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.instanceToken}`,
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-      },
-      cache: "no-store",
-      body: JSON.stringify(
-        input.dryRun
-          ? { userToken: token, dryRun: true }
-          : { depositUrl: input.depositUrl, depositSecret: input.depositSecret, userToken: token },
-      ),
-      redirect: "manual",
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]),
-    });
-    const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const { ok, status, body } = await Effect.runPromise(askMailGateway(ask, token));
     const text = (key: string) => (typeof body?.[key] === "string" ? (body[key] as string) : "");
     const [mailboxId, emailAddress, notificationUrl, lifecycleNotificationUrl, clientState] = [
       "mailboxId",
@@ -289,18 +232,18 @@ export function createOutlookActor(credential: Credential): Actor {
       "clientState",
     ].map(text);
     if (
-      !response.ok ||
+      !ok ||
       !mailboxId ||
       !emailAddress ||
       !notificationUrl ||
       !lifecycleNotificationUrl ||
       !clientState
     )
-      return { ok: false, status: response.status, body };
-    if (input.dryRun) return { ok: true, mailboxId, emailAddress };
+      return { ok: false, status, body };
+    if (!ask.deposit) return { ok: true, mailboxId, emailAddress };
     const subscription = await subscribe(
       { notificationUrl, lifecycleNotificationUrl, clientState },
-      input,
+      ask.kept ?? {},
     );
     if ("status" in subscription)
       return {
@@ -318,6 +261,8 @@ export function createOutlookActor(credential: Credential): Actor {
       expirationDateTime: subscription.expirationDateTime,
     };
   };
+  const failed = (error: Error) =>
+    error instanceof CredentialRejected ? error : new NoAnswer({ cause: error });
   return {
     operations: () => [
       {
@@ -330,12 +275,6 @@ export function createOutlookActor(credential: Credential): Actor {
         description: "Send an exact message approved through core:outlook_send.",
         inputSchema: z.toJSONSchema(outlookSendSchema),
       },
-      {
-        name: "watch",
-        description:
-          "Have Graph notify new inbox mail through Rome Cloud's Microsoft gateway: make or renew the inbox's subscription.",
-        inputSchema: z.toJSONSchema(outlookWatchSchema),
-      },
     ],
     pull: promisedPull(
       outlookPull((path, query, signal) => {
@@ -343,7 +282,15 @@ export function createOutlookActor(credential: Credential): Actor {
         return request(parsed.path, parsed.query, undefined, "GET", signal);
       }, outlookSenderAddress),
     ),
-    stop: Effect.sync(() => lifetime.abort()),
+    watch: {
+      start: (ask) => promised(() => watch(ask)).pipe(Effect.mapError(failed)),
+      read: (path, query) =>
+        promised(async () => {
+          const parsed = outlookReadSchema.parse({ path, query });
+          return request(parsed.path, parsed.query);
+        }).pipe(Effect.mapError(failed)),
+    },
+    close: Effect.sync(() => lifetime.abort()),
     invoke: ({ operation, input }) =>
       promised(async () => {
         if (operation === "read") {
@@ -364,7 +311,6 @@ export function createOutlookActor(credential: Credential): Actor {
           }
           return request("/v1.0/me/sendMail", undefined, outlookSendMailBody(parsed));
         }
-        if (operation === "watch") return watch(outlookWatchSchema.parse(input));
         throw new Error("Unsupported Outlook operation.");
       }),
   };

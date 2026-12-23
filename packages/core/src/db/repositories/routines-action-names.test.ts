@@ -36,4 +36,28 @@ describe("routines saved under an action's old bare name", () => {
     expect((await repo.findById(full))?.actionName).toBe("system:send_message");
     expect((await repo.findById(unknown))?.actionName).toBe("gone_action");
   });
+
+  it("fire the call it is now, arguments included", async () => {
+    const save = (actionName: string, name = actionName) =>
+      repo.create({ name, trigger: DAILY, actionName, args: { host: "a", path: "/" } });
+    const old = await save("system:call_shop");
+    const short = await save("system:call_shop", "call_shop");
+    const named = await save("system:call_shop", "Morning orders");
+    const other = await save("system:send_message");
+
+    const rewritten = await repo.deprecatedRewriteCalls((name, { host: _host, ...args }) =>
+      name === "system:call_shop" ? { actionName: "shop:call", args } : null,
+    );
+
+    expect(rewritten).toEqual([old, short, named]);
+    // One that was named for its action is named for the action it has now.
+    expect((await repo.findById(short))?.name).toBe("shop:call");
+    expect((await repo.findById(named))?.name).toBe("Morning orders");
+    expect(await repo.findById(old)).toMatchObject({
+      name: "shop:call",
+      actionName: "shop:call",
+      args: { path: "/" },
+    });
+    expect(await repo.findById(other)).toMatchObject({ args: { host: "a", path: "/" } });
+  });
 });
