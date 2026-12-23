@@ -1,4 +1,4 @@
-import { readModelSelectionInput } from "@rome/api-types/models";
+import { modelDisplayName, readModelSelectionInput } from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
 import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
 import {
@@ -2636,6 +2636,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /**
    * The model `session`'s next turn runs on `agentName`, and for a chat on a
    * model of its own the one it would run on Auto, which its model menu names.
+   * Each goes with its name, for an app older than the model.
    */
   const nextModelsOf = async (session: StoredWebchatSession, agentName: string) => {
     if (!deps.nextModel) return {};
@@ -2647,7 +2648,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       deps.nextModel.forChat(session, agentName),
       ownModel ? deps.nextModel.forChatOnAuto(session, agentName) : null,
     ]);
-    return { nextModel, autoModel };
+    return {
+      nextModel,
+      nextModelName: nextModel && modelDisplayName(nextModel),
+      autoModel,
+      autoModelName: autoModel && modelDisplayName(autoModel),
+    };
   };
 
   /**
