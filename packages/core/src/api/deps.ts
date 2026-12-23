@@ -11,6 +11,7 @@ import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
+import type { Devices } from "../devices/devices.js";
 import type { DeviceConnectionsRepository } from "../devices/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
@@ -190,6 +191,9 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
+  /** The guardian's phones and computers. The device routes still read
+   *  `deviceConnections` and `nodeDevices` (rome-os/rome#4082). */
+  devices: Devices;
   /** What each of the guardian's devices lets Agents reach live. */
   deviceConnections: DeviceConnectionsRepository;
   /** AppCatalog — sole read surface for app artifacts. */
