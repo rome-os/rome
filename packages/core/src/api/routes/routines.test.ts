@@ -2381,6 +2381,52 @@ describe("Routines run trace", () => {
     expect(ai.error).toBe("model request timed out after 30000ms");
   });
 
+  it("says which service a tool in the run is of", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    app = new Hono().route(
+      "/",
+      routinesRoutes({
+        ...deps,
+        connectors: {
+          services: () => [{ id: "shopify", label: "Shopify" }],
+          callTool: () => Effect.die("not called"),
+        },
+      }),
+    );
+    await seedRoutine("rtn-stock");
+    const at = new Date("2026-06-22T08:00:00Z");
+    await testDb.db.insert(routineRuns).values({
+      id: "run-stock",
+      routineId: "rtn-stock",
+      executionId: "root-stock",
+      status: "success",
+      payload: null as unknown,
+      firedAt: at,
+      durationMs: 1,
+      error: null,
+    });
+    await testDb.db.insert(actionExecutions).values(
+      [
+        { id: "outer", parentId: null, actionName: "compose_daily_brief" },
+        { id: "inner", parentId: "outer", actionName: "shopify:call" },
+      ].map((row) => ({
+        ...row,
+        rootExecutionId: "root-stock",
+        actionType: "system",
+        status: "success" as const,
+        args: {} as unknown,
+        startedAt: at,
+        createdAt: at,
+      })),
+    );
+    const res = await app.request("/routines/rtn-stock/runs/run-stock/trace");
+    const { roots } = (await res.json()) as {
+      roots: Array<{ service?: string; children: Array<{ service?: string }> }>;
+    };
+    expect(roots[0].service).toBeUndefined();
+    expect(roots[0].children[0].service).toBe("shopify");
+  });
+
   it("404s when the run belongs to a different routine", async () => {
     await seedRoutine("rtn-a");
     await testDb.db.insert(routineRuns).values({
