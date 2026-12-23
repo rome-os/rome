@@ -490,6 +490,15 @@ describe("Rome-managed Outlook routing", () => {
     expect(runAction).not.toHaveBeenCalled();
     expect(composioProxy).not.toHaveBeenCalled();
   });
+  it("refuses another host in place of leaving it out", async () => {
+    for (const host of ["graph.microsoft.com:8443", "foo.graph.microsoft.com"]) {
+      expect(await run({ ...input, host })).toMatchObject({
+        status: "error",
+        error: expect.stringContaining(`not ${host}`),
+      });
+    }
+    expect(runAction).not.toHaveBeenCalled();
+  });
   it("answers core's not-connected reply without reaching Composio", async () => {
     const notConnected = {
       status: "error",

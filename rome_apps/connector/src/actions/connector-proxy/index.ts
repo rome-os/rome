@@ -32,6 +32,7 @@ const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";
 const GMAIL_HOSTS: ReadonlySet<string> = new Set(["gmail.googleapis.com", "www.googleapis.com"]);
+const OUTLOOK_HOST = "graph.microsoft.com";
 const NOTION_TOOLKIT = "notion";
 
 // The headers a Notion call may carry: only the API version, under
@@ -271,6 +272,13 @@ export function createAction(
           return {
             status: "error",
             error: `Rome's Outlook connection reads and sends mail only. ${method} ${endpoint} is outside it: calendar, contacts and the rest of Microsoft Graph are not available.`,
+          };
+        }
+        const { host: called } = new URL(endpoint);
+        if (called !== OUTLOOK_HOST) {
+          return {
+            status: "error",
+            error: `Refusing to proxy: Outlook is at ${OUTLOOK_HOST}, not ${called}.`,
           };
         }
         // Core answers every outcome, not connected included, in its own words.
