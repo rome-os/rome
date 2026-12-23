@@ -849,7 +849,8 @@
     "then": "然後",
     "channel": "管道",
     "sendMessage": "傳送訊息",
-    "action": "動作"
+    "action": "動作",
+    "account": "帳號"
   },
   "voiceConversation": {
     "start": "語音對話",

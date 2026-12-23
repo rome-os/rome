@@ -66,14 +66,14 @@ export class ConnectorActions implements ActionSource {
   constructor(private readonly connectors: Connectors) {}
 
   list(): Action[] {
-    return this.#tools().map((tool) => this.#actionOf(tool));
+    return this.connectors.tools().map((tool) => this.#actionOf(tool));
   }
 
   /** Also stands for the tools of a service with no account connected, which a
    *  routine or an app may still name: a call says what to connect. No agent is
    *  offered that one, as it has no `inputSchema`. */
   get(name: string): Action | undefined {
-    const tool = this.#tools().find((each) => actionNameOf(each) === name);
+    const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
     if (tool) return this.#actionOf(tool);
     const { service } = partsOf(name);
     const label = this.#labelOf(service);
@@ -94,7 +94,7 @@ export class ConnectorActions implements ActionSource {
 
   /** The service whose tool action `name` is, with the accounts that have it. */
   connectorOf(name: string) {
-    const tool = this.#tools().find((each) => actionNameOf(each) === name);
+    const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
     if (!tool) return undefined;
     const { service, accounts } = tool;
     return { service, label: this.#labelOf(service) ?? service, accounts };
@@ -102,13 +102,8 @@ export class ConnectorActions implements ActionSource {
 
   /** How long a caller waits for action `name`. */
   callMs(name: string): number {
-    const tool = this.#tools().find((each) => actionNameOf(each) === name);
+    const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
     return tool?.timeoutMs ?? CALL_TIMEOUT_MS;
-  }
-
-  /** The tools that are actions: those not kept for apps' own code. */
-  #tools(): Tool[] {
-    return this.connectors.tools().filter((tool) => !tool.appAccess);
   }
 
   #labelOf(service: string): string | undefined {

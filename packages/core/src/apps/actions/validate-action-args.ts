@@ -46,8 +46,14 @@ export function validateActionArgs(
   }
   // Validate a copy: `useDefaults` writes the defaults into the value it checks.
   if (validator(structuredClone(args))) return null;
+  const errors = validator.errors?.map((error) =>
+    // Ajv says that there is one, but not which.
+    error.keyword === "additionalProperties"
+      ? { ...error, message: `must NOT have the property "${error.params.additionalProperty}"` }
+      : error,
+  );
   return `args do not satisfy the input schema for action "${actionName}": ${argsSchemaValidator.errorsText(
-    validator.errors,
+    errors,
     { dataVar: "args", separator: "; " },
   )}`;
 }

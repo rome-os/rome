@@ -37,7 +37,7 @@ const send = tool("send", ["account"], {
   },
 });
 const read = tool("read", ["id"], { annotations: { readOnlyHint: true } });
-const appOnly = tool("raw", [], { rome: { appAccess: { sideEffects: "write" } } as never });
+const forApps = tool("raw", [], { rome: { appAccess: { sideEffects: "write" } } as never });
 
 async function bank() {
   const calls: { on: string; name: string; args: unknown }[] = [];
@@ -56,7 +56,7 @@ async function bank() {
     },
   });
   const accounts = [
-    account("ann", [send, read, appOnly]),
+    account("ann", [send, read, forApps]),
     account("bob", [send, tool("read", ["id", "page"])]),
   ];
   rome = await createTestRome();
@@ -93,15 +93,14 @@ async function bank() {
   return { accounts, actions, connectors, calls, run, approve };
 }
 
-it("offers one action for each tool of a service, and none that only apps call", async () => {
+it("offers one action for each tool of a service, whatever else calls it", async () => {
   const { accounts } = await bank();
   const names = () =>
     rome.actionRegistry
       .getForAgent(["*"])
       .flatMap(({ config: { name } }) => (name.startsWith("bank") ? [name] : []));
-  expect(names()).toEqual(["bank:send", "bank:read"]);
+  expect(names()).toEqual(["bank:send", "bank:read", "bank:raw"]);
   expect(rome.actionRegistry.get("bank:read")!.config.description).toContain("ann | bob");
-  expect(rome.actionRegistry.get("bank:raw")).toBeUndefined();
   accounts.length = 0;
   expect(names()).toEqual([]);
 });

@@ -916,6 +916,8 @@ export interface CreateRoutinePayload {
   name: string;
   trigger: unknown;
   actionName: string;
+  /** The account it runs on, when the action is a connected service's tool. */
+  account?: string;
   args: Record<string, unknown>;
   /** Unique routine key; the route accepts only `chat-routine:<id>` keys
    * (other prefixes belong to apps' managed routines). A repeat create with
