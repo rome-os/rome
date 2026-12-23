@@ -41,23 +41,20 @@ const read = defineTool({
     },
   },
   input: z.strictObject({
-    // Not a pattern, which the caller would be shown in place of the error here.
+    // `path` and `method` are plain strings in the JSON schema: a caller is shown
+    // its errors in place of those here.
     path: z.string().refine((path) => OUTLOOK_READ_PATH.test(path), {
       error:
         "must be /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, or a folder's own path or messages",
     }),
     query: z
-      .partialRecord(
-        z.enum(OUTLOOK_QUERY_KEYS),
-        z.union([z.string(), z.number(), z.boolean()], {
-          error: "must be a string, number or boolean",
-        }),
-      )
+      .partialRecord(z.enum(OUTLOOK_QUERY_KEYS), z.union([z.string(), z.number(), z.boolean()]))
       .optional(),
     method: z
-      .literal("GET", {
+      .string()
+      .refine((method) => method === "GET", {
         error:
-          "must be GET: this tool only reads. Send with this account's send tool; every message needs the guardian's approval",
+          "must be GET: this tool only reads. Send with outlook:send; every message needs the guardian's approval",
       })
       .optional(),
   }),

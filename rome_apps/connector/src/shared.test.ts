@@ -385,11 +385,9 @@ describe("romeManagedConnectHint", () => {
 
 describe("romeManagedToolExecuteHint", () => {
   it("sends a mail toolkit's sends to its approved send action, since its proxy only reads", () => {
-    expect(romeManagedToolExecuteHint("gmail")).toContain(
-      "send it with the connected account's own send tool, such as gmail:send",
-    );
+    expect(romeManagedToolExecuteHint("gmail")).toContain("send it with gmail:send");
     expect(romeManagedToolExecuteHint("gmail")).toContain('{"kind":"google"}');
-    expect(romeManagedToolExecuteHint("outlook")).toContain("such as outlook:send");
+    expect(romeManagedToolExecuteHint("outlook")).toContain("send it with outlook:send");
     expect(romeManagedToolExecuteHint("github")).not.toContain("send it with");
   });
 });

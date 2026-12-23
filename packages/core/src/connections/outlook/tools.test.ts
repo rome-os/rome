@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
-import { ACCOUNT_TOOL_ACTION } from "../connectors/old-connectors.js";
-import { currentCallOf } from "../connectors/old-calls.js";
+import type { NotRun } from "../connectors/connectors.js";
+import { currentCallOf, DISCONNECTED_ACCOUNT } from "../connectors/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
@@ -18,6 +19,17 @@ async function connect(scopes = SCOPES) {
   return account;
 }
 
+/** Why a call without an approval did not run. */
+const refused = (
+  { connectors }: Awaited<ReturnType<typeof mailAccount>>,
+  tool: string,
+  args: Record<string, unknown>,
+  on?: string,
+) =>
+  Effect.runPromise(
+    Effect.flip(connectors.callTool({ service: "outlook", account: on, tool, args })),
+  ) as Promise<NotRun>;
+
 beforeEach(() => {
   fetch.mockImplementation(async () => Response.json({ mail: "Guardian@Example.com" }));
   rs.stubGlobal("fetch", fetch);
@@ -29,10 +41,11 @@ afterEach(() => {
 });
 
 describe("Outlook tools", () => {
-  it("previews the exact message", async () => {
-    const send = (await connect()).action("send");
-    expect(await send.preview!(message)).toMatchObject({
-      kind: "generic",
+  it("needs approval for every send and previews the exact message", async () => {
+    const account = await connect();
+    const { reason, card } = await refused(account, "send", message);
+    expect(reason).toBe("needs_approval");
+    expect(card).toMatchObject({
       fields: [
         { label: "From", value: "guardian@example.com" },
         { label: "To", value: message.to[0] },
@@ -40,10 +53,12 @@ describe("Outlook tools", () => {
         { label: "Body", value: message.body },
       ],
     });
-    const hidden = { ...message, bcc: ["hidden@example.com"] };
-    expect(await send.preview!(hidden)).toMatchObject({
-      summary: expect.stringMatching(/^Invalid.*nothing will/),
+    const hidden = await refused(account, "send", { ...message, bcc: ["hidden@example.com"] });
+    expect(hidden).toMatchObject({
+      reason: "bad_arguments",
+      message: expect.stringContaining("Nothing was sent."),
     });
+    expect(hidden.card).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -78,35 +93,31 @@ describe("Outlook tools", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a saved send that names only an address with that address", async () => {
+  it("keeps a saved send with the connection it named, else with its address", async () => {
     const account = await connect();
-    const { accounts, connectors } = account;
-    const saved = (from: string) =>
-      currentCallOf(accounts, connectors, "core:outlook_send", { ...message, from })!;
-    expect(saved("Guardian@Example.com")).toEqual({
-      actionName: "outlook:send",
-      args: { ...message, from: "Guardian@Example.com" },
-    });
-    const other = saved("other@example.com");
-    expect(other.actionName).toBe(ACCOUNT_TOOL_ACTION);
-    expect(errorOf(await connectors.callOf(other.args as never))).toContain("other@example.com");
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("keeps a saved send with the connection it named, whatever address it gave", async () => {
-    const account = await connect();
-    const { accounts, connectors, connection } = account;
+    const { id: connectionId } = account.connection;
+    const saved = (name: string, args: Record<string, unknown>) =>
+      currentCallOf(
+        account.accounts,
+        (kind) => account.registry.getDescriptor(kind)?.oldCalls,
+        name,
+        args,
+      )!;
     const alias = { ...message, from: "alias@example.com" };
-    const saved = (connectionId: string) =>
-      currentCallOf(accounts, connectors, "core:outlook_send", {
-        connectionId,
-        ...alias,
-      })!;
-    expect(saved(connection.id)).toEqual({ actionName: "outlook:send", args: alias });
-    const gone = saved("gone");
-    expect(gone.actionName).toBe(ACCOUNT_TOOL_ACTION);
-    const error = errorOf(await connectors.callOf(gone.args as never));
-    expect(error).toContain("alias@example.com, is no longer connected");
+    const send = { actionName: "outlook:send", args: alias };
+    expect(saved("core:outlook_send", { connectionId, ...alias })).toEqual({
+      ...send,
+      account: FROM,
+    });
+    for (const old of [alias, { connectionId: "gone", ...alias }])
+      expect(saved("core:outlook_send", old)).toEqual({ ...send, account: alias.from });
+    expect(saved("core:outlook_read", { connectionId: "gone", ...ME }).account).toBe(
+      DISCONNECTED_ACCOUNT,
+    );
+    expect(await refused(account, "send", alias, alias.from)).toMatchObject({
+      reason: "not_connected",
+      message: expect.stringContaining(alias.from),
+    });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -147,8 +158,8 @@ describe("Outlook tools", () => {
     const account = await connect();
     for (const [args, reason] of [
       [{ path: "/v1.0/me/events" }, "must be /v1.0/me"],
-      [{ ...ME, method: "POST" }, "Send with this account's send tool"],
-      [{ ...ME, host: "evil.example.com" }, '"host"'],
+      [{ ...ME, method: "POST" }, "Send with outlook:send"],
+      [{ ...ME, host: "evil.example.com" }, "additional properties"],
     ] as const)
       expect(errorOf(await account.call("read", args))).toContain(reason);
     expect(fetch).not.toHaveBeenCalled();
@@ -177,8 +188,8 @@ describe("Outlook tools", () => {
   });
 
   it("refuses a subject that is too long on the card, not after the approval", async () => {
-    const send = (await connect()).action("send");
-    expect(await send.preview!({ ...message, subject: "😀".repeat(600) })).toMatchObject({
+    const subject = "😀".repeat(600);
+    expect((await refused(await connect(), "send", { ...message, subject })).card).toMatchObject({
       summary: "Invalid message; nothing will be sent.",
     });
   });

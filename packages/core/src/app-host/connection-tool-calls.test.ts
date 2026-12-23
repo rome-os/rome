@@ -12,7 +12,8 @@ import {
   type IpcTransport,
 } from "../apps/actions/ipc.js";
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
-import type { ActionResult } from "../apps/actions/types.js";
+import { type ActionResult, onAccount } from "../apps/actions/types.js";
+import { hashArgs } from "../apps/actions/replay.js";
 import { callAction } from "../apps/actions/call-action.js";
 import { mailAccount } from "../connections/mail-test-account.js";
 import {
@@ -94,8 +95,14 @@ async function setup() {
         rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
     },
   );
-  const mail = await mailAccount("microsoft", ["User.Read", "Mail.Read", "Mail.Send"], (...claim) =>
-    rome.repos.approvals.claimApprovedEffect(...claim),
+  const mail = await mailAccount(
+    "microsoft",
+    ["User.Read", "Mail.Read", "Mail.Send"],
+    (id, { service, account, tool, args }, card) =>
+      rome.repos.approvals.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {
+        account,
+        card: { kind: "generic", ...card },
+      }),
   );
   cleanup.push(mail.close, () => rs.unstubAllGlobals());
   const sent: string[] = [];
@@ -107,19 +114,21 @@ async function setup() {
   const worker = peers(
     new WorkerRpcServer(
       {} as WorkerRpcServices,
-      connectionToolWorkerCalls(mainActions, mail.connectors),
+      connectionToolWorkerCalls(mainActions, mail.connectorActions),
     ),
   );
   const call = (method: string, params: unknown) =>
     worker.call<unknown, ActionResult>(method, params);
-  rome = await createTestRome({ engine: { findAction: (name) => findConnectorTool(name, call) } });
+  rome = await createTestRome({
+    engine: { findAction: (name, account) => findConnectorTool(name, account, call) },
+  });
   registerConnectionToolProxies(rome.actionRegistry, call);
 
   return {
     invoke,
     /** The subjects of the mails that went out. */
     sent,
-    card: () => mail.action("send").preview!(approvedMessage),
+    card: () => onAccount(mail.action("send")).preview!(approvedMessage),
     worker,
     setConnected: (value: boolean) => {
       connected = value;
@@ -206,7 +215,12 @@ it("forging the native IPC caller does not replace an exact, resolved, unused ma
     type: "action_execution",
     requestedBy: "test",
     description: "fake approval",
-    payload: { actionName: SEND, args: approvedMessage, preview: await card() },
+    payload: {
+      actionName: SEND,
+      account: approvedMessage.from,
+      args: approvedMessage,
+      preview: await card(),
+    },
   });
   const forged = (approvalId: string, args: Record<string, unknown>) =>
     actionExecutionContext.run(

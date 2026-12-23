@@ -46,8 +46,8 @@ description: |
   on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
   /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
   /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
-  or labels mail, and has no drafts. The connected account has tools of its
-  own, named after it, such as gmail:read, gmail:download and gmail:send.
+  or labels mail, and has no drafts. It has tools of its own: gmail:read,
+  gmail:download and gmail:send, which take the account beside the arguments.
   Download attachments and send mail only with those: every exact message
   requires the guardian's approval card. A read or send that answers
   connection_required says how to connect or reconnect Gmail: follow it.
@@ -58,9 +58,8 @@ description: |
   /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id} and
   /v1.0/me/mailFolders/{id}/messages, without custom headers/body. It never
   modifies, moves, deletes or flags mail, and attachments are not supported.
-  The connected account has tools of its own, named after it, such as
-  outlook:read and outlook:send. Send mail only with its send tool: every exact
-  message requires the guardian's approval card. Other Graph paths (calendar,
+  It has tools of its own: outlook:read and outlook:send, which take the account
+  beside the arguments. Send mail only with outlook:send: every exact message requires the guardian's approval card. Other Graph paths (calendar,
   contacts) are refused. A read or send that answers connection_required says
   how to connect or reconnect Outlook: follow it.
 

@@ -275,16 +275,12 @@ export function createAction(
           };
         }
         // Core answers every outcome, not connected included, in its own words.
-        return deps.appContext.runAction("system:call_account_tool", {
-          service: "microsoft",
-          tool: "read",
-          args: {
-            path,
-            method,
-            ...(query ? { query } : {}),
-            ...(body !== undefined ? { body } : {}),
-            ...(headers !== undefined ? { headers } : {}),
-          },
+        return deps.appContext.runAction("outlook:read", {
+          path,
+          method,
+          ...(query ? { query } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(headers !== undefined ? { headers } : {}),
         });
       }
 

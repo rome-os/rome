@@ -36,7 +36,7 @@ const repeatedValue = z.union([queryValue, z.array(z.string())]);
 const read = defineTool({
   name: "read",
   description:
-    'Read this mailbox. GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Save a message part with this account\'s download tool.',
+    'Read this mailbox. GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Save a message part with gmail:download.',
   annotations: { readOnlyHint: true },
   rome: { permission: canRead },
   input: z.strictObject({
@@ -66,7 +66,7 @@ const read = defineTool({
       .string()
       .refine((method) => method === "GET", {
         error:
-          "must be GET: this tool only reads. Send with this account's send tool; every message needs the guardian's approval",
+          "must be GET: this tool only reads. Send with gmail:send; every message needs the guardian's approval",
       })
       .optional(),
   }),

@@ -430,10 +430,9 @@ describe("Rome-managed Outlook routing", () => {
     };
     runAction.mockResolvedValueOnce(managed);
     expect(await run(input)).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "microsoft",
-      tool: "read",
-      args: { path: input.path, method: "GET" },
+    expect(runAction).toHaveBeenCalledWith("outlook:read", {
+      path: input.path,
+      method: "GET",
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -462,13 +461,7 @@ describe("Rome-managed Outlook routing", () => {
     ]) {
       runAction.mockClear();
       await run({ ...input, path });
-      expect(runAction).toHaveBeenCalledWith(
-        "system:call_account_tool",
-        expect.objectContaining({
-          service: "microsoft",
-          args: expect.objectContaining({ path }),
-        }),
-      );
+      expect(runAction).toHaveBeenCalledWith("outlook:read", expect.objectContaining({ path }));
     }
     expect(composioProxy).not.toHaveBeenCalled();
   });
