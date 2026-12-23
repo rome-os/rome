@@ -441,32 +441,32 @@
         }
       }
     },
-    "Check with me before changing code." : {
+    "Memory" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "改代码前先和我确认。"
+            "value" : "记忆"
           }
         }
       }
     },
-    "Instructions" : {
+    "Nothing saved for this chat yet." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "指令"
+            "value" : "这个对话还没有记下内容。"
           }
         }
       }
     },
-    "Keep it under 2,000 characters." : {
+    "Rome follows this in this chat and its tasks. To change it, tell Rome in the chat." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请控制在 2,000 字以内。"
+            "value" : "Rome 在这个对话和它的任务里照此行事。要修改，直接在对话里告诉 Rome。"
           }
         }
       }
@@ -491,42 +491,12 @@
         }
       }
     },
-    "Remove “%@”" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除“%@”"
-          }
-        }
-      }
-    },
-    "Saved from this chat" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "记下的决定"
-          }
-        }
-      }
-    },
     "These settings changed meanwhile. Check them and save again." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置刚被改过，请检查后再保存。"
-          }
-        }
-      }
-    },
-    "This chat keeps 20. Remove one to make room." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个聊天最多记 20 条，删掉一条才能再记。"
           }
         }
       }
@@ -8967,16 +8937,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Rome 版本是 %@，这个 App 需要 %@ 或更新的版本。"
-          }
-        }
-      }
-    },
-    "Your instructions" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的指令"
           }
         }
       }

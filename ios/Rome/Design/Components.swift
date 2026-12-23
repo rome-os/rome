@@ -31,8 +31,8 @@ enum Keyboard {
 /// Scroll views of the app.
 enum Scrolling {
     /// Stops every glide where it is, as a finger on the list would: for
-    /// touches that land on something above the list, such as the drawer's
-    /// edge, which the scroll view never sees.
+    /// touches the list never sees, such as a swipe for the drawer that
+    /// starts on the header.
     @MainActor static func stopGlides() {
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows { stop(in: window) }

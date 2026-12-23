@@ -75,10 +75,6 @@
     "zhCN": "会话",
     "zhTW": "工作階段"
   },
-  "chat:chatSettings.decisionsFull": {
-    "zhCN": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
-    "zhTW": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。"
-  },
   "chat:concierge.activity.tool.checkingFollows": {
     "zhCN": "正在查看你的关注",
     "zhTW": "正在檢視你的追蹤項目"

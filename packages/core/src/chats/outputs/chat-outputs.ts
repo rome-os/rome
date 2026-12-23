@@ -30,6 +30,7 @@ export interface ChatOutputsDeps {
     | "needingBackfill"
     | "recordingSince"
     | "subagentRoots"
+    | "shownAt"
   >;
   /** A chat's stored messages, its traces included, read once to back fill its outputs. */
   messages: (id: string) => Promise<readonly BackfillMessage[]>;
@@ -100,6 +101,14 @@ interface Located {
 /** Whether a record was read from a message's or a reply's link, not made by a call. */
 function isInferred(row: ChatOutputRow): boolean {
   return row.sourceKey.startsWith("reply:") || row.sourceKey.startsWith("link:");
+}
+
+/** What the records say of a shown copy. */
+export interface ShownCopy {
+  name: string;
+  /** The file it was made from. */
+  source: string | null;
+  refused: OutputShareRefusal | null;
 }
 
 /**
@@ -269,6 +278,29 @@ export class ChatOutputs {
       return "memory";
     }
     return null;
+  }
+
+  /**
+   * What the records of any chat say of the shown copies at asset URLs `urls`:
+   * a name, the file it copied, links resolved where the record has it so, and
+   * why a copy may not be shared. A URL with no record has no entry.
+   */
+  async shownCopies(urls: readonly string[]): Promise<Map<string, ShownCopy>> {
+    const realMemory = await this.realMemoryDir();
+    const copies = new Map<string, ShownCopy>();
+    for (const row of await this.deps.repo.shownAt(urls)) {
+      const refused = this.shareRefusalOf(this.locate(row, null), realMemory);
+      const other = copies.get(row.path);
+      // One record that names the file it copied settles it, and memory's stays memory's.
+      if (!other || refused === "memory" || (other.refused === "unknown_source" && !refused)) {
+        copies.set(row.path, {
+          name: row.name,
+          source: row.sourceRealPath ?? row.sourcePath,
+          refused,
+        });
+      }
+    }
+    return copies;
   }
 
   /** The key that keeps one live link per file, or null when the output may not be shared. */

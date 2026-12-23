@@ -326,6 +326,15 @@ export class ChatOutputsRepository {
     return (await this.db.select().from(chatOutputs).where(eq(chatOutputs.id, id)))[0] ?? null;
   }
 
+  /** Every record, in any chat, of the shown copies at asset URLs `urls`. */
+  async shownAt(urls: readonly string[]): Promise<ChatOutputRow[]> {
+    if (urls.length === 0) return [];
+    return this.db
+      .select()
+      .from(chatOutputs)
+      .where(and(inArray(chatOutputs.path, [...urls]), eq(chatOutputs.kind, "shown")));
+  }
+
   /**
    * When Rome began recording outputs as they happen, kept once: the first
    * trace recorded stores its time, and so does this call when none is

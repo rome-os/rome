@@ -23,7 +23,22 @@ const journalEntry = file(
     "- Nadia changed numbers. Nothing written down until the guardian confirms it.\n",
 );
 
+/** Each Concierge chat's memory file: the travel topic has one. */
+export const chatMemories: Record<string, string> = {
+  "mock-topic-travel": [
+    "# Kyoto trip",
+    "",
+    "- Check with me before booking anything. (2026-11-28)",
+    "- Use metric units. (2026-11-28)",
+    "- May book hotels under $200 a night. (2026-12-03)",
+  ].join("\n"),
+};
+
 export const memoryTree: MockFsNode[] = [
+  dir(
+    "memory/chats",
+    Object.entries(chatMemories).map(([chat, text]) => file(`memory/chats/${chat}.md`, text)),
+  ),
   dir("memory/journal", [
     dir(`memory/journal/${year}`, [dir(`memory/journal/${year}/${month}`, [journalEntry])]),
   ]),

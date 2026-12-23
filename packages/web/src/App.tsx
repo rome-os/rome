@@ -112,6 +112,7 @@ export default function App() {
 
           {/* Public, login-free shared chat — outside AuthGate (no session). */}
           <Route path="/share/:token" element={<SharePage />} />
+          <Route path="/share/:token/files/:fileId" element={<SharePage />} />
           {/* An invite link: public, the link is the credential. */}
           <Route path="/join/:token" element={<JoinPage />} />
 
