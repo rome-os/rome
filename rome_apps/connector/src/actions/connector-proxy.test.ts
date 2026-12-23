@@ -373,21 +373,21 @@ describe("Rome-managed Gmail routing", () => {
   it("uses Core without Composio sign-in or sharing the Google credential", async () => {
     const managed = {
       status: "ok",
-      data: { status: 200, data: { messages: [] }, connectionId: "google-1" },
+      data: { status: 200, data: { messages: [] } },
     };
     runAction.mockResolvedValueOnce(managed);
     expect(await run(input)).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:gmail_read", {
-      path: input.path,
-      method: "GET",
-      host: "gmail.googleapis.com",
+    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
+      service: "google",
+      tool: "read",
+      args: { path: input.path, method: "GET" },
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
-  it("passes mutations and endpoint overrides to Core's fail-closed gate, never to Composio while connected", async () => {
+  it("passes mutations to Core's fail-closed gate, never to Composio while connected", async () => {
     runAction.mockResolvedValue({
       status: "error",
-      error: "Only Gmail reads are allowed. Send with core:gmail_send.",
+      error: "must be GET: this tool only reads.",
     });
     expect(
       await run({
@@ -398,14 +398,23 @@ describe("Rome-managed Gmail routing", () => {
       }),
     ).toMatchObject({ status: "error" });
     expect(runAction).toHaveBeenCalledWith(
-      "core:gmail_read",
+      "system:call_account_tool",
       expect.objectContaining({
-        method: "POST",
-        body: { raw: "mime" },
-        headers: { "X-HTTP-Method-Override": "DELETE" },
+        args: expect.objectContaining({
+          method: "POST",
+          body: { raw: "mime" },
+          headers: { "X-HTTP-Method-Override": "DELETE" },
+        }),
       }),
     );
     expect(composioProxy).not.toHaveBeenCalled();
+  });
+  it("refuses another Google host before Core is asked", async () => {
+    expect(await run({ ...input, host: "storage.googleapis.com" })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("not storage.googleapis.com"),
+    });
+    expect(runAction).not.toHaveBeenCalled();
   });
   it("does not silently switch mailboxes on a broken Google grant", async () => {
     runAction.mockResolvedValueOnce({ status: "error", error: "Gmail connection unavailable." });

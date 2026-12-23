@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { parseConnectionRequired } from "../connection-required.js";
+import { mailAccount } from "../mail-test-account.js";
+
+const READ = "https://www.googleapis.com/auth/gmail.readonly";
+const SEND = "https://www.googleapis.com/auth/gmail.send";
+const message = { to: ["friend@example.com"], subject: "Hello", body: "Exact body" };
+const PROFILE = { path: "/gmail/v1/users/me/profile" };
+const errorOf = (result: unknown) => (result as { error: string }).error;
+
+let account: Awaited<ReturnType<typeof mailAccount>>;
+const fetch = rs.fn();
+const connect = async (scopes = [READ, SEND]) => (account = await mailAccount("google", scopes));
+
+beforeEach(() => {
+  fetch.mockImplementation(async () => Response.json({ emailAddress: "guardian@example.com" }));
+  rs.stubGlobal("fetch", fetch);
+});
+afterEach(() => {
+  rs.unstubAllGlobals();
+  fetch.mockReset();
+  account.close();
+});
+
+describe("Gmail tools", () => {
+  it("needs approval for every send and previews the exact message from the account", async () => {
+    await connect();
+    const send = account.action("send");
+    expect(send.config.requiresApproval).toBe(true);
+    const card = await send.preview!(message);
+    expect(card).toMatchObject({
+      kind: "generic",
+      fields: [
+        { label: "From", value: "guardian@example.com" },
+        { label: "To", value: message.to[0] },
+        { label: "Subject", value: message.subject },
+        { label: "Body", value: message.body },
+      ],
+    });
+    expect(await send.preview!({ ...message, cc: [], bcc: [] })).toEqual(card);
+    expect(await account.call("send", message)).toMatchObject({ status: "error" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
+  });
+
+  it("takes no sender and no connection, and shows an invalid message as one that sends nothing", async () => {
+    await connect();
+    for (const extra of [
+      { from: "other@example.com" },
+      { connectionId: "google-1" },
+      { bcc: "hidden@example.com" },
+      { subject: "ok\r\nBcc: hidden@example.com" },
+      { inReplyTo: "<x>\r\nBcc: hidden" },
+      { raw: "unapproved MIME" },
+      { bcc: Array(50).fill("a@example.org") },
+    ]) {
+      const input = { ...message, ...extra };
+      const card = await account.action("send").preview!(input);
+      expect(card).toMatchObject({ summary: expect.stringMatching(/^Invalid.*nothing will/) });
+      expect(await account.approved("send", input)).toMatchObject({ status: "error" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("says which permission is missing, and calls nothing", async () => {
+    for (const [scopes, tool] of [
+      [["openid", "email"], "read"],
+      [[SEND], "read"],
+      [[SEND], "download"],
+      [[READ], "send"],
+      [[SEND], "send"],
+    ] as const) {
+      await connect([...scopes]);
+      const args = tool === "read" ? PROFILE : message;
+      const error = errorOf(await account.approved(tool, args));
+      expect(parseConnectionRequired(error)).toMatchObject({
+        kind: "google",
+        state: "missing_scope",
+        connect: "settings",
+      });
+      expect(error.includes("Nothing was sent.")).toBe(tool === "send");
+      if (tool !== "send" || scopes[0] !== SEND) account.close();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("names the argument of a read it refuses, and what to do instead", async () => {
+    await connect();
+    const path = "/gmail/v1/users/me/messages/m1";
+    for (const [args, reason] of [
+      [{ path, query: { metadataHeaders: [1, 2] } }, "must be a string or a list of strings"],
+      [{ path, query: { format: ["metadata", "full"] } }, "must be a string, number or boolean"],
+      [{ path, query: { access_token: "x" } }, '"access_token"'],
+      [{ path: "/gmail/v1/users/me/settings" }, "must be /gmail/v1/users/me/profile"],
+      [{ path, method: "POST" }, "Send with this account's send tool"],
+      [{ path, headers: { "X-HTTP-Method-Override": "DELETE" } }, '"headers"'],
+      [{ path, body: {} }, '"body"'],
+      [{ path, host: "storage.googleapis.com" }, '"host"'],
+    ] as const)
+      expect(errorOf(await account.call("read", args))).toContain(reason);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("says that a send with no answer may have gone, and does not send it again", async () => {
+    await connect();
+    fetch
+      .mockImplementationOnce(async () => Response.json({ emailAddress: "guardian@example.com" }))
+      .mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+    const error = errorOf(await account.approved("send", message));
+    expect(error).toMatch(/outcome is unknown/);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that nothing was sent when the call before the send has no answer", async () => {
+    await connect();
+    fetch.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+    const error = errorOf(await account.approved("send", message));
+    expect(error).toContain("Nothing was sent.");
+    expect(error).not.toContain("unknown");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives an upload the time it takes before a worker stops waiting", async () => {
+    await connect();
+    // The profile read may take 30 seconds and the upload 150.
+    expect(account.connectors.callMs("gmail:send")).toBeGreaterThan(180_000);
+  });
+
+  it("reports Gmail's own refusal", async () => {
+    await connect();
+    fetch.mockResolvedValue(Response.json({}, { status: 403 }));
+    expect(errorOf(await account.call("read", PROFILE))).toContain("403");
+  });
+});

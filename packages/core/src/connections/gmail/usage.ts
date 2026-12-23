@@ -1,5 +1,5 @@
-// How much of a mailbox's Gmail limit Rome used in the last minute. Main makes
-// every Gmail call, so it sees all of them. Another Rome on the same mailbox
+// How much of a mailbox's Gmail limit Rome used in the last minute, counted from
+// when its account was opened. Main makes every Gmail call, so it sees all of them. Another Rome on the same mailbox
 // shares the limit and is not seen here.
 
 const WINDOW_MS = 60_000;
@@ -58,14 +58,4 @@ export class GmailUsage {
     const from = this.now() - WINDOW_MS;
     return this.calls.filter((call) => call.at > from);
   }
-}
-
-const mailboxes = new Map<string, GmailUsage>();
-
-/** The usage of the mailbox a connection reaches. It outlives the connection's
- *  Actor, which every credential renewal replaces. */
-export function gmailUsageOf(connectionId: string): GmailUsage {
-  let usage = mailboxes.get(connectionId);
-  if (!usage) mailboxes.set(connectionId, (usage = new GmailUsage()));
-  return usage;
 }

@@ -46,14 +46,12 @@ description: |
   on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
   /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
   /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
-  or labels mail, and has no drafts. Download with core:gmail_download_attachment
-  and send files, Cc and Bcc with core:gmail_send. Read replies include
-  connectionId: send only via core:gmail_send with that connectionId and the
-  profile's emailAddress as From, and every exact message requires the
-  guardian's approval card. A read or send that answers connection_required
-  says how to connect or reconnect Gmail: follow it. After a
-  gmail_connection_changed send, read the profile again and
-  send with its connectionId. Other Google services stay on Composio.
+  or labels mail, and has no drafts. The connected account has tools of its
+  own, named after it, such as gmail:read, gmail:download and gmail:send.
+  Download attachments and send mail only with those: every exact message
+  requires the guardian's approval card. A read or send that answers
+  connection_required says how to connect or reconnect Gmail: follow it.
+  Other Google services stay on Composio.
 
   Outlook runs only on Rome's Outlook connection (no Composio). Mail is
   restricted to GETs for /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id},

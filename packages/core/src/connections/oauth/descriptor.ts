@@ -21,7 +21,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
-import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
+import { gmail } from "../gmail/service.js";
 import { createNotionActor } from "../notion/api.js";
 import type { Service } from "../service.js";
 import { shopify } from "../shopify/api.js";
@@ -257,10 +257,7 @@ const PROVIDERS: Record<
 > = {
   github: { build: createGithubActor },
   github_app: { build: createGithubActor },
-  google: {
-    build: createGmailActor,
-    pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
-  },
+  google: gmail,
   microsoft: {
     build: createOutlookActor,
     pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },

@@ -3,22 +3,16 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { getAssetsDir } from "../../paths.js";
-import { withForwardedApprovalId } from "../approved-send.js";
-import type { ConnectionRegistry } from "../registry.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, GMAIL_TOOLS } from "./actions.js";
-import { createGmailActor, gmailSendSchema } from "./api.js";
-import { registerConnectionTools } from "../tool.js";
-import { acting } from "../test-fixtures.js";
+import { mailAccount } from "../mail-test-account.js";
+import { gmailMessageSchema } from "./message.js";
 
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
 const digest = createHash("sha256").update(bytes).digest("hex");
-const download = { connectionId: "google-1", messageId: "m1", partId: "1.2" };
+const FROM = "me@example.org";
+const download = { messageId: "m1", partId: "1.2" };
 const message = {
-  connectionId: "google-1",
-  from: "me@example.org",
   to: ["you@example.org"],
   cc: ["a@example.org", "b@example.org"],
   bcc: ["c@example.org"],
@@ -36,26 +30,14 @@ function file() {
   };
 }
 const request = rs.fn();
-function actions(scopes = ["gmail.readonly", "gmail.send"]) {
-  const registry = new ActionRegistryImpl();
-  const act = acting(
-    createGmailActor(
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { connectionId: "gmail" },
-    ),
+const accounts: { close(): void }[] = [];
+async function connect(scopes = ["gmail.readonly", "gmail.send"]) {
+  const account = await mailAccount(
+    "google",
+    scopes.map((scope) => "https://www.googleapis.com/auth/" + scope),
   );
-  registerConnectionTools(
-    registry,
-    GMAIL_TOOLS,
-    {
-      find: () => [{ id: "google-1", state: () => "working", act }],
-      grantOf: async () => ({
-        profile: { scopes: scopes.map((scope) => "https://www.googleapis.com/auth/" + scope) },
-      }),
-    } as unknown as ConnectionRegistry,
-    { claimApproval: async () => true },
-  );
-  return { send: registry.get(GMAIL_SEND_ACTION)!, save: registry.get(GMAIL_DOWNLOAD_ACTION)! };
+  accounts.push(account);
+  return account;
 }
 
 beforeEach(() => {
@@ -67,6 +49,7 @@ beforeEach(() => {
   rs.stubGlobal("fetch", request);
 });
 afterEach(() => {
+  for (const account of accounts.splice(0)) account.close();
   rs.restoreAllMocks();
   request.mockReset();
   rs.unstubAllGlobals();
@@ -76,14 +59,14 @@ afterEach(() => {
 
 it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after approval", async () => {
   writeFileSync(file().path, bytes);
-  const { send } = actions();
+  const account = await connect();
   const input = { ...message, attachments: [file(), { ...file(), filename: "a b.bin" }] };
-  expect(await send.execute(input)).toMatchObject({ status: "error" });
+  expect(await account.call("send", input)).toMatchObject({ status: "error" });
   expect(request).not.toHaveBeenCalled();
   request
-    .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
+    .mockResolvedValueOnce(Response.json({ emailAddress: FROM }))
     .mockResolvedValueOnce(Response.json({ id: "sent" }));
-  expect(await withForwardedApprovalId("approved", () => send.execute(input))).toMatchObject({
+  expect(await account.approved("send", input)).toMatchObject({
     status: "ok",
   });
   expect(request).toHaveBeenCalledTimes(2);
@@ -92,7 +75,9 @@ it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after 
     "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
   );
   expect(init.method).toBe("POST");
-  const outer = init.headers["Content-Type"].match(/^multipart\/related; boundary="([^"]+)"$/)[1];
+  const outer = init.headers
+    .get("content-type")
+    .match(/^multipart\/related; boundary="([^"]+)"$/)[1];
   const [, metadata, media, close] = init.body.split("--" + outer);
   expect(JSON.parse(metadata.split("\r\n\r\n")[1])).toEqual({ threadId: "thread1" });
   expect(media).toMatch(/^\r\nContent-Type: message\/rfc822\r\n\r\n/);
@@ -113,17 +98,15 @@ it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after 
 });
 
 it("refuses changed files and links outside projects before posting", async () => {
-  request.mockImplementation(async () => Response.json({ emailAddress: message.from }));
-  const { send } = actions();
+  request.mockImplementation(async () => Response.json({ emailAddress: FROM }));
+  const account = await connect();
   writeFileSync(file().path, Buffer.alloc(bytes.length));
   const outside = join(home, "outside");
   writeFileSync(outside, bytes);
   symlinkSync(outside, file().path + ".link");
   for (const path of [file().path, file().path + ".link", outside]) {
     expect(
-      await withForwardedApprovalId("approved", () =>
-        send.execute({ ...message, attachments: [{ ...file(), path }] }),
-      ),
+      await account.approved("send", { ...message, attachments: [{ ...file(), path }] }),
     ).toMatchObject({ status: "error", error: expect.stringContaining("Nothing was sent") });
   }
   expect(request.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
@@ -140,7 +123,7 @@ it("rejects header injection, unsafe names, excess recipients and oversized send
     { attachments: Array(11).fill(file()) },
     { attachments: [{ ...file(), sha256: "abc" }] },
   ])
-    expect(gmailSendSchema.safeParse({ ...message, ...extra }).success).toBe(false);
+    expect(gmailMessageSchema.safeParse({ ...message, ...extra }).success).toBe(false);
 });
 
 it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send", async () => {
@@ -152,14 +135,12 @@ it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send"
     size: payload.length,
     sha256: createHash("sha256").update(payload).digest("hex"),
   };
-  const { send } = actions();
+  const account = await connect();
   request
-    .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
+    .mockResolvedValueOnce(Response.json({ emailAddress: FROM }))
     .mockResolvedValueOnce(new Response("Too large", { status: 413 }));
   const { threadId: _thread, ...fresh } = message;
-  const result = await withForwardedApprovalId("approved", () =>
-    send.execute({ ...fresh, attachments: [attachment] }),
-  );
+  const result = await account.approved("send", { ...fresh, attachments: [attachment] });
   expect(result).toMatchObject({ status: "error", error: expect.stringContaining("413") });
   expect(request).toHaveBeenCalledTimes(2);
   const [url, init] = request.mock.calls[1];
@@ -179,7 +160,7 @@ function mail(body: unknown, filename = "photo.jpg") {
 }
 
 it("saves external and inline parts with readonly scope, safe random names and no bytes in the action result", async () => {
-  const { save } = actions(["gmail.readonly"]);
+  const account = await connect(["gmail.readonly"]);
   const body = { size: bytes.length, data: bytes.toString("base64url") + "==" };
   request
     .mockResolvedValueOnce(mail({ size: bytes.length, attachmentId: "att_-2" }))
@@ -189,10 +170,10 @@ it("saves external and inline parts with readonly scope, safe random names and n
     ["photo.jpg", "jpg"],
     ["attachment.bin", "bin"],
   ]) {
-    const result = await save.execute(download);
+    const result = await account.call("download", download);
     expect(result).toMatchObject({
       status: "ok",
-      data: { filename, size: bytes.length, sha256: digest, connectionId: "google-1" },
+      data: { filename, size: bytes.length, sha256: digest },
     });
     if (result.status !== "ok") throw new Error("Expected an asset");
     const asset = result.data as { path: string; url: string };
@@ -210,14 +191,18 @@ it("saves external and inline parts with readonly scope, safe random names and n
 });
 
 it("blocks stale, ungranted, malformed and oversized downloads", async () => {
-  const { save } = actions();
-  expect(await actions(["gmail.send"]).save.execute(download)).toMatchObject({ status: "error" });
+  const account = await connect();
+  expect(await (await connect(["gmail.send"])).call("download", download)).toMatchObject({
+    status: "error",
+  });
   for (const extra of [
-    { connectionId: "old" },
+    { connectionId: "google-1" },
     { messageId: "../profile" },
     { path: "/tmp/target" },
   ]) {
-    expect(await save.execute({ ...download, ...extra })).toMatchObject({ status: "error" });
+    expect(await account.call("download", { ...download, ...extra })).toMatchObject({
+      status: "error",
+    });
   }
   expect(request).not.toHaveBeenCalled();
   for (const body of [
@@ -227,7 +212,7 @@ it("blocks stale, ungranted, malformed and oversized downloads", async () => {
     { size: 10485761, attachmentId: "big" },
   ]) {
     request.mockResolvedValueOnce(mail(body));
-    expect(await save.execute(download)).toMatchObject({ status: "error" });
+    expect(await account.call("download", download)).toMatchObject({ status: "error" });
   }
   expect(request).toHaveBeenCalledTimes(4);
 });

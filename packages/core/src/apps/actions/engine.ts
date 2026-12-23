@@ -162,10 +162,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // Reads of the personal-data store (personal-data/actions.ts).
   "core:personal_data_catalog",
   "core:personal_data_query",
-  // The mail actions (connections/gmail, connections/outlook). Only main holds
+  // The mail actions (connections/outlook). Only main holds
   // the mail credentials.
-  "core:gmail_read",
-  "core:gmail_download_attachment",
   // Looking up mail, and pulling from a connection (connections/mail-search.ts,
   // connections/pull-actions.ts). Only main holds the
   // credentials, and sees all of an account's use of its limit.
@@ -174,7 +172,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:pull_sources",
   "core:pull_list",
   "core:pull_read",
-  "core:gmail_send",
   "core:outlook_read",
   "core:outlook_send",
   // Subscribing to GitHub's events (connections/github/watch-actions.ts). Main
