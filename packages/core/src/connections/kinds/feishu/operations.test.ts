@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { Deferred, Effect } from "effect";
 import { settled } from "../../actor/talker.js";
-import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
 import { openFeishu } from "./test-fakes.js";
 import type { Endpoint } from "./transport.js";
@@ -496,19 +495,6 @@ describe("How a Feishu call ends", () => {
     const result = await account.callTool(append[0], { ...append[1], content });
     expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
     expect(textOf(result)).toMatch(/next step was not sent.*already done/);
-  });
-
-  it("a sign-in refused after a write's first step is not told as a call that never ran", async () => {
-    const answers: unknown[] = [written, { code: 99991663 }];
-    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
-    const content = Array(51).fill("x").join("\n");
-    await expect(account.callTool(append[0], { ...append[1], content })).rejects.toBeInstanceOf(
-      NoAnswer,
-    );
-    const refused = openFeishu(material, () => Effect.succeed({ code: 99991663 }));
-    await expect(refused.callTool(append[0], { ...append[1], content })).rejects.toBeInstanceOf(
-      CredentialRejected,
-    );
   });
 
   it("a write whose answer does not tell whether it was done is NoAnswer, and a read just fails", async () => {

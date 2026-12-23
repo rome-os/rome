@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
-import { CredentialRejected, ProviderOperationError } from "../../errors.js";
+import { ProviderOperationError } from "../../errors.js";
 import { NotSent } from "../../http-call.js";
 import { NoAnswer } from "../../service.js";
 import type { OperationDescriptor } from "../../types.js";
@@ -69,7 +69,7 @@ const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
   provider_not_found: "Feishu has no such item.",
   provider_response_too_large: "Feishu's answer is too large to read. Ask for less.",
   provider_response_invalid: "Feishu's answer did not have the expected form.",
-  provider_unavailable: "Feishu could not do this now. Try again later.",
+  provider_unavailable: "Feishu could not do this now.",
 };
 
 /** A tool of the Feishu app. Its name is the operation apps call. */
@@ -138,12 +138,8 @@ export function operation<S extends z.ZodType>(
               new ProviderOperationError("provider_unavailable", true),
               `The ${changed ? "next step" : "call"} was not sent to Feishu: ${error.message}.`,
             );
-          // A refused sign-in means that nothing ran, which is no longer true. The
-          // next call meets the refusal again and starts the renewal.
-          if (changed && error instanceof CredentialRejected)
-            return Effect.fail(
-              new NoAnswer({ cause: new Error("sign-in refused after an earlier step") }),
-            );
+          // A refused sign-in passes even after an earlier step, because it is what
+          // breaks the connection. Apps hear of any failed write as an unknown outcome.
           return Effect.fail(error);
         }),
       );

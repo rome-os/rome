@@ -162,3 +162,24 @@ it("runs a Feishu write without approval", async () => {
     h.close();
   }
 });
+
+it("a sign-in refused after a write's first step is an unknown outcome, and breaks the connection", async () => {
+  const answers = [{ code: 0, data: { document_revision_id: 3 } }, { code: 99991663 }];
+  const h = harness(() => answers.shift());
+  try {
+    const connection = await h.connect("cli_writer");
+    const content = Array(51).fill("x").join("\n");
+    const written = await h.broker.forApp("notes").invoke({
+      connectionId: connection.id,
+      identity: "app",
+      operation: "feishu.document.update",
+      requestId: "unique-request",
+      input: { documentId: "Doc1", mode: "append", content },
+    });
+    expect(written).toMatchObject({ status: "outcome_unknown" });
+    await expect.poll(() => connection.state()).toBe("broken");
+  } finally {
+    await h.registry.stopAll();
+    h.close();
+  }
+});
