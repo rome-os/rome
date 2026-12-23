@@ -8,10 +8,10 @@ import {
   type DeviceConnectionState,
   type DeviceLabel,
   type DeviceOperation,
-  type DeviceReport,
   deviceConnectionId,
   deviceConnectionState,
   type Permission,
+  type StoredReport,
 } from "./report.js";
 
 /** A device connection as Rome lists it, its state computed on read. */
@@ -48,7 +48,7 @@ export class DeviceConnectionsRepository {
    * Replaces one device's rows with its report: a capability the report no
    * longer lists is removed, the others written as reported.
    */
-  report(report: DeviceReport, now: number): DeviceConnection[] {
+  report(report: StoredReport, now: number): void {
     const deviceId = report.device.id;
     const capabilities = report.connections.map((c) => c.capability);
     this.db.transaction((tx) => {
@@ -90,7 +90,6 @@ export class DeviceConnectionsRepository {
           .run();
       }
     });
-    return this.list().filter((c) => c.device.id === deviceId);
   }
 
   /**

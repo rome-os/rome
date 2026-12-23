@@ -301,7 +301,6 @@ import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import type { Devices } from "./devices/devices.js";
 import { createDevices } from "./devices/index.js";
-import { DeviceConnectionsRepository } from "./devices/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
 import {
   pullOf,
@@ -815,7 +814,6 @@ async function main() {
   const dashboardAccessState = new DashboardAccessState();
   const routinesRepo = new RoutinesRepository(db);
   const personalDataRepo = new PersonalDataRepository(db, PERSONAL_DATA_SOURCES);
-  const deviceConnectionsRepo = new DeviceConnectionsRepository(db);
   const routineRunsRepo = new RoutineRunsRepository(db);
   // Runs before the action engine, routine engine, and ingress below exist, so
   // every `running` row it ends belongs to the stopped process.
@@ -3572,8 +3570,6 @@ async function main() {
       agentNameEvents,
       personalData: personalDataRepo,
       devices,
-      deviceConnections: deviceConnectionsRepo,
-      deviceReported: described.readAgain,
       concierge,
       connectOrigins,
       ...(connectionIntros ? { connectionIntros } : {}),

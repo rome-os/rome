@@ -11,21 +11,22 @@ import { createLogger } from "../../logger.js";
 import type { ConnectionIntros } from "../../concierge/connection-intros.js";
 import { DEVICE_INTROS } from "../../device-abilities/intros.js";
 import type { Device, Devices } from "../../devices/devices.js";
-import { deviceReportSchema, MAX_REPORT_BYTES } from "../../devices/report.js";
-import type { DeviceConnectionsRepository } from "../../devices/repository.js";
+import {
+  deviceReportOf,
+  isOn,
+  MAX_REPORT_BYTES,
+  type PhoneReport,
+  phoneReportSchema,
+} from "../phone-report.js";
 
 const log = createLogger("device-connections");
 
 export interface DeviceConnectionRoutesDeps {
-  devices: Pick<Devices, "list">;
-  deviceConnections: DeviceConnectionsRepository;
-  /** Called once a report is stored. */
-  deviceReported?: () => void;
+  devices: Pick<Devices, "list" | "tools" | "receiveReport">;
   /** What Rome posts once a capability is connected. Absent, nothing. */
   connectionIntros?: Pick<ConnectionIntros, "connected">;
   /** The guardian's language, which a capability's name is read in. */
   language?: () => Promise<string | null>;
-  now?: () => number;
 }
 
 /** Each ability of a device, as `GET /api/device-connections` lists it. */
@@ -45,9 +46,28 @@ function connectionsOf(device: Device) {
   }));
 }
 
+/** What the phone's app gets back: each capability it sent, with its state.
+ *  Only here is a permission it denies told apart from a switch that is off. */
+function answerTo({ device, connections }: PhoneReport) {
+  const lastSeenAt = new Date().toISOString();
+  return connections
+    .map((connection) => ({
+      feeds: null,
+      summary: null,
+      labels: {},
+      icon: null,
+      ...connection,
+      id: `${device.id}:${connection.capability}`,
+      device: { id: device.id, name: device.name ?? null, platform: device.platform ?? null },
+      originId: device.originId ?? null,
+      state: isOn(connection) ? "working" : connection.permission === "denied" ? "broken" : "off",
+      lastSeenAt,
+    }))
+    .sort((a, b) => (a.capability < b.capability ? -1 : 1));
+}
+
 export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
   const app = new Hono();
-  const now = deps.now ?? Date.now;
 
   // As for personal data: only the guardian reports a device, because agents
   // reach every listed device as the guardian's. A loopback caller, which an
@@ -84,29 +104,28 @@ export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
     } catch {
       return c.json({ error: "bad_report", message: "The body is not JSON." }, 400);
     }
-    const parsed = deviceReportSchema.safeParse(body);
+    const parsed = phoneReportSchema.safeParse(body);
     if (!parsed.success) {
       return c.json({ error: "bad_report", message: parsed.error.issues[0]?.message }, 400);
     }
+    const { devices } = deps;
+    const { id } = parsed.data.device;
     // A capability that works on no device yet and works now was just
     // connected, here or on another device: once per capability.
-    const workedBefore = new Set(
-      deps.deviceConnections
-        .list()
-        .filter((row) => row.state === "working")
-        .map((row) => row.capability),
-    );
-    const connections = deps.deviceConnections.report(parsed.data, now());
-    deps.deviceReported?.();
+    const onBefore = new Set(Effect.runSync(devices.tools()).map(({ ability }) => ability));
+    Effect.runSync(devices.receiveReport(deviceReportOf(parsed.data)));
+    const connections = answerTo(parsed.data);
     const intros = deps.connectionIntros;
     if (intros) {
+      const onHere = new Set(
+        Effect.runSync(devices.tools())
+          .filter((tool) => tool.devices.some(({ device }) => device === id))
+          .map(({ ability }) => ability),
+      );
       const language = await deps.language?.().catch(() => null);
       for (const reported of parsed.data.connections) {
         const { capability } = reported;
-        const works = connections.some(
-          (row) => row.capability === capability && row.state === "working",
-        );
-        if (!works || workedBefore.has(capability)) continue;
+        if (!onHere.has(capability) || onBefore.has(capability)) continue;
         const intro = Object.hasOwn(DEVICE_INTROS, capability)
           ? DEVICE_INTROS[capability]
           : undefined;
