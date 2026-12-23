@@ -143,6 +143,7 @@ describe("fileLinksIn", () => {
     ]);
     // The rest is text: no Markdown link in it opens.
     expect(read(`${url}/a.pdf，另见[b](/projects/demo/b.pdf)`)).toEqual(["/projects/demo/a.pdf"]);
+    expect(read(`${url}/a.pdf，参见${url}/b.pdf`)).toEqual(["/projects/demo/a.pdf"]);
     expect(read(`${url}/a&amp;b.pdf`)).toEqual(["/projects/demo/a&amp;b.pdf"]);
     expect(read(`[报告](${url}/a，b.pdf)`)).toEqual(["/projects/demo/a，b.pdf"]);
   });

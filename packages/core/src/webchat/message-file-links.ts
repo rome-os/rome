@@ -31,8 +31,7 @@ export function fileLinksIn(
           // The chat reads an address written bare as it is, ends it at the
           // first of these marks, and draws the rest as text and bare addresses.
           for (const piece of link.href.split(CJK_MARK)) {
-            const address = WEB.exec(piece);
-            if (address) add("", piece.slice(address.index));
+            if (WEB.test(piece)) add("", piece);
           }
           continue;
         }
@@ -66,7 +65,7 @@ export function fileLinksIn(
   return found;
 }
 
-const WEB = /https?:\/\//i;
+const WEB = /^https?:\/\//i;
 /** The marks `@streamdown/cjk` ends a bare address at. */
 const CJK_MARK = /[。．，、？！：；（）【】「」『』〈〉《》]/;
 
