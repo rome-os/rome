@@ -3,6 +3,9 @@
 // run for real, and only the service's API is a fake.
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { createTestDb } from "../../test/db.js";
 import { parseConnectionRequired } from "../connection-required.js";
@@ -59,9 +62,13 @@ describe.each(
   let answer: () => Response;
   let close = () => {};
 
+  let home: string;
   beforeEach(() => {
     asked = [];
     answer = service.answers;
+    // A tool may save a file, which goes under the home folder.
+    home = mkdtempSync(join(tmpdir(), "rome-contract-"));
+    rs.stubEnv("HOME", home);
     rs.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
       asked.push({ url: new URL(input), headers: new Headers(init?.headers) });
       return answer();
@@ -69,6 +76,8 @@ describe.each(
   });
   afterEach(() => {
     rs.unstubAllGlobals();
+    rs.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
     close();
   });
 

@@ -138,8 +138,12 @@ describe("Gmail tools", () => {
     await connect();
     fetch
       .mockResolvedValueOnce(Response.json({ emailAddress: "guardian@example.com" }))
-      .mockResolvedValueOnce(new Response("<html>Bad gateway</html>", { status: 502 }));
-    expect(errorOf(await account.approved("send", message))).toContain("outcome is unknown");
+      .mockResolvedValueOnce(new Response("<html>Bad gateway</html>", { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ emailAddress: "guardian@example.com" }))
+      .mockResolvedValueOnce(new Response("<html>Sign in</html>", { status: 202 }));
+    for (const _ of [502, 202])
+      expect(errorOf(await account.approved("send", message))).toContain("outcome is unknown");
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it("says which limit a message is over, and that nothing was sent", async () => {
