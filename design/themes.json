@@ -98,9 +98,9 @@
       "primaryContainer": { "light": "#E4E4E4", "dark": "#2E2E2E" },
       "onPrimaryContainer": { "light": "#0A0A0A", "dark": "#FAFAFA" },
       "switchOn": { "light": "#121212", "dark": "#737373" },
-      "success": { "light": "#1EAB53", "dark": "#4AC06C" },
+      "success": { "light": "#136F36", "dark": "#4AC06C" },
       "successSoft": {
-        "light": { "hex": "#1EAB53", "alpha": 0.12 },
+        "light": { "hex": "#136F36", "alpha": 0.12 },
         "dark": { "hex": "#4AC06C", "alpha": 0.14 }
       }
     }
@@ -171,9 +171,9 @@
       "primaryContainer": { "light": "#B0DCFE", "dark": "#08273B" },
       "onPrimaryContainer": { "light": "#08273B", "dark": "#B0DCFE" },
       "switchOn": { "light": "#41779E", "dark": "#3E7EAB" },
-      "success": { "light": "#0FA44D", "dark": "#4AC06C" },
+      "success": { "light": "#0A7035", "dark": "#4AC06C" },
       "successSoft": {
-        "light": { "hex": "#0FA44D", "alpha": 0.12 },
+        "light": { "hex": "#0A7035", "alpha": 0.12 },
         "dark": { "hex": "#4AC06C", "alpha": 0.14 }
       },
       "running": { "light": "#5E7BF1", "dark": "#7795FF" },
@@ -250,9 +250,9 @@
       "primaryContainer": { "light": "#A2E7D2", "dark": "#092A22" },
       "onPrimaryContainer": { "light": "#092A22", "dark": "#A2E7D2" },
       "switchOn": { "light": "#417C6C", "dark": "#408674" },
-      "success": { "light": "#589E20", "dark": "#76BA4B" },
+      "success": { "light": "#3D6D16", "dark": "#76BA4B" },
       "successSoft": {
-        "light": { "hex": "#589E20", "alpha": 0.12 },
+        "light": { "hex": "#3D6D16", "alpha": 0.12 },
         "dark": { "hex": "#76BA4B", "alpha": 0.14 }
       }
     }
@@ -323,9 +323,9 @@
       "primaryContainer": { "light": "#D9D8FE", "dark": "#221E40" },
       "onPrimaryContainer": { "light": "#221E40", "dark": "#D9D8FE" },
       "switchOn": { "light": "#6D68A9", "dark": "#7872BE" },
-      "success": { "light": "#0FA44D", "dark": "#4AC06C" },
+      "success": { "light": "#0A7035", "dark": "#4AC06C" },
       "successSoft": {
-        "light": { "hex": "#0FA44D", "alpha": 0.12 },
+        "light": { "hex": "#0A7035", "alpha": 0.12 },
         "dark": { "hex": "#4AC06C", "alpha": 0.14 }
       }
     }
@@ -396,9 +396,9 @@
       "primaryContainer": { "light": "#FECCE1", "dark": "#371827" },
       "onPrimaryContainer": { "light": "#371827", "dark": "#FECCE1" },
       "switchOn": { "light": "#985C77", "dark": "#AA6483" },
-      "success": { "light": "#0FA44D", "dark": "#4AC06C" },
+      "success": { "light": "#0A7035", "dark": "#4AC06C" },
       "successSoft": {
-        "light": { "hex": "#0FA44D", "alpha": 0.12 },
+        "light": { "hex": "#0A7035", "alpha": 0.12 },
         "dark": { "hex": "#4AC06C", "alpha": 0.14 }
       }
     }
