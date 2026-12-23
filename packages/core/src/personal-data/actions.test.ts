@@ -152,7 +152,9 @@ describe("personal-data actions", () => {
     });
     // A working connection is read live now, never by a check scheduled for later.
     const working = (await query()) as { data: { connection: { next?: string } } };
-    expect(working.data.connection.next).toContain('system:run_on_device and deviceId "dev-1"');
+    expect(working.data.connection.next).toContain(
+      `\`device:\` action that reads it, with "dev-1"`,
+    );
     expect(working.data.connection.next).toContain("Do not schedule a later check");
     devices = [health("dev-1", false)];
     const off = (await query()) as { data: { connection: { next?: string } } };

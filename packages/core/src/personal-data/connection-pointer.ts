@@ -2,7 +2,6 @@
 // the source. The store points; it never says how to run a device, and it never
 // picks one. Contract: docs/personal-data.md#live.
 
-import { READ_DEVICES_TOOL, RUN_ON_DEVICE_TOOL } from "../connections/device/live-route.js";
 import { connectStep } from "../device-abilities/connect-step.js";
 import { devicesWith } from "../device-abilities/find.js";
 import type { Device } from "../devices/devices.js";
@@ -97,18 +96,17 @@ export function withNextStep(
   // Working with a wider gap: the device reads it now, and is often in front
   // just after it connected, while a backfill is still landing. A check
   // scheduled for later would answer long after the data arrived.
-  const [only, ...others] = pointer.devices;
-  const target =
-    only && others.length === 0
-      ? `Read the rest from ${pointer.title} on ${names} live now with ${RUN_ON_DEVICE_TOOL} and deviceId "${only.id}"`
-      : `Read the rest from ${pointer.title} live now with ${RUN_ON_DEVICE_TOOL} and the deviceId of one device: ` +
-        `${pointer.devices.map(({ id, name }) => `"${id}" (${name})`).join(" or ")}. Choose the one the question ` +
-        "is about, and say which one you read. Take";
+  const named = pointer.devices.map(({ id, name }) => `"${id}" (${name})`);
+  const account =
+    named.length === 1
+      ? `${named[0]} as its account`
+      : `one of these devices as its account: ${named.join(" or ")}. Choose the one the question ` +
+        "is about, and say which one you read";
   return {
     ...pointer,
     next:
-      `${target}${others.length === 0 ? "," : ""} the operation and arguments from ${READ_DEVICES_TOOL}. Do not ` +
-      "schedule a later check for this. If the " +
+      `Read the rest from ${pointer.title} live now: call the \`device:\` action that reads it, with ` +
+      `${account}. Do not schedule a later check for this. If the ` +
       "device does not answer, answer from the stored data and say how fresh it is.",
   };
 }
