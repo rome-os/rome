@@ -90,7 +90,7 @@ const ALLOWED_CALLS: readonly AllowedCall[] = [
 const queryKeys = ["start_cursor", "page_size", "block_id", "filter_properties"] as const;
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
 
-export const notionCallSchema = z
+const notionCallSchema = z
   .object({
     path: z.string(),
     // DELETE parses so a delete can be pointed at the `write` tool.
@@ -113,7 +113,7 @@ type NotionCallCheck =
 
 /** Match a call against the allowlist. A trash or erase in the body of an
  *  otherwise ordinary edit needs approval, as does every comment and delete. */
-export function checkNotionCall(input: NotionCallInput): NotionCallCheck {
+function checkNotionCall(input: NotionCallInput): NotionCallCheck {
   if (input.method === "GET" && input.body !== undefined)
     return { ok: false, reason: "not_allowed" };
   const allowed = ALLOWED_CALLS.find(

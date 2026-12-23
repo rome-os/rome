@@ -111,7 +111,7 @@ function approvedColumns(columns: readonly NotionColumn[], changes: readonly Not
     const current = columns.find((column) => column.name === change.column);
     if (!current || current.type !== change.type) {
       throw new Stopped({
-        message: `The database has no "${change.type}" column named "${change.column}". Read it again and request a new approval.`,
+        message: `The database has no "${change.type}" column named "${change.column}". Read it again.`,
       });
     }
     if (change.change === "remove") {
@@ -133,7 +133,7 @@ function approvedColumns(columns: readonly NotionColumn[], changes: readonly Not
     );
     if (missing !== undefined) {
       throw new Stopped({
-        message: `The column "${current.name}" has no option named "${missing}". Read the database again and request a new approval.`,
+        message: `The column "${current.name}" has no option named "${missing}". Read the database again.`,
       });
     }
     properties[current.name] = {
@@ -159,12 +159,12 @@ function richText(content: string) {
 function confirmShown({ status, data }: NotionResponse, shown: string, textOf: TextOf): void {
   if (status !== 200)
     throw new Stopped({
-      message: `Notion could not read the approved target (HTTP ${status}).`,
+      message: `Notion could not read the approved target (HTTP ${status}). Check its id, and that it is shared with Rome.`,
     });
   if (!sameText(textOf(data), shown))
     throw new Stopped({
       message:
-        "The approved Notion target's content has changed since the approval. Request a new approval.",
+        "The approved Notion target's content has changed since the approval. Read it again.",
     });
 }
 type TextOf = (data: unknown) => string;
@@ -281,5 +281,9 @@ export const write = defineTool({
       },
     },
   },
-  run: (workspace: Workspace, input) => resultOf(change(workspace, input)),
+  run: (workspace: Workspace, input) =>
+    resultOf(
+      change(workspace, input),
+      "Nothing was changed. The approval is used up, so another try needs a new one.",
+    ),
 });

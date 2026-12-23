@@ -27,7 +27,7 @@ export interface Workspace {
   closed: boolean;
 }
 
-/** Why a call ended with nothing changed at Notion. */
+/** Why a call ended with nothing changed at Notion, and what to do next. */
 export class Stopped extends Data.TaggedError("Stopped")<{
   readonly message: string;
   readonly cause?: unknown;
@@ -46,7 +46,7 @@ export const request = Effect.fnUntraced(function* (
 ) {
   if (closed)
     return yield* new Stopped({
-      message: "Notion was disconnected or its sign-in was renewed during this call.",
+      message: "Notion was disconnected or its sign-in was renewed during this call. Try again.",
     });
   if (!token)
     return yield* new Stopped({ message: "The Notion connection has no token. Reconnect Notion." });
@@ -60,7 +60,9 @@ export const request = Effect.fnUntraced(function* (
     redirect: "manual",
   }).pipe(
     Effect.catchTag("NotSent", ({ message, cause }) =>
-      Effect.fail(new Stopped({ message: `The call was not sent to Notion: ${message}.`, cause })),
+      Effect.fail(
+        new Stopped({ message: `The call was not sent to Notion: ${message}. Try again.`, cause }),
+      ),
     ),
   );
   if (status === 401)
@@ -84,12 +86,14 @@ export const checked = <A>(check: () => A): Effect.Effect<A, Stopped> =>
     catch: (cause) =>
       cause instanceof Stopped
         ? cause
-        : new Stopped({ message: "Rome could not read Notion's answer.", cause }),
+        : new Stopped({ message: "Rome could not read Notion's answer. Try again.", cause }),
   });
 
-/** A tool's result from what its call came to. */
+/** A tool's result from what its call came to. `stopped` ends the words of one
+ *  that changed nothing. */
 export const resultOf = <E extends CredentialRejected | NoAnswer>(
   call: Effect.Effect<NotionResponse, E | Stopped>,
+  stopped = "Nothing was changed.",
 ) =>
   call.pipe(
     Effect.map((response) => {
@@ -100,9 +104,7 @@ export const resultOf = <E extends CredentialRejected | NoAnswer>(
         `Notion returned HTTP ${status}${typeof message === "string" && message ? `: ${message}` : "."}`,
       );
     }),
-    Effect.catchTag("Stopped", ({ message }) =>
-      Effect.succeed(toolError(`${message} Nothing was changed.`)),
-    ),
+    Effect.catchTag("Stopped", ({ message }) => Effect.succeed(toolError(`${message} ${stopped}`))),
   );
 
 /** The words of a Notion rich-text array, such as a database's title. */

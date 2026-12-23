@@ -270,7 +270,7 @@ describe("Notion databases", () => {
       },
     ]) {
       const fetch = answering(DATABASE);
-      expect(await refusal("write", input)).toMatch(/Nothing was changed\.$/);
+      expect(await refusal("write", input)).toMatch(/Nothing was changed\. .*needs a new one\.$/);
       expect(fetch).toHaveBeenCalledTimes(1);
     }
     for (const changes of [
@@ -451,14 +451,20 @@ describe("Notion tools", () => {
     answering(slow);
     expect(await refusal("call", { path: `/v1/pages/${ID}` })).toContain("did not answer");
     let fetch = answering(slow);
-    expect(await refusal("write", trash)).toMatch(/did not answer.*Nothing was changed\.$/);
+    expect(await refusal("write", trash)).toMatch(
+      /did not answer.*Nothing was changed\. .*needs a new one\.$/,
+    );
     expect(fetch).toHaveBeenCalledTimes(1);
     answering(block, down);
-    expect(await refusal("write", trash)).toMatch(/not sent.*Nothing was changed\.$/);
+    expect(await refusal("write", trash)).toMatch(
+      /not sent.*Nothing was changed\. .*needs a new one\.$/,
+    );
     // An answer Rome can't read stops the change that waits on it.
     fetch = answering({ title: [], properties: { Estimate: null } });
     const columns = { method: "PATCH", path: `/v1/databases/${ID}`, body: { properties: {} } };
-    expect(await refusal("call", columns)).toMatch(/could not read.*Nothing was changed\.$/);
+    expect(await refusal("call", columns)).toMatch(
+      /could not read.*Try again\. Nothing was changed\.$/,
+    );
     expect(fetch).toHaveBeenCalledTimes(1);
 
     fetch = answering(block, slow);
