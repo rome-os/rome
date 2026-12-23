@@ -1,0 +1,224 @@
+// A connected service's tools as agents, routines and apps reach them: through
+// the registry, the engine, its journal and its approvals, on a made-up service
+// whose accounts differ.
+
+import { afterEach, expect, it } from "@rstest/core";
+import { Effect } from "effect";
+import { hashArgs } from "../apps/actions/replay.js";
+import type { PreviewPayload } from "../apps/actions/types.js";
+import { RoutinesRepository } from "../db/repositories/routines.js";
+import { createRoutine } from "../routines/create.js";
+import { createTestDb } from "../test/db.js";
+import { createTestRome, type TestRome } from "../test/kit/index.js";
+import { ConnectorActions, serviceOfAction } from "../connections/connector-actions.js";
+import { RomeConnectors, type SignedInAccount } from "../connections/connectors/connectors.js";
+import { NoAnswer, type ServiceTool } from "../connections/service.js";
+
+let rome: TestRome;
+afterEach(() => rome?.cleanup());
+
+const tool = (
+  name: string,
+  properties: string[],
+  over: Partial<ServiceTool> = {},
+): ServiceTool => ({
+  name,
+  inputSchema: {
+    type: "object",
+    properties: Object.fromEntries(properties.map((each) => [each, { type: "string" }])),
+    required: properties,
+    additionalProperties: false,
+  },
+  ...over,
+});
+const send = tool("send", ["account"], {
+  rome: {
+    approval: { untouched: "Nothing was sent.", card: () => ({ title: "Send", summary: "" }) },
+  },
+});
+const read = tool("read", ["id"], { annotations: { readOnlyHint: true } });
+const appOnly = tool("raw", [], { rome: { appAccess: { sideEffects: "write" } } as never });
+
+async function bank() {
+  const calls: { on: string; name: string; args: unknown }[] = [];
+  const account = (name: string, tools: ServiceTool[]): SignedInAccount => ({
+    connectionId: `c-${name}`,
+    kind: "bank",
+    service: "bank",
+    label: "Bank",
+    account: name,
+    scopes: [],
+    tools,
+    callTool: async (called, args) => {
+      calls.push({ on: name, name: called, args });
+      if (args.id === "lost") throw new NoAnswer({});
+      return { content: [{ type: "text", text: `done on ${name}` }] };
+    },
+  });
+  const accounts = [
+    account("ann", [send, read, appOnly]),
+    account("bob", [send, tool("read", ["id", "page"])]),
+  ];
+  rome = await createTestRome();
+  const connectors = new RomeConnectors({
+    accounts: {
+      all: () => accounts,
+      services: () => [{ id: "bank", label: "Bank", kind: "bank" }],
+    },
+    claimApproval: (id, { service, account: on, tool: name, args }, card) =>
+      rome.repos.approvals.claimApprovedEffect(id, `${service}:${name}`, hashArgs(args), {
+        account: on,
+        card: { kind: "generic", ...card },
+      }),
+    offersCard: () => true,
+  });
+  const actions = new ConnectorActions(connectors);
+  rome.actionRegistry.provide(actions);
+  const run = (
+    name: string,
+    args: Record<string, unknown>,
+    on?: string,
+    initiator = "agent:main",
+  ) => rome.actionEngine.run(name, args, { initiator, account: on });
+  /** Approves a call as asked, and answers what its card showed. */
+  const approve = async (args: Record<string, unknown>, on: string) => {
+    const pending = await run("bank:send", args, on);
+    if (pending.status !== "pending_approval") throw new Error(JSON.stringify(pending));
+    const { approvalId } = pending.approval;
+    const { payload } = (await rome.repos.approvals.findById(approvalId))!;
+    await rome.repos.approvals.resolvePending(approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(approvalId);
+    return { approvalId, payload: payload as { account: string; preview: PreviewPayload } };
+  };
+  return { accounts, actions, connectors, calls, run, approve };
+}
+
+it("offers one action for each tool of a service, and none that only apps call", async () => {
+  const { accounts } = await bank();
+  const names = () =>
+    rome.actionRegistry
+      .getForAgent(["*"])
+      .flatMap(({ config: { name } }) => (name.startsWith("bank") ? [name] : []));
+  expect(names()).toEqual(["bank:send", "bank:read"]);
+  expect(rome.actionRegistry.get("bank:read")!.config.description).toContain("ann | bob");
+  expect(rome.actionRegistry.get("bank:raw")).toBeUndefined();
+  accounts.length = 0;
+  expect(names()).toEqual([]);
+});
+
+it("runs on the account beside the arguments, and gives the service its own as written", async () => {
+  const { run, calls } = await bank();
+  expect(await run("bank:read", { id: "1", page: "2" }, "bob")).toEqual({
+    status: "ok",
+    data: "done on bob",
+  });
+  // What a routine adds to its arguments is not the service's.
+  await run("bank:read", { id: "1", __triggerPayload: { at: "now" } }, "ann", "routine:x");
+  expect(calls).toEqual([
+    { on: "bob", name: "read", args: { id: "1", page: "2" } },
+    { on: "ann", name: "read", args: { id: "1" } },
+  ]);
+  for (const [on, why] of [
+    [undefined, "ann, bob"],
+    ["zoe", "zoe"],
+  ] as const)
+    expect(await run("bank:read", { id: "1" }, on)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining(why),
+    });
+  expect(await run("system:send_message", {}, "ann").catch(String)).toMatch(/not found/);
+  expect(calls).toHaveLength(2);
+});
+
+it("says that a call the service did not answer has an unknown outcome", async () => {
+  const { run } = await bank();
+  expect(await run("bank:read", { id: "lost" }, "ann")).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("Bank did not answer bank:read. Call it again."),
+  });
+});
+
+it("asks for approval on a card that names the account, and runs on that account alone", async () => {
+  const { approve, calls, accounts, run } = await bank();
+  const args = { account: "77" };
+  const { payload } = await approve(args, "ann");
+  expect(payload.account).toBe("ann");
+  expect(JSON.stringify(payload.preview)).toContain("ann");
+  expect(calls).toEqual([{ on: "ann", name: "send", args }]);
+  // The same arguments on another account ask again.
+  expect(await run("bank:send", args, "bob")).toMatchObject({ status: "pending_approval" });
+  // An account left out is filled in before the card is made.
+  accounts.pop();
+  const filled = await run("bank:send", args);
+  if (filled.status !== "pending_approval") throw new Error("Expected approval");
+  const row = await rome.repos.approvals.findById(filled.approval.approvalId);
+  expect(row!.payload).toMatchObject({ account: "ann", rootAccount: "ann" });
+  // A call that cannot run is refused, with no card.
+  expect(await run("bank:send", {}, "ann")).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("Nothing was sent."),
+  });
+  expect(calls).toHaveLength(1);
+});
+
+it("an approval given for one account does not run on another", async () => {
+  const { calls, connectors, approve } = await bank();
+  const args = { account: "77" };
+  const { approvalId } = await approve(args, "ann");
+  const on = (account: string) =>
+    Effect.runPromise(
+      Effect.flip(
+        connectors.callTool({ service: "bank", account, tool: "send", args, approval: approvalId }),
+      ),
+    );
+  expect(await on("bob")).toMatchObject({ reason: "needs_approval" });
+  // Spent on the account it was given for.
+  expect(await on("ann")).toMatchObject({ reason: "needs_approval" });
+  expect(calls).toHaveLength(1);
+});
+
+it("a routine is saved with the account it means, or not at all", async () => {
+  const { accounts } = await bank();
+  const testDb = createTestDb();
+  const routines = new RoutinesRepository(testDb.db);
+  const save = (over: Record<string, unknown>) =>
+    createRoutine(
+      {
+        name: "r",
+        trigger: { type: "manual" },
+        actionName: "bank:read",
+        args: { id: "1" },
+        ...over,
+      },
+      {
+        routinesRepo: routines,
+        routineEngine: { activate: async () => {}, deactivate: async () => {} } as never,
+        actionRegistry: rome.actionRegistry,
+        resolveOneOffDate: async (trigger) => trigger,
+      },
+      { kind: "person" },
+    );
+  expect(await save({})).toMatchObject({ error: expect.stringContaining("ann, bob") });
+  // Each account's own schema decides.
+  expect(await save({ account: "bob" })).toMatchObject({ error: expect.stringContaining("page") });
+  accounts.pop();
+  expect(await save({})).toMatchObject({ status: "ok" });
+  expect(await routines.findAll()).toMatchObject([
+    { actionName: "bank:read", account: "ann", args: { id: "1" } },
+  ]);
+  testDb.close();
+});
+
+it("a call to a service that is not connected says what to connect", async () => {
+  const { accounts, run, connectors } = await bank();
+  accounts.length = 0;
+  expect(await run("bank:read", { id: "1" }, "ann")).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("bank_not_connected: connection_required"),
+  });
+  expect(rome.actionRegistry.getForAgent(["*", "bank:read"])).not.toContainEqual(
+    expect.objectContaining({ config: expect.objectContaining({ name: "bank:read" }) }),
+  );
+  expect(serviceOfAction(connectors, "bank:read")).toBe("bank");
+  expect(serviceOfAction(connectors, "system:read")).toBeUndefined();
+});

@@ -242,13 +242,20 @@ describe("ApprovalsRepository", () => {
       type: "action_execution",
       requestedBy: "agent",
       description: "Send the mail",
-      payload: { actionName: "gmail:send", args, preview: card("ann@example.com") },
+      payload: {
+        actionName: "gmail:send",
+        account: "ann@example.com",
+        args: { ...args, __triggerPayload: { at: "now" } },
+        preview: card("ann@example.com"),
+      },
     });
     await repo.resolvePending(id, "approve", "guardian");
     await repo.claimExecution(id);
-    const claim = (from: string) =>
-      repo.claimApprovedEffect(id, "gmail:send", hashArgs(args), card(from));
+    const claim = (from: string, account = "ann@example.com") =>
+      repo.claimApprovedEffect(id, "gmail:send", hashArgs(args), { account, card: card(from) });
     expect(await claim("ann.new@example.com")).toBe(false);
+    expect(await claim("ann@example.com", "bob@example.com")).toBe(false);
+    expect(await repo.claimApprovedEffect(id, "gmail:send", hashArgs(args))).toBe(false);
     expect(await claim("ann@example.com")).toBe(true);
     expect(await claim("ann@example.com")).toBe(false);
   });
