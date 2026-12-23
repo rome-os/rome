@@ -124,7 +124,7 @@ export async function startSetupAt(
 ): Promise<SetupStartResult> {
   return postSetupStart(start, {
     ...(opts.force ? { force: true } : {}),
-    // The service to connect, where `start` adds one by its address.
+    // The service `start` adds, or the new address of the one it reconnects.
     ...(opts.address !== undefined ? { address: opts.address } : {}),
     // The chat that asked, which Rome tells once the account connects.
     ...(opts.chatId ? { chatId: opts.chatId } : {}),

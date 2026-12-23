@@ -164,6 +164,8 @@
       "connect": "用网址连接",
       "label": "网址",
       "help": "服务的帮助文档里给出的 MCP 服务器网址。",
+      "newLabel": "新网址（可选）",
+      "keep": "留空则继续使用 {{host}} 上的现有网址。",
       "signInAs": "登录时请选原来的账号：{{account}}"
     },
     "composioServices": {

@@ -95,6 +95,8 @@ export function AccountFix({
       name={kind.name}
       start={account.reconnect.start}
       again
+      byAddress={kind.host !== undefined}
+      host={kind.host}
       mark={<KindBadge kind={kind} />}
       onRefresh={onRefresh}
       onFlash={onFlash}

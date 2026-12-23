@@ -714,7 +714,12 @@ describe("Services added by URL", () => {
     const { unmount } = render(section([added("degraded")]));
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
     expect(screen.getByText("Sign in to the same account as before: Acme")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reconnect Company docs" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Company docs" }));
+    const dialog = screen.getByRole("dialog", { name: "Reconnect Company docs" });
+    expect(
+      within(dialog).getByText("Leave empty to keep the current URL on mcp.example.com."),
+    ).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("New URL (optional)").value).toBe("");
     unmount();
 
     render(section([added("degraded", "Company docs")]));

@@ -205,6 +205,9 @@ export interface SetupContext {
   /** The Rome Cloud account of the person who started the setup, when they
    *  signed in through Rome Cloud. Absent for a setup no such person started. */
   readonly startedBy?: string;
+  /** The new address of a service the person added, when a reconnect changes
+   *  it. May hold a key, so no error, log or view carries it. */
+  readonly address?: string;
 }
 
 /**

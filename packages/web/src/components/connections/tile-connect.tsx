@@ -29,9 +29,9 @@ import {
  * setup that needs nothing from the guardian (email, agents) shows the same
  * spinner. A setup that asks the guardian something here, a form or a QR code,
  * opens a dialog. With `byAddress` the dialog comes first and asks which
- * service to connect, and a setup that fails goes back to that question. When
- * the setup connects, a toast says so and the refreshed list moves the tile to
- * Connected.
+ * service to connect, or with `again` where the service is now, and a setup
+ * that fails goes back to that question. When the setup connects, a toast says
+ * so and the refreshed list moves the tile to Connected.
  */
 export function TileConnect({
   service,
@@ -39,6 +39,7 @@ export function TileConnect({
   start,
   again = false,
   byAddress = false,
+  host,
   mark,
   label,
   prominent = false,
@@ -59,9 +60,11 @@ export function TileConnect({
   /** Gives a connected account's access again: Reconnect, in place of
    *  Connect. */
   again?: boolean;
-  /** `start` adds a service by its address, which the dialog asks for first.
-   *  From then on the service goes by its host, in place of `name`. */
+  /** `start` takes a service's address, which the dialog asks for first. A
+   *  service being added goes by its host from then on, in place of `name`. */
   byAddress?: boolean;
+  /** The host of the service that `again` reconnects by its address. */
+  host?: string;
   /** The dialog's mark, in place of the brand of `service`. */
   mark?: ReactNode;
   /** The button's words, in place of Connect or Reconnect. */
@@ -105,7 +108,7 @@ export function TileConnect({
   // The address the guardian last sent, and why connecting it failed.
   const [address, setAddress] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const shownName = (address !== null && hostOf(address)) || name;
+  const shownName = (!again && address !== null && hostOf(address)) || name;
   // A start can answer "done" to a callback from before the address was set.
   const latestName = useRef(shownName);
   latestName.current = shownName;
@@ -333,10 +336,10 @@ export function TileConnect({
           disabled={cancelling || resuming}
           aria-label={
             label ??
-            (byAddress
-              ? t("connections.addByUrl.connect")
-              : again
-                ? t("connections.reconnectService", { name })
+            (again
+              ? t("connections.reconnectService", { name })
+              : byAddress
+                ? t("connections.addByUrl.connect")
                 : t("connections.connectService", { name }))
           }
         >
@@ -349,10 +352,10 @@ export function TileConnect({
           <div className="flex items-center gap-3">
             {mark ?? <ConnectionBrandBadge connection={service} />}
             <DialogTitle>
-              {asksAddress
-                ? name
-                : again
-                  ? t("connections.reconnectService", { name: shownName })
+              {again
+                ? t("connections.reconnectService", { name: shownName })
+                : asksAddress
+                  ? name
                   : t("connections.connectService", { name: shownName })}
             </DialogTitle>
           </div>
@@ -361,12 +364,13 @@ export function TileConnect({
           {asksAddress ? (
             <AddressForm
               initial={address ?? ""}
+              host={again ? host : undefined}
               busy={setup.busy}
               error={setup.error ?? refusal}
               onSubmit={(to) => {
                 setAddress(to);
                 setRefusal(null);
-                begin(to);
+                begin(to || undefined);
               }}
               onCancel={stop}
             />

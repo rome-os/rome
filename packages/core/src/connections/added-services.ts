@@ -58,8 +58,17 @@ export interface AddedServices {
     | { status: "ready"; id: string; release: () => void }
     | { status: "already_added"; id: string; name: string }
     | { status: "not_an_address"; message: string };
-  /** Joins the transaction that writes the credential. Throws when the name is
-   *  taken by then. */
+  /** The address a reconnect of the service `id` moves it to, as Rome keeps it,
+   *  or why Rome does not. Nothing changes until {@link save}. */
+  newAddress(
+    id: string,
+    address: string,
+  ):
+    | { status: "ready"; address: string }
+    | { status: "already_added"; id: string; name: string }
+    | { status: "not_an_address"; message: string };
+  /** Joins the transaction that writes the credential. Throws when the name or
+   *  the address is taken by then. */
   save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void;
   /** Joins the transaction that deletes the service's last connection. The kind
    *  goes once it commits. Does nothing for the id of a built-in kind. */
@@ -116,6 +125,9 @@ function idOf(url: URL, turn: number): string {
   return `${host}_${BigInt(`0x${digest}`).toString(36).slice(0, 6)}`;
 }
 
+/** Why Rome does not connect one address twice. */
+export const alreadyConnectedAs = (name: string) => `This address is already connected as ${name}.`;
+
 const MAX_NAME = 40;
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
@@ -146,16 +158,21 @@ export class RomeAddedServices implements AddedServices {
   prepare(address: string): ReturnType<AddedServices["prepare"]> {
     const url = parseAddress(address);
     if (typeof url === "string") return { status: "not_an_address", message: url };
-    const added = this.deps.db
-      .select({ id: addedServices.id, name: addedServices.name })
-      .from(addedServices)
-      .where(eq(addedServices.address, url.href))
-      .get();
+    const added = this.#at(this.deps.db, url.href);
     if (added) return { status: "already_added", ...added };
     let turn = 1;
     while (![undefined, url.href].includes(this.#addressOf(idOf(url, turn)))) turn++;
     const id = idOf(url, turn);
     return { status: "ready", id, release: this.#try(id, url) };
+  }
+
+  newAddress(id: string, address: string): ReturnType<AddedServices["newAddress"]> {
+    const url = parseAddress(address);
+    if (typeof url === "string") return { status: "not_an_address", message: url };
+    const holder = this.#at(this.deps.db, url.href);
+    return holder && holder.id !== id
+      ? { status: "already_added", ...holder }
+      : { status: "ready", address: url.href };
   }
 
   save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void {
@@ -165,6 +182,9 @@ export class RomeAddedServices implements AddedServices {
     const refused = added.name === undefined ? null : this.#refusal(name, id, tx);
     if (refused) throw new Error(refused);
     const { address } = added;
+    // Another try can have connected this address since this one started.
+    const holder = this.#at(tx, address);
+    if (holder && holder.id !== id) throw new Error(alreadyConnectedAs(holder.name));
     const tools = storedTools.parse(added.tools);
     const row = { name, address, tools, toolsReadAt: new Date() };
     try {
@@ -237,6 +257,15 @@ export class RomeAddedServices implements AddedServices {
     return { id, name: row.name, address: row.address, tools: tools.data ?? [] };
   }
 
+  /** The service that is connected at the address `href`. */
+  #at(exec: DrizzleDb | DrizzleTx, href: string): { id: string; name: string } | undefined {
+    return exec
+      .select({ id: addedServices.id, name: addedServices.name })
+      .from(addedServices)
+      .where(eq(addedServices.address, href))
+      .get();
+  }
+
   #addressOf(id: string): string | undefined {
     return this.#record(id)?.address ?? this.#trying.get(id)?.url.href;
   }
@@ -289,7 +318,7 @@ export class RomeAddedServices implements AddedServices {
     const connect = Effect.fnUntraced(
       { self: this },
       function* (interact: SetupInteraction, ctx: SetupContext) {
-        const address = addressOf();
+        const address = ctx.address ?? addressOf();
         yield* Effect.acquireRelease(
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),

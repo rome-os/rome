@@ -573,8 +573,16 @@ export const connectionKindHandlers = [
   }),
   // Core's one start route: an account's id gives its access again, a kind's
   // name adds an account of it.
-  http.post("/api/connections/:idOrKind/start", ({ params }) => {
+  http.post("/api/connections/:idOrKind/start", async ({ params, request }) => {
     const idOrKind = String(params.idOrKind);
+    const { address } = (await request.json().catch(() => ({}))) as { address?: string };
+    if (address !== undefined) {
+      if (!URL.canParse(address)) {
+        return HttpResponse.json({ error: "This is not a URL." }, { status: 400 });
+      }
+      const moved = connections.connections.find((entry) => entry.id === idOrKind);
+      if (moved?.host) moved.host = new URL(address).host;
+    }
     const isAccount = idOrKind.startsWith("composio:")
       ? composioAccounts.some((account) => `composio:${account.toolkitSlug}` === idOrKind)
       : connections.connections.some((entry) => entry.id === idOrKind);

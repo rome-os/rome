@@ -2,6 +2,7 @@
 // Connect does (`POST /api/connections/:id/grants/:name/setup`) and as core's
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
+import { type AddedServices, alreadyConnectedAs } from "../added-services.js";
 import { signInOf } from "../sign-in.js";
 import type { ConnectionRegistry } from "../registry.js";
 import {
@@ -32,11 +33,15 @@ export async function startConnectionSetup(
     /** Whether Rome offers a kind of connection here. A start named by a kind
      *  it does not offer is refused; a reconnect by connection id is not. */
     offered: (connectionKind: string) => Promise<boolean>;
+    /** Judges the new address a reconnect gives an added service. */
+    addedServices?: Pick<AddedServices, "newAddress">;
   },
   request: {
     idOrKind: string;
     grant: string;
     force?: boolean;
+    /** The new address of an added service, for a reconnect that changes it. */
+    address?: string;
     /** The Rome Cloud account of the person who pressed Connect. */
     startedBy?: string;
     /** The dashboard origin Connect was pressed on, where the OAuth callback
@@ -70,10 +75,25 @@ export async function startConnectionSetup(
       error: `${descriptor.label ?? target.connectionKind} is deprecated, so Rome connects no new one.`,
     };
   }
+  let address: string | undefined;
+  if (request.address !== undefined) {
+    if (!target.connectionId || !descriptor.added || !deps.addedServices) {
+      return { status: "refused", code: 400, error: "This connection has no address to change." };
+    }
+    const judged = deps.addedServices.newAddress(target.connectionKind, request.address);
+    if (judged.status === "not_an_address") {
+      return { status: "refused", code: 400, error: judged.message };
+    }
+    if (judged.status === "already_added") {
+      return { status: "refused", code: 409, error: alreadyConnectedAs(judged.name) };
+    }
+    address = judged.address;
+  }
   try {
     const started = await manager.start(target, grant, {
       force,
       ...(startedBy ? { startedBy } : {}),
+      ...(address ? { address } : {}),
       ...(returnOrigin ? { returnOrigin } : {}),
       origin: {
         owner: request.owner ?? null,
