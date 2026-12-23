@@ -7,7 +7,12 @@ import type { Event } from "../events/events.js";
 import { Events } from "../events/events.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { gmailWatch } from "./gmail/watch.js";
-import { createMailWatch, MAIL_TOPICS, type MailWatchState } from "./mail-watch.js";
+import {
+  createMailWatch,
+  MAIL_TOPICS,
+  type MailWatchAsk,
+  type MailWatchState,
+} from "./mail-watch.js";
 import { outlookWatch } from "./outlook/watch.js";
 import type { ConnectionState } from "./types.js";
 
@@ -76,12 +81,12 @@ function setup(
   };
   /** What the Actor's `watch` answers, when not that the mailbox is watched. */
   const gateway: { answer?: unknown } = {};
-  const invoke = rs.fn(async (call: { operation: string; input: Record<string, unknown> }) => {
-    if (call.operation === "watch") {
-      if (gateway.answer instanceof Error) throw gateway.answer;
-      return gateway.answer ?? { ok: true, emailAddress: connection.address, historyId: "4321" };
-    }
-    const answer = gmail[String(call.input.path).split("/").at(-1)!];
+  const start = rs.fn(async (_ask: MailWatchAsk) => {
+    if (gateway.answer instanceof Error) throw gateway.answer;
+    return gateway.answer ?? { ok: true, emailAddress: connection.address, historyId: "4321" };
+  });
+  const read = rs.fn(async (path: string, _query?: Record<string, string | number>) => {
+    const answer = gmail[path.split("/").at(-1)!];
     if (answer instanceof Error) throw answer;
     return typeof answer === "number"
       ? { status: answer, data: null }
@@ -94,7 +99,10 @@ function setup(
   const watch = createMailWatch(gmailWatch, {
     gatewayUrl: GATEWAY,
     connections: {
-      find: () => [{ id: connection.id, state: () => connection.state, act: { invoke } }] as never,
+      find: () =>
+        [
+          { id: connection.id, state: () => connection.state, act: { watch: { start, read } } },
+        ] as never,
       grantOf: async () => ({ profile: { scopes: options.scopes ?? [READ] } }) as never,
     },
     store,
@@ -116,14 +124,12 @@ function setup(
     connection,
     gmail,
     gateway,
-    invoke,
+    start,
+    read,
     fetchImpl,
     held,
     told,
     kept: () => store.get("google"),
-    watched: () => invoke.mock.calls.filter(([call]) => call.operation === "watch"),
-    reads: () =>
-      invoke.mock.calls.flatMap(([call]) => (call.operation === "read" ? [call.input] : [])),
     ids: () => told.map(({ data }) => data.messageId),
   };
 }
@@ -180,7 +186,8 @@ describe("a request of the gateway", () => {
     s.watch.start();
     expect(await s.watch.receive(signed({}, "x".repeat(64)))).toBe("rejected");
     expect(await s.watch.receive({ ...signed({}), headers: {} })).toBe("rejected");
-    expect(s.invoke).not.toHaveBeenCalled();
+    expect(s.start).not.toHaveBeenCalled();
+    expect(s.read).not.toHaveBeenCalled();
   });
 
   it("is dropped when nothing is watched, or only a reconnect can help", async () => {
@@ -194,7 +201,7 @@ describe("a request of the gateway", () => {
     // The read itself finds the connection broken.
     const s = setup({ kept: kept() });
     s.watch.start();
-    s.invoke.mockImplementationOnce(async () => {
+    s.read.mockImplementationOnce(async () => {
       s.connection.state = "broken";
       throw new Error("invalid_grant");
     });
@@ -213,7 +220,8 @@ describe("a request of the gateway", () => {
     const s = setup({ kept: kept() });
     s.watch.start();
     expect(await s.watch.receive(signed({ resubscribe: true }))).toBe("taken");
-    expect(s.invoke.mock.calls.map(([call]) => call.operation)).toEqual(["watch", "read"]);
+    expect(s.start).toHaveBeenCalledTimes(1);
+    expect(s.read).toHaveBeenCalledTimes(1);
     s.gateway.answer = { ok: false, status: 502, body: null };
     s.gmail.history = { history: [added("m2")], historyId: "16" };
     expect(await s.watch.receive(signed({ resubscribe: true }))).toBe("taken");
@@ -225,7 +233,7 @@ describe("a request of the gateway", () => {
     const s = setup({ kept: kept({ connectionId: "google-0" }) });
     s.watch.start();
     expect(await s.watch.receive(signed({}))).toBe("taken");
-    expect(s.reads()[0]?.query).toMatchObject({ startHistoryId: "4321" });
+    expect(s.read.mock.calls[0]?.[1]).toMatchObject({ startHistoryId: "4321" });
     expect(s.kept()?.connectionId).toBe("google-1");
   });
 
@@ -233,7 +241,7 @@ describe("a request of the gateway", () => {
     const s = setup({ kept: kept() });
     s.watch.start();
     let page = 0;
-    s.invoke.mockImplementation(async () => {
+    s.read.mockImplementation(async () => {
       page++;
       return {
         status: 200,
@@ -268,25 +276,23 @@ describe("ensure", () => {
     s.watch.start();
     expect(s.held.now).toBe(0);
     expect(await s.watch.ensure(false)).toEqual({ ok: true, subscription: "created" });
-    const { depositSecret, ...input } = s.watched()[0]![0].input;
+    const { deposit, ...input } = s.start.mock.calls[0]![0];
     expect(input).toEqual({
       gatewayUrl: GATEWAY,
       instanceToken: "instance-token",
-      depositUrl: ENDPOINT,
     });
-    expect(s.kept()).toEqual(
-      kept({ secret: String(depositSecret), position: { historyId: "4321" } }),
-    );
-    expect(depositSecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(deposit?.url).toBe(ENDPOINT);
+    expect(s.kept()).toEqual(kept({ secret: deposit!.secret, position: { historyId: "4321" } }));
+    expect(deposit?.secret).toMatch(/^[0-9a-f]{64}$/);
     // A new watch has nothing to catch up on, and the relay mailbox is held for it.
-    expect(s.reads()).toEqual([]);
+    expect(s.read).not.toHaveBeenCalled();
     expect(s.held.now).toBe(1);
   });
 
   it("only checks on a dry run", async () => {
     const s = setup();
     expect(await s.watch.ensure(true)).toEqual({ ok: true, subscription: "inactive" });
-    expect(s.watched()[0]![0].input).toMatchObject({ dryRun: true });
+    expect(s.start.mock.calls[0]![0].deposit).toBeUndefined();
     expect(s.kept()).toBeUndefined();
     const watched = setup({ kept: kept() });
     expect(await watched.watch.ensure(true)).toEqual({ ok: true, subscription: "active" });
@@ -306,7 +312,8 @@ describe("ensure", () => {
           ok: false,
           error: typeof error === "string" ? error : expect.stringMatching(error),
         });
-        expect(s.invoke).not.toHaveBeenCalled();
+        expect(s.start).not.toHaveBeenCalled();
+        expect(s.read).not.toHaveBeenCalled();
       }
     }
   });
@@ -343,20 +350,19 @@ describe("a check", () => {
     s.watch.start();
     expect(s.held.now).toBe(1);
     await rs.advanceTimersByTimeAsync(60_000);
-    expect(s.watched()).toHaveLength(1);
-    expect(s.watched()[0]![0].input).toMatchObject({
-      depositUrl: ENDPOINT,
-      depositSecret: "s".repeat(64),
+    expect(s.start).toHaveBeenCalledTimes(1);
+    expect(s.start.mock.calls[0]![0]).toMatchObject({
+      deposit: { url: ENDPOINT, secret: "s".repeat(64) },
     });
     // It reads what no request told of, from the place kept.
-    expect(s.reads()[0]?.query).toMatchObject({ startHistoryId: "10" });
+    expect(s.read.mock.calls[0]?.[1]).toMatchObject({ startHistoryId: "10" });
     await settle();
     expect(s.ids()).toEqual(["m1"]);
     await rs.advanceTimersByTimeAsync(6 * HOUR);
-    expect(s.watched()).toHaveLength(2);
+    expect(s.start).toHaveBeenCalledTimes(2);
     s.watch.stop();
     await rs.advanceTimersByTimeAsync(12 * HOUR);
-    expect(s.watched()).toHaveLength(2);
+    expect(s.start).toHaveBeenCalledTimes(2);
   });
 
   it("starts to watch a mailbox just connected, with nobody asking for it", async () => {
@@ -364,7 +370,7 @@ describe("a check", () => {
     s.watch.start();
     await s.watch.check();
     expect(s.kept()).toMatchObject({ connectionId: "google-1", mailbox: ME });
-    expect(s.reads()[0]?.query).toMatchObject({ startHistoryId: "4321" });
+    expect(s.read.mock.calls[0]?.[1]).toMatchObject({ startHistoryId: "4321" });
   });
 
   it("ends the watch at the gateway once the mailbox is disconnected", async () => {
@@ -387,7 +393,8 @@ describe("a check", () => {
     const broken = setup({ kept: kept(), state: "broken" });
     broken.watch.start();
     await broken.watch.check();
-    expect(broken.invoke).not.toHaveBeenCalled();
+    expect(broken.start).not.toHaveBeenCalled();
+    expect(broken.read).not.toHaveBeenCalled();
     expect(broken.fetchImpl).not.toHaveBeenCalled();
     const s = setup({ kept: kept() });
     s.gateway.answer = { ok: false, status: 502, body: null };
@@ -406,7 +413,7 @@ describe("a check", () => {
       JSON.stringify({ emailAddress: "old@example.com" }),
     );
     expect(s.kept()).toMatchObject({ mailbox: ME, secret: "s".repeat(64) });
-    expect(s.reads()[0]?.query).toMatchObject({ startHistoryId: "4321" });
+    expect(s.read.mock.calls[0]?.[1]).toMatchObject({ startHistoryId: "4321" });
   });
 });
 
@@ -416,7 +423,7 @@ describe("status", () => {
     expect(await s.watch.status()).toEqual({ status: "ready", account: ME });
     await s.watch.status();
     // The address of a connection never changes, so it is read once.
-    expect(s.reads()).toHaveLength(1);
+    expect(s.read).toHaveBeenCalledTimes(1);
     expect(await setup({ state: null }).watch.status()).toMatchObject({ status: "not_connected" });
     expect(await setup({ endpoint: null }).watch.status()).toMatchObject({ status: "no_relay" });
     const silent = setup();
@@ -430,23 +437,21 @@ describe("status", () => {
 
 it("keeps what Outlook needs to renew its subscription, and sends it back", async () => {
   const store = new MailWatches(test.db);
-  const invoke = rs.fn(async (call: { operation: string; input: Record<string, unknown> }) =>
-    call.operation === "watch"
-      ? {
-          ok: true,
-          mailboxId: "BOX-1",
-          emailAddress: "Mei@Example.com",
-          subscriptionId: "sub-1",
-          clientState: "state-1",
-          notificationUrl: "https://microsoft.gateway.test/n",
-          expirationDateTime: "2026-12-28T00:00:00Z",
-        }
-      : { status: 200, data: { value: [] } },
-  );
+  const start = rs.fn(async (_ask: MailWatchAsk) => ({
+    ok: true,
+    mailboxId: "BOX-1",
+    emailAddress: "Mei@Example.com",
+    subscriptionId: "sub-1",
+    clientState: "state-1",
+    notificationUrl: "https://microsoft.gateway.test/n",
+    expirationDateTime: "2026-12-28T00:00:00Z",
+  }));
+  const read = async () => ({ status: 200, data: { value: [] } });
   const watch = createMailWatch(outlookWatch, {
     gatewayUrl: "https://microsoft.gateway.test",
     connections: {
-      find: () => [{ id: "microsoft-1", state: () => "working", act: { invoke } }] as never,
+      find: () =>
+        [{ id: "microsoft-1", state: () => "working", act: { watch: { start, read } } }] as never,
       grantOf: async () =>
         ({ profile: { scopes: ["https://graph.microsoft.com/Mail.Read"] } }) as never,
     },
@@ -470,7 +475,5 @@ it("keeps what Outlook needs to renew its subscription, and sends it back", asyn
     position: { link: null, since: "2026-12-21T23:59:00.000Z" },
   });
   await watch.ensure(false);
-  expect(invoke.mock.calls.filter(([c]) => c.operation === "watch")[1]![0].input).toMatchObject(
-    subscription,
-  );
+  expect(start.mock.calls[1]![0].kept).toEqual(subscription);
 });
