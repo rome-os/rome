@@ -133,7 +133,7 @@ export function ConnectionsSection({
   }, [paneTile]);
 
   const tileSlot = (id: string, tile: ReactNode) => (
-    <div key={id} data-card={id} className="min-w-0 scroll-mt-14">
+    <div key={id} data-card={id} className="min-w-0 scroll-mt-16">
       {tile}
     </div>
   );
