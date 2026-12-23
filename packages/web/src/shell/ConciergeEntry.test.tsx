@@ -494,7 +494,6 @@ describe("App chats", () => {
     expect(within(row).getByRole("link").textContent).toContain("Weather");
     await userEvent.setup().click(within(row).getByRole("button", { name: "Actions for Weather" }));
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("menuitem", { name: "Settings" })).toBeTruthy();
     expect(within(menu).getByRole("menuitem", { name: "Pin" })).toBeTruthy();
     expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
@@ -578,6 +577,13 @@ describe("Whose chat a row is", () => {
   });
 });
 
+it("gives another owner's app main chat no menu, which would hold nothing", () => {
+  topic("concierge-app-1", { appMain: true, owner: "ada@example.com" });
+  mount();
+  const row = document.querySelector('[data-concierge-topic="concierge-app-1"]') as HTMLElement;
+  expect(within(row).queryByRole("button")).toBeNull();
+});
+
 describe("A topic chat's row menu", () => {
   const openMenu = async (id: string) => {
     const user = userEvent.setup();
@@ -604,15 +610,7 @@ describe("A topic chat's row menu", () => {
     topic("plain");
     mount();
     const { user, menu } = await openMenu("first");
-    expect(items(menu)).toEqual([
-      "Unpin",
-      "Move up",
-      "Move down",
-      "Rename",
-      "Settings",
-      "Archive",
-      "Delete",
-    ]);
+    expect(items(menu)).toEqual(["Unpin", "Move up", "Move down", "Rename", "Archive", "Delete"]);
     const off = (name: string) =>
       screen.getByRole("menuitem", { name }).getAttribute("aria-disabled") === "true";
     expect([off("Move up"), off("Move down")]).toEqual([true, false]);
@@ -620,13 +618,7 @@ describe("A topic chat's row menu", () => {
     await openMenu("last");
     expect([off("Move up"), off("Move down")]).toEqual([false, true]);
     await user.keyboard("{Escape}");
-    expect(items((await openMenu("plain")).menu)).toEqual([
-      "Pin",
-      "Rename",
-      "Settings",
-      "Archive",
-      "Delete",
-    ]);
+    expect(items((await openMenu("plain")).menu)).toEqual(["Pin", "Rename", "Archive", "Delete"]);
   });
 
   it("moves the chat on the server and reads the list again", async () => {

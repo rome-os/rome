@@ -447,7 +447,10 @@ export class RoutineEngine {
             });
           }
         } catch (err) {
-          const errorMsg = err instanceof Error ? err.message : String(err);
+          const message = err instanceof Error ? err.message : String(err);
+          const errorMsg = isActionNotFound(err)
+            ? `${message}. It may have been renamed or removed. If this keeps happening, set the routine's action again.`
+            : message;
           const durationMs = this.clock.now().getTime() - startTime;
 
           // A guardian-requested stop kills the action's subprocess, which
