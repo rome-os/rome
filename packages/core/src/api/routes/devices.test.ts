@@ -349,54 +349,7 @@ describe("new device folder", () => {
   });
 });
 
-describe("device list for the folder picker", () => {
-  it("reads Cloud's list without probing any device", async () => {
-    const getDevicesStatus = rs.fn();
-    const service = createNodeDevicesService(() => ({
-      disconnect() {},
-      getDevicesStatus,
-      run: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      listDevices: async () => ({
-        items: [
-          { id: "mac", device_name: "macbook", platform: "macos", token: "secret" },
-          { id: "pc", platform: 3 },
-        ],
-      }),
-    }));
-    const response = await routesOver(service).request("/devices/list");
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual({
-      devices: [
-        { id: "mac", name: "macbook", platform: "macos" },
-        { id: "pc", name: "pc", platform: null },
-      ],
-    });
-    expect(getDevicesStatus).not.toHaveBeenCalled();
-    service.close();
-  });
-
-  it("answers 503 when the caller cannot reach the list", async () => {
-    const service = createNodeDevicesService(() => ({
-      disconnect() {},
-      getDevicesStatus: rs.fn(),
-      run: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      listDevices: async () => {
-        throw new CallerConfigurationError("not_configured", "secret");
-      },
-    }));
-    const response = await routesOver(service).request("/devices/list");
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "unavailable" });
-    service.close();
-  });
-});
-
-describe("device rename and remove", () => {
+describe("device list, rename and remove", () => {
   let node: TestRomeNode;
   let testDb: TestDb;
   let app: ReturnType<typeof devicesRoutes>;
@@ -429,6 +382,20 @@ describe("device rename and remove", () => {
     });
   const remove = (id: string) => app.request(`/devices/${id}`, { method: "DELETE" });
   const answerOf = async (response: Response) => [response.status, await response.json()];
+
+  it("lists each device's name and platform, also while Rome Cloud is down", async () => {
+    const phone = node.signIn({ name: "Ray's phone", platform: "ios", online: false });
+    const mac = node.signIn({ name: "Mac", platform: "macos" });
+    const devices = [
+      { id: phone.id, name: "Ray's phone", platform: "ios" },
+      { id: mac.id, name: "Mac", platform: "macos" },
+    ];
+    const response = await app.request("/devices/list");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await answerOf(response)).toEqual([200, { devices }]);
+    node.cloud = "down";
+    expect(await answerOf(await app.request("/devices/list"))).toEqual([200, { devices }]);
+  });
 
   it("renames the device in Rome Cloud and answers 204", async () => {
     const mac = node.signIn({ name: "Mac", platform: "macos", online: false });
