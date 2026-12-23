@@ -126,7 +126,7 @@ export function deviceChoiceNotice(
   if (language?.startsWith("zh"))
     return names.length > 0
       ? `自动任务「${routine}」要在你的一台设备上执行（${tool}），现在能用的有：${names.join("、")}。Rome 不再替你选设备，所以它先不执行。告诉我用哪一台，我来改好。`
-      : `自动任务「${routine}」要在你的一台设备上执行（${tool}），但现在没有设备打开这项功能，所以它先不执行。请在那台设备的 Rome 里打开，再告诉我用哪一台。`;
+      : `自动任务「${routine}」要在你的一台设备上执行（${tool}），但现在没有设备打开这项功能，所以它先不执行。请在那台设备的 Rome 里打开；如果是系统不允许，请在它的系统设置里允许。再告诉我用哪一台。`;
   return names.length > 0
     ? `The routine "${routine}" runs on one of your devices (${tool}). These can do it: ${names.join(", ")}. Rome no longer picks a device for you, so the routine does nothing for now. Tell me which one to use and I'll set it.`
     : `The routine "${routine}" runs on one of your devices (${tool}), but none has that turned on, so the routine does nothing for now. Turn it on in the Rome app on the device, or allow it in the device's settings if its system blocks it, then tell me which one to use.`;
