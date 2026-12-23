@@ -44,7 +44,7 @@ function renderStatus(accounts: GithubAppInstallAccount[] | null | undefined) {
 describe("ConnectionHeaderStatus", () => {
   it("names each account under the status: all, or the first picked and how many more", () => {
     renderStatus([ALL, PICKED]);
-    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
     const lines = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(lines).toEqual([
       "Jessie-QingYu: all repositories",
@@ -68,7 +68,7 @@ describe("ConnectionHeaderStatus", () => {
     cleanup();
     renderStatus(undefined);
     expect(screen.queryByRole("list")).toBeNull();
-    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
   });
 
   it("lists what an account needs set up, each linked to where it is done", () => {
@@ -187,6 +187,6 @@ describe("a setting the account needs", () => {
   it("shows only the status when Notion did not list the pages", () => {
     render(<ConnectionHeaderStatus status={{ state: "working" }} />);
     expect(screen.queryByText(/Pages:|no shared pages/)).toBeNull();
-    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
   });
 });

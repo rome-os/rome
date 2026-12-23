@@ -72,6 +72,10 @@ const CONNECTED_BY_ROME = new Set([...USED_THROUGH_ROME, "discord", "linkedin"])
 
 const NAME_OF: Readonly<Record<string, string>> = {
   googlecalendar: "Google Calendar",
+  googledrive: "Google Drive",
+  googlesheets: "Google Sheets",
+  googledocs: "Google Docs",
+  googleslides: "Google Slides",
 };
 
 const GLYPH_OF: Readonly<Record<string, string>> = {
