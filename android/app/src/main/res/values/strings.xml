@@ -330,6 +330,10 @@
     <string name="pin_failed">Could not pin chat</string>
     <string name="unpin_failed">Could not unpin chat</string>
     <string name="rename_failed">Could not rename chat</string>
+    <string name="move_failed">Could not move chat</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="pinned_place">Pinned, %1$d of %2$d</string>
     <string name="archive_failed">Could not archive chat</string>
     <string name="unarchive_failed">Could not unarchive chat</string>
     <string name="delete_chat_failed">Could not delete chat</string>

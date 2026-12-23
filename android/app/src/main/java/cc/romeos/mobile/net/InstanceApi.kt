@@ -197,6 +197,11 @@ class InstanceApi(
         call("/chat/sessions/${seg(chatId)}/pin", "PATCH", JsonObject(mapOf("pinned" to JsonPrimitive(pinned))))
     }
 
+    /** Moves a pinned chat right under the pinned chat [after], or on top when null. */
+    suspend fun movePin(chatId: String, after: String?) {
+        call("/concierge/chats/${seg(chatId)}/move-pin", "POST", JsonObject(mapOf("after" to JsonPrimitive(after))))
+    }
+
     /** Archives a topic chat; `stoppingWork` ends its follows and open tasks instead of moving them to the main Chat. */
     suspend fun archiveChat(chatId: String, stoppingWork: Boolean = false) {
         val body = buildMap {

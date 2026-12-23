@@ -65,6 +65,13 @@ class TopicListTest {
         assertEquals(listOf("main", "p1", "p2", "a"), TopicList.repinned(list, "p2", pinned = false, at = "").map { it.id })
     }
 
+    @Test fun aPinnedChatMovesUnderAnotherOrToTheTop() {
+        val list = listOf(main, topic("p1", pinned = true), topic("p2", pinned = true), topic("p3", pinned = true), topic("a"))
+        assertEquals(listOf("main", "p2", "p3", "p1", "a"), TopicList.moved(list, "p1", after = "p3").map { it.id })
+        assertEquals(listOf("main", "p3", "p1", "p2", "a"), TopicList.moved(list, "p3", after = null).map { it.id })
+        for ((id, after) in listOf("a" to "p1", "p1" to "a", "p1" to "gone")) assertEquals(list, TopicList.moved(list, id, after))
+    }
+
     @Test fun aNewChatGoesUnderThePinnedChats() {
         val list = listOf(main, topic("p", pinned = true), topic("a"))
         assertEquals(listOf("main", "p", "n", "a"), TopicList.added(list, topic("n")).map { it.id })

@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -97,7 +98,7 @@ class WorkspaceLifecycleTest {
                     }
                     path == "/api/approvals/a" -> json("""{"id":"a","status":"$approvalStatus"}""")
                     path.endsWith("/tasks") -> json("""{"groups":[]}""", tasksCode)
-                    request.method == "PATCH" || request.method == "DELETE" -> {
+                    request.method == "PATCH" || request.method == "DELETE" || path.endsWith("/move-pin") -> {
                         holdTopic?.await(10, TimeUnit.SECONDS)
                         json("{}", topicCode)
                     }
@@ -563,6 +564,88 @@ class WorkspaceLifecycleTest {
             assertEquals(0, count("/api/chat/sessions/other/archive"))
         }
         assertEquals(listOf(R.string.pin_failed), failures)
+    }
+
+    @Test fun aPinMoveShowsAtOnceAndGoesBackWhenRefused() = runBlocking {
+        val space = workspace()
+        fun pins(vararg ids: String) = ids.joinToString(",", """{"chats":[""", "]}") { """{"id":"$it","pinnedAt":"2026-12-18T12:00:00Z"}""" }
+        fun order() = space.chats.value.map { it.id }
+        listedChats = pins("a", "b", "c")
+        space.refreshChats().join()
+        for (code in listOf(503, 200)) {
+            topicCode = code
+            val gate = CountDownLatch(1)
+            holdTopic = gate
+            val sent = count("/api/concierge/chats/c/move-pin")
+            val move = async { space.movePin("c", after = null) }
+            withTimeout(5_000) { while (count("/api/concierge/chats/c/move-pin") == sent) delay(10) }
+            assertEquals(listOf("c", "a", "b"), order())
+            // The server's order from before the move does not undo it.
+            space.refreshChats().join()
+            assertEquals(listOf("c", "a", "b"), order())
+            if (code == 200) listedChats = pins("c", "a", "b")
+            gate.countDown()
+            assertEquals(code == 200, move.await())
+            assertEquals(if (code == 200) listOf("c", "a", "b") else listOf("a", "b", "c"), order())
+        }
+        space.close()
+    }
+
+    @Test fun pinMovesRefusedTogetherGoBackToTheServersOrder() = runBlocking {
+        val space = workspace()
+        listedChats = "abc".toList().joinToString(",", """{"chats":[""", "]}") { """{"id":"$it","pinnedAt":"2026-12-18T12:00:00Z"}""" }
+        space.refreshChats().join()
+        topicCode = 503
+        val gate = CountDownLatch(1)
+        holdTopic = gate
+        val first = async { space.movePin("c", after = null) }
+        withTimeout(5_000) { while (count("/api/concierge/chats/c/move-pin") == 0) delay(10) }
+        val second = async { space.movePin("c", after = "a") }
+        withTimeout(5_000) { while (space.chats.value.map { it.id } != listOf("a", "c", "b")) delay(10) }
+        // The read after the moves gives no order either.
+        listedChats = "not a list"
+        gate.countDown()
+        assertFalse(first.await())
+        assertFalse(second.await())
+        assertEquals(listOf("a", "b", "c"), space.chats.value.map { it.id })
+        space.close()
+    }
+
+    @Test fun aChatPinnedDuringARefusedMoveStaysOnTop() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"a","pinnedAt":"2026-12-18T12:00:00Z"},{"id":"b","pinnedAt":"2026-12-18T11:00:00Z"},{"id":"c"}]}"""
+        space.refreshChats().join()
+        val gate = CountDownLatch(1)
+        holdTopic = gate
+        topicCode = 503
+        val move = async { space.movePin("b", after = null) }
+        withTimeout(5_000) { while (count("/api/concierge/chats/b/move-pin") == 0) delay(10) }
+        holdTopic = null
+        topicCode = 200
+        assertTrue(space.pinTopic("c", pinned = true))
+        listedChats = "not a list"
+        topicCode = 503
+        gate.countDown()
+        assertFalse(move.await())
+        assertEquals(listOf("c", "a", "b"), space.chats.value.map { it.id })
+        space.close()
+    }
+
+    @Test fun aReadDuringAPinMoveShowsAllButItsPinOrder() = runBlocking {
+        val space = workspace()
+        val pins = """{"id":"a","pinnedAt":"2026-12-18T12:00:00Z"},{"id":"b","pinnedAt":"2026-12-18T11:00:00Z"}"""
+        listedChats = """{"chats":[$pins]}"""
+        space.refreshChats().join()
+        val gate = CountDownLatch(1)
+        holdTopic = gate
+        val move = async { space.movePin("b", after = null) }
+        withTimeout(5_000) { while (count("/api/concierge/chats/b/move-pin") == 0) delay(10) }
+        listedChats = """{"chats":[$pins,{"id":"restored"}]}"""
+        space.refreshChats().join()
+        assertEquals(listOf("b", "a", "restored"), space.chats.value.map { it.id })
+        gate.countDown()
+        assertTrue(move.await())
+        space.close()
     }
 
     @Test fun unarchiveFinishesAfterLeavingTheBarForTheAgentPage() = runBlocking {
