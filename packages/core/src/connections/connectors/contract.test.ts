@@ -403,12 +403,16 @@ describe.each(
       actionName: ACCOUNT_TOOL_ACTION,
       args: { service: platform, ...now },
     });
+    const named = connectors.serviceOf(waiting.actionName, waiting.args);
+    expect(named).toMatch(/^[a-z-]+$/);
     const again = () => currentCallOf(accounts, connectors, waiting.actionName, waiting.args);
     expect(again()).toBeNull();
     await connect("first");
     expect(again()).toEqual(current());
     expect(current()).toEqual({ actionName: `${prefixes()[0]}:${now.tool}`, args: now.args });
+    expect(connectors.serviceOf(current()!.actionName, {})).toBe(named);
     expect(currentCallOf(accounts, connectors, "system:other", {})).toBeNull();
+    expect(connectors.serviceOf("system:other", {})).toBeUndefined();
   });
 
   it.runIf(service.approved !== undefined)(

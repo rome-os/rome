@@ -472,6 +472,7 @@ import { entrance as entranceOf } from "./participation/entrance.js";
 import { unknownSenders } from "./participation/unknown-senders.js";
 import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
 import { wakeGateLoader } from "./participation/wake-gate/index.js";
+import { directMessageNames } from "./chats/accounts/direct-message-names.js";
 import { ownAccountNames } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
@@ -1669,11 +1670,17 @@ async function main() {
           }
         : null;
     },
+    directMessageNames: (chatIds) => directMessageNames(db, chatIds),
     owners: createConciergeOwners({
       settingsRepo,
       visitorProfiles: new VisitorProfilesRepository(db),
-      guardianEmail: async () =>
-        (await db.select({ email: guardianAuth.email }).from(guardianAuth).limit(1))[0]?.email,
+      guardianSeat: async () =>
+        (
+          await db
+            .select({ email: guardianAuth.email, avatarUrl: guardianAuth.avatarUrl })
+            .from(guardianAuth)
+            .limit(1)
+        )[0],
     }),
     webchatRepo,
     sessionRepository,
