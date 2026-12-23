@@ -13,9 +13,10 @@ export const notion = (signIn: Pick<Service, "connect" | "renew">): Service => (
   ...signIn,
   tools: () => tools,
   events: [],
-  open: (_account, { material }) => {
+  open: ({ address, credential }) => {
     const workspace: Workspace = {
-      token: material.accessToken?.trim() ?? "",
+      address,
+      token: credential.material.accessToken?.trim() ?? "",
       closed: Deferred.makeUnsafe(),
     };
     return {

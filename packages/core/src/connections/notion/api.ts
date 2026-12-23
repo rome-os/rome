@@ -7,7 +7,6 @@ import { CredentialRejected } from "../errors.js";
 import { exchange, type HttpCall } from "../http-call.js";
 import type { NoAnswer } from "../service.js";
 
-const NOTION_ORIGIN = "https://api.notion.com";
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** The version Rome sends when a caller names none, and for approved writes.
@@ -21,6 +20,7 @@ export const notionId = z.string().regex(new RegExp(`^${ID}$`));
 
 /** An open workspace. */
 export interface Workspace {
+  readonly address: string;
   readonly token: string;
   /** Done once Notion is disconnected or its sign-in is renewed. */
   readonly closed: Deferred.Deferred<void>;
@@ -42,7 +42,7 @@ export interface NotionResponse {
  *  closed nothing more is sent, and a GET that is out ends. A change that is out
  *  finishes. */
 export const request = Effect.fnUntraced(function* (
-  { token, closed }: Workspace,
+  { address, token, closed }: Workspace,
   { version, ...call }: Pick<HttpCall, "method" | "path" | "query" | "body"> & { version?: string },
 ) {
   const over = new Stopped({
@@ -51,7 +51,7 @@ export const request = Effect.fnUntraced(function* (
   if (yield* Deferred.isDone(closed)) return yield* over;
   if (!token)
     return yield* new Stopped({ message: "The Notion connection has no token. Reconnect Notion." });
-  const answer = exchange(new URL(`${NOTION_ORIGIN}${call.path}`), call, {
+  const answer = exchange(new URL(`${address}${call.path}`), call, {
     defaults: {},
     fixed: {
       Authorization: `Bearer ${token}`,

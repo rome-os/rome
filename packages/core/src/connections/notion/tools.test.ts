@@ -2,20 +2,17 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { CredentialRejected } from "../errors.js";
 import { NoAnswer } from "../service.js";
-import type { ConnectionId } from "../types.js";
 import { settled } from "../actor/talker.js";
 import { NOTION_DEFAULT_VERSION, notionBlockText, notionPageTitle } from "./api.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
 const service = oauthDescriptor("notion").service!;
-const account = { connectionId: "notion-1" as ConnectionId, profile: {} };
 const open = () =>
-  service.open(
-    account,
-    { material: { accessToken: "ntn_test" }, expiresAt: "never" },
-    { saveProfile() {} },
-  );
+  service.open({
+    address: "https://api.notion.com",
+    credential: { material: { accessToken: "ntn_test" }, expiresAt: "never" },
+  });
 const run = (tool: "call" | "write", args: Record<string, unknown>) =>
   settled(open().callTool(tool, args));
 const textOf = ({ content }: Awaited<ReturnType<typeof run>>) =>
@@ -531,7 +528,7 @@ describe("Notion text a guardian recognizes", () => {
 });
 
 describe("the approval card of a Notion change", () => {
-  const { approval } = service.tools(account).find(({ name }) => name === "write")!.rome!;
+  const { approval } = service.tools().find(({ name }) => name === "write")!.rome!;
   const card = (args: Record<string, unknown>) => approval!.card(args, "Acme");
 
   it("shows the exact change", () => {

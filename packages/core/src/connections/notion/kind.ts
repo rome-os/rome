@@ -28,6 +28,7 @@ export const notionKind: OAuthKind = {
     avatarUrl: profile.avatarUrl,
   })),
   service: notion,
+  address: "https://api.notion.com",
   oldCalls: {
     "core:notion_call": ({ host: _host, ...args }) => ({ tool: "call", args }),
     "core:notion_write": ({ connectionId, ...args }) => ({
