@@ -7512,11 +7512,15 @@ describe("Concierge chat", () => {
     const unnamed = createConciergeOwners({
       settingsRepo: { get: async () => null },
       visitorProfiles: { getMany: async () => new Map() },
-      guardianEmail: async () => "eric@example.com",
+      guardianSeat: async () => ({
+        email: "eric@example.com",
+        avatarUrl: "https://pics.example.com/eric.png",
+      }),
     });
     expect(await unnamed.profileOf("guardian")).toEqual({
       role: "guardian",
       email: "eric@example.com",
+      avatarUrl: "https://pics.example.com/eric.png",
     });
     const annMain = mainChatIdOf("visitor:acct-ann");
     const service = new ConciergeService({

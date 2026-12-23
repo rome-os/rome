@@ -93,3 +93,34 @@ test("focusing a chat's row from the keyboard shows its time and menu button tog
   await expect(row.getByRole("button")).toHaveCSS("opacity", "1");
   await expect(row.getByRole("button")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
+
+const ownerRow = async (page: Page) => {
+  await page.addInitScript(() => localStorage.setItem("rome-recent-chats-scope", "all"));
+  await page.goto("/message");
+  const row = page.locator('[data-concierge-topic="mock-other-owner-topic"]:visible');
+  const older = page.locator("[data-older-topic-chats]:visible");
+  await expect(row.or(older).first()).toBeVisible({ timeout: 30_000 });
+  if (!(await row.isVisible())) await older.click();
+  return row;
+};
+
+test("under All chats, the owner's avatar gives way to the menu button and the name stays", async ({
+  page,
+}) => {
+  const row = await ownerRow(page);
+  const avatar = row.locator("[data-chat-owner]");
+  const name = row.locator("a > span").last();
+  await expect(avatar).toHaveCSS("opacity", "1");
+  const center = async (box: Promise<{ x: number; width: number } | null>) => {
+    const { x, width } = (await box)!;
+    return x + width / 2;
+  };
+  expect(await center(avatar.boundingBox())).toBeCloseTo(
+    await center(row.getByRole("button").boundingBox()),
+    0,
+  );
+  const idle = await name.boundingBox();
+  await row.locator("a").hover();
+  await expect(avatar).toHaveCSS("opacity", "0");
+  expect(await name.boundingBox()).toEqual(idle);
+});
