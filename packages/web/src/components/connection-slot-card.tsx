@@ -81,6 +81,9 @@ export interface ConnectionSlotCardProps {
   connectedSubtitle?: ReactNode;
   /** The right-aligned primary action (Disconnect / Reconnect), if any. */
   action?: ReactNode;
+  /** Shown right below the connected account, before what the connection lets
+   *  the agent do, such as the repositories it reaches. */
+  details?: ReactNode;
   /** Leaves the copy title and bullets out, for a card whose own body says it. */
   plain?: boolean;
   /** Leaves the header out, so the card says only what the connection lets
@@ -99,6 +102,7 @@ export function ConnectionSlotCard({
   identityTitle,
   connectedSubtitle,
   action,
+  details,
   plain = false,
   headerless = false,
   children,
@@ -168,6 +172,8 @@ export function ConnectionSlotCard({
       )}
     >
       {bare && connected && header ? <Card className="w-full max-w-md p-4">{header}</Card> : header}
+
+      {details}
 
       {!plain && copy.bullets.length > 0 && (
         <div className="space-y-2 text-ui text-foreground">

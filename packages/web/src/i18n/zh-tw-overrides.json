@@ -611,9 +611,21 @@
     "zhCN": "在仓库上安装 Rome 的 GitHub App",
     "zhTW": "在儲存庫上安裝 Rome 的 GitHub App"
   },
+  "settings:connections.oauth.githubApp.repositories.title": {
+    "zhCN": "仓库",
+    "zhTW": "儲存庫"
+  },
+  "settings:connections.oauth.githubApp.repositories.all": {
+    "zhCN": "全部仓库",
+    "zhTW": "全部儲存庫"
+  },
+  "settings:connections.oauth.githubApp.repositories.none": {
+    "zhCN": "Rome 还不能访问任何仓库。去 GitHub 选择要让它处理的仓库。",
+    "zhTW": "Rome 還不能存取任何儲存庫。去 GitHub 選擇要讓它處理的儲存庫。"
+  },
   "settings:connections.oauth.githubApp.repositories.unlisted": {
-    "zhCN": "{{login}}：部分仓库",
-    "zhTW": "{{login}}：部分儲存庫"
+    "zhCN": "部分仓库",
+    "zhTW": "部分儲存庫"
   },
   "settings:connections.search.noMatch.all": {
     "zhCN": "没有与“{{query}}”匹配的服务。",

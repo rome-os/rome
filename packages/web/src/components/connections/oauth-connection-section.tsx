@@ -8,6 +8,7 @@ import {
   disconnectCost,
   useDisconnect,
 } from "@/components/connections/account-actions";
+import { GithubRepositories } from "@/components/connections/github-repositories";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS } from "@/lib/connections-api";
 import { isElectronShell } from "@/lib/electron-shell";
@@ -62,27 +63,6 @@ export function OAuthConnectionSection({
   // the guardian picks on GitHub.
   const githubAppInstallUrl = card.install?.url ?? null;
   const installations = card.install?.installations ?? null;
-  const noRepositories = installations === 0;
-  // Installations that have not approved permissions the app asks for since:
-  // an owner of the account approves them on the installation's GitHub page.
-  const awaitingApproval = (card.install?.accounts ?? []).flatMap((account) =>
-    account.newPermissions?.length && account.settingsUrl
-      ? [{ ...account, settingsUrl: account.settingsUrl }]
-      : [],
-  );
-  const githubPage = (url: string, words: string, variant: "default" | "outline") => (
-    // A long installation name wraps rather than overflow a narrow pane.
-    <Button
-      asChild
-      variant={variant}
-      size="sm"
-      className="h-auto min-h-[var(--control-h-sm)] max-w-full whitespace-normal wrap-anywhere py-1"
-    >
-      <a href={url} target="_blank" rel="noreferrer">
-        {words}
-      </a>
-    </Button>
-  );
 
   // A connect of Rome's GitHub App that reaches no installation goes straight
   // on to GitHub's install page, so connecting and picking repositories is one
@@ -235,6 +215,7 @@ export function OAuthConnectionSection({
           reconnect={reconnectAction}
         />
       }
+      details={card.install && <GithubRepositories install={card.install} status={slot.status} />}
     >
       {expired && unavailableReason === null && (
         <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>
@@ -243,26 +224,6 @@ export function OAuthConnectionSection({
         <p className="text-ui text-muted-foreground">{unavailableReason}</p>
       ) : shopifyInstallUrl ? (
         ownShopifyApp(true)
-      ) : awaitingApproval.length > 0 || githubAppInstallUrl ? (
-        // The header says what GitHub still needs; here are only the pages
-        // where it is done.
-        <div className="flex flex-wrap gap-2">
-          {awaitingApproval.map((account) => (
-            <span key={account.login} className="min-w-0 max-w-full">
-              {githubPage(
-                account.settingsUrl,
-                t("connections.oauth.githubApp.newPermissions.review", { login: account.login }),
-                "default",
-              )}
-            </span>
-          ))}
-          {githubAppInstallUrl &&
-            githubPage(
-              githubAppInstallUrl,
-              t("connections.oauth.githubApp.install"),
-              noRepositories ? "default" : "outline",
-            )}
-        </div>
       ) : null}
     </ConnectionSlotCard>
   );
