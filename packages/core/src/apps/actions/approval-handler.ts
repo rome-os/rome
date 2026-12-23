@@ -37,13 +37,13 @@ export function executionRequester(executions: {
     ((await executions.findById(rootExecutionId))?.actor as SessionActor | null) ?? undefined;
 }
 
-/** What an approval comes to when an update of Rome or of an app took its action
- *  away while it waited: the agent asks again, with the action that is there now. */
+/** What an approval comes to when its action went away while it waited, as with an
+ *  update of Rome or an app that was removed: the agent asks again, with the action that is there now. */
 function replacedResult(error: unknown): ActionResult {
   if (!(error instanceof ActionNotFoundError)) throw error;
   return {
     status: "error",
-    error: `${error.message}. An update took it away while it waited for approval, so nothing ran. Find the action that does this now and call it. It asks for approval again.`,
+    error: `${error.message}. Rome no longer has it, so nothing ran. Find the action that does this now and call it. It asks for approval again.`,
   };
 }
 
