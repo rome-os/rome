@@ -2180,10 +2180,11 @@ export const handlers = [
         s.pinnedAt && !s.archivedAt ? [{ id: s.id, pinnedAt: Date.parse(s.pinnedAt) }] : [],
       )
       .sort((a, b) => b.pinnedAt - a.pinnedAt);
-    if (!pins.some((pin) => pin.id === params.chatId)) {
+    const id = String(params.chatId);
+    const named = "after" in move && move.after !== null ? [id, move.after] : [id];
+    if (!named.every((chat) => pins.some((pin) => pin.id === chat))) {
       return HttpResponse.json({ error: "No such pinned chat" }, { status: 404 });
     }
-    const id = String(params.chatId);
     const placed =
       "after" in move
         ? placePinnedChat(pins, id, move.after)
