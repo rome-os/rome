@@ -119,7 +119,7 @@ Rome's disk, and the description of a tool says how they travel:
 A file that comes back is in a new folder under the system's temporary folder, which
 only Rome's user can open. The result names it in a `resource_link` block, and agents
 get its path in `files`. Rome does not delete it. A copy has no time limit while bytes
-move. One that loses the computer has an unknown outcome, because the file can be in
+move, but an app stops waiting for it after an hour. One that loses the computer has an unknown outcome, because the file can be in
 place before the last message is lost.
 
 The chat's device folders, and the state and start of

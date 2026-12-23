@@ -1,8 +1,8 @@
 // The files on Rome's disk that bytes of devices come from and go to.
 
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { access, constants, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, isAbsolute, join, win32 } from "node:path";
+import { basename, extname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Effect, Exit } from "effect";
 import type { ToolResult } from "./devices.js";
@@ -24,7 +24,7 @@ export const inNewFolder = <E>(use: (folder: string) => Effect.Effect<ToolResult
 export const fileBlock = (path: string, size: number, mimeType?: string) => ({
   type: "resource_link",
   uri: pathToFileURL(path).href,
-  name: win32.basename(path),
+  name: basename(path),
   size,
   ...(mimeType ? { mimeType } : {}),
 });
@@ -34,20 +34,26 @@ const NAME_BYTES = 255;
 
 /** The name for a copy of a device's file, whichever way its system writes paths. */
 export function nameOf(path: string): string {
-  const name = win32.basename(path);
+  const name = path.split(/[/\\]/).at(-1) ?? "";
   if (name === "" || name === "." || name === "..") return "file";
   return Buffer.byteLength(name) > NAME_BYTES ? `file${extname(name).slice(0, 20)}` : name;
 }
 
 /** Fails unless `path` is a file that Rome can send. */
 export const sendable = (path: string) =>
-  Effect.promise(() => stat(path).catch(() => undefined)).pipe(
-    Effect.flatMap((found) => {
-      if (isAbsolute(path) && found?.isFile()) return Effect.void;
+  Effect.promise(async () => {
+    if (!isAbsolute(path)) return false;
+    return access(path, constants.R_OK)
+      .then(() => stat(path))
+      .then((found) => found.isFile())
+      .catch(() => false);
+  }).pipe(
+    Effect.flatMap((readable) => {
+      if (readable) return Effect.void;
       return Effect.fail(
         notRun(
           "bad_arguments",
-          `Rome has no file at "${path}", so nothing was sent. Give the full path of a file on Rome's disk.`,
+          `Rome has no file that it can read at "${path}", so nothing was sent. Give the full path of a file on Rome's disk.`,
         ),
       );
     }),

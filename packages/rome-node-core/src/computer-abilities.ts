@@ -54,6 +54,9 @@ const input = (properties: Record<string, object>, required: string[] = []) => (
 });
 
 const FILE_PATH = "The file's full path on the computer; ~ is not expanded.";
+/** From the root or a drive. A copy would start any other path where the computer's
+ *  program was started, which no caller knows. */
+const fullPath = { ...text, pattern: "^([/\\\\]|[A-Za-z]:[/\\\\])" };
 
 const commandsAndFiles: ComputerAbility = {
   id: "commands_and_files",
@@ -106,13 +109,13 @@ const commandsAndFiles: ComputerAbility = {
       description:
         "Copies one file of the computer, of any size, to Rome's disk and answers with the path of the copy there. Read the copy like any file on Rome's disk. For a folder, call fs.list.",
       readOnly: true,
-      inputSchema: input({ path: { ...text, description: FILE_PATH } }, ["path"]),
+      inputSchema: input({ path: { ...fullPath, description: FILE_PATH } }, ["path"]),
       bytes: { by: "copy", direction: "pull", path: "path" },
     },
     {
       name: "fs.write",
       description:
-        "Copies one file on Rome's disk, of any size, to the computer. The folder it goes to must exist. A file that is already at the path is replaced. When it fails, the file there is as it was.",
+        "Copies one file on Rome's disk, of any size, to the computer. The folder it goes to must exist. A file there is replaced only once the whole copy arrived.",
       readOnly: false,
       inputSchema: input(
         {
@@ -121,7 +124,7 @@ const commandsAndFiles: ComputerAbility = {
             format: "file",
             description: "The full path of the file on Rome's disk.",
           },
-          path: { ...text, description: `${FILE_PATH} It ends with the file's name.` },
+          path: { ...fullPath, description: `${FILE_PATH} It ends with the file's name.` },
         },
         ["file", "path"],
       ),

@@ -183,13 +183,15 @@ export class RomeNode {
   }
 
   /** Copies the call's file, which Rome Node checks by its size and SHA-256. A
-   *  copy that fails changes nothing where it goes. */
+   *  file where it goes is replaced only once the whole copy arrived. */
   #copy(
     call: DeviceCall,
     name: string,
     bytes: Extract<ComputerBytes, { by: "copy" }>,
   ): Effect.Effect<ToolResult, NotRunError | NoAnswerError> {
     const remotePath = String(call.args[bytes.path]);
+    /** What fails on Rome's side of the copy. */
+    const ownFault = bytes.direction === "push" ? "read_failed" : "write_failed";
     const copied = (
       localPath: string,
       answer: (copy: { bytes: number; sha256: string }) => ToolResult,
@@ -206,9 +208,16 @@ export class RomeNode {
       }).pipe(
         Effect.map(({ bytes, sha256 }) => answer({ bytes, sha256 })),
         Effect.catch((error) =>
-          error instanceof DeviceActionError
-            ? failed(copyErrorOf(error), { device: name, tool: call.tool })
-            : Effect.fail(unavailable(reasonOf(error))),
+          !(error instanceof DeviceActionError)
+            ? Effect.fail(unavailable(reasonOf(error)))
+            : error.code === ownFault
+              ? Effect.fail(
+                  notRun(
+                    "unavailable",
+                    `Rome's own disk failed, so ${call.tool} changed nothing on ${name}. ${error.message}`,
+                  ),
+                )
+              : failed(copyErrorOf(error), { device: name, tool: call.tool }),
         ),
       );
     if (bytes.direction === "push") {

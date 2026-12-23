@@ -415,6 +415,13 @@ describe("a file of a device", () => {
       expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
         reason: "bad_arguments",
       });
+    // Nor when the path on the device is not a full one.
+    const file = join(folder, "b.txt");
+    await writeFile(file, "b");
+    for (const path of ["b.txt", "~/b.txt", "C:b.txt"])
+      expect(await call(device.id, { file, path }, "fs.write")).toMatchObject({
+        reason: "bad_arguments",
+      });
     expect(device.received).toEqual([]);
   });
 
@@ -431,6 +438,19 @@ describe("a file of a device", () => {
     expect(await call(away.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
       reason: "offline",
     });
+  });
+
+  it("is not sent to a computer that was switched off since its last answer", async () => {
+    const device = mac();
+    await list();
+    device.info = { actions: [], computerUse: false };
+    const file = join(folder, "a.txt");
+    await writeFile(file, "a");
+    expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+      _tag: "NotRun",
+      reason: "off",
+    });
+    expect(device.received).toEqual([]);
   });
 
   it("is a window's picture, beside the answer's text", async () => {
