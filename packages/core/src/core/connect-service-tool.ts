@@ -1,13 +1,21 @@
 import type { RomeTool, RomeToolResult, WidgetDrawing } from "../agent/index.js";
+import type { WidgetUi } from "@rome-os/app-runtime";
 import {
+  connectableKindNamed,
   connectableKinds,
-  connectCardRequest,
+  type ConnectCardRequest,
   connectCardToolOutput,
-  type ConnectCardSources,
-  type DeviceKind,
-  parseConnectServiceInput,
+  kindCardRequest,
+  kindCardUiFromProps,
+  type KindSources,
 } from "../connections/connect-card.js";
-import { connectCardLabel } from "../connections/oauth/oauth-providers.js";
+import { connectCardLabel, type OAuthProvider } from "../connections/oauth/oauth-providers.js";
+import {
+  deviceCardRequest,
+  deviceCardUiFromProps,
+  type DeviceKind,
+  type DeviceKindState,
+} from "../device-abilities/connect-card.js";
 
 /** The tool's name: the one way an agent asks the guardian to connect something. */
 export const CONNECT_SERVICE_TOOL = "connect_service";
@@ -44,7 +52,65 @@ export function kindDescription(devices: readonly DeviceKind[], more = ""): stri
 }
 
 /** What `connect_service` reads to answer one call. */
-export type ConnectServiceSources = ConnectCardSources;
+export interface ConnectServiceSources extends KindSources {
+  /** The device kinds devices reported. */
+  devices?: readonly DeviceKind[];
+  /** How a device kind stands for the turn that asks, on its asking device alone when it has one. */
+  deviceState?: (kind: string) => DeviceKindState | undefined;
+  /** The guardian's language, which a device card's words follow. */
+  language?: () => Promise<string | null>;
+}
+
+/**
+ * The kind `connect_service` was asked for, or why it can't connect it: one
+ * Rome connects itself, or a device kind, by its id or name in any case.
+ */
+export function parseConnectServiceInput(
+  input: unknown,
+  devices: readonly DeviceKind[] = [],
+):
+  | { ok: true; kind: OAuthProvider; device?: undefined }
+  | { ok: true; kind: string; device: DeviceKind }
+  | { ok: false; error: string } {
+  const raw = (input as { kind?: unknown } | null)?.kind;
+  const name = typeof raw === "string" ? raw : "";
+  const exact = devices.find((d) => d.kind === name);
+  if (exact) return { ok: true, kind: exact.kind, device: exact };
+  const kind = connectableKindNamed(name);
+  if (kind) return { ok: true, kind };
+  const wanted = name.trim().toLowerCase();
+  const device =
+    wanted &&
+    devices.find((d) => d.kind.toLowerCase() === wanted || d.label.toLowerCase() === wanted);
+  if (device) return { ok: true, kind: device.kind, device };
+  const all = [...connectableKinds(), ...devices.map((d) => d.kind)];
+  return { ok: false, error: `kind must be one of ${all.map((k) => `"${k}"`).join(", ")}.` };
+}
+
+/** The connect card for the kind `input` names, or why there is none. */
+export async function connectCardRequest(
+  input: unknown,
+  sources: ConnectServiceSources,
+): Promise<ConnectCardRequest> {
+  const parsed = parseConnectServiceInput(input, sources.devices);
+  if (!parsed.ok) return { status: "refused", error: parsed.error };
+  if (!parsed.device) return kindCardRequest(parsed.kind, sources);
+  // A device kind that already works needs no card: read as it stands now.
+  const now = sources.deviceState?.(parsed.kind);
+  if (now?.state === "working") {
+    return {
+      status: "answer",
+      message: `${parsed.device.label} is already connected${now.device ? ` on ${now.device}` : ""}. Go ahead; no card shown.`,
+    };
+  }
+  return deviceCardRequest(parsed.device, now?.askingDeviceId, await sources.language?.());
+}
+
+/** The connect card described as data, for the kind a stored card's props
+ *  name, or null when they name none Rome connects. */
+export function connectCardUiFromProps(props: unknown): WidgetUi | null {
+  return deviceCardUiFromProps(props) ?? kindCardUiFromProps(props);
+}
 
 function textResult(text: string, isError = false): RomeToolResult {
   return { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) };

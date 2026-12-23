@@ -12,7 +12,7 @@ import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
 import { discordApp } from "../connections/kinds/discord-app/index.js";
-import { DEVICE_INTROS } from "../connections/device/intros.js";
+import { DEVICE_INTROS } from "../device-abilities/intros.js";
 import type { ConnectionIntro } from "../connections/intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";

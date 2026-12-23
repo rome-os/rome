@@ -8,7 +8,7 @@ import { bySignedInSession } from "../../access/team.js";
 import { readCappedBody } from "../../lib/read-capped-body.js";
 import { createLogger } from "../../logger.js";
 import type { ConnectionIntros } from "../../concierge/connection-intros.js";
-import { DEVICE_INTROS } from "../../connections/device/intros.js";
+import { DEVICE_INTROS } from "../../device-abilities/intros.js";
 import { deviceReportSchema, MAX_REPORT_BYTES } from "../../devices/report.js";
 import type { DeviceConnectionsRepository } from "../../devices/repository.js";
 

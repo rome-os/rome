@@ -15,7 +15,7 @@ import {
 import type { ActionRegistry } from "../../apps/actions/types.js";
 import type { DeviceRunResult } from "../../devices/node-devices.js";
 import { createLogger } from "../../logger.js";
-import { connectStep } from "./connect-step.js";
+import { connectStep } from "../../device-abilities/connect-step.js";
 import {
   createLiveRoutes,
   DEVICE_DESCRIBE_ACTION,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { deviceKinds, deviceKindState } from "../connections/connect-card.js";
+import { deviceKinds, deviceKindState } from "../device-abilities/connect-card.js";
 import { createLiveRoutes } from "../connections/device/live-route.js";
 import { DeviceConnectionsRepository } from "../devices/repository.js";
 import { createTestDb } from "../test/db.js";

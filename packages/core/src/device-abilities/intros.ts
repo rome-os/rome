@@ -2,7 +2,7 @@
 // so every version of the phone's app gets the same line.
 // Vocabulary: docs/design/connections.md#intro.
 
-import type { ConnectionIntro } from "../intro.js";
+import type { ConnectionIntro } from "../connections/intro.js";
 
 /** Each capability's intro, by the id the device reports. One not listed here says nothing. */
 export const DEVICE_INTROS: Readonly<Record<string, ConnectionIntro>> = {

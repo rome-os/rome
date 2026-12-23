@@ -493,7 +493,7 @@ describe("TaskChatCard shown as one card or the other", () => {
             builtin: true,
             componentId: "connect-card",
             props: { kind: "github_app" },
-            // As core describes the card (connections/connect-card.ts).
+            // As core describes the card (device-abilities/connect-card.ts).
             ui: {
               components: [
                 { id: "root", component: "Column", children: ["title", "check"] },
