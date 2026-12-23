@@ -522,7 +522,7 @@ struct ConciergeChatWork: Codable, Hashable, Sendable {
         var label: String
         var target: String
 
-        /// "Gmail · me@example.com", or the source alone when it has no target, as iPhone Calendar.
+        /// "Gmail · me@example.com", or the source alone when it has no target.
         var name: String { target.isEmpty ? label : "\(label) · \(target)" }
     }
 

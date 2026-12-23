@@ -1,6 +1,6 @@
 # Proactive briefs
 
-The Concierge has two proactive outputs: immediate alerts, for mail and [calendar changes](../personal-data.md#calendar-changes), and cross-source briefs. Private outputs share the validated publisher; existing connected-chat notifications keep their original sender. An alert comes from Following's triage. A scheduled brief reads its mail from the mailbox itself, and Following only says which mail was told or ignored.
+The Concierge has two proactive outputs: immediate mail alerts and cross-source briefs. Private outputs share the validated publisher; existing connected-chat notifications keep their original sender. An alert comes from Following's triage. A scheduled brief reads its mail from the mailbox itself, and Following only says which mail was told or ignored.
 
 ```mermaid
 flowchart TD

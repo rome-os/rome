@@ -381,13 +381,13 @@ private let listJSON = #"""
         #expect(backend.taskListReads == 1)
     }
 
-    /// iPhone Calendar has no target: its service is the title, and its line does not say it again.
+    /// With no target its service is the title, and its line does not say it again.
     @Test func aFollowWithNoTargetIsNamedByItsService() {
-        let calendar = TaskListItem.Follow(source: "calendar", label: "iPhone Calendar", target: "", state: "active", digestTimes: [])
-        #expect(calendar.title == "iPhone Calendar")
-        #expect(TaskListWords.follow(calendar) == "")
-        #expect(TaskListConfirm(action: .unfollow, item: .follow(calendar)).title == "Unfollow iPhone Calendar?")
-        var off = calendar
+        let follow = TaskListItem.Follow(source: "google", label: "Gmail", target: "", state: "active", digestTimes: [])
+        #expect(follow.title == "Gmail")
+        #expect(TaskListWords.follow(follow) == "")
+        #expect(TaskListConfirm(action: .unfollow, item: .follow(follow)).title == "Unfollow Gmail?")
+        var off = follow
         off.state = "off"
         #expect(TaskListWords.follow(off) == "Off")
     }

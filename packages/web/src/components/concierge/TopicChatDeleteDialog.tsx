@@ -108,7 +108,7 @@ export function useTopicChatWorkItems(
     ...follows.map((follow) => ({
       key: `follow:${follow.source}:${follow.target}`,
       text: t("recentChats.topicChatDeleteFollow", {
-        // iPhone Calendar has no target: its service alone names it.
+        // With no target, its service alone names it.
         name: [follow.label, follow.target].filter(Boolean).join(" · "),
       }),
     })),

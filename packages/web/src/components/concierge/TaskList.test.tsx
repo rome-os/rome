@@ -184,22 +184,22 @@ describe("TaskList", () => {
   });
 
   it("names a follow with no target by its service, once, and unfollows it by its empty target", async () => {
-    const calendar = {
+    const follow = {
       kind: "follow" as const,
-      source: "calendar",
-      label: "iPhone Calendar",
+      source: "google",
+      label: "Gmail",
       target: "",
       state: "active" as const,
       digestTimes: [],
     };
-    parts = { tasks: [], checks: [], follows: [calendar], routines: [] };
+    parts = { tasks: [], checks: [], follows: [follow], routines: [] };
     renderList();
 
-    expect((await screen.findAllByText("iPhone Calendar")).length).toBe(1);
-    expect(screen.getByText("iPhone Calendar").className).toContain("text-foreground");
-    await openMenu("iPhone Calendar");
+    expect((await screen.findAllByText("Gmail")).length).toBe(1);
+    expect(screen.getByText("Gmail").className).toContain("text-foreground");
+    await openMenu("Gmail");
     choose("Unfollow");
-    const dialog = await screen.findByRole("dialog", { name: "Unfollow iPhone Calendar?" });
+    const dialog = await screen.findByRole("dialog", { name: "Unfollow Gmail?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Unfollow" }));
     await waitFor(() =>
       expect(posts()).toEqual(["POST /api/chats/concierge/tasks/follows/unfollow"]),
@@ -207,7 +207,7 @@ describe("TaskList", () => {
     const unfollow = rs
       .mocked(fetch)
       .mock.calls.find(([url]) => String(url).endsWith("/follows/unfollow"))?.[1];
-    expect(JSON.parse(String(unfollow?.body))).toEqual({ source: "calendar", target: "" });
+    expect(JSON.parse(String(unfollow?.body))).toEqual({ source: "google", target: "" });
   });
 
   it("reads the list again when a follow changes, and not when only another chat's task does", async () => {

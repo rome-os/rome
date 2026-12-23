@@ -8,8 +8,6 @@ Following itself knows no service, connection or mail. A sender in Rome core giv
 - **Service follows** (`concierge/service-follows.ts`) lists the mailboxes the Concierge can follow, changes each person's follows, and ends the follows of services that cannot be followed.
 - **The mail collector** (`concierge/mail-collector.ts`) reads each mail of a mailbox someone follows, and sends it to Following.
 
-The phone's calendar is a source core itself sends from: [calendar changes](../personal-data.md#calendar-changes) go straight to `send`, told at once.
-
 `pnpm lint:imports` keeps the first from importing the others.
 
 Following grades individual events and tells the important ones. [Proactive briefs](concierge-briefs.md) read their mail from the mailbox, and take only marks from Following: what was told, and what triage ignored. Immediate mail and briefs share one publication ledger.
@@ -88,7 +86,6 @@ Gmail and Outlook are the sources a person can follow. Core delivers GitHub's ev
 - **`send` is the one way in.** It resolves once each item is stored for every person who follows the source. A sender that fails, or restarts before then, sends the same items again, and the repeat is ignored.
 - **An item names one occurrence, with an id that never changes.** The id starts with the source's name, and a change worth telling is an item of its own.
 - **The sender decides what is worth considering.** Following never compares states of an outside thing. A sender that starts with old content does not send it.
-- **A source core itself sends from calls `register` at boot.** The first time, its alerts are turned on for the guardian. The guardian then changes it or turns it off through the same actions as any follow, and the choice outlives a restart and the next `register`. Alerts are all such a source has, since no brief reads what it sends: it takes no `delivery`, and one that an older version left to the brief alone is off after the upgrade. Unfollowed, it leaves the task list and the topic chat dialogs as any follow does, and following it again brings it back in the chat that asks. No other person can have it. The following list shows such sources under `own`, one not followed with `on` false.
 
 ### Each person has one setting per source
 
@@ -100,7 +97,7 @@ Gmail and Outlook are the sources a person can follow. Core delivers GitHub's ev
 
 - **A mailbox's kind says how it is watched.** Service follows ask each mailbox's [watch](mail-watch.md) whether it is ready, which address it reads and whether its watch can start, and never branch on the service. A new mailbox is one more watch in core. [ADR](../adrs/watch-specifics-in-the-connection.md), [amended](../adrs/act-and-watch-live-in-core.md)
 - **No app adds something to follow.** The manifest has no field for it.
-- **A follow of anything else ends, and its owner is told.** A minute after boot and every six hours, core ends each stored follow of a service that is no mailbox and no source of core's own, such as GitHub, Notion or one an app provided. Its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language. `service-follows.ts` holds the names these services go by. What such a follow already had in the inbox is still delivered.
+- **A follow of anything else ends, and its owner is told.** A minute after boot and every six hours, core ends each stored follow of a service that is no mailbox, such as GitHub, Notion or one an app provided. Its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language. `service-follows.ts` holds the names these services go by. What such a follow already had in the inbox is still delivered.
 - **Follows of Composio's Gmail (`gmail`) move to Rome's Gmail (`google`).** They wait until Gmail reads a mailbox, then follow it with their chat, owner and preference, and the chosen options become words. An owner who already follows Gmail keeps that follow alone. Routines and `defer` waits on the old source's events are not rewritten.
 - **Core lists the services that Composio connects.** The connector list and a turn's `<connections>` header show each with its state, from core's own Composio account, while the Connector app that connects and calls them is on.
 - **The event bus carries the raw event.** The [collector](mail-collection.md), core's `core:mail` consumer, reads each mail of a followed mailbox through its connection and sends it to Following. Other consumers, such as Code Review and `defer`, read the event unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
@@ -117,11 +114,11 @@ Gmail and Outlook are the sources a person can follow. Core delivers GitHub's ev
 - **The Concierge reads a mail in full before it tells it.** Triage judges a mail by a short preview, which often stops before what the mail asks. The prompts tell the Concierge to read the mail with `core:mail_read`, and to say what it asks and by when, with no deadline the mail does not give. When the mail cannot be read, or is too long to read whole, the alert says so. A reminder about a mail carries the same in its note.
 - **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
 - **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the brief. With `digest` on, the [daily brief](concierge-briefs.md) reads the mailbox; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
-- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief, or go to the Concierge as not classified when the brief leaves their source out. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
+- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief, or go to the Concierge as not classified when the brief leaves their follow out. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
 
 ### Limits apply to Concierge turns, not to events
 
-- **Important turns have an hourly cap,** past which important items wait for the brief. Those of a source or follow the brief leaves out, such as a calendar change, stay owed and go once the hour allows. Quiet hours hold important turns until the window ends.
+- **Important turns have an hourly cap,** past which important items wait for the brief. Those of a follow the brief leaves out stay owed and go once the hour allows. Quiet hours hold important turns until the window ends.
 - **The guardian changes following only through the Concierge in chat.** Follows, preferences and quiet hours have no other way to change.
 
 ### Text from outside Rome is data

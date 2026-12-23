@@ -1352,6 +1352,13 @@
       "when": 1798011088866,
       "tag": "0193_drop_connector_names",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "6",
+      "when": 1798012387210,
+      "tag": "0194_drop_calendar_follow",
+      "breakpoints": true
     }
   ]
 }
