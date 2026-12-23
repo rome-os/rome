@@ -27,9 +27,9 @@ describe("quickOutputs", () => {
         output("22.md", { link: null, links: ["/home/rome/memory/22.md", "/memory/22.md"] }),
         output("gone.md", { missing: true }),
         output("closed.md", { contentUrl: null }),
-        ...["sync.sh", "app.yaml", "data.json", "build.log", "pairs.jsonl", ".env", "pull"].map(
-          (name) => output(name),
-        ),
+        ..."sync.sh app.yaml data.json build.log pairs.jsonl server.conf index.mts .env.local pull"
+          .split(" ")
+          .map((name) => output(name)),
         ...["plan.md", "shot.png", "page.html", "rows.csv", "promo.mp4", "old.pdf"].map((name) =>
           output(name),
         ),

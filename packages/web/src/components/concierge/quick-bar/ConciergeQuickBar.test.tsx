@@ -254,38 +254,61 @@ describe("ConciergeQuickBar", () => {
     expect(updateChatSettings).not.toHaveBeenCalled();
   });
 
-  it("stores each folder removed, comparing with the list the save before it stored", async () => {
+  // The server's list, which someone else may change while the layer is open.
+  const serve = (paths: string[]) => {
+    const folder = (path: string) => ({ kind: "project" as const, path });
+    const server = { name: "Trip", paths };
+    const answer = () => settings({ name: server.name, workingFolders: server.paths.map(folder) });
+    rs.mocked(getChatSettings).mockImplementation(async () => answer());
+    rs.mocked(updateChatSettings).mockImplementation(async (_id, update) => {
+      if (update.name) server.name = update.name;
+      if (update.workingFolders) {
+        const expected = update.expectedWorkingFolders?.map((item) => item.path);
+        if (expected?.join() !== server.paths.join()) {
+          throw new ChatApiError("changed", 409, { code: "conflict" });
+        }
+        server.paths = update.workingFolders.map((item) => item.path);
+      }
+      return answer();
+    });
+    return server;
+  };
+
+  it("stores folders removed one right after another", async () => {
+    const server = serve(["rome", "garden", "kitchen"]);
     const user = userEvent.setup();
     show();
     await openChat(user);
     await user.click(await screen.findByRole("button", { name: "Remove rome" }));
     await user.click(screen.getByRole("button", { name: "Remove garden" }));
-    await waitFor(() =>
-      expect(rs.mocked(updateChatSettings).mock.lastCall?.[1].workingFolders).toEqual([]),
-    );
-    const calls = rs.mocked(updateChatSettings).mock.calls.map(([, update]) => update);
-    let before = settings().workingFolders as unknown[];
-    for (const update of calls) {
-      expect(update.expectedWorkingFolders).toEqual(before);
-      before = update.workingFolders as unknown[];
-    }
+    await waitFor(() => expect(server.paths).toEqual(["kitchen"]));
   });
 
-  it("shows the list as it is now when someone changed it meanwhile", async () => {
+  it("keeps a folder someone else added meanwhile, also after a rename", async () => {
+    const server = serve(["rome", "garden"]);
+    const user = userEvent.setup();
+    show();
+    const name = await openChat(user);
+    const remove = await screen.findByRole("button", { name: "Remove rome" });
+    server.paths = ["rome", "garden", "kitchen"];
+    await user.click(remove);
+    expect(await screen.findByRole("button", { name: "Remove kitchen" })).toBeTruthy();
+    expect(server.paths).toEqual(["garden", "kitchen"]);
+    server.paths = ["garden", "kitchen", "attic"];
+    await user.type(name, " 2{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Remove garden" }));
+    await waitFor(() => expect(server.paths).toEqual(["kitchen", "attic"]));
+    expect(server.name).toBe("Trip 2");
+  });
+
+  it("puts a folder back when its removal fails, and says why", async () => {
     const user = userEvent.setup();
     show();
     await openChat(user);
-    const remove = await screen.findByRole("button", { name: "Remove rome" });
-    rs.mocked(updateChatSettings).mockRejectedValue(
-      new ChatApiError("changed", 409, { code: "conflict" }),
-    );
-    rs.mocked(getChatSettings).mockResolvedValue(
-      settings({ workingFolders: [{ kind: "project", path: "kitchen" }] }),
-    );
-    await user.click(remove);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/^Someone else changed/);
-    expect(await screen.findByRole("button", { name: "Remove kitchen" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove garden" })).toBeNull();
+    rs.mocked(updateChatSettings).mockRejectedValue(new Error("offline"));
+    await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("offline");
+    expect(screen.getByRole("button", { name: "Remove rome" })).toBeTruthy();
   });
 
   it("keeps the main chat's name, and changes nothing for someone who may not", async () => {

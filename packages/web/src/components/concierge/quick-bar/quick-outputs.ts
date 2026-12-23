@@ -1,11 +1,8 @@
 import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
-import { outputTypeOf } from "@/components/chat/outputs/OutputsPanel";
+import { fileKindOf, outputTypeOf } from "@/components/chat/outputs/OutputsPanel";
 
 const OUTPUTS_SHOWN = 5;
 const IMAGES_PER_SOURCE = 2;
-
-/** Working files `outputTypeOf` does not call code: logs, dotfiles and files with no extension. */
-const WORKING_FILE = /^\.?[^.]+$|\.(log|jsonl)$/i;
 
 /**
  * The latest outputs made for a person to open: nothing in memory, nothing
@@ -32,5 +29,12 @@ function isForPeople(output: ChatOutputDto): boolean {
   if ([output.link, ...(output.links ?? [])].some((link) => link?.startsWith("/memory/"))) {
     return false;
   }
-  return outputTypeOf(output) !== "code" && !WORKING_FILE.test(output.name);
+  // Text that is no document, table or page: source, configuration, a log, or
+  // a file with no extension.
+  const type = outputTypeOf(output);
+  return (
+    type !== "code" &&
+    !(type === "file" && fileKindOf(output) === "text") &&
+    !output.name.startsWith(".")
+  );
 }

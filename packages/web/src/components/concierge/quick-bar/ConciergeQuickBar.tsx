@@ -191,7 +191,7 @@ function QuickChip({
       aria-label={label}
       title={label}
       className={cn(
-        "touch-target inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-8 px-2 text-aux text-muted-foreground outline-none outline-1 outline-transparent transition-colors select-none hover:bg-surface-hover hover:text-foreground focus-visible:outline-solid focus-visible:outline-ring/50 data-[state=open]:bg-surface-hover data-[state=open]:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0",
+        "touch-target inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-8 px-2 text-aux text-muted-foreground outline-none outline-1 outline-transparent transition-colors select-none hover:bg-surface-hover hover:text-foreground focus-visible:outline-solid focus-visible:outline-ring/50 data-[state=open]:bg-surface-hover data-[state=open]:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0",
         className,
       )}
       {...props}
@@ -200,7 +200,7 @@ function QuickChip({
       <span className={cn("min-w-0 truncate", iconOnlyWhenNarrow && "hidden @md:inline")}>
         {text}
       </span>
-      {chevron ? <ChevronDown aria-hidden className="-ml-0.5 hidden opacity-60 @md:block" /> : null}
+      {chevron ? <ChevronDown aria-hidden className="hidden opacity-60 @md:block" /> : null}
     </button>
   );
 }

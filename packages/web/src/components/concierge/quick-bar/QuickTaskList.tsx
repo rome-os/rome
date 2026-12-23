@@ -51,7 +51,7 @@ export function QuickTaskList({
                 }
                 onNavigate();
               }}
-              className="touch-row flex min-w-0 items-center gap-3 rounded-8 px-2 py-1.5 outline-none outline-1 -outline-offset-1 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50"
+              className="touch-row flex min-w-0 items-center gap-3 rounded-8 px-2 py-2 outline-none outline-1 -outline-offset-1 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50"
             >
               <span className="flex shrink-0">
                 <TaskGlyph status={status} />

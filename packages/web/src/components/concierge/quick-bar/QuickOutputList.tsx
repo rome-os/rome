@@ -50,7 +50,7 @@ export function QuickOutputList({
               type="button"
               title={output.name}
               onClick={() => onOpen(output.id)}
-              className="touch-row flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-8 px-2 py-1.5 text-left outline-none outline-1 -outline-offset-1 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50"
+              className="touch-row flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-8 px-2 py-2 text-left outline-none outline-1 -outline-offset-1 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50"
             >
               <OutputIcon key={output.thumbnailUrl ?? output.id} output={output} type={type} />
               <span className="min-w-0 flex-1">

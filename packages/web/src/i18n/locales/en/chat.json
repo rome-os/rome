@@ -232,8 +232,7 @@
       "noTasks": "Nothing waiting for you, running or due later.",
       "otherOutputs": "Only working files so far. See them in All outputs.",
       "saving": "Saving…",
-      "saved": "Saved",
-      "foldersChanged": "Someone else changed the folders, so yours weren't saved. Here is the list as it is now."
+      "saved": "Saved"
     }
   },
   "reply": {
