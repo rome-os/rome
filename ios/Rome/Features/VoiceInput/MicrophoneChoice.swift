@@ -75,6 +75,16 @@ struct MicrophoneChoice {
         try session.setCategory(.record, mode: .default, options: [.allowBluetooth])
     }
 
+    /// Ends what `prepare` set up, once capture has stopped: deactivates the
+    /// session, so other apps' audio resumes, and puts back the category the
+    /// app launches with. A session left on `.record` has no output, so on a
+    /// phone a video's play button does nothing.
+    @MainActor
+    static func release(_ session: AVAudioSession = .sharedInstance()) {
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setCategory(.soloAmbient, mode: .default, options: [])
+    }
+
     /// The microphones iOS can record from now. Leaves the session as it
     /// found it, so that showing the list changes no other audio.
     @MainActor
