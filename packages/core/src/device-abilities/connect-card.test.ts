@@ -6,10 +6,11 @@ import {
   connectCardRequest,
   connectCardUiFromProps,
   type ConnectServiceSources,
-  parseConnectServiceInput,
 } from "../core/connect-service-tool.js";
-import type { DeviceConnection } from "../devices/repository.js";
-import { type DeviceKind, deviceKinds } from "./connect-card.js";
+import type { Ability, Device } from "../devices/devices.js";
+import { deviceKinds } from "./connect-card.js";
+
+const phone = (id: string, ...abilities: Ability[]): Device => ({ id, name: "iPhone", abilities });
 
 /** What `connect_service` hands back for `kind`, where a card shows or not. */
 async function toolOutput(
@@ -23,74 +24,66 @@ async function toolOutput(
 }
 
 /** The same for a device kind, in the guardian's `language`. */
-function deviceOutput(device: DeviceKind, widgetsShow: boolean, language?: string | null) {
-  return toolOutput(device.kind, widgetsShow, {
-    devices: [device],
+function deviceOutput(ability: Ability, widgetsShow: boolean, language?: string | null) {
+  return toolOutput(ability.id, widgetsShow, {
+    devices: async () => [phone("dev-1", ability)],
     language: async () => language ?? null,
   });
 }
 
 describe("connect_service for a device kind", () => {
-  const row = (
-    deviceId: string,
-    capability: string,
-    title: string,
-    state: DeviceConnection["state"] = "off",
-  ) => ({ device: { id: deviceId, name: "iPhone" }, capability, title, state }) as DeviceConnection;
+  const ability = (id: string, title: string, on = false, summary?: string): Ability => ({
+    id,
+    title,
+    on,
+    ...(summary ? { summary } : {}),
+  });
 
-  it("takes its device kinds from what devices reported, each once at its best state, never an OAuth kind's name", () => {
-    expect(
-      deviceKinds([
-        row("dev-1", "apple_health", "Apple Health", "off"),
-        row("dev-2", "apple_health", "Apple Health", "working"),
-        row("dev-1", "device", "Device", "broken"),
-        row("dev-1", "github", "Not GitHub"),
-      ]),
-    ).toEqual([
-      { kind: "apple_health", label: "Apple Health", state: "working", device: "iPhone" },
-      { kind: "device", label: "Device", state: "broken", device: "iPhone" },
+  it("takes its device kinds from what devices reported, each once, never an OAuth kind's name", () => {
+    const kinds = deviceKinds([
+      phone(
+        "dev-1",
+        ability("apple_health", "Apple Health"),
+        ability("sketchpad", "Sketchpad"),
+        ability("github", "Not GitHub"),
+      ),
+      phone("dev-2", ability("apple_health", "Apple Health", true)),
+    ]);
+    expect(kinds.map(({ kind, label }) => [kind, label])).toEqual([
+      ["apple_health", "Apple Health"],
+      ["sketchpad", "Sketchpad"],
     ]);
   });
 
-  it("keeps a kind's summary when the devices that report it change state", () => {
-    const summarized = (
-      deviceId: string,
-      summary: string,
-      state: DeviceConnection["state"],
-    ): DeviceConnection => ({ ...row(deviceId, "device", "Device", state), summary });
-    const summaryOf = (first: DeviceConnection["state"], second: DeviceConnection["state"]) =>
-      deviceKinds([
-        summarized("dev-1", "Reads this phone's battery.", first),
-        summarized("dev-2", "Reads this phone's battery and network.", second),
-      ])[0]?.summary;
-    expect(summaryOf("off", "working")).toBe("Reads this phone's battery.");
-    expect(summaryOf("working", "off")).toBe("Reads this phone's battery.");
+  it("keeps a kind's words when devices turn it on or off, or are listed in another order", () => {
+    const summaryOf = (first: boolean, second: boolean) => {
+      const devices = [
+        phone("dev-1", ability("device", "Device", first)),
+        phone("dev-2", ability("device", "Device", second, "Reads this phone's battery.")),
+        phone("dev-3", ability("device", "Device", true, "Reads this phone's network.")),
+      ];
+      return [devices, [...devices].reverse()].map((list) => deviceKinds(list)[0]?.summary);
+    };
+    const words = "Reads this phone's battery.";
+    expect(summaryOf(true, false)).toEqual([words, words]);
+    expect(summaryOf(false, true)).toEqual([words, words]);
   });
 
-  it("takes a later device's summary when the first reported none, whatever their states", () => {
-    const summaryOf = (first: DeviceConnection["state"], second: DeviceConnection["state"]) =>
-      deviceKinds([
-        row("dev-1", "device", "Device", first),
-        { ...row("dev-2", "device", "Device", second), summary: "Reads this phone's battery." },
-      ])[0]?.summary;
-    expect(summaryOf("working", "off")).toBe("Reads this phone's battery.");
-    expect(summaryOf("off", "working")).toBe("Reads this phone's battery.");
-  });
-
-  it("parses a reported device kind, and lists it among the kinds when refusing", () => {
-    const devices = [{ kind: "apple_health", label: "Apple Health" }];
-    expect(parseConnectServiceInput({ kind: "apple_health" }, devices)).toEqual({
-      ok: true,
-      kind: "apple_health",
-      device: devices[0],
+  it("takes a device kind by its id or name, and lists it among the kinds when refusing", async () => {
+    const devices = async () => [phone("dev-1", ability("apple_health", "Apple Health"))];
+    for (const kind of ["apple_health", "apple health"])
+      expect(await connectCardRequest({ kind }, { devices })).toMatchObject({
+        status: "card",
+        props: { kind: "apple_health" },
+      });
+    expect(await connectCardRequest({ kind: "location" }, { devices })).toEqual({
+      status: "refused",
+      error: expect.stringContaining('"apple_health"'),
     });
-    const refused = parseConnectServiceInput({ kind: "location" }, devices);
-    expect(refused.ok).toBe(false);
-    expect(!refused.ok && refused.error).toContain('"apple_health"');
   });
 
   it("shows a card every reader can draw, whose events say the kind is a device's", async () => {
-    const device = { kind: "apple_health", label: "Apple Health" };
+    const device = ability("apple_health", "Apple Health");
     expect(await deviceOutput(device, true)).toMatchObject({
       pendingInteraction: true,
       render: {
@@ -126,8 +119,9 @@ describe("connect_service for a device kind", () => {
 
   it("words the card as the capability's page does, in the guardian's language where the device has it", async () => {
     const device = {
-      kind: "apple_calendar",
-      label: "Calendar",
+      id: "apple_calendar",
+      title: "Calendar",
+      on: false,
       icon: "calendar",
       summary: "Your Rome reads your calendars.",
       labels: {

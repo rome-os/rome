@@ -9,13 +9,15 @@ import {
   kindCardUiFromProps,
   type KindSources,
 } from "../connections/connect-card.js";
-import { connectCardLabel, type OAuthProvider } from "../connections/oauth/oauth-providers.js";
+import { connectCardLabel } from "../connections/oauth/oauth-providers.js";
 import {
   deviceCardRequest,
   deviceCardUiFromProps,
   type DeviceKind,
-  type DeviceKindState,
+  deviceKinds,
+  devicesWithOn,
 } from "../device-abilities/connect-card.js";
+import type { Device } from "../devices/devices.js";
 
 /** The tool's name: the one way an agent asks the guardian to connect something. */
 export const CONNECT_SERVICE_TOOL = "connect_service";
@@ -53,57 +55,47 @@ export function kindDescription(devices: readonly DeviceKind[], more = ""): stri
 
 /** What `connect_service` reads to answer one call. */
 export interface ConnectServiceSources extends KindSources {
-  /** The device kinds devices reported. */
-  devices?: readonly DeviceKind[];
-  /** How a device kind stands for the turn that asks, on its asking device alone when it has one. */
-  deviceState?: (kind: string) => DeviceKindState | undefined;
+  /** The guardian's devices, read when a call names no kind Rome connects itself. */
+  devices?: () => Promise<readonly Device[]>;
+  /** The device the guardian asks from. A device kind is then checked on it alone. */
+  askingDeviceId?: () => string | undefined;
   /** The guardian's language, which a device card's words follow. */
   language?: () => Promise<string | null>;
 }
 
-/**
- * The kind `connect_service` was asked for, or why it can't connect it: one
- * Rome connects itself, or a device kind, by its id or name in any case.
- */
-export function parseConnectServiceInput(
-  input: unknown,
-  devices: readonly DeviceKind[] = [],
-):
-  | { ok: true; kind: OAuthProvider; device?: undefined }
-  | { ok: true; kind: string; device: DeviceKind }
-  | { ok: false; error: string } {
-  const raw = (input as { kind?: unknown } | null)?.kind;
-  const name = typeof raw === "string" ? raw : "";
-  const exact = devices.find((d) => d.kind === name);
-  if (exact) return { ok: true, kind: exact.kind, device: exact };
-  const kind = connectableKindNamed(name);
-  if (kind) return { ok: true, kind };
-  const wanted = name.trim().toLowerCase();
-  const device =
-    wanted &&
-    devices.find((d) => d.kind.toLowerCase() === wanted || d.label.toLowerCase() === wanted);
-  if (device) return { ok: true, kind: device.kind, device };
-  const all = [...connectableKinds(), ...devices.map((d) => d.kind)];
-  return { ok: false, error: `kind must be one of ${all.map((k) => `"${k}"`).join(", ")}.` };
-}
-
-/** The connect card for the kind `input` names, or why there is none. */
+/** The connect card for the kind `input` names, by its id or name in any case,
+ *  or why there is none. */
 export async function connectCardRequest(
   input: unknown,
   sources: ConnectServiceSources,
 ): Promise<ConnectCardRequest> {
-  const parsed = parseConnectServiceInput(input, sources.devices);
-  if (!parsed.ok) return { status: "refused", error: parsed.error };
-  if (!parsed.device) return kindCardRequest(parsed.kind, sources);
-  // A device kind that already works needs no card: read as it stands now.
-  const now = sources.deviceState?.(parsed.kind);
-  if (now?.state === "working") {
+  const raw = (input as { kind?: unknown } | null)?.kind;
+  const name = typeof raw === "string" ? raw : "";
+  const own = connectableKindNamed(name);
+  if (own) return kindCardRequest(own, sources);
+
+  const devices = (await sources.devices?.()) ?? [];
+  const kinds = deviceKinds(devices);
+  const wanted = name.trim().toLowerCase();
+  const device =
+    kinds.find(({ kind }) => kind === name) ??
+    kinds.find(({ kind, label }) => [kind.toLowerCase(), label.toLowerCase()].includes(wanted));
+  if (!device) {
+    const all = [...connectableKinds(), ...kinds.map(({ kind }) => kind)];
     return {
-      status: "answer",
-      message: `${parsed.device.label} is already connected${now.device ? ` on ${now.device}` : ""}. Go ahead; no card shown.`,
+      status: "refused",
+      error: `kind must be one of ${all.map((kind) => `"${kind}"`).join(", ")}.`,
     };
   }
-  return deviceCardRequest(parsed.device, now?.askingDeviceId, await sources.language?.());
+  const askingDeviceId = sources.askingDeviceId?.();
+  const on = devicesWithOn(devices, device.kind, askingDeviceId);
+  if (on.length > 0) {
+    return {
+      status: "answer",
+      message: `${device.label} is already connected on ${on.join(", ")}. Go ahead; no card shown.`,
+    };
+  }
+  return deviceCardRequest(device, askingDeviceId, await sources.language?.());
 }
 
 /** The connect card described as data, for the kind a stored card's props
@@ -141,11 +133,12 @@ export function deviceConnect(
   widgetsShow: boolean,
 ): (kind: string) => Promise<RomeToolResult | null> {
   return async (kind) => {
+    if (connectableKindNamed(kind)) return null;
     // Only a device kind's own id: a name such as "Calendar" may be a
     // connector toolkit's too, which the session's own tool connects.
-    const parsed = parseConnectServiceInput({ kind }, sources.devices ?? []);
-    if (!parsed.ok || !parsed.device || parsed.device.kind !== kind) return null;
-    return connectServiceCall({ kind: parsed.kind }, sources, widgetsShow);
+    const devices = (await sources.devices?.()) ?? [];
+    if (!deviceKinds(devices).some((device) => device.kind === kind)) return null;
+    return connectServiceCall({ kind }, { ...sources, devices: async () => devices }, widgetsShow);
   };
 }
 
@@ -158,21 +151,26 @@ export function deviceConnect(
  * tools carry `connect_service` (the Concierge's) gets none here.
  */
 export function connectServiceTools(
-  input: { widgets: WidgetDrawing; hasSpeaker: boolean } & ConnectServiceSources,
+  input: {
+    widgets: WidgetDrawing;
+    hasSpeaker: boolean;
+    /** The device kinds the description names. */
+    describedKinds?: readonly DeviceKind[];
+  } & ConnectServiceSources,
 ): RomeTool[] {
   const widgetsShow = input.widgets === "card";
-  const devices = input.devices ?? [];
+  const described = input.describedKinds ?? [];
   return [
     {
       name: CONNECT_SERVICE_TOOL,
       formerNames: CONNECT_SERVICE_FORMER_NAMES,
       endsTurn: widgetsShow,
-      description: `Ask the guardian to connect an account of a kind Rome connects itself, such as GitHub, Gmail or Shopify, or a capability of one of their devices, such as Apple Health on an iPhone, through a card in the chat. Call it when a task needs one of these that the \`<connections>\` header does not show as connected, or a call answers \`connection_required\` with \`connect\` \`connect_service\`. It answers at once, with no card, when the kind already works. The card opens the provider's authorization page, or the device's own flow; whether the guardian connected it or dismissed the card comes back as the next turn. Never show the card again for a kind whose card the guardian just answered. Where no card shows, ask the guardian to connect it in Settings › Connections.${devices.length > 0 ? ` ${NOT_A_DEVICE}` : ""}`,
+      description: `Ask the guardian to connect an account of a kind Rome connects itself, such as GitHub, Gmail or Shopify, or a capability of one of their devices, such as Apple Health on an iPhone, through a card in the chat. Call it when a task needs one of these that the \`<connections>\` header does not show as connected, or a call answers \`connection_required\` with \`connect\` \`connect_service\`. It answers at once, with no card, when the kind already works. The card opens the provider's authorization page, or the device's own flow; whether the guardian connected it or dismissed the card comes back as the next turn. Never show the card again for a kind whose card the guardian just answered. Where no card shows, ask the guardian to connect it in Settings › Connections.${described.length > 0 ? ` ${NOT_A_DEVICE}` : ""}`,
       inputSchema: {
         type: "object",
         required: ["kind"],
         properties: {
-          kind: { type: "string", description: kindDescription(devices) },
+          kind: { type: "string", description: kindDescription(described) },
         },
       },
       handler: async (args) => {

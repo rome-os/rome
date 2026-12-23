@@ -5,7 +5,6 @@ import {
   connectCardRequest,
   connectCardUiFromProps,
   type ConnectServiceSources,
-  parseConnectServiceInput,
 } from "./connect-service-tool.js";
 
 /** What `connect_service` hands back for `kind`, where a card shows or not. */
@@ -71,23 +70,29 @@ describe("connect_service for a kind Rome connects itself", () => {
     expect(noCard).toContain("connect GitHub in Settings › Connections");
   });
 
-  it("refuses a kind Rome does not connect itself", () => {
-    expect(parseConnectServiceInput({ kind: "notion" })).toMatchObject({ ok: false });
-    expect(parseConnectServiceInput({ kind: "github" })).toEqual({ ok: true, kind: "github" });
+  /** The kind a call for `kind` connects, or "refused". No device is asked. */
+  const connects = async (kind: string) => {
+    const devices = async () => {
+      throw new Error("read the devices");
+    };
+    const request = await connectCardRequest({ kind }, { devices });
+    return request.status === "card" ? request.props.kind : request.status;
+  };
+
+  it("refuses a kind Rome does not connect itself", async () => {
+    expect(await connectCardRequest({ kind: "notion" }, {})).toMatchObject({ status: "refused" });
+    expect(await connects("github")).toBe("github_app");
   });
 
-  it("takes a kind by its card's name or its connector toolkit, in any case", () => {
+  it("takes a kind by its card's name or its connector toolkit, in any case", async () => {
     rs.stubEnv("SHOW_MICROSOFT_OAUTH", "1");
-    expect(parseConnectServiceInput({ kind: "Outlook" })).toEqual({ ok: true, kind: "microsoft" });
-    expect(parseConnectServiceInput({ kind: "outlook" })).toEqual({ ok: true, kind: "microsoft" });
+    expect(await connects("Outlook")).toBe("microsoft");
+    expect(await connects("outlook")).toBe("microsoft");
     // GitHub's two connections share the name: the card picks one.
-    expect(parseConnectServiceInput({ kind: "GitHub" })).toEqual({ ok: true, kind: "github" });
-    expect(parseConnectServiceInput({ kind: "github_app" })).toEqual({
-      ok: true,
-      kind: "github_app",
-    });
+    rs.stubEnv("SHOW_GITHUB_APP_OAUTH", "false");
+    expect(await connects("GitHub")).toBe("github");
     // A toolkit for a kind this Rome does not offer names nothing.
     rs.stubEnv("SHOW_GOOGLE_OAUTH", "");
-    expect(parseConnectServiceInput({ kind: "gmail" })).toMatchObject({ ok: false });
+    expect(await connectCardRequest({ kind: "gmail" }, {})).toMatchObject({ status: "refused" });
   });
 });

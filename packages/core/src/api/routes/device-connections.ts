@@ -16,6 +16,8 @@ const log = createLogger("device-connections");
 
 export interface DeviceConnectionRoutesDeps {
   deviceConnections: DeviceConnectionsRepository;
+  /** Called once a report is stored. */
+  deviceReported?: () => void;
   /** What Rome posts once a capability is connected. Absent, nothing. */
   connectionIntros?: Pick<ConnectionIntros, "connected">;
   /** The guardian's language, which a capability's name is read in. */
@@ -72,6 +74,7 @@ export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
         .map((row) => row.capability),
     );
     const connections = deps.deviceConnections.report(parsed.data, now());
+    deps.deviceReported?.();
     const intros = deps.connectionIntros;
     if (intros) {
       const language = await deps.language?.().catch(() => null);

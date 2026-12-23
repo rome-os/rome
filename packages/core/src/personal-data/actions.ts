@@ -1,24 +1,25 @@
 // `core:personal_data_catalog` and `core:personal_data_query`: how an Agent reads user
 // data. Contract: docs/personal-data.md#agent-access.
 
+import { Effect } from "effect";
 import { GUARDIAN_OWN_REFUSED, type GuardianOwnGate } from "../apps/actions/agent-tool.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { ActionRegistry } from "../apps/actions/types.js";
-import { type LiveTurn } from "../connections/device/live-route.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
+import type { Devices } from "../devices/devices.js";
 import { queryInputSchema } from "./domain/query.js";
 import { queryPersonalData } from "./read.js";
 import type { PersonalDataRepository } from "./repository.js";
-import { type ConnectionLookup, connectionPointer, NO_CONNECTIONS } from "./connection-pointer.js";
+import { connectionPointer, withNextStep } from "./connection-pointer.js";
 import { sourceSpec, PERSONAL_DATA_SOURCES } from "./sources/index.js";
 
 export const PERSONAL_DATA_CATALOG_ACTION = "core:personal_data_catalog";
 export const PERSONAL_DATA_QUERY_ACTION = "core:personal_data_query";
 
 const CONNECTION =
-  "Where the stored data does not cover the window, the reply's connection names the device " +
-  "connection that reads the rest live, with its state, or not_connected, and a next step to " +
-  "take in the same reply.";
+  "Where the stored data does not cover the window, the reply's connection names the devices " +
+  "that read the rest live, with its state, or not_connected, and a next step to take in the " +
+  "same reply.";
 
 // Data can be deleted or change between turns, and a number from earlier in
 // the chat reads as current when it is not.
@@ -31,17 +32,15 @@ export interface PersonalDataActionDeps {
   personalData: PersonalDataRepository;
   /** The guardian's time zone, the default zone of a query. */
   guardianTimeZone: () => Promise<string>;
-  /** The device connections, which a source's pointer names. */
-  connections?: ConnectionLookup;
+  /** The guardian's devices, which a source's pointer names. */
+  devices: Pick<Devices, "list">;
   /** Whether a turn may reach the guardian's personal data (app-host/caller-notify.ts). */
   guardianOwn: GuardianOwnGate;
   now?: () => number;
 }
 
-/** The running turn as a live read needs it: the device the guardian asks from. */
-function liveTurn(): LiveTurn {
-  return { askingDeviceId: askingDeviceOf(actionExecutionContext.getStore()?.channelContext) };
-}
+/** The device the guardian asks from in the running turn. */
+const askingDevice = () => askingDeviceOf(actionExecutionContext.getStore()?.channelContext);
 
 export function registerPersonalDataActions(
   actions: Pick<ActionRegistry, "register">,
@@ -49,7 +48,7 @@ export function registerPersonalDataActions(
 ): void {
   const now = deps.now ?? Date.now;
   const forTheGuardian = () => deps.guardianOwn(actionExecutionContext.getStore() ?? {});
-  const connections = deps.connections ?? NO_CONNECTIONS;
+  const listDevices = () => Effect.runPromise(deps.devices.list());
   actions.register({
     config: {
       name: PERSONAL_DATA_CATALOG_ACTION,
@@ -58,7 +57,7 @@ export function registerPersonalDataActions(
         "List the guardian's personal data that their devices sync to Rome, such as Apple Health " +
         "or their phone's calendar: " +
         "each source, the device it comes from, when it last synced, each type with its unit, " +
-        "range and how far it is synced, and the device connection that reads the source live, " +
+        "range and how far it is synced, and the devices that read the source live, " +
         `with its state, or not_connected. Call it before ${PERSONAL_DATA_QUERY_ACTION}. ${CURRENT_ONLY}`,
       complexity: "simple",
       speed: "fast",
@@ -68,20 +67,21 @@ export function registerPersonalDataActions(
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
       if (!(await forTheGuardian())) return { status: "error", error: GUARDIAN_OWN_REFUSED };
-      const turn = liveTurn();
-      // The envelope's connectionId is no longer read: the connection layer
-      // chooses, by the asking device and the origin's install.
+      const asking = askingDevice();
+      const devices = await listDevices();
+      // The envelope's connectionId is not read: the devices' reports say
+      // which of them sync the source.
       const stored = deps.personalData.catalog().map(({ connectionId: _link, ...entry }) => ({
         ...entry,
-        connection: connectionPointer(entry.source, turn, connections, entry.origin.id),
+        connection: connectionPointer(entry.source, devices, asking),
       }));
       // A source no device has synced yet, but whose device reads it live,
       // as just after a connect: listed with no types, so the Agent reads live.
-      // Listed too when only the asking device lacks the connection: the
-      // pointer then names its kind, so the Agent can offer that device's card.
+      // Listed too when a device has it off: the pointer then names its kind,
+      // so the Agent can offer the card.
       const unsynced = PERSONAL_DATA_SOURCES.flatMap((spec) => {
         if (stored.some((entry) => entry.source === spec.source)) return [];
-        const connection = connectionPointer(spec.source, turn, connections);
+        const connection = connectionPointer(spec.source, devices, asking);
         if (connection.state === "not_connected" && !connection.kind) return [];
         return [{ source: spec.source, title: spec.title, note: spec.note, types: [], connection }];
       });
@@ -187,19 +187,15 @@ export function registerPersonalDataActions(
           error: `Unknown source "${input.data.source}". Sources: ${sourceNames.join(", ")}.`,
         };
       }
-      const answer = queryPersonalData(
-        deps.personalData,
-        source,
-        input.data,
-        {
-          tz: await deps.guardianTimeZone(),
-          now: now(),
-        },
-        connections,
-        liveTurn(),
-      );
+      const answer = queryPersonalData(deps.personalData, source, input.data, {
+        tz: await deps.guardianTimeZone(),
+        now: now(),
+      });
       if ("error" in answer) return { status: "error", error: answer.error };
-      return { status: "ok", data: answer };
+      const { gapMs, ...data } = answer;
+      if (gapMs === undefined) return { status: "ok", data };
+      const pointer = connectionPointer(source.source, await listDevices(), askingDevice());
+      return { status: "ok", data: { ...data, connection: withNextStep(pointer, gapMs) } };
     },
   });
 }

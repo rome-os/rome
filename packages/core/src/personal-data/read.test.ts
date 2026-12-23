@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { createTestDb, type TestDb } from "../test/db.js";
 import type { QueryInput } from "./domain/query.js";
 import { type QueryAnswer, queryPersonalData } from "./read.js";
-import type { ConnectionLookup } from "./connection-pointer.js";
 import { PersonalDataRepository } from "./repository.js";
 import { APPLE_HEALTH } from "./sources/apple-health.js";
 import { PERSONAL_DATA_SOURCES } from "./sources/index.js";
@@ -301,35 +300,11 @@ describe("queryPersonalData", () => {
     ).toMatchObject({ aggregate: "latest", value: 100 });
   });
 
-  it("reads a short window over a stale store live, and a fresh store from itself", () => {
-    const connections: ConnectionLookup = {
-      forSource: () => ({
-        id: "dev-1:apple_health",
-        kind: "apple_health",
-        title: "Apple Health",
-        device: { id: "dev-1", name: "iPhone" },
-        state: "working",
-        lastSeenAt: new Date(NOW).toISOString(),
-      }),
-    };
-    const lastHalfHour = () => {
-      const answer = queryPersonalData(
-        repo,
-        APPLE_HEALTH,
-        {
-          source: "apple_health",
-          type: "stepCount",
-          start: "2026-11-15T09:30",
-          end: "2026-11-15T10:00",
-        },
-        { tz: TZ, now: NOW },
-        connections,
-      );
-      if ("error" in answer) throw new Error(answer.error);
-      return answer.connection?.next ?? "";
-    };
+  it("says how far a short window's store lags, not how short the window is", () => {
+    const lag = () =>
+      query({ type: "stepCount", start: "2026-11-15T09:30", end: "2026-11-15T10:00" }).gapMs;
     // Synced three days ago: the window is short, the store is not current.
-    expect(lastHalfHour()).toContain('system:run_on_device and deviceId "dev-1"');
+    expect(lag()).toBeGreaterThan(2 * DAY);
     repo.ingest(
       APPLE_HEALTH,
       batch("fresh", {
@@ -337,7 +312,7 @@ describe("queryPersonalData", () => {
       }),
       NOW,
     );
-    expect(lastHalfHour()).toContain("under an hour behind");
+    expect(lag()).toBe(20 * 60 * 1000);
   });
 
   it("reads blood glucose as averaged buckets: hours recent, days older, and refuses a sample", () => {

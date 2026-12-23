@@ -36,8 +36,8 @@ import {
   connectServiceTools,
   deviceConnect,
 } from "./connect-service-tool.js";
-import type { DeviceKind, DeviceKindState } from "../device-abilities/connect-card.js";
-import type { LiveTurn } from "../connections/device/live-route.js";
+import { deviceKinds } from "../device-abilities/connect-card.js";
+import type { Device } from "../devices/devices.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { shareLocationTools } from "./share-location-tool.js";
 import { showCardTools } from "./show-card-tool.js";
@@ -70,10 +70,13 @@ export interface RomeToolPortsDeps {
   /** The zone a repeating `defer` of owner `ownerKey` fires in, and whether it
    *  follows the owner's zone. When absent, UTC. */
   repeatZone?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
-  /** The device kinds `connect_service` connects. When absent, none. */
-  deviceKinds?: () => readonly DeviceKind[];
-  /** How a device kind stands for a turn, on its asking device alone when it has one. */
-  deviceState?: (kind: string, turn: LiveTurn) => DeviceKindState | undefined;
+  /** The guardian's devices, whose abilities `connect_service` connects. When absent, none. */
+  devices?: {
+    /** As its description names them, read on every turn. */
+    described: () => Promise<readonly Device[]>;
+    /** As they are now, which may take seconds, read by a call. */
+    now: () => Promise<readonly Device[]>;
+  };
   /** The guardian's language (`en`, `zh-CN`, `zh-TW`), which a device connect card's words follow. */
   guardianLanguage?: () => Promise<string | null>;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
@@ -276,13 +279,13 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     async forTurn(turn, hasSpeaker) {
       // What `connect_service` reads, the Concierge's own included.
       const connectSources: ConnectServiceSources = {
-        devices: deps.deviceKinds?.(),
-        deviceState: (kind) =>
-          deps.deviceState?.(kind, { askingDeviceId: askingDeviceOf(turn.threadContext()) }),
+        devices: deps.devices?.now,
+        askingDeviceId: () => askingDeviceOf(turn.threadContext()),
         language: deps.guardianLanguage,
         connected: deps.connected,
         kindState: deps.kindState,
       };
+      const describedKinds = deviceKinds((await deps.devices?.described()) ?? []);
       // A turn with no speaker is a fork's, which serves its source's session
       // tools and runs only its own `propose_routine` (`forkSessionTools`).
       const context: SessionToolContext | undefined = hasSpeaker
@@ -300,7 +303,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             getTurnActor: () => turn.actor() as SessionActor | undefined,
             getTurnTier: turn.tier,
             connectDevice: deviceConnect(connectSources, turn.widgets === "card"),
-            connectDeviceKinds: connectSources.devices ?? [],
+            connectDeviceKinds: describedKinds,
             captureTaskInput: () => {
               if (turn.live?.() === false) throw new Error("Task input source is not live");
               const thread = turn.threadContext();
@@ -369,7 +372,12 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
         // through `connectDevice`) keeps that one, so there is one tool.
         ...(provided.some((tool) => tool.name === CONNECT_SERVICE_TOOL)
           ? []
-          : connectServiceTools({ widgets: turn.widgets, hasSpeaker, ...connectSources })),
+          : connectServiceTools({
+              widgets: turn.widgets,
+              hasSpeaker,
+              describedKinds,
+              ...connectSources,
+            })),
         ...shareLocationTools({
           turn,
           widgets: turn.widgets,

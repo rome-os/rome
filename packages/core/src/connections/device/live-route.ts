@@ -1,6 +1,6 @@
 // Which device connection answers a live read for a turn, and in what state.
-// The one place that chooses a device: a device run and the personal-data
-// pointer both ask here, so neither reads the device table. Concept:
+// The one place that chooses a device, for a device run and a pressed connect
+// card. Concept:
 // docs/design/connections.md.
 
 import type { DeviceConnection, DeviceConnectionsRepository } from "../../devices/repository.js";
@@ -45,23 +45,11 @@ export type LivePointer =
       device?: { id: string };
     };
 
-export interface LiveRoutes {
-  /**
-   * The connection that reads a personal-data source live for this turn: on
-   * the asking device only, else a working one that reported within 7 days,
-   * the install whose origin holds the data first.
-   */
-  forSource(feeds: string, turn: LiveTurn, prefer?: { originId?: string | null }): LivePointer;
-}
-
-/** Finds none: a store read with no device connections. */
-export const NO_LIVE_ROUTES: LiveRoutes = { forSource: () => notConnected() };
-
 export function createLiveRoutes(
   connections: Pick<DeviceConnectionsRepository, "list">,
   now: () => number = Date.now,
-): LiveRoutes & {
-  /** The connection of one capability for this turn, as a connect card checks it. */
+): {
+  /** The connection of one capability for this turn, as a pressed connect card checks it. */
   forKind(kind: string, turn: LiveTurn): LivePointer;
   /** The connection for one operation, as a device run runs it. */
   forOperation(
@@ -70,11 +58,6 @@ export function createLiveRoutes(
   ): { connection: DeviceConnection; pointer: LivePointer } | { pointer: LivePointer };
 } {
   return {
-    forSource(feeds, turn, prefer) {
-      const all = connections.list().filter((c) => c.feeds === feeds);
-      const chosen = choose(all, turn, now(), prefer?.originId ?? undefined);
-      return chosen ? pointerOf(chosen, now()) : notConnected(all[0]?.capability, turn);
-    },
     forKind(kind, turn) {
       const all = connections.list().filter((c) => c.capability === kind);
       const chosen = choose(all, turn, now());
@@ -104,25 +87,17 @@ const RANK = { working: 0, off: 1, broken: 2 } as const;
 /**
  * The asking device's connection, whatever its state, and never another
  * device's. Without one: among those that reported within 7 days, a working
- * one first, the install that holds `originId`'s data first, then the one
- * heard from last.
+ * one first, then the one heard from last.
  */
 function choose(
   candidates: DeviceConnection[],
   turn: LiveTurn,
   now: number,
-  originId?: string,
 ): DeviceConnection | undefined {
   if (turn.askingDeviceId) return candidates.find((c) => c.device.id === turn.askingDeviceId);
   return candidates
     .filter((c) => !isStale(c, now))
-    .sort(
-      (a, b) =>
-        RANK[a.state] - RANK[b.state] ||
-        Number(b.originId === originId && originId !== undefined) -
-          Number(a.originId === originId && originId !== undefined) ||
-        b.lastSeenAt.localeCompare(a.lastSeenAt),
-    )[0];
+    .sort((a, b) => RANK[a.state] - RANK[b.state] || b.lastSeenAt.localeCompare(a.lastSeenAt))[0];
 }
 
 export function isStale(connection: Pick<DeviceConnection, "lastSeenAt">, now: number): boolean {

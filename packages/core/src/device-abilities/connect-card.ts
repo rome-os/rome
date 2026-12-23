@@ -4,48 +4,20 @@
 import { WIDGET_UI_ICONS, type WidgetUi, type WidgetUiIcon } from "@rome-os/app-runtime";
 import { promptCardUi } from "@rome/api-types/prompt-card";
 import { cardShown, type ConnectCardAnswer } from "../connections/connect-card.js";
-import type { LivePointer, LiveTurn } from "../connections/device/live-route.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
-import type { DeviceLabel } from "../devices/report.js";
-import type { DeviceConnection } from "../devices/repository.js";
+import type { Ability, AbilityText, Device } from "../devices/devices.js";
+import { devicesWith } from "./find.js";
 
-/** A device connection kind the card connects: a capability a device reported. */
-export interface DeviceKind {
+/** A device kind the card connects: an ability that a device reported. */
+export interface DeviceKind extends Omit<AbilityText, "title"> {
+  /** The ability's id. */
   kind: string;
+  /** Its title. */
   label: string;
-  /** What it lets Rome do, in English, as the device's page says. */
-  summary?: string;
-  /** Its name and summary by language, as the device has them. */
-  labels?: Record<string, DeviceLabel>;
+  /** Its title and summary by language, as the device has them. */
+  labels?: Ability["labels"];
   /** The icon the device names for it, such as `calendar`. */
   icon?: string;
-  /** How it stands now, the best of the devices that report it. */
-  state?: DeviceConnection["state"];
-  /** The device that reports it, by name, when one does. */
-  device?: string;
-}
-
-/**
- * How a device kind stands for one turn: the connection the live route
- * chooses, on the asking device alone when there is one.
- */
-export interface DeviceKindState {
-  state: DeviceConnection["state"] | "not_connected";
-  /** The device's name, when the connection has one. */
-  device?: string;
-  /** The device the guardian asks from, which the card then checks alone. */
-  askingDeviceId?: string;
-}
-
-/** A live route's pointer as `connect_service` reads it. */
-export function deviceKindState(pointer: LivePointer, turn: LiveTurn): DeviceKindState {
-  return {
-    state: pointer.state,
-    ...(pointer.state !== "not_connected" && pointer.device.name
-      ? { device: pointer.device.name }
-      : {}),
-    ...(turn.askingDeviceId ? { askingDeviceId: turn.askingDeviceId } : {}),
-  };
 }
 
 /** The path of the page that connects a device kind; the phone's app opens its own flow there. */
@@ -54,7 +26,7 @@ export function deviceConnectPath(kind: string): string {
 }
 
 /**
- * The card for a device kind, in the words of the capability's own page: its
+ * The card for a device kind, in the words of the ability's own page: its
  * icon, name and what it lets Rome do, as the device declared them, and Rome's
  * own strings for the buttons, which each reader shows in the guardian's
  * language. Built as the share-location card is, so the two read as one
@@ -63,7 +35,7 @@ export function deviceConnectPath(kind: string): string {
  * sends `check` itself when it ends, so the card offers no button for it, and
  * core takes that event without one (`CORE_UNSHOWN_EVENTS` in widget-events).
  */
-export function deviceConnectCardUi(kind: string, words: DeviceLabel, icon?: string): WidgetUi {
+export function deviceConnectCardUi(kind: string, words: AbilityText, icon?: string): WidgetUi {
   const context = { kind, device: true };
   return promptCardUi({
     ...(icon && isWidgetIcon(icon) ? { icon } : {}),
@@ -86,7 +58,7 @@ function isWidgetIcon(name: string): name is WidgetUiIcon {
  * Traditional Chinese reads the Simplified words before English, since devices
  * may not have Traditional ones.
  */
-export function deviceWords(device: DeviceKind, language?: string | null): DeviceLabel {
+export function deviceWords(device: DeviceKind, language?: string | null): AbilityText {
   const local =
     (language && device.labels?.[language]) ||
     (language === "zh-TW" ? device.labels?.["zh-CN"] : undefined);
@@ -101,47 +73,46 @@ export function deviceWords(device: DeviceKind, language?: string | null): Devic
 }
 
 /**
- * The device kinds the card connects: each capability a device reported,
- * once, under its title. A capability named as a kind Rome connects itself
- * is left out, so a kind always means one thing.
+ * The device kinds the card connects: each ability a device reported, on or
+ * off, once. An ability named as a kind Rome connects itself is left out, so a
+ * kind always means one thing. The words are the first ones reported in
+ * device-id order, so they stay the same when a device turns an ability on or off.
  */
-export function deviceKinds(connections: readonly DeviceConnection[]): DeviceKind[] {
-  const rank = { working: 0, off: 1, broken: 2 } as const;
+export function deviceKinds(devices: readonly Device[]): DeviceKind[] {
   const kinds = new Map<string, DeviceKind>();
-  // A kind's summary is the first one reported in device-id order, whatever
-  // each connection's state, so `connect_service`'s description does not
-  // change when the devices' states do.
-  const summaries = new Map<string, string>();
-  for (const connection of connections) {
-    if (connection.summary && !summaries.has(connection.capability)) {
-      summaries.set(connection.capability, connection.summary);
+  for (const { abilities } of [...devices].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    for (const { id, title, summary, icon, labels } of abilities) {
+      if (isOAuthProvider(id)) continue;
+      const known = kinds.get(id);
+      kinds.set(id, {
+        kind: id,
+        label: known?.label ?? title,
+        summary: known?.summary ?? summary,
+        icon: known?.icon ?? icon,
+        labels: known?.labels ?? (labels && Object.keys(labels).length > 0 ? labels : undefined),
+      });
     }
   }
-  for (const connection of connections) {
-    if (isOAuthProvider(connection.capability)) continue;
-    const known = kinds.get(connection.capability);
-    if (known?.state && rank[known.state] <= rank[connection.state]) continue;
-    const summary = summaries.get(connection.capability);
-    kinds.set(connection.capability, {
-      kind: connection.capability,
-      label: known?.label ?? connection.title,
-      ...(summary ? { summary } : {}),
-      ...(connection.icon ? { icon: connection.icon } : {}),
-      ...(connection.labels && Object.keys(connection.labels).length > 0
-        ? { labels: connection.labels }
-        : {}),
-      state: connection.state,
-      ...(connection.device.name ? { device: connection.device.name } : {}),
-    });
-  }
   return [...kinds.values()];
+}
+
+/** The names of the devices that have the ability on: of the device the
+ *  guardian asks from alone, or of any without one. */
+export function devicesWithOn(
+  devices: readonly Device[],
+  kind: string,
+  askingDeviceId?: string,
+): string[] {
+  return devicesWith(devices, (ability) => ability.id === kind && ability.on)
+    .filter(({ device }) => !askingDeviceId || device.id === askingDeviceId)
+    .map(({ device }) => device.name);
 }
 
 /** The connect card for a device kind. Its Connect opens the device's page,
  *  which the device's own app turns into its flow. */
 export function deviceCardRequest(
   device: DeviceKind,
-  /** The device the guardian asks from: the card's checks read its connection alone. */
+  /** The device the guardian asks from: the card's checks read it alone. */
   askingDeviceId?: string,
   /** The guardian's language (`en`, `zh-CN`, `zh-TW`): the card's words follow it where the device has them. */
   language?: string | null,

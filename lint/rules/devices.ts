@@ -121,27 +121,6 @@ export const deviceCrossings: ListedCrossing[] = [
   ),
   {
     rule: "devices-used-by-interface",
-    from: "device-abilities/connect-card.ts",
-    to: "devices/report.ts",
-    ticket: STEP_1,
-    why: "The connect card shows a device's ability from the stored reports, until it reads Devices.",
-  },
-  {
-    rule: "devices-used-by-interface",
-    from: "device-abilities/connect-card.ts",
-    to: "devices/repository.ts",
-    ticket: STEP_1,
-    why: "The connect card shows a device's ability from the stored reports, until it reads Devices.",
-  },
-  {
-    rule: "devices-used-by-interface",
-    from: "device-abilities/connect-step.ts",
-    to: "devices/report.ts",
-    ticket: STEP_1,
-    why: "The step to turn an ability on reads its reported state, until every user of it reads Devices.",
-  },
-  {
-    rule: "devices-used-by-interface",
     from: "api/deps.ts",
     to: "devices/repository.ts",
     ticket: STEP_1,

@@ -8,6 +8,7 @@ import {
   taskInputActor,
   admitTaskInput,
 } from "../webchat/task-input-actor.js";
+import type { Device } from "../devices/devices.js";
 import type { SessionToolContext } from "./session-tools.js";
 import { romeToolPorts } from "./rome-tool-ports.js";
 
@@ -55,7 +56,7 @@ function turn(overrides: Partial<TurnFacts> = {}): TurnFacts {
 function ports(
   sessionTools = rs.fn(async () => []),
   taskOwner?: (taskId: string) => Promise<string | null>,
-  deviceKinds?: () => { kind: string; label: string }[],
+  devices?: readonly Device[],
 ) {
   const run = rs.fn(async () => ({ status: "ok" as const, data: { routineId: "r1" } }));
   const engine = { run } as unknown as ActionEngine;
@@ -66,7 +67,7 @@ function ports(
     webchatRepo: { getSession } as never,
     ...(taskOwner ? { taskOwner } : {}),
     sessionTools,
-    ...(deviceKinds ? { deviceKinds } : {}),
+    ...(devices ? { devices: { described: async () => devices, now: async () => devices } } : {}),
   });
   return { ...built, run, getSession, provided: sessionTools };
 }
@@ -393,10 +394,15 @@ describe("romeToolPorts sessionTools", () => {
 
   it("hands the session's own connect_service the device kinds' card", async () => {
     const provider = rs.fn(async (_context: SessionToolContext) => []);
-    const { sessionTools } = ports(provider, undefined, () => [
-      { kind: "apple_health", label: "Apple Health" },
+    const { sessionTools } = ports(provider, undefined, [
+      {
+        id: "dev-1",
+        name: "iPhone",
+        abilities: [{ id: "apple_health", title: "Apple Health", on: false }],
+      },
     ]);
     await sessionTools.forTurn(turn(), true);
+    expect(provider.mock.calls[0]![0].connectDeviceKinds).toMatchObject([{ kind: "apple_health" }]);
     const connectDevice = provider.mock.calls[0]![0].connectDevice!;
     expect(await connectDevice("github")).toBeNull();
     const shown = await connectDevice("apple_health");
