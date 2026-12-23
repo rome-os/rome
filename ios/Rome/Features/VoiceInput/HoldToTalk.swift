@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What letting go of a held microphone does with the words.
-enum HoldTarget: Equatable {
+enum ReleaseTarget: Equatable {
     case send, cancel, edit
 
     /// Where Cancel and Edit sit from the microphone's center, in points.
@@ -17,10 +17,10 @@ enum HoldTarget: Equatable {
     }
 
     /// The target of a finger that has moved `travel` from where it went down.
-    /// About 44 pt picks one, well short of its circle: up is Edit, up and to
-    /// the left is Cancel. Each edge gives 8 pt in favor of `current`, so a
-    /// finger resting on it does not flicker between two targets.
-    static func reached(by travel: CGSize, from current: HoldTarget) -> HoldTarget {
+    /// It leaves Send past 52 pt, well short of the circles: up is Edit, up and
+    /// to the left is Cancel. It is back on Send within 36 pt, so a finger
+    /// resting on an edge does not flicker between two targets.
+    static func reached(by travel: CGSize, from current: ReleaseTarget) -> ReleaseTarget {
         let slack: CGFloat = 8
         let distance = max(-travel.height, -travel.width * 0.8)
         guard distance > 44 + (current == .send ? slack : -slack) else { return .send }
@@ -35,13 +35,13 @@ enum HoldTarget: Equatable {
 final class HoldPress {
     enum Release: Equatable {
         case tap
-        case hold(HoldTarget)
+        case hold(ReleaseTarget)
     }
 
     static let delay: Duration = .milliseconds(400)
 
     /// Where letting go now would take the words; nil unless a hold is on.
-    private(set) var target: HoldTarget?
+    private(set) var target: ReleaseTarget?
     @ObservationIgnored let motion = HoldMotion()
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private var phase = Phase.up
@@ -82,13 +82,13 @@ final class HoldPress {
         guard phase == .down, let hold else { return }
         guard hold() else { return drop() }
         phase = .held
-        target = HoldTarget.reached(by: motion.travel, from: .send)
+        target = ReleaseTarget.reached(by: motion.travel, from: .send)
     }
 
     func move(to travel: CGSize) {
         motion.travel = travel
         guard phase == .held, let target else { return }
-        let next = HoldTarget.reached(by: travel, from: target)
+        let next = ReleaseTarget.reached(by: travel, from: target)
         // Assigning redraws the field, even when nothing changed.
         if next != target { self.target = next }
     }
@@ -96,14 +96,17 @@ final class HoldPress {
     /// The finger lifted, or the system took the touch: what it came to, nil
     /// when it was dropped. Starting the microphone can hold up the main
     /// thread for longer than the delay, and then the timer and the lift arrive
-    /// in either order, so the touch's own times decide.
+    /// in either order, so the touch's own times decide. A finger that slides
+    /// off before the delay takes the touch back, which drops the words.
     func end(at time: Date = .now) -> Release? {
         defer { finish(.up) }
         let stayed = Duration.seconds(time.timeIntervalSince(downAt)) >= delay
         if stayed { startHold() }
         switch phase {
         case .up, .dropped: return nil
-        case .down: return .tap
+        case .down:
+            let slidOff = hold != nil && ReleaseTarget.reached(by: motion.travel, from: .send) != .send
+            return slidOff ? .hold(.cancel) : .tap
         case .held: return stayed ? .hold(target ?? .send) : .tap
         }
     }
@@ -208,7 +211,7 @@ final class HoldMotion {
 
     /// Moves everything on to `now`. `still` (Reduce Motion) puts each thing
     /// where it belongs at once and never stretches the drop.
-    func advance(to now: Date, target: HoldTarget, still: Bool) {
+    func advance(to now: Date, target: ReleaseTarget, still: Bool) {
         // A stalled frame moves on by one short step instead of a leap.
         let elapsed = CGFloat(min(0.05, max(0, now.timeIntervalSince(drawnAt ?? now))))
         drawnAt = now
@@ -219,7 +222,7 @@ final class HoldMotion {
         for _ in 0..<steps { springs.each { $0.step(elapsed / CGFloat(steps)) } }
     }
 
-    private func aim(at target: HoldTarget, still: Bool) {
+    private func aim(at target: ReleaseTarget, still: Bool) {
         springs.size.target = 1
         springs.edit.target = 1
         springs.cancel.target = 1

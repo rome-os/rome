@@ -8,24 +8,24 @@ import UIKit
     // MARK: Where the finger is
 
     @Test func theFingerPicksATargetWellBeforeItsCircle() {
-        #expect(HoldTarget.reached(by: .zero, from: .send) == .send)
-        #expect(HoldTarget.reached(by: CGSize(width: 0, height: -45), from: .send) == .send)
-        #expect(HoldTarget.reached(by: CGSize(width: 0, height: -53), from: .send) == .edit)
-        #expect(HoldTarget.reached(by: CGSize(width: -60, height: -50), from: .send) == .cancel)
-        #expect(HoldTarget.reached(by: CGSize(width: -70, height: 0), from: .send) == .cancel)
+        #expect(ReleaseTarget.reached(by: .zero, from: .send) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 0, height: -45), from: .send) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 0, height: -53), from: .send) == .edit)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -60, height: -55), from: .send) == .cancel)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -70, height: 0), from: .send) == .cancel)
         // Down and to the right is no target.
-        #expect(HoldTarget.reached(by: CGSize(width: 90, height: 40), from: .send) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 90, height: 40), from: .send) == .send)
     }
 
     @Test func aFingerRestingOnAnEdgeKeepsItsTarget() {
         let edge = CGSize(width: 0, height: -44)
-        #expect(HoldTarget.reached(by: edge, from: .send) == .send)
-        #expect(HoldTarget.reached(by: edge, from: .edit) == .edit)
+        #expect(ReleaseTarget.reached(by: edge, from: .send) == .send)
+        #expect(ReleaseTarget.reached(by: edge, from: .edit) == .edit)
         let between = CGSize(width: -46, height: -80)
-        #expect(HoldTarget.reached(by: between, from: .edit) == .edit)
-        #expect(HoldTarget.reached(by: between, from: .cancel) == .cancel)
+        #expect(ReleaseTarget.reached(by: between, from: .edit) == .edit)
+        #expect(ReleaseTarget.reached(by: between, from: .cancel) == .cancel)
         // Back to the microphone sends again.
-        #expect(HoldTarget.reached(by: CGSize(width: -10, height: -10), from: .cancel) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -10, height: -10), from: .cancel) == .send)
     }
 
     // MARK: A tap or a hold
@@ -33,10 +33,22 @@ import UIKit
     @Test func aTouchLiftedBeforeTheDelayIsATap() {
         let press = HoldPress(delay: .seconds(60))
         press.begin { true }
-        press.move(to: CGSize(width: 0, height: -90))
+        press.move(to: CGSize(width: 5, height: -8))
         #expect(press.target == nil)
         #expect(press.end() == .tap)
         #expect(press.isUp)
+    }
+
+    /// Left listening, a swipe that starts on the microphone would record on.
+    @Test func slidingOffBeforeTheDelayTakesTheTouchBack() {
+        let press = HoldPress(delay: .seconds(60))
+        press.begin { true }
+        press.move(to: CGSize(width: 0, height: -90))
+        #expect(press.end() == .hold(.cancel))
+        // The stop tap keeps its words wherever the finger goes.
+        press.begin()
+        press.move(to: CGSize(width: 0, height: -90))
+        #expect(press.end() == .tap)
     }
 
     @Test func aTouchThatStaysIsAHoldAndEndsWhereTheFingerIs() async {
@@ -132,15 +144,16 @@ import UIKit
         let field = Field("Buy milk")
         let view = PastingTextView()
         field.handle.view = view
-        field.handle.caret = NSRange(location: 3, length: 0)
+        field.handle.caret = NSRange(location: 4, length: 4)
         let voice = field.listening()
-        view.text = "Buy some words milk"
-        field.text = "Buy some words milk"
+        view.text = "Buy some words"
+        field.text = "Buy some words"
         field.handle.caret = NSRange(location: 14, length: 0)
         voice.discard(service: field.service, chat: "chat", text: field.binding, handle: field.handle)
         #expect(field.text == "Buy milk")
         #expect(view.text == "Buy milk")
-        #expect(field.handle.caret == NSRange(location: 3, length: 0))
+        #expect(field.handle.caret == NSRange(location: 4, length: 4))
+        #expect(view.selectedRange == NSRange(location: 4, length: 4))
         #expect(voice.state == .idle)
         #expect(voice.notice == nil)
     }
@@ -168,8 +181,8 @@ import UIKit
         #expect(abs(motion.head.y + 40) < 0.5)
         #expect(HoldDrop.distance(motion.tail, .zero) < 0.5)
         settle(motion, .edit)
-        #expect(HoldDrop.distance(motion.head, HoldTarget.editSpot) < 0.5)
-        #expect(HoldDrop.distance(motion.tail, HoldTarget.editSpot) < 0.5)
+        #expect(HoldDrop.distance(motion.head, ReleaseTarget.editSpot) < 0.5)
+        #expect(HoldDrop.distance(motion.tail, ReleaseTarget.editSpot) < 0.5)
         motion.travel = .zero
         settle(motion, .send)
         #expect(HoldDrop.distance(motion.head, .zero) < 0.5)
@@ -182,7 +195,7 @@ import UIKit
         #expect(motion.head == CGPoint(x: 0, y: -40))
         #expect(motion.tail == motion.head)
         motion.advance(to: .now, target: .cancel, still: true)
-        #expect(motion.head == HoldTarget.cancelSpot)
+        #expect(motion.head == ReleaseTarget.cancelSpot)
     }
 
     @Test func theNeckJoinsTheCirclesUntilTheyAreTooFarApart() throws {
@@ -200,14 +213,14 @@ import UIKit
         motion.advance(to: .now, target: .cancel, still: true)
         let renderer = ImageRenderer(content: HoldDrop(motion: motion, target: .cancel).environment(\.colorScheme, .light))
         let image = try #require(renderer.cgImage)
-        let center = CGPoint(x: HoldDrop.size.width - HoldDrop.inset + HoldTarget.cancelSpot.x, y: HoldDrop.size.height - HoldDrop.inset + HoldTarget.cancelSpot.y)
+        let center = CGPoint(x: HoldDrop.size.width - HoldDrop.inset + ReleaseTarget.cancelSpot.x, y: HoldDrop.size.height - HoldDrop.inset + ReleaseTarget.cancelSpot.y)
         for offset in [CGPoint(x: -22, y: 0), CGPoint(x: 22, y: 0), CGPoint(x: 0, y: 22)] {
             let color = try pixel(of: image, at: CGPoint(x: center.x + offset.x, y: center.y + offset.y))
             #expect(zip(color, [0xCD, 0x48, 0x42]).allSatisfy { abs($0 - $1) < 8 }, "\(color)")
         }
     }
 
-    private func settle(_ motion: HoldMotion, _ target: HoldTarget) {
+    private func settle(_ motion: HoldMotion, _ target: ReleaseTarget) {
         let start = Date.now
         for frame in 0..<180 { motion.advance(to: start.addingTimeInterval(Double(frame) / 60), target: target, still: false) }
     }

@@ -311,6 +311,7 @@ final class VoiceInputController {
         finishListening()
         self.anchor = nil
         handle.view?.text = anchor.original
+        handle.view?.selectedRange = anchor.range
         handle.caret = anchor.range
         text.wrappedValue = anchor.original
         if let chat { service.stopped(in: chat, nil) }

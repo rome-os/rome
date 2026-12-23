@@ -8,7 +8,8 @@ struct VoiceInputButton: View {
     enum Touch {
         /// The finger is down, this far from where it went down.
         case at(CGSize, Date)
-        case lifted(Date)
+        /// The same at the last point, which `at` may not have reported.
+        case lifted(CGSize, Date)
         /// The system took the touch. Also comes after `lifted`, when it says nothing new.
         case cancelled
     }
@@ -44,7 +45,7 @@ struct VoiceInputButton: View {
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($touching) { _, touching, _ in touching = true }
                     .onChanged { onTouch(.at($0.translation, $0.time)) }
-                    .onEnded { onTouch(.lifted($0.time)) }
+                    .onEnded { onTouch(.lifted($0.translation, $0.time)) }
             )
             // `onEnded` never runs for a touch the system takes; this does.
             .onChange(of: touching) { _, now in if !now { onTouch(.cancelled) } }

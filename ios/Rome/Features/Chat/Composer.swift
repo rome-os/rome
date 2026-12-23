@@ -262,7 +262,7 @@ struct Composer: View {
                 if let target = press.target {
                     HoldStatus(target: target)
                         // Up to the Cancel circle.
-                        .frame(width: max(60, composerWidth - 18 - microphoneInset + HoldTarget.cancelSpot.x - 30), alignment: .leading)
+                        .frame(width: max(60, composerWidth - 18 - microphoneInset + ReleaseTarget.cancelSpot.x - 30), alignment: .leading)
                         .padding(.leading, 18)
                         .padding(.bottom, 102)
                         .transition(.opacity)
@@ -405,7 +405,11 @@ struct Composer: View {
         return sendWhenHeard
     }
 
-    private func sendWhenHeard() { stopAndSend(needsWords: false) }
+    private func sendWhenHeard() {
+        // During a hold, the finger decides what happens to the words.
+        guard !voice.holding else { return }
+        stopAndSend(needsWords: false)
+    }
 
     private func stopAndSend(needsWords: Bool) {
         tapDictated = false
@@ -463,7 +467,8 @@ struct Composer: View {
 
     private func stopByTap() {
         tapDictated = true
-        voice.stop()
+        // Send may take the microphone's place under the second tap of a double tap.
+        if slotRoom { voice.stop() } else { tapSlot(.listen) { voice.stop() } }
     }
 
     /// The microphone's touches. Listening starts as the finger goes down, so
@@ -473,7 +478,8 @@ struct Composer: View {
         case .at(let travel, let time):
             if press.isUp { pressed(at: time, voiceInput) }
             press.move(to: travel)
-        case .lifted(let time):
+        case .lifted(let travel, let time):
+            press.move(to: travel)
             guard let release = press.end(at: time) else { return }
             released(release, voiceInput)
         case .cancelled:
@@ -513,7 +519,7 @@ struct Composer: View {
             voice.holding = false
             if pressStops { stopByTap() } else if !voice.active { listen(voiceInput) }
         case .hold(let target):
-            HoldHint().learned()
+            if target != .cancel { HoldHint().learned() }
             switch target {
             case .send:
                 stopAndSend(needsWords: true)

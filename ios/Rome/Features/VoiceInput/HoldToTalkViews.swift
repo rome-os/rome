@@ -3,7 +3,7 @@ import SwiftUI
 /// What letting go does now, at the panel's left. It fades from one line to
 /// the next in place.
 struct HoldStatus: View {
-    let target: HoldTarget
+    let target: ReleaseTarget
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -58,7 +58,7 @@ struct HoldHintLine: View {
 /// what letting go does.
 struct HoldDrop: View {
     let motion: HoldMotion
-    let target: HoldTarget
+    let target: ReleaseTarget
 
     static let size = CGSize(width: 224, height: 200)
     /// The microphone's center from this view's right and bottom edges.
@@ -100,8 +100,8 @@ struct HoldDrop: View {
         let far = Self.distance(motion.head, motion.tail)
         let tail = Disc(center: motion.tail, radius: max(13, 25 - far * 0.13) * scale)
         for (spot, out, icon, name) in [
-            (HoldTarget.editSpot, motion.springs.edit.value, Symbol.editGray, Symbol.editName),
-            (HoldTarget.cancelSpot, motion.springs.cancel.value, Symbol.cancelGray, Symbol.cancelName),
+            (ReleaseTarget.editSpot, motion.springs.edit.value, Symbol.editGray, Symbol.editName),
+            (ReleaseTarget.cancelSpot, motion.springs.cancel.value, Symbol.cancelGray, Symbol.cancelName),
         ] {
             let circle = Disc(center: CGPoint(x: spot.x * out, y: spot.y * out), radius: Self.spotRadius * min(1.1, max(0, out)))
             context.fill(circle.path, with: .color(Palette.holdSpot))
