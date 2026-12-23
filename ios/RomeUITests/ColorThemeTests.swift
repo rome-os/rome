@@ -63,15 +63,14 @@ final class ColorThemeTests: XCTestCase {
         keep(app.screenshot(), "settings in \(name)")
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(theme.waitForNonExistence(timeout: 10), "Settings did not close")
-        let window = app.windows.firstMatch
-        func drawerShown() -> Bool { settings.exists && window.frame.contains(CGPoint(x: settings.frame.midX, y: settings.frame.midY)) }
+        // The drawer stays open beside the page; a tap on the page closes it.
+        let menu = app.buttons["Open navigation"].firstMatch
         let deadline = Date().addingTimeInterval(20)
-        while drawerShown(), Date() < deadline {
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
-                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
-            Thread.sleep(forTimeInterval: 1)
+        while menu.frame.minX > 100, Date() < deadline {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            Thread.sleep(forTimeInterval: 1.5)
         }
-        XCTAssertFalse(drawerShown(), "the drawer did not close")
+        XCTAssertLessThan(menu.frame.minX, 100, "the drawer did not close")
     }
 
     /// How many pixels on screen have each theme's accent.

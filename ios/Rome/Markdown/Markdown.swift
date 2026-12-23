@@ -477,6 +477,7 @@ enum MarkdownParser {
         for run in result.runs where run.link != nil {
             result[run.range].link = nil
             result[run.range].foregroundColor = nil
+            result[run.range].underlineStyle = Text.LineStyle?.none
         }
         return result
     }

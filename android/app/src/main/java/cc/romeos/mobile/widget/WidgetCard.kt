@@ -56,6 +56,7 @@ import androidx.core.net.toUri
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardReply
 import cc.romeos.mobile.ui.LocalStatusColors
+import cc.romeos.mobile.ui.linkStyle
 import cc.romeos.mobile.ui.surfaceColors
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
@@ -218,6 +219,7 @@ private class Draw(
                     text,
                     style = style,
                     color = if (href != null) MaterialTheme.colorScheme.tertiary else color,
+                    textDecoration = if (href != null) linkStyle(MaterialTheme.colorScheme.tertiary).textDecoration else null,
                     fontWeight = if (c.s("variant")?.startsWith("h") == true) FontWeight.SemiBold else null,
                 )
             }
