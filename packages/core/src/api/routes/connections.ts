@@ -56,7 +56,7 @@ import type {
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
-import { addByUrlOffered, kindOffered } from "../kinds-on-trial.js";
+import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -585,7 +585,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     return c.json({
       kinds: withAbout(kinds, language),
       connections,
-      ...(deps.addedServices && (await addByUrlOffered())
+      ...(deps.addedServices && (await remoteMcpOffered())
         ? { addByUrl: { start: "/api/connections/added" } }
         : {}),
     });
