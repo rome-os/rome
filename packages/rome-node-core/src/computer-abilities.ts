@@ -3,6 +3,7 @@
 // computer-use/host.ts.
 
 import { SESSION_API } from "./computer-use/protocol.js";
+import { TRANSFER_VERSION } from "./transfer.js";
 
 /** How the bytes of a tool travel. They are a file on the caller's disk, never
  *  part of the arguments or of the answer's text. */
@@ -175,7 +176,7 @@ const appWindows: ComputerAbility = {
     {
       name: "computer.getApps",
       description:
-        "Lists the running apps of the computer that have a window Rome can use, with each app's bundleId and each window's windowId and title. Start here to work in an app's window, then call computer.bind.",
+        "Lists the running apps of the computer that have a window Rome can use, with each app's bundleId and each window's windowId and title. Start here to work in an app's window, or with computer.bind when you know the bundleId. The list can miss a window. To open an app or a URL, run a program with exec.",
       readOnly: true,
       inputSchema: input({
         application: {
@@ -187,7 +188,7 @@ const appWindows: ComputerAbility = {
     {
       name: "computer.bind",
       description:
-        "Reserves one running app and opens a session on it. Answers with the session, the app's windows, and the Accessibility tree of each window asked for, in which each element has a number. A session ends after 3 minutes without a call: call computer.unbind as soon as you are done.",
+        "Reserves one running app and opens a session on it. Answers with the session, the app's windows, and the Accessibility tree of each window asked for, in which each element has a number. Pass the session to every later call on that app: read with computer.refresh, act with computer.act, and call computer.unbind as soon as you are done. A session outlives your turn, and ends after 3 minutes without a call. If the app only just opened and its tree is almost empty, wait a moment and call computer.refresh with full: true.",
       readOnly: false,
       inputSchema: input(
         {
@@ -207,7 +208,7 @@ const appWindows: ComputerAbility = {
     {
       name: "computer.observe",
       description:
-        "Changes which windows of a session are followed, and reads the ones that are new to it.",
+        "Changes which windows of a session are followed, and reads the ones that are new to it. A window that opens later is listed with observed: false: name it here with the others to follow it, or read it once with computer.refresh.",
       readOnly: true,
       inputSchema: input(
         {
@@ -220,7 +221,7 @@ const appWindows: ComputerAbility = {
     {
       name: "computer.refresh",
       description:
-        "Reads the windows of a session again: the followed ones, or the one named. A followed window's tree can come as changes to the last one: ~ marks a changed line and + a new one. Element numbers last 15 seconds, so read again before acting on older ones.",
+        "Reads the windows of a session again: the followed ones, or the one named. The tree of a followed window can come as a diff to the last one: ~ marks a changed line, + a new one, and removed elements are listed by number. A diff's revision is one more than that of the tree you have, and an unchanged tree has the same. If it is not, or you no longer have the tree, call this with full: true before you act. Element numbers last 15 seconds, so read again before acting on older ones.",
       readOnly: true,
       inputSchema: input(
         {
@@ -237,7 +238,7 @@ const appWindows: ComputerAbility = {
     {
       name: "computer.act",
       description:
-        "Acts in one window and answers with its tree afterwards. Give either action with its fields, or steps, each with a type and its fields, to run up to 32 in order. The fields: click: element, or x and y. set_value: element, value. perform: element and one of the actions listed on it, as name with action and as action in a step. type_text: text. key_press: key, such as cmd+s. scroll: direction, pages, and element or x and y. drag: x, y, toX, toY. When the outcome is unknown, call computer.refresh with full before you act again.",
+        "Acts in one window and answers with its tree afterwards. Give either action with its fields, or steps, each with a type and its fields, to run up to 32 in order. The fields: click: element, or x and y. set_value: element, value. perform: element and one of the actions listed on it, as name with action and as action in a step. type_text: text. key_press: key, such as cmd+s. scroll: direction, pages, and element or x and y. drag: x, y, toX, toY. Use element numbers from the latest tree of that window. In a field of a web page, click it, press cmd+a to replace its text, then type_text; set_value is for native controls. When the outcome is unknown, the input may have landed, as it often has on a button that redraws itself: call computer.refresh with full: true and check before you act again. For many quick clicks on such buttons, click x and y.",
       readOnly: false,
       inputSchema: input(
         {
@@ -288,6 +289,36 @@ const appWindows: ComputerAbility = {
   ],
 };
 
-/** Every ability a computer can have. Which of the tools one has depends on its
- *  version and system: `system.info` lists the actions by name. */
+/** Every ability a computer can have, as this version knows them. Which of the
+ *  tools one has depends on its version and system: see {@link abilitiesOf}. */
 export const COMPUTER_ABILITIES: readonly ComputerAbility[] = [commandsAndFiles, appWindows];
+
+/** An ability as `system.info` describes it under `abilities`. A caller relies on
+ *  this shape for computers of later versions, so fields are only added. */
+export interface DescribedAbility extends Omit<ComputerAbility, "sessionApi"> {
+  /** It is switched on, and the computer's system allows it. */
+  on: boolean;
+}
+
+/** The abilities of a computer whose `system.info` says this, each with those of
+ *  its tools that it has. */
+export function abilitiesOf({
+  actions,
+  transferVersion,
+  capabilities,
+}: {
+  actions: readonly string[];
+  /** Absent for a computer without file transfers. */
+  transferVersion?: number;
+  capabilities: readonly { id: string; state: string; sessionApi?: number }[];
+}): DescribedAbility[] {
+  return COMPUTER_ABILITIES.flatMap(({ tools, sessionApi, ...ability }) => {
+    const capability = capabilities.find(({ id }) => id === ability.id);
+    if (sessionApi !== capability?.sessionApi) return [];
+    const having = tools.filter(({ name, bytes }) =>
+      bytes?.by === "copy" ? transferVersion === TRANSFER_VERSION : actions.includes(name),
+    );
+    if (having.length === 0) return [];
+    return [{ ...ability, on: !capability || capability.state === "on", tools: having }];
+  });
+}
