@@ -122,13 +122,13 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         const result = startAt
           ? await startSetupAt(startAt, { force, chatId, address })
           : await startSetup(idOrKind, grant, { force });
-        if (unmountedRef.current) {
-          // The card that asked went away first, so nothing could finish this
-          // new account's setup.
+        const dropped = generation !== generationRef.current;
+        if (unmountedRef.current || dropped) {
+          // The card that asked went away, or was closed, first, so nothing
+          // could finish this new account's setup.
           if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }
-        if (generation !== generationRef.current) return;
         setBusy(false);
         if (!result.ok) {
           // The setup still on screen stays live and keeps being polled.

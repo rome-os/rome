@@ -748,6 +748,7 @@ describe("TileConnect by address", () => {
           name="Add by URL"
           start="/api/connections/added"
           byAddress
+          cancelOnLeave
           onRefresh={onRefresh}
           onFlash={rs.fn()}
         />
@@ -826,6 +827,26 @@ describe("TileConnect by address", () => {
       "https://example.com",
       ADDRESS,
     ]);
+  });
+
+  it("cancels an attempt closed before Rome answered", async () => {
+    const requests: string[] = [];
+    let answer = (_: Response) => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      requests.push(String(input));
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    renderAdd();
+    send(ADDRESS);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const state = { status: "awaiting-redirect", url: "https://signin" };
+    answer(new Response(JSON.stringify({ cid: "cid-late", state, reattached: false })));
+    await waitFor(() => expect(requests).toContain("/api/setups/cid-late/cancel"));
+    expect(opened).toEqual([]);
   });
 
   it("goes back to the address when a sign-in fails", async () => {

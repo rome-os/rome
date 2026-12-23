@@ -29,8 +29,9 @@ import {
  * setup that needs nothing from the guardian (email, agents) shows the same
  * spinner. A setup that asks the guardian something here, a form or a QR code,
  * opens a dialog. With `byAddress` the dialog comes first and asks which
- * service to connect, and a setup that fails goes back to that question. When the setup connects, a toast says so and the refreshed
- * list moves the tile to Connected.
+ * service to connect, and a setup that fails goes back to that question. When
+ * the setup connects, a toast says so and the refreshed list moves the tile to
+ * Connected.
  */
 export function TileConnect({
   service,
