@@ -30,7 +30,7 @@ const call = defineTool({
   description:
     "Call GitHub's REST or GraphQL API as this account. path is the endpoint, such as /user/repos, and host defaults to api.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status.",
   annotations: { readOnlyHint: false },
-  // A webhook's body carries its signing secret.
+  // A webhook's body carries its signing secret, and headers may carry a token.
   rome: { secretArgs: ["body", "headers"] },
   input: httpCallSchema,
   run: Effect.fnUntraced(function* (token: string, input) {
