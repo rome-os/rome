@@ -42,12 +42,13 @@ function connectionsOf(device: Device) {
     icon: ability.icon ?? null,
     feeds: ability.syncs ?? null,
     state: ability.on ? "working" : "off",
+    offBecause: ability.offBecause ?? null,
     lastSeenAt: device.lastSeenAt,
   }));
 }
 
 /** What the phone's app gets back: each capability it sent, with its state.
- *  Only here is a permission it denies told apart from a switch that is off. */
+ *  A permission it denies is `broken`, which its app knows. */
 function answerTo({ device, connections }: PhoneReport) {
   const lastSeenAt = new Date().toISOString();
   return connections

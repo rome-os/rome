@@ -298,7 +298,16 @@ export const COMPUTER_ABILITIES: readonly ComputerAbility[] = [commandsAndFiles,
 export interface DescribedAbility extends Omit<ComputerAbility, "sessionApi"> {
   /** It is switched on, and the computer's system allows it. */
   on: boolean;
+  /** Why it is off, where the computer can tell: `not_allowed` when its system
+   *  refuses it, so that no switch in the Rome app helps. */
+  offBecause?: "switched_off" | "not_allowed";
 }
+
+/** By the state of the capability that stands for the ability. */
+const OFF_BECAUSE: Record<string, DescribedAbility["offBecause"]> = {
+  not_set_up: "switched_off",
+  needs_permission: "not_allowed",
+};
 
 /** The abilities of a computer whose `system.info` says this, each with those of
  *  its tools that it has. */
@@ -319,6 +328,14 @@ export function abilitiesOf({
       bytes?.by === "copy" ? transferVersion === TRANSFER_VERSION : actions.includes(name),
     );
     if (having.length === 0) return [];
-    return [{ ...ability, on: !capability || capability.state === "on", tools: having }];
+    const offBecause = capability && OFF_BECAUSE[capability.state];
+    return [
+      {
+        ...ability,
+        on: !capability || capability.state === "on",
+        ...(offBecause ? { offBecause } : {}),
+        tools: having,
+      },
+    ];
   });
 }

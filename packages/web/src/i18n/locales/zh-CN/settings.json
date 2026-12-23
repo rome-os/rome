@@ -118,6 +118,7 @@
   "deviceConnect": {
     "title": "连接 {{title}}",
     "onDevice": "请在{{device}}上打开 Rome，允许它使用 {{title}}。然后回到聊天，告诉 Agent 已连接。",
+    "notAllowed": "{{device}}的系统没有允许 Rome 使用 {{title}}。请在该设备的系统设置里允许，然后回到聊天，告诉 Agent 已允许。",
     "connected": "{{title}} 已在{{device}}上连接。回到聊天，告诉 Agent 已连接。",
     "yourDevice": "你的设备",
     "retry": "重试",

@@ -118,6 +118,7 @@
   "deviceConnect": {
     "title": "Connect {{title}}",
     "onDevice": "On {{device}}, open Rome and let it use {{title}}. Then go back to the chat and say it's done.",
+    "notAllowed": "The system on {{device}} doesn't let Rome use {{title}}. Allow it in that device's settings. Then go back to the chat and say it's done.",
     "connected": "{{title}} is connected on {{device}}. Go back to the chat and say it's done.",
     "yourDevice": "your device",
     "retry": "Try again",

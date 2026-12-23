@@ -81,16 +81,17 @@ async function describeDevices(devices: Pick<Devices, "list" | "tools">, turn: T
 }
 
 function capabilityOf(
-  { id: kind, title, on }: Ability,
+  { id: kind, title, on, offBecause }: Ability,
   device: { id: string; name: string },
   tools: readonly DeviceTool[],
 ) {
   const state = on ? "working" : "off";
-  const next = connectStep({ kind, title, device, state });
+  const next = connectStep({ kind, title, device, state, offBecause });
   return {
     kind,
     title,
     state,
+    ...(offBecause ? { offBecause } : {}),
     ...(next ? { next } : {}),
     operations: tools.flatMap((tool) => {
       const here = tool.devices.find((each) => each.device === device.id);

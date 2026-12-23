@@ -17,3 +17,10 @@ export function devicesWith(
     return ability ? [{ device, ability }] : [];
   });
 }
+
+/** Why the ability is off on all of them, or undefined when they differ or one
+ *  does not say. */
+export function sharedReason(having: readonly DeviceWithAbility[]): Ability["offBecause"] {
+  const reasons = new Set(having.map(({ ability }) => ability.offBecause));
+  return reasons.size === 1 ? [...reasons][0] : undefined;
+}

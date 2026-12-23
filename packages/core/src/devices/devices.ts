@@ -1,6 +1,6 @@
 // The interface of Rome's devices module, fixed 2026-12-23. Changed since,
 // the same day: `formerIds` added; for step 2, `lastReportAt` became
-// `lastSeenAt`, and bytes became files.
+// `lastSeenAt`, and bytes became files. `offBecause` added.
 //
 // A device is a phone or a computer the person signed in to their Rome Cloud
 // account. Devices are a source of tools beside connections and apps. The
@@ -66,6 +66,10 @@ export interface Ability extends AbilityText {
   readonly id: string;
   /** Rome can use it: it is switched on, and the device's system allows it. */
   readonly on: boolean;
+  /** Only when off, and when the device says why. `not_allowed`: the device's
+   *  system refuses it, so its switch in the Rome app does not help. It is said
+   *  first when the switch is off too. */
+  readonly offBecause?: "switched_off" | "not_allowed";
   /** The same text by language, such as `zh-CN`. */
   readonly labels?: Readonly<Record<string, AbilityText>>;
   readonly icon?: string;

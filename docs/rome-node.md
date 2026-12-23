@@ -47,7 +47,11 @@ Cloud account. An **ability** is one thing a device lets Rome do, such as
 Calendar, with one switch on the device and one or more tools. The Rome app
 labels the switch **Live access**. An ability is on when it is switched on there
 and the device does not report that its system denies it. Apple Health cannot tell,
-so it counts as allowed. A computer has two abilities under its one switch:
+so it counts as allowed. When it is off, `offBecause` says why, if the device tells:
+`not_allowed` when its system refuses, also with the switch off, and `switched_off`
+otherwise. Every text about an ability that is off names the one step that helps: the
+device's own settings for the first, the Rome app there for the second, and both when
+the device does not tell. A computer has two abilities under its one switch:
 **Commands and files**, and **App windows**, which macOS must allow too.
 
 Core reaches devices through one module, `Devices`
@@ -103,13 +107,14 @@ the computer is not known to have on.
 The answer describes the computer's abilities under `abilities`, each with its state
 and its tools, and `Devices` takes them as they are. A later version can therefore
 bring a new tool without a change to Rome. An ability that the answer leaves out
-stays as last known, turned off, and a computer whose switch is off leaves out all.
+stays as last known, turned off, and a computer whose switch is off leaves out all:
+they are then `switched_off`.
 
 Older versions give only the names of their actions. For those Rome uses its own copy
 of the descriptions,
 [`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so they
 need no update. App windows are on when the `computer_use` capability has the state
-`on`. A Mac app from before version 1.1.273 gives the same action names other
+`on`, not allowed in the state `needs_permission`, and switched off in `not_set_up`. A Mac app from before version 1.1.273 gives the same action names other
 arguments, so it gets no app window tools until it is updated.
 
 Bytes never pass through a call's arguments or an answer's text. They are files on

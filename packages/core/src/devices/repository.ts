@@ -19,6 +19,8 @@ export interface DeviceConnection {
   /** Its Live access switch is on and the device's system does not deny it. A
    *  permission the device cannot tell, as Apple Health's, counts as given. */
   on: boolean;
+  /** Whether the device's system allows it, as `StoredReport` has it. */
+  permission: string;
   /** What the capability also syncs to, as the device names it, or null. */
   feeds: string | null;
   /** What it lets Rome do, in English, as its page says, or null. */
@@ -195,6 +197,7 @@ function toConnection(row: Row): DeviceConnection {
     personal: row.personal,
     operations: row.operations,
     on: row.live && row.permission !== "denied",
+    permission: row.permission,
     feeds: row.feeds,
     summary: row.summary,
     labels: row.labels ?? {},

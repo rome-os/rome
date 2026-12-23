@@ -109,6 +109,16 @@ export function devicesWithOn(
     .map(({ device }) => device.name);
 }
 
+/** The card's line for an ability that the device's system refuses. Its Connect
+ *  then answers at once, or has nothing to turn on. */
+function notAllowedNote(title: string, devices: string, language?: string | null): string {
+  if (language === "zh-CN")
+    return `${devices} 的系统没有允许 Rome 使用「${title}」。请先在该设备的系统设置里允许，再点「连接」。`;
+  if (language === "zh-TW")
+    return `${devices} 的系統沒有允許 Rome 使用「${title}」。請先在該裝置的系統設定裡允許，再點「連線」。`;
+  return `The system on ${devices} doesn't let Rome use ${title}. Allow it in that device's settings, then press Connect.`;
+}
+
 /** The connect card for a device kind. Its Connect opens the device's page,
  *  which the device's own app turns into its flow. */
 export function deviceCardRequest(
@@ -117,22 +127,30 @@ export function deviceCardRequest(
   askingDeviceId?: string,
   /** The guardian's language (`en`, `zh-CN`, `zh-TW`): the card's words follow it where the device has them. */
   language?: string | null,
+  /** The names of the devices it is for, when the system of each refuses the ability. */
+  notAllowedOn?: readonly string[],
 ): ConnectCardAnswer {
   const words = deviceWords(device, language);
+  const summary = notAllowedOn
+    ? notAllowedNote(words.title, notAllowedOn.join(", "), language)
+    : words.summary;
   return {
     status: "card",
     props: {
       kind: device.kind,
       label: device.label,
       title: words.title,
-      ...(words.summary ? { summary: words.summary } : {}),
+      ...(summary ? { summary } : {}),
       ...(device.icon ? { icon: device.icon } : {}),
       device: true,
       ...(askingDeviceId ? { deviceId: askingDeviceId } : {}),
     },
     noCard:
       "This conversation cannot show the connect card. Ask the guardian, in a message, " +
-      `to turn on ${device.label} in the Rome app on their device, then wait for their reply.`,
+      (notAllowedOn
+        ? `to allow ${device.label} for Rome in the settings of ${notAllowedOn.join(", ")}, whose system refuses it`
+        : `to turn on ${device.label} in the Rome app on their device`) +
+      ", then wait for their reply.",
     shown: cardShown(device.label),
   };
 }
