@@ -854,17 +854,12 @@ export async function buildTestDeps(
     dashboardAccessStore,
     visitorAllowListSync,
     relayDrainer: new RelayDrainer([], async () => ({ status: 200 })),
+    romeNode: { state: async () => "not_configured", start: async () => null },
     nodeDevices: {
-      start: async () => {},
       listFiles: async () => ({ ok: false, code: "offline" }),
       createFolder: async () => ({ ok: false, code: "offline" }),
       listDevices: async () => ({ devices: [] }),
       runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
-      getStatus: async () => ({
-        connection: "not_configured",
-        checkedAt: new Date().toISOString(),
-        devices: [],
-      }),
     },
     connectionKinds: [],
     computerUse: {

@@ -20,6 +20,7 @@ import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
 import { romeToolPorts } from "./core/rome-tool-ports.js";
 import { createNodeDevicesService } from "./devices/node-devices.js";
+import { createRomeNodeService } from "./desktops/rome-node-service.js";
 import type { Admission, MessageEntry } from "./chats/connected-accounts/admission.js";
 import {
   accountCodeAdmission,
@@ -3600,6 +3601,7 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
+      romeNode: createRomeNodeService(),
       channelsService,
       chatSettings,
       actionEngine,

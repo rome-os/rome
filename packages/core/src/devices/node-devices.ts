@@ -1,21 +1,16 @@
 import {
   createNodeClient,
   nodeConfigFromEnvironment,
-  CallerConfigurationError,
   DaemonVersionError,
-  startDaemon,
 } from "@rome-os/node-core/client";
 import {
   deviceFilesResponseSchema,
   deviceFolderCreatedSchema,
-  devicesStatusSchema,
   type DeviceFolderCreateErrorCode,
   type DeviceList,
   type DeviceFilesErrorCode,
   type DeviceFilesResponse,
-  type DevicesStatus,
 } from "@rome/api-types/devices";
-import { withTracingSuppressed } from "../telemetry.js";
 
 export type DeviceFilesResult =
   | { ok: true; folder: DeviceFilesResponse }
@@ -43,44 +38,14 @@ function filesErrorCode(code: string): DeviceFilesErrorCode {
 export function createNodeDevicesService(
   createClient: () => Pick<
     ReturnType<typeof createNodeClient>,
-    "getDevicesStatus" | "listDevices" | "run" | "disconnect"
+    "listDevices" | "run" | "disconnect"
   > = () => createNodeClient(nodeConfigFromEnvironment(process.env)),
-  // Discovery is refused until the spawned daemon listens. A real failure rejects.
-  start: () => Promise<unknown> = () =>
-    withTracingSuppressed(() => startDaemon(nodeConfigFromEnvironment(process.env))),
 ) {
   let client: ReturnType<typeof createClient> | undefined;
   return {
-    async start(): Promise<void> {
-      await start();
-    },
-    async getStatus(): Promise<DevicesStatus> {
-      try {
-        client ??= createClient();
-        const status = await client.getDevicesStatus();
-        return status === null
-          ? { connection: "not_running", checkedAt: new Date().toISOString(), devices: [] }
-          : devicesStatusSchema.parse(status);
-      } catch (error) {
-        if (error instanceof DaemonVersionError) {
-          client?.disconnect();
-          client = undefined;
-        }
-        return {
-          connection:
-            error instanceof CallerConfigurationError && error.code === "not_configured"
-              ? "not_configured"
-              : error instanceof DaemonVersionError
-                ? "incompatible"
-                : "unavailable",
-          checkedAt: new Date().toISOString(),
-          devices: [],
-        };
-      }
-    },
     /**
-     * Authorized devices from Cloud's list. Unlike getStatus it sends
-     * no probe to any device. Null when the caller cannot reach the list.
+     * Authorized devices from Cloud's list. It sends no probe to any device.
+     * Null when the caller cannot reach the list.
      */
     async listDevices(): Promise<DeviceList | null> {
       try {

@@ -8,9 +8,9 @@ import {
   createNodeClient,
   DaemonVersionError,
   DeviceActionError,
+  type DevicesStatus,
   nodeConfigFromEnvironment,
 } from "@rome-os/node-core/client";
-import type { DevicesStatus } from "@rome/api-types/devices";
 import { Clock, Data, Effect } from "effect";
 import type { ToolResult } from "./devices.js";
 import {
@@ -38,8 +38,9 @@ export class NotListed extends Data.TaggedError("NotListed")<{ cause?: unknown }
 
 /** A check of who is online, no older than this, is not made again. */
 const FRESH_MS = 10_000;
-/** How long to wait for a newer check. Devices that hang make one slow. */
-const CHECK_WAIT = "3 seconds";
+/** How long to wait for a newer check. Rome Node gives a device three seconds to
+ *  answer, and this waits longer, so that one that hangs hides no other. */
+const CHECK_WAIT = "4 seconds";
 /** An older check says nothing about now. */
 const TOO_OLD_MS = 60_000;
 

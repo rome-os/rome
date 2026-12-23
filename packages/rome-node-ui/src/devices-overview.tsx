@@ -93,8 +93,8 @@ function Identity({
     self?.state === "connecting" || self?.state === "disabled" ? m.thisDevice[self.state] : null;
   // Tells apart devices with the same name. A connected one is active now, as its dot shows.
   const lastActive =
-    status !== "connected" && !selfText && device.lastUsedAt
-      ? format(m.card.lastActive, { when: ago(device.lastUsedAt, locale) })
+    status !== "connected" && !selfText && device.lastSeenAt
+      ? format(m.card.lastActive, { when: ago(device.lastSeenAt, locale) })
       : null;
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -112,12 +112,8 @@ function Identity({
           {[platform, selfText, lastActive].filter(Boolean).join(" · ")}
           {status && !selfText && <span className="sr-only"> {m.status[status]}</span>}
         </span>
-        {device.audit?.state === "unavailable" && (
-          <span
-            role="alert"
-            title={device.audit.message}
-            className="block text-aux text-destructive"
-          >
+        {device.problem && (
+          <span role="alert" title={device.problem} className="block text-aux text-destructive">
             {m.card.auditUnavailable}
           </span>
         )}

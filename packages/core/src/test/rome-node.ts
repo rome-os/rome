@@ -19,6 +19,8 @@ export interface TestDevice {
   platform: string;
   /** Whether its app is in front, so that the gateway can pass calls to it. */
   online: boolean;
+  /** It gets what is sent to it and never answers. */
+  silent?: boolean;
   /** Each call that reached it, in order. Checks of who is online are not calls. */
   readonly received: { tool: string; args: unknown }[];
   /** What it does with a call: a value is the tool's result. */
@@ -109,6 +111,7 @@ export async function startRomeNode(): Promise<TestRomeNode> {
       if (!device?.online) return send({ type: "error", code: "target_unavailable" });
       if (payload.action !== "system.info")
         device.received.push({ tool: payload.action, args: payload.args });
+      if (device.silent) return;
       const result =
         payload.action === "system.info"
           ? device.info

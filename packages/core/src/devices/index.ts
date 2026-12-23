@@ -36,7 +36,7 @@ export interface DevicesDeps {
 
 /** `tools()` and `receiveReport()` never wait: they read and write only what
  *  Rome keeps, so `Effect.runSync` runs them. `list()` asks Rome Cloud, and
- *  waits up to three seconds more to learn who is online and what the devices
+ *  waits up to four seconds more to learn who is online and what the devices
  *  that do not report let Rome do. A later answer is still kept. */
 export function createDevices(deps: DevicesDeps): Devices {
   const store = new DeviceConnectionsRepository(deps.db);

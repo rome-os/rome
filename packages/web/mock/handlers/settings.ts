@@ -570,14 +570,14 @@ const statusDevices: DevicesStatus["devices"] = [
     name: "Windows PC",
     platform: "windows",
     status: "not_connected",
-    lastUsedAt: fromNow(-2 * HOUR),
+    lastSeenAt: fromNow(-2 * HOUR),
   },
   {
     id: "build",
     name: "Build server",
     platform: "linux",
     status: "not_connected",
-    lastUsedAt: fromNow(-12 * DAY),
+    lastSeenAt: fromNow(-12 * DAY),
   },
   // Two phones with one name, told apart by when each was last active.
   {
@@ -585,14 +585,14 @@ const statusDevices: DevicesStatus["devices"] = [
     name: "iPhone 18",
     platform: "ios",
     status: "not_connected",
-    lastUsedAt: fromNow(-25 * MINUTE),
+    lastSeenAt: fromNow(-25 * MINUTE),
   },
   {
     id: "iphone-b",
     name: "iPhone 18",
     platform: "ios",
     status: "not_connected",
-    lastUsedAt: fromNow(-3 * DAY),
+    lastSeenAt: fromNow(-3 * DAY),
   },
 ];
 
@@ -642,7 +642,6 @@ export const settingsHandlers = [
   http.get("/api/devices", () =>
     HttpResponse.json({
       connection: "online",
-      checkedAt: new Date().toISOString(),
       devices: statusDevices,
     } satisfies DevicesStatus),
   ),
