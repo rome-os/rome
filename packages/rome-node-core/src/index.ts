@@ -42,5 +42,6 @@ export { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "./computer-use/guide.js"
 export {
   COMPUTER_ABILITIES,
   type ComputerAbility,
+  type ComputerBytes,
   type ComputerTool,
 } from "./computer-abilities.js";

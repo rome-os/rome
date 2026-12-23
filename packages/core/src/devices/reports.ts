@@ -1,10 +1,24 @@
 // What devices last reported, between the table's rows and the module's form.
 
+import type { ComputerBytes } from "@rome-os/node-core";
 import type { Ability, DeviceReport, ReportedTool } from "./devices.js";
 import type { StoredReport } from "./report.js";
 import type { DeviceConnection } from "./repository.js";
 
-export type ReportedAbility = DeviceReport["abilities"][number];
+/** A tool with how its bytes travel, which callers need not know: to them they
+ *  are files. */
+export interface KnownTool extends ReportedTool {
+  readonly bytes?: ComputerBytes;
+}
+
+export type ReportedAbility = Omit<DeviceReport["abilities"][number], "tools"> & {
+  readonly tools: readonly KnownTool[];
+};
+
+/** A report, with what the module knows of its tools. */
+export type KnownReport = Omit<DeviceReport, "abilities"> & {
+  readonly abilities: readonly ReportedAbility[];
+};
 
 /** One device's last report. */
 export interface Reported {
@@ -50,7 +64,7 @@ function abilityOf(row: DeviceConnection): ReportedAbility {
 
 /** Older apps report a tool's name alone, and examples beside the schema,
  *  where JSON Schema has a keyword for them. */
-function toolOf(operation: DeviceConnection["operations"][number]): ReportedTool {
+function toolOf(operation: DeviceConnection["operations"][number]): KnownTool {
   return {
     name: operation.name,
     description: operation.description ?? "",
@@ -60,6 +74,7 @@ function toolOf(operation: DeviceConnection["operations"][number]): ReportedTool
       ...operation.input,
       ...(operation.examples?.length ? { examples: operation.examples } : {}),
     },
+    ...(operation.bytes ? { bytes: operation.bytes } : {}),
   };
 }
 
@@ -68,7 +83,7 @@ function toolOf(operation: DeviceConnection["operations"][number]): ReportedTool
  *  Why an ability is off is not kept: one that the system denies reads as
  *  switched off. */
 export function storedReportOf(
-  report: DeviceReport,
+  report: KnownReport,
   listed: { name?: string; platform?: string } | undefined,
   rows: readonly DeviceConnection[],
 ): StoredReport {
@@ -94,6 +109,7 @@ export function storedReportOf(
           access: tool.readOnly ? ("read" as const) : ("write" as const),
           ...(tool.description ? { description: tool.description } : {}),
           input: { ...tool.inputSchema },
+          ...(tool.bytes ? { bytes: tool.bytes } : {}),
         })),
         permission: "unknown" as const,
         live: ability.on,

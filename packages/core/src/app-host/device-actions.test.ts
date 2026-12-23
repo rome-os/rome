@@ -1,6 +1,8 @@
 // The tools of devices as agents, routines and apps reach them: through the
 // registry and the engine, on a Rome Node whose devices are the test's.
 
+import { readFile, rm } from "node:fs/promises";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import type { SessionActor } from "../access/session-actor.js";
@@ -22,6 +24,7 @@ import {
   startRomeNode,
   type TestDevice,
   type TestRomeNode,
+  WithBytes,
 } from "../test/rome-node.js";
 import { reachesGuardianOwn } from "./caller-notify.js";
 import { DeviceActions } from "./device-actions.js";
@@ -106,6 +109,26 @@ it("offers each tool of a device as an action, with the device's words and schem
   phone.answer = () => ({ drawn: true });
   expect(await draw(phone.id)).toEqual({ status: "ok", data: { drawn: true } });
   expect(phone.received).toEqual([{ tool: "sketch.draw", args: { length: 3 } }]);
+});
+
+it("gives the path of a file that came with the answer", async () => {
+  const mac = node.signIn({
+    info: {
+      actions: ["system.info", "computer.act"],
+      capabilities: [{ id: "computer_use", state: "on", sessionApi: 8 }],
+    },
+    answer: () => new WithBytes({ windowId: 1 }, Buffer.from("a picture")),
+  });
+  await Effect.runPromise(devices.list());
+  const answer = await rome.actionEngine.run(
+    "device:computer.act",
+    { session: "s", windowId: 1, action: "click", element: 2, screenshot: true },
+    { initiator: "agent:main", actor: GUARDIAN, account: mac.id, channelContext: chat },
+  );
+  expect(answer).toEqual({ status: "ok", data: { windowId: 1, files: [expect.any(String)] } });
+  const [file] = (answer as { data: { files: string[] } }).data.files;
+  expect(await readFile(file, "utf8")).toBe("a picture");
+  await rm(dirname(file), { recursive: true });
 });
 
 it("gives a tool of two devices one action, which runs on the device named alone", async () => {
