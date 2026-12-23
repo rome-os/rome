@@ -154,8 +154,9 @@ function cardOf(
     title: `${label}: ${tool.name}`,
     summary: "",
   };
-  const shown = [card.title, card.summary, ...(card.fields ?? []).map(({ value }) => value)];
-  return shown.some((text) => text.includes(account))
+  // Only a field that is the account says it: the same text elsewhere may be
+  // someone the call writes to.
+  return card.fields?.some(({ value }) => value === account)
     ? card
     : { ...card, fields: [{ label: "Account", value: account }, ...(card.fields ?? [])] };
 }

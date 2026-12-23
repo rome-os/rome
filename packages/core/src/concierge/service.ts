@@ -1115,7 +1115,7 @@ export class ConciergeService {
 
   /**
    * Concierge chat `chatId`'s settings, the main chat's or a topic chat's, as
-   * its Settings dialog shows them, when it is `owner`'s; null for any other
+   * the dashboard shows them, when it is `owner`'s; null for any other
    * chat. The main chat is always named "Main chat".
    */
   async chatSettings(
@@ -1185,9 +1185,9 @@ export class ConciergeService {
 
   /**
    * Changes Concierge chat `chatId`'s settings, the main chat's or a topic
-   * chat's, as its Settings dialog and the Concierge's `topic_update` both
+   * chat's, as the dashboard and the Concierge's `topic_update` both
    * do: fields left out stay, and `workingFolders` replaces the whole list,
-   * as the Settings dialog sends it. `addWorkingFolders` and
+   * as the dashboard sends it. `addWorkingFolders` and
    * `removeWorkingFolders` change the list as it is stored when they are
    * written, as the Concierge's topic_update sends them, so a folder added
    * meanwhile elsewhere stays. The main chat keeps its name. Everything is
