@@ -244,7 +244,7 @@ function QuickLayer({
             event.preventDefault();
           }
         }}
-        className="max-h-[min(32rem,var(--radix-popover-content-available-height))] w-88 max-w-[calc(100vw-1.5rem)] gap-0 overflow-hidden rounded-12 p-0 shadow-10"
+        className="max-h-[min(32rem,var(--radix-popover-content-available-height))] w-88 max-w-[calc(100vw-1.5rem)] gap-0 has-data-wide-layer:w-112 overflow-hidden rounded-12 p-0 shadow-10"
       >
         {children(() => onOpenChange(false))}
       </PopoverContent>

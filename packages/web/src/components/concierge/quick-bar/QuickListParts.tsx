@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
-import { Link } from "react-router-dom";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** The one line a layer's list shows with nothing to list. */
@@ -28,23 +27,5 @@ export function LayerFooter({ children, onClick }: { children: ReactNode; onClic
       {children}
       <ArrowRight aria-hidden className="size-3.5" />
     </button>
-  );
-}
-
-/** The layer's way to another page. */
-export function LayerLink({
-  children,
-  to,
-  onClick,
-}: {
-  children: ReactNode;
-  to: string;
-  onClick: () => void;
-}) {
-  return (
-    <Link to={to} onClick={onClick} className={FOOT}>
-      {children}
-      <ArrowRight aria-hidden className="size-3.5" />
-    </Link>
   );
 }
