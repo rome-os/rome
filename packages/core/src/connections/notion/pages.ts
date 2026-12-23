@@ -4,7 +4,7 @@
 // reaches, of which the shared ones are those whose parent it does not reach.
 // https://developers.notion.com/reference/post-search
 
-import type { Connectors } from "../connectors/connectors.js";
+import type { Connectors } from "../connectors/old-connectors.js";
 import { notionPageTitle, plainText, type NotionResponse } from "./api.js";
 
 /** The pages and databases shared with a Notion connection. */

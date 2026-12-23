@@ -3,12 +3,13 @@ import { accountProfile, identityField, type OAuthKind, scopesField } from "../o
 import { notion } from "./service.js";
 
 /** Notion's grant profile: one authorization is one bot in a workspace. The
- *  person who authorized it is the display identity, the workspace its handle. */
+ *  person who authorized it is the display identity, the workspace and that
+ *  person its handle. */
 const schema = z
   .object({
     /** The integration's `bot_id`, unique to this authorization. */
     subject: identityField,
-    /** The workspace name, the connection's label in Settings. */
+    /** The workspace name. */
     login: identityField,
     /** The authorizing person's name. */
     displayName: identityField,
@@ -18,12 +19,19 @@ const schema = z
   })
   .strict();
 
+/** The account as a call names it: "Acme (yu@acme.com)". The name alone would not
+ *  do, as two workspaces can share one. The `bot_id` is left out, as Notion does
+ *  not say that it stays the same when the workspace is connected again. */
+function accountText({ login, email, displayName }: z.infer<typeof schema>): string | undefined {
+  const person = email ?? displayName;
+  return login && person ? `${login} (${person})` : login;
+}
+
 export const notionKind: OAuthKind = {
   grant: "workspace",
   profile: accountProfile(schema, (profile) => ({
     displayName: profile.displayName,
-    /** The workspace name reads as Notion's handle. */
-    handle: profile.login,
+    handle: accountText(profile),
     email: profile.email,
     avatarUrl: profile.avatarUrl,
   })),

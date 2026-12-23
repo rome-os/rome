@@ -1,17 +1,22 @@
 import type { ServiceCase } from "../../test/connector-services.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 
-const workspace = (which: string) => `${which} space`;
+// Two workspaces that share a name, each connected by another person.
+const person = (which: string) => `${which}@example.com`;
 
 export const notionCase: ServiceCase = {
   descriptor: () => oauthDescriptor("notion"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
-    profile: { subject: `bot-${which}`, login: workspace(which), displayName: "Owner" },
-    accountId: `bot-${which}`,
-    name: workspace(which),
+    profile: {
+      subject: `bot-${which}`,
+      login: "Acme",
+      displayName: "Owner",
+      email: person(which),
+    },
+    name: `Acme (${person(which)})`,
   }),
-  secondPrefix: "notion-second-space",
+  id: "notion",
   call: { tool: "call", args: { path: "/v1/pages", method: "POST", body: { properties: {} } } },
   approved: {
     tool: "write",

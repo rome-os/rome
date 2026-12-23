@@ -22,9 +22,9 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
-import { Connectors } from "../connectors/connectors.js";
+import { Connectors } from "../connectors/old-connectors.js";
 import { ConnectorNames } from "../connectors/names.js";
-import { nameConnector, signedInAccounts } from "../signed-in-accounts.js";
+import { nameConnector, signedInAccounts } from "../old-signed-in-accounts.js";
 
 const CALL = "notion:call";
 const WRITE = "notion:write";

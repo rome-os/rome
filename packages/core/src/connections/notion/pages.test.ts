@@ -1,7 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { toolData, toolError } from "../built-in-tool.js";
 import type { ToolResult } from "../service.js";
-import type { Connectors } from "../connectors/connectors.js";
+import type { Connectors } from "../connectors/old-connectors.js";
 import { notionPages } from "./pages.js";
 
 const ID = (n: number) => `0000000000000000000000000000${String(n).padStart(4, "0")}`;
