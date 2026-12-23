@@ -9,7 +9,7 @@ import { startOutlookWatch } from "./subscription.js";
 import { outlookTools } from "./tools.js";
 
 /** Records the address Graph sends from. Microsoft's sign-in may leave the email
- *  out, or give another one, and then a send could never match its card. */
+ *  out, or give another one, and then the first card would show a wrong sender. */
 const withSender =
   (connect: SetupFn): SetupFn =>
   (interact, ctx) =>
@@ -29,8 +29,12 @@ export const outlook = (signIn: Pick<Service, "connect" | "renew">): Service => 
   tools: () => outlookTools,
   events: [],
   pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
-  open({ profile }, { material }) {
-    const mailbox = new Mailbox(material.accessToken?.trim() ?? "", profile.email);
+  open({ profile }, { material }, host) {
+    const mailbox = new Mailbox(
+      material.accessToken?.trim() ?? "",
+      typeof profile.email === "string" ? profile.email : undefined,
+      (email) => host.saveProfile({ ...profile, email }),
+    );
     return {
       callTool: callerOf(outlookTools, mailbox),
       // `outlookPull` asks and answers with promises (rome-os/rome#3984).

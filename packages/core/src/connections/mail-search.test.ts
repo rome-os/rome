@@ -107,6 +107,7 @@ function run(name: string, args: Record<string, unknown>) {
         oauthDescriptor("microsoft").service!.open(
           { connectionId: "outlook", profile: {} },
           credential,
+          { saveProfile: () => {} },
         ),
       ),
     },

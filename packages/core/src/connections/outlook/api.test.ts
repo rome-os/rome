@@ -16,6 +16,7 @@ const mailbox = () =>
     oauthDescriptor("microsoft").service!.open(
       { connectionId: "microsoft-1", profile: { email: "Guardian@Example.com" } },
       { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { saveProfile: () => {} },
     ),
   );
 const read = (args: Record<string, unknown>) => mailbox().callTool!("read", args);
@@ -151,6 +152,18 @@ describe("Outlook API boundary", () => {
       expect(await Effect.runPromise(Effect.flip(asked))).toMatchObject({ _tag: "NotSent" });
     }
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("records the address of an account whose sign-in gave none", async () => {
+    rs.stubGlobal("fetch", async () => Response.json({ mail: "real@example.com" }));
+    const saveProfile = rs.fn();
+    const session = oauthDescriptor("microsoft").service!.open(
+      { connectionId: "microsoft-1", profile: { subject: "s" } },
+      { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { saveProfile },
+    );
+    expect(await acting(session).callTool!("send", message)).toMatchObject({ isError: true });
+    expect(saveProfile).toHaveBeenCalledWith({ subject: "s", email: "real@example.com" });
   });
 
   it("refuses hidden recipients, header injection and extra fields", async () => {

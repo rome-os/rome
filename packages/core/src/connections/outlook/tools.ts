@@ -114,12 +114,14 @@ const sendMessage = Effect.fnUntraced(function* (
     return toolError(
       `Outlook did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
-  // The card shows the address the account was connected with, and Microsoft can
-  // rename an account.
-  if (sender !== String(mailbox.address ?? "").toLowerCase())
+  // The card showed the address Rome has, and Microsoft's sign-in may give another one.
+  if (sender !== mailbox.address?.toLowerCase()) {
+    const recorded = mailbox.address;
+    mailbox.correct(sender);
     return toolError(
-      `Outlook now sends from ${sender}, not from the approved ${mailbox.address ?? "account"}. ${NOTHING_SENT} Ask the guardian to reconnect Outlook in Settings → Connections, then request fresh approval.`,
+      `Outlook sends from ${sender}, and the approval card ${recorded ? `said ${recorded}` : "did not say so"}. ${NOTHING_SENT} Rome has corrected the address. Call this tool again: it asks for a new approval, with the right sender.`,
     );
+  }
   // Only the plain-text fields the card shows: no Cc, Bcc, attachments or headers.
   return answerOf(
     yield* mailbox.request("/v1.0/me/sendMail", {

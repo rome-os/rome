@@ -57,11 +57,24 @@ describe("Outlook tools", () => {
     }
   });
 
+  it("corrects the address of an account whose sign-in gave another one, and asks again", async () => {
+    const account = await connect();
+    fetch.mockImplementation(async () => Response.json({ mail: "real@example.com" }));
+    const error = errorOf(await account.approved("send", message));
+    expect(error).toContain("real@example.com");
+    expect(error).toContain("Nothing was sent.");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await account.action("send").preview!(message)).toMatchObject({
+      fields: expect.arrayContaining([{ label: "From", value: "real@example.com" }]),
+    });
+    expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
+  });
+
   it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     const account = await connect();
-    const { registry, connectors, connection } = account;
+    const { accounts, connectors, connection } = account;
     const saved = (connectionId: string) =>
-      currentCallOf(registry, connectors, "core:outlook_send", {
+      currentCallOf(accounts, connectors, "core:outlook_send", {
         connectionId,
         from: "alias@example.com",
         ...message,
