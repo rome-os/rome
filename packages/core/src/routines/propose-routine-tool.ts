@@ -201,7 +201,7 @@ export function normalizeRoutineDraftForCard(
       account: str("account") ?? undefined,
       args,
       // As the routine is saved.
-      ...olderDeviceCall(actionName!, args),
+      ...olderDeviceCall(actionName!, args, str("account")),
     },
   };
 }

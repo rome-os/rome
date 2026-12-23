@@ -16,6 +16,7 @@ import { createTestRome, type TestRome } from "../test/kit/index.js";
 import { proposeRoutine } from "../test/propose-routine.js";
 import { startRomeNode, type TestDevice, type TestRomeNode } from "../test/rome-node.js";
 import { DeviceActions } from "./device-actions.js";
+import { registerOlderDeviceActions, runOnDeviceTool } from "./device-agent-tools.js";
 import { moveSavedDeviceCalls } from "./moved-device-calls.js";
 
 let node: TestRomeNode;
@@ -36,7 +37,12 @@ async function start() {
     turnOffSyncedData: () => {},
     createClient: node.createClient,
   });
-  rome.actionRegistry.provide(new DeviceActions(devices, async () => true));
+  const guardianOwn = async () => true;
+  const actions = new DeviceActions(devices, guardianOwn);
+  rome.actionRegistry.provide(actions);
+  const deps = { devices, actions, guardianOwn };
+  registerOlderDeviceActions(rome.actionRegistry, deps);
+  rome.actionRegistry.register(runOnDeviceTool.action(deps));
   triggers = new Map();
   engine = new RoutineEngine(
     routines,
@@ -156,7 +162,18 @@ it.each([
   });
   expect((await proposeRoutine(rome, name, undefined, unnamed)).refused).toBe(true);
   expect((await proposeRoutine(rome, name, undefined, older)).refused).toBe(false);
-  expect(await save({ ...older, [args]: "length 3" })).toMatchObject({ status: "error" });
+  // What the older name refused, it still does.
+  const other = {
+    trigger: { type: "manual" },
+    name: "Sketch",
+    actionName: name,
+    args: older,
+  } as const;
+  expect(await createRoutine({ ...other, account: "p2" }, deps, { kind: "person" })).toMatchObject({
+    status: "error",
+  });
+  for (const wrong of [{ [args]: "length 3" }, { input: { length: 3 } }])
+    expect(await save({ ...older, ...wrong })).toMatchObject({ status: "error" });
 });
 
 it("follows a phone whose old id is still listed, and a paused one stays paused", async () => {

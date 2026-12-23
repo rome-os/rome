@@ -536,7 +536,7 @@ export async function checkRoutineAction(
   deps: Pick<CreateRoutineDeps, "actionRegistry" | "agentRunner" | "isTaskChat">,
   {
     actionName: rawActionName,
-    account: rawAccount,
+    account: askedAccount,
     args: rawArgs,
   }: { actionName: string; account?: string; args: Record<string, unknown> },
   creator: RoutineCreator = creatorOfRunningAction(),
@@ -548,11 +548,12 @@ export async function checkRoutineAction(
     return { ok: false, error: "actionName must be a non-empty action name" };
   }
   const fullName = (await deps.actionRegistry.getCanonicalName?.(askedName)) ?? askedName;
-  const {
-    actionName,
-    account: askedAccount = rawAccount,
-    args,
-  } = olderDeviceCall(fullName, rawArgs) ?? { actionName: fullName, args: rawArgs };
+  const call = olderDeviceCall(fullName, rawArgs, askedAccount) ?? {
+    actionName: fullName,
+    account: askedAccount,
+    args: rawArgs,
+  };
+  const { actionName, args } = call;
   if (RESERVED_ARG_KEY in args) {
     return { ok: false, error: `args may not contain reserved key "${RESERVED_ARG_KEY}"` };
   }
@@ -591,7 +592,7 @@ export async function checkRoutineAction(
   }
   // Saved with the account it means now, so an account connected later never
   // leaves the routine with a choice to make.
-  const meant = (await deps.actionRegistry.accountFor?.(actionName, askedAccount)) ?? {};
+  const meant = (await deps.actionRegistry.accountFor?.(actionName, call.account)) ?? {};
   if (meant.error !== undefined) return { ok: false, error: meant.error };
   const { account } = meant;
   // Every fire passes these stored args to the action, so args its input

@@ -16,16 +16,17 @@ const SLOTS = new Map([
 ]);
 
 /** @deprecated The same call as one of `device:<tool>`, or undefined for any
- *  other action and for a call that names no tool or has malformed arguments. */
+ *  other action and for a call that the older action refuses: one that names no
+ *  tool, has an account, or holds anything under another name than the action's. */
 export function olderDeviceCall(
   actionName: string,
   saved: Record<string, unknown>,
+  account?: string | null,
 ): DeviceCall | undefined {
   const slots = SLOTS.get(actionName);
-  if (!slots) return undefined;
-  const args = saved[slots.args];
-  const device = saved[slots.device];
-  const { operation } = saved;
+  if (!slots || account) return undefined;
+  const { operation, [slots.args]: args, [slots.device]: device, ...unknown } = saved;
+  if (Object.keys(unknown).length > 0) return undefined;
   if (typeof operation !== "string" || !operation) return undefined;
   if (args != null && typeof args !== "object") return undefined;
   return {
