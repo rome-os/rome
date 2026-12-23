@@ -82,7 +82,7 @@ it("keeps the device a saved call names, under both older names", async () => {
     deviceId: "phone-1",
   });
   const action = await save("core:device_run", {
-    operation: "sketch.draw",
+    operation: "device:sketch.draw",
     args: { length: 4 },
     device: "phone-1",
   });
@@ -157,6 +157,19 @@ it("goes by the last reports while Rome Cloud is out of reach", async () => {
   report(phone);
   node.cloud = "down";
   const id = await save("system:run_on_device", { operation: "sketch.draw" });
+  await carry();
+  expect((await saved(id)).account).toBe(phone.id);
+});
+
+it("decides nothing without a list of devices, and carries only calls that name one", async () => {
+  const phone = node.signIn();
+  report(phone);
+  const named = await save("core:device_run", { operation: "sketch.draw", device: "phone-1" });
+  const id = await save("core:device_run", { operation: "sketch.draw" });
+  await carry({ startRomeNode: () => Promise.reject(new Error("no Rome Node")) });
+  expect((await saved(named)).account).toBe("phone-1");
+  expect((await saved(id)).actionName).toBe("core:device_run");
+  expect(asked).toEqual([]);
   await carry();
   expect((await saved(id)).account).toBe(phone.id);
 });

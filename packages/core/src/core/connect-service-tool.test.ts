@@ -83,7 +83,9 @@ describe("connect_service", () => {
       );
       expect(kind).toContain(`"computer_use" is Studio Mac`);
       expect(tool!.description).toContain("never adds, pairs or wakes a device");
-      expect(tool!.description).toContain("`target_unavailable`, show no card");
+      expect(tool!.description).toContain(
+        "when a device is offline, or a call says that it is, show no card",
+      );
     }
   });
 

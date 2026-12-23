@@ -34,6 +34,7 @@ interface DeviceCall {
  * no device gets the only device that has its tool on. With several, none, or
  * one long silent, it is left without one, so its runs do nothing, and `ask`
  * puts the choice to the guardian. No device is ever chosen for it later: it then has the new name.
+ * When Rome cannot list the devices, such a routine waits for the next start.
  * Call before the routine engine starts. Goes once no instance has such a routine.
  */
 export async function carrySavedDeviceCalls(deps: {
@@ -51,8 +52,8 @@ export async function carrySavedDeviceCalls(deps: {
   });
   const having = undecided.length > 0 ? await devicesByTool(deps) : NONE;
 
-  for (const { row, tool } of undecided) {
-    const devices = having.get(tool) ?? [];
+  for (const { row, tool } of having ? undecided : []) {
+    const devices = having?.get(tool) ?? [];
     if (onlyOne(devices) || !row.enabled) continue;
     try {
       await deps.ask(
@@ -68,14 +69,16 @@ export async function carrySavedDeviceCalls(deps: {
 
   const carried = await deps.routines.deprecatedRewriteCalls((name, saved) => {
     const call = callOf(name, saved);
-    if (!call) return undefined;
-    const device = call.device ?? onlyOne(having.get(call.tool) ?? []);
+    if (!call || (!call.device && !having)) return undefined;
+    const device = call.device ?? onlyOne(having?.get(call.tool) ?? []);
     return {
       actionName: `device:${call.tool}`,
       ...(device ? { account: device } : {}),
       args: call.args,
     };
   });
+  if (!having)
+    log.warn("could not list the devices, so routines without one wait for the next start");
   if (carried.length > 0) log.info("routines carried to the devices' own tools", { carried });
 }
 
@@ -99,30 +102,30 @@ function callOf(actionName: string, saved: Record<string, unknown>): DeviceCall 
   const { operation } = saved;
   if (typeof operation !== "string" || !operation) return undefined;
   return {
-    tool: operation,
+    tool: operation.replace(/^device:/, ""),
     ...(typeof device === "string" && device ? { device } : {}),
     args: (args ?? {}) as Record<string, unknown>,
   };
 }
 
 /** The devices that have each tool on. Rome Cloud's list is read first, as a
- *  device removed elsewhere is no choice. Without it, what devices last
- *  reported decides. */
+ *  device removed elsewhere is no choice. While Rome Cloud is out of reach,
+ *  what devices last reported decides. Undefined when no list came in time. */
 async function devicesByTool({
   devices,
   startRomeNode,
-}: Pick<
-  Parameters<typeof carrySavedDeviceCalls>[0],
-  "devices" | "startRomeNode"
->): Promise<DevicesByTool> {
+}: Pick<Parameters<typeof carrySavedDeviceCalls>[0], "devices" | "startRomeNode">): Promise<
+  DevicesByTool | undefined
+> {
   const listed = await Effect.runPromise(
     Effect.promise(startRomeNode).pipe(
       Effect.andThen(devices.list()),
       Effect.timeout(LIST_WAIT),
       // A fault in Rome's own settings of Rome Node too: Rome starts anyway.
-      Effect.catchCause(() => Effect.succeed([])),
+      Effect.catchCause(() => Effect.succeed(undefined)),
     ),
   );
+  if (!listed) return undefined;
   const known = new Map(listed.map((device) => [device.id, device]));
   return new Map(
     Effect.runSync(devices.tools()).map((tool) => [

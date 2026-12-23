@@ -3,7 +3,6 @@ import {
   nodeConfigFromEnvironment,
   CallerConfigurationError,
   DaemonVersionError,
-  DeviceActionError,
   startDaemon,
 } from "@rome-os/node-core/client";
 import {
@@ -14,14 +13,9 @@ import {
   type DeviceList,
   type DeviceFilesErrorCode,
   type DeviceFilesResponse,
-  type DeviceManageErrorCode,
   type DevicesStatus,
 } from "@rome/api-types/devices";
 import { withTracingSuppressed } from "../telemetry.js";
-
-export type DeviceManageResult = { ok: true } | { ok: false; code: DeviceManageErrorCode };
-
-const manageErrors = new Set<string>(["device_not_found", "invalid_device_name"]);
 
 export type DeviceFilesResult =
   | { ok: true; folder: DeviceFilesResponse }
@@ -49,30 +43,13 @@ function filesErrorCode(code: string): DeviceFilesErrorCode {
 export function createNodeDevicesService(
   createClient: () => Pick<
     ReturnType<typeof createNodeClient>,
-    "getDevicesStatus" | "listDevices" | "run" | "renameDevice" | "removeDevice" | "disconnect"
+    "getDevicesStatus" | "listDevices" | "run" | "disconnect"
   > = () => createNodeClient(nodeConfigFromEnvironment(process.env)),
   // Discovery is refused until the spawned daemon listens. A real failure rejects.
   start: () => Promise<unknown> = () =>
     withTracingSuppressed(() => startDaemon(nodeConfigFromEnvironment(process.env))),
 ) {
   let client: ReturnType<typeof createClient> | undefined;
-  async function manage(
-    request: (client: ReturnType<typeof createClient>) => Promise<void>,
-  ): Promise<DeviceManageResult> {
-    try {
-      client ??= createClient();
-      await request(client);
-      return { ok: true };
-    } catch (error) {
-      if (error instanceof DeviceActionError && manageErrors.has(error.code))
-        return { ok: false, code: error.code as DeviceManageErrorCode };
-      if (error instanceof DaemonVersionError) {
-        client?.disconnect();
-        client = undefined;
-      }
-      return { ok: false, code: "unavailable" };
-    }
-  }
   return {
     async start(): Promise<void> {
       await start();
@@ -205,14 +182,6 @@ export function createNodeDevicesService(
           message: "Rome could not reach its device connection service.",
         };
       }
-    },
-    /** Renames a device in the account through Cloud. */
-    renameDevice(deviceId: string, name: string): Promise<DeviceManageResult> {
-      return manage((c) => c.renameDevice(deviceId, name));
-    },
-    /** Removes a device from the account through Cloud. */
-    removeDevice(deviceId: string): Promise<DeviceManageResult> {
-      return manage((c) => c.removeDevice(deviceId));
     },
     close: () => {
       client?.disconnect();

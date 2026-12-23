@@ -32,8 +32,8 @@ export const CONNECT_SERVICE_FORMER_NAMES = ["connect_account", "connect_card"];
  */
 export const NOT_A_DEVICE =
   "A device kind turns on one capability, in the Rome app of a device that already reported it. " +
-  "It never adds, pairs or wakes a device: when a device is offline or a call to it answers " +
-  "`target_unavailable`, show no card and ask the guardian to bring that device online.";
+  "It never adds, pairs or wakes a device: when a device is offline, or a call says " +
+  "that it is, show no card and ask the guardian to bring that device online.";
 
 /**
  * The `kind` argument's description: the kinds Rome connects itself, and each

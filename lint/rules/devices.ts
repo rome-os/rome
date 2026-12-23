@@ -70,55 +70,12 @@ export const deviceRules: ImportRule[] = [
   },
 ];
 
-const FROM_CONNECTIONS = ["devices-used-by-interface", "connections-never-import-devices"];
-
-/** Imports from connections/, which break two rules, or one in a test. */
-const CONNECTIONS_PENDING: ReadonlyArray<{ from: string; to: readonly string[]; why: string }> = [
-  {
-    from: "connections/device/live-route.ts",
-    to: ["devices/report.ts", "devices/repository.ts"],
-    why: "It chooses a device from the stored reports, until every call names its device.",
-  },
-  {
-    from: "connections/device/live-route.test.ts",
-    to: ["devices/report.ts", "devices/repository.ts"],
-    why: "It goes with live-route.ts.",
-  },
-  {
-    from: "connections/device/actions.ts",
-    to: ["devices/node-devices.ts", "devices/repository.ts"],
-    why: "The older device actions join the stored reports and the node client themselves, until they answer through Devices.",
-  },
-  {
-    from: "connections/device/actions.test.ts",
-    to: ["devices/node-devices.ts", "devices/report.ts", "devices/repository.ts"],
-    why: "It goes with actions.ts.",
-  },
-  {
-    from: "connections/device/agent-tools.ts",
-    to: ["devices/node-devices.ts"],
-    why: "The device tools call the node client's service, until they answer through Devices.",
-  },
-  {
-    from: "connections/device/agent-tools.test.ts",
-    to: ["devices/node-devices.ts", "devices/report.ts", "devices/repository.ts"],
-    why: "It goes with agent-tools.ts.",
-  },
-];
-
 const STEP_1 = "#4082";
 /** What only computers use today, and starting Rome Node. */
 const STEP_2 = "#4082 step 2";
 
 /** Crossings that remain until their ticket lands. */
 export const deviceCrossings: ListedCrossing[] = [
-  ...CONNECTIONS_PENDING.flatMap(({ from, to, why }) =>
-    to.flatMap((target) =>
-      FROM_CONNECTIONS.filter((rule) => !isTest(from) || rule !== "devices-used-by-interface").map(
-        (rule) => ({ rule, from, to: target, ticket: STEP_1, why }),
-      ),
-    ),
-  ),
   {
     rule: "devices-used-by-interface",
     from: "api/deps.ts",
@@ -159,14 +116,7 @@ export const deviceCrossings: ListedCrossing[] = [
     from: "index.ts",
     to: "devices/repository.ts",
     ticket: STEP_1,
-    why: "It hands the stored reports to each user of them, until they use Devices.",
-  },
-  {
-    rule: "devices-used-by-interface",
-    from: "index.ts",
-    to: "devices/lifecycle.ts",
-    ticket: STEP_1,
-    why: "It joins a removal to the stored reports, until Devices does.",
+    why: "It hands the stored reports to the route that takes a phone's report, until that hands the report to Devices.",
   },
   {
     rule: "devices-used-by-interface",
