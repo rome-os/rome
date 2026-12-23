@@ -35,8 +35,8 @@ export function pasted(setup?: AuthScheme["setup"]): AuthScheme {
  * a refresh token, Rome Cloud runs the provider's refresh (it holds the client
  * secret) and the renewed credential replaces this one. Otherwise the bundle can
  * only be re-authorized by the guardian, and the renewal is refused.
- * GitHub and Slack tokens don't expire, so a token whose `expiresAt` is `"never"`
- * never reaches `renew()` at all.
+ * A token whose `expiresAt` is `"never"`, as Slack's, reaches `renew()` only once
+ * the provider refused it. GitHub's own service asks GitHub again first.
  */
 export function romeCloudOAuth(opts: {
   /** Exchange a refresh token for a renewed credential through Rome Cloud.

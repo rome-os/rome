@@ -307,7 +307,7 @@ import {
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
-import { callConnectionTool, registerConnectionTools } from "./connections/tool.js";
+import { registerConnectionTools } from "./connections/tool.js";
 import { ConnectorActions } from "./connections/connector-actions.js";
 import { RomeConnectors } from "./connections/connectors/connectors.js";
 import { hashArgs } from "./apps/actions/replay.js";
@@ -326,7 +326,6 @@ import {
   createGithubAppWatches,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/watch.js";
-import { GITHUB_CALL_TOOL } from "./connections/github/actions.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import {
   createGithubWatch,
@@ -2290,7 +2289,7 @@ async function main() {
   const githubWatch = createGithubWatch({
     store: githubWebhooks,
     app: githubAppWatches,
-    callGithub: (call) => callConnectionTool(GITHUB_CALL_TOOL, connectionRegistry, call),
+    connectors,
     async hookUrls() {
       const mailbox = await relayDepositUrl();
       const origin = getConfiguredInstanceOrigin();
@@ -2307,7 +2306,11 @@ async function main() {
   registerGithubWatchActions(actionRegistry, githubWatch);
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
-  const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
+  const readGithubAppInstall = githubAppInstall({
+    gatewayUrl: config.githubGatewayUrl,
+    connections: connectionRegistry,
+    connectors,
+  });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
   registerComposioAction(actionRegistry, composioConnections);
