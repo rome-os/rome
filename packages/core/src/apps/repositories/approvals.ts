@@ -323,13 +323,15 @@ export class ApprovalsRepository {
   }
 
   /** Claim one exact approved effect before any external write. A replay or
-   * concurrent invocation cannot reuse it, even while its root is running. With
-   * `card`, only while the call's card reads as the guardian saw it. */
+   * concurrent invocation cannot reuse it, even while its root is running. For a
+   * connected service's tool, `on` is the account it runs on and the card as it
+   * reads now: both must be as the guardian saw them. `argsHash` is then of the
+   * arguments without a routine's trigger payload, which the tool never gets. */
   async claimApprovedEffect(
     id: string,
     actionName: string,
     argsHash: string,
-    card?: PreviewPayload,
+    on?: { account: string; card: PreviewPayload },
   ): Promise<boolean> {
     const current = await this.findById(id);
     if (
@@ -349,8 +351,11 @@ export class ApprovalsRepository {
       Array.isArray(payload.args)
     )
       return false;
-    if (hashArgs(payload.args as Record<string, unknown>) !== argsHash) return false;
-    if (card && !isDeepStrictEqual(payload.preview, JSON.parse(JSON.stringify(card)))) return false;
+    const { __triggerPayload: _payload, ...own } = payload.args as Record<string, unknown>;
+    if (hashArgs(on ? own : (payload.args as Record<string, unknown>)) !== argsHash) return false;
+    if (payload.account !== on?.account) return false;
+    if (on && !isDeepStrictEqual(payload.preview, JSON.parse(JSON.stringify(on.card))))
+      return false;
     const claimed = await this.db
       .update(approvals)
       .set({ payload: { ...payload, effectClaimedAt: new Date().toISOString() } })

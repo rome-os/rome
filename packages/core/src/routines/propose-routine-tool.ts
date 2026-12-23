@@ -20,9 +20,9 @@ export interface RoutineActivationGate {
    * already schedule by calling `system:create_routine` directly. */
   canCallAction(name: string): "permitted" | "denied" | "unknown";
   /** The target action's input-schema check on the routine's args — the same
-   * one `POST /api/routines` runs for the card's "Turn it on". Null when the
-   * args fit. */
-  validateArgs(actionName: string, args: Record<string, unknown>): string | null;
+   * one `POST /api/routines` runs for the card's "Turn it on", and whether the
+   * call reaches an account when it needs one. Null when the args fit. */
+  validateArgs(actionName: string, args: Record<string, unknown>, account?: string): string | null;
   /** The key to create this tool call's routine with — derived from the
    * current Rome turn, the same way the webchat drain derives the card's key.
    * Undefined when no turn is running. */
@@ -82,7 +82,7 @@ async function activateRoutineDraft(
   // create_routine runs the same args check. This copy runs in-process against
   // the session's registry, so a draft with bad args is rejected without
   // starting a create_routine execution that would only record a failure.
-  const argsError = gate.validateArgs(draft.actionName, draft.args);
+  const argsError = gate.validateArgs(draft.actionName, draft.args, draft.account);
   if (argsError) {
     return text(
       `The routine was NOT created and no card was shown: ${argsError}. Fix the args and call propose_routine again.`,
@@ -97,6 +97,7 @@ async function activateRoutineDraft(
       name: draft.name,
       trigger: draft.trigger,
       actionName: draft.actionName,
+      ...(draft.account ? { account: draft.account } : {}),
       args: draft.args,
     });
   } catch (err) {
@@ -192,6 +193,7 @@ export function normalizeRoutineDraftForCard(
       thenSummary: thenSummary!,
       trigger: triggerResult.trigger,
       actionName: actionName!,
+      account: str("account") ?? undefined,
       args: o.args as Record<string, unknown>,
     },
   };
@@ -397,6 +399,11 @@ export function proposeRoutineTools(input: {
           actionName: {
             type: "string",
             description: "The action the routine fires when it triggers, e.g. system:send_message.",
+          },
+          account: {
+            type: "string",
+            description:
+              "Only when the action is a connected service's tool: the account to run it on, as the action's description lists it. May be left out while the service has one account.",
           },
           args: {
             type: "object",

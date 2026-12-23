@@ -138,26 +138,23 @@ export function createAction(
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
       // Core holds the store's token and checks the call. A host names the store meant.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
-        return deps.appContext.runAction("system:call_account_tool", {
-          service: SHOPIFY_TOOLKIT,
-          ...(host !== undefined
-            ? {
-                account: host
-                  .trim()
-                  .replace(/^https?:\/\//i, "")
-                  .replace(/\/+$/, "")
-                  .toLowerCase(),
-              }
-            : {}),
-          tool: "call",
-          args: {
+        return deps.appContext.runAction(
+          `${SHOPIFY_TOOLKIT}:call`,
+          {
             path,
             method,
             ...(query ? { query } : {}),
             ...(body !== undefined ? { body } : {}),
             ...(headers ? { headers } : {}),
           },
-        });
+          {
+            account: host
+              ?.trim()
+              .replace(/^https?:\/\//i, "")
+              .replace(/\/+$/, "")
+              .toLowerCase(),
+          },
+        );
       }
 
       // Assemble the absolute endpoint from the relative `path` + (optional)

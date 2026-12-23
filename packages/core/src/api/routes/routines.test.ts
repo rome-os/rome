@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
@@ -225,15 +226,15 @@ describe("Routines API", () => {
   it("lists a tool of an account with its service", async () => {
     const row = { name: "x", trigger: { type: "manual" as const }, args: {} };
     const deps = await buildTestDeps(testDb.db);
-    const tool = await deps.routinesRepo.create({ ...row, actionName: "shopify-2:call" });
+    const tool = await deps.routinesRepo.create({ ...row, actionName: "shopify:call" });
     const own = await deps.routinesRepo.create({ ...row, actionName: "system:send_message" });
     const listing = new Hono().route(
       "/",
       routinesRoutes({
         ...deps,
         connectors: {
-          callTool: () => Promise.reject(new Error("not called")),
-          serviceOf: (name) => (name.startsWith("shopify-2:") ? "shopify" : undefined),
+          callTool: () => Effect.die("not called"),
+          services: () => [{ id: "shopify", label: "Shopify" }],
         },
       }),
     );

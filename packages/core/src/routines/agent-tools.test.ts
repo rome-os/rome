@@ -478,7 +478,7 @@ describe("changing a routine", () => {
 
     expect(await change({ routineId })).toEqual({
       status: "error",
-      error: "Pass what changes: name, actionName, args or trigger.",
+      error: "Pass what changes: name, actionName, account, args or trigger.",
     });
     expect(await change({ routineId: "nope", name: "x" })).toEqual({
       status: "error",
