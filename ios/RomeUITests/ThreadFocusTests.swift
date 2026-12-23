@@ -45,12 +45,12 @@ final class ThreadFocusUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Cancel reply"].exists)
         XCTAssertFalse(app.buttons["transcript-back-to-bottom"].exists)
         keep("reply-chain-open")
-        // A bug in the app: SwiftUI turns off the hiding TranscriptList sets on
-        // the chat behind the chain, so VoiceOver still reaches its messages.
-        // It shows here only when another quote is on screen behind the chain.
-        XCTExpectFailure("The chat behind an open chain stays in the accessibility tree", strict: false) {
-            XCTAssertFalse(app.buttons.matching(identifier: "reply-quote").allElementsBoundByIndex.contains { $0.isHittable })
-        }
+        XCTAssertTrue(focused.staticTexts.allElementsBoundByIndex.contains { app.canTap($0) })
+        // XCTest still lists a list hidden from VoiceOver, but cannot hit it.
+        // This catches a chat left reachable on iOS 27 only: on iOS 26 XCTest
+        // cannot hit the chat under the chain either way.
+        XCTAssertFalse(app.collectionViews["transcript"].isHittable, "VoiceOver cannot reach the chat behind the chain")
+        XCTAssertFalse(app.buttons.matching(identifier: "reply-quote").allElementsBoundByIndex.contains { app.canTap($0) })
         close.tap()
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
         waitForExpectations(timeout: 5)
