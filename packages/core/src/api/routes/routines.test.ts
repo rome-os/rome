@@ -150,6 +150,54 @@ describe("Routines API", () => {
     expect(body.trigger).toEqual(trigger);
   });
 
+  it("saves the account of the card's draft when a phone sends none", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    registerStubAction(deps.actionRegistry, "shopify:call");
+    const meant = rs
+      .spyOn(deps.actionRegistry, "accountFor")
+      .mockImplementation((_name, account) => ({ account: account ?? "only.example" }));
+    const connectors = {
+      services: () => [{ id: "shopify", label: "Shopify" }],
+      callTool: () => Effect.die("not called"),
+    };
+    const routes = new Hono()
+      .use("*", entryStep([]))
+      .route("/", routinesRoutes({ ...deps, routineEngine, connectors }));
+    await deps.webchatRepo.createSession("chat-a", "Topic A");
+    const card = (routineKey: string, draft: object) =>
+      deps.webchatRepo.addMessage(
+        `m-${routineKey}`,
+        "chat-a",
+        "assistant",
+        JSON.stringify([{ type: "routine_draft_card", toolUseId: "t", draft, routineKey }]),
+        "turn-1",
+      );
+    await card("chat-routine:other", { account: "b.example" });
+    await card("chat-routine:mine", { account: "a.example" });
+    await card("chat-routine:old", {});
+    const turnOn = async (key: string, over: object = {}) => {
+      const res = await runWithSessionActor({ kind: "guardian", userId: "g", via: "cookie" }, () =>
+        routes.request("/routines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "Stock",
+            trigger: { type: "schedule", tzid: "UTC", tzMode: "fixed", localTime: "17:00" },
+            actionName: "shopify:call",
+            chatId: "chat-a",
+            key,
+            ...over,
+          }),
+        }),
+      );
+      return ((await res.json()) as { account?: string }).account;
+    };
+    expect(await turnOn("chat-routine:mine")).toBe("a.example");
+    expect(await turnOn("chat-routine:other", { account: "c.example" })).toBe("c.example");
+    expect(await turnOn("chat-routine:old")).toBe("only.example");
+    expect(meant).toHaveBeenCalledTimes(3);
+  });
+
   it("works for the chat whose card turns it on", async () => {
     await new ChatsWebChatRepository(testDb.db).createSession("chat-a", "Topic A");
     const entered = new Hono().use("*", entryStep(["v@example.com"])).route("/", app);
