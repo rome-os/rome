@@ -379,11 +379,11 @@ final class TranscriptStore {
     }
 
     /// Nothing would be lost if the workspace let go of this store: no
-    /// screen runs it, no send of the guardian's is held or on its way, and
+    /// screen runs it, no send or model pick is held or on its way, and
     /// no share is open. Reopened, the chat loads again (a topic chat from
     /// the copy kept on disk first).
     var mayBeDropped: Bool {
-        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty
+        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty && pickingModel == nil
             && !share.isSelecting && !share.coversChat && !share.creating
     }
 
@@ -1328,8 +1328,9 @@ final class TranscriptStore {
         // Kept as the chat's draft until the server takes it.
         // Kept with the reply it was for, so a lost send comes back there.
         if keepsDraft, let drafts { drafts.store.sending(chat: drafts.chat, inputId: inputId, text: text, photos: images, fromComposer: fromComposer, reply: reply, comments: comments) }
-        Task {
+        waiting.append(.send { [self] refused in
             do {
+                if let refused { throw refused }
                 let turn = try await backend.send(
                     sessionId: sessionId,
                     text: text,
@@ -1370,7 +1371,8 @@ final class TranscriptStore {
                 // Offline, the server cannot say; the message did not go, so nothing runs for it.
                 if kind == .concierge { await refreshRunning(onFailure: false) }
             }
-        }
+        })
+        advance()
     }
 
     /// Shows `text` for a few seconds.
@@ -1746,8 +1748,92 @@ final class TranscriptStore {
     var confirmsFollowDefault = false
 
     /// Reads whether the chat follows the default. A failed read keeps what shows.
+    /// While a pick waits it would read the model from before it, so it goes after.
     func readChatSession() async {
-        if let read = try? await backend.chatSession(sessionId) { chatSession = read }
+        guard pickingModel == nil else { return readsAfterPick = true }
+        let picks = modelPicks
+        if let read = try? await backend.chatSession(sessionId), picks == modelPicks { chatSession = read }
+    }
+
+    /// The model picked for the chat, shown at once, until the server has it.
+    private(set) var pickingModel: String?
+    @ObservationIgnored private var modelPicks = 0
+    @ObservationIgnored private var readsAfterPick = false
+
+    /// Messages and model picks go in the order they were made, so a message
+    /// runs on the model that showed when it was sent: the server reads the
+    /// chat's model only once it has the whole message. One it queues behind
+    /// a running turn takes the chat's model as its own turn starts.
+    private enum Outgoing {
+        /// With an error, the message fails at once and offers Retry.
+        case send((Error?) async -> Void)
+        case pick(String)
+    }
+    @ObservationIgnored private var waiting: [Outgoing] = []
+    @ObservationIgnored private var sendsOut = 0
+    @ObservationIgnored private var pickOut = false
+
+    /// Starts what can go: messages side by side, a pick on its own.
+    private func advance() {
+        while !pickOut, let next = waiting.first {
+            switch next {
+            case .send(let send):
+                sendsOut += 1
+                Task {
+                    await send(nil)
+                    sendsOut -= 1
+                    advance()
+                }
+            case .pick(let selection):
+                guard sendsOut == 0 else { return }
+                pickOut = true
+                Task {
+                    await setModel(selection)
+                    pickOut = false
+                    advance()
+                }
+            }
+            waiting.removeFirst()
+        }
+    }
+
+    /// Sets the chat's model, or Auto. Of picks with no message between them,
+    /// only the newest is sent.
+    func pickModel(_ selection: String) {
+        modelPicks += 1
+        pickingModel = selection
+        if case .pick? = waiting.last { waiting.removeLast() }
+        waiting.append(.pick(selection))
+        advance()
+    }
+
+    private func setModel(_ selection: String) async {
+        var selection = selection
+        if case .pick(let newer)? = waiting.first {
+            waiting.removeFirst()
+            selection = newer
+        }
+        do {
+            chatSession = try await backend.setModel(sessionId: sessionId, selection)
+        } catch {
+            // A newer pick right behind it makes up for it.
+            if case .pick? = waiting.first { return }
+            say(String(localized: "Could not change the model. Try again."))
+            // The messages sent on it do not go to the model from before. A
+            // refused model is no refusal of theirs: they can go again.
+            let refused = SendFailure(error).retryable ? error : CancellationError()
+            while case .send(let send)? = waiting.first {
+                waiting.removeFirst()
+                Task { await send(refused) }
+            }
+            // The server may have the pick even so.
+            readsAfterPick = true
+        }
+        guard !waiting.contains(where: { if case .pick = $0 { true } else { false } }) else { return }
+        pickingModel = nil
+        guard readsAfterPick else { return }
+        readsAfterPick = false
+        Task { await readChatSession() }
     }
 
     /// "Back to default": the chat follows the default from its next turn.

@@ -3,6 +3,8 @@
 // stays tied to a Rome Node that was since restarted with another version.
 // Closing it never stops Rome Node or cancels what a device runs.
 
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   CallerConfigurationError,
   createNodeClient,
@@ -11,8 +13,10 @@ import {
   type DevicesStatus,
   nodeConfigFromEnvironment,
 } from "@rome-os/node-core/client";
+import type { ComputerBytes } from "@rome-os/node-core";
 import { Clock, Data, Effect } from "effect";
-import type { ToolResult } from "./devices.js";
+import type { DeviceCall, ToolResult } from "./devices.js";
+import { fileBlock, inNewFolder, nameOf, sendable } from "./files.js";
 import {
   failureOf,
   NoAnswerError,
@@ -119,24 +123,119 @@ export class RomeNode {
     );
   });
 
-  /** Sends one call. `name` is the device's, for the answer's words. */
+  /** Sends one call. `name` is the device's, for the answer's words, and `bytes`
+   *  says how those of the tool travel. */
   run(
-    call: { device: string; tool: string; args: Record<string, unknown> },
+    call: DeviceCall,
     name: string,
+    bytes?: ComputerBytes,
   ): Effect.Effect<ToolResult, NotRunError | NoAnswerError> {
+    if (bytes?.by === "copy") return this.#copy(call, name, bytes);
+    if (bytes?.by === "frame") return this.#runWithFile(call, name, bytes.type);
+    return this.#runText(call, name);
+  }
+
+  #runText(call: DeviceCall, name: string): Effect.Effect<ToolResult, NotRunError | NoAnswerError> {
     return Effect.tryPromise({
       try: () => this.client.run(call.device, call.tool, call.args),
       // Once a call is out, the client answers with a code. It throws only
       // when it could not reach or start Rome Node to begin with.
       catch: (error) => unavailable(reasonOf(error)),
     }).pipe(
-      Effect.flatMap((response) => {
-        if (response.ok) return Effect.succeed(resultOf(response.result));
-        const failure = failureOf(response.error, { device: name, tool: call.tool });
-        return failure instanceof NotRunError || failure instanceof NoAnswerError
-          ? Effect.fail(failure)
-          : Effect.succeed(failure);
+      Effect.flatMap((response) =>
+        response.ok
+          ? Effect.succeed(resultOf(response.result))
+          : failed(response.error, { device: name, tool: call.tool }),
+      ),
+    );
+  }
+
+  /** The answer comes with bytes, or without: they become a file of `type`. */
+  #runWithFile(call: DeviceCall, name: string, type: string) {
+    return Effect.tryPromise({
+      try: () => this.client.runBinary(call.device, call.tool, call.args),
+      catch: (error) => unavailable(reasonOf(error)),
+    }).pipe(
+      Effect.flatMap(({ response, body }) => {
+        if (!response.ok) return failed(response.error, { device: name, tool: call.tool });
+        const result = resultOf(response.result);
+        if (body.byteLength === 0) return Effect.succeed(result);
+        return inNewFolder((folder) => {
+          const path = join(folder, `${call.tool}.${type.split("/")[1]}`);
+          return Effect.map(
+            Effect.tryPromise(() => writeFile(path, body)),
+            (): ToolResult => ({
+              ...result,
+              content: [...result.content, fileBlock(path, body.byteLength, type)],
+            }),
+          );
+        }).pipe(
+          Effect.catchTag("UnknownError", (error) =>
+            Effect.fail(
+              new NoAnswerError({
+                message: `${name} ran ${call.tool}, but Rome could not keep the file it answered with: ${reasonOf(error.cause)}`,
+                cause: error,
+              }),
+            ),
+          ),
+        );
       }),
+    );
+  }
+
+  /** Copies the call's file, which Rome Node checks by its size and SHA-256. A
+   *  file where it goes is replaced only once the whole copy arrived. */
+  #copy(
+    call: DeviceCall,
+    name: string,
+    bytes: Extract<ComputerBytes, { by: "copy" }>,
+  ): Effect.Effect<ToolResult, NotRunError | NoAnswerError> {
+    const remotePath = String(call.args[bytes.path]);
+    /** What fails on Rome's side of the copy. */
+    const ownFault = bytes.direction === "push" ? "read_failed" : "write_failed";
+    const copied = (
+      localPath: string,
+      answer: (copy: { bytes: number; sha256: string }) => ToolResult,
+    ) =>
+      Effect.tryPromise({
+        try: () =>
+          this.client.copy({
+            direction: bytes.direction,
+            localPath,
+            deviceId: call.device,
+            remotePath,
+          }),
+        catch: (error) => error,
+      }).pipe(
+        Effect.map(({ bytes, sha256 }) => answer({ bytes, sha256 })),
+        Effect.catch((error) =>
+          !(error instanceof DeviceActionError)
+            ? Effect.fail(unavailable(reasonOf(error)))
+            : error.code === ownFault
+              ? Effect.fail(
+                  notRun(
+                    "unavailable",
+                    `Rome's own disk failed, so ${call.tool} changed nothing on ${name}. ${error.message}`,
+                  ),
+                )
+              : failed(copyErrorOf(error), { device: name, tool: call.tool }),
+        ),
+      );
+    if (bytes.direction === "push") {
+      const file = String(call.args[bytes.file]);
+      return Effect.andThen(
+        sendable(file),
+        copied(file, (copy) => resultOf({ path: remotePath, ...copy })),
+      );
+    }
+    return inNewFolder((folder) => {
+      const file = join(folder, nameOf(remotePath));
+      return copied(file, (copy) => ({
+        content: [fileBlock(file, copy.bytes)],
+        structuredContent: copy,
+      }));
+    }).pipe(
+      Effect.catchTag("UnknownError", (error) => Effect.fail(unavailable(reasonOf(error.cause)))),
     );
   }
 
@@ -186,6 +285,25 @@ export class RomeNode {
       },
     });
   }
+}
+
+/** How a call ended that was answered with an error code. */
+function failed(
+  error: Parameters<typeof failureOf>[0],
+  call: Parameters<typeof failureOf>[1],
+): Effect.Effect<ToolResult, NotRunError | NoAnswerError> {
+  const failure = failureOf(error, call);
+  return failure instanceof NotRunError || failure instanceof NoAnswerError
+    ? Effect.fail(failure)
+    : Effect.succeed(failure);
+}
+
+/** The error of a copy, in the codes of a call. One that lost the device, or
+ *  waited in vain for it, may have ended there before its last word came. */
+function copyErrorOf({ code, message }: DeviceActionError) {
+  if (code === "connection_lost" || code === "timeout") return { code: "unknown_outcome", message };
+  if (code === "unsupported_device") return { code: "unsupported_action", message };
+  return { code, message };
 }
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

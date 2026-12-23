@@ -4,9 +4,10 @@
 // its account. Here is checked that the guardian asks. The rest of an answer
 // comes from Devices.
 
+import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 import { actionResultOf, ownArgs } from "../connections/connection-actions.js";
-import type { Devices, DeviceTool } from "../devices/devices.js";
+import type { Devices, DeviceTool, ToolResult } from "../devices/devices.js";
 import { createLogger } from "../logger.js";
 import {
   GUARDIAN_OWN_REFUSED,
@@ -30,9 +31,10 @@ const log = createLogger("device-actions");
 const SERVICE = "device";
 const PREFIX = `${SERVICE}:`;
 
-/** How long a caller waits for a device's tool: longer than Rome Node does, so
- *  that its answer comes first. */
-const CALL_TIMEOUT_MS = 90_000;
+/** How long a caller waits for a device's tool. Rome Node ends a call after about
+ *  a minute, and a copy that stalls as long, so this only bounds a large file on a
+ *  slow line. */
+const CALL_TIMEOUT_MS = 60 * 60_000;
 
 const failure = (error: string): ActionResult => ({ status: "error", error });
 
@@ -137,7 +139,7 @@ export class DeviceActions implements ActionSource {
         Effect.result(this.devices.callTool({ device, tool, args: ownArgs(args) })),
       );
       return Result.isSuccess(answer)
-        ? actionResultOf(answer.success)
+        ? withFiles(actionResultOf(answer.success), answer.success)
         : failure(answer.failure.message);
     } catch (error) {
       // An answer, not a throw: a routine runs a throw again.
@@ -164,6 +166,24 @@ export class DeviceActions implements ActionSource {
     ].join(" ");
   }
 }
+
+/** The answer with the paths of the files that came with it, as `files`. */
+function withFiles(result: ActionResult, { content }: ToolResult): ActionResult {
+  const files = content.flatMap(({ type, uri }) =>
+    type === "resource_link" && typeof uri === "string" && uri.startsWith("file:")
+      ? [fileURLToPath(uri)]
+      : [],
+  );
+  if (result.status !== "ok" || files.length === 0) return result;
+  const { data } = result;
+  return {
+    ...result,
+    data: { ...(isPlainObject(data) ? data : {}), files },
+  };
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const accountsOf = (tool: DeviceTool | undefined) =>
   (tool?.devices ?? []).map(({ device, inputSchema }) => ({
