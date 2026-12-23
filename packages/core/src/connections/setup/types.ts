@@ -173,8 +173,9 @@ export interface SetupInteraction {
   show(view: SetupView): void;
   /**
    * Blocking: hand the guardian off to an external URL and answer the
-   * return-leg payload once they come back (the OAuth round-trip). Not used by
-   * the Discord pilot; part of the closed verb set for the OAuth cutover.
+   * return-leg payload once they come back (the OAuth round-trip): `state`,
+   * with `handoff` from Rome Cloud, or `code` and `iss` from a server Rome signs
+   * in to directly, or `error`. Only `state` has been checked.
    */
   redirect(url: string): Effect.Effect<Record<string, string>>;
 }
