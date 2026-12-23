@@ -16,7 +16,7 @@ import {
 } from "../../access/auth.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { DEVICE_INTROS } from "../../connections/device/intros.js";
-import { DeviceConnectionsRepository } from "../../connections/device/repository.js";
+import { DeviceConnectionsRepository } from "../../devices/repository.js";
 import { deviceConnectionRoutes } from "./device-connections.js";
 
 const GUARDIAN_COOKIE = `${COOKIE_NAME}=${createSession("guardian-seat")}`;

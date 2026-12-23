@@ -29,7 +29,7 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   chats: ["access", "agent", "apps", "connections", "identity", "participation"],
   composio: ["apps", "instance"],
   concierge: ["access", "agent", "apps", "chats", "connections", "instance", "routines", "webchat"],
-  connections: ["apps", "desktops", "instance"],
+  connections: ["apps", "instance"],
   desktops: ["access", "instance"],
   favors: ["access", "apps", "instance"],
   identity: [],

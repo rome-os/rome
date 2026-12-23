@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { threadIdOf } from "../apps/repositories/approvals.js";
 import { approvalWaits } from "../test/open-waits.js";
 import { assertWidgetAlone } from "../webchat/widget-message.js";
-import { withAskingDevice } from "../connections/device/live-route.js";
+import { withAskingDevice } from "../apps/actions/asking-device.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
 import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP } from "./service.js";

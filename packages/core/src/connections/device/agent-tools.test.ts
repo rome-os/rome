@@ -6,7 +6,7 @@ import {
   GUARDIAN_TURN,
   guardianOwnGate,
 } from "../../apps/actions/agent-tool-contract.js";
-import type { DeviceManageResult, DeviceRunResult } from "../../desktops/node-devices.js";
+import type { DeviceManageResult, DeviceRunResult } from "../../devices/node-devices.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import {
   type DeviceToolDeps,
@@ -15,9 +15,9 @@ import {
   renameDevice,
   runOnDeviceTool,
 } from "./agent-tools.js";
-import { withAskingDevice } from "./live-route.js";
-import { type DeviceReport, deviceReportSchema } from "./report.js";
-import { DeviceConnectionsRepository } from "./repository.js";
+import { withAskingDevice } from "../../apps/actions/asking-device.js";
+import { type DeviceReport, deviceReportSchema } from "../../devices/report.js";
+import { DeviceConnectionsRepository } from "../../devices/repository.js";
 
 const NOW = Date.parse("2026-11-24T09:00:00Z");
 

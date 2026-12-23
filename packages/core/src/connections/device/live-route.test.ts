@@ -1,14 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { connectStep } from "./connect-step.js";
-import {
-  askingDeviceOf,
-  createLiveRoutes,
-  STALE_AFTER_MS,
-  withAskingDevice,
-} from "./live-route.js";
-import type { DeviceReport } from "./report.js";
-import { DeviceConnectionsRepository } from "./repository.js";
+import { createLiveRoutes, STALE_AFTER_MS } from "./live-route.js";
+import { askingDeviceOf, withAskingDevice } from "../../apps/actions/asking-device.js";
+import type { DeviceReport } from "../../devices/report.js";
+import { DeviceConnectionsRepository } from "../../devices/repository.js";
 
 const NOW = Date.parse("2026-11-14T09:00:00Z");
 

@@ -2,7 +2,7 @@
 // the step to turn it on. The personal-data pointer and `core:device_run`
 // give the same words. Concept: docs/design/connections.md.
 
-import type { DeviceConnectionState } from "./report.js";
+import type { DeviceConnectionState } from "../../devices/report.js";
 
 export type ConnectStepTarget =
   | {

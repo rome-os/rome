@@ -1,12 +1,12 @@
 // A device's lifecycle, as it reaches its connections: a device removed from
 // the account through this Rome loses its rows. Rows leave no other way but
 // the device's own empty report at sign-out; a device silent for 7 days is
-// skipped, never deleted (live-route.ts). Personal data hears only of the
-// origins a removal leaves with no install, through `turnOriginOff`. Concept:
-// docs/design/connections.md.
+// skipped, never deleted (connections/device/live-route.ts). Personal data
+// hears only of the origins a removal leaves with no install, through
+// `turnOriginOff`. Concept: docs/design/connections.md.
 
 import type { DeviceList } from "@rome/api-types/devices";
-import type { DeviceManageResult } from "../../desktops/node-devices.js";
+import type { DeviceManageResult } from "./node-devices.js";
 import type { DeviceConnectionsRepository } from "./repository.js";
 
 interface DeviceService {

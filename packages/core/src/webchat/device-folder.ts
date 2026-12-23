@@ -11,7 +11,7 @@ import type {
   StoredDeviceFolder,
 } from "@rome/api-types/devices";
 
-/** What checking a device folder needs from the device connection (desktops/node-devices.ts). */
+/** What checking a device folder needs from the device connection (devices/node-devices.ts). */
 export interface DeviceFolderDevices {
   listFiles(
     deviceId: string,

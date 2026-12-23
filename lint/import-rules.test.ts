@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "@rstest/core";
 import { checkImports, formatImportViolation } from "./import-rules.js";
 import { connectorRules } from "./rules/connectors.js";
 import { contextEntryRules, contextRules } from "./rules/contexts.js";
+import { deviceRules } from "./rules/devices.js";
 import { featureRulesFor } from "./rules/features.js";
 import { kindRulesFor } from "./rules/kinds.js";
 import { layerRules, layerRulesFor } from "./rules/layers.js";
@@ -438,6 +439,62 @@ describe("checkImports with the Connections state rule", () => {
     expect(lines).toEqual([
       "chats/probe.ts:2 → ../connections/registry.js [connections-state-through-index]",
       "chats/probe.ts:3 → ../connections/setup/manager.js [connections-state-through-index]",
+    ]);
+  });
+});
+
+describe("checkImports with the device rules", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-devices-"));
+  afterAll(() => rmSync(at, { recursive: true, force: true }));
+  const put = (path: string, ...lines: string[]) => {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), `${lines.join("\n")}\n`);
+  };
+  put("package.json", JSON.stringify({ type: "module" }));
+  put(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+  );
+  put("src/logger.ts", "export const log = 1;");
+  put("src/db/schema/devices.ts", "export const table = 1;");
+  put("src/db/schema.ts", 'export * from "./schema/devices.js";');
+  put("src/devices/devices.ts", 'import "effect";', 'import "zod";', 'import "./store.js";');
+  put(
+    "src/devices/store.ts",
+    'import "@rome-os/node-core/client";',
+    'import "../db/schema/devices.js";',
+    'import "../logger.js";',
+    'import "../api/probe.js";',
+  );
+  put("src/devices/index.ts", 'import "./store.js";');
+  const outside = [
+    'import type { Devices } from "../devices/devices.js";',
+    'import "../devices/index.js";',
+    'import type { Store } from "../devices/store.js";',
+    'import "@rome-os/node-core/client";',
+    'import "../db/schema/devices.js";',
+  ];
+  put("src/api/probe.ts", ...outside);
+  put("src/api/probe.test.ts", ...outside);
+  put("src/wiring/probe.ts", 'import "../devices/index.js";', 'import "../devices/store.js";');
+  put("src/connections/probe.ts", 'import type { Devices } from "../devices/devices.js";');
+  put("src/desktops/node-console-server.ts", 'import "@rome-os/node-core/client";');
+
+  it("lets outside code know devices only by the interface, and the wiring make them", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), deviceRules)
+      .map(formatImportViolation)
+      .map((line) => line.replace(/ \(.*?\)/, "").replace(/: .*$/, ""));
+    expect(lines).toEqual([
+      "api/probe.ts:2 → ../devices/index.js [devices-used-by-interface]",
+      "api/probe.ts:3 → ../devices/store.js [devices-used-by-interface]",
+      "api/probe.ts:4 → @rome-os/node-core/client [node-client-stays-in-devices]",
+      "api/probe.ts:5 → ../db/schema/devices.js [device-table-stays-in-devices]",
+      "connections/probe.ts:1 → ../devices/devices.js [connections-never-import-devices]",
+      "db/schema.ts:1 → ./schema/devices.js [device-table-stays-in-devices]",
+      "devices/devices.ts:2 → zod [devices-interface-stands-alone]",
+      "devices/devices.ts:3 → ./store.js [devices-interface-stands-alone]",
+      "devices/store.ts:4 → ../api/probe.js [devices-import-nothing-above]",
+      "wiring/probe.ts:2 → ../devices/store.js [devices-used-by-interface]",
     ]);
   });
 });

@@ -10,9 +10,10 @@
 import { type DevicesStatus, deviceRenameSchema } from "@rome/api-types/devices";
 import { z } from "zod";
 import { agentToolsOf, toolError } from "../../apps/actions/agent-tool.js";
-import type { DeviceManageResult, createNodeDevicesService } from "../../desktops/node-devices.js";
+import type { DeviceManageResult, createNodeDevicesService } from "../../devices/node-devices.js";
 import { type DeviceActionDeps, describeDevices, deviceRunTurnOf, runOnDevice } from "./actions.js";
-import { askingDeviceOf, READ_DEVICES_TOOL, RUN_ON_DEVICE_TOOL } from "./live-route.js";
+import { READ_DEVICES_TOOL, RUN_ON_DEVICE_TOOL } from "./live-route.js";
+import { askingDeviceOf } from "../../apps/actions/asking-device.js";
 
 export interface DeviceToolDeps {
   /** The device service the Devices page calls, with a removal applied to the

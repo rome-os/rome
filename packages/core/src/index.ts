@@ -18,7 +18,7 @@ import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
 import { romeToolPorts } from "./core/rome-tool-ports.js";
-import { createNodeDevicesService } from "./desktops/node-devices.js";
+import { createNodeDevicesService } from "./devices/node-devices.js";
 import type { Admission, MessageEntry } from "./chats/connected-accounts/admission.js";
 import {
   accountCodeAdmission,
@@ -298,7 +298,7 @@ import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
-import { DeviceConnectionsRepository } from "./connections/device/repository.js";
+import { DeviceConnectionsRepository } from "./devices/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
 import {
   pullOf,
@@ -345,7 +345,7 @@ import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
-import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
+import { withDeviceLifecycle } from "./devices/lifecycle.js";
 import { connectableKinds, deviceKinds, deviceKindState } from "./connections/connect-card.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";

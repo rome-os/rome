@@ -32,7 +32,7 @@ import {
   SHOW_CARD_TOOL,
   showCardDescription,
 } from "../chats/agent-card.js";
-import { askingDeviceOf } from "../connections/device/live-route.js";
+import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { KIND_ALIASES } from "../connections/connect-card.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";

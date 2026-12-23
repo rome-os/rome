@@ -3,9 +3,8 @@
 // pointer both ask here, so neither reads the device table. Concept:
 // docs/design/connections.md.
 
-import type { ThreadContext } from "@rome-os/app-runtime";
-import type { DeviceConnection, DeviceConnectionsRepository } from "./repository.js";
-import type { DeviceConnectionState } from "./report.js";
+import type { DeviceConnection, DeviceConnectionsRepository } from "../../devices/repository.js";
+import type { DeviceConnectionState } from "../../devices/report.js";
 
 /** The tools agents read and run a device with (agent-tools.ts). */
 export const READ_DEVICES_TOOL = "system:read_devices";
@@ -16,29 +15,6 @@ export const DEVICE_RUN_ACTION = "core:device_run";
 
 /** A device whose last report is older than this is not chosen, and shows as stale. */
 export const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** The header the Rome app sends its node device id in, with each message it sends. */
-export const ASKING_DEVICE_HEADER = "x-rome-device";
-
-/** The turn's thread-context key for the device the guardian sent from. */
-const ASKING_DEVICE = "askingDeviceId";
-
-const DEVICE_ID = /^[A-Za-z0-9-]{1,100}$/;
-
-/**
- * The thread context of a turn the guardian started from `deviceId`, the node
- * device id the app sends with the message. Unchanged for a missing or
- * malformed id.
- */
-export function withAskingDevice<T extends object>(context: T, deviceId: string | undefined): T {
-  return deviceId && DEVICE_ID.test(deviceId) ? { ...context, [ASKING_DEVICE]: deviceId } : context;
-}
-
-/** The device the guardian started the turn from, or undefined (web, routines). */
-export function askingDeviceOf(context: ThreadContext | undefined): string | undefined {
-  const value = (context as Record<string, unknown> | undefined)?.[ASKING_DEVICE];
-  return typeof value === "string" ? value : undefined;
-}
 
 /** What a live read needs to know of its turn. */
 export interface LiveTurn {
