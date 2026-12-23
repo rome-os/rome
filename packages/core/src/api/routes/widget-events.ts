@@ -12,6 +12,7 @@ import {
   COMMIT_CREDIT_CARD_ID,
   type CommitCreditCardPort,
   LINKED_ANSWER,
+  NEVER_ANSWER,
   NOT_THIS_TIME_ANSWER,
 } from "../../commit-credit/card.js";
 import type { SetupStartOutcome } from "../../connections/index.js";
@@ -52,7 +53,7 @@ interface CoreIo {
    *  origin, which the phone apps and the Mac app, whose links open in the
    *  system browser, never do. */
   fromBrowser: boolean;
-  /** What the card that asks before a member's first commit reads. */
+  /** What the card that asks before a member's commit reads. */
   commitCredit?: CommitCreditCardPort;
 }
 
@@ -214,7 +215,8 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     dismiss: async (context) => ({ answer: { kind: context.kind, dismissed: true } }),
   },
   // Link GitHub opens the page Settings → Team opens; the member's return
-  // from it sends `check` for them (commit-credit/wiring.ts).
+  // from it sends `check` for them (commit-credit/wiring.ts). Not this time
+  // and Never answer without a link; Never also records it.
   [COMMIT_CREDIT_CARD_ID]: {
     connect: async (_context, io) => {
       if (!io.sameOrigin) {
@@ -222,6 +224,8 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       }
       const asked = await askedMember(io);
       if (asked instanceof Response) return asked;
+      // Linked already, as on a press after a restart lost the wait.
+      if (await asked.port.linked(asked.personId)) return { answer: LINKED_ANSWER };
       // A phone app or the Mac app opens links in the system browser, where
       // GitHub's return would find no Rome session: Settings → Team there
       // signs them in, and the link they make there answers this card.
@@ -244,19 +248,19 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       );
     },
     dismiss: async (_context, io) => {
-      const asked = await askedMember(io);
+      const asked = await unlinkedMember(io);
       if (asked instanceof Response) return asked;
-      // Git names a linked member whatever this card says.
-      if (await asked.port.linked(asked.personId)) {
-        return Response.json(
-          {
-            error:
-              "Your GitHub account is linked, so commits carry your name. Press I've linked it to go on, or change it in Settings → Team.",
-          },
-          { status: 409 },
-        );
-      }
       return { answer: NOT_THIS_TIME_ANSWER };
+    },
+    never: async (_context, io) => {
+      // Never is kept, as Settings → Team's switch is.
+      if (!io.sameOrigin) {
+        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+      }
+      const asked = await unlinkedMember(io);
+      if (asked instanceof Response) return asked;
+      await asked.port.decline(asked.personId);
+      return { answer: NEVER_ANSWER };
     },
   },
   // Share carries the position the client read from the device; Not now declines.
@@ -296,6 +300,26 @@ async function askedMember(
   return { port: io.commitCredit, personId };
 }
 
+/** The member a commit-credit card asks, when they pressed it themselves and
+ *  have not linked their account: git names a linked member whatever the
+ *  card says. */
+async function unlinkedMember(
+  io: CoreIo,
+): Promise<{ port: CommitCreditCardPort; personId: string } | Response> {
+  const asked = await askedMember(io);
+  if (asked instanceof Response) return asked;
+  if (await asked.port.linked(asked.personId)) {
+    return Response.json(
+      {
+        error:
+          "Your GitHub account is linked, so commits carry your name. Press Link GitHub to go on, or change it in Settings → Team.",
+      },
+      { status: 409 },
+    );
+  }
+  return asked;
+}
+
 /** Set on the env of a turn the widget route starts, which a client cannot
  *  set: only this route answers an app's widget the agent waits on. */
 const WIDGET_EVENT = Symbol.for("rome.widget-event");
@@ -319,10 +343,12 @@ function vetLink(link: unknown, origin: string): string | undefined {
 /** The names a question card stored before its events were its own. */
 /**
  * Events a core card takes with no button for them: a device's connect card
- * gets `check` from the device's app once its flow ends.
+ * gets `check` from the device's app once its flow ends, and the commit-credit
+ * card gets it from Rome once the member is back from GitHub.
  */
 const CORE_UNSHOWN_EVENTS: Record<string, readonly string[]> = {
   "connect-card": ["check"],
+  [COMMIT_CREDIT_CARD_ID]: ["check"],
 };
 
 const STORED_EVENT_NAMES: Record<string, string> = {
@@ -365,7 +391,7 @@ export interface WidgetEventDeps {
    * answering the chat, or the refusal to send. Absent, a visitor answers no card.
    */
   admitVisitor?: (appId: string) => Promise<{ chatId: string } | Response>;
-  /** What the card that asks before a member's first commit reads. Absent,
+  /** What the card that asks before a member's commit reads. Absent,
    *  its Link GitHub points to Settings → Team. */
   commitCredit?: CommitCreditCardPort;
 }

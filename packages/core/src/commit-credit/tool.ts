@@ -1,8 +1,8 @@
 // `commit_credit`: what the agent reads before its first commit in a turn,
 // whose name the turn's commits carry and what a pull request says about who
-// asked; and, the first time a member's work would be committed without their
-// name, how the agent asks them. `ask_commit_credit` shows the card that asks,
-// where cards show. Rule:
+// asked; and, when a member's work would be committed without their name and
+// they never said never, how the agent asks them. `ask_commit_credit` shows the
+// card that asks, once in each chat, where cards show. Rule:
 // docs/adrs/commit-author-follows-who-asked.md.
 
 import type { RomeTool, RomeToolResult, WidgetDrawing } from "../agent/index.js";
@@ -17,7 +17,10 @@ export const COMMIT_CREDIT_TOOL = "commit_credit";
 export interface CommitCreditToolDeps {
   /** Who the running turn's commits name. */
   authorOf: () => Promise<CommitAuthor>;
-  choices: Pick<CommitCreditChoices, "asked" | "markAsked" | "declined">;
+  choices: Pick<CommitCreditChoices, "markAsked" | "declined" | "removed">;
+  /** Whether the card asked member `personId` in this chat already, and
+   *  remembers that it did: "Not this time" holds for the rest of the chat. */
+  askedHere: { has(personId: string): boolean; add(personId: string): void };
   /** People who sent this turn's inputs, not the whole team. */
   participants: () => Promise<string[]>;
   /** A linked login can stand in for a missing display name. */
@@ -33,15 +36,15 @@ export interface CommitCreditToolDeps {
 const DESCRIPTION =
   "Before your first git commit in a turn, call this. Check again before opening a pull request in case someone joined. It says whose name the turn's commits carry, " +
   "which Rome sets for you, and what to write in a pull request about who asked. " +
-  "The first time a team member's work would be committed without their name, it also says how to ask them first.";
+  "When a team member's work would be committed without their name, it also says how to ask them first.";
 
 const ASK_DESCRIPTION =
-  "Show the person who asked for this work the card that asks whether its commits carry their GitHub name: link their GitHub account, or go on without their name this time. " +
+  "Show the person who asked for this work the card that asks whether its commits carry their GitHub name: link their GitHub account, go on without their name this time, or never use their name. " +
   "Call it only when commit_credit says to, before you commit. Their answer comes back as the next turn.";
 
-/** Where the card shows: the agent asks with it before the first commit. */
+/** Where the card shows: the agent asks with it before it commits. */
 const ASK_FIRST =
-  " This is the first time: before you commit, call ask_commit_credit, which asks them in a card, and wait for their answer. " +
+  " Before you commit, call ask_commit_credit, which asks them in a card, and wait for their answer. " +
   "If no one can answer now, as in a scheduled run, do not call it: commit as Rome.";
 
 /** How the agent tells the member, where no card shows. */
@@ -83,14 +86,22 @@ export function commitCreditTools(deps: CommitCreditToolDeps): RomeTool[] {
     inputSchema: { type: "object", properties: {} },
     handler: async () => {
       const author = await deps.authorOf();
-      if (!asksFirst(author, deps)) {
+      // The turn's author is read when it starts: the member may have
+      // linked or said never since.
+      if (
+        !asksFirst(author, deps) ||
+        (await deps.choices.declined(author.personId)) ||
+        (await deps.loginOf(author.personId))
+      ) {
         return textResult(`No card is needed. ${await answer(author, deps)}`);
       }
-      // Asked once, whatever they answer.
-      if (await deps.choices.markAsked(author.personId)) {
-        return textResult(`They were asked before. ${await answer(author, deps)}`);
+      // Asked once in each chat, whatever they answer.
+      if (deps.askedHere.has(author.personId)) {
+        return textResult(`They were asked in this chat. ${await answer(author, deps)}`);
       }
-      return textResult(commitCreditCardOutput(author.personId));
+      deps.askedHere.add(author.personId);
+      const removed = await deps.choices.removed(author.personId);
+      return textResult(commitCreditCardOutput(author.personId, removed));
     },
   });
   return tools;
@@ -118,11 +129,12 @@ function publicName(name: string | null): string | null {
 }
 
 async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise<string> {
-  // Someone may have opted out since this turn started.
+  // Someone may have opted out, or removed the account this turn names, since it started.
   if (
-    author.kind !== "guardian" &&
-    author.personId &&
-    (await deps.choices.declined(author.personId))
+    (author.kind !== "guardian" &&
+      author.personId &&
+      (await deps.choices.declined(author.personId))) ||
+    (author.kind === "person" && (await deps.loginOf(author.personId)) !== author.login)
   ) {
     return 'In a pull request, write only "Requested through Rome." Do not name or assign anyone.';
   }
@@ -151,9 +163,11 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
       const line = name ? `Requested by ${name} through Rome.` : "Requested through Rome.";
       const base = `Commits in this turn name Rome as author. ${ROME_IS_AUTHOR} In a pull request, write only ${JSON.stringify(line)} for attribution. Do not infer names from the chat.`;
       if (!undecided) return base;
-      // Where the card asks, only showing it counts as asking.
+      // Where the card asks, it asks in each chat until they link or say never.
       if (asksFirst(author, deps)) {
-        return (await deps.choices.asked(undecided)) ? base : base + ASK_FIRST;
+        return deps.askedHere.has(undecided) || (await deps.loginOf(undecided))
+          ? base
+          : base + ASK_FIRST;
       }
       const asked = await deps.choices.markAsked(undecided);
       return asked ? base : base + askWords(deps);

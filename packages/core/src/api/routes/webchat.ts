@@ -788,7 +788,7 @@ function buildBuiltinCard(
       suspension.componentId === LOCATION_CARD_ID
         ? locationCardUiFromProps(suspension.props)
         : suspension.componentId === COMMIT_CREDIT_CARD_ID
-          ? commitCreditCardUi()
+          ? commitCreditCardUi(suspension.props)
           : null;
     return {
       type: "pending_interaction",
