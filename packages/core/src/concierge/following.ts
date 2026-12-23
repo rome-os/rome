@@ -102,21 +102,12 @@ export interface FollowItem {
 export interface Following {
   /**
    * Keeps `items` until triage has graded them, for `owner`, or for every
-   * person who follows `source`: the guardian alone for a registered one. Kept once this resolves; one that throws is
+   * person who follows `source`. Kept once this resolves; one that throws is
    * safe to send again. Answers how many were new to someone.
    */
   send(source: string, items: readonly FollowItem[], owner?: ConciergeOwner): Promise<number>;
   /** Whether `send` would keep an item from `target` for anyone, so a sender can skip the work of making one. */
   followed(source: string, target: string): Promise<boolean>;
-  /**
-   * Names a source that core itself sends from, which no service lists. The
-   * first time, its alerts are turned on for the guardian, who can turn them
-   * off as any follow. Alerts are all it has: no brief reads what it sends.
-   * Call it at each boot, before the first `send`.
-   */
-  register(source: string, label: string): Promise<void>;
-  /** The labels of the sources `register` named. */
-  registered: ReadonlyMap<string, string>;
   store: FollowStore;
   rules(owner?: ConciergeOwner): Promise<ConciergeFollowRules>;
   /** Changes the fields given and answers the rules as stored. */
@@ -542,15 +533,12 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return moved;
   };
 
-  const registered = new Map<string, string>();
   /** Whether `person` gets what comes from `target` at `source`. */
   const hears = (
     follows: FollowSettings,
     person: ConciergeOwner,
     item: { source: string; target: string },
   ): boolean => {
-    // What core itself sends is the guardian's, whoever else has a setting by that name.
-    if (registered.has(item.source) && person !== GUARDIAN_OWNER) return false;
     const setting = settingOfItem(follows, person, item);
     return setting !== undefined && !setting.off && !setting.ended;
   };
@@ -592,43 +580,6 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return received;
   };
 
-  const register: Following["register"] = async (source, label) => {
-    registered.set(source, label);
-    await store.exclusive(async () => {
-      const stored = await readStored();
-      const mine = stored.follows[GUARDIAN_OWNER];
-      const was = mine?.[source]?.ended ? undefined : mine?.[source];
-      if (was && !was.digest) return;
-      // No brief reads what such a source sends, so its alerts are all it has.
-      // An older version could leave them to the brief alone: that told nothing,
-      // so it is off now, and what is still held of it is told to no one.
-      const briefOnly = was?.now === false;
-      if (briefOnly) {
-        const held = deps.items
-          .waiting(Number.MAX_SAFE_INTEGER)
-          .filter((row) => row.ownerKey === GUARDIAN_OWNER && row.event.source === source);
-        deps.items.settle(held, [], new Date(now()));
-        const owed = (await deps.items.owedToConcierge()).filter(
-          (item) => item.ownerKey === GUARDIAN_OWNER && item.source === source,
-        );
-        await deps.items.markOffered(
-          owed.map((item) => item.id),
-          new Date(now()),
-        );
-      }
-      const setting: FollowSetting = {
-        ...(was ?? { preference: null, chat: null, createdAt: now() }),
-        now: true,
-        digest: false,
-        ...(briefOnly ? { off: true as const } : {}),
-      };
-      await writeStored({
-        ...stored,
-        follows: { ...stored.follows, [GUARDIAN_OWNER]: { ...mine, [source]: setting } },
-      });
-    });
-  };
-
   // Items and important ones owed from before a restart.
   batcher.resumeIn(BOOT_DELIVERY_DELAY_MS);
   delivery.deliverIn(BOOT_DELIVERY_DELAY_MS);
@@ -636,8 +587,6 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
   return {
     send,
     followed,
-    register,
-    registered,
     store,
     rules: async (owner = GUARDIAN_OWNER) => rulesOf(await readStored(), owner),
     setRules: (change, owner) => store.exclusive(() => setRules(change, owner)),

@@ -1,9 +1,8 @@
-// What the Concierge follows: the mailboxes, and the sources core itself sends
-// from, such as the phone's calendar. This module lists and changes the
+// What the Concierge follows: the mailboxes. This module lists and changes the
 // follows; their items come from the mail collector
-// (concierge/mail-collector.ts) and from core, and go to Following
-// (following.ts), which knows none of this. It also ends the follows that
-// older versions kept of other services.
+// (concierge/mail-collector.ts) and go to Following (following.ts), which
+// knows none of this. It also ends the follows that older versions kept of
+// other services.
 
 import {
   CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH,
@@ -145,15 +144,6 @@ function callingChatOfAction(): string | null {
   return context?.romeSessionId ?? null;
 }
 
-/** A source core itself sends from, and what its items go by. */
-export interface OwnSource {
-  source: string;
-  label: string;
-  on: boolean;
-  preference: string | null;
-  chat: ConciergeChatRef;
-}
-
 /**
  * What the Concierge's actions and the connectors route reach. Each call acts
  * for one owner: that person's follows and rules, never another's.
@@ -186,8 +176,6 @@ export interface ConciergeFollowing
    * for anything but a mailbox.
    */
   sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
-  /** The sources core itself sends from, as `owner` has them. They are the guardian's alone. */
-  ownSources(owner: ConciergeOwner): Promise<OwnSource[]>;
   /**
    * The follows of `owner` that archiving topic chat `chatId` moved to their
    * main chat `mainChat` (null for the guardian's) and that still report
@@ -309,21 +297,15 @@ export function startServiceFollows(
 
   /** A source's name as people read it; one Rome does not know keeps its id. */
   const labelOf = (source: string): string =>
-    core.registered.get(source) ??
-    watchSources.labels.get(source) ??
-    RETIRED_SERVICES[source] ??
-    source;
+    watchSources.labels.get(source) ?? RETIRED_SERVICES[source] ?? source;
 
   const { store } = core;
   const readStored = store.read;
   const writeStored = store.write;
 
-  /** What `owner` follows. A source core itself sends from keeps its setting once unfollowed, and is not followed then. */
+  /** The follows of one owner. */
   const followsOf = (stored: StoredFollowing, owner: ConciergeOwner) =>
-    followsIn(stored).filter(
-      (follow) =>
-        follow.owner === owner && !(follow.setting.off && core.registered.has(follow.source)),
-    );
+    followsIn(stored).filter((follow) => follow.owner === owner);
 
   /**
    * The owner of the chat whose turn called a follow action; the guardian for
@@ -346,7 +328,7 @@ export function startServiceFollows(
     { source, setting }: Follow,
   ): ConciergeFollowDto["state"] => {
     const stored = setting.off ? "off" : "active";
-    if (!sources || core.registered.has(source)) return stored;
+    if (!sources) return stored;
     const mailbox = sources.find((s) => s.source === source);
     return mailbox?.status === "ready" ? stored : "unavailable";
   };
@@ -454,10 +436,7 @@ export function startServiceFollows(
     const stored = await readStored();
     const ending = followsIn(stored).filter(
       ({ source, setting }) =>
-        setting.service &&
-        source !== COMPOSIO_GMAIL &&
-        !watchSources.labels.has(source) &&
-        !core.registered.has(source),
+        setting.service && source !== COMPOSIO_GMAIL && !watchSources.labels.has(source),
     );
     if (ending.length === 0) return;
     // An ended follow still says where the items it already kept go.
@@ -583,65 +562,6 @@ export function startServiceFollows(
     if (!answer.ok) throw new Error(answer.error);
   };
 
-  const ownSource = async (source: string, setting: FollowSetting): Promise<OwnSource> => ({
-    source,
-    label: labelOf(source),
-    on: !setting.off,
-    preference: setting.preference,
-    chat: await chatRefOf(setting.chat, GUARDIAN_OWNER),
-  });
-
-  /**
-   * Changes a source core itself sends from. It has no target, kinds or
-   * options. What it sends is the guardian's, so no one else may have it.
-   * Unfollowed, its setting stays as off, so that the next `register` does not
-   * follow it again. It belongs to no chat then, and a new follow picks one.
-   */
-  const changeOwn = async (
-    change: ConciergeFollowChange,
-    owner: ConciergeOwner,
-    on = true,
-  ): Promise<ConciergeFollowDto> => {
-    const setting = (await readStored()).follows[GUARDIAN_OWNER]?.[change.source];
-    if (owner !== GUARDIAN_OWNER || !setting)
-      throw new Error(`Rome cannot follow "${change.source}" for this person.`);
-    if (change.target || change.kinds || change.options)
-      throw new Error(`${change.source} has no target, kinds or options. Say it in preference.`);
-    if (change.delivery)
-      throw new Error(
-        `${change.source} has no delivery: it has alerts alone. ${CONCIERGE_FOLLOWING_ACTIONS.follow} turns them on, ${CONCIERGE_FOLLOWING_ACTIONS.unfollow} off.`,
-      );
-    const { off, movedFrom: _, ...unmarked } = setting;
-    // Unfollowed before, it starts as a new follow does.
-    const before: FollowSetting =
-      on && off
-        ? {
-            ...unmarked,
-            chat: await chatForNewFollow(change.chatId, owner),
-            createdAt: Date.now(),
-          }
-        : setting;
-    const next: FollowSetting = on
-      ? keepMovedFrom(before, {
-          ...applyWishes(before, change),
-          ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
-        })
-      : { ...unmarked, chat: null, off: true };
-    await writeStored(
-      withChanges(await readStored(), [{ owner, key: change.source, setting: next }]),
-    );
-    const { preference, chat } = await ownSource(change.source, next);
-    return {
-      target: "",
-      state: next.off ? "off" : "active",
-      kinds: [],
-      options: {},
-      preference,
-      delivery: { now: next.now, digest: next.digest },
-      chat,
-    };
-  };
-
   const unserialized = {
     async list(owner = GUARDIAN_OWNER): Promise<ConciergeConnectorsResponse> {
       const [services, sources, stored, connections, rules] = await Promise.all([
@@ -674,7 +594,6 @@ export function startServiceFollows(
     },
 
     async follow(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
-      if (core.registered.has(change.source)) return changeOwn(change, owner);
       const source = await sourceOf(change.source, true);
       if (source.status !== "ready" || !source.account) {
         throw new Error(
@@ -741,10 +660,6 @@ export function startServiceFollows(
     },
 
     async configure(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
-      if (core.registered.has(change.source)) {
-        const own = (await readStored()).follows[owner]?.[change.source];
-        return own?.off ? null : changeOwn(change, owner);
-      }
       const source = await sourceOf(change.source);
       const stored = await readStored();
       const target = change.target?.trim() || (source.account ?? "");
@@ -763,10 +678,6 @@ export function startServiceFollows(
     },
 
     async unfollow(sourceName: string, rawTarget: string, owner = GUARDIAN_OWNER) {
-      if (core.registered.has(sourceName)) {
-        await changeOwn({ source: sourceName }, owner, false);
-        return { removed: true };
-      }
       const stored = await readStored();
       const target = rawTarget.trim();
       const mine = followsOf(stored, owner).filter((f) => f.source === sourceName);
@@ -837,16 +748,6 @@ export function startServiceFollows(
       if (!source) return "none";
       if (source.status !== "ready") return "waiting";
       return (await source.ensure(true)).ok ? "ready" : "waiting";
-    },
-
-    async ownSources(owner) {
-      if (owner !== GUARDIAN_OWNER) return [];
-      const mine = (await readStored()).follows[owner] ?? {};
-      return Promise.all(
-        Object.entries(mine)
-          .filter(([source]) => core.registered.has(source))
-          .map(([source, setting]) => ownSource(source, setting)),
-      );
     },
 
     followsOfChat: async (chatId, owner) =>
@@ -1000,7 +901,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.list,
-      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from. `own`, when there, lists what Rome itself sends rather than a service; it is changed by its `source` like any follow, with preference and chatId only, since alerts are all it has. One with `on` false is not followed; following its `source` starts it again.",
+      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from.",
       "read-only",
     ),
     inputSchema: {
@@ -1016,18 +917,7 @@ function registerFollowingActions(
       try {
         const service = typeof args.service === "string" && args.service ? args.service : undefined;
         const owner = await callingOwner();
-        const all = await following.ownSources(owner);
-        // Named as a service, it has no watch catalog to answer with: only its settings.
-        const named = all.filter(({ source }) => source === service);
-        if (named.length > 0) return { status: "ok", data: { own: named } };
-        const own = service ? [] : all;
-        return {
-          status: "ok",
-          data: {
-            ...agentViewOf(await following.list(owner), service),
-            ...(own.length > 0 ? { own } : {}),
-          },
-        };
+        return { status: "ok", data: agentViewOf(await following.list(owner), service) };
       } catch (error) {
         return errorOf(error);
       }

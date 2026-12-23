@@ -63,9 +63,9 @@ class AgentModelTest {
     }
 
     @Test fun aFollowWithNoTargetIsNamedByItsService() {
-        val calendar = TaskRow.Follow("calendar", "iPhone Calendar", "", "active", emptyList(), null, null)
-        assertEquals("iPhone Calendar", TaskRows.title(calendar))
-        assertEquals("iPhone Calendar", ConciergeChatWork.Follow("calendar", "iPhone Calendar", "").name)
+        val follow = TaskRow.Follow("google", "Gmail", "", "active", emptyList(), null, null)
+        assertEquals("Gmail", TaskRows.title(follow))
+        assertEquals("Gmail", ConciergeChatWork.Follow("google", "Gmail", "").name)
         assertEquals("Gmail · me@example.com", ConciergeChatWork.Follow("gmail", "Gmail", "me@example.com").name)
     }
 

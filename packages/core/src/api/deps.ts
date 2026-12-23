@@ -9,7 +9,6 @@ import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
-import type { PersonalDataRoutesDeps } from "../personal-data/routes.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { DeviceConnectionsRepository } from "../connections/device/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
@@ -190,8 +189,6 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
-  /** Runs before a device's batch is stored there. */
-  beforeIngest?: PersonalDataRoutesDeps["beforeIngest"];
   /** What each of the guardian's devices lets Agents reach live. */
   deviceConnections: DeviceConnectionsRepository;
   /** AppCatalog — sole read surface for app artifacts. */

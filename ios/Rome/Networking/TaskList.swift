@@ -143,7 +143,7 @@ enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
         var nextAt: Double?
         var createdAt: Double?
 
-        /// What it follows, or its service when that has no name, as iPhone Calendar's.
+        /// What it follows, or its service when that has no name.
         var title: String { target.isEmpty ? label : target }
     }
 

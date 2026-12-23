@@ -6,15 +6,8 @@ import { z } from "zod";
 import { enteredPerson } from "../access/require-entry.js";
 import { bySignedInSession } from "../access/team.js";
 import { readCappedBody } from "../lib/read-capped-body.js";
-import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger } from "../logger.js";
-import {
-  type IngestEnvelope,
-  ingestEnvelopeSchema,
-  MAX_BATCH_BYTES,
-  MAX_ITEMS_PER_BATCH,
-} from "./domain/ingest.js";
-import type { SourceSpec } from "./domain/source.js";
+import { ingestEnvelopeSchema, MAX_BATCH_BYTES, MAX_ITEMS_PER_BATCH } from "./domain/ingest.js";
 import type { PersonalDataRepository } from "./repository.js";
 import { sourceSpec } from "./sources/index.js";
 
@@ -27,11 +20,6 @@ const stateSchema = z.object({ state: z.enum(["active", "paused", "off"]) });
 
 export interface PersonalDataRoutesDeps {
   personalData: PersonalDataRepository;
-  /**
-   * Runs before a batch is stored, while the rows it replaces are still there.
-   * A throw refuses the batch, and the device sends it again.
-   */
-  beforeIngest?(source: SourceSpec, envelope: IngestEnvelope, receivedAt: number): Promise<void>;
   now?: () => number;
 }
 
@@ -39,7 +27,6 @@ export function personalDataRoutes(deps: PersonalDataRoutesDeps): Hono {
   const app = new Hono();
   const now = deps.now ?? Date.now;
   const recentIngests = new Map<string, number[]>();
-  const ingesting = new KeyedMutex();
 
   // Only the guardian writes personal data, because the store has no owner and
   // agents read everything in it as the guardian's. A loopback caller, which an
@@ -93,15 +80,7 @@ export function personalDataRoutes(deps: PersonalDataRoutesDeps): Hono {
       c.header("Retry-After", String(limited));
       return c.json({ error: "rate_limited" }, 429);
     }
-    // One batch of an origin at a time, so that what `beforeIngest` reads is
-    // still what the batch replaces.
-    const { response, repeated } = await ingesting.runExclusive(
-      `${source.source}:${envelope.origin.id}`,
-      async () => {
-        await deps.beforeIngest?.(source, envelope, receivedAt);
-        return deps.personalData.ingest(source, envelope, receivedAt);
-      },
-    );
+    const { response, repeated } = deps.personalData.ingest(source, envelope, receivedAt);
     log.info("personal data ingested", {
       source: source.source,
       trigger: envelope.batch.trigger,
