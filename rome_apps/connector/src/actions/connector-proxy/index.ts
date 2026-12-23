@@ -25,9 +25,6 @@ import {
 const log = createAppLogger("connector_proxy");
 
 const GITHUB_TOOLKIT = "github";
-/** Core's action that calls GitHub as the connected account and answers whatever
- *  GitHub said, a refusal included. */
-const GITHUB_CALL_ACTION = "system:call_github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";
@@ -182,7 +179,7 @@ export function createAction(
       // Core calls GitHub with its own connection.
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
         const url = new URL(endpoint);
-        const result = await deps.appContext.runAction(GITHUB_CALL_ACTION, {
+        const result = await deps.appContext.runAction(`${GITHUB_TOOLKIT}:call`, {
           path: `${url.pathname}${url.search}`,
           method,
           host: url.host,
@@ -190,6 +187,7 @@ export function createAction(
           ...(body !== undefined ? { body } : {}),
           ...(headers ? { headers } : {}),
         });
+        // An answer of GitHub's own, a refusal included, is no failed call.
         if (result.status !== "ok") return result;
         return mapProxyResponse(toolkit, method, endpoint, result.data as ProxiedResponse);
       }
