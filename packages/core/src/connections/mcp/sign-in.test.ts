@@ -100,7 +100,8 @@ describe("a server with a sign-in page", () => {
   it("registers Rome, sends the person there and signs in with the code", async () => {
     await start({ signIn: "page" });
     const who = person();
-    const { credential, tools } = await signedIn(who);
+    const { credential, tools, onPage } = await signedIn(who);
+    expect(onPage).toBe(true);
     const asked = new URL(who.pages[0]).searchParams;
     expect(asked.get("redirect_uri")).toBe(RETURN_TO);
     expect(asked.get("resource")).toBe(server.address);

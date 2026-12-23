@@ -277,7 +277,10 @@ it("starts the name from the host when the service gives none", async () => {
   const rome = await world().start();
   const { cid } = (await rome.add(WIKI)).body;
   const asked = await rome.input(cid, { key: "k1" });
-  expect(asked.body.state.form.fields).toMatchObject([{ value: "mcp.example.com" }]);
+  const { fields } = asked.body.state.form;
+  expect(fields).toMatchObject([{ value: "mcp.example.com" }]);
+  // Without a sign-in page there is no account to ask for.
+  expect(fields).toHaveLength(1);
 });
 
 it("keeps the name and the account at a reconnect, and takes the new tools", async () => {
@@ -421,7 +424,7 @@ it("offers to add one only where its feature gate is on, and keeps those there a
   expect(w.called).toEqual([`search ${DOCS} k2`]);
 });
 
-it("signs in on a remote MCP server's page, and calls it with what that gave", async () => {
+it("asks for the account after a sign-in on the server's page, and keeps it at a reconnect", async () => {
   const server = await standInMcpServer({ signIn: "page" });
   try {
     const w = world({
@@ -431,17 +434,66 @@ it("signs in on a remote MCP server's page, and calls it with what that gave", a
     });
     const rome = await w.start();
     const { cid } = (await rome.add(server.address)).body;
-    const { status, url } = await rome.ended(cid);
-    expect(status).toBe("awaiting-redirect");
-    const back = await rome.send("POST", "/setups/return", server.consent(url));
-    expect(back.body).toMatchObject({ matched: true, accepted: true });
-    expect(await rome.ended(cid)).toMatchObject({ status: "awaiting-input" });
-    await rome.input(cid, { name: "Docs" });
+    const signInOnPage = async (setup: string) => {
+      const { status, url } = await rome.ended(setup);
+      expect(status).toBe("awaiting-redirect");
+      const back = await rome.send("POST", "/setups/return", server.consent(url));
+      expect(back.body).toMatchObject({ matched: true, accepted: true });
+      return rome.ended(setup);
+    };
+    const { form } = await signInOnPage(cid);
+    const [name, account] = form.fields;
+    expect([name.name, account.name]).toEqual(["name", "account"]);
+    expect(account.value).toBe(name.value);
+
+    // A refused name keeps the account given with it.
+    const refused = (await rome.input(cid, { name: "notion", account: "yu@acme.example" })).body;
+    expect(refused.state.form.fields).toMatchObject([
+      { value: "notion" },
+      { value: "yu@acme.example" },
+    ]);
+    for (const wrong of ["", " ", "a\nb", "x".repeat(101)]) {
+      const { state } = (await rome.input(cid, { name: "Docs", account: wrong })).body;
+      expect([wrong, state.status, state.error]).toEqual([
+        wrong,
+        "awaiting-input",
+        expect.stringContaining("account"),
+      ]);
+    }
+    await rome.input(cid, { name: "Docs", account: " yu@acme.example " });
     expect(await rome.ended(cid)).toMatchObject({ status: "done" });
-    expect(await call(rome, w.rows()[0].id, "Docs")).toMatchObject({
+    const [{ id }] = w.rows();
+    const accounts = [{ service: id, account: "yu@acme.example", state: "working" }];
+    expect(rome.connectors.list()).toEqual(accounts);
+    expect(await call(rome, id, "yu@acme.example")).toMatchObject({
       content: [{ type: "text", text: "search ran" }],
     });
+
+    const connection = rome.registry.all()[0].id;
+    const again = (await rome.send("POST", `/connections/${connection}/start`)).body;
+    expect(await signInOnPage(again.cid)).toMatchObject({ status: "done" });
+    expect(rome.connectors.list()).toEqual(accounts);
+    expect(w.rows()).toMatchObject([{ id, name: "Docs" }]);
   } finally {
     await server.close();
   }
+});
+
+it("names the account as the service when the offered account is left as it is", async () => {
+  const w = world({
+    signIn: () =>
+      Effect.succeed({
+        credential: { material: {}, expiresAt: "never" as const },
+        tools: [],
+        reportedName: "Docs MCP",
+        onPage: true,
+      }),
+    serviceOf: remoteMcp,
+  });
+  const rome = await w.start();
+  const { cid } = (await rome.add(DOCS)).body;
+  await rome.ended(cid);
+  await rome.input(cid, { name: "公司文档", account: "Docs MCP" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(rome.connectors.list()).toMatchObject([{ account: "公司文档" }]);
 });
