@@ -49,9 +49,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -414,13 +416,20 @@ private fun PickerSpinner() {
     }
 }
 
-/** Asks for a new project's or folder's name; Create takes a name that is not blank. */
+/** Asks for a name, [initial] filled in and selected; [confirm] takes one that is not blank, trimmed. */
 @Composable
-private fun NameDialog(title: String, label: String, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
+internal fun NameDialog(
+    title: String,
+    label: String,
+    onDismiss: () -> Unit,
+    confirm: String = stringResource(R.string.action_create),
+    initial: String = "",
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val create = { name.trim().takeIf { it.isNotEmpty() }?.let(onCreate) }
+    val done = { name.text.trim().takeIf { it.isNotEmpty() }?.let(onConfirm) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -431,11 +440,11 @@ private fun NameDialog(title: String, label: String, onDismiss: () -> Unit, onCr
                 singleLine = true,
                 label = { Text(label) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { create() }),
+                keyboardActions = KeyboardActions(onDone = { done() }),
                 modifier = Modifier.focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { create() }, enabled = name.isNotBlank()) { Text(stringResource(R.string.action_create)) } },
+        confirmButton = { TextButton(onClick = { done() }, enabled = name.text.isNotBlank()) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
