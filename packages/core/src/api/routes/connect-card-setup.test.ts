@@ -27,6 +27,7 @@ import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
 import { widgetEventRoutes } from "./widget-events.js";
+import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 const AUTHORIZE_URL = "https://broker.example/authorize?state=st-card-1";
 const SAME_ORIGIN = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
@@ -47,13 +48,17 @@ function harness(offered: (connectionKind: string) => Promise<boolean> = async (
     repository: new DrizzleConnectionsRepository(testDb.db),
   });
   registry.register(
-    makeOAuthProviderDescriptor("github", {
-      beginRedirect: async () => AUTHORIZE_URL,
-      redeem: async () => ({
-        credential: { material: { accessToken: "tok" }, expiresAt: "never" },
-        profile: { login: "octocat" },
-      }),
-    }),
+    makeOAuthProviderDescriptor(
+      "github",
+      {
+        beginRedirect: async () => AUTHORIZE_URL,
+        redeem: async () => ({
+          credential: { material: { accessToken: "tok" }, expiresAt: "never" },
+          profile: { login: "octocat" },
+        }),
+      },
+      NO_POSTED_EVENTS,
+    ),
   );
   const manager = new SetupManager({
     registry,

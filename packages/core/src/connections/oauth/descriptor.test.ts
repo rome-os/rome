@@ -42,6 +42,7 @@ import { CredentialRejected } from "../errors.js";
 import type { SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
+import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 function credential(material: Record<string, string>): Credential {
   return { material, expiresAt: "never" };
@@ -372,7 +373,7 @@ describe.each([
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh)));
+    registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS));
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, grant, {
       material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
@@ -393,7 +394,7 @@ describe.each([
     const { conn } = await connectedRegistry(ledger, refresh, -60_000);
 
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh)));
+    registry2.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS));
     await registry2.load();
     expect(refresh).not.toHaveBeenCalled();
 
@@ -487,7 +488,9 @@ describe.each([
     await connectedRegistry(ledger, unavailable, -60_000);
 
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(makeOAuthProviderDescriptor(provider, setupDeps(unavailable)));
+    registry2.register(
+      makeOAuthProviderDescriptor(provider, setupDeps(unavailable), NO_POSTED_EVENTS),
+    );
     await registry2.load();
 
     expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
