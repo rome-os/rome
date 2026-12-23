@@ -23,6 +23,8 @@ struct DrawerView: View {
     @State private var renaming: ConciergeChat?
     @State private var newName = ""
     @State private var renameFailed = false
+    /// One rename at a time, so an older answer never lands over a newer name.
+    @State private var savingName = false
     /// Settings from a row's menu, while its sheet is up.
     @State private var settings: ChatSettingsRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -60,7 +62,11 @@ struct DrawerView: View {
     private func rename(_ chat: ConciergeChat) {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != chat.name else { return }
-        Task { renameFailed = !(await workspace.renameTopic(chat.id, to: name)) }
+        savingName = true
+        Task {
+            defer { savingName = false }
+            renameFailed = !(await workspace.renameTopic(chat.id, to: name))
+        }
     }
 
     private func toggle(_ change: () -> Void) {
@@ -115,6 +121,7 @@ struct DrawerView: View {
                     newName = chat.name
                     renaming = chat
                 } label: { Label("Rename", systemImage: "pencil") }
+                .disabled(savingName)
             case .archive:
                 Button { retire(.archive, chat) } label: { Label("Archive", systemImage: "archivebox") }
             case .unarchive:

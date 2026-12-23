@@ -10,6 +10,12 @@ import Testing
         for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Waits for what a slow runner may take longer than `settle` to do.
+    private func waitUntil(_ done: () -> Bool) async {
+        for _ in 0..<2_000 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+
     /// Its picked folders in defaults of its own: another suite's sign-out,
     /// running at the same time, wipes the app's defaults.
     private func workspace(_ backend: FakeBackend, host: String = "test-\(UUID().uuidString)") -> Workspace {
@@ -172,7 +178,7 @@ import Testing
         backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 0)]
         let space = workspace(backend)
         space.topics.refresh()
-        await settle()
+        await waitUntil { space.topics.chat("topic-1") != nil }
         backend.settingsError = APIError.server(status: 409, message: "archived")
         #expect(await space.renameTopic("topic-1", to: "Kyoto trip") == false)
         #expect(space.topics.chat("topic-1")?.name == "Trip")
@@ -188,8 +194,7 @@ import Testing
         }
         let fetches = backend.conciergeChatsFetches
         space.topics.refresh()
-        await settle()
-        #expect(backend.conciergeChatsFetches == fetches + 2)
+        await waitUntil { backend.conciergeChatsFetches == fetches + 2 && backend.duringChatsFetch == nil }
         #expect(backend.calls.contains("save topic-1 name=Kyoto trip folders=- expected=- notes=- expectedNotes=- remove=-"))
         #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
     }
