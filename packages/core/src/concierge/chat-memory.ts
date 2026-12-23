@@ -8,10 +8,7 @@
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { getProfileMemoryDir } from "../paths.js";
-
-/** The folder of the chats' files, inside the memory folder. */
-export const CHAT_MEMORY_DIR = "chats";
+import { CHAT_MEMORY_DIR, getProfileMemoryDir } from "../paths.js";
 
 /** The most of a chat's memory its header carries, in characters. */
 export const CHAT_MEMORY_MAX_CHARS = 16_000;
