@@ -2,7 +2,7 @@ import type { NodeThisDeviceState } from "@rome-os/node-ui";
 import { clearAllChatDrafts } from "@/lib/chat-draft-storage";
 import { clearAllPinnedMessages } from "@/lib/pinned-message-storage";
 import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ComputerUseGrantHint } from "@/components/computer-use-grant-hint";
 import { useComputerUseGrant } from "@/hooks/use-computer-use-grant";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
+import { useHasOtherRomes } from "@/hooks/use-other-romes";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
 import { cancelAccountSwitch, markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
@@ -36,6 +37,7 @@ import { beginCloudLogin } from "@/lib/cloud-login";
 import { markSignedOut } from "@/lib/login-autostart";
 import { desktopAccount, desktopPlatformContext, syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
+import { SwitchRomeItem } from "./SwitchRomeItem";
 
 /** The dot's color per state of this computer. A disabled computer has no dot, and a connecting one pulses. */
 const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
@@ -46,7 +48,7 @@ const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
 
 // The signed-in identity anchor at the sidebar bottom: the Rome Cloud avatar
 // when available, with initials as the local/password fallback. It opens the
-// account menu (Settings, Feedback, Rome Cloud, Log out). Password and cloud guardians
+// account menu (Settings, Feedback, Rome Cloud, Switch Rome, Log out). Password and cloud guardians
 // still resolve to the same guardian identity; only the bound Cloud profile
 // supplies a picture. In the Mac app it also carries this computer: its state
 // beside the avatar, a dot on the bare rail and words under the name on the
@@ -81,6 +83,7 @@ export function ProfileMenu({
   // which would unmount a dialog rendered inside it.
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [open, setOpen] = useState(false);
+  const closeMenu = useCallback(() => setOpen(false), []);
   const [tipOpen, setTipOpen] = useState(false);
   // Closing the menu hands focus back to the trigger, and a focus-opened tooltip would flash
   // right after. The flag holds until the pointer crosses the trigger's edge or focus leaves it.
@@ -113,6 +116,9 @@ export function ProfileMenu({
     identity?.kind === "guardian" || identity?.kind === "visitor"
       ? identity.cloudDashboardUrl
       : undefined;
+  // The Mac app switches Rome from its own menu.
+  const cloudOrigin = cloudDashboardUrl && !macAccount ? new URL(cloudDashboardUrl).origin : null;
+  const hasOtherRomes = useHasOtherRomes(cloudOrigin);
   const initial = title?.trim().charAt(0).toUpperCase() ?? "";
   const avatarUrl =
     identity?.kind === "guardian" || identity?.kind === "visitor" ? identity.avatarUrl : null;
@@ -170,11 +176,12 @@ export function ProfileMenu({
     }
   }
 
-  // Back from Rome Cloud's account list can restore this page as it was left,
-  // with the item still disabled.
+  // Back from Rome Cloud's account list, or from another Rome, can restore this
+  // page as it was left, with the item still disabled or the menu still open.
   useEffect(() => {
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
+      setOpen(false);
       cancelAccountSwitch();
       setSwitching(false);
     };
@@ -344,6 +351,9 @@ export function ProfileMenu({
                   {t("profile.cloudDashboard")}
                 </a>
               </DropdownMenuItem>
+            ) : null}
+            {cloudOrigin && hasOtherRomes ? (
+              <SwitchRomeItem cloudOrigin={cloudOrigin} onClose={closeMenu} />
             ) : null}
             <DropdownMenuSeparator />
             {canSwitchAccount ? (

@@ -14,10 +14,9 @@ export const gmailCase: ServiceCase = {
         (each) => `https://www.googleapis.com/auth/${each}`,
       ),
     },
-    accountId: `google-${which}`,
     name: address(which),
   }),
-  secondPrefix: "gmail-second-example-com",
+  id: "gmail",
   call: { tool: "download", args: { messageId: "m1", partId: "0" } },
   approved: {
     tool: "send",

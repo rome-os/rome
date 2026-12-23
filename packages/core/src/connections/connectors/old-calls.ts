@@ -6,7 +6,7 @@ import {
   accountToolCallSchema,
   type Connectors,
   type SignedInAccounts,
-} from "./connectors.js";
+} from "./old-connectors.js";
 
 /** Each old action name, with the same call of the account's tool. `account` is
  *  the platform's own id for the account or the address it is shown by, when the

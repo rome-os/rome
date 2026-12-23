@@ -23,11 +23,14 @@ final class MemberAIToolsTests: XCTestCase {
         let row = app.buttons["ai-model-row"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["settings-notifications"].exists)
+        // The row shows the usage too, so the page is told by its own button.
+        let setDefault = app.buttons["ai-set-default-claude"]
         row.tap()
+        XCTAssertTrue(setDefault.waitForExistence(timeout: 10), "AI Tools never opened")
 
         let usage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "12% of 5h used")).firstMatch
         XCTAssertTrue(usage.waitForExistence(timeout: 10))
-        app.buttons["ai-set-default-claude"].tap()
+        setDefault.tap()
         app.alerts.buttons["Only new chats"].tap()
         XCTAssertTrue(app.buttons["ai-set-default-chatgpt"].waitForExistence(timeout: 10))
 

@@ -5,10 +5,13 @@ import Testing
 /// Answers by path, in turn per path; records every request.
 final class RouteProtocol: URLProtocol, @unchecked Sendable {
     struct Reply { let status: Int; let body: String }
-    nonisolated(unsafe) static var routes: [String: [Reply]] = [:]
-    nonisolated(unsafe) static var seen: [URLRequest] = []
+    struct State {
+        var routes: [String: [Reply]] = [:]
+        var seen: [URLRequest] = []
+    }
+    static let state = Guarded(State())
 
-    static func reset() { routes = [:]; seen = [] }
+    static func reset() { state.withLock { $0 = State() } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -26,11 +29,14 @@ final class RouteProtocol: URLProtocol, @unchecked Sendable {
             stream.close()
             recorded.httpBody = data
         }
-        Self.seen.append(recorded)
         let path = request.url!.path()
-        var queue = Self.routes[path] ?? []
-        let reply = queue.isEmpty ? Reply(status: 404, body: "{}") : (queue.count > 1 ? queue.removeFirst() : queue[0])
-        Self.routes[path] = queue
+        let reply = Self.state.withLock { state in
+            state.seen.append(recorded)
+            var queue = state.routes[path] ?? []
+            let reply = queue.isEmpty ? Reply(status: 404, body: "{}") : (queue.count > 1 ? queue.removeFirst() : queue[0])
+            state.routes[path] = queue
+            return reply
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
@@ -72,7 +78,7 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
 
     private func visitorRoutes(complete: RouteProtocol.Reply? = nil) {
         RouteProtocol.reset()
-        RouteProtocol.routes = [
+        RouteProtocol.state.routes = [
             "/api/auth/visitor/native/start": [.init(status: 200, body: #"{"visitor_authorization_request":{"client_id":"rome-instance","redirect_uri":"https://team.romeos.cc/api/auth/visitor/callback","code_challenge":"c","code_challenge_method":"S256","state":"s-1","instance_name":"Team","intent":"signin"},"origin":"https://team.romeos.cc","expires_at":"x"}"#)],
             "/v1/instances/i-team/visitor-authorizations": [.init(status: 200, body: #"{"code":"code-1","state":"s-1","iss":"https://romeos.cc","expires_in":60}"#)],
             "/api/auth/visitor/native/complete": [complete ?? .init(status: 200, body: #"{"cookie_name":"rome_visitor","session_token":"visitor-token","expires_at":"\#(Self.future)","origin":"https://team.romeos.cc","role":"visitor"}"#)],
@@ -87,24 +93,24 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         #expect(session.token == "visitor-token")
         #expect(session.cookie == "rome_visitor")
         // This Rome does not know the request for any account (404), so the older sign-in runs.
-        #expect(RouteProtocol.seen.map { $0.url!.path() } == [
+        #expect(RouteProtocol.state.seen.map { $0.url!.path() } == [
             "/api/auth/cloud/native/start",
             "/api/auth/visitor/native/start",
             "/v1/instances/i-team/visitor-authorizations",
             "/api/auth/visitor/native/complete",
         ])
         // Rome Cloud gets the instance's own request, the instance gets the code back with its state.
-        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[2].httpBody ?? Data())
+        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.state.seen[2].httpBody ?? Data())
         #expect(relayed["authorization_request"]?["intent"]?.string == "signin")
-        #expect(RouteProtocol.seen[2].value(forHTTPHeaderField: "Authorization") == "Bearer phone-token")
-        #expect(try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[3].httpBody ?? Data()) == .object(["state": .string("s-1"), "code": .string("code-1")]))
+        #expect(RouteProtocol.state.seen[2].value(forHTTPHeaderField: "Authorization") == "Bearer phone-token")
+        #expect(try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.state.seen[3].httpBody ?? Data()) == .object(["state": .string("s-1"), "code": .string("code-1")]))
         // Kept apart from a guardian session for the same origin.
         #expect(store.items["instance.visitorSession.https://team.romeos.cc"] != nil)
         #expect(store.items["instance.session.https://team.romeos.cc"] == nil)
         // The stored one is reused while fresh.
-        RouteProtocol.seen = []
+        RouteProtocol.state.seen = []
         _ = try await auth(store).session(for: Self.visitorInstance)
-        #expect(RouteProtocol.seen.isEmpty)
+        #expect(RouteProtocol.state.seen.isEmpty)
     }
 
     /// Off the allow-list: the instance refuses the code, and the phone is told it lost access.
@@ -113,11 +119,11 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         await #expect(throws: AuthError.accessRevoked) { try await auth().session(for: Self.visitorInstance) }
         // Rome Cloud no longer lists the instance for this account.
         visitorRoutes()
-        RouteProtocol.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
+        RouteProtocol.state.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
         await #expect(throws: AuthError.accessRevoked) { try await auth().session(for: Self.visitorInstance) }
         // A rate limit is not lost access.
         visitorRoutes()
-        RouteProtocol.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 429, body: #"{"error":"rate_limit_exceeded"}"#)]
+        RouteProtocol.state.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 429, body: #"{"error":"rate_limit_exceeded"}"#)]
         await #expect(throws: AuthError.sessionRejected) { try await auth().session(for: Self.visitorInstance) }
     }
 
@@ -137,16 +143,16 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         visitorRoutes()
         let again = try await auth(store).session(for: Self.visitorInstance, forceRefresh: true)
         #expect(again.cookie == "rome_visitor")
-        #expect(RouteProtocol.seen.contains { $0.url!.path() == "/api/auth/visitor/native/start" })
+        #expect(RouteProtocol.state.seen.contains { $0.url!.path() == "/api/auth/visitor/native/start" })
         // The only owner route it touches is the start, asking as a visitor.
-        let cloudCalls = RouteProtocol.seen.filter { $0.url!.path().contains("/api/auth/cloud/native") }
+        let cloudCalls = RouteProtocol.state.seen.filter { $0.url!.path().contains("/api/auth/cloud/native") }
         #expect(cloudCalls.map { $0.url!.path() } == ["/api/auth/cloud/native/start"])
         #expect(cloudCalls.allSatisfy { (try? JSONDecoder().decode(JSONValue.self, from: $0.httpBody ?? Data()))?["role"]?.string == "visitor" })
     }
 
     private func memberRoutes(start: RouteProtocol.Reply? = nil, complete: RouteProtocol.Reply? = nil) {
         RouteProtocol.reset()
-        RouteProtocol.routes = [
+        RouteProtocol.state.routes = [
             "/api/auth/cloud/native/start": [start ?? .init(status: 200, body: #"{"authorization_request":{"response_type":"code","client_id":"rome-instance","redirect_uri":"https://team.romeos.cc/api/auth/cloud/callback","scope":"openid rome:any_account","state":"s-1","code_challenge":"c","code_challenge_method":"S256","nonce":"n"},"origin":"https://team.romeos.cc","expires_at":"x"}"#)],
             "/v1/instances/i-team/authorizations": [.init(status: 200, body: #"{"code":"code-1","state":"s-1","iss":"https://romeos.cc"}"#)],
             "/api/auth/cloud/native/complete": [complete ?? .init(status: 200, body: #"{"cookie_name":"rome_visitor","session_token":"member-token","expires_at":"\#(Self.future)","origin":"https://team.romeos.cc","role":"visitor"}"#)],
@@ -161,16 +167,16 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         let session = try await auth(store).session(for: Self.visitorInstance)
         #expect(session.token == "member-token")
         #expect(session.cookie == "rome_visitor")
-        #expect(RouteProtocol.seen.map { $0.url!.path() } == [
+        #expect(RouteProtocol.state.seen.map { $0.url!.path() } == [
             "/api/auth/cloud/native/start",
             "/v1/instances/i-team/authorizations",
             "/api/auth/cloud/native/complete",
         ])
-        let started = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[0].httpBody ?? Data())
+        let started = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.state.seen[0].httpBody ?? Data())
         #expect(started == .object(["role": .string("visitor")]))
-        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[1].httpBody ?? Data())
+        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.state.seen[1].httpBody ?? Data())
         #expect(relayed["authorization_request"]?["scope"]?.string == "openid rome:any_account")
-        let completed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[2].httpBody ?? Data())
+        let completed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.state.seen[2].httpBody ?? Data())
         #expect(completed == .object(["code": .string("code-1"), "state": .string("s-1"), "iss": .string("https://romeos.cc")]))
         #expect(store.items["instance.visitorSession.https://team.romeos.cc"] != nil)
         #expect(store.items["instance.session.https://team.romeos.cc"] == nil)
@@ -184,10 +190,10 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
             RouteProtocol.Reply(status: 404, body: #"{"error":"cloud_auth_disabled"}"#),
         ] {
             visitorRoutes()
-            RouteProtocol.routes["/api/auth/cloud/native/start"] = [start]
+            RouteProtocol.state.routes["/api/auth/cloud/native/start"] = [start]
             let session = try await auth().session(for: Self.visitorInstance)
             #expect(session.token == "visitor-token")
-            #expect(!RouteProtocol.seen.contains { $0.url!.path() == "/v1/instances/i-team/authorizations" })
+            #expect(!RouteProtocol.state.seen.contains { $0.url!.path() == "/v1/instances/i-team/authorizations" })
         }
     }
 
@@ -195,16 +201,16 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
     /// yet: the older sign-in runs and its answer counts.
     @Test func anOlderRomeCloudUsesTheVisitorSignIn() async throws {
         memberRoutes()
-        RouteProtocol.routes["/v1/instances/i-team/authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
-        let legacy = RouteProtocol.routes
+        RouteProtocol.state.routes["/v1/instances/i-team/authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
+        let legacy = RouteProtocol.state.routes
         visitorRoutes()
-        RouteProtocol.routes.merge(legacy) { _, new in new }
+        RouteProtocol.state.routes.merge(legacy) { _, new in new }
         let session = try await auth().session(for: Self.visitorInstance)
         #expect(session.token == "visitor-token")
-        #expect(RouteProtocol.seen.map { $0.url!.path() }.last == "/api/auth/visitor/native/complete")
+        #expect(RouteProtocol.state.seen.map { $0.url!.path() }.last == "/api/auth/visitor/native/complete")
         // A real refusal still reads as lost access.
-        RouteProtocol.seen = []
-        RouteProtocol.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
+        RouteProtocol.state.seen = []
+        RouteProtocol.state.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
         await #expect(throws: AuthError.accessRevoked) { try await auth().session(for: Self.visitorInstance) }
     }
 
@@ -221,7 +227,7 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
     /// Instances read role and owner as optional; an older Rome Cloud's are the owner's.
     @Test func readsRoleAndOwner() async throws {
         RouteProtocol.reset()
-        RouteProtocol.routes["/v1/instances"] = [.init(status: 200, body: #"{"items":[{"id":"i-me","name":"Mine","slug":"me","origin":"https://me.romeos.cc","status":"running"},{"id":"i-team","name":"Team","slug":"team","origin":"https://team.romeos.cc","status":"running","role":"visitor","ownerName":"Dev User"}]}"#)]
+        RouteProtocol.state.routes["/v1/instances"] = [.init(status: 200, body: #"{"items":[{"id":"i-me","name":"Mine","slug":"me","origin":"https://me.romeos.cc","status":"running"},{"id":"i-team","name":"Team","slug":"team","origin":"https://team.romeos.cc","status":"running","role":"visitor","ownerName":"Dev User"}]}"#)]
         let list = try await auth().listInstances()
         #expect(list.map(\.isVisitor) == [false, true])
         #expect(list[1].ownerName == "Dev User")
@@ -257,7 +263,7 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
     /// sign in once from a browser, never a generic failure.
     @Test func aStaleOwnerSeatAsksForABrowserSignIn() async {
         RouteProtocol.reset()
-        RouteProtocol.routes = [
+        RouteProtocol.state.routes = [
             "/api/auth/cloud/native/start": [.init(status: 200, body: #"{"authorization_request":{"client_id":"rome-instance","state":"s-1"},"origin":"https://me.romeos.cc"}"#)],
             "/v1/instances/i-me/authorizations": [.init(status: 200, body: #"{"code":"code-1","state":"s-1","iss":"https://romeos.cc"}"#)],
             "/api/auth/cloud/native/complete": [.init(status: 403, body: #"{"error":"not_owner"}"#)],
@@ -276,7 +282,7 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
     /// A Rome from before the visitor sign-in says so, instead of claiming lost access.
     @Test func anOlderRomeAsksItsOwnerToUpdate() async {
         visitorRoutes()
-        RouteProtocol.routes["/api/auth/visitor/native/start"] = [.init(status: 401, body: #"{"error":"Unauthorized"}"#)]
+        RouteProtocol.state.routes["/api/auth/visitor/native/start"] = [.init(status: 401, body: #"{"error":"Unauthorized"}"#)]
         await #expect(throws: AuthError.instanceTooOld) { try await auth().session(for: Self.visitorInstance) }
         #expect(CloudAuth.visitorStartError(status: 404, body: Data("404 Not Found".utf8)) == .instanceTooOld)
         #expect(CloudAuth.visitorStartError(status: 404, body: Data(#"{"error":"dashboard_not_cloud_email_restricted"}"#.utf8)) == .accessRevoked)
@@ -302,7 +308,7 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         visitorRoutes()
         let store = MemoryStore()
         _ = try await auth(store).session(for: Self.visitorInstance)
-        RouteProtocol.routes["/v1/mobile/session"] = [.init(status: 204, body: "")]
+        RouteProtocol.state.routes["/v1/mobile/session"] = [.init(status: 204, body: "")]
         await auth(store).signOut()
         #expect(store.items.isEmpty)
     }
