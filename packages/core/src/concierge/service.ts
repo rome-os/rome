@@ -208,7 +208,8 @@ export interface ConciergeChatRow extends ConciergeChatRef {
  */
 export interface ConciergeConnectionChat {
   id: string;
-  /** The name a list shows: the platform's name for the chat, when it gave one. */
+  /** The name a list shows: the platform's name for the chat, when it gave
+   *  one, else for a DM the person it is with. */
   name: string;
   /** The channel it is on and the platform's id for it: where its messages go. */
   channel: string;
@@ -267,15 +268,29 @@ export function connectionOf(chat: ConciergeConnectionChat): ConciergeChatConnec
 
 /**
  * The name a chat on a connection is listed by: its own, unless that is the
- * address its row was made with, then the platform's name for it, else what
- * kind of chat it is.
+ * address its row was made with, then the platform's name for it. Null when it
+ * has neither, as a Slack or Discord DM.
  */
+function givenChatName(
+  name: string,
+  chat: { channel: string; threadId: string; place: string | null },
+): string | null {
+  if (name.trim() && name !== `${chat.channel}:${chat.threadId}`) return name;
+  return chat.place;
+}
+
+/** What a chat on a connection with no name is listed by: what kind of chat it is. */
+function unnamedChatName(chat: { direct: boolean }): string {
+  return chat.direct ? "Direct message" : "Channel";
+}
+
+/** The name a chat on a connection has from its own row alone, without the
+ *  person a DM is with, else what kind of chat it is. */
 export function connectionChatName(
   name: string,
   chat: { channel: string; threadId: string; place: string | null; direct: boolean },
 ): string {
-  if (name.trim() && name !== `${chat.channel}:${chat.threadId}`) return name;
-  return chat.place ?? (chat.direct ? "Direct message" : "Channel");
+  return givenChatName(name, chat) ?? unnamedChatName(chat);
 }
 
 function chatRow(
@@ -482,6 +497,10 @@ export interface ConciergeDeps {
   channelAccountOf?: (
     channel: string,
   ) => { platform: string; connectionKind: string; connected: boolean } | null;
+  /** The name of the person each of `chatIds`, direct messages on
+   *  connections, is with; none for one Rome knows no name for. Absent, a
+   *  direct message the platform gave no name has none. */
+  directMessageNames?: (chatIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
   /** Reacts to message `messageId` of a chat on a connection with `emoji`, as
    *  the account. Rejects when the chat's platform takes no reaction. Absent,
    *  no chat on a connection takes one. */
@@ -1475,21 +1494,33 @@ export class ConciergeService {
    */
   async listConnectionChats(): Promise<ConciergeConnectionChat[]> {
     const rows = await this.deps.webchatRepo.listConciergeConnectionChats();
-    return rows.flatMap((row) => {
-      const chat = this.connectionChatOf(row);
-      return chat ? [chat] : [];
-    });
+    return this.connectionChatsOf(rows);
   }
 
   /** Chat `chatId` when {@link listConnectionChats} would list it, else null. */
   async conciergeConnectionChat(chatId: string): Promise<ConciergeConnectionChat | null> {
-    const [row] = await this.deps.webchatRepo.listConciergeConnectionChats({ id: chatId });
-    return row ? this.connectionChatOf(row) : null;
+    const rows = await this.deps.webchatRepo.listConciergeConnectionChats({ id: chatId });
+    const [chat] = await this.connectionChatsOf(rows);
+    return chat ?? null;
+  }
+
+  /** The chats of `rows` the Concierge answers or answered, each with its
+   *  name: a DM the platform gave none is named by the person it is with. */
+  private async connectionChatsOf(
+    rows: Awaited<ReturnType<WebChatRepository["listConciergeConnectionChats"]>>,
+  ): Promise<ConciergeConnectionChat[]> {
+    const chats = rows.flatMap((row) => this.connectionChatOf(row) ?? []);
+    const unnamed = chats.flatMap((chat) => (chat.direct && chat.name === null ? [chat.id] : []));
+    const people = unnamed.length > 0 ? await this.deps.directMessageNames?.(unnamed) : undefined;
+    return chats.map((chat) => ({
+      ...chat,
+      name: chat.name ?? people?.get(chat.id) ?? unnamedChatName(chat),
+    }));
   }
 
   private connectionChatOf(
     row: Awaited<ReturnType<WebChatRepository["listConciergeConnectionChats"]>>[number],
-  ): ConciergeConnectionChat | null {
+  ): (Omit<ConciergeConnectionChat, "name"> & { name: string | null }) | null {
     const { sourceChannel: channel, sourceThreadId: threadId } = row;
     if (!channel || !threadId) return null;
     const account = this.deps.channelAccountOf ? this.deps.channelAccountOf(channel) : undefined;
@@ -1504,7 +1535,7 @@ export class ConciergeService {
     const direct = row.sourceThreadType === "private";
     return {
       id: row.id,
-      name: connectionChatName(row.name, { channel, threadId, place, direct }),
+      name: givenChatName(row.name, { channel, threadId, place }),
       channel,
       threadId,
       platform: account?.platform ?? null,

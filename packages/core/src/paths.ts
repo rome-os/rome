@@ -226,6 +226,9 @@ export function getProfileMemoryDir(): string {
   return join(getProfileDir(), "memory");
 }
 
+/** The folder of the chats' memory files, inside the memory folder. docs/domains/chats.md#chat-memory */
+export const CHAT_MEMORY_DIR = "chats";
+
 /**
  * Immutable, randomly named copies of files shown in chat (`assets/store.ts`),
  * served by `GET /api/assets/:name`.
