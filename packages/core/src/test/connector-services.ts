@@ -2,7 +2,9 @@
 // need to know of it. A service that moves here adds its own entry.
 
 import { gmailCase } from "../connections/gmail/test-case.js";
+import { discordAppCase } from "../connections/kinds/discord-app/test-case.js";
 import { feishuCase } from "../connections/kinds/feishu/test-case.js";
+import { notionCase } from "../connections/notion/test-case.js";
 import { outlookCase } from "../connections/outlook/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
 import type { Credential, ConnectionDescriptor, ProfileRecord } from "../connections/types.js";
@@ -49,5 +51,7 @@ export const SERVICE_CASES: readonly ServiceCase[] = [
   gmailCase,
   outlookCase,
   shopifyCase,
+  discordAppCase,
   feishuCase,
+  notionCase,
 ];

@@ -15,6 +15,7 @@ interface OAuthKindBase {
    *  Fails when it cannot be had, which fails the grant before anything is
    *  saved. */
   complete?(record: ProfileRecord, accessToken: string): Effect.Effect<ProfileRecord, Error>;
+  accountText?: ConnectionDescriptor["accountText"];
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
