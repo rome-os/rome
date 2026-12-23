@@ -273,14 +273,14 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
   return {
     connect: makeSlackAppSetup(deps),
     // A workspace the Worker let go needs the same sign-in again.
-    renew: guardianOnly,
+    renew: ({ credential }) => guardianOnly(credential),
     // The Worker revokes each of this instance's tokens at Slack and lets go
     // of its workspaces, so another Rome may connect them. Removing the app in
     // Slack does neither on the instance's side, so a fix through the same
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    disconnect: Effect.fnUntraced(function* (_account, { material }) {
+    disconnect: Effect.fnUntraced(function* ({ credential: { material } }) {
       const legacy = legacyBotToken(material);
       if (legacy) {
         const failed = yield* Effect.promise((signal) =>
@@ -299,7 +299,7 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
     }),
     tools: () => slackTools,
     events: [],
-    open(_account, credential) {
+    open({ credential }) {
       const material = materialOf(credential.material);
       if (!material) return { callTool: () => Effect.fail(needsApproval()), close: Effect.void };
       const { teamId, botUserId } = material;
@@ -349,6 +349,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     chatRules: { offers: [] },
     grant: "bot",
     service: slackService(deps),
+    // Reached through the Worker, which holds the workspace's token.
+    address: "https://slack.com/api",
     capabilities: {
       talker: {
         // Every read asks Slack (slack-app/timeline.ts).

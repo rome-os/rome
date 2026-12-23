@@ -41,14 +41,13 @@ it.each([
       depositUrl: async () => null,
       readBack: accountCodeReadBack({ codes }).messages,
     });
-    const session = service!.open(
-      { connectionId: "c1", profile: {} },
-      {
+    const session = service!.open({
+      address: "https://slack.com/api",
+      credential: {
         material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
         expiresAt: "never",
       },
-      { saveProfile() {} },
-    );
+    });
 
     const page = await Effect.runPromise(session.callTool(tool, { channel: "C1", ...args }));
 

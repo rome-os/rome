@@ -42,11 +42,10 @@ function open(
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
   });
-  const session = service!.open(
-    { connectionId: "c1", profile: {} },
-    { material, expiresAt: "never" },
-    { saveProfile() {} },
-  );
+  const session = service!.open({
+    address: "https://slack.com/api",
+    credential: { material, expiresAt: "never" },
+  });
   return { asked, session };
 }
 
@@ -405,8 +404,9 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       expiresAt: "never" as const,
     });
     const session = (teamId: string) =>
-      descriptor.service!.open({ connectionId: teamId, profile: {} }, credential(teamId), {
-        saveProfile() {},
+      descriptor.service!.open({
+        address: "https://slack.com/api",
+        credential: credential(teamId),
       });
     const talker = driven(descriptor.capabilities.talker!.build(credential("T_A"), fakeKit().kit))!;
     return {
