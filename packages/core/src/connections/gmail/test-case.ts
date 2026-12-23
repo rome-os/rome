@@ -25,6 +25,7 @@ export const gmailCase: ServiceCase = {
     invalid: { to: [], subject: "s", body: "hi" },
   },
   connectWith: "connect_service",
+  // Those that named a connection are in tools.test.ts.
   old: [
     {
       saved: {
@@ -36,20 +37,6 @@ export const gmailCase: ServiceCase = {
         },
       },
       now: { tool: "read", args: { path: "/gmail/v1/users/me/messages", query: { q: "x" } } },
-    },
-    {
-      saved: {
-        name: "core:gmail_download_attachment",
-        args: { connectionId: "c1", messageId: "m1", partId: "0" },
-      },
-      now: { tool: "download", args: { messageId: "m1", partId: "0" } },
-    },
-    {
-      saved: {
-        name: "core:gmail_send",
-        args: { connectionId: "c1", from: address("first"), to: ["a@example.com"], body: "hi" },
-      },
-      now: { tool: "send", args: { to: ["a@example.com"], body: "hi" } },
     },
   ],
   answers: () =>

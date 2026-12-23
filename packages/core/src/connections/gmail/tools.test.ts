@@ -146,23 +146,29 @@ describe("Gmail tools", () => {
     expect(account.connectors.callMs("gmail:send")).toBeGreaterThan(180_000);
   });
 
-  it("keeps a saved send with the mailbox it named, never the one that is connected", async () => {
+  it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     await connect();
-    const { registry, connectors } = account;
-    const saved = (from: string) =>
+    const { registry, connectors, connection } = account;
+    const saved = (connectionId: string) =>
       currentCallOf(registry, connectors, "core:gmail_send", {
-        connectionId: "c",
-        from,
+        connectionId,
+        from: "alias@example.com",
         ...message,
-      });
-    expect(saved("Guardian@Example.com")).toEqual({
-      actionName: "gmail:send",
-      args: message,
-    });
-    expect(saved("other@example.com")).toMatchObject({
-      actionName: ACCOUNT_TOOL_ACTION,
-      args: { service: "google", account: "other@example.com" },
-    });
+      })!;
+    expect(saved(connection.id)).toEqual({ actionName: "gmail:send", args: message });
+    const gone = saved("gone");
+    expect(gone.actionName).toBe(ACCOUNT_TOOL_ACTION);
+    expect(errorOf(await connectors.callOf(gone.args as never))).toContain("no longer connected");
+    // A download names its mailbox the same way.
+    const file = { messageId: "m", partId: "0" };
+    const download = (connectionId: string) =>
+      currentCallOf(registry, connectors, "core:gmail_download_attachment", {
+        connectionId,
+        ...file,
+      })!.actionName;
+    expect(download(connection.id)).toBe("gmail:download");
+    expect(download("gone")).toBe(ACCOUNT_TOOL_ACTION);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("takes a page that is no answer of Gmail's for no answer, not for an empty mailbox", async () => {
