@@ -82,9 +82,13 @@ const messageSchema = z.strictObject({
 type OutlookMessage = z.infer<typeof messageSchema>;
 
 function sendCard(args: Record<string, unknown>, account: string) {
-  const { to, subject, body } = args as OutlookMessage;
+  const title = "Send Outlook message";
+  // The JSON schema counts a long subject's characters another way.
+  const parsed = messageSchema.safeParse(args);
+  if (!parsed.success) return { title, summary: "Invalid message; nothing will be sent." };
+  const { to, subject, body } = parsed.data;
   return {
-    title: "Send Outlook message",
+    title,
     summary: "Send this exact message from your connected Outlook account.",
     fields: [
       { label: "From", value: account },

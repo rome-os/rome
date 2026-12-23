@@ -278,7 +278,7 @@ export function createAction(
           service: "microsoft",
           tool: "read",
           args: {
-            path: path.trim(),
+            path,
             method,
             ...(query ? { query } : {}),
             ...(body !== undefined ? { body } : {}),

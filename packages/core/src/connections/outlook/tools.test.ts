@@ -139,5 +139,17 @@ describe("Outlook tools", () => {
     fetch.mockRejectedValueOnce(timedOut);
     expect(errorOf(await account.approved("send", message))).toContain("outcome is unknown");
     expect(fetch).toHaveBeenCalledTimes(3);
+
+    // A gateway's page in Graph's place.
+    fetch.mockResolvedValueOnce(Response.json({ mail: "guardian@example.com" }));
+    fetch.mockResolvedValueOnce(new Response("<html>Timeout</html>", { status: 504 }));
+    expect(errorOf(await account.approved("send", message))).toContain("outcome is unknown");
+  });
+
+  it("refuses a subject that is too long on the card, not after the approval", async () => {
+    const send = (await connect()).action("send");
+    expect(await send.preview!({ ...message, subject: "😀".repeat(600) })).toMatchObject({
+      summary: "Invalid message; nothing will be sent.",
+    });
   });
 });
