@@ -5,7 +5,8 @@
 // approval, call.
 //
 // Nothing here is kept: which accounts are connected, and how each stands, is
-// read from the connection registry each time.
+// asked each time. `SignedInAccounts` is all this layer knows of a connection
+// or a service.
 
 import { z } from "zod";
 import type { SecretArgsConfig } from "../../apps/actions/engine.js";
@@ -19,16 +20,11 @@ import type {
   PreviewPayload,
 } from "../../apps/actions/types.js";
 import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
-import type { DrizzleTx } from "../../db/index.js";
 import { createLogger } from "../../logger.js";
 import { approvedSendId } from "../approved-send.js";
-import { accountOf } from "../connection.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
-import { domainOf, platformOf } from "../platform.js";
-import type { ConnectionRegistry } from "../registry.js";
 import type { ServiceTool, ToolResult } from "../service.js";
-import type { Connection, ConnectionDescriptor, ProfileRecord } from "../types.js";
 import { type ConnectorNames, serviceSlug } from "./names.js";
 
 const log = createLogger("connectors");
@@ -42,21 +38,43 @@ export const LONGEST_CALL_MS = 120_000;
 
 export const ACCOUNT_TOOL_ACTION = "system:call_account_tool";
 
-/** One account Rome is signed in to, as those above it know it. */
-export interface Connector {
+/** One account Rome is signed in to. */
+export interface SignedInAccount {
   connectionId: string;
   kind: string;
   /** Where the account lives. Several kinds may reach accounts of one platform. */
   platform: string;
-  /** Leads the name of each of its tools. */
-  prefix: string;
   /** The service's name as Settings shows it. */
   service: string;
   /** The account as a person reads it. */
   account: string;
   /** The platform's own id for the account, or null when the service does not say. */
   accountId: string | null;
+  /** What the account granted. */
+  scopes: readonly unknown[];
   tools: readonly ServiceTool[];
+  /** Absent while the account needs reconnecting. */
+  callTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<ToolResult>;
+}
+
+/** The accounts Rome is signed in to, and what their kinds say of one that is not. */
+export interface SignedInAccounts {
+  /** Each account as it is now. */
+  all(): SignedInAccount[];
+  /** The kind to connect for tools on `platform`. */
+  kindOn(platform: string): { kind: string; label: string } | undefined;
+  /** A call saved under a name from before accounts had tools. */
+  renamed(actionName: string, args: Record<string, unknown>): AccountToolCall | undefined;
+}
+
+/** An account as those above this layer know it. */
+export interface Connector extends SignedInAccount {
+  /** Leads the name of each of its tools. */
+  prefix: string;
 }
 
 /** A call that names a service in place of an account's own tool. */
@@ -75,10 +93,16 @@ export const accountToolCallSchema = z.strictObject({
 type AccountToolCall = z.infer<typeof accountToolCallSchema>;
 
 export interface ConnectorsDeps {
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">;
+  accounts: SignedInAccounts;
   names: Pick<ConnectorNames, "all" | "platformOf">;
-  /** Spends an approval on one exact call. False when it covers no such call or is spent. */
-  claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
+  /** Spends an approval on one exact call, whose card still reads as the guardian
+   *  saw it. False when it covers no such call or is spent. */
+  claimApproval(
+    approvalId: string,
+    action: string,
+    argsHash: string,
+    card: PreviewPayload,
+  ): Promise<boolean>;
   /** Whether the agent tool `connect_service` connects accounts of the kind. */
   offersCard(kind: string): boolean;
 }
@@ -119,45 +143,6 @@ const actionNameOf = ({ prefix }: Connector, { name }: Pick<ServiceTool, "name">
 /** The tools that are actions. One that only apps call is no action: agents and
  *  routines never see it, and the App SDK reaches it through `callTool`. */
 const actedOn = ({ tools }: Connector) => tools.filter((tool) => !tool.rome?.appAccess);
-
-/** What the service and the account of a connection are called. */
-function identityOf(descriptor: ConnectionDescriptor, profile: ProfileRecord) {
-  const service = descriptor.label ?? descriptor.connectionKind;
-  let account = service;
-  try {
-    const shown = descriptor.reviveProfile?.(profile);
-    account =
-      shown?.[descriptor.mentionedBy ?? "handle"] ??
-      shown?.handle ??
-      shown?.email ??
-      shown?.displayName ??
-      service;
-  } catch (error) {
-    // One account's record must not cost the others their tools.
-    log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
-  }
-  const reached = accountOf(descriptor, profile);
-  return {
-    service,
-    account,
-    platform: reached?.platform ?? platformOf(descriptor.connectionKind, domainOf(profile)),
-    accountId: reached?.accountId ?? null,
-  };
-}
-
-/** Gives a connection whose kind has a service the prefix of its account, in the
- *  transaction that saves the connection. */
-export function nameConnector(
-  names: Pick<ConnectorNames, "claim">,
-  registry: Pick<ConnectionRegistry, "getDescriptor">,
-  tx: DrizzleTx,
-  { id, connectionKind }: Pick<Connection, "id" | "connectionKind">,
-  profile: ProfileRecord = {},
-): void {
-  const descriptor = registry.getDescriptor(connectionKind);
-  if (!descriptor?.service) return;
-  names.claim(tx, id, identityOf(descriptor, profile));
-}
 
 const failure = (error: string): ActionResult => ({ status: "error", error });
 
@@ -202,21 +187,10 @@ export class Connectors implements ActionSource {
   /** Each connected account that has tools. A broken one keeps them, and each
    *  says how to fix it. */
   accounts(): Connector[] {
-    const { registry, names } = this.deps;
-    const prefixes = names.all();
-    return registry.all().flatMap((connection) => {
-      const descriptor = registry.getDescriptor(connection.connectionKind);
-      const prefix = prefixes.get(connection.id);
-      if (!descriptor?.service || !prefix || connection.state() === null) return [];
-      return [
-        {
-          connectionId: connection.id,
-          kind: connection.connectionKind,
-          prefix,
-          ...identityOf(descriptor, connection.account.profile),
-          tools: descriptor.service.tools(connection.account),
-        },
-      ];
+    const prefixes = this.deps.names.all();
+    return this.deps.accounts.all().flatMap((account) => {
+      const prefix = prefixes.get(account.connectionId);
+      return prefix ? [{ ...account, prefix }] : [];
     });
   }
 
@@ -270,16 +244,19 @@ export class Connectors implements ActionSource {
     if (this.accounts().some((each) => each.prefix === prefix)) return undefined;
     const platform = this.deps.names.platformOf(prefix);
     if (!platform) return undefined;
+    const config: ActionConfig & SecretArgsConfig = {
+      name,
+      type: "system",
+      description: "A tool of an account that is not connected.",
+      complexity: "simple",
+      speed: "fast",
+      reliability: "high",
+      sideEffects: "write",
+      // Which arguments of the tool are secret went with the account.
+      secretArgs: "all",
+    };
     return {
-      config: {
-        name,
-        type: "system",
-        description: "A tool of an account that is not connected.",
-        complexity: "simple",
-        speed: "fast",
-        reliability: "high",
-        sideEffects: "write",
-      },
+      config,
       execute: async () =>
         failure(
           this.#notConnected(platform, `The account that ${prefix} stands for was disconnected.`),
@@ -289,17 +266,12 @@ export class Connectors implements ActionSource {
 
   /** Says that no account of `platform` is connected, and what connects one. */
   #notConnected(platform: string, detail?: string): string {
-    const kind = this.#kindOf(platform);
-    const service = this.#labelOf(kind) ?? platform;
+    const { kind, label: service } = this.#kindOn(platform);
     return connectionRequiredError(
       codeOf(service, "not_connected"),
       { kind, service, state: "not_connected", connect: this.#connects(kind) },
       detail,
     );
-  }
-
-  #labelOf(kind: string): string | undefined {
-    return this.deps.registry.getDescriptor(kind)?.label;
   }
 
   /** The connector whose tool action `name` is. */
@@ -326,7 +298,7 @@ export class Connectors implements ActionSource {
     const { service, account, connection, tool: name, args } = call;
     const connected = this.meant({ service });
     if (connected.length === 0) return failure(this.#notConnected(service));
-    const label = this.#labelOf(this.#kindOf(service)) ?? service;
+    const { label } = this.#kindOn(service);
     const meant = this.meant(call);
     if (meant.length === 0 && connection !== undefined)
       return failure(
@@ -355,15 +327,8 @@ export class Connectors implements ActionSource {
     return this.#call(connector, tool, args);
   }
 
-  /** The kind to connect for tools on `platform`. */
-  #kindOf(platform: string): string {
-    const { registry } = this.deps;
-    const kinds = registry.registeredKinds();
-    return (
-      kinds.find(
-        (kind) => platformOf(kind) === platform && registry.getDescriptor(kind)?.service,
-      ) ?? platform
-    );
+  #kindOn(platform: string) {
+    return this.deps.accounts.kindOn(platform) ?? { kind: platform, label: platform };
   }
 
   /** What connects a kind that is not connected. */
@@ -439,8 +404,10 @@ export class Connectors implements ActionSource {
         );
       // `NoAnswer`, or a fault in Rome while the call was out.
       return failure(
-        `${service} did not answer ${name}.${
-          tool.annotations?.readOnlyHint ? "" : " Its outcome is unknown: check before retrying."
+        `${service} did not answer ${name}. ${
+          tool.annotations?.readOnlyHint
+            ? "Call it again. If it keeps failing, check the connection in Settings → Connections."
+            : "Its outcome is unknown: check before retrying."
         }`,
       );
     }
@@ -477,16 +444,15 @@ export class Connectors implements ActionSource {
       );
     /** The account's live handle. */
     const reach = () => {
-      const connection = this.deps.registry.all().find(({ id }) => id === connectionId);
-      if (!connection || connection.state() === null)
-        throw required("not_connected", "not_connected");
-      const callTool = connection.act?.callTool;
+      const live = this.of(connectionId);
+      if (!live) throw required("not_connected", "not_connected");
+      const { callTool, scopes } = live;
       if (!callTool) throw required("connection_broken", "broken");
-      return { callTool, scopes: connection.account.profile.scopes };
+      return { callTool, scopes, card: () => cardOf(live, tool, given) };
     };
 
-    const { scopes } = reach();
-    if (permission && !(Array.isArray(scopes) && permission.granted(scopes)))
+    const { scopes, card } = reach();
+    if (permission && !permission.granted(scopes))
       throw required("permission_missing", "missing_scope", permission.detail);
     if (approval) {
       // The service words what is wrong with a call. One that waits for approval
@@ -495,7 +461,15 @@ export class Connectors implements ActionSource {
       if (invalid) throw refused("invalid_input", invalid);
       const approvalId = approvedSendId();
       // The approval keeps a routine's payload with the arguments it covers.
-      if (!approvalId || !(await this.deps.claimApproval(approvalId, name, hashArgs(given))))
+      const claimed =
+        approvalId !== undefined &&
+        (await this.deps
+          .claimApproval(approvalId, name, hashArgs(given), card())
+          .catch((error: unknown) => {
+            log.error("could not check an approval", { action: name, error });
+            throw refused("needs_approval", "Rome could not check the approval.");
+          }));
+      if (!claimed)
         throw refused("needs_approval", "This exact call has no unused guardian approval.");
     }
     // Read again: a renewal while the approval was claimed replaces the handle.

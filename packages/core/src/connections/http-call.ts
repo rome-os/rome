@@ -77,17 +77,19 @@ const CLOSED_IN_HANDSHAKE = "before secure TLS connection was established";
 /** Why a failed request never left, from the error or what caused it, or null
  *  when the service may have received it. */
 export function neverSent(error: unknown): string | null {
-  for (let each = error; each instanceof Error; each = each.cause) {
-    const { code } = each as { code?: unknown };
-    if (typeof code !== "string") continue;
-    if (
-      NEVER_SENT.has(code) ||
-      NO_HANDSHAKE.test(code) ||
-      each.message.includes(CLOSED_IN_HANDSHAKE)
-    )
-      return `${each.message} (${code})`;
+  // Each address of a host that was tried.
+  if (error instanceof AggregateError && error.errors.length > 0) {
+    const all = error.errors.map(neverSent);
+    return all.every((why) => why !== null) ? all.join(", ") : null;
   }
-  return null;
+  if (!(error instanceof Error)) return null;
+  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
+  const before =
+    syscall === "connect" ||
+    syscall === "getaddrinfo" ||
+    (typeof code === "string" && (NEVER_SENT.has(code) || NO_HANDSHAKE.test(code))) ||
+    error.message.includes(CLOSED_IN_HANDSHAKE);
+  return before ? `${error.message}${code ? ` (${code})` : ""}` : neverSent(error.cause);
 }
 
 /** Send `call` to `url` and read the whole answer, whatever its status. The

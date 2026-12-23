@@ -170,6 +170,7 @@ describe("githubAppInstall", () => {
         oauthDescriptor("github_app").service!.open(
           { connectionId: "c1", profile: {} },
           { material: { accessToken: "ghu_x" }, expiresAt: "never" },
+          { saveProfile: () => {} },
         ),
         (call) => call(),
       );
