@@ -144,6 +144,13 @@ describe("Gmail tools", () => {
     expect(account.connectors.callMs("gmail:send")).toBeGreaterThan(180_000);
   });
 
+  it("takes a page that is no answer of Gmail's for no answer, not for an empty mailbox", async () => {
+    await connect();
+    fetch.mockImplementation(async () => new Response("<html>Sign in to the network</html>"));
+    const error = errorOf(await account.call("read", { path: "/gmail/v1/users/me/messages" }));
+    expect(error).toContain("did not answer");
+  });
+
   it("reports Gmail's own refusal", async () => {
     await connect();
     fetch.mockResolvedValue(Response.json({}, { status: 403 }));
