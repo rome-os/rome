@@ -933,13 +933,16 @@ describe("Chat read marking", () => {
     await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("channel-1"));
     const reads = () => rs.mocked(listSessionMessages).mock.calls.length;
     const marks = () => rs.mocked(markSessionRead).mock.calls.length;
-    const before = { reads: reads(), marks: marks() };
+    const models = refreshModels.mock.calls.length;
+    const before = { reads: reads(), marks: marks(), models };
     // Nothing new was said: it reads, and sends no read.
     await act(async () => {
       rs.advanceTimersByTime(15_000);
     });
     await waitFor(() => expect(reads()).toBe(before.reads + 1));
     expect(marks()).toBe(before.marks);
+    // Its model too: anyone on the team may have changed it.
+    expect(refreshModels).toHaveBeenCalledTimes(before.models + 1);
     // Someone said something on the platform: it is read.
     rs.mocked(listSessionMessages).mockResolvedValue([
       first,

@@ -1796,6 +1796,8 @@ export function Chat({
       void loadMessages(mainSessionId, { force: true, onlyNew: true });
       // Its Outputs hear no live change either: the next look reads them again.
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
+      // Nor its model, which anyone on the team may change.
+      void pickSettled.current.then(refreshModels);
     };
     const timer = window.setInterval(reread, CONNECTION_CHAT_REREAD_MS);
     // Coming back to the tab reads it at once, not at the next tick.
@@ -1804,7 +1806,7 @@ export function Chat({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", reread);
     };
-  }, [onConnection, mainSessionId, loadMessages, queryClient]);
+  }, [onConnection, mainSessionId, loadMessages, queryClient, refreshModels]);
 
   // On session switch, snap to the bottom and re-engage stickiness. Ongoing
   // growth (streaming text, late media) is followed by the hook's ResizeObserver
