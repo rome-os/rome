@@ -50,6 +50,12 @@ export class ConnectorNames {
     );
   }
 
+  /** The platform of the account that has `prefix`, connected or not. */
+  platformOf(prefix: string): string | undefined {
+    return this.db.select().from(connectorNames).where(eq(connectorNames.prefix, prefix)).get()
+      ?.platform;
+  }
+
   /** Gives `connectionId` the prefix of the account it reaches: the one that
    *  account had before, or a new one. */
   claim(
