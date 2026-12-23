@@ -13,6 +13,7 @@ rs.mock("../oauth/provider-token-files.js", () => ({
   clearProviderTokenFile: rs.fn(async () => {}),
 }));
 
+import { NO_EVENTS } from "../../test/no-events.js";
 import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
 import { createTestDb } from "../../test/db.js";
 import { createTestRome, type TestRome } from "../../test/kit/index.js";
@@ -164,6 +165,7 @@ async function connectedRome() {
   rome.actionRegistry.provide(
     new ConnectionActions(
       new RomeConnections({
+        events: NO_EVENTS,
         held: heldConnections(registry),
         offersCard: () => true,
         claimApproval: (id, { service, account, tool, args }, card) =>

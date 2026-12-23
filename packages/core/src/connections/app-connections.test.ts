@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { NO_EVENTS } from "../test/no-events.js";
 import { toolData } from "./built-in-tool.js";
 import { RomeConnections } from "./connection-layer/connections.js";
 import { heldConnections } from "./held-connections.js";
@@ -6,7 +7,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
-import { NoAnswer, type ServiceTool } from "./service-adapter.js";
+import { followNothing, NoAnswer, type ServiceTool } from "./service-adapter.js";
 import type { ConnectionDescriptor } from "./types.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./app-connections.js";
 
@@ -64,7 +65,7 @@ function harness(
       requestAccess: () => Effect.never,
       renewAccess: (_address, credential) => Effect.succeed(credential),
       tools: () => options.operations ?? operations,
-      events: [],
+      events: () => [],
       createClient(_address, credential) {
         const { token } = credential.material;
         if (token === "broken-token") throw new Error("the service failed to open");
@@ -79,6 +80,7 @@ function harness(
                 );
               return Effect.succeed(toolData({ secretResult: "not-for-audit", operation: tool }));
             }),
+          followEvents: followNothing,
           close: Effect.void,
         };
       },
@@ -90,6 +92,7 @@ function harness(
   });
   registry.register(descriptor);
   const connections = new RomeConnections({
+    events: NO_EVENTS,
     held: heldConnections(registry),
     claimApproval: async () => false,
     offersCard: () => false,

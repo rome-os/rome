@@ -26,10 +26,14 @@ export function openFeishu(
           return ask(endpoint);
         })),
   );
-  const client = adapter.createClient(addressOf(material.domain), {
-    material: { ...material },
-    expiresAt: "never",
-  });
+  const client = adapter.createClient(
+    addressOf(material.domain),
+    {
+      material: { ...material },
+      expiresAt: "never",
+    },
+    "c1",
+  );
   const callTool = (name: string, args: Record<string, unknown>) =>
     settled(client.callTool(name, args));
   return {

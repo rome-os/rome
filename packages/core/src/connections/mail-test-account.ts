@@ -1,6 +1,7 @@
 // One connected mail account for tests: the ledger, the registry and the
 // service's own code run for real, and only the service's API is a fake.
 
+import { NO_EVENTS } from "../test/no-events.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
@@ -30,6 +31,7 @@ export async function mailAccount(
   );
   const accounts = heldConnections(registry);
   const connections = new RomeConnections({
+    events: NO_EVENTS,
     held: accounts,
     claimApproval,
     offersCard: () => true,

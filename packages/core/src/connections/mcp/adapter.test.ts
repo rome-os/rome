@@ -15,7 +15,7 @@ const open = (key?: string) =>
   remoteMcp({
     requestAccess: () => Effect.die("not used"),
     tools: () => server.tools,
-  }).createClient(`${server.address}?key=secret`, keyCredential(key));
+  }).createClient(`${server.address}?key=secret`, keyCredential(key), "c1");
 
 beforeEach(async () => {
   server = await standInMcpServer();

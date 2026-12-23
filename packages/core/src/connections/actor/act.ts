@@ -6,12 +6,14 @@ import type { Act, Actor } from "../types.js";
 import { settled } from "./talker.js";
 
 /** `actor`, a kind's own or its service's open account, as its callers use it. `guard` runs each call to the platform and
- *  sees what it fails with. */
+ *  sees what it fails with. `following` does the same for `followEvents`, and ends it before the
+ *  account is closed. */
 export function actOf(
   actor: Actor & Partial<ServiceClient>,
   guard: <A>(call: () => Promise<A>) => Promise<A>,
+  following: <A, E>(follow: Effect.Effect<A, E>) => Effect.Effect<A, E> = (follow) => follow,
 ): Act {
-  const { pull, watch, callTool, listTools } = actor;
+  const { pull, watch, callTool, listTools, followEvents } = actor;
   return {
     invoke: (call) =>
       guard(() =>
@@ -22,6 +24,7 @@ export function actOf(
     ...(callTool
       ? { callTool: (name, args, signal) => guard(() => settled(callTool(name, args), signal)) }
       : {}),
+    ...(followEvents ? { followEvents: (ask) => following(followEvents(ask)) } : {}),
     ...(listTools ? { listTools: (signal) => guard(() => settled(listTools(), signal)) } : {}),
     ...(pull
       ? {

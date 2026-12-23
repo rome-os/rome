@@ -323,6 +323,7 @@ import {
   type MailWatchKind,
 } from "./connections/mail-watch.js";
 import { outlookWatch } from "./connections/outlook/watch.js";
+import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
 import { MailWatches } from "./db/repositories/mail-watches.js";
 import {
   createGithubAppWatches,
@@ -1278,6 +1279,12 @@ async function main() {
       }),
     toolsDoubted: (service) => addedServices.refreshTools(service),
     offersCard: (kind) => connectableKinds().some((each) => each === kind),
+    events: {
+      store: new EventSubscriptionsRepository(db),
+      clients: connectionRegistry,
+      transaction: (write) => db.transaction(write),
+      publish: (event) => eventService.publishNow(event),
+    },
   });
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
@@ -3777,6 +3784,7 @@ async function main() {
   // Rome may have stopped between a phone's report and the move.
   described.readAgain();
   for (const watch of [...mailWatches, githubWatch]) watch.start();
+  connections.start();
 
   favorDispatchRunner.start();
 
@@ -4081,6 +4089,7 @@ async function main() {
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
     for (const watch of [...mailWatches, githubWatch]) watch.stop();
+    const followingStopped = connections.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
@@ -4104,7 +4113,7 @@ async function main() {
 
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
-    await Promise.all([eventsStopped, relayStopped, setupsStopped]);
+    await Promise.all([eventsStopped, relayStopped, setupsStopped, followingStopped]);
     await addedServices.stop();
     try {
       await connectionRegistry.stopAll();

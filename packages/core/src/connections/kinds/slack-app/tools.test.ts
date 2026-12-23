@@ -42,7 +42,11 @@ function open(
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
   });
-  const client = adapter!.createClient("https://slack.com/api", { material, expiresAt: "never" });
+  const client = adapter!.createClient(
+    "https://slack.com/api",
+    { material, expiresAt: "never" },
+    "c1",
+  );
   return { asked, client };
 }
 
@@ -401,7 +405,7 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       expiresAt: "never" as const,
     });
     const client = (teamId: string) =>
-      descriptor.adapter!.createClient("https://slack.com/api", credential(teamId));
+      descriptor.adapter!.createClient("https://slack.com/api", credential(teamId), "c1");
     const talker = driven(descriptor.capabilities.talker!.build(credential("T_A"), fakeKit().kit))!;
     return {
       reads,
