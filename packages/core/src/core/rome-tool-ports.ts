@@ -17,6 +17,7 @@ import {
   type Action,
   type ActionRegistry,
   type ActionResult,
+  isMissingTool,
   onAccount,
 } from "../apps/actions/types.js";
 import { validateActionArgs } from "../apps/actions/validate-action-args.js";
@@ -132,9 +133,16 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   const findPermittedAction = (turn: TurnFacts, name: string): Action | undefined => {
     const requestedAction = actionRegistry.get(name);
     if (!requestedAction) throw new Error(`Unknown action: ${name}`);
-    return permittedActions(turn).find(
+    const permitted = permittedActions(turn).find(
       (action) => action.config.name === requestedAction.config.name,
     );
+    if (permitted || !isMissingTool(requestedAction)) return permitted;
+    // No list has it, so the turn's own rules decide who hears why.
+    const wouldPermit =
+      turn.app === undefined &&
+      !isLimitedTier(turn.tier()) &&
+      (turn.actions.includes("*") || turn.actions.includes(requestedAction.config.name));
+    return wouldPermit ? requestedAction : undefined;
   };
 
   const actions: AgentActions = {

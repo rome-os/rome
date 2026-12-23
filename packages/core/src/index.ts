@@ -1263,6 +1263,7 @@ async function main() {
         account,
         card: { kind: "generic", ...card },
       }),
+    toolsDoubted: (service) => addedServices.refreshTools(service),
     offersCard: (kind) => connectableKinds().some((each) => each === kind),
   });
   const connectorActions = new ConnectorActions(connectors);
@@ -3346,6 +3347,7 @@ async function main() {
     renameGuardian: (name) => guardianRenamed(memberContext(db), name),
   }).catch(logStepFailure("guardian name repair failed"));
   connectionRegistry.startCapabilities();
+  addedServices.start();
   // Renew expiring OAuth tokens before they lapse, so that no call has to fail
   // first, and `gh` and `git`, which report no refusal, keep working.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
@@ -4062,6 +4064,7 @@ async function main() {
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
     await Promise.all([eventsStopped, relayStopped, setupsStopped]);
+    await addedServices.stop();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

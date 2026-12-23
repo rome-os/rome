@@ -4,14 +4,18 @@
 //
 // A record is written with the service's connection and deleted with it. Until
 // then a try keeps the kind registered, and the last one to end lets it go.
+//
+// One fiber for each record reads the service's tools again. It starts with the
+// record, or with Rome, and ends when the record is deleted or Rome stops.
 
-import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { Effect, type Scope } from "effect";
+import { Cause, Effect, Fiber, Queue, Schedule, type Scope } from "effect";
 import { z } from "zod";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import { addedServices } from "../db/schema/system.js";
 import { createLogger } from "../logger.js";
+import { makeFiberRuntime } from "./actor/fibers.js";
+import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Service, ServiceTool } from "./service.js";
 import { askUntil } from "./setup/ask-until.js";
@@ -64,7 +68,17 @@ export interface AddedServices {
   /** Joins the transaction that deletes the service's last connection. The kind
    *  goes once it commits. Does nothing for the id of a built-in kind. */
   remove(tx: DrizzleTx, id: string): void;
+  /** Reads the tools of each now, and from then on every hour. Call once, when
+   *  the connections are live. */
+  start(): void;
+  /** Asks to read the tools of `id` again, which happens at most once a minute.
+   *  Does nothing for the id of a built-in kind. */
+  refreshTools(id: string): void;
+  /** Ends every reading. */
+  stop(): Promise<void>;
 }
+
+const READ_EVERY_MINUTES = 60;
 
 interface AddedService {
   id: string;
@@ -106,16 +120,6 @@ function parseAddress(text: string): URL | string {
   return url;
 }
 
-/** The id for the address `href`. A `turn` above 1 gives another, for when a
- *  service at another address holds the first. */
-function idOf(url: URL, turn: number): string {
-  const digest = createHash("sha256")
-    .update(turn === 1 ? url.href : `${url.href}#${turn}`)
-    .digest("hex");
-  const host = url.hostname.replace(/[^a-z0-9.-]/g, "");
-  return `${host}_${BigInt(`0x${digest}`).toString(36).slice(0, 6)}`;
-}
-
 const MAX_NAME = 40;
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
@@ -125,6 +129,9 @@ export class RomeAddedServices implements AddedServices {
   readonly #records = new Map<string, AddedService | null>();
   /** What the tries that run now connect to, and how many there are. */
   readonly #trying = new Map<string, { url: URL; tries: number }>();
+  readonly #runtime = makeFiberRuntime();
+  /** What reads the tools of each, and what asks it to before the hour is over. */
+  readonly #readings = new Map<string, { fiber: Fiber.Fiber<void>; asked: Queue.Queue<void> }>();
 
   constructor(
     private readonly deps: {
@@ -153,8 +160,8 @@ export class RomeAddedServices implements AddedServices {
       .get();
     if (added) return { status: "already_added", ...added };
     let turn = 1;
-    while (![undefined, url.href].includes(this.#addressOf(idOf(url, turn)))) turn++;
-    const id = idOf(url, turn);
+    while (![undefined, url.href].includes(this.#addressOf(addedServiceId(url, turn)))) turn++;
+    const id = addedServiceId(url, turn);
     return { status: "ready", id, release: this.#try(id, url) };
   }
 
@@ -186,6 +193,81 @@ export class RomeAddedServices implements AddedServices {
     this.#changed(id);
   }
 
+  start(): void {
+    for (const { id } of this.deps.db.select({ id: addedServices.id }).from(addedServices).all())
+      this.#startReading(id, "now");
+  }
+
+  refreshTools(id: string): void {
+    const reading = this.#readings.get(id);
+    if (reading) Queue.offerUnsafe(reading.asked, undefined);
+  }
+
+  async stop(): Promise<void> {
+    const fibers = [...this.#readings.values()].map(({ fiber }) => fiber);
+    this.#readings.clear();
+    await this.#runtime.runPromise(Fiber.interruptAll(fibers));
+  }
+
+  #startReading(id: string, first: "now" | "later"): void {
+    if (this.#readings.has(id)) return;
+    // One place: whatever is asked during a read or the minute after it makes
+    // one more read.
+    const asked = this.#runtime.runSync(Queue.sliding<void>(1));
+    const aMinute = Effect.sleep("1 minute");
+    const read = this.#readTools(id).pipe(
+      // Once more, as a sign-in that was over is renewed by then.
+      Effect.retry({ times: 1, schedule: Schedule.spaced("1 minute") }),
+      Effect.catchCause((cause) =>
+        Effect.sync(() =>
+          log.warn("could not read the tools of an added service", {
+            id,
+            error: Cause.squash(cause),
+          }),
+        ),
+      ),
+    );
+    const next = Effect.raceFirst(
+      Queue.take(asked),
+      Effect.sleep(`${READ_EVERY_MINUTES - 1} minutes`),
+    );
+    const later = Effect.forever(aMinute.pipe(Effect.andThen(next), Effect.andThen(read)));
+    const fiber = this.#runtime.runFork(first === "now" ? Effect.andThen(read, later) : later);
+    this.#readings.set(id, { fiber, asked });
+  }
+
+  #stopReading(id: string): void {
+    this.#readings.get(id)?.fiber.interruptUnsafe();
+    this.#readings.delete(id);
+  }
+
+  /** Reads the tools of `id` and keeps them. A failed read keeps those there are,
+   *  and a refused sign-in is the connection's to handle, as in a call. */
+  #readTools(id: string): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const before = this.#record(id);
+      const listTools = this.deps.registry.find(id)[0]?.act?.listTools;
+      // Absent while the connection waits for a new sign-in, which reads them.
+      if (!before || !listTools) return;
+      const listed = yield* Effect.tryPromise({
+        try: (signal) => listTools(signal),
+        catch: (error) => error,
+      });
+      // A reconnect or a removal came first, and its record is newer.
+      if (this.#record(id) !== before) return;
+      yield* Effect.try({
+        try: () =>
+          this.deps.db
+            .update(addedServices)
+            .set({ tools: storedTools.parse(listed), toolsReadAt: new Date() })
+            .where(eq(addedServices.id, id))
+            .run(),
+        catch: (error) => error,
+      });
+      this.#records.delete(id);
+    });
+  }
+
   /** Called inside the transaction that changed the record of `id`. */
   #changed(id: string): void {
     this.#records.delete(id);
@@ -193,6 +275,9 @@ export class RomeAddedServices implements AddedServices {
     // and a read made inside it is dropped.
     queueMicrotask(() => {
       this.#records.delete(id);
+      // The connect that saved the record has just read the tools.
+      if (this.#record(id)) this.#startReading(id, "later");
+      else this.#stopReading(id);
       this.#letGo(id);
     });
   }

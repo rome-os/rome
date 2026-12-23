@@ -33,8 +33,20 @@ export interface AccountAction extends Action {
   /** The account as the call wrote it, if it did. A replay knows the call by
    *  this, because `account` changes when another account is connected. */
   readonly asked?: string;
-  /** Why it reaches no account. It then answers this and does nothing. */
+  /** Why it reaches no account, or no tool there. It then answers this and does nothing. */
   readonly refused?: string;
+}
+
+const MISSING_TOOL = Symbol("missing-tool");
+
+/** Marks an action that stands for a tool that is not there. A call only says
+ *  why, so an agent that may call any such tool may make it. */
+export function withMissingTool(action: Action): Action {
+  return Object.assign(action, { [MISSING_TOOL]: true });
+}
+
+export function isMissingTool(action: Action): boolean {
+  return (action as { [MISSING_TOOL]?: boolean })[MISSING_TOOL] === true;
 }
 
 const ON_ACCOUNT = Symbol("on-account");

@@ -1,7 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { TurnFacts } from "../agent/index.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
-import type { Action, ActionRegistry } from "../apps/actions/types.js";
+import { type Action, type ActionRegistry, withMissingTool } from "../apps/actions/types.js";
 import { currentSessionActor, runWithSessionActor } from "../access/session-actor.js";
 import {
   claimTaskInputActor,
@@ -105,6 +105,29 @@ describe("romeToolPorts actions", () => {
     );
     await expect(actions.run(turn(), "secret", {})).rejects.toThrow("Unknown action: secret");
     await expect(actions.run(turn(), "missing", {})).rejects.toThrow("Unknown action: missing");
+  });
+
+  it("runs an action that only says why a tool is missing, for a turn that may call the tool", async () => {
+    const gone = withMissingTool({ ...action("wiki:gone"), inputSchema: undefined });
+    const run = rs.fn(async () => ({ status: "error" as const, error: "not connected" }));
+    const { actions } = romeToolPorts({
+      actionRegistry: { ...registry, get: () => gone, getForAgent: () => [] },
+      actionEngine: { run } as unknown as ActionEngine,
+    });
+    for (const allowed of [["*"], ["wiki:gone"]])
+      expect(await actions.run(turn({ actions: allowed }), "wiki:gone", {})).toMatchObject({
+        error: "not connected",
+      });
+    expect(actions.list(turn({ actions: ["*"] }))).toEqual([]);
+    run.mockClear();
+    for (const other of [
+      turn(),
+      turn({ actions: ["*"], tier: () => "community" }),
+      turn({ actions: ["*"], app: "shop" }),
+      turn({ actions: ["*"], app: null }),
+    ])
+      await expect(actions.run(other, "wiki:gone", {})).rejects.toThrow("Unknown action");
+    expect(run).not.toHaveBeenCalled();
   });
 });
 

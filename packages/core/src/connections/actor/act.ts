@@ -11,7 +11,7 @@ export function actOf(
   actor: Actor & Partial<Session>,
   guard: <A>(call: () => Promise<A>) => Promise<A>,
 ): Act {
-  const { pull, watch, callTool } = actor;
+  const { pull, watch, callTool, listTools } = actor;
   return {
     invoke: (call) =>
       guard(() =>
@@ -22,6 +22,7 @@ export function actOf(
     ...(callTool
       ? { callTool: (name, args, signal) => guard(() => settled(callTool(name, args), signal)) }
       : {}),
+    ...(listTools ? { listTools: (signal) => guard(() => settled(listTools(), signal)) } : {}),
     ...(pull
       ? {
           pull: {

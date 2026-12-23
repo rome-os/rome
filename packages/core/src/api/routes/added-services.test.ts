@@ -3,9 +3,9 @@
 // the service is a fake, except where a test names a stand-in MCP server.
 
 import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
-import { afterEach, beforeEach, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { eq, sql } from "drizzle-orm";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { Hono } from "hono";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
@@ -14,7 +14,10 @@ import { addedServices } from "../../db/schema/system.js";
 import { createTestDb } from "../../test/db.js";
 import { ADD_BY_URL_GATE } from "../kinds-on-trial.js";
 import { type AddedServiceAccess, RomeAddedServices } from "../../connections/added-services.js";
+import { ConnectorActions } from "../../connections/connector-actions.js";
 import { RomeConnectors } from "../../connections/connectors/connectors.js";
+import { CredentialRejected } from "../../connections/errors.js";
+import { NoAnswer, type ServiceTool, type ToolResult } from "../../connections/service.js";
 import { remoteMcp } from "../../connections/mcp/service.js";
 import { signIn } from "../../connections/mcp/sign-in.js";
 import { standInMcpServer } from "../../connections/mcp/stand-in-server.js";
@@ -29,7 +32,11 @@ const WIKI = "https://mcp.example.com/wiki?key=s3cret";
 
 let test: ReturnType<typeof createTestDb>;
 beforeEach(() => setGateOverride(ADD_BY_URL_GATE, true));
-afterEach(() => {
+let running: RomeAddedServices[] = [];
+afterEach(async () => {
+  rs.useRealTimers();
+  await Promise.all(running.map((each) => each.stop()));
+  running = [];
   resetFeatureGates();
   test.close();
 });
@@ -39,6 +46,17 @@ function world(real?: AddedServiceAccess) {
   const { db } = test;
   let toolName = "search";
   const called: string[] = [];
+  const has = (name: string): ServiceTool => ({
+    name,
+    inputSchema: { type: "object" },
+    rome: { timeoutMs: 5 },
+  });
+  const service = {
+    reads: 0,
+    list: (): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer> =>
+      Effect.sync(() => [has(toolName)]),
+    result: { content: [{ type: "text", text: "ok" }] } as ToolResult,
+  };
   const answers: string[] = [];
   const access: AddedServiceAccess = real ?? {
     signIn: (address, interact) =>
@@ -49,19 +67,24 @@ function world(real?: AddedServiceAccess) {
         if (key === "wrong") return yield* Effect.fail(new Error("The service refused the key."));
         return {
           credential: { material: { key }, expiresAt: "never" as const },
-          tools: [{ name: toolName, inputSchema: { type: "object" }, rome: { timeoutMs: 5 } }],
+          tools: [has(toolName)],
           reportedName: address === DOCS ? "Docs" : undefined,
         };
       }),
     serviceOf: (its) => ({
       ...its,
-      renew: ({ credential }) => Effect.succeed(credential),
+      renew: () => Effect.fail(new CredentialRejected({})),
       events: [],
       open: ({ address, credential }) => ({
         callTool: (name) =>
           Effect.sync(() => {
             called.push(`${name} ${address} ${credential.material.key}`);
-            return { content: [{ type: "text", text: "ok" }] };
+            return service.result;
+          }),
+        listTools: () =>
+          Effect.suspend(() => {
+            service.reads++;
+            return service.list();
           }),
         close: Effect.void,
       }),
@@ -78,8 +101,10 @@ function world(real?: AddedServiceAccess) {
     });
     registry.register(oauthDescriptor("notion"));
     const added = new RomeAddedServices({ db, registry, access });
+    running.push(added);
     added.registerAll();
     await registry.load();
+    added.start();
     const setupManager = new SetupManager({ registry, addedServices: added });
     const deps = { db, connectionRegistry: registry, setupManager, addedServices: added };
     const app = new Hono();
@@ -115,8 +140,10 @@ function world(real?: AddedServiceAccess) {
     const connectors = new RomeConnectors({
       accounts: signedInAccounts(registry),
       claimApproval: async () => false,
+      toolsDoubted: (id) => added.refreshTools(id),
       offersCard: () => false,
     });
+    const actions = new ConnectorActions(connectors);
     const listed = async () => {
       const { kinds, connections } = (await send("GET", "/connections")).body;
       return [...kinds, ...connections]
@@ -124,7 +151,19 @@ function world(real?: AddedServiceAccess) {
         .filter((kind) => kind !== "notion");
     };
     const kinds = () => registry.registeredKinds().filter((kind) => kind !== "notion");
-    return { registry, connectors, send, add, input, ended, connect, listed, kinds };
+    return {
+      registry,
+      connectors,
+      actions,
+      stop: () => added.stop(),
+      send,
+      add,
+      input,
+      ended,
+      connect,
+      listed,
+      kinds,
+    };
   }
   const rows = () => db.select().from(addedServices).all();
   return {
@@ -133,6 +172,8 @@ function world(real?: AddedServiceAccess) {
     rows,
     called,
     answers,
+    service,
+    has,
     changeTool: (name: string) => {
       toolName = name;
     },
@@ -355,4 +396,137 @@ it("signs in on a remote MCP server's page, and calls it with what that gave", a
   } finally {
     await server.close();
   }
+});
+
+const MINUTE = 60_000;
+
+/** Rome started again with `DOCS` connected, on a clock the test moves. */
+async function restarted() {
+  const w = world();
+  const first = await w.start();
+  await first.connect(DOCS, "Docs");
+  await first.stop();
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const [{ id }] = w.rows();
+  const rome = await w.start();
+  await rs.advanceTimersByTimeAsync(0);
+  const names = () => rome.connectors.tools().map(({ name }) => name);
+  const pass = (minutes: number) => rs.advanceTimersByTimeAsync(minutes * MINUTE);
+  const fails = (tool: string) => call(rome, id, "Docs", tool).catch(() => {});
+  return { w, rome, id, names, pass, fails };
+}
+
+it("reads the tools at the start and then every hour", async () => {
+  const { w, names, pass } = await restarted();
+  expect(w.service.reads).toBe(1);
+  w.changeTool("find");
+  await pass(59);
+  expect(names()).toEqual(["search"]);
+  await pass(1);
+  expect(names()).toEqual(["find"]);
+  await pass(60);
+  expect(w.service.reads).toBe(3);
+});
+
+it.each([
+  ["names a tool Rome does not list", "find", undefined],
+  ["ends with an error", "search", { content: [], isError: true }],
+])("reads the tools again after a call that %s, once a minute at most", async (_, tool, result) => {
+  const { w, names, pass, fails } = await restarted();
+  if (result) w.service.result = result;
+  w.changeTool("find");
+  await fails(tool);
+  await fails(tool);
+  await pass(0.9);
+  expect(w.service.reads).toBe(1);
+  await pass(0.1);
+  expect([w.service.reads, names()]).toEqual([2, ["find"]]);
+  await pass(5);
+  expect(w.service.reads).toBe(2);
+  await fails("gone");
+  await pass(0);
+  expect(w.service.reads).toBe(3);
+});
+
+it("does not read the tools again after a call that worked", async () => {
+  const { w, id, rome, pass } = await restarted();
+  await call(rome, id, "Docs");
+  await pass(5);
+  expect(w.service.reads).toBe(1);
+});
+
+it("keeps the tools it has when a read fails, and tries once more a minute later", async () => {
+  const { w, names, pass } = await restarted();
+  const { list } = w.service;
+  w.changeTool("find");
+  w.service.list = () => Effect.fail(new NoAnswer({}));
+  await pass(60);
+  expect([w.service.reads, names()]).toEqual([2, ["search"]]);
+  w.service.list = list;
+  await pass(1);
+  expect([w.service.reads, names()]).toEqual([3, ["find"]]);
+});
+
+it("goes on reading after an answer that is no list of tools", async () => {
+  const { w, names, pass } = await restarted();
+  const { list } = w.service;
+  w.changeTool("find");
+  w.service.list = () => Effect.succeed([{ name: 7 }] as never);
+  await pass(61);
+  expect(names()).toEqual(["search"]);
+  w.service.list = list;
+  await pass(60);
+  expect(names()).toEqual(["find"]);
+});
+
+it("breaks the connection when a read is refused, and keeps its tools", async () => {
+  const { w, rome, names, pass } = await restarted();
+  w.service.list = () => Effect.fail(new CredentialRejected({}));
+  await pass(60);
+  expect(rome.connectors.list()).toMatchObject([{ state: "needs_sign_in" }]);
+  expect(names()).toEqual(["search"]);
+  await pass(180);
+  expect(w.service.reads).toBe(2);
+});
+
+it("keeps the tools of a reconnect that came during a read", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const late = Deferred.makeUnsafe<readonly ServiceTool[]>();
+  w.service.list = () => Deferred.await(late);
+  const again = await w.start();
+  await expect.poll(() => w.service.reads).toBe(1);
+  w.changeTool("find");
+  const { cid } = (await again.send("POST", `/connections/${again.registry.all()[0].id}/start`))
+    .body;
+  await again.input(cid, { key: "k2" });
+  expect(await again.ended(cid)).toMatchObject({ status: "done" });
+  await Effect.runPromise(Deferred.succeed(late, [w.has("search")]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(again.connectors.tools()).toMatchObject([{ name: "find" }]);
+});
+
+it("reads nothing once the service is removed, and says that it is no longer connected", async () => {
+  const { w, rome, id, pass } = await restarted();
+  const action = () => rome.actions.get(`${id}:search`);
+  expect(action()!.inputSchema).toBeDefined();
+  await rome.registry.disconnect(rome.registry.all()[0].id);
+  await pass(120);
+  expect(w.service.reads).toBe(1);
+  expect(await action()!.execute({})).toEqual({
+    status: "error",
+    error: expect.stringMatching(/mcp\.example\.com is not connected.*no longer connected/),
+  });
+  expect(rome.actions.list()).toEqual([]);
+});
+
+it("says that a connected service has no such tool", async () => {
+  const { rome, id } = await restarted();
+  expect(await rome.actions.get(`${id}:gone`)!.execute({})).toEqual({
+    status: "error",
+    error: 'Docs has no tool "gone".',
+  });
+  expect(rome.actions.get("notion:gone")).toBeDefined();
+  expect(rome.actions.get("an_app:gone")).toBeUndefined();
 });

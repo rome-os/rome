@@ -132,7 +132,7 @@ it("asks for approval last, on a card that names the account", async () => {
 it("says which account a call means, by the rule a call follows", async () => {
   const { connectors, accounts, account, refused } = bank();
   const meant = (name?: string) =>
-    Effect.runPromise(connectors.accountFor({ service: "bank", account: name }));
+    Effect.runPromise(connectors.accountFor({ service: "bank", account: name, tool: "read" }));
   expect(await meant("ANN@x.com")).toBe("ann@x.com");
   await expect(meant()).rejects.toMatchObject({ reason: "which_account" });
   accounts.pop();
