@@ -254,6 +254,66 @@ describe("the list", () => {
   });
 });
 
+describe("a phone that signs in again", () => {
+  it("has its former ids, after a sign-out and without one", async () => {
+    const first = node.signIn();
+    report(first, [sketchpad], "install-1");
+    // A sign-out reports nothing, and Rome Cloud then lists the id no more.
+    report(first, [], "install-1");
+    node.devices.delete(first.id);
+    expect(await list()).toEqual([]);
+    const second = node.signIn();
+    report(second, [sketchpad], "install-1");
+    expect(await list()).toMatchObject([{ id: second.id, formerIds: [first.id] }]);
+
+    const third = node.signIn();
+    report(third, [sketchpad], "install-1");
+    // Rome Cloud still lists the second.
+    const ids = new Map((await list()).map((device) => [device.id, device.formerIds]));
+    expect(ids).toEqual(
+      new Map([
+        [second.id, undefined],
+        [third.id, [first.id, second.id]],
+      ]),
+    );
+    expect(tools()[0].devices.map(({ device }) => device)).toEqual([third.id]);
+    expect(await call(second.id)).toMatchObject({
+      reason: "no_such_device",
+      message: expect.stringContaining(third.id),
+    });
+    expect(second.received).toEqual([]);
+  });
+
+  it("is a new device after a removal, whose former ids lead nowhere", async () => {
+    const [first, second] = [node.signIn(), node.signIn()];
+    report(first, [sketchpad], "install-1");
+    report(second, [sketchpad], "install-1");
+    expect(await endOf(devices.remove(second.id))).toBe("done");
+    const third = node.signIn();
+    report(third, [sketchpad], "install-1");
+    expect((await list()).flatMap(({ formerIds }) => formerIds ?? [])).toEqual([]);
+  });
+
+  it("stays one device when its former id is removed", async () => {
+    const [first, second, third] = [node.signIn(), node.signIn(), node.signIn()];
+    for (const device of [first, second, third]) report(device, [sketchpad], "install-1");
+    expect(await endOf(devices.remove(second.id))).toBe("done");
+    const now = (await list()).find(({ id }) => id === third.id);
+    expect(now).toMatchObject({ formerIds: [first.id], abilities: [{ id: "sketchpad" }] });
+  });
+
+  it("is never taken for another phone", async () => {
+    const [mine, other] = [node.signIn(), node.signIn()];
+    report(mine, [sketchpad], "install-1");
+    report(other, [sketchpad], "install-2");
+    const again = node.signIn();
+    report(again, [sketchpad], "install-1");
+    const former = new Map((await list()).map(({ id, formerIds }) => [id, formerIds]));
+    expect(former.get(other.id)).toBeUndefined();
+    expect(former.get(again.id)).toEqual([mine.id]);
+  });
+});
+
 describe("a change to the account's list", () => {
   it("renames a device, and refuses a bad name or an unknown device", async () => {
     const phone = node.signIn({ online: false });

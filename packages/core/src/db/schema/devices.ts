@@ -57,3 +57,12 @@ export const deviceConnections = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.deviceId, table.capability] })],
 );
+
+// The ids that each app install has reported under. A new sign-in gives the same
+// phone a new id. Kept apart from the rows above, since a sign-out deletes those.
+export const deviceInstalls = sqliteTable("device_installs", {
+  deviceId: text("device_id").primaryKey(),
+  installId: text("install_id").notNull(),
+  // Another id of the install reported later. An install has one that is not.
+  former: integer("former", { mode: "boolean" }).notNull(),
+});

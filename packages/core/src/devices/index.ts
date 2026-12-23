@@ -77,6 +77,12 @@ export function createDevices(deps: DevicesDeps): Devices {
   const callTool = (call: DeviceCall) =>
     withNode((node) =>
       Effect.gen(function* () {
+        const present = store.presentIds().get(call.device);
+        if (present)
+          return yield* notRun(
+            "no_such_device",
+            `The device signed in again, so "${call.device}" is no longer its id. It is ${present} now.`,
+          );
         const find = () => current().find(({ id }) => id === call.device);
         let device = find();
         if (!device) {
@@ -169,7 +175,11 @@ export function createDevices(deps: DevicesDeps): Devices {
               }))[1]
             : undefined;
           const checks = new Map(status?.devices.map((device) => [device.id, device]));
+          const presentIds = [...store.presentIds()];
           return current().map(({ report, ...device }): Device => {
+            const formerIds = presentIds.flatMap(([former, id]) =>
+              id === device.id ? [former] : [],
+            );
             const check = checks.get(device.id);
             return {
               ...device,
@@ -181,6 +191,7 @@ export function createDevices(deps: DevicesDeps): Devices {
                 : {}),
               ...(report ? { lastReportAt: new Date(report.at).toISOString() } : {}),
               ...(report?.installId ? { installId: report.installId } : {}),
+              ...(formerIds.length > 0 ? { formerIds } : {}),
               abilities: report?.abilities.map(withoutTools) ?? [],
             };
           });
