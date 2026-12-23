@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
+import { isMissingTool } from "../../apps/actions/types.js";
 import { addedServices } from "../../db/schema/system.js";
 import { createTestDb } from "../../test/db.js";
 import { ADD_BY_URL_GATE } from "../kinds-on-trial.js";
@@ -528,5 +529,8 @@ it("says that a connected service has no such tool", async () => {
     error: 'Docs has no tool "gone".',
   });
   expect(rome.actions.get("notion:gone")).toBeDefined();
-  expect(rome.actions.get("an_app:gone")).toBeUndefined();
+  expect(isMissingTool(rome.actions.get("notion:gone")!)).toBe(false);
+  for (const service of ["localhost", "127.0.0.1", "1", "mcp.example.com"])
+    expect(isMissingTool(rome.actions.get(`${service}_3f9a2c:gone`)!)).toBe(true);
+  expect(rome.actions.get("google_sheets:append")).toBeUndefined();
 });

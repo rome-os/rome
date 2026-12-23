@@ -10,7 +10,6 @@
 import { Data, Effect, Result } from "effect";
 import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
 import { createLogger } from "../../logger.js";
-import { hostOfAddedServiceId } from "../added-service-id.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
 import { NoAnswer, type ServiceTool, type ToolResult } from "../service.js";
@@ -122,6 +121,8 @@ export interface SignedInAccounts {
   all(): SignedInAccount[];
   /** Every built-in service and every one the person added, with its kind. */
   services(): readonly { id: string; label: string; kind: string }[];
+  /** The host of `service` when it is one the person added, connected or not. */
+  addedAt?(service: string): string | undefined;
 }
 
 export interface ConnectorsDeps {
@@ -279,7 +280,7 @@ export class RomeConnectors implements Connectors {
 
   #notConnected(service: string, account?: string): NotRun {
     const known = this.deps.accounts.services().find(({ id }) => id === service);
-    const host = known ? undefined : hostOfAddedServiceId(service);
+    const host = known ? undefined : this.deps.accounts.addedAt?.(service);
     if (host !== undefined)
       return new NotRun({
         reason: "not_connected",

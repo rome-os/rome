@@ -96,7 +96,8 @@ export class ConnectorActions implements ActionSource {
       // Which arguments of the tool are secret went with the account.
       secretArgs: "all",
     };
-    return withMissingTool(this.#withAccounts(config));
+    const action = this.#withAccounts(config);
+    return host === undefined ? action : withMissingTool(action);
   }
 
   /** The service whose tool action `name` is, with the accounts that have it. */

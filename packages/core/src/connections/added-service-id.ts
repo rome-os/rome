@@ -14,7 +14,8 @@ export function addedServiceId(url: URL, turn: number): string {
 }
 
 /** The host in the id of an added service, connected or not, or undefined for
- *  any other id: no app and no built-in service has an underscore in its own. */
+ *  any other id, which has no dot. A host without one is known only when it is
+ *  this computer: "localhost", or "1" for `[::1]`. */
 export function hostOfAddedServiceId(id: string): string | undefined {
-  return /^([a-z0-9.-]+)_[0-9a-z]{6}$/.exec(id)?.[1];
+  return /^(localhost|1|[a-z0-9-]+\.[a-z0-9.-]+)_[0-9a-z]{6}$/.exec(id)?.[1];
 }
