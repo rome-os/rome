@@ -1543,6 +1543,18 @@ export const connections = sqliteTable("connections", {
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
 });
 
+// A service the person added by its address. `id` is its connection kind and
+// its service id, and never changes. The row is written and deleted in the
+// transaction of the service's connection.
+export const addedServices = sqliteTable("added_services", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  // The full URL. It may hold a key, so it is kept as closely as a credential.
+  address: text("address").notNull(),
+  tools: text("tools", { mode: "json" }).notNull(), // ServiceTool[]
+  toolsReadAt: integer("tools_read_at", { mode: "timestamp" }).notNull(),
+});
+
 // One row per channel a Connection backs: Rome's presence on a platform, with
 // an id minted once and never changed. The first channel of a connection kind takes
 // the connection kind's name as its id, and later ones get an opaque id. A linkable

@@ -143,6 +143,8 @@ export interface ConnectionView
   /** The kind's display name ("GitHub"), where `label` is the kind id until
    *  someone renames the connection. */
   kindLabel: string;
+  /** The host of a service the guardian added by its address. */
+  host?: string;
   /** Working or broken. Null for a placeholder, and for a connection a
    *  disconnect kept with no access. */
   state: ConnectionState | null;
@@ -291,6 +293,7 @@ function buildConnectionView(
     connectionKind: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
+    ...(descriptor?.added ? { host: descriptor.added.host } : {}),
     state: conn.state(),
     grants,
     display,
@@ -402,10 +405,11 @@ function placeholderView(
   };
 }
 
-/** Whether this Rome offers a kind for a new account: not deprecated, and not
- *  a provider turned off here. */
+/** Whether this Rome offers a kind for a new account: not deprecated, not
+ *  one the person added by its address, and not a provider turned off here. */
 function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
-  if (registry.getDescriptor(connectionKind)?.deprecated) return false;
+  const descriptor = registry.getDescriptor(connectionKind);
+  if (descriptor?.deprecated || descriptor?.added) return false;
   return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
 }
 

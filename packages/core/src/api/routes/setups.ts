@@ -1,9 +1,10 @@
 // Connection grant HTTP surface. Vocabulary: docs/design/connections.md.
 //
-// Four routes for EVERY connection kind's connect setup (channels + brokered OAuth
+// The routes for EVERY connection kind's connect setup (channels + brokered OAuth
 // alike); per-kind knowledge lives in the integration descriptor's
 // `setup`, never here:
 //   POST /api/connections/:id/grants/:name/setup  — start or re-attach
+//   POST /api/connections/added                    — start, by a service's address
 //   GET  /api/setups/:cid                          — poll state
 //   POST /api/setups/:cid/input                    — feed answers to a step
 //   POST /api/setups/:cid/cancel                   — cancel
@@ -18,6 +19,7 @@ import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
+import { ADDED_SERVICE_GRANT } from "../../connections/added-services.js";
 import { startConnectionSetup } from "../../connections/index.js";
 import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
@@ -145,6 +147,48 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
     c.header("Cache-Control", "no-store");
     return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+  });
+
+  // Connect a service by its address, for a new connection. The address may hold
+  // a key, so no answer repeats it.
+  app.post("/connections/added", async (c) => {
+    const blocked = crossOriginBlocked(c);
+    if (blocked) return blocked;
+    if (!deps.addedServices) return c.json({ error: "Unknown connection." }, 404);
+    const body = await c.req
+      .json<{ address?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .catch(() => ({}) as { address?: unknown; returnOrigin?: unknown; chatId?: unknown });
+    const startedBy = await requestRomeCloudAccount();
+    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
+    const origin = await originOf(body.chatId);
+    const prepared = deps.addedServices.prepare(
+      typeof body.address === "string" ? body.address : "",
+    );
+    if (prepared.status === "not_an_address") return c.json({ error: prepared.message }, 400);
+    if (prepared.status === "already_added") {
+      return c.json({ error: `This address is already connected as ${prepared.name}.` }, 409);
+    }
+    try {
+      const outcome = await startConnectionSetup(
+        {
+          registry: requireConnectionRegistry(deps),
+          manager: requireSetupManager(deps),
+          offered: kindOffered,
+        },
+        {
+          idOrKind: prepared.id,
+          grant: ADDED_SERVICE_GRANT,
+          ...(startedBy ? { startedBy } : {}),
+          ...(returnOrigin ? { returnOrigin } : {}),
+          ...origin,
+        },
+      );
+      if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
+      c.header("Cache-Control", "no-store");
+      return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+    } finally {
+      prepared.release();
+    }
   });
 
   // Poll a setup's current state.

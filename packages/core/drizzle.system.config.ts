@@ -41,6 +41,7 @@ export default defineConfig({
     "execution_journal",
     "connections",
     "connection_grants",
+    "added_services",
     "channels",
     "rome_sessions",
     "task_chats",

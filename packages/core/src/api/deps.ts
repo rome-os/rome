@@ -1,4 +1,5 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
+import type { AddedServices } from "../connections/added-services.js";
 import type { Connectors } from "../connections/connectors/connectors.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
@@ -360,6 +361,8 @@ export interface ApiDeps {
    *  registry; drives the generic setup routes. Present only when the
    *  registry is. */
   setupManager?: SetupManager;
+  /** Services the person adds by their address. Absent, none can be added. */
+  addedServices?: Pick<AddedServices, "prepare">;
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;

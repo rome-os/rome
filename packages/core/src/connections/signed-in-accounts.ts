@@ -57,6 +57,9 @@ export function signedInAccounts(
       registry.registeredKinds().flatMap((kind) => {
         const descriptor = registry.getDescriptor(kind);
         if (!descriptor?.service) return [];
+        // One being connected for the first time is no service of Rome's yet.
+        if (descriptor.added && !registry.all().some((each) => each.connectionKind === kind))
+          return [];
         return [{ id: descriptor.serviceId, label: labelOf(descriptor), kind }];
       }),
   };
