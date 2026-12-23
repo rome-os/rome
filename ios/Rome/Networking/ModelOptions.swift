@@ -25,6 +25,16 @@ struct ModelOptions: Decodable, Equatable, Sendable {
     func name(of model: String) -> String {
         ModelNames.display(model, sent: models.first { $0.model == model }?.name)
     }
+
+    /// The provider that runs `model`: as the instance lists it, else as its
+    /// id tells. Nil when neither does.
+    static func provider(of model: String, in options: ModelOptions?) -> DefaultModelProvider? {
+        if let listed = options?.models.first(where: { $0.model == model }) {
+            return DefaultModelProvider(wire: String(listed.id.prefix { $0 != "/" }))
+        }
+        if model.hasPrefix("claude-") { return .anthropic }
+        return model.hasPrefix("gpt-") ? .openai : nil
+    }
 }
 
 /// What a chat's model entry shows and its menu marks.
@@ -33,8 +43,12 @@ struct ChatModelChoice: Equatable {
     let label: String
     /// The model Auto runs in this chat; nil when Rome cannot name it.
     let autoName: String?
+    /// The provider Auto runs on in this chat; nil when Rome cannot name the model.
+    var autoProvider: DefaultModelProvider? = nil
     /// The marked row: Auto, an option's id, or nil for a model not listed.
     let selected: String?
+
+    var isAuto: Bool { selected == ModelOptions.auto }
 
     /// `picking`: a pick on its way, shown as if stored.
     static func of(_ session: ChatSession, picking: String?, options: ModelOptions?) -> ChatModelChoice {
@@ -44,10 +58,11 @@ struct ChatModelChoice: Equatable {
         let stored = session.followsDefault == false ? session.pinnedModel : nil
         let follows = session.followsDefault != false
         let autoName = follows ? name(session.nextModel, session.nextModelName) : name(session.autoModel, session.autoModelName)
-        let onAuto = ChatModelChoice(label: autoName ?? String(localized: "Auto"), autoName: autoName, selected: ModelOptions.auto)
+        let autoProvider = (follows ? session.nextModel : session.autoModel).flatMap { ModelOptions.provider(of: $0, in: options) }
+        let onAuto = ChatModelChoice(label: autoName ?? String(localized: "Auto"), autoName: autoName, autoProvider: autoProvider, selected: ModelOptions.auto)
         if let picking, picking != ModelOptions.auto {
             let option = options?.models.first { $0.id == picking }
-            return ChatModelChoice(label: option?.name ?? picking, autoName: autoName, selected: picking)
+            return ChatModelChoice(label: option?.name ?? picking, autoName: autoName, autoProvider: autoProvider, selected: picking)
         }
         if picking != nil || follows { return onAuto }
         // The model that runs can differ from the pick, as on Rome credits.
@@ -56,6 +71,7 @@ struct ChatModelChoice: Equatable {
         return ChatModelChoice(
             label: label ?? String(localized: "Auto"),
             autoName: autoName,
+            autoProvider: autoProvider,
             selected: options?.models.first { $0.id == stored?.selection || $0.model == model }?.id
         )
     }

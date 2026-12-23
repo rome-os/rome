@@ -1,7 +1,7 @@
 import XCTest
 
-/// A Concierge chat's model in the open composer, and none in a chat on a
-/// connection, on the demo data.
+/// A Concierge chat's model in the open composer, none in a chat on a
+/// connection, and a task chat's in its "…" menu, on the demo data.
 final class ChatModelMenuTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -36,14 +36,15 @@ final class ChatModelMenuTests: XCTestCase {
     }
 
     @MainActor
-    func testTheOpenFieldNamesTheModelAndChangesIt() {
+    func testTheOpenFieldShowsTheModelAndChangesIt() {
         let app = launch()
         XCTAssertFalse(app.buttons["composer-model"].exists, "a resting field stays plain")
         let field = app.textViews.allElementsBoundByIndex.first { $0.isHittable } ?? app.textViews.firstMatch
         field.tap()
         let model = app.buttons["composer-model"].firstMatch
         XCTAssertTrue(app.waitToTap(model))
-        XCTAssertEqual(model.value as? String, "GPT-6.3 Astra")
+        XCTAssertEqual(model.value as? String, "Auto (GPT-6.3 Astra)")
+        keep("auto")
         model.tap()
         pick("Opus 5.6", in: app)
         expectation(for: NSPredicate(format: "value == 'Opus 5.6'"), evaluatedWith: model)
@@ -52,7 +53,7 @@ final class ChatModelMenuTests: XCTestCase {
         keep("picked")
         model.tap()
         pick("Auto", in: app)
-        expectation(for: NSPredicate(format: "value == 'GPT-6.3 Astra'"), evaluatedWith: model)
+        expectation(for: NSPredicate(format: "value == 'Auto (GPT-6.3 Astra)'"), evaluatedWith: model)
         waitForExpectations(timeout: 5)
         // A tap outside closes the list and does nothing else.
         model.tap()
@@ -88,6 +89,24 @@ final class ChatModelMenuTests: XCTestCase {
         XCTAssertTrue(settings.exists, "the menu never opened:\n\(app.debugDescription)")
         keep("channel-menu")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'Model' OR label BEGINSWITH 'Model,'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["Back to default"].exists)
+    }
+
+    @MainActor
+    func testATaskChatSaysItsModelInItsMenuOnly() {
+        let app = launch()
+        onScreen("Tasks", in: app).tap()
+        let task = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Price tracker'")).firstMatch
+        XCTAssertTrue(app.waitToTap(task), "no task to open:\n\(app.debugDescription)")
+        task.tap()
+        XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 10))
+        let archive = app.buttons["Archive"].firstMatch
+        for _ in 0..<3 {
+            onScreen("More", in: app).tap()
+            if archive.waitForExistence(timeout: 5) { break }
+        }
+        XCTAssertTrue(app.staticTexts["GPT-6.3 Astra · medium"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        keep("task-menu")
         XCTAssertFalse(app.buttons["Back to default"].exists)
     }
 

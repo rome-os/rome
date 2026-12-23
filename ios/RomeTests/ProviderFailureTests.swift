@@ -287,7 +287,7 @@ import Testing
         let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
         await store.send(.switchTo(.anthropic), messageId: "m1")
         // The resync after the switch reads it.
-        try await until { PinnedHint.text(store.chatSession) == "On Claude" }
+        try await until { store.chatSession?.pinnedModel?.providerId == "anthropic" }
     }
 
     @Test func aOneTurnSwapSaysItWasForThisReply() {
@@ -311,37 +311,11 @@ import Testing
 
     // MARK: Pinned chats
 
-    @Test func aPinnedChatSaysWhereItRunsAndWhoPinnedIt() {
-        #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai", model: "gpt-6-luna"))) == "On ChatGPT")
-        #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic", selection: "claude-haiku", model: "claude-haiku-5-5"))) == "You picked Haiku 5.5")
-        // A model newer than this build reads by the name the server sends.
-        let newer = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic", model: "claude-next[1m]", modelName: "Next 9"))
-        #expect(PinnedHint.text(newer) == "You picked Next 9")
-        #expect(PinnedHint.confirmBody(newer, default: .openai) == "This chat stops using Next 9 and follows your default, ChatGPT, from its next reply.")
-        // An owner pick the server names no model for reads its provider.
-        #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic"))) == "You picked Claude")
-        // A chat that follows the default, or a server that does not say: none.
-        #expect(PinnedHint.text(ChatSession(id: "s", name: "", followsDefault: true)) == nil)
-        #expect(PinnedHint.text(ChatSession(id: "s", name: "")) == nil)
-        #expect(PinnedHint.text(nil) == nil)
-    }
-
     @Test func thePinnedFieldsDecodeFromTheWire() throws {
         let json = #"{"id":"s","name":"n","followsDefault":false,"pinnedModel":{"by":"owner","providerId":"anthropic","selection":"claude-haiku","model":null}}"#
         let session = try JSONDecoder().decode(ChatSession.self, from: Data(json.utf8))
         #expect(session.followsDefault == false)
         #expect(session.pinnedModel == .init(by: "owner", providerId: "anthropic", selection: "claude-haiku", model: nil))
-    }
-
-    @Test func aFailedBackToDefaultKeepsTheHintAndSaysSo() async {
-        let backend = FakeBackend()
-        backend.chatSessionRead = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai"))
-        backend.followDefaultFails = true
-        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
-        await store.readChatSession()
-        await store.followDefault()
-        #expect(PinnedHint.text(store.chatSession) == "On ChatGPT")
-        #expect(store.notice == "Could not go back to the default. Try again.")
     }
 
     @Test func aResyncReadsThePinAgain() async throws {
@@ -351,10 +325,10 @@ import Testing
         backend.chatSessionRead = ChatSession(id: "s", name: "", followsDefault: true)
         let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
         await store.readChatSession()
-        #expect(PinnedHint.text(store.chatSession) == nil)
+        #expect(store.chatSession?.followsDefault == true)
         backend.chatSessionRead = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "anthropic"))
         store.resync()
-        try await until { PinnedHint.text(store.chatSession) == "On Claude" }
+        try await until { store.chatSession?.pinnedModel?.providerId == "anthropic" }
     }
 
     @Test func aResyncAskedDuringThePinReadIsNotLost() async throws {
@@ -373,40 +347,10 @@ import Testing
         try await until { backend.pageLimits.count > reloads && backend.sessionReads >= 2 }
     }
 
-    @Test func backToDefaultSaysWhereTheChatGoes() {
-        let kept = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "anthropic"))
-        #expect(PinnedHint.confirmBody(kept, default: .openai) == "This chat moves from Claude to ChatGPT, your default, from its next reply.")
-        let owner = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "owner", providerId: "anthropic", selection: "claude-haiku", model: "claude-haiku-5-5"))
-        #expect(PinnedHint.confirmBody(owner, default: .openai) == "This chat stops using Haiku 5.5 and follows your default, ChatGPT, from its next reply.")
-        #expect(PinnedHint.confirmBody(kept, default: nil) == "This chat follows your default from its next reply.")
-    }
-
-    /// The hint is the transcript's last row while the chat is pinned, for
-    /// the guardian and a member alike: the footer takes no visitor flag.
-    @Test func theHintIsTheTranscriptsLastRowWhilePinned() async {
-        let backend = FakeBackend()
-        backend.chatSessionRead = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai"))
-        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
-        #expect(PinnedHintLine.footer(store) == nil)
-        await store.readChatSession()
-        #expect(PinnedHintLine.footer(store) != nil)
-    }
-
     @Test func anAccountCardOffersLoginOnlyWithAIToolsAccess() {
         let part = failure(["provider": "openai", "reason": "login", "card": "account", "alternatives": ["anthropic"]])
         #expect(ProviderFailureAction.of(part) == [.logIn, .switchTo(.anthropic), .retry])
         #expect(ProviderFailureAction.of(part, canLogIn: false) == [.switchTo(.anthropic), .retry])
-    }
-
-    @Test func backToDefaultHidesTheHint() async {
-        let backend = FakeBackend()
-        backend.chatSessionRead = ChatSession(id: "s", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai"))
-        let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
-        await store.readChatSession()
-        #expect(PinnedHint.text(store.chatSession) == "On ChatGPT")
-        await store.followDefault()
-        #expect(backend.followDefaultCalls == ["s"])
-        #expect(PinnedHint.text(store.chatSession) == nil)
     }
 
     /// Waits up to ten seconds for `condition`: a loaded CI runner is slow.

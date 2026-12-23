@@ -256,12 +256,13 @@ The row under a [Concierge chat](#concierge-chat)'s composer on the dashboard, "
 
 ### Model in the iOS app
 
-The iOS app has no quick bar. A Concierge chat's composer names the model the chat runs while it is open: from the tap that brings the keyboard up, or while it holds photos, files or several lines. At rest it shows nothing. It names the model alone, whether its owner picked it or Auto runs it: the list's check tells which.
+The iOS app has no quick bar. A Concierge chat's composer shows the model the chat runs while it is open: from the tap that brings the keyboard up, or while it holds photos, files or several lines. At rest it shows nothing. On Auto it shows only a small gray logo of the provider Auto runs on, Claude's or ChatGPT's, and a plain sparkle for any other. Rome credits run on ChatGPT's models, so they show its logo. A chat on a model of its own, picked or kept, shows the model's name.
 
-- A tap on the name opens Auto, as "Auto (GPT-6.3 Astra)" with the model it runs in smaller type, the common models and the chat's own, then the rest under More models, with the keyboard still up. A model no signed-in account runs is left out, unless the chat is on it. The list is read again each time it opens.
+- A tap on it opens Auto, as "Auto (GPT-6.3 Astra)" with the model it runs in smaller type, the common models and the chat's own, then the rest under More models, with the keyboard still up. A model no signed-in account runs is left out, unless the chat is on it. The list is read again each time it opens.
 - Picking Auto takes the chat back to the default ([pinned chat](agents.md#pinned-chat)), and asks nothing first. An instance too old to list its models offers only Auto.
-- A voice conversation or voice input in the chat takes the name away while it lasts.
-- A [chat on a connection](#chat-on-a-connection) has no composer and shows no model, nor that it is pinned: the dashboard shows and changes it. A topic chat before its first message and a [task chat](#task-chat) name none.
+- A voice conversation or voice input in the chat takes it away while it lasts.
+- A [chat on a connection](#chat-on-a-connection) has no composer and shows no model, nor that it is pinned: the dashboard shows and changes it. A topic chat before its first message names none.
+- A [task chat](#task-chat)'s composer shows none either. Its header's "…" menu starts with its model and effort in gray, such as "Opus 5.6 · medium", to read only: they come from the task's [depth](agents.md#task-depth), or from what the guardian named for it.
 
 ## Working folder
 

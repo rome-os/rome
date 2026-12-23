@@ -60,7 +60,7 @@ struct Composer: View {
         let top = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
         return place.top - top - 16
     }
-    /// Only the open field names the model: a resting one stays plain.
+    /// Only the open field shows the model: a resting one stays plain.
     private var showsModel: Bool { model != nil && usesRows && !voice.active && !callHere }
     @State private var multiline = false
     @State private var composerWidth: CGFloat = 300

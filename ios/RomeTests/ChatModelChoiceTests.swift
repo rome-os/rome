@@ -28,7 +28,7 @@ import Testing
         #expect(choice == ChatModelChoice(label: "Next 9", autoName: "Next 9", selected: "auto"))
         // An older server sends no name: the app's own table has it.
         let older = ChatModelChoice.of(try session(#""followsDefault":true,"nextModel":"claude-opus-5-6[1m]""#), picking: nil, options: nil)
-        #expect(older.label == "Opus 5.6")
+        #expect(older.label == "Opus 5.6" && older.autoProvider == .anthropic)
         // One that names no model never borrows a new chat's.
         #expect(ChatModelChoice.of(try session(#""followsDefault":true"#), picking: nil, options: try options()).label == "Auto")
     }
@@ -36,12 +36,56 @@ import Testing
     @Test func aPinnedChatShowsItsModelAndWhatAutoWouldRun() throws {
         let choice = ChatModelChoice.of(try session(pinned), picking: nil, options: try options())
         #expect(choice == ChatModelChoice(label: "GPT-6.3 Astra", autoName: "Next 9", selected: "openai/gpt-6.3-astra"))
+        #expect(!choice.isAuto)
         // The model that runs is named, and the pick stays marked.
         let served = ChatModelChoice.of(try session(pinned.replacingOccurrences(of: #""nextModel":"gpt-6.3-astra""#, with: #""nextModel":"gpt-6.2-sol","nextModelName":"GPT-6.2 Sol""#)), picking: nil, options: try options())
         #expect(served.label == "GPT-6.2 Sol" && served.selected == "openai/gpt-6.3-astra")
         // A kept chat has no pick of its own, and is off the default too.
         let kept = ChatModelChoice.of(try session(#""followsDefault":false,"pinnedModel":{"by":"kept","providerId":"openai"}"#), picking: nil, options: nil)
         #expect(kept.label == "ChatGPT" && kept.selected == nil)
+    }
+
+    /// On Auto the composer shows only the logo of the provider that runs.
+    @Test func autoKnowsTheProviderItRunsOn() throws {
+        let on = { (model: String, options: ModelOptions?) throws in
+            ChatModelChoice.of(try session(#""followsDefault":true,"nextModel":"\#(model)""#), picking: nil, options: options)
+        }
+        let codex = try on("gpt-6.2-sol", nil)
+        #expect(codex.isAuto && codex.autoProvider == .openai)
+        #expect(try on("claude-sonnet-5-6", nil).autoProvider == .anthropic)
+        // A model with neither prefix goes by the instance's list, or has no logo.
+        #expect(try on("some-model", options()).autoProvider == .unknown("next"))
+        #expect(try on("some-model", nil).autoProvider == nil)
+        // Going back to Auto shows Auto's provider at once, not the pick's.
+        let back = ChatModelChoice.of(try session(pinned.replacingOccurrences(of: #""autoModel":"next-9""#, with: #""autoModel":"claude-opus-5-6[1m]""#)), picking: "auto", options: try options())
+        #expect(back.isAuto && back.autoProvider == .anthropic)
+    }
+
+    @Test func aTaskChatSaysTheModelAndEffortItRunsAt() throws {
+        #expect(try session(#""followsDefault":true,"nextModel":"next-9","nextModelName":"Next 9","savedReasoningEffort":"medium""#).runsAt == "Next 9 · medium")
+        // An older server names no effort.
+        #expect(try session(#""followsDefault":true,"nextModel":"claude-opus-5-6[1m]""#).runsAt == "Opus 5.6")
+        // A chat kept on another provider names that when Rome cannot name the model.
+        #expect(try session(#""followsDefault":false,"pinnedModel":{"by":"kept","providerId":"openai"},"nextModel":null,"savedReasoningEffort":"high""#).runsAt == "ChatGPT · high")
+        #expect(try session(#""followsDefault":true,"savedReasoningEffort":"high""#).runsAt == nil)
+    }
+
+    /// The Concierge moves a task to another depth with the turn it is for,
+    /// while the task's chat stays open.
+    @Test func aTurnInATaskChatReadsItsModelAgain() async throws {
+        let backend = FakeBackend()
+        backend.chatSessionRead = try session(#""nextModel":"claude-opus-5-6[1m]","savedReasoningEffort":"medium""#)
+        let task = TranscriptStore(sessionId: "s", kind: .task, backend: backend)
+        task.start()
+        defer { task.stop() }
+        try await until { task.loaded }
+        await task.readChatSession()
+        // What opening the chat asks for is read before the depth changes.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(task.chatSession?.runsAt == "Opus 5.6 · medium")
+        backend.chatSessionRead = try session(#""nextModel":"claude-opus-5-6[1m]","savedReasoningEffort":"high""#)
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "s", running: true))
+        try await until { task.chatSession?.runsAt == "Opus 5.6 · high" }
     }
 
     @Test func aPickShowsBeforeTheServerHasIt() throws {
