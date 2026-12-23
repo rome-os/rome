@@ -4,7 +4,6 @@
 import type { Community } from "@rome/api-types/connection-kinds";
 import { Clock, Effect, Latch } from "effect";
 import { z } from "zod";
-import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
@@ -14,8 +13,6 @@ import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
-  Actor,
-  AuthScheme,
   ConnectionDescriptor,
   Credential,
   ProfileDisplay,
@@ -29,8 +26,9 @@ import {
   DiscordAppAdapter,
   type DiscordAppAccountLink,
 } from "./adapter.js";
+import { discordAppService } from "./api.js";
 import { DiscordAppCredentialRefused } from "./errors.js";
-import type { DiscordAppCloud } from "./worker.js";
+import { DISCORD_WORKER_ORIGIN, type DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
 
@@ -156,16 +154,7 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
   });
 }
 
-/** Access comes through the setup only. A refused token needs the setup again. */
-function discordAppScheme(): AuthScheme {
-  return {
-    renew: guardianOnly,
-  };
-}
-
 export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): ConnectionDescriptor {
-  const scheme = discordAppScheme();
-  scheme.setup = makeDiscordAppSetup(deps);
   return {
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
@@ -182,18 +171,26 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     // An official app offers no chat rules: every chat runs at the defaults.
     chatRules: { offers: [] },
     grant: "bot",
-    auth: scheme,
-    // Every binding of this instance goes at the Worker, and the bot leaves
-    // servers no other Rome uses.
-    onDisconnect: () =>
-      deps.cloud.disconnect().pipe(
-        Effect.mapError(
-          (error) =>
-            new NotTakenBack({
-              message: `Discord's service did not let go of this Rome (${error.message})`,
-            }),
-        ),
-      ),
+    address: DISCORD_WORKER_ORIGIN,
+    service: discordAppService(
+      {
+        connect: makeDiscordAppSetup(deps),
+        // Access comes through the setup only. A refused token needs the setup again.
+        renew: ({ credential }) => guardianOnly(credential),
+        // Every binding of this instance goes at the Worker, and the bot leaves
+        // servers no other Rome uses.
+        disconnect: () =>
+          deps.cloud.disconnect().pipe(
+            Effect.mapError(
+              (error) =>
+                new NotTakenBack({
+                  message: `Discord's service did not let go of this Rome (${error.message})`,
+                }),
+            ),
+          ),
+      },
+      deps.cloud,
+    ),
     capabilities: {
       talker: {
         // Discord keeps every message of a chat, so a read finds the ones
@@ -390,25 +387,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               remove: (chatId, messageId, emoji) => adapter.unreact(chatId, messageId, emoji),
             },
             send: (chatId, message) => withGrant(adapter.send(chatId, message)),
-          };
-        },
-      },
-      // The `discord` CLI's REST calls (api/routes/discord-cli.ts), passed to
-      // the Worker's proxy as they are.
-      actor: {
-        build(): Actor {
-          return {
-            operations: () => [
-              {
-                name: "discord.api.request",
-                description: "Execute a Discord REST API request as Rome's Discord bot.",
-                inputSchema: { type: "object" },
-              },
-            ],
-            invoke: (call) =>
-              call.operation === "discord.api.request"
-                ? withGrant(deps.cloud.api(call.input as ConnectionApiRequest))
-                : Effect.fail(new Error(`Unknown Discord operation "${call.operation}"`)),
           };
         },
       },
