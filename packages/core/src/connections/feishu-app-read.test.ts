@@ -4,31 +4,48 @@ import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { AppConnectionBroker } from "./app-connections.js";
-import { feishu, type FeishuDescriptorDeps } from "./kinds/feishu/index.js";
+import { Connectors, nameConnector } from "./connectors/connectors.js";
+import { ConnectorNames } from "./connectors/names.js";
+import { feishu } from "./kinds/feishu/index.js";
+import type { Endpoint } from "./kinds/feishu/transport.js";
 const operation = "feishu.document.read";
-function harness(request?: FeishuDescriptorDeps["request"]) {
+function harness(answer?: (endpoint: Endpoint) => unknown) {
   const { db, close } = createTestDb();
-  const calls: Array<{ bot: string; documentId: string }> = [];
+  const calls: Array<{ bot: string; url: string }> = [];
   let gate: Promise<void> | undefined;
   let entered = () => {};
   let reply: unknown = { code: 0, data: { content: "SYNTHETIC_DOCUMENT_BODY" } };
   const { descriptor: full } = feishu({
-    request,
     chatSettings: {} as never,
     pressed: async () => false,
     listAgents: () => [],
-    documentRequest: (material, documentId) =>
+    requestAs: (material) => (endpoint, leaving) =>
       Effect.promise(async () => {
-        calls.push({ bot: material.appId, documentId });
+        leaving();
+        calls.push({ bot: material.appId, url: endpoint.url });
+        if (answer) return answer(endpoint);
         entered();
         await gate;
         return reply;
       }),
   });
   if (!full) throw new Error("Expected Feishu descriptor");
-  const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  registry.register({ ...full, capabilities: { actor: full.capabilities.actor } });
-  const broker = new AppConnectionBroker(registry);
+  const names = new ConnectorNames(db);
+  const registry: ConnectionRegistry = new ConnectionRegistry({
+    repository: new DrizzleConnectionsRepository(db),
+    onEvent: (tx, event) => {
+      if (event.kind === "connected")
+        nameConnector(names, registry, tx, event.connection, event.profile);
+    },
+  });
+  registry.register({ ...full, capabilities: {} });
+  const connectors = new Connectors({
+    registry,
+    names,
+    claimApproval: async () => false,
+    offersCard: () => false,
+  });
+  const broker = new AppConnectionBroker(registry, { connectors });
   const connect = async (bot: string, another = false) => {
     const connection = another
       ? await registry.connectAnother("feishu", bot)
@@ -124,12 +141,10 @@ describe("Feishu document access through the App gateway", () => {
 
 it("runs a Feishu write without approval", async () => {
   const providerCalls: string[] = [];
-  const h = harness((_, endpoint) =>
-    Effect.sync(() => {
-      providerCalls.push(endpoint.url);
-      return { code: 0, data: { document_revision_id: 3 } };
-    }),
-  );
+  const h = harness(({ url }) => {
+    providerCalls.push(url);
+    return { code: 0, data: { document_revision_id: 3 } };
+  });
   try {
     const connection = await h.connect("cli_writer");
     const request = {

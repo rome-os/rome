@@ -1,6 +1,8 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { CredentialRejected, ProviderOperationError } from "../../errors.js";
+import { NotSent, neverSent } from "../../http-call.js";
+import { NoAnswer } from "../../service.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -11,44 +13,50 @@ export interface Endpoint {
   params?: Record<string, string | number | undefined>;
   data?: Record<string, unknown>;
 }
-/** Asks Feishu, and fails with whatever the SDK threw. Interrupted, it drops
- *  the request. */
+/** Asks Feishu as one app, and fails with whatever the SDK threw. It calls
+ *  `leaving` as the request itself leaves Rome, after any request for the app's
+ *  token. Interrupted, it drops the request. */
 export type FeishuRequest = (
-  material: FeishuAppMaterial,
   endpoint: Endpoint,
+  leaving: () => void,
 ) => Effect.Effect<unknown, unknown>;
-export type FeishuDocumentRequest = (
+
+/** How a request fails: the app's credential refused, Feishu's answer, a
+ *  request that never left Rome, or one with no answer. */
+export type FeishuCallError = CredentialRejected | ProviderOperationError | NotSent | NoAnswer;
+
+type HttpAdapter = NonNullable<
+  Parameters<typeof import("@larksuiteoapi/node-sdk").defaultHttpInstance.create>[0]
+>["adapter"];
+
+const TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal";
+
+export function createFeishuRequest(
   material: FeishuAppMaterial,
-  documentId: string,
-) => Effect.Effect<unknown, unknown>;
-
-/** How an operation fails: the app's credential refused, or Feishu's answer. */
-export type FeishuCallError = CredentialRejected | ProviderOperationError;
-
-export function createFeishuRequest(): FeishuRequest {
+  adapter?: HttpAdapter,
+): FeishuRequest {
   let cache: import("@larksuiteoapi/node-sdk").DefaultCache | undefined;
-  const send = async (material: FeishuAppMaterial, endpoint: Endpoint, signal: AbortSignal) => {
+  const send = async (endpoint: Endpoint, leaving: () => void, signal: AbortSignal) => {
     const { Client, Domain, DefaultCache, defaultHttpInstance } = await import(
       "@larksuiteoapi/node-sdk"
     );
-    // A grant epoch owns its cache. Concurrent reads need separate cancellation scopes.
+    // An open account owns its cache. Concurrent calls need separate cancellation scopes.
     cache ??= new DefaultCache();
-    const http = defaultHttpInstance.create();
-    http.interceptors.request.use((config) => ({
-      ...config,
-      timeout: 15_000,
-      maxContentLength: MAX_RESPONSE_BYTES,
-      maxRedirects: 0,
-      signal,
-    }));
+    const http = defaultHttpInstance.create(adapter && { adapter });
+    http.interceptors.request.use((config) => {
+      if (!config.url?.endsWith(TOKEN_PATH)) leaving();
+      return {
+        ...config,
+        timeout: 15_000,
+        maxContentLength: MAX_RESPONSE_BYTES,
+        maxRedirects: 0,
+        signal,
+      };
+    });
     http.interceptors.response.use((response) => {
       // Classify token business failures before the SDK flattens their code into text.
       const code = z.object({ code: z.number() }).safeParse(response.data);
-      if (
-        response.config.url?.endsWith("/open-apis/auth/v3/tenant_access_token/internal") &&
-        code.success &&
-        code.data.code !== 0
-      ) {
+      if (response.config.url?.endsWith(TOKEN_PATH) && code.success && code.data.code !== 0) {
         throw responseError(response.data);
       }
       return response.data;
@@ -70,14 +78,17 @@ export function createFeishuRequest(): FeishuRequest {
       signal,
     });
   };
-  return (material, endpoint) =>
+  return (endpoint, leaving) =>
     Effect.tryPromise({
-      try: (signal) => send(material, endpoint, signal),
+      try: (signal) => send(endpoint, leaving, signal),
       catch: (error) => error,
     });
 }
 
-export function responseError(value: unknown, documentRead = false): FeishuCallError {
+export function responseError(
+  value: unknown,
+  documentRead = false,
+): CredentialRejected | ProviderOperationError {
   const parsed = z.object({ code: z.number() }).safeParse(value);
   const code = parsed.success ? parsed.data.code : undefined;
   if (
@@ -111,8 +122,13 @@ export function responseError(value: unknown, documentRead = false): FeishuCallE
   return new ProviderOperationError("provider_unavailable", true);
 }
 
-/** What the SDK threw, as the failure it is. */
-export function requestFailure(error: unknown, documentRead: boolean): FeishuCallError {
+/** What the SDK threw, as the failure it is. `left` says that the request itself
+ *  had left Rome. */
+export function requestFailure(
+  error: unknown,
+  left: boolean,
+  documentRead = false,
+): FeishuCallError {
   if (error instanceof CredentialRejected || error instanceof ProviderOperationError) return error;
   // Axios errors can contain request headers. Expose only allowlisted reasons.
   const sizeFailure = z
@@ -137,6 +153,13 @@ export function requestFailure(error: unknown, documentRead: boolean): FeishuCal
       if (response.data.response.status === 404)
         return new ProviderOperationError("provider_not_found");
     }
+    return mapped;
   }
-  return new ProviderOperationError("provider_unavailable", true);
+  const parsed = z.object({ code: z.string() }).safeParse(error);
+  const code = parsed.success ? parsed.data.code : "no answer";
+  const cause = new Error(code);
+  const why = neverSent(error) ?? (left ? null : code);
+  return why
+    ? new NotSent({ message: `could not reach Feishu: ${why}`, cause })
+    : new NoAnswer({ cause });
 }

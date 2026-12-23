@@ -2,7 +2,6 @@ import { z } from "zod";
 import { Effect } from "effect";
 import type { ProfileRecord } from "../../types.js";
 import { documentId, failed, operation, token, type RequestData } from "./operation.js";
-export const FEISHU_DOCUMENT_READ = "feishu.document.read";
 const MAX_CONTENT_BYTES = 128 * 1024;
 /** Only public profile fields may become provider-console links. */
 export function feishuAppAccessGuidance(profile?: ProfileRecord) {
@@ -98,6 +97,7 @@ export const documentOperations = [
       const { content } = yield* request(
         { method: "GET", url: `${docs}/${documentId}/raw_content` },
         z.object({ content: z.string() }),
+        true,
       );
       if (Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES)
         return yield* failed("provider_response_too_large");

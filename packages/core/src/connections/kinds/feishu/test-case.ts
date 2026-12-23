@@ -1,0 +1,69 @@
+import { Effect } from "effect";
+import type { ServiceCase } from "../../connectors/test-services.js";
+import { createFeishuDescriptor } from "./descriptor.js";
+import { createFeishuRequest } from "./transport.js";
+
+/** The SDK's HTTP over the `fetch` the contract tests watch. It answers the
+ *  request for an app's token itself, and fails as Node's HTTP does. */
+const overFetch: Parameters<typeof createFeishuRequest>[1] = async (config) => {
+  const answer = (data: unknown, status = 200) => ({
+    data,
+    status,
+    statusText: "",
+    headers: {},
+    config,
+  });
+  if (config.url?.includes("/tenant_access_token/"))
+    return answer({
+      code: 0,
+      expire: 7200,
+      tenant_access_token: `t-${JSON.parse(config.data).app_id}`,
+    });
+  try {
+    const response = await fetch(config.url!, {
+      method: config.method,
+      headers: { Authorization: String(config.headers.get("Authorization")) },
+    });
+    return answer(await response.json(), response.status);
+  } catch (error) {
+    const { code } = ((error as Error).cause ?? {}) as { code?: string };
+    throw Object.assign(new Error("request failed"), { code: code ?? "ECONNABORTED" });
+  }
+};
+
+export const feishuCase: ServiceCase = {
+  descriptor: () =>
+    createFeishuDescriptor({
+      chatSettings: {} as never,
+      listAgents: () => [],
+      // Only the tools are under test, so no account opens a long connection.
+      createChannel: () =>
+        ({
+          on: () => () => {},
+          connect: () => new Promise(() => {}),
+          disconnect: async () => {},
+        }) as never,
+      probeCredentials: () => Effect.void,
+      requestAs: (material) => createFeishuRequest(material, overFetch),
+    }),
+  account: (which) => ({
+    credential: {
+      material: { appId: `cli_${which}`, appSecret: "synthetic-only", domain: "feishu" },
+      expiresAt: "never",
+    },
+    profile: { appId: `cli_${which}`, botName: `Rome ${which}`, domain: "feishu" },
+    accountId: `cli_${which}`,
+    name: `Rome ${which}`,
+  }),
+  secondPrefix: "feishu-rome-second",
+  call: {
+    tool: "feishu.document.update",
+    args: { documentId: "DocumentA", mode: "append", content: "x" },
+  },
+  appOnly: true,
+  connectWith: "settings",
+  answers: () => Response.json({ code: 0, data: { document_revision_id: 3 } }),
+  refusesSignIn: () => Response.json({ code: 99991663, msg: "invalid access token" }),
+  isFrom: ({ url, headers }, which) =>
+    url.host === "open.feishu.cn" && headers.get("authorization") === `Bearer t-cli_${which}`,
+};

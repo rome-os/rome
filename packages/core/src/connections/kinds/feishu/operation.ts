@@ -1,13 +1,33 @@
 import { feishuOperationScopes } from "@rome/api-types/app-connection-access";
 import { Effect } from "effect";
 import { z } from "zod";
+import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { ProviderOperationError } from "../../errors.js";
+import { NotSent } from "../../http-call.js";
+import { NoAnswer } from "../../service.js";
 import type { OperationDescriptor } from "../../types.js";
-import type { Endpoint, FeishuCallError } from "./transport.js";
+import {
+  type Endpoint,
+  type FeishuCallError,
+  type FeishuRequest,
+  requestFailure,
+  responseError,
+} from "./transport.js";
 
+/** An open Feishu account, as its tools use it. */
+export interface FeishuSession {
+  request: FeishuRequest;
+  /** Fails once the account is closed, which ends the reads still running. A
+   *  write goes on, so that a renewed credential never leaves one half done. */
+  closed: Effect.Effect<never, NoAnswer>;
+}
+
+/** Asks Feishu for `endpoint` and checks the part of the answer that `schema`
+ *  names. `documentRead` reads Feishu's codes as they are for a document's text. */
 export type RequestData = <S extends z.ZodType>(
   endpoint: Endpoint,
   schema: S,
+  documentRead?: boolean,
 ) => Effect.Effect<z.output<S>, FeishuCallError>;
 export const failed = (...failure: ConstructorParameters<typeof ProviderOperationError>) =>
   Effect.fail(new ProviderOperationError(...failure));
@@ -37,6 +57,23 @@ export function pageOf<S extends z.ZodType>(item: S) {
     }));
 }
 
+/** How long an operation may take, every request it makes included. */
+const OPERATION_TIMEOUT_MS = 15_000;
+
+const envelope = z.object({ code: z.number(), data: z.unknown().optional() });
+
+const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
+  provider_scope_required:
+    "The Feishu app lacks a permission this needs. Add it in the Feishu developer console and publish the app.",
+  provider_resource_denied:
+    "The Feishu app may not open this item. Share the item with the app in Feishu.",
+  provider_not_found: "Feishu has no such item.",
+  provider_response_too_large: "Feishu's answer is too large to read. Ask for less.",
+  provider_response_invalid: "Feishu's answer did not have the expected form.",
+  provider_unavailable: "Feishu could not do this now. Try again later.",
+};
+
+/** A tool of the Feishu app. Its name is the operation apps call. */
 export function operation<S extends z.ZodType>(
   name: Parameters<typeof feishuOperationScopes>[0],
   description: string,
@@ -44,22 +81,67 @@ export function operation<S extends z.ZodType>(
   run: (input: z.output<S>, request: RequestData) => Effect.fn.Return<unknown, FeishuCallError>,
   access: Partial<NonNullable<OperationDescriptor["appAccess"]>> = {},
 ) {
-  const { $schema: _, ...inputSchema } = z.toJSONSchema(input, { io: "input" });
-  const descriptor: OperationDescriptor = {
+  const appAccess = {
+    sideEffects: "read-only" as const,
+    ...feishuOperationScopes(name),
+    ...access,
+  };
+  const writes = appAccess.sideEffects === "write";
+  return defineTool({
     name: `feishu.${name}`,
     description,
-    inputSchema,
-    validateInput: (value) => input.safeParse(value).success,
-    appAccess: {
-      sideEffects: "read-only",
-      ...feishuOperationScopes(name),
-      ...access,
-    },
-  };
-  return {
-    descriptor,
-    invoke: Effect.fn(descriptor.name)((value: unknown, request: RequestData) =>
-      run(input.parse(value), request),
-    ),
-  };
+    annotations: { readOnlyHint: !writes },
+    rome: { appAccess },
+    input,
+    run: Effect.fn(`feishu.${name}`)(function* (session: FeishuSession, given: z.output<S>) {
+      // Only this call's fiber and the request it waits for write these.
+      let left = false;
+      let changed = false;
+      const request: RequestData = Effect.fnUntraced(function* (endpoint, schema, documentRead) {
+        const raw = yield* session
+          .request(endpoint, () => {
+            left = true;
+          })
+          .pipe(Effect.mapError((error) => requestFailure(error, left, documentRead)));
+        const answer = envelope.safeParse(raw);
+        if (!answer.success) return yield* failed("provider_response_invalid");
+        if (answer.data.code !== 0)
+          return yield* Effect.fail(responseError(answer.data, documentRead));
+        if (writes && endpoint.method !== "GET") changed = true;
+        const data = schema.safeParse(answer.data.data);
+        if (!data.success) return yield* failed("provider_response_invalid");
+        return data.data;
+      });
+      const failure = ({ reason, retryable }: ProviderOperationError, why = EXPLAINED[reason]) =>
+        Effect.succeed(
+          toolError(
+            changed ? `${why} An earlier step was already done: check before retrying.` : why,
+            { reason, retryable },
+          ),
+        );
+      const running = Effect.gen(() => run(given, request)).pipe(
+        Effect.timeoutOrElse({
+          duration: OPERATION_TIMEOUT_MS,
+          orElse: () => {
+            const cause = new Error(`no answer within ${OPERATION_TIMEOUT_MS} ms`);
+            return Effect.fail(
+              left ? new NoAnswer({ cause }) : new NotSent({ message: cause.message, cause }),
+            );
+          },
+        }),
+      );
+      return yield* (writes ? running : Effect.raceFirst(session.closed, running)).pipe(
+        Effect.map(toolData),
+        Effect.catch((error) => {
+          if (error instanceof ProviderOperationError) return failure(error);
+          if (error instanceof NotSent)
+            return failure(
+              new ProviderOperationError("provider_unavailable", true),
+              `The call was not sent to Feishu: ${error.message}.`,
+            );
+          return Effect.fail(error);
+        }),
+      );
+    }),
+  });
 }

@@ -163,9 +163,10 @@ describe("isFeishuAuthError", () => {
 describe("feishu descriptor shape", () => {
   it("declares one `app` grant and a talker needing it", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
+    const tools = desc.service!.tools({ connectionId: "feishu-1", profile: {} });
     expect(desc.connectionKind).toBe("feishu");
     expect(desc.grant).toBe("app");
-    expect(desc.capabilities.actor?.operations?.map((op) => op.name)).toEqual([
+    expect(tools.map((tool) => tool.name)).toEqual([
       "feishu.scopes.list",
       "feishu.document.read",
       "feishu.document.create",
@@ -186,28 +187,26 @@ describe("feishu descriptor shape", () => {
       "feishu.calendar.event.create",
       "feishu.im.messages.list",
     ]);
-    const actor = desc.capabilities.actor!;
-    expect(actor.build(validCred(), {} as never).operations!()).toBe(actor.operations);
     expect(
-      actor.operations?.filter((op) => op.appAccess?.sideEffects === "write").map((op) => op.name),
+      tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name),
     ).toEqual(["feishu.document.create", "feishu.document.update", "feishu.calendar.event.create"]);
-    const docCreate = actor.operations?.find((op) => op.name === "feishu.document.create");
-    const docUpdate = actor.operations?.find((op) => op.name === "feishu.document.update");
-    expect(docCreate?.appAccess?.approvalPreview?.fields).toContainEqual({
+    const docCreate = tools.find((op) => op.name === "feishu.document.create");
+    const docUpdate = tools.find((op) => op.name === "feishu.document.update");
+    expect(docCreate?.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
       label: "Content",
       inputPointer: "/content",
     });
-    expect(docUpdate?.appAccess?.approvalPreview?.fields).toContainEqual({
+    expect(docUpdate?.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
       label: "Content",
       inputPointer: "/content",
     });
-    for (const op of actor.operations ?? []) {
-      expect(op.appAccess?.approvalPreview?.summary).toBeTruthy();
+    for (const op of tools) {
+      expect(op.rome?.appAccess?.approvalPreview?.summary).toBeTruthy();
       const properties = Object.keys(
         (op.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
       ).filter((key) => key !== "pageSize" && key !== "pageToken" && key !== "sortOrder");
       const pointers = new Set(
-        (op.appAccess?.approvalPreview?.fields ?? []).map((field) => field.inputPointer),
+        (op.rome?.appAccess?.approvalPreview?.fields ?? []).map((field) => field.inputPointer),
       );
       for (const key of properties) {
         expect(pointers.has(`/${key}`)).toBe(true);

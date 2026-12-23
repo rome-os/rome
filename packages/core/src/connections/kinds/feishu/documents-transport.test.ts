@@ -2,12 +2,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { once } from "node:events";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { defaultHttpInstance } from "@larksuiteoapi/node-sdk";
-import { CredentialRejected, ProviderOperationError } from "../../errors.js";
-import { createFeishuActor } from "./actor.js";
-import { FEISHU_DOCUMENT_READ } from "./documents.js";
-import { acting } from "../../test-fixtures.js";
+import { CredentialRejected } from "../../errors.js";
+import { openFeishu } from "./test-fakes.js";
 
-const call = { operation: FEISHU_DOCUMENT_READ, input: { documentId: "DocumentA" } };
+const call = ["feishu.document.read", { documentId: "DocumentA" }] as const;
 const material = {
   appId: "cli_cold_fixture",
   appSecret: "synthetic-only",
@@ -74,26 +72,24 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
           response.writeHead(status, { "content-type": "application/json" });
           response.end(JSON.stringify({ code, msg: "SYNTHETIC_PRIVATE_PROVIDER_ERROR" }));
         });
-        const actor = acting(
-          createFeishuActor({
-            ...material,
-            appId: `cli_rejected_${code}_${status}`,
-          }),
-        );
+        const actor = openFeishu({
+          ...material,
+          appId: `cli_rejected_${code}_${status}`,
+        });
         try {
-          await expect(actor.invoke(call)).rejects.toEqual(
+          await expect(actor.invoke(...call)).rejects.toEqual(
             new CredentialRejected({ grant: "app" }),
           );
           expect(h.requests).toHaveLength(1);
         } finally {
-          actor.stop?.();
+          actor.close();
           await h.close();
         }
       });
     }
   }
 
-  it("bounds both a cold token POST and the document GET and isolates cache across actor epochs", async () => {
+  it("bounds both a cold token POST and the document GET and isolates cache across open accounts", async () => {
     let tokens = 0;
     const h = await fixture((request, response) => {
       if (request.url?.includes("tenant_access_token")) {
@@ -101,17 +97,15 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
         json(response, { code: 0, expire: 7200, tenant_access_token: "t-synthetic-fixture" });
       } else json(response, { code: 0, data: { content: "synthetic document" } });
     });
-    const first = acting(createFeishuActor(material));
-    const replacement = acting(
-      createFeishuActor({
-        ...material,
-        appSecret: "synthetic-replacement",
-      }),
-    );
+    const first = openFeishu(material);
+    const replacement = openFeishu({
+      ...material,
+      appSecret: "synthetic-replacement",
+    });
     try {
-      await first.invoke(call);
-      await first.invoke(call);
-      await replacement.invoke(call);
+      await first.invoke(...call);
+      await first.invoke(...call);
+      await replacement.invoke(...call);
       expect(tokens).toBe(2);
       expect(h.requests).toHaveLength(5);
       for (const request of h.requests) {
@@ -121,13 +115,13 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
         );
       }
     } finally {
-      first.stop?.();
-      replacement.stop?.();
+      first.close();
+      replacement.close();
       await h.close();
     }
   });
 
-  it("stop physically closes a cold-token socket instead of only rejecting the read", async () => {
+  it("closing the account physically closes a cold-token socket instead of only rejecting the read", async () => {
     let started!: () => void;
     let closed!: () => void;
     const ready = new Promise<void>((resolve) => {
@@ -140,12 +134,12 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       response.on("close", closed);
       started();
     });
-    const actor = acting(createFeishuActor({ ...material, appId: "cli_stop_fixture" }));
+    const actor = openFeishu({ ...material, appId: "cli_stop_fixture" });
     try {
-      const pending = actor.invoke(call);
+      const pending = actor.invoke(...call);
       const rejected = expect(pending).rejects.toThrow();
       await ready;
-      actor.stop?.();
+      actor.close();
       await rejected;
       await Promise.race([
         disconnected,
@@ -155,7 +149,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       ]);
       expect(h.requests).toHaveLength(1);
     } finally {
-      actor.stop?.();
+      actor.close();
       await h.close();
     }
   });
@@ -175,11 +169,12 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       response.on("close", closed);
       started();
     });
-    const actor = acting(createFeishuActor({ ...material, appId: "cli_deadline_fixture" }));
+    const actor = openFeishu({ ...material, appId: "cli_deadline_fixture" });
     try {
-      const rejected = expect(actor.invoke(call)).rejects.toEqual(
-        new ProviderOperationError("provider_unavailable", true),
-      );
+      const rejected = expect(actor.invoke(...call)).rejects.toMatchObject({
+        reason: "provider_unavailable",
+        retryable: true,
+      });
       await ready;
       rs.advanceTimersByTime(15_000);
       await rejected;
@@ -187,7 +182,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       expect(h.requests).toHaveLength(1);
     } finally {
       rs.useRealTimers();
-      actor.stop?.();
+      actor.close();
       await h.close();
     }
   });
@@ -198,14 +193,14 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
         json(response, { code: 0, expire: 7200, tenant_access_token: "t-synthetic-fixture" });
       else json(response, { code: 0, data: { content: "x".repeat(300 * 1024) } });
     });
-    const actor = acting(createFeishuActor({ ...material, appId: "cli_size_fixture" }));
+    const actor = openFeishu({ ...material, appId: "cli_size_fixture" });
     try {
-      await expect(actor.invoke(call)).rejects.toMatchObject({
+      await expect(actor.invoke(...call)).rejects.toMatchObject({
         reason: "provider_response_too_large",
         retryable: false,
       });
     } finally {
-      actor.stop?.();
+      actor.close();
       await h.close();
     }
   });
