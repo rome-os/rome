@@ -124,14 +124,14 @@ export const deviceCrossings: ListedCrossing[] = [
     from: "api/deps.ts",
     to: "devices/repository.ts",
     ticket: STEP_1,
-    why: "The web API is handed the stored reports, until it is handed Devices.",
+    why: "The route that takes a phone's report is handed the stored reports, until it hands the report to Devices.",
   },
   {
     rule: "devices-used-by-interface",
     from: "api/deps.ts",
     to: "devices/node-devices.ts",
     ticket: STEP_2,
-    why: "The chat's folder picker lists and makes folders on a computer, and Settings starts Rome Node, through the node client's service.",
+    why: "The chat's folder picker lists and makes folders on a computer, and Settings starts Rome Node and shows its state, through the node client's service.",
   },
   {
     rule: "devices-used-by-interface",
@@ -146,13 +146,6 @@ export const deviceCrossings: ListedCrossing[] = [
     to: "devices/repository.ts",
     ticket: STEP_1,
     why: "The route checks and stores a phone's report itself, until it hands it to Devices.",
-  },
-  {
-    rule: "devices-used-by-interface",
-    from: "api/routes/widget-events.ts",
-    to: "devices/repository.ts",
-    ticket: STEP_1,
-    why: "A pressed connect card builds its own route from the stored reports, until it reads Devices.",
   },
   {
     rule: "node-client-stays-in-devices",

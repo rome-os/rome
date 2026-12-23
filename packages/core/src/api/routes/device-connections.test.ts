@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createNodeClient, createNodeConfig } from "@rome-os/node-core/client";
 import { Hono } from "hono";
 import { DashboardAccessState } from "../../access/dashboard-access-state.js";
 import { requireEntry } from "../../access/require-entry.js";
@@ -16,8 +19,10 @@ import {
 } from "../../access/auth.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { DEVICE_INTROS } from "../../device-abilities/intros.js";
+import { createDevices } from "../../devices/index.js";
 import { DeviceConnectionsRepository } from "../../devices/repository.js";
-import { deviceConnectionRoutes } from "./device-connections.js";
+import { startRomeNode } from "../../test/rome-node.js";
+import { type DeviceConnectionRoutesDeps, deviceConnectionRoutes } from "./device-connections.js";
 
 const GUARDIAN_COOKIE = `${COOKIE_NAME}=${createSession("guardian-seat")}`;
 const ADMIN_COOKIE = `${VISITOR_COOKIE_NAME}=${createVisitorSession("ada", "ada@example.com")}`;
@@ -50,6 +55,20 @@ function report(id: string, connections: unknown[]) {
   return { version: 1, device: { id, name: "iPhone", platform: "ios" }, connections };
 }
 
+/** The routes of a Rome whose Rome Node does not run, unless given its client. */
+function routesOf(
+  { db }: TestDb,
+  deps: Partial<DeviceConnectionRoutesDeps> = {},
+  createClient = () =>
+    createNodeClient(createNodeConfig({ directory: join(tmpdir(), "rome-no-node") })),
+) {
+  return deviceConnectionRoutes({
+    devices: createDevices({ db, turnOffSyncedData: () => {}, createClient }),
+    deviceConnections: new DeviceConnectionsRepository(db),
+    ...deps,
+  });
+}
+
 describe("/device-connections routes", () => {
   let testDb: TestDb;
   let app: Hono;
@@ -71,8 +90,7 @@ describe("/device-connections routes", () => {
       )
       .route(
         "/",
-        deviceConnectionRoutes({
-          deviceConnections: new DeviceConnectionsRepository(testDb.db),
+        routesOf(testDb, {
           connectionIntros: {
             connected: async (account) => {
               offered.push(account as unknown as Record<string, unknown>);
@@ -145,11 +163,6 @@ describe("/device-connections routes", () => {
         originId: null,
         capability: "apple_health",
         title: "Apple Health",
-        prefix: "health",
-        personal: true,
-        operations: health.operations,
-        permission: "unknown",
-        live: true,
         feeds: "apple_health",
         summary: null,
         labels: {},
@@ -160,7 +173,6 @@ describe("/device-connections routes", () => {
       expect.objectContaining({
         id: "dev-1:device",
         state: "off",
-        permission: "not_needed",
         feeds: null,
       }),
     ]);
@@ -189,7 +201,7 @@ describe("/device-connections routes", () => {
     await put(body);
     const rows = await list();
     expect(rows.map((row) => [row.id, row.state, row.lastSeenAt])).toEqual([
-      ["dev-1:apple_health", "broken", new Date(NOW + 60_000).toISOString()],
+      ["dev-1:apple_health", "off", new Date(NOW + 60_000).toISOString()],
       ["dev-2:apple_health", "working", new Date(NOW).toISOString()],
     ]);
     // An empty list removes every row of that device.
@@ -197,15 +209,40 @@ describe("/device-connections routes", () => {
     expect((await list()).map((row) => row.id)).toEqual(["dev-2:apple_health"]);
   });
 
+  it("lists the devices Rome Cloud has, under the names it has", async () => {
+    const node = await startRomeNode();
+    try {
+      const phone = node.signIn({ name: "Ray's phone", online: false });
+      const actor: SessionActor = { kind: "guardian", userId: "guardian-seat", via: "cookie" };
+      const routes = new Hono()
+        .use("*", (_c, next) => runWithSessionActor(actor, next), entryStep())
+        .route("/", routesOf(testDb, {}, node.createClient));
+      const reported = await routes.request("/device-connections", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(report(phone.id, [health])),
+      });
+      expect(reported.status).toBe(200);
+      await put(report("removed-elsewhere", [health]));
+      expect(await (await routes.request("/device-connections")).json()).toEqual({
+        connections: [
+          expect.objectContaining({
+            device: { id: phone.id, name: "Ray's phone", platform: "ios" },
+            state: "working",
+          }),
+        ],
+      });
+    } finally {
+      await node.close();
+    }
+  });
+
   it("refuses a caller without the guardian's cookie session", async () => {
     expect((await send({}, null)).status).toBe(401);
     const actor: SessionActor = { kind: "guardian", userId: "guardian-seat", via: "loopback" };
     const loopback = new Hono()
       .use("*", (_c, next) => runWithSessionActor(actor, next), entryStep())
-      .route(
-        "/",
-        deviceConnectionRoutes({ deviceConnections: new DeviceConnectionsRepository(testDb.db) }),
-      );
+      .route("/", routesOf(testDb));
     expect((await loopback.request("/device-connections")).status).toBe(403);
   });
 

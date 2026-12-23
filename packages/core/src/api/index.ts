@@ -267,6 +267,7 @@ export function buildApp(
     "/",
     widgetEventRoutes({
       webchatRepo: deps.webchatRepo,
+      devices: deps.devices,
       forward: (request, env) => app.fetch(request, env),
       admitVisitor: async (appId) => {
         const admitted = await admitVisitorAt(deps, appId);
