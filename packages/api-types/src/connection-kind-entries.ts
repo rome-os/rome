@@ -2,8 +2,9 @@
 // entry per kind of connection, with its accounts, which the dashboard and the
 // iOS app draw one tile each. Core answers the route with them and the
 // dashboard's mock mode imports them, so the two cannot drift. Every rule
-// about a tile is answered here, so no client works one out, the order of the
-// tiles included: docs/design/connections.md.
+// about a tile is answered here, so no client works one out:
+// docs/design/connections.md. The phone apps also show the tiles in this order,
+// while the dashboard sorts its one list by state and name.
 
 import { serviceIconUrls } from "./service-icons.js";
 import type {

@@ -133,7 +133,7 @@ export function ConnectionsSection({
   }, [paneTile]);
 
   const tileSlot = (id: string, tile: ReactNode) => (
-    <div key={id} data-card={id} className="min-w-0">
+    <div key={id} data-card={id} className="min-w-0 scroll-mt-14">
       {tile}
     </div>
   );
@@ -180,7 +180,7 @@ export function ConnectionsSection({
       action = (
         <StatusIndicator
           status={{ label: t("connections.tile.connected"), tone: "success" }}
-          className="gap-1.5 text-aux"
+          className="gap-1 text-aux"
         />
       );
     } else if (kind.connect && "start" in kind.connect) {
@@ -211,7 +211,7 @@ export function ConnectionsSection({
           <span className="truncate text-aux text-muted-foreground">{kind.host}</span>
         ) : null}
         {needsAttention(kind) ? (
-          <span className="flex items-center gap-1.5 text-aux text-muted-foreground">
+          <span className="flex items-center gap-1 text-aux text-muted-foreground">
             <StatusDot tone="attention" />
             {t("connections.tile.attention")}
           </span>
