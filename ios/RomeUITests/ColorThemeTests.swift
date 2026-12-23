@@ -25,7 +25,10 @@ final class ColorThemeTests: XCTestCase {
 
         app.terminate()
         let again = launch()
-        XCTAssertGreaterThan(try accents(again, "sky chat, launched again").sky, 1000, "the next launch lost the theme")
+        // The first screenshots can catch the chat still fading in, its accent dimmed.
+        var kept = 0
+        for _ in 0 ..< 10 where kept <= 1000 { kept = try accents(again, "sky chat, launched again").sky }
+        XCTAssertGreaterThan(kept, 1000, "the next launch lost the theme")
         // Later tests on this simulator start in Ember.
         pick("Ember", in: again)
     }
