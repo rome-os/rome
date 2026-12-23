@@ -199,11 +199,7 @@ export function RoutineDraftCard({
   );
 
   return (
-    <div
-      tabIndex={-1}
-      data-chat-pending-card={isDraft ? "" : undefined}
-      className="mb-3 rounded-12 border border-border bg-surface px-4 py-3"
-    >
+    <div className="mb-3 rounded-12 border border-border bg-surface px-4 py-3">
       <div
         className={cn(
           "flex items-start justify-between gap-x-4 gap-y-2",

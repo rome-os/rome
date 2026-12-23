@@ -242,7 +242,7 @@ describe("a question card described as data", () => {
   });
 
   it("shows an answered card read-only with what was sent", async () => {
-    const { container } = render(
+    render(
       <WidgetUiCard
         widgetId="m1"
         toolUseId="q1"
@@ -263,7 +263,6 @@ describe("a question card described as data", () => {
     const warm = screen.getByRole("button", { name: "Warm" });
     expect(warm.getAttribute("aria-pressed")).toBe("true");
     expect((warm as HTMLButtonElement).disabled).toBe(true);
-    expect(container.querySelector("[data-chat-pending-card]")).toBeNull();
   });
 
   it("lets the last of a pick and typed text win on a single choice", async () => {

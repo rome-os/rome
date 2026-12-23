@@ -22,7 +22,6 @@ type SecretAccess = Extract<PreviewPayload, { kind: "secret_access" }>;
 export function SecretAccessCard({
   preview,
   header,
-  pending,
   awaiting,
   failure,
   submitting,
@@ -31,8 +30,6 @@ export function SecretAccessCard({
 }: {
   preview: SecretAccess;
   header?: ReactNode;
-  /** The server confirmed the approval is pending, so the sidebar and tab may ask for the guardian. */
-  pending: boolean;
   /** The card still takes an answer. */
   awaiting: boolean;
   failure?: string | null;
@@ -87,9 +84,7 @@ export function SecretAccessCard({
   );
   return (
     <div
-      tabIndex={-1}
       data-chat-card
-      data-chat-pending-card={pending ? "approval" : undefined}
       className="mb-3 w-full max-w-md rounded-12 border border-border bg-surface px-4 py-3"
     >
       {header ? <div className="flex min-w-0 flex-col pb-2">{header}</div> : null}

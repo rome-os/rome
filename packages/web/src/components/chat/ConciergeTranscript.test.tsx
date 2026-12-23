@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import i18n from "@/i18n";
 import { readFileSync } from "node:fs";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 rs.mock("@/hooks/use-dashboard-identity", () => ({
@@ -15,7 +15,6 @@ import type { BlockActions, LivePreview, ShareSelection } from "./MessageList";
 import { EMPTY_LIVE_TEXT } from "@/hooks/live-text";
 import { ThemeProvider } from "@/hooks/use-theme";
 import type { ChatMessage } from "@/lib/chat-types";
-import { questionCardRender } from "../../../mock/fixtures/question-card";
 
 afterEach(() => cleanup());
 
@@ -226,32 +225,6 @@ describe("bubble arrival styles", () => {
   it("turns the entrance off under reduced motion", () => {
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\) \{\s*\[data-arrival\] \{\s*animation: none;/,
-    );
-  });
-});
-
-describe("ConciergeTranscript waiting cards", () => {
-  it("tags a card with its message, so Needs you can tell it is in the current reply", async () => {
-    const question: ChatMessage = {
-      ...agent("a1", "t1"),
-      content: JSON.stringify([
-        {
-          type: "pending_interaction",
-          toolUseId: "q1",
-          appId: "core",
-          render: questionCardRender([{ id: "day", question: "Which day?", type: "text" }]),
-        },
-        { type: "text", content: "Pick a day above." },
-      ]),
-    };
-    const { container } = render(transcript([user("u1", "t1"), question]));
-    const card = await waitFor(() => {
-      const found = container.querySelector<HTMLElement>("[data-chat-pending-card]");
-      if (!found) throw new Error("the card has not drawn yet");
-      return found;
-    });
-    expect(card.closest<HTMLElement>("[data-chat-card-message]")?.dataset.chatCardMessage).toBe(
-      "a1",
     );
   });
 });

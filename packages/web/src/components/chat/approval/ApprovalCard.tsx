@@ -113,7 +113,6 @@ export function ApprovalCard({
       <SecretAccessCard
         preview={secretAccess}
         header={header}
-        pending={record !== null && status === "pending"}
         awaiting={!isTerminal && status === "pending"}
         failure={status === "failed" ? record?.executionError : null}
         submitting={submitting}
@@ -136,9 +135,7 @@ export function ApprovalCard({
 
   return (
     <div
-      tabIndex={-1}
       data-chat-card
-      data-chat-pending-card={record && status === "pending" ? "approval" : undefined}
       className="mb-3 overflow-hidden rounded-12 border border-warning-border bg-warning-bg/60"
     >
       {header ? <div className="flex min-w-0 flex-col bg-surface px-4 pt-2">{header}</div> : null}

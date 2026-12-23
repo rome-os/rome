@@ -92,9 +92,6 @@ describe("a secret-access approval card", () => {
     expect(screen.queryByText("Guardian approval needed")).toBeNull();
     expect(screen.queryByText("vault_apply")).toBeNull();
     expect(container.querySelector("[class*='warning']")).toBeNull();
-    await waitFor(() =>
-      expect(container.querySelector("[data-chat-pending-card='approval']")).toBeTruthy(),
-    );
   });
 
   it("takes the duration from the request", () => {

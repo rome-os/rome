@@ -392,7 +392,6 @@ function WaitingTaskCard({
       : undefined;
   return (
     <div
-      data-chat-task-waiting={chatId}
       data-chat-task-open={approvalCard || questionCard || connectUi ? "" : undefined}
       className="min-w-0 wrap-anywhere"
     >

@@ -1139,8 +1139,3 @@ html.is-electron [data-app-titlebar] [data-concierge-header-badge] {
     transition: none;
   }
 }
-
-[data-chat-pending-card]:focus-visible {
-  outline: 1px solid color-mix(in srgb, var(--ring) 50%, transparent);
-  outline-offset: -1px;
-}

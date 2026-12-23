@@ -37,32 +37,11 @@ describe("AppComponentView", () => {
     expect(onDismiss).toHaveBeenCalledWith("tool-1");
   });
 
-  it("keeps a card that cannot load marked as waiting until it is dismissed", async () => {
-    renderFailingCard();
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.dataset.chatPendingCard).toBe("");
-    expect(alert.tabIndex).toBe(-1);
-  });
-
   it("offers no dismiss once the card has an answer", async () => {
     renderFailingCard({ dismissed: true });
 
     await screen.findByText(/App is disabled/);
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-    expect(screen.getByRole("alert").dataset.chatPendingCard).toBeUndefined();
-  });
-
-  it("never marks a widget as waiting", () => {
-    rs.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
-    const { container } = render(
-      <ThemeProvider>
-        <AppComponentView toolUseId="w1" appId="meals" componentId="today" />
-      </ThemeProvider>,
-    );
-
-    const card = container.querySelector("[data-ui-scale]") as HTMLElement;
-    expect(card.dataset.chatPendingCard).toBeUndefined();
   });
 
   it("mounts a widget live, so its own buttons still work", async () => {
@@ -97,6 +76,5 @@ describe("AppComponentView", () => {
 
     await screen.findByText(/App is disabled/);
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-    expect(screen.getByRole("alert").dataset.chatPendingCard).toBeUndefined();
   });
 });
