@@ -269,6 +269,8 @@ final class ComposerAttachments {
     /// Slots held by items still loading or being made small: Send and the
     /// + wait for them.
     private(set) var preparing = 0
+    /// False while the chat's saved draft may still come back into the composer.
+    @ObservationIgnored var draftSettled = true
 
     var remaining: Int { max(0, Self.limit - images.count - preparing) }
     var isFull: Bool { remaining == 0 }

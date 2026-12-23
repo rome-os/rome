@@ -413,12 +413,8 @@ struct Composer: View {
 
     private func stopAndSend(needsWords: Bool) {
         tapDictated = false
-        // A draft restored while the last words arrive may bring photos the
-        // guardian has not seen: the message then waits in the field.
-        let photos = attachments?.images.map(\.id)
         voice.stopAndSend(needsWords: needsWords) {
-            guard attachments?.images.map(\.id) == photos,
-                  !(attachments?.isPreparing ?? false),
+            guard !(attachments?.isPreparing ?? false),
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)
@@ -507,6 +503,9 @@ struct Composer: View {
                 return press.drop()
             }
         }
+        // A draft that comes back during a hold would go out unseen, or be lost
+        // to Cancel. Until it is back, any touch is a tap.
+        guard attachments?.draftSettled ?? true else { return press.begin(at: time) }
         press.begin(at: time) {
             if asks { Task { await askForMicrophone(voiceInput) } }
             guard voice.state == .listening else { return false }
@@ -523,10 +522,11 @@ struct Composer: View {
             voice.holding = false
             if pressStops { stopByTap() } else if !voice.active { listen(voiceInput) }
         case .hold(let target):
-            if target != .cancel { HoldHint().learned() }
+            if voice.holding { HoldHint().learned() }
             switch target {
             case .send:
-                stopAndSend(needsWords: true)
+                // The words wait in the field for the attachment they belong with.
+                if attachments?.isPreparing ?? false { voice.stop() } else { stopAndSend(needsWords: true) }
             case .cancel:
                 voice.discard(service: voiceInput, chat: voiceKey, text: $text, handle: textHandle)
             case .edit:
