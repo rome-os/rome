@@ -178,6 +178,17 @@ describe("OAuth profile revival", () => {
     expect(() => revive?.({ teamId: "T1" })).toThrow();
   });
 
+  it("names a Notion account by the workspace and who connected it", () => {
+    const text = (record: Record<string, string>) =>
+      oauthDescriptor("notion").accountText?.({ subject: "bot-1", ...record });
+    const ada = { login: "Acme", displayName: "Ada Lovelace" };
+    expect(text({ ...ada, email: "ada@example.com" })).toBe("Acme (ada@example.com)");
+    // Notion gives an email only to an integration that may read it.
+    expect(text(ada)).toBe("Acme (Ada Lovelace)");
+    expect(text({ login: "Acme" })).toBe("Acme");
+    expect(text({ email: "ada@example.com" })).toBeUndefined();
+  });
+
   it("rejects reviving a stored record carrying keys outside the connectionKind's schema", () => {
     const github = oauthDescriptor("github").reviveProfile;
     expect(() => github?.({ login: "octocat", teamId: "T123" })).toThrow();

@@ -3,6 +3,7 @@
 
 import { feishuCase } from "../connections/kinds/feishu/test-case.js";
 import { slackCase } from "../connections/kinds/slack-app/test-case.js";
+import { notionCase } from "../connections/notion/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
 import type { Credential, ConnectionDescriptor, ProfileRecord } from "../connections/types.js";
 
@@ -44,4 +45,9 @@ export interface ServiceCase {
   isFrom(request: { url: URL; headers: Headers }, which: "first" | "second"): boolean;
 }
 
-export const SERVICE_CASES: readonly ServiceCase[] = [shopifyCase, feishuCase, slackCase];
+export const SERVICE_CASES: readonly ServiceCase[] = [
+  shopifyCase,
+  feishuCase,
+  notionCase,
+  slackCase,
+];
