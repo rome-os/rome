@@ -41,6 +41,7 @@ export function createLimitedResponder(
       platform: platform() === "darwin" ? "macos" : platform() === "win32" ? "windows" : platform(),
       // Nothing can run. transferVersion is left out on purpose, so rome-node cp stops early.
       actions: [],
+      abilities: [],
       computerUse: false,
       frameVersion: 1,
     },

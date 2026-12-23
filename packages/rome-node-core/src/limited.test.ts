@@ -44,7 +44,13 @@ describe("limited responder", () => {
       payload: {
         type: "response",
         ok: true,
-        result: { name: "RayBook", actions: [], computerUse: false, frameVersion: 1 },
+        result: {
+          name: "RayBook",
+          actions: [],
+          abilities: [],
+          computerUse: false,
+          frameVersion: 1,
+        },
       },
     });
     const result = (sent[0].payload as { result: Record<string, unknown> }).result;
