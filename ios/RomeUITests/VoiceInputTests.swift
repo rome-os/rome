@@ -93,7 +93,7 @@ final class VoiceInputTests: XCTestCase {
     func testRules2And3WordsShowWhileSpeakingAndStay() throws {
         let app = try launch(recording: "speech")
         let control = voiceControl(app)
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
         try requireControl(app, control, "the Chat has no voice control")
         // A draft an earlier test left would pass both checks without a word heard.
         emptyTheField(app, "rules 2 and 3")
@@ -191,7 +191,7 @@ final class VoiceInputTests: XCTestCase {
             first.terminate()
             return try launch(recording: Self.hum)
         }
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
         let before = fieldText(field)
         field.tap()
         field.typeText("Z")
@@ -350,7 +350,7 @@ final class VoiceInputTests: XCTestCase {
         let control = voiceControl(app)
         try requireControl(app, control, "the Chat has no voice control")
         emptyTheField(app, "rule 4")
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
         XCTAssertTrue(tapUntil(control, NSPredicate(format: "label == %@", "Stop voice input")), "listening never started")
         let heard = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", last), object: field)
         let arrived = XCTWaiter().wait(for: [heard], timeout: 240) == .completed
@@ -434,7 +434,7 @@ final class VoiceInputTests: XCTestCase {
         let control = voiceControl(app)
         try requireControl(app, control, "the Chat has no voice control")
         emptyTheField(app, "rule 5")
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
         XCTAssertTrue(tapUntil(control, NSPredicate(format: "label == %@", "Stop voice input")), "listening never started")
         let heard = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", phrase), object: field)
         XCTAssertEqual(XCTWaiter().wait(for: [heard], timeout: 30), .completed, "the spoken words never reached the field")
@@ -519,7 +519,7 @@ final class VoiceInputTests: XCTestCase {
         defer { try? standIn(["transcript": Self.transcript]) }
         let app = try launch(recording: Self.cycles)
         let control = voiceControl(app)
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
         try requireControl(app, control, "the Chat has no voice control")
         emptyTheField(app, "rule 14")
         control.tap()
@@ -652,7 +652,7 @@ final class VoiceInputTests: XCTestCase {
         defer { try? standIn(["transcript": Self.transcript]) }
         let control = voiceControl(app)
         try requireControl(app, control, "\(stop): the Chat has no voice control")
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
         emptyTheField(app, stop)
         let empty = fieldText(field)
         guard tapUntil(control, NSPredicate(format: "label == %@", stopLabel)) else {
@@ -697,8 +697,8 @@ final class VoiceInputTests: XCTestCase {
     private func emptyTheField(_ app: XCUIApplication, _ check: String) {
         // Send shows only while there is something to send, and a draft shows with the field.
         // The bar hides an empty field.
-        guard app.textViews.matching(identifier: "message-field").count > 0 else { return }
-        let field = onScreen(app.textViews, "message-field")
+        let field = messageField(app)
+        guard field.exists else { return }
         guard fieldText(field).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
               app.buttons.matching(identifier: "send").firstMatch.waitForExistence(timeout: 2)
         else { return }
@@ -730,6 +730,13 @@ final class VoiceInputTests: XCTestCase {
             onScreen(app.buttons, "voice-input-switch").tap()
         }
         return onScreen(app.buttons, "voice-input")
+    }
+
+    /// The message field, without `onScreen`'s wait when the bar hides an empty one.
+    @MainActor
+    private func messageField(_ app: XCUIApplication) -> XCUIElement {
+        let fields = app.textViews.matching(identifier: "message-field")
+        return fields.count == 0 ? fields.firstMatch : onScreen(app.textViews, "message-field")
     }
 
     /// The message field with its keyboard up.

@@ -5,8 +5,9 @@ import SwiftUI
 /// because listening starts as the finger goes down.
 struct HoldToTalkBar: View {
     enum Touch {
-        /// The finger is down, this far from where it went down.
-        case at(CGSize, Date)
+        /// The finger is down, this far from where it went down, which was
+        /// this far right of the bar's middle.
+        case at(CGSize, Date, CGFloat)
         /// The same at the last point, which `at` may not have reported.
         case lifted(CGSize, Date)
         /// The system took the touch. Also comes after `lifted`, when it says nothing new.
@@ -20,6 +21,7 @@ struct HoldToTalkBar: View {
     let onActivate: () -> Void
 
     @GestureState private var touching = false
+    @State private var middle: CGFloat = 0
 
     var body: some View {
         Text("Hold to talk")
@@ -27,17 +29,18 @@ struct HoldToTalkBar: View {
             .foregroundStyle(Palette.fg)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            // In the field's middle, clear of the controls at its right.
-            .padding(.horizontal, 95)
+            // Clear of a second control at the right.
+            .padding(.horizontal, 44)
             .frame(maxWidth: .infinity)
             .frame(height: Self.height)
             .opacity(!shown ? 0 : touching ? 0.5 : 1)
             .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: { middle = $0 }
             // Read in screen space: the field grows under the finger.
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($touching) { _, touching, _ in touching = true }
-                    .onChanged { onTouch(.at($0.translation, $0.time)) }
+                    .onChanged { onTouch(.at($0.translation, $0.time, $0.startLocation.x - middle)) }
                     .onEnded { onTouch(.lifted($0.translation, $0.time)) }
             )
             // `onEnded` never runs for a touch the system takes; this does.

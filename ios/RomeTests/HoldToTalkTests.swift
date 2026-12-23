@@ -16,6 +16,17 @@ import UIKit
         #expect(ReleaseTarget.reached(by: CGSize(width: 10, height: -150), from: .send) == .send)
     }
 
+    /// Sliding onto a circle always picks it, however near the finger started.
+    @Test func aFingerThatStartsBesideACirclePicksItOnReachingIt() {
+        #expect(ReleaseTarget.reached(by: CGSize(width: -35, height: 0), from: .send, start: -85) == .cancel)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 35, height: 0), from: .send, start: 85) == .edit)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -20, height: 0), from: .send, start: -128) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -10, height: 0), from: .cancel, start: -128) == .cancel)
+        // Away from the near circle, the other one takes the usual slide.
+        #expect(ReleaseTarget.reached(by: CGSize(width: 50, height: 0), from: .send, start: -128) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 53, height: 0), from: .send, start: -128) == .edit)
+    }
+
     @Test func cancelAndEditAreEquallyFar() {
         #expect(ReleaseTarget.cancelSpot.x == -ReleaseTarget.editSpot.x)
         #expect(ReleaseTarget.cancelSpot.y == ReleaseTarget.editSpot.y)

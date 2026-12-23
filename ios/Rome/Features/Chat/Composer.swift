@@ -120,6 +120,8 @@ struct Composer: View {
     private var showsBar: Bool {
         showsVoiceInput && talks && !focused && (!voice.active || pressing && !holding)
     }
+    /// The field draws that voice input listens, which the bar hides at first.
+    private var showsListening: Bool { voice.active && !showsBar }
     /// Nothing is written, so the bar takes the text's own row.
     private var bareBar: Bool { showsBar && text.isEmpty }
 
@@ -227,8 +229,9 @@ struct Composer: View {
         .sensoryFeedback(.selection, trigger: model?.store.pickingModel) { _, picking in picking != nil }
     }
 
-    /// The field itself: the notices, the photos, the text and its controls.
-    private var field: some View {
+    /// The notices, the photos, the text and its controls. The field is in
+    /// three parts because the compiler gives up on one expression this long.
+    private var fieldRows: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let notice = voice.notice {
                 VoiceInputNotice(stop: notice)
@@ -286,16 +289,7 @@ struct Composer: View {
             // Below the + and the controls, which keep their taps. It stays for
             // the whole touch: gone, it would lose the finger.
             .overlay(alignment: .bottom) {
-                if let voiceInput, showsBar || pressing {
-                    HoldToTalkBar(shown: showsBar) { touch in
-                        touched(touch, voiceInput)
-                    } onActivate: {
-                        listen(voiceInput)
-                    }
-                    // Its middle is the controls' middle.
-                    .padding(.bottom, controlMiddle - HoldToTalkBar.height / 2)
-                    .transition(.opacity)
-                }
+                talkBar
             }
             .overlay(alignment: .bottomLeading) {
                 if let attachments {
@@ -358,6 +352,27 @@ struct Composer: View {
                 .padding(.bottom, usesRows ? 7 : controlPadding)
             }
         }
+    }
+
+    @ViewBuilder private var talkBar: some View {
+        if let voiceInput, showsBar || pressing {
+            HoldToTalkBar(shown: showsBar) { touch in
+                touched(touch, voiceInput)
+            } onActivate: {
+                listen(voiceInput)
+            }
+            // Between the controls: a finger that goes down at the field's
+            // edge has no room to slide to Cancel or Edit.
+            .padding(.horizontal, 51)
+            // Its middle is the controls' middle.
+            .padding(.bottom, controlMiddle - HoldToTalkBar.height / 2)
+            .transition(.opacity)
+        }
+    }
+
+    /// The rows on their glass, or on a hold's solid panel with its drop.
+    private var fieldSurface: some View {
+        fieldRows
         .frame(minHeight: ComposerTextView.minHeight)
         .onChange(of: text.isEmpty) { _, empty in if empty { expanded = false } }
         // Solid during a hold: Cancel and Edit must not mix with the chat behind.
@@ -379,6 +394,11 @@ struct Composer: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
+    }
+
+    /// The field itself, with what it animates, listens to and presents.
+    private var field: some View {
+        fieldSurface
         .animation(shapeAnimation, value: usesRows)
         .animation(shapeAnimation, value: holding)
         .animation(shapeAnimation, value: showsBar)
@@ -400,8 +420,8 @@ struct Composer: View {
             voice.leave(service: voiceInput, chat: voiceKey)
             call?.left(conversationKey)
         }
+        .onChange(of: showsListening) { voice.stateShown() }
         .onChange(of: voice.state) { _, state in
-            voice.stateShown()
             guard state == .idle else { return }
             // Listening may stop by itself with the finger still down.
             press.drop()
@@ -564,9 +584,10 @@ struct Composer: View {
     /// a hold keeps its first words; what the touch was shows once it ends.
     private func touched(_ touch: HoldToTalkBar.Touch, _ voiceInput: VoiceInputService) {
         switch touch {
-        case .at(let travel, let time):
+        case .at(let travel, let time, let start):
             if press.isUp {
                 pressing = true
+                press.start = start
                 pressed(at: time, voiceInput)
             }
             press.move(to: travel)

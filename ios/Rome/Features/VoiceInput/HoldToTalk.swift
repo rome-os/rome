@@ -25,12 +25,15 @@ enum ReleaseTarget: Equatable {
 
     /// The target of a finger that has moved `travel` from where it went down.
     /// Only sideways counts, so it works from any place on the bar: past 52 pt
-    /// to the left is Cancel, to the right Edit. It is back on Send within
-    /// 36 pt, so a finger resting on an edge does not flicker between two
-    /// targets.
-    static func reached(by travel: CGSize, from current: ReleaseTarget) -> ReleaseTarget {
+    /// to the left is Cancel, to the right Edit. A finger that went down nearer
+    /// a circle, `start` right of the drop's place, picks it on reaching it,
+    /// after 24 pt at least. Going back 16 pt from there sends again, so a
+    /// finger resting on an edge does not flicker between two targets.
+    static func reached(by travel: CGSize, from current: ReleaseTarget, start: CGFloat = 0) -> ReleaseTarget {
         let side: ReleaseTarget = travel.width < 0 ? .cancel : .edit
-        return abs(travel.width) > (current == side ? 36 : 52) ? side : .send
+        let toCircle = side == .cancel ? start - cancelSpot.x : editSpot.x - start
+        let needed = min(52, max(24, toCircle - 22))
+        return abs(travel.width) > (current == side ? needed - 16 : needed) ? side : .send
     }
 }
 
@@ -49,6 +52,8 @@ final class HoldPress {
     /// Where letting go now would take the words; nil unless a hold is on.
     private(set) var target: ReleaseTarget?
     @ObservationIgnored let motion = HoldMotion()
+    /// How far right of the drop's place the finger went down.
+    @ObservationIgnored var start: CGFloat = 0
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private var phase = Phase.up
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -87,13 +92,13 @@ final class HoldPress {
         guard phase == .down, let hold else { return }
         guard hold() else { return drop() }
         phase = .held
-        target = ReleaseTarget.reached(by: motion.travel, from: .send)
+        target = ReleaseTarget.reached(by: motion.travel, from: .send, start: start)
     }
 
     func move(to travel: CGSize) {
         motion.travel = travel
         guard phase == .held, let target else { return }
-        let next = ReleaseTarget.reached(by: travel, from: target)
+        let next = ReleaseTarget.reached(by: travel, from: target, start: start)
         // Assigning redraws the field, even when nothing changed.
         if next != target { self.target = next }
     }
