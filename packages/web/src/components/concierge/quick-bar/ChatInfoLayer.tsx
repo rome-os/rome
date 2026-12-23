@@ -230,7 +230,6 @@ export function ChatInfoLayer({
         />
       </Field>
       <WorkingFoldersField
-        singleColumn
         folders={folders}
         loading={!settings && !error}
         disabled={!settings}

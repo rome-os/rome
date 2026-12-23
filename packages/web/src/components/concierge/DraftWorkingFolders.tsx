@@ -28,8 +28,8 @@ interface DraftWorkingFoldersProps {
 /**
  * A new topic chat's working folders, picked on its blank page before the
  * first message, which starts the chat with them
- * (docs/domains/chats.md#working-folder). Once the chat exists, its Settings
- * dialog changes them. With no project but the default one and no device,
+ * (docs/domains/chats.md#working-folder). Once the chat exists, the quick bar's
+ * Info changes them. With no project but the default one and no device,
  * the picker opens on Create project, so a first project starts here.
  */
 export function DraftWorkingFolders({
