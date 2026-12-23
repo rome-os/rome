@@ -9,9 +9,13 @@
  * its first run asks instead whether to trust the working folder, highlighting
  * "No, exit"; the watcher moves to "Yes" and confirms only once "Yes" is the
  * highlighted row. It then surfaces two signals to the client: the OAuth
- * `auth_url`, and a rejected-code `auth_error` ("Invalid code …" — the CLI
- * re-reads stdin for another code on its own, so a rejected code needs no
- * nudge).
+ * `auth_url`, and a rejected-code `auth_error`. Before CLI 2.1.354 a rejected
+ * code printed "Invalid code …" and the CLI re-read stdin for another code on
+ * its own. From 2.1.354 it prints the error, then "Press Enter to retry", and
+ * the retry starts a new sign-in; the watcher presses Enter and surfaces the
+ * refusal together with the new sign-in's link, once the CLI can take a code
+ * again. When no new link comes, or after too many refusals, it ends the
+ * session with an `error`, which clients answer by offering a new sign-in.
  *
  * The first-run wizard is an Ink TUI, so its output differs from the old plain
  * `claude auth login` text: it colourises, positions words with cursor escapes
@@ -36,7 +40,9 @@ const log = createLogger("claude-login");
 
 export type ClaudeLoginEvent =
   | { type: "auth_url"; url: string }
-  | { type: "auth_error"; message: string };
+  | { type: "auth_error"; message: string }
+  // The sign-in cannot go on in this session; the client offers a new one.
+  | { type: "error"; message: string };
 
 // Strip the escape soup the Ink TUI emits so plain text can be matched. Order
 // matters: OSC first (hyperlinks/window titles), then CUF/CHA→space (so
@@ -107,6 +113,14 @@ const HIGHLIGHTED_ROW = /❯\s*([^\r\n]*)/g;
 // "No, exit", which quits. The watcher answers it only after the output has
 // been quiet this long.
 const TRUST_SETTLE_MS = 300;
+
+// A refused code on CLI 2.1.354: "OAuth error: …", wrapped across rows, then
+// "Press Enter to retry", which starts a new sign-in.
+const RETRY_ERROR = /OAuth error:\s*([\s\S]*?)\s*Press\s+Enter\s+to\s+retry/i;
+const MAX_SIGN_IN_RETRIES = 8;
+// The new link printed about 4 s after the retry in live runs.
+const NEW_LINK_TIMEOUT_MS = 20_000;
+const START_AGAIN = "Start the sign-in again.";
 
 const ENTER = "\r";
 const DOWN = "\x1b[B";
@@ -281,8 +295,13 @@ export function createClaudeLoginWatcher(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryPrompt: AutoPrompt | null = null;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  let signInRetries = 0;
+  // A refusal waiting for the new sign-in's link: clients reopen the code box
+  // on `auth_error`, and the CLI cannot take a code before that link shows.
+  let pendingRefusal: string | null = null;
+  let newLinkTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  const attempts: Record<AutoPrompt, number> = { theme: 0, login: 0, trustNo: 0, trustYes: 0 };
+  let attempts: Record<AutoPrompt, number> = { theme: 0, login: 0, trustNo: 0, trustYes: 0 };
 
   function visiblePrompt(): AutoPrompt | null {
     if (urlEmitted) return null;
@@ -349,6 +368,39 @@ export function createClaudeLoginWatcher(
     }, TRUST_SETTLE_MS);
   }
 
+  // The output after a retry belongs to a new sign-in: forget the old link,
+  // errors and screens so the new link is read and its screens answered.
+  function startNewSignIn(): void {
+    raw = "";
+    latestText = "";
+    urlEmitted = false;
+    missWarned = false;
+    errorsEmitted = 0;
+    attempts = { theme: 0, login: 0, trustNo: 0, trustYes: 0 };
+    clearRetryTimer();
+    clearSettleTimer();
+  }
+
+  function clearNewLinkTimer(): void {
+    if (newLinkTimer !== null) {
+      clearTimeout(newLinkTimer);
+      newLinkTimer = null;
+    }
+  }
+
+  function stop(): void {
+    disposed = true;
+    clearRetryTimer();
+    clearSettleTimer();
+    clearNewLinkTimer();
+  }
+
+  // The session cannot sign in any more: tell the client and go quiet.
+  function fail(message: string): void {
+    stop();
+    emit({ type: "error", message });
+  }
+
   function advanceVisiblePrompt(): void {
     if (!send || disposed) return;
 
@@ -386,6 +438,11 @@ export function createClaudeLoginWatcher(
         if (url) {
           urlEmitted = true;
           clearRetryTimer();
+          clearNewLinkTimer();
+          if (pendingRefusal !== null) {
+            emit({ type: "auth_error", message: pendingRefusal });
+            pendingRefusal = null;
+          }
           emit({ type: "auth_url", url });
         }
       }
@@ -398,6 +455,34 @@ export function createClaudeLoginWatcher(
           "Claude login asked for a code but no sign-in link was recognized",
           linkShape(raw, latestText) ?? { host: null, path: null },
         );
+      }
+
+      // A refused code on CLI 2.1.354 waits for Enter to start a new sign-in.
+      // Press Enter, read the new sign-in from a clean slate, and hold the CLI's
+      // wording until its link shows, unless an older-format line already
+      // surfaced it.
+      const refused = latestText.match(RETRY_ERROR);
+      if (refused) {
+        const message = refused[1].replace(/\s+/g, " ").trim();
+        const alreadySurfaced = errorsEmitted > 0;
+        startNewSignIn();
+        if (!send) {
+          if (!alreadySurfaced) emit({ type: "auth_error", message });
+          return;
+        }
+        if (signInRetries >= MAX_SIGN_IN_RETRIES) {
+          fail(`${message} ${START_AGAIN}`);
+          return;
+        }
+        signInRetries++;
+        send(ENTER);
+        pendingRefusal = alreadySurfaced ? null : message;
+        clearNewLinkTimer();
+        newLinkTimer = setTimeout(() => {
+          newLinkTimer = null;
+          fail(`${message} ${START_AGAIN}`);
+        }, NEW_LINK_TIMEOUT_MS);
+        return;
       }
 
       // Auto-advance the first-run wizard and the folder-trust screen. If a key
@@ -413,9 +498,7 @@ export function createClaudeLoginWatcher(
       }
     },
     dispose(): void {
-      disposed = true;
-      clearRetryTimer();
-      clearSettleTimer();
+      stop();
     },
   };
 }
