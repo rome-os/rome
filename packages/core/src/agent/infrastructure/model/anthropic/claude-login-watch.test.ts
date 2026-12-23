@@ -537,6 +537,19 @@ describe("claude login watcher on the folder-trust screen", () => {
     expect(sends).toEqual([DOWN, DOWN]);
   });
 
+  it("lets no retry answer a redraw before it settles", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(300); // Down
+    rs.advanceTimersByTime(1450);
+    watcher.push(TRUST_YES_OUTPUT); // the Down's retry is due 50 ms later
+    rs.advanceTimersByTime(100);
+    watcher.push(TRUST_OUTPUT); // a redraw puts the cursor back on No
+    rs.advanceTimersByTime(300);
+    expect(sends).toEqual([DOWN, DOWN]);
+  });
+
   it("sends no key to the input box that follows the screen", () => {
     rs.useFakeTimers();
     const { sends, watcher } = collect();

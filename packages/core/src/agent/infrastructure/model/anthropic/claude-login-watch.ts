@@ -318,6 +318,9 @@ export function createClaudeLoginWatcher(
     retryTimer = setTimeout(() => {
       retryTimer = null;
       retryPrompt = null;
+      // Output arrived on the trust screen less than its settle time ago: the
+      // pending settle answers the screen once it is quiet.
+      if (settleTimer !== null) return;
       advanceVisiblePrompt();
     }, AUTO_KEY_RETRY_MS);
   }
