@@ -202,6 +202,63 @@ it("an approval that waited through the upgrade does not run again what came bef
   expect(calls).toEqual([]);
 });
 
+it.each([
+  ["swapped for another", undefined, ["carl"]],
+  ["joined by another", undefined, ["ann", "carl"]],
+  ["swapped, and the call named it", "ann", ["carl"]],
+])("an approval does not repeat an earlier write when its account was %s", async (_, on, then) => {
+  const { accounts, calls, run } = await bank();
+  const [ann] = accounts;
+  ann.tools = [tool("write", ["id"])];
+  accounts.splice(0, 2, ann);
+  const config = {
+    type: "system" as const,
+    description: "",
+    complexity: "simple" as const,
+    speed: "fast" as const,
+    reliability: "high" as const,
+    sideEffects: "write" as const,
+  };
+  let approvedRuns = 0;
+  rome.actionRegistry.register({
+    config: { ...config, name: "asks", requiresApproval: true },
+    execute: async () => {
+      approvedRuns++;
+      return { status: "ok", data: "" };
+    },
+  });
+  rome.actionRegistry.register({
+    config: { ...config, name: "parent" },
+    execute: async () => {
+      await run("bank:write", { id: "1" }, on);
+      return run("asks", {});
+    },
+  });
+  const waiting = await run("parent", {});
+  if (waiting.status !== "pending_approval") throw new Error(JSON.stringify(waiting));
+  const { callTool } = ann;
+  const carl = { ...ann, connectionId: "c-carl", account: "carl", callTool };
+  accounts.splice(0, 1, ...[ann, carl].filter(({ account }) => then.includes(account)));
+  const { approvalId } = waiting.approval;
+  await rome.repos.approvals.resolvePending(approvalId, "approve", "guardian");
+  await rome.approvalHandler.onApproved(approvalId);
+  expect(calls).toHaveLength(1);
+  expect(approvedRuns).toBe(1);
+});
+
+it("an approved call that left its account out does not run on the account that replaced it", async () => {
+  const { accounts, calls, run } = await bank();
+  const [ann, bob] = accounts;
+  accounts.splice(0, 2, ann);
+  const waiting = await run("bank:send", { account: "77" });
+  if (waiting.status !== "pending_approval") throw new Error(JSON.stringify(waiting));
+  accounts.splice(0, 1, bob);
+  const { approvalId } = waiting.approval;
+  await rome.repos.approvals.resolvePending(approvalId, "approve", "guardian");
+  await rome.approvalHandler.onApproved(approvalId);
+  expect(calls).toEqual([]);
+});
+
 it("an approval given for one account does not run on another", async () => {
   const { calls, connectors, approve } = await bank();
   const args = { account: "77" };
