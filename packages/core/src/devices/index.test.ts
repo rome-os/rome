@@ -1,6 +1,7 @@
 // The promises of Devices (devices.ts), against a real Rome Node whose Rome
 // Cloud, gateway and devices are the test's.
 
+import { abilitiesOf } from "@rome-os/node-core";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Result } from "effect";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -305,6 +306,78 @@ describe("a computer, which is asked", () => {
     mac.info = linux({ actions, capabilities: [window("on", 5)] });
     await list();
     expect(names()).toEqual(["exec"]);
+  });
+
+  it("has what a new version says of itself, before what Rome knows of computers", async () => {
+    const later = {
+      ...linux({
+        actions: ["system.info", "exec", "sketch.draw"],
+        // A window contract that Rome does not know, whose tools are described.
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 99 }],
+      }),
+      abilities: [
+        { ...sketchpad, addedLater: true },
+        {
+          id: "commands_and_files",
+          title: "Commands",
+          on: true,
+          tools: [
+            {
+              name: "exec",
+              description: "Runs a line.",
+              readOnly: false,
+              inputSchema: { type: "object", required: ["line"] },
+            },
+          ],
+        },
+        {
+          id: "computer_use",
+          title: "App windows",
+          on: true,
+          tools: [{ ...sketchpad.tools[0], name: "computer.getApps" }],
+        },
+      ],
+    };
+    const server = computer({ info: later });
+    expect((await list())[0].abilities).toMatchObject([
+      { id: "commands_and_files", title: "Commands", on: true },
+      { id: "computer_use", on: true },
+      { id: "sketchpad", title: "Sketchpad", on: true },
+    ]);
+    expect(names()).toEqual(["exec", "computer.getApps", "sketch.draw"]);
+    server.answer = (_tool, args) => ({ drawn: args });
+    expect(await call(server.id)).toMatchObject({ structuredContent: { drawn: { length: 3 } } });
+    expect(await call(server.id, { line: "ls" }, "exec")).toMatchObject({
+      content: expect.any(Array),
+    });
+    expect(await call(server.id, ls, "exec")).toMatchObject({ reason: "bad_arguments" });
+    expect(server.received.map(({ tool }) => tool)).toEqual(["sketch.draw", "exec"]);
+
+    server.info = { ...switchedOff, abilities: [] };
+    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
+      ["commands_and_files", false],
+      ["computer_use", false],
+      ["sketchpad", false],
+    ]);
+    expect(await call(server.id)).toMatchObject({ _tag: "NotRun", reason: "off" });
+  });
+
+  it("has the same abilities whether it describes them or only names its actions", async () => {
+    const info = linux({
+      actions: ["system.info", "exec", "fs.list", "computer.getApps"],
+      capabilities: [{ id: "computer_use", state: "needs_permission", sessionApi: 8 }],
+    });
+    const server = computer({ info });
+    const named = [(await list())[0].abilities, tools()];
+    server.info = { ...info, abilities: abilitiesOf(info) };
+    expect([(await list())[0].abilities, tools()]).toEqual(named);
+    expect(named[0]).toHaveLength(2);
+  });
+
+  it("falls back to the names of its actions when it describes itself unreadably", async () => {
+    computer({ info: linux({ abilities: [{ id: "commands_and_files" }] }) });
+    await list();
+    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
   });
 
   it("has no answer for a command whose answer was lost, which is sent once", async () => {

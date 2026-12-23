@@ -8,6 +8,7 @@ import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js
 import { computerUseAuditFields } from "./computer-use/audit-fields.js";
 import { COMPUTER_USE_USAGE } from "./computer-use/guide.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
+import { abilitiesOf } from "./computer-abilities.js";
 import { ExecProcessTrees } from "./exec-process-tree.js";
 import {
   decodeMeta,
@@ -214,7 +215,8 @@ export function createExecutor(
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
   const info = async (): Promise<ActionResponse> => {
-    const { capability, actions, usage } = await computer.info();
+    const { capability, actions: windowActions, usage } = await computer.info();
+    const actions = [...(canExecute ? Object.keys(handlers) : ["system.info"]), ...windowActions];
     return {
       type: "response",
       ok: true,
@@ -223,8 +225,9 @@ export function createExecutor(
         platform:
           platform() === "darwin" ? "macos" : platform() === "win32" ? "windows" : platform(),
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
-        actions: [...(canExecute ? Object.keys(handlers) : ["system.info"]), ...actions],
-        ...(actions.length ? { usage } : {}),
+        actions,
+        abilities: abilitiesOf({ actions, capabilities: [capability] }),
+        ...(windowActions.length ? { usage } : {}),
         frameVersion: 1,
         ...(canExecute ? { transferVersion: TRANSFER_VERSION } : {}),
         capabilities: [capability],

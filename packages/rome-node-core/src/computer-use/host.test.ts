@@ -11,6 +11,7 @@ import { createExecutor, type HostAudit } from "../executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "../frame.js";
 import type { OutboundEnvelope } from "../protocol.js";
 import type { ComputerUseBridge, RequestOptions } from "./bridge.js";
+import { abilitiesOf } from "../computer-abilities.js";
 import { COMPUTER_USE_GUIDE } from "./guide.js";
 import { ComputerUseHost } from "./host.js";
 import * as launch from "./launch.js" with { rstest: "importActual" };
@@ -983,6 +984,18 @@ it("advertises only the window operations, with their usage and the guide", asyn
   expect(info.capability.guide).toBe(COMPUTER_USE_GUIDE);
   expect(info.capability.sessionApi).toBe(8);
   expect(info.capability).not.toHaveProperty("sessionScopes");
+});
+
+it("describes every window operation, turned on only once the grants are there", async () => {
+  mock.optedIn = false;
+  const { actions, capability } = await makeHost().info();
+  const describe = (state: string) =>
+    abilitiesOf({ actions, capabilities: [{ ...capability, state }] });
+  const [windows, ...others] = describe(capability.state);
+  expect(others).toEqual([]);
+  expect(windows).toMatchObject({ id: "computer_use", on: false });
+  expect(windows.tools.map(({ name }) => name).sort()).toEqual(actions.sort());
+  expect(describe("on")).toMatchObject([{ id: "computer_use", on: true }]);
 });
 
 it("publishes no usage or guide while the helper is missing or this Mac cannot run it", async () => {

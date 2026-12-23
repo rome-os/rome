@@ -40,7 +40,9 @@ export {
 export { computerRefusal } from "./computer-use/refusal.js";
 export { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "./computer-use/guide.js";
 export {
+  abilitiesOf,
   COMPUTER_ABILITIES,
   type ComputerAbility,
   type ComputerTool,
+  type DescribedAbility,
 } from "./computer-abilities.js";

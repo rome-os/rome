@@ -234,6 +234,30 @@ const appWindows: ComputerAbility = {
   ],
 };
 
-/** Every ability a computer can have. Which of the tools one has depends on its
- *  version and system: `system.info` lists the actions by name. */
+/** Every ability a computer can have, as this version knows them. Which of the
+ *  tools one has depends on its version and system: see {@link abilitiesOf}. */
 export const COMPUTER_ABILITIES: readonly ComputerAbility[] = [commandsAndFiles, appWindows];
+
+/** An ability as `system.info` describes it under `abilities`. A caller relies on
+ *  this shape for computers of later versions, so fields are only added. */
+export interface DescribedAbility extends Omit<ComputerAbility, "sessionApi"> {
+  /** It is switched on, and the computer's system allows it. */
+  on: boolean;
+}
+
+/** The abilities of a computer that runs `actions`, each with those of its tools. */
+export function abilitiesOf({
+  actions,
+  capabilities,
+}: {
+  actions: readonly string[];
+  capabilities: readonly { id: string; state: string; sessionApi?: number }[];
+}): DescribedAbility[] {
+  return COMPUTER_ABILITIES.flatMap(({ tools, sessionApi, ...ability }) => {
+    const capability = capabilities.find(({ id }) => id === ability.id);
+    if (sessionApi !== capability?.sessionApi) return [];
+    const having = tools.filter(({ name }) => actions.includes(name));
+    if (having.length === 0) return [];
+    return [{ ...ability, on: !capability || capability.state === "on", tools: having }];
+  });
+}
