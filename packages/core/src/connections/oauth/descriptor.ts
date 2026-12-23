@@ -162,8 +162,8 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. Each uses a Core-only Actor;
- * GitHub also keeps grant-state-driven token-file and shell custody.
+ * Build one Rome Cloud-OAuth grant. GitHub also keeps grant-state-driven
+ * token-file and shell custody.
  *
  * `setupDeps` lets the setup reach the DB, from index.ts at boot.
  */
@@ -191,15 +191,11 @@ export function makeOAuthProviderDescriptor(
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
-    ...(kind.service
-      ? {
-          service: kind.service({
-            connect: setup,
-            renew: ({ credential }) => renew(credential),
-          }),
-          address: kind.address,
-          capabilities: {},
-        }
-      : { auth: { setup, renew }, capabilities: { actor: kind.actor } }),
+    service: kind.service({
+      connect: setup,
+      renew: ({ credential }) => renew(credential),
+    }),
+    address: kind.address,
+    capabilities: {},
   };
 }

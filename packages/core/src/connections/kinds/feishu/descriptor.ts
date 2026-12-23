@@ -33,7 +33,6 @@ import {
   isFeishuAuthError,
 } from "./feishu.js";
 import { z } from "zod";
-import { feishuAppAccessGuidance } from "./documents.js";
 import { feishuService } from "./service.js";
 import { addressOf, type createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
@@ -537,7 +536,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
     link: "own_account",
     grant: "app",
-    appAccessGuidance: feishuAppAccessGuidance,
     chatRules: FEISHU_CHAT_RULES,
     service: feishuService(
       { connect, renew: ({ credential }) => guardianOnly(credential) },

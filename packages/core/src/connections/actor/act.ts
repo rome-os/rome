@@ -13,7 +13,6 @@ export function actOf(
 ): Act {
   const { pull, watch, callTool } = actor;
   return {
-    operations: () => actor.operations?.() ?? [],
     invoke: (call) =>
       guard(() =>
         settled(

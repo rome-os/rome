@@ -55,10 +55,8 @@ export interface PullReadAnswer {
 }
 
 /** What reading an account of `kind` takes, or nothing when the kind has no pull. */
-const pullsOf = (connections: Connections, kind: string) => {
-  const descriptor = connections.getDescriptor(kind);
-  return descriptor?.service?.pulls ?? descriptor?.capabilities.actor?.pulls;
-};
+const pullsOf = (connections: Connections, kind: string) =>
+  connections.getDescriptor(kind)?.service?.pulls;
 
 /** A connection's pull, or null while it is gone, broken or lacks the permission to read. */
 export async function pullOf(connections: Connections, id: string): Promise<Pull | null> {

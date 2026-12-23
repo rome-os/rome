@@ -142,7 +142,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private readonly ajv = new Ajv2020({ allErrors: true, strict: false });
   private readonly validators = new WeakMap<Record<string, unknown>, ValidateFunction>();
   private readonly isAppActive: (appId: string) => boolean;
-  private readonly connectors: Pick<RomeConnectors, "callToolOn"> | undefined;
+  private readonly connectors: Pick<RomeConnectors, "callToolOn">;
   private readonly log = createLogger("app-connections");
 
   constructor(
@@ -151,9 +151,9 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       /** Whether the App is still installed and enabled. A context an App kept
        *  after it was disabled or removed must not reach a connection. */
       isAppActive?: (appId: string) => boolean;
-      /** Runs the tools of a kind that has a service. */
-      connectors?: Pick<RomeConnectors, "callToolOn">;
-    } = {},
+      /** Runs the tools. */
+      connectors: Pick<RomeConnectors, "callToolOn">;
+    },
   ) {
     this.connectors = options.connectors;
     this.isAppActive = options.isAppActive ?? (() => true);
@@ -304,24 +304,15 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         "The connection cannot act right now.",
       );
     }
-    const act = connection.act;
-    if (!act) return failure("capability_unavailable", messageFor("capability_unavailable"));
     // The App may have been disabled or removed while the grant was read.
     const refusedNow = this.refusal(appId);
     if (refusedNow) return refusedNow;
 
     const executionId = randomUUID();
-    const { connectors } = this;
-    const tools =
-      this.registry.getDescriptor(connection.connectionKind)?.service && connectors
-        ? (name: string, args: Record<string, unknown>) =>
-            connectors.callToolOn(connection.id, name.slice(name.indexOf(".") + 1), args)
-        : undefined;
-    const outcome = await this.run(tools ?? act, appId, {
+    const outcome = await this.run(connection.id, appId, {
       operation: input.operation,
       input: normalized.value,
       write,
-      requestId: input.requestId,
       executionId,
     });
     this.log.info("App connection call", {
@@ -335,25 +326,19 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   }
 
   private async run(
-    does: NonNullable<Connection["act"]> | ((...call: ToolCall) => Promise<ToolResult>),
+    connectionId: string,
     appId: string,
     call: {
       operation: string;
       input: unknown;
       write: boolean;
-      requestId: string | undefined;
       executionId: string;
     },
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
     try {
-      const data =
-        typeof does === "function"
-          ? dataOf(await does(call.operation, (call.input ?? {}) as Record<string, unknown>))
-          : await does.invoke({
-              operation: call.operation,
-              input: call.input,
-              ...(call.write ? { requestId: call.requestId } : {}),
-            });
+      const tool = call.operation.slice(call.operation.indexOf(".") + 1);
+      const args = (call.input ?? {}) as Record<string, unknown>;
+      const data = dataOf(await this.connectors.callToolOn(connectionId, tool, args));
       // The App may have been disabled or removed while the provider answered.
       // A read result must not reach it then; a write already happened.
       if (!call.write && !this.isAppActive(appId)) return appInactive();
@@ -417,7 +402,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         return failure("invalid_input", "The operation has an invalid input schema.");
       }
     }
-    if (!validator(input) || (operation.validateInput && !operation.validateInput(input))) {
+    if (!validator(input)) {
       return failure("invalid_input", "The input does not satisfy the operation schema.");
     }
     return { ok: true, value: true };
@@ -454,8 +439,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   }
 }
 
-type ToolCall = [name: string, args: Record<string, unknown>];
-
 /** What a tool answered, as an App reads it. A failure is thrown, by the reason
  *  its result carries. */
 function dataOf({ structuredContent, isError }: ToolResult): unknown {
@@ -488,9 +471,7 @@ export function appAccessibleOperations(
       name: `${serviceIdOf(descriptor)}.${tool.name}`,
       description,
       appAccess: rome?.appAccess,
-    })) ??
-    descriptor.capabilities.actor?.operations ??
-    [];
+    })) ?? [];
   const operations = declared.filter((operation) => operation.appAccess !== undefined);
   if (operations.length === 0) {
     return failure("capability_unavailable", "This connection offers Apps no operations.");

@@ -33,7 +33,7 @@ export function promisedTransport(transport: {
   });
 }
 
-/** A pull that answers with promises, as an Actor offers it. For the kinds not
+/** A pull that answers with promises, as a Session offers it. For the kinds not
  *  yet on Effect (https://github.com/rome-os/rome/issues/3984). */
 export function promisedPull(pull: Pull): Puller {
   return {

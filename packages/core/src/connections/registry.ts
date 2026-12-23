@@ -1335,14 +1335,7 @@ class ConnectionImpl implements Connection {
         throw err;
       }
     };
-    const act = actOf(epoch.instance as Actor, guarded);
-    return {
-      ...act,
-      operations: () => {
-        this.assertLive(epoch);
-        return act.operations();
-      },
-    };
+    return actOf(epoch.instance as Actor, guarded);
   }
 
   private assertLive(epoch: Epoch): void {

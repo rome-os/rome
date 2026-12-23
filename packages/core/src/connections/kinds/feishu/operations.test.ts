@@ -386,10 +386,6 @@ describe("Feishu writes", () => {
       attendeeOpenIds: ["ou_demo-1"],
     };
     const tool = TOOLS.find(({ name }) => name === "calendar.event.create")!;
-    expect(tool.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
-      label: "Description",
-      inputPointer: "/description",
-    });
     expect(tool.inputSchema).toMatchObject({
       properties: { attendeeOpenIds: { items: { pattern: "^ou_[a-zA-Z0-9_-]{1,125}$" } } },
     });

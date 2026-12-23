@@ -12,6 +12,7 @@ import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-o
 import type * as connections from "./message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import { Deferred, Effect, type Scope } from "effect";
+import type { Session } from "./service.js";
 import { actOf } from "./actor/act.js";
 import { runTalker, settled } from "./actor/talker.js";
 import type {
@@ -235,7 +236,7 @@ function answering<T extends object>(target: T): Answering<T> {
 }
 
 /** `actor` as its callers use it, with its stop, for a test without a registry. */
-export function acting(actor: Actor): Act & { stop(): Promise<void> } {
+export function acting(actor: Actor & Partial<Session>): Act & { stop(): Promise<void> } {
   return { ...actOf(actor, (call) => call()), stop: async () => settled(actor.close) };
 }
 
@@ -248,7 +249,7 @@ export interface FakeActorState {
   stopCount: number;
 }
 
-export interface FakeActor extends Actor {
+export interface FakeActor extends Actor, Pick<Session, "pull"> {
   readonly state: FakeActorState;
 }
 
@@ -261,7 +262,6 @@ export function makeFakeActor(cred: Credential): FakeActor {
 
   const actor: FakeActor = {
     state,
-    operations: () => [],
     invoke: (call: OperationCall): Effect.Effect<OperationResult, Error> =>
       Effect.suspend(() => {
         if (state.nextInvokeError !== null) {

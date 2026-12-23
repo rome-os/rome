@@ -1,6 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import { feishuAppAccessGuidance } from "./documents.js";
 import { openFeishu } from "./test-fakes.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service.js";
@@ -31,41 +30,12 @@ rs.mock("@larksuiteoapi/node-sdk", () => ({
 const material = { appId: "cli_fixture", appSecret: "synthetic-only", domain: "feishu" as const };
 const DOCUMENT_READ = "document.read";
 const call = [DOCUMENT_READ, { documentId: "DocumentA" }] as const;
-describe("Feishu app access guidance", () => {
-  it("uses only valid public profile fields and never exposes secrets or untrusted app IDs", () => {
-    expect(
-      feishuAppAccessGuidance({ appId: "https://untrusted.example", domain: "unknown" }),
-    ).toEqual({
-      consoleUrl: "https://open.feishu.cn/app",
-      scopesUrl: "https://open.feishu.cn/app",
-      docsUrl: "https://open.feishu.cn/document/server-docs/application-scope/introduction",
-      scopeCheckOperation: "feishu.scopes.list",
-    });
-    expect(
-      feishuAppAccessGuidance({
-        appId: "cli_fixture",
-        domain: "lark",
-        secret: "SYNTHETIC_NOT_FOR_UI",
-      }),
-    ).toEqual({
-      consoleUrl: "https://open.larksuite.com/app/cli_fixture",
-      scopesUrl: "https://open.larksuite.com/app/cli_fixture/auth",
-      docsUrl: "https://open.larksuite.com/document/server-docs/application-scope/introduction",
-      scopeCheckOperation: "feishu.scopes.list",
-    });
-  });
-});
-
 describe("Feishu document reads", () => {
   it("exposes document.read with what an app may do with it", () => {
     expect(
       openFeishu(material).tools.find((tool) => tool.name === DOCUMENT_READ)?.rome?.appAccess,
     ).toEqual({
       sideEffects: "read-only",
-      approvalPreview: {
-        summary: "Read Feishu document",
-        fields: [{ label: "Document ID", inputPointer: "/documentId" }],
-      },
     });
   });
   it("returns only bounded plain text", async () => {
