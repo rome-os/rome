@@ -103,7 +103,8 @@ describe("Outlook tools", () => {
     expect(saved(connection.id)).toEqual({ actionName: "outlook:send", args: message });
     const gone = saved("gone");
     expect(gone.actionName).toBe(ACCOUNT_TOOL_ACTION);
-    expect(errorOf(await connectors.callOf(gone.args as never))).toContain("no longer connected");
+    const error = errorOf(await connectors.callOf(gone.args as never));
+    expect(error).toContain("alias@example.com, is no longer connected");
     expect(fetch).not.toHaveBeenCalled();
   });
 
