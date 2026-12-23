@@ -9,10 +9,14 @@ const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
 const adapter = oauthDescriptor("notion").adapter!;
 const open = () =>
-  adapter.createClient("https://api.notion.com", {
-    material: { accessToken: "ntn_test" },
-    expiresAt: "never",
-  });
+  adapter.createClient(
+    "https://api.notion.com",
+    {
+      material: { accessToken: "ntn_test" },
+      expiresAt: "never",
+    },
+    "c1",
+  );
 const run = (tool: "call" | "write", args: Record<string, unknown>) =>
   settled(open().callTool(tool, args));
 const textOf = ({ content }: Awaited<ReturnType<typeof run>>) =>

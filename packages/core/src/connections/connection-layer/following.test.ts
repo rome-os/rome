@@ -1,0 +1,514 @@
+// What `Connections` promises of events, on a made-up service. The registry, the
+// store and Events run for real; only the service's client is a fake.
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { EventSubscriptionsRepository } from "../../db/repositories/event-subscriptions.js";
+import { Events } from "../../events/events.js";
+import { createTestDb } from "../../test/db.js";
+import { CredentialRejected } from "../errors.js";
+import { heldConnections } from "../held-connections.js";
+import { ConnectionRegistry } from "../registry.js";
+import { DrizzleConnectionsRepository } from "../repository-db.js";
+import type { EventSource, Progress, ServiceClient } from "../service-adapter.js";
+import type { ConnectionDescriptor, Credential } from "../types.js";
+import { type NotRun, RomeConnections } from "./connections.js";
+
+type Ask = Parameters<ServiceClient["followEvents"]>[0];
+interface Run extends Ask {
+  token: string;
+  connectionId: string;
+  /** Whether it has ended. */
+  over: boolean;
+}
+
+const push = (repo: string) => ({ service: "forge", event: "push", args: { repo } });
+const source = (repo: string): EventSource => ({ event: "push", args: { repo } });
+const nothing = (syncState: unknown): Progress => ({ events: [], syncState, refused: [] });
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+const open: (() => void)[] = [];
+beforeEach(() => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+});
+afterEach(async () => {
+  rs.useRealTimers();
+  for (const close of open.splice(0)) close();
+});
+
+function rome() {
+  const { db, close } = createTestDb();
+  const runs: Run[] = [];
+  const steps: string[] = [];
+  const service = {
+    refuses: (_source: EventSource): string | undefined => undefined,
+    /** What a client does. This one hands over once, and then nothing happens. */
+    follow: (run: Run): Effect.Effect<never, CredentialRejected> =>
+      run
+        .save({
+          events: [],
+          syncState: { secret: "s3cret", follows: run.wanted.length },
+          refused: run.wanted.flatMap((each) => {
+            const message = service.refuses(each);
+            return message ? [{ source: each, message }] : [];
+          }),
+        })
+        .pipe(Effect.andThen(Effect.never)),
+    renew: (credential: Credential): Effect.Effect<Credential, CredentialRejected> =>
+      Effect.succeed({
+        material: { token: `${credential.material.token}+` },
+        expiresAt: "never" as const,
+      }),
+  };
+  const descriptor: ConnectionDescriptor = {
+    connectionKind: "forge",
+    label: "Forge",
+    grant: "account",
+    severalAccounts: true,
+    accountIdOf: ({ login }) => String(login),
+    accountText: ({ login }) => String(login),
+    address: "https://forge.example",
+    serviceId: "forge",
+    capabilities: {},
+    adapter: {
+      requestAccess: () => Effect.never,
+      renewAccess: (_address, credential) => Effect.suspend(() => service.renew(credential)),
+      revokeAccess: () => Effect.sync(() => void steps.push("access taken back")),
+      tools: () => [],
+      events: () => [
+        {
+          name: "push",
+          description: "Somebody pushed.",
+          inputSchema: {
+            type: "object",
+            properties: { repo: { type: "string" } },
+            required: ["repo"],
+            additionalProperties: false,
+          },
+        },
+      ],
+      createClient: (_address, { material }, connectionId) => ({
+        callTool: () => Effect.die("not called"),
+        followEvents: (ask) =>
+          Effect.suspend(() => {
+            const run = { ...ask, token: material.token, connectionId, over: false };
+            runs.push(run);
+            return service.follow(run).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  run.over = true;
+                }),
+              ),
+            );
+          }),
+        close: Effect.void,
+      }),
+    },
+  };
+  const store = new EventSubscriptionsRepository(db);
+  const events = new Events(db);
+  const heard: { topic: string; id: string; data: unknown }[] = [];
+  let publishes = true;
+  events.listen("provider:event:forge.push", ({ topic, id, data }) => {
+    heard.push({ topic, id, data });
+  });
+  /** Rome as it boots over the same database. */
+  const boot = async () => {
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(db),
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
+    registry.register(descriptor);
+    const connections = new RomeConnections({
+      held: heldConnections(registry),
+      claimApproval: async () => false,
+      offersCard: () => false,
+      events: {
+        store,
+        clients: registry,
+        transaction: (write) => db.transaction(write),
+        publish: ({ name, source, id, payload }) => {
+          if (!publishes) throw new Error("the disk is full");
+          events.publish(name, { id, publisher: source, data: payload });
+        },
+      },
+    });
+    await registry.load();
+    const connect = (login = "yu", over: { id?: string; token?: string } = {}) =>
+      registry.giveGrant(
+        "forge",
+        over.id,
+        "account",
+        { material: { token: over.token ?? login }, expiresAt: "never" },
+        { login },
+        over.id ? {} : { newConnection: true },
+      );
+    const ask = async (id: string, to: Parameters<typeof connections.subscribe>[1]) => {
+      const answer = Effect.runPromise(Effect.result(connections.subscribe(id, to)));
+      await settle();
+      return answer;
+    };
+    const end = async (id: string) => {
+      await Effect.runPromise(connections.unsubscribe(id));
+      await settle();
+    };
+    const stop = async () => {
+      await connections.stop();
+      await registry.stopAll();
+    };
+    return { registry, connections, connect, ask, end, stop };
+  };
+  open.push(() => {
+    void events.stop();
+    close();
+  });
+  const now = () => runs.filter(({ over }) => !over);
+  return {
+    boot,
+    descriptor,
+    events,
+    service,
+    runs,
+    now,
+    steps,
+    store,
+    heard,
+    ids: () => store.subscriptionsTo("forge").map(({ id }) => id),
+    failPublishing: (fails: boolean) => {
+      publishes = !fails;
+    },
+    tell: async (repo: string, id: string, syncState: unknown = { at: id }) => {
+      const answer = await Effect.runPromiseExit(
+        now()[0].save({ ...nothing(syncState), events: [{ name: "push", id, data: { repo } }] }),
+      );
+      await settle();
+      return answer._tag;
+    },
+  };
+}
+
+async function started() {
+  const world = rome();
+  const booted = await world.boot();
+  booted.connections.start();
+  const { id } = await booted.connect();
+  return { ...world, ...booted, id };
+}
+
+const failed = (answer: unknown) => (answer as { failure: NotRun }).failure;
+
+it("lists what can happen at a service, with the accounts, connected or not", async () => {
+  const { boot } = rome();
+  const { connections, connect } = await boot();
+  expect(connections.events()).toMatchObject([{ service: "forge", name: "push", accounts: [] }]);
+  await connect("yu");
+  await connect("li");
+  expect(connections.events()).toMatchObject([{ name: "push", accounts: ["yu", "li"] }]);
+});
+
+it("follows once for a connection, and what two asked for once", async () => {
+  const { ask, end, now, runs, store, id } = await started();
+  expect(runs).toEqual([]);
+  expect(await ask("one", push("a/b"))).toMatchObject({ _tag: "Success" });
+  expect(await ask("two", push("a/b"))).toMatchObject({ _tag: "Success" });
+  await ask("three", push("a/c"));
+  expect(now()).toMatchObject([
+    { connectionId: id, wanted: [source("a/b"), source("a/c")], syncState: { follows: 1 } },
+  ]);
+  await end("one");
+  expect(now()).toMatchObject([{ wanted: [source("a/b"), source("a/c")] }]);
+  await end("two");
+  expect(now()).toMatchObject([{ wanted: [source("a/c")] }]);
+  await end("three");
+  expect(runs.at(-1)).toMatchObject({ wanted: [], syncState: { follows: 1 }, over: true });
+  expect(now()).toEqual([]);
+  expect(store.syncStateOf(id)).toBeNull();
+  const before = runs.length;
+  await end("three");
+  expect(runs).toHaveLength(before);
+});
+
+it("publishes a happening once, with its account, under a name made from the service", async () => {
+  const { ask, tell, heard, store, id } = await started();
+  await ask("one", push("a/b"));
+  await tell("a/b", "d1");
+  await tell("a/b", "d1");
+  expect(heard).toEqual([
+    {
+      topic: "provider:event:forge.push",
+      id: "forge:yu:d1",
+      data: { repo: "a/b", account: "yu" },
+    },
+  ]);
+  expect(store.syncStateOf(id)).toEqual({ at: "d1" });
+});
+
+it("saves the events and the sync state together or not at all", async () => {
+  const { ask, tell, heard, store, id, failPublishing } = await started();
+  await ask("one", push("a/b"));
+  failPublishing(true);
+  expect(await tell("a/b", "d1")).toBe("Failure");
+  expect(store.syncStateOf(id)).toEqual({ secret: "s3cret", follows: 1 });
+  failPublishing(false);
+  expect(await tell("a/b", "d1")).toBe("Success");
+  expect(heard).toHaveLength(1);
+});
+
+it("does not carry the turn that subscribed on into what an event starts", async () => {
+  const turn = new AsyncLocalStorage<string>();
+  const { ask, runs, service, events } = await started();
+  const seen: unknown[] = [];
+  events.listen("provider:event:forge.push", () => void seen.push(turn.getStore()));
+  service.follow = (run) =>
+    Effect.andThen(
+      run.save({ ...nothing({}), events: [{ name: "push", id: "d1", data: {} }] }),
+      Effect.never,
+    );
+  await turn.run("an agent's turn", () => ask("one", push("a/b")));
+  expect(runs).toHaveLength(1);
+  expect(seen).toEqual([undefined]);
+});
+
+it("refuses what cannot be subscribed to, and keeps nothing of it", async () => {
+  const { ask, ids, runs, connect } = await started();
+  const why = async (to: Parameters<typeof ask>[1]) => failed(await ask("one", to)).reason;
+  expect(await why({ ...push("a/b"), service: "smithy" })).toBe("not_connected");
+  expect(await why({ ...push("a/b"), account: "li" })).toBe("not_connected");
+  expect(await why({ ...push("a/b"), event: "pull" })).toBe("unknown_event");
+  expect(await why({ ...push("a/b"), args: {} })).toBe("bad_arguments");
+  await connect("li");
+  expect(await why(push("a/b"))).toBe("which_account");
+  expect(ids()).toEqual([]);
+  expect(runs).toEqual([]);
+});
+
+it("tells only the caller whose subscription the service refuses, and forgets it", async () => {
+  const { ask, ids, now, service } = await started();
+  await ask("one", push("a/b"));
+  service.refuses = ({ args }) => (args.repo === "a/none" ? "No such repository." : undefined);
+  const no = failed(await ask("two", push("a/none")));
+  expect(no).toMatchObject({ _tag: "NotRun", reason: "refused" });
+  expect(no.message).toContain("No such repository.");
+  expect(ids()).toEqual(["one"]);
+  expect(now()).toMatchObject([{ wanted: [source("a/b")] }]);
+});
+
+it("keeps a subscription that the service refuses later", async () => {
+  const { ask, ids, now } = await started();
+  await ask("one", push("a/b"));
+  await Effect.runPromise(
+    now()[0].save({ ...nothing({}), refused: [{ source: source("a/b"), message: "Gone." }] }),
+  );
+  expect(ids()).toEqual(["one"]);
+});
+
+it("forgets a subscription the service does not answer in time, and ends it there", async () => {
+  const { ask, ids, now, service, connections } = await started();
+  await ask("one", push("a/b"));
+  // A round that a stop does not cut short, and that ends late.
+  const { follow } = service;
+  service.follow = (run) =>
+    Effect.andThen(Effect.uninterruptible(Effect.sleep("40 seconds")), follow(run));
+  const answer = Effect.runPromise(Effect.result(connections.subscribe("two", push("a/slow"))));
+  await settle();
+  await rs.advanceTimersByTimeAsync(31_000);
+  expect(await answer).toMatchObject({ _tag: "Failure", failure: { _tag: "NoAnswer" } });
+  expect(ids()).toEqual(["one"]);
+  service.follow = follow;
+  await rs.advanceTimersByTimeAsync(10_000);
+  await settle();
+  expect(now()).toMatchObject([{ wanted: [source("a/b")] }]);
+});
+
+it("forgets a subscription whose caller stops waiting", async () => {
+  const { ids, service, connections } = await started();
+  service.follow = () => Effect.never;
+  const caller = new AbortController();
+  const answer = Effect.runPromiseExit(connections.subscribe("one", push("a/b")), caller);
+  await settle();
+  expect(ids()).toEqual(["one"]);
+  caller.abort();
+  expect(await answer).toMatchObject({ _tag: "Failure" });
+  expect(ids()).toEqual([]);
+});
+
+it("takes the same id again as the same subscription, and keeps it when that fails", async () => {
+  const { ask, ids, now, service, connections } = await started();
+  await ask("one", push("a/b"));
+  await ask("one", push("a/c"));
+  expect(now()).toMatchObject([{ wanted: [source("a/c")] }]);
+  const { follow } = service;
+  service.follow = () => Effect.never;
+  const answers = [push("a/c"), push("a/d")].map((to) =>
+    Effect.runPromise(Effect.result(connections.subscribe("one", to))),
+  );
+  await settle();
+  await rs.advanceTimersByTimeAsync(31_000);
+  expect(await Promise.all(answers)).toMatchObject([{ _tag: "Failure" }, { _tag: "Failure" }]);
+  expect(ids()).toEqual(["one"]);
+  service.follow = follow;
+  expect(await ask("two", push("a/b"))).toMatchObject({ _tag: "Success" });
+  expect(now()).toMatchObject([{ wanted: [source("a/c"), source("a/b")] }]);
+});
+
+it("goes on from the sync state after a restart, once it is told to start", async () => {
+  const { ask, tell, stop, boot, runs, now, service } = await started();
+  let ended = false;
+  const { follow } = service;
+  // Stopped in the middle of a round, which ends first.
+  service.follow = (run) =>
+    Effect.andThen(
+      follow(run).pipe(Effect.raceFirst(Effect.sleep(5))),
+      Effect.uninterruptible(
+        Effect.andThen(
+          Effect.sleep(50),
+          Effect.sync(() => {
+            ended = true;
+          }),
+        ),
+      ),
+    ).pipe(Effect.andThen(Effect.never)) as never;
+  await ask("one", push("a/b"));
+  await tell("a/b", "d1");
+  await rs.advanceTimersByTimeAsync(10);
+  const stopped = stop();
+  await settle();
+  expect(ended).toBe(false);
+  await rs.advanceTimersByTimeAsync(60);
+  await stopped;
+  expect(ended).toBe(true);
+  expect(now()).toEqual([]);
+
+  service.follow = follow;
+  const before = runs.length;
+  const next = await boot();
+  await settle();
+  expect(runs).toHaveLength(before);
+  next.connections.start();
+  await settle();
+  expect(now()).toMatchObject([{ wanted: [source("a/b")], syncState: { at: "d1" } }]);
+  await next.stop();
+});
+
+it("renews a refused sign-in, and follows again on the new one from the same place", async () => {
+  const { ask, tell, now, service, registry, id } = await started();
+  await ask("one", push("a/b"));
+  await tell("a/b", "d1");
+  const { follow } = service;
+  service.follow = (run) =>
+    run.token === "yu" ? Effect.fail(new CredentialRejected()) : follow(run);
+  expect(await ask("two", push("a/c"))).toMatchObject({ _tag: "Success" });
+  expect(registry.get(id).state()).toBe("working");
+  expect(now()).toMatchObject([
+    { token: "yu+", wanted: [source("a/b"), source("a/c")], syncState: { at: "d1" } },
+  ]);
+});
+
+it("does not ask a service that refuses each new sign-in without a pause", async () => {
+  const { service, runs, ask, connections } = await started();
+  await ask("one", push("a/b"));
+  service.follow = () => Effect.fail(new CredentialRejected());
+  const answer = Effect.runPromise(Effect.result(connections.subscribe("two", push("a/c"))));
+  await settle();
+  expect(runs.length).toBeLessThanOrEqual(3);
+  await rs.advanceTimersByTimeAsync(31_000);
+  expect(await answer).toMatchObject({ failure: { _tag: "NoAnswer" } });
+  const before = runs.length;
+  await rs.advanceTimersByTimeAsync(61_000);
+  await settle();
+  expect(runs.length).toBeGreaterThan(before);
+  expect(runs.length).toBeLessThanOrEqual(before + 2);
+});
+
+it("stops while the sign-in is broken, keeps its place, and goes on after a reconnect", async () => {
+  const { ask, tell, end, now, ids, service, registry, store, connect, id } = await started();
+  await ask("one", push("a/b"));
+  await tell("a/b", "d1");
+  const { follow } = service;
+  service.follow = () => Effect.fail(new CredentialRejected());
+  service.renew = () => Effect.fail(new CredentialRejected());
+  // Asked for when it is found broken: told so without waiting for the time limit.
+  expect(failed(await ask("two", push("a/c"))).reason).toBe("needs_reconnect");
+  expect(registry.get(id).state()).toBe("broken");
+  expect(failed(await ask("two", push("a/c"))).reason).toBe("needs_reconnect");
+  expect(now()).toEqual([]);
+  expect(ids()).toEqual(["one"]);
+  expect(store.syncStateOf(id)).toEqual({ at: "d1" });
+
+  await end("one");
+  expect(store.syncStateOf(id)).toEqual({ at: "d1" });
+  service.follow = follow;
+  await connect("yu", { id, token: "new" });
+  await settle();
+  // What ended meanwhile is ended at the service now.
+  expect(store.syncStateOf(id)).toBeNull();
+  await ask("one", push("a/b"));
+  expect(now()).toMatchObject([{ token: "new", wanted: [source("a/b")], syncState: null }]);
+});
+
+it("ends what a disconnected service sends before it gives the access back", async () => {
+  const { ask, runs, now, steps, ids, store, service, registry, connect, id } = await started();
+  await ask("one", push("a/b"));
+  const { follow } = service;
+  service.follow = (run) => {
+    steps.push(run.wanted.length ? "follows" : "ends");
+    return follow(run);
+  };
+  const disconnected = registry.disconnect(id);
+  await settle();
+  await rs.advanceTimersByTimeAsync(1);
+  await disconnected;
+  expect(steps).toEqual(["ends", "access taken back"]);
+  expect(runs.at(-1)).toMatchObject({ token: "yu", wanted: [], over: true });
+  expect(store.syncStateOf(id)).toBeNull();
+  // The subscription belongs to whoever made it, and starts from now on again.
+  expect(ids()).toEqual(["one"]);
+  const again = await connect();
+  await settle();
+  expect(now()).toMatchObject([
+    { connectionId: again.id, wanted: [source("a/b")], syncState: null },
+  ]);
+});
+
+it("ends the events of a disconnected service that cannot take access back", async () => {
+  const { ask, runs, registry, id, descriptor } = await started();
+  descriptor.adapter!.revokeAccess = undefined;
+  await ask("one", push("a/b"));
+  await registry.disconnect(id);
+  expect(runs.at(-1)).toMatchObject({ wanted: [], over: true });
+});
+
+it("does not let a silent service hold up a disconnect", async () => {
+  const { ask, steps, store, now, service, registry, id } = await started();
+  await ask("one", push("a/b"));
+  service.follow = () => Effect.never;
+  const disconnected = registry.disconnect(id);
+  await settle();
+  expect(steps).toEqual([]);
+  await rs.advanceTimersByTimeAsync(3_100);
+  await disconnected;
+  await settle();
+  expect(steps).toEqual(["access taken back"]);
+  expect(store.syncStateOf(id)).toBeNull();
+  expect(now()).toEqual([]);
+});
+
+it("runs a client that broke down again after a minute", async () => {
+  const { ask, tell, now, runs, service, stop } = await started();
+  await ask("one", push("a/b"));
+  await tell("a/b", "d1");
+  const { follow } = service;
+  service.follow = () => Effect.die(new Error("a fault in the client"));
+  expect(await ask("two", push("a/c"))).toMatchObject({ failure: { _tag: "NoAnswer" } });
+  service.follow = follow;
+  await rs.advanceTimersByTimeAsync(61_000);
+  await settle();
+  expect(now()).toMatchObject([{ wanted: [source("a/b")], syncState: { at: "d1" } }]);
+  await stop();
+  const before = runs.length;
+  await rs.advanceTimersByTimeAsync(600_000);
+  expect(runs).toHaveLength(before);
+});

@@ -1,5 +1,5 @@
 import { callerOf } from "../built-in-tool.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import { followNothing, type ServiceAdapter } from "../service-adapter.js";
 import { hasScope, Mailbox } from "./api.js";
 import { outlookPull } from "./pull.js";
 import { startOutlookWatch } from "./subscription.js";
@@ -11,7 +11,7 @@ export const outlook = (
 ): ServiceAdapter => ({
   ...access,
   tools: () => outlookTools,
-  events: [],
+  events: () => [],
   pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
   createClient(address, credential) {
     const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
@@ -22,6 +22,7 @@ export const outlook = (
         start: (ask) => startOutlookWatch(mailbox, ask),
         read: (path, query) => mailbox.read(path, query),
       },
+      followEvents: followNothing,
       close: mailbox.close,
     };
   },

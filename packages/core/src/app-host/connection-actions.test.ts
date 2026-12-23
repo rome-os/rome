@@ -4,6 +4,7 @@
 
 import { afterEach, expect, it } from "@rstest/core";
 import { Effect } from "effect";
+import { NO_EVENTS } from "../test/no-events.js";
 import { hashArgs, type JournalEntry } from "../apps/actions/replay.js";
 import type { PreviewPayload } from "../apps/actions/types.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
@@ -65,9 +66,10 @@ async function bank() {
   ];
   rome = await createTestRome();
   const connections = new RomeConnections({
+    events: NO_EVENTS,
     held: {
       all: () => accounts,
-      services: () => [{ id: "bank", label: "Bank", kind: "bank" }],
+      services: () => [{ id: "bank", label: "Bank", kind: "bank", events: [] }],
     },
     claimApproval: (id, { service, account: on, tool: name, args }, card) =>
       rome.repos.approvals.claimApprovedEffect(id, `${service}:${name}`, hashArgs(args), {

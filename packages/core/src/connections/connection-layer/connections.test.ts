@@ -3,6 +3,7 @@
 
 import { expect, it } from "@rstest/core";
 import { Effect } from "effect";
+import { NO_EVENTS } from "../../test/no-events.js";
 import type { ServiceTool } from "../service-adapter.js";
 import { type NotRun, RomeConnections, type HeldConnection, type ToolCall } from "./connections.js";
 
@@ -57,9 +58,10 @@ function bank() {
     account("bob@x.com", [move(["account", "note"])]),
   ];
   const connections = new RomeConnections({
+    events: NO_EVENTS,
     held: {
       all: () => accounts,
-      services: () => [{ id: "bank", label: "Bank", kind: "bank" }],
+      services: () => [{ id: "bank", label: "Bank", kind: "bank", events: [] }],
     },
     claimApproval: async (id, call) => {
       claimed.push(call);

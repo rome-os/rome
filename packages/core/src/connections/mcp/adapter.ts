@@ -12,6 +12,7 @@ import { toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { neverSent } from "../http-call.js";
 import {
+  followNothing,
   NoAnswer,
   type ServiceAdapter,
   type ServiceClient,
@@ -34,7 +35,7 @@ export const remoteMcp = (
 ): ServiceAdapter => ({
   ...its,
   renewAccess,
-  events: [],
+  events: () => [],
   createClient: (address, credential) => makeClient(address, credential, its.tools),
 });
 
@@ -178,6 +179,7 @@ function makeClient(
           error instanceof SignInAsked ? refused() : noAnswer(error),
         ),
       ),
+    followEvents: followNothing,
     close: Deferred.fail(closed, ended(true)).pipe(Effect.andThen(drop)),
   };
 }

@@ -75,7 +75,11 @@ function answer(url: URL): Response {
 beforeEach(() => {
   gmailId = crypto.randomUUID();
   gmailAct = acting(
-    oauthDescriptor("google").adapter!.createClient("https://gmail.googleapis.com", credential),
+    oauthDescriptor("google").adapter!.createClient(
+      "https://gmail.googleapis.com",
+      credential,
+      "c1",
+    ),
   );
   broken = [];
   missing = [];
@@ -105,6 +109,7 @@ function run(name: string, args: Record<string, unknown>) {
         oauthDescriptor("microsoft").adapter!.createClient(
           "https://graph.microsoft.com",
           credential,
+          "c1",
         ),
       ),
     },

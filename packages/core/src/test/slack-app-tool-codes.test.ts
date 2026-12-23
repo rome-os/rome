@@ -41,10 +41,14 @@ it.each([
       depositUrl: async () => null,
       readBack: accountCodeReadBack({ codes }).messages,
     });
-    const client = adapter!.createClient("https://slack.com/api", {
-      material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
-      expiresAt: "never",
-    });
+    const client = adapter!.createClient(
+      "https://slack.com/api",
+      {
+        material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
+        expiresAt: "never",
+      },
+      "c1",
+    );
 
     const page = await Effect.runPromise(client.callTool(tool, { channel: "C1", ...args }));
 

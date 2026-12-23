@@ -1,6 +1,6 @@
 import { Deferred, Effect } from "effect";
 import { callerOf } from "../built-in-tool.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import { followNothing, type ServiceAdapter } from "../service-adapter.js";
 import type { Workspace } from "./api.js";
 import { call } from "./call.js";
 import { write } from "./write.js";
@@ -14,7 +14,7 @@ export const notion = (
 ): ServiceAdapter => ({
   ...access,
   tools: () => tools,
-  events: [],
+  events: () => [],
   createClient: (address, credential) => {
     const workspace: Workspace = {
       address,
@@ -23,6 +23,7 @@ export const notion = (
     };
     return {
       callTool: callerOf(tools, workspace),
+      followEvents: followNothing,
       close: Effect.asVoid(Deferred.succeed(workspace.closed, undefined)),
     };
   },

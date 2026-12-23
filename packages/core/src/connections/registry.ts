@@ -1,7 +1,7 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
-import { Effect, type Scope } from "effect";
+import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import type { ConnectOrigin } from "./connect-origins.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -157,6 +157,8 @@ interface Epoch {
   readonly credential: Credential;
   /** The kit it was built with, which a backoff rebuild gets again. */
   readonly kit: RuntimeKit;
+  /** Holds what follows events on the instance. It is closed before the instance is. */
+  readonly scope: Scope.Closeable;
   /** The current built instance (swapped by backoff rebuild). */
   instance: Talker | Actor | ServiceClient;
   /** Stops the running talker; absent for an actor. */
@@ -169,6 +171,12 @@ interface Epoch {
    *  exponent for the wait, reset to 0 after a stable rebuild. */
   disconnectStreak: number;
 }
+
+/** Has the service of a disconnecting connection send no more events. */
+export type EndEvents = (
+  id: ConnectionId,
+  followEvents: ServiceClient["followEvents"],
+) => Effect.Effect<void>;
 
 /** Per-capability slot on a ConnectionImpl. Holds the current epoch (or null
  *  when locked) and the caller-facing wrapper bound to the mutable slot. */
@@ -191,9 +199,12 @@ interface RegisteredDescriptor {
 /** How long a disconnect's operation waits for the transports' drain. It runs
  *  beside the group's mailbox, so nothing else waits for it but the guardian
  *  who disconnects, whose request the iOS and Android apps give up on after
- *  30 s: the drain, three tries of 6 s (actor/disconnect-operation.ts) and
- *  the 1 and 2 s between them end within 26 s. */
+ *  30 s: the drain, the end of its events, three tries of 6 s
+ *  (actor/disconnect-operation.ts) and the 1 and 2 s between them end within
+ *  29 s. */
 const DRAIN_TIMEOUT_MS = 5 * 1000;
+/** How long a disconnect waits for the service to stop sending events. */
+const END_EVENTS_LIMIT_MS = 3 * 1000;
 
 /** What a guardian's disconnect answers: why the platform may still hold the
  *  access, when taking it back failed. */
@@ -229,6 +240,9 @@ export class ConnectionRegistry {
     chat: [],
     act: [],
   };
+  private readonly clientHandlers: Array<(id: ConnectionId) => void> = [];
+  /** @internal */
+  endEvents?: EndEvents;
   /** One mailbox per connection group: a kind and the kinds it excludes.
    *  Every change to a connection is a turn of its group's mailbox
    *  (docs/design/connections-state-machine.md). */
@@ -795,6 +809,21 @@ export class ConnectionRegistry {
     }
   }
 
+  /** Hears of a connection each time what it acts through is replaced or ends. */
+  onClientChange(handler: (id: ConnectionId) => void): void {
+    this.clientHandlers.push(handler);
+  }
+
+  clientChanged(id: ConnectionId): void {
+    for (const handler of this.clientHandlers) handler(id);
+  }
+
+  /** Runs `end` in each disconnect, before the access is taken back, on a client of
+   *  its own. It is interrupted when it takes too long. */
+  onDisconnect(end: EndEvents): void {
+    this.endEvents = end;
+  }
+
   registerIngress(
     connectionId: ConnectionId,
     handler: IngressHandler,
@@ -1231,14 +1260,14 @@ class ConnectionImpl implements Connection {
   }
 
   /** The kind's disconnect operation: once its transports have drained (at
-   *  most {@link DRAIN_TIMEOUT_MS}), it takes back at the platform what
+   *  most {@link DRAIN_TIMEOUT_MS}) and the service sends no more events, it takes back at the platform what
    *  the grant gave, in a limited number of tries. What that covers past
    *  Rome, such as a token a renewal still running mints, is the kind's
    *  business: a gateway lets go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
-    const access = accessOf(this.descriptor);
-    if (!access.revokeAccess) return Effect.succeed(null);
+    const { revokeAccess } = accessOf(this.descriptor);
+    if (!revokeAccess && !this.descriptor.adapter) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
       if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
@@ -1246,18 +1275,51 @@ class ConnectionImpl implements Connection {
         });
       }
     });
+    const ended = Effect.andThen(drained, this.endEvents());
+    if (!revokeAccess) return Effect.as(ended, null);
     const takeBack = Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.store.grantOf(this.id));
       if (!held?.credential) return;
-      yield* access.revokeAccess!(fromPersisted(held.credential), held.profile ?? {});
+      yield* revokeAccess(fromPersisted(held.credential), held.profile ?? {});
     });
     return Effect.andThen(
-      drained,
+      ended,
       disconnectOperation(takeBack, this.registry.getBackoff().baseMs, (reason) =>
         this.log.warn("could not take back access at the platform on disconnect", {
           connectionId: this.id,
           error: reason,
         }),
+      ),
+    );
+  }
+
+  /** Has the service send no more events, while there is still a credential to ask it with. */
+  private endEvents(): Effect.Effect<void> {
+    const end = this.registry.endEvents;
+    const { descriptor } = this;
+    if (!end || !descriptor.adapter) return Effect.void;
+    const { adapter } = descriptor;
+    return Effect.gen({ self: this }, function* () {
+      const held = yield* Effect.promise(() => this.store.grantOf(this.id));
+      if (!held?.credential) return;
+      const credential = fromPersisted(held.credential);
+      const address = addressOf(descriptor, held.profile ?? {});
+      yield* end(this.id, (ask) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => adapter.createClient(address, credential, this.id)),
+          (client) => client.followEvents(ask),
+          (client) => client.close,
+        ),
+      );
+    }).pipe(
+      Effect.timeoutOption(END_EVENTS_LIMIT_MS),
+      Effect.catchCause((cause) =>
+        Effect.sync(() =>
+          this.log.warn("could not end the events of a disconnected connection", {
+            connectionId: this.id,
+            error: errMsg(Cause.squash(cause)),
+          }),
+        ),
       ),
     );
   }
@@ -1346,7 +1408,16 @@ class ConnectionImpl implements Connection {
         throw err;
       }
     };
-    return actOf(epoch.instance as Actor, guarded);
+    // In the epoch's scope, so a round with the service ends before the client closes.
+    const following = <A, E>(follow: Effect.Effect<A, E>) =>
+      follow.pipe(
+        Effect.tapError((err) => Effect.sync(() => this.handleThrownFault(slot, err, epoch))),
+        Effect.forkIn(epoch.scope),
+        Effect.flatMap((fiber) =>
+          Effect.onInterrupt(Fiber.join(fiber), () => Fiber.interrupt(fiber)),
+        ),
+      );
+    return actOf(epoch.instance as Actor, guarded, following);
   }
 
   private assertLive(epoch: Epoch): void {
@@ -1382,6 +1453,7 @@ class ConnectionImpl implements Connection {
       token: ticket,
       credential: cred,
       kit,
+      scope: Scope.makeUnsafe(),
       instance,
       dead: false,
       backoffGen: 0,
@@ -1395,6 +1467,7 @@ class ConnectionImpl implements Connection {
     // instance exists, so send-before-start works.
     if (fire) this.registry.fireUnlock(slot.cap, this);
     this.startInstance(slot, epoch);
+    if (slot.kind === "actor") this.registry.clientChanged(this.id);
   }
 
   /** The capability of `slot`, on `credential`. A kind with an adapter acts
@@ -1402,7 +1475,7 @@ class ConnectionImpl implements Connection {
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
     return kind === "actor" && descriptor.adapter
-      ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential)
+      ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential, this.id)
       : descriptor.capabilities[kind]!.build(credential, kit);
   }
 
@@ -1514,6 +1587,7 @@ class ConnectionImpl implements Connection {
     this.stopInstance(slot, epoch);
     slot.epoch = null;
     slot.messageHandlers = [];
+    if (slot.kind === "actor") this.registry.clientChanged(this.id);
   }
 
   private stopInstance(slot: CapabilitySlot, epoch: Epoch): void {
@@ -1529,7 +1603,12 @@ class ConnectionImpl implements Connection {
   private async stopInstanceAwaiting(slot: CapabilitySlot, epoch: Epoch): Promise<void> {
     try {
       await (slot.kind === "actor"
-        ? settled((epoch.instance as Actor).close)
+        ? settled(
+            Effect.andThen(
+              Scope.close(epoch.scope, Exit.void),
+              (epoch.instance as Actor).close ?? Effect.void,
+            ),
+          )
         : epoch.stopTalker?.());
     } catch (err) {
       this.warnStopThrew(slot, err);

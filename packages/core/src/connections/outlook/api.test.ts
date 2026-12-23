@@ -16,10 +16,14 @@ const message = {
 /** An open mailbox, as Rome calls it. */
 const mailbox = () =>
   acting(
-    oauthDescriptor("microsoft").adapter!.createClient("https://graph.microsoft.com", {
-      material: { accessToken: "test-token" },
-      expiresAt: "never",
-    }),
+    oauthDescriptor("microsoft").adapter!.createClient(
+      "https://graph.microsoft.com",
+      {
+        material: { accessToken: "test-token" },
+        expiresAt: "never",
+      },
+      "c1",
+    ),
   );
 const read = (args: Record<string, unknown>) => mailbox().callTool!("read", args);
 const send = (args: Record<string, unknown>) => mailbox().callTool!("send", args);
