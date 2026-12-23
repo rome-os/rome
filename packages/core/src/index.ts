@@ -298,6 +298,7 @@ import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
+import { createDevices } from "./devices/index.js";
 import { DeviceConnectionsRepository } from "./devices/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
 import {
@@ -714,15 +715,17 @@ async function main() {
     log.info("Seeded instance token from environment into database");
   }
   await hydrateInstanceToken(settingsRepo);
+  const turnOriginOff = (originId: string) => {
+    for (const spec of PERSONAL_DATA_SOURCES)
+      personalDataRepo.setState(spec.source, originId, "off");
+  };
   // A device removed from the account through this Rome loses its connection
   // rows; an origin the removal leaves with no install is turned off.
   const nodeDevices = withDeviceLifecycle(createNodeDevicesService(), {
     connections: () => deviceConnectionsRepo,
-    turnOriginOff: (originId) => {
-      for (const spec of PERSONAL_DATA_SOURCES)
-        personalDataRepo.setState(spec.source, originId, "off");
-    },
+    turnOriginOff,
   });
+  const devices = createDevices({ db, turnOffSyncedData: turnOriginOff });
   const provisionNodeCaller = createNodeCallerProvisioner();
 
   // App keys: guardian-entered values go live in process.env before any app
@@ -3563,6 +3566,7 @@ async function main() {
       connections,
       agentNameEvents,
       personalData: personalDataRepo,
+      devices,
       deviceConnections: deviceConnectionsRepo,
       concierge,
       connectOrigins,

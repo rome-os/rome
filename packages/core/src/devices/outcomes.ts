@@ -1,0 +1,72 @@
+// How a request to a device or to Rome Cloud ends when it gives no result, and
+// which answer of Rome Node means which. Contract: devices.ts.
+
+import { Data } from "effect";
+import type { NoAnswer, NotRun, ToolResult } from "./devices.js";
+
+export class NotRunError
+  extends Data.TaggedError("NotRun")<{ reason: NotRun["reason"]; message: string }>
+  implements NotRun {}
+
+export class NoAnswerError
+  extends Data.TaggedError("NoAnswer")<{ message: string; cause?: unknown }>
+  implements NoAnswer {}
+
+export const notRun = (reason: NotRun["reason"], message: string) =>
+  new NotRunError({ reason, message });
+
+export const unavailable = (detail: string) =>
+  notRun("unavailable", `Rome cannot reach devices now, so nothing was sent. ${detail}`);
+
+/** What a device returned, as a tool's result. */
+export function resultOf(value: unknown): ToolResult {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return {
+    content: [{ type: "text", text }],
+    ...(value !== null && typeof value === "object" && !Array.isArray(value)
+      ? { structuredContent: value as Record<string, unknown> }
+      : {}),
+  };
+}
+
+/** How a call that Rome Node or the device answered with an error code ended. */
+export function failureOf(
+  { code, message }: { code: string; message: string },
+  { device, tool }: { device: string; tool: string },
+): ToolResult | NotRunError | NoAnswerError {
+  switch (code) {
+    // The gateway had no connection of the device to pass the call to.
+    case "target_unavailable":
+      return notRun(
+        "offline",
+        `${device} is offline, or its Rome app is not open. Nothing was sent, and nothing runs later. Ask the person to open the Rome app on it, then call again.`,
+      );
+    // The device checks both before it runs anything. Its own words say where
+    // to turn the ability on.
+    case "live_off":
+    case "not_connected":
+      return notRun("off", message);
+    case "unsupported_action":
+      return notRun("unknown_tool", `${device} does not know ${tool}. ${message}`);
+    // `invalid_request`, `invalid_message` and `message_too_large` come from
+    // this side of the device, `invalid_args` from the device.
+    case "invalid_args":
+    case "invalid_request":
+    case "invalid_message":
+    case "message_too_large":
+      return notRun("bad_arguments", message);
+    // Rome Node has no connection to the gateway, or its queue is full; or the
+    // device has no room for the call, or could not log it. None ran it.
+    case "gateway_unavailable":
+    case "busy":
+    case "audit_unavailable":
+      return notRun("unavailable", `${message} ${tool} did not run on ${device}.`);
+    case "unknown_outcome":
+    case "action_outcome_unknown":
+      return new NoAnswerError({
+        message: `${device} was asked to run ${tool}, and no answer came. It may have run. Check before you call it again.`,
+      });
+    default:
+      return { content: [{ type: "text", text: `${code}: ${message}` }], isError: true };
+  }
+}
