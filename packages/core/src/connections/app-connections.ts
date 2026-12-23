@@ -16,7 +16,7 @@ import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import type { GrantValue } from "./grant.js";
 import type { ToolFailure } from "./built-in-tool.js";
-import { CallRefused, type Connectors } from "./connectors/connectors.js";
+import { CallRefused, type Connectors } from "./connectors/old-connectors.js";
 import type { ConnectionRegistry } from "./registry.js";
 import { NoAnswer, type ToolResult } from "./service.js";
 import type { Connection, OperationDescriptor, ProfileDisplay } from "./types.js";
