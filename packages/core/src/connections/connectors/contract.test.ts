@@ -36,8 +36,8 @@ const forApps: ServiceCase = {
   descriptor() {
     const descriptor = shopifyCase.descriptor();
     const service = descriptor.service!;
-    const tools: typeof service.tools = (account) =>
-      service.tools(account).map((tool) => ({
+    const tools: typeof service.tools = () =>
+      service.tools().map((tool) => ({
         ...tool,
         rome: { ...tool.rome, appAccess: { sideEffects: "write" } },
       }));

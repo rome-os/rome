@@ -1,14 +1,14 @@
 // Where an actor's Effects meet callers outside Effect.
 
 import { Effect } from "effect";
-import type { AccountSession } from "../service.js";
+import type { Session } from "../service.js";
 import type { Act, Actor } from "../types.js";
 import { settled } from "./talker.js";
 
 /** `actor`, a kind's own or its service's open account, as its callers use it. `guard` runs each call to the platform and
  *  sees what it fails with. */
 export function actOf(
-  actor: Actor & Partial<AccountSession>,
+  actor: Actor & Partial<Session>,
   guard: <A>(call: () => Promise<A>) => Promise<A>,
 ): Act {
   const { pull, watch, callTool } = actor;

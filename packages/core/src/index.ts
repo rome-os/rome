@@ -3259,7 +3259,7 @@ async function main() {
   // Connections made before accounts had tools of their own get their names now.
   db.transaction((tx) => {
     for (const connection of connectionRegistry.all())
-      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.account.profile);
+      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.profile);
   });
   /** Moves routines saved under a tool's old name to the account's own tool.
    *  Answers their ids. */
