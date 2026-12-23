@@ -726,6 +726,8 @@ async function main() {
   const readDescribedAgain = Effect.sync(described.readAgain);
   const devices: Devices = {
     ...deviceModule,
+    rename: (device, name) =>
+      Effect.tap(deviceModule.rename(device, name), () => readDescribedAgain),
     remove: (device) => Effect.tap(deviceModule.remove(device), () => readDescribedAgain),
     receiveReport: (report) =>
       Effect.tap(deviceModule.receiveReport(report), () => readDescribedAgain),
@@ -1278,7 +1280,7 @@ async function main() {
   });
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
-  const deviceActions = new DeviceActions(devices, (turn) => guardianOwn(turn));
+  const deviceActions = new DeviceActions(devices, (turn) => guardianOwn(turn), described.nameOf);
   actionRegistry.provide(deviceActions);
   const mainTools: MainTools = {
     get: (name) => connectionActions.get(name) ?? deviceActions.get(name),

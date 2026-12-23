@@ -2,7 +2,7 @@
 // description is built on every turn, and `Devices.list()` asks Rome Cloud each
 // time, so this holds the last list. Reading the list is also how Rome learns
 // what a device that does not report by itself lets it do, so an old one is
-// read again.
+// read again. The answer to a call takes the device's name from it too.
 
 import { Effect } from "effect";
 import type { Device, Devices } from "../devices/devices.js";
@@ -15,8 +15,10 @@ export interface DescribedDevices {
    *  another read behind the caller when it is old. For the description
    *  alone: a call reads `Devices.list()` itself. */
   current(): Promise<readonly Device[]>;
+  /** The device's name in the last list read, if one was. Never waits. */
+  nameOf(device: string): string | undefined;
   /** Reads the list again, behind whoever calls. Call it once a device has
-   *  reported or was removed. */
+   *  reported, or was renamed or removed. */
   readAgain(): void;
 }
 
@@ -47,6 +49,7 @@ export function describedDevices(
       if (!held || Date.now() - startedAt > READ_AGAIN_AFTER_MS) readAgain();
       return held?.devices ?? [];
     },
+    nameOf: (device) => held?.devices.find(({ id }) => id === device)?.name,
     readAgain,
   };
 }

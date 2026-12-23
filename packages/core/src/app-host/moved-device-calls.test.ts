@@ -38,7 +38,7 @@ async function start() {
     createClient: node.createClient,
   });
   const guardianOwn = async () => true;
-  const actions = new DeviceActions(devices, guardianOwn);
+  const actions = new DeviceActions(devices, guardianOwn, () => undefined);
   rome.actionRegistry.provide(actions);
   const deps = { devices, actions, guardianOwn };
   registerOlderDeviceActions(rome.actionRegistry, deps);

@@ -393,6 +393,7 @@ it("an app in a worker reaches a device only on a turn of the guardian's", async
         }),
     },
     (turn) => reachesGuardianOwn(turn, async () => null),
+    () => undefined,
   );
   const worker = peers(
     new WorkerRpcServer(

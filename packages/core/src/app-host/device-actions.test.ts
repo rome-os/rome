@@ -34,8 +34,11 @@ let testDb: TestDb;
 let rome: TestRome;
 let devices: Devices;
 let actions: DeviceActions;
+/** The names that Rome knows without asking. */
+let names: Map<string, string>;
 
 beforeEach(async () => {
+  names = new Map();
   node = await startRomeNode();
   testDb = createTestDb();
   rome = await createTestRome();
@@ -44,7 +47,11 @@ beforeEach(async () => {
     turnOffSyncedData: () => {},
     createClient: node.createClient,
   });
-  actions = new DeviceActions(devices, (turn) => reachesGuardianOwn(turn, async () => null));
+  actions = new DeviceActions(
+    devices,
+    (turn) => reachesGuardianOwn(turn, async () => null),
+    (device) => names.get(device),
+  );
   rome.actionRegistry.provide(actions);
 });
 afterEach(async () => {
@@ -107,8 +114,19 @@ it("offers each tool of a device as an action, with the device's words and schem
   expect(rome.actionRegistry.get("device:sketch.look")!.config.sideEffects).toBe("read-only");
 
   phone.answer = () => ({ drawn: true });
-  expect(await draw(phone.id)).toEqual({ status: "ok", data: { drawn: true } });
-  expect(phone.received).toEqual([{ tool: "sketch.draw", args: { length: 3 } }]);
+  expect(await draw(phone.id)).toEqual({
+    status: "ok",
+    data: { device: { id: phone.id }, drawn: true },
+  });
+  names.set(phone.id, "Ann's phone");
+  expect(await draw(phone.id)).toMatchObject({
+    data: { device: { id: phone.id, name: "Ann's phone" } },
+  });
+  // A device's own word for something else stays.
+  phone.answer = () => ({ device: "a pen" });
+  expect(await draw(phone.id)).toEqual({ status: "ok", data: { device: "a pen" } });
+  expect(phone.received).toHaveLength(3);
+  expect(phone.received[0]).toEqual({ tool: "sketch.draw", args: { length: 3 } });
 });
 
 it("gives the path of a file that came with the answer", async () => {
@@ -125,7 +143,10 @@ it("gives the path of a file that came with the answer", async () => {
     { session: "s", windowId: 1, action: "click", element: 2, screenshot: true },
     { initiator: "agent:main", actor: GUARDIAN, account: mac.id, channelContext: chat },
   );
-  expect(answer).toEqual({ status: "ok", data: { windowId: 1, files: [expect.any(String)] } });
+  expect(answer).toEqual({
+    status: "ok",
+    data: { device: { id: mac.id }, windowId: 1, files: [expect.any(String)] },
+  });
   const [file] = (answer as { data: { files: string[] } }).data.files;
   expect(await readFile(file, "utf8")).toBe("a picture");
   await rm(dirname(file), { recursive: true });
@@ -146,7 +167,7 @@ it("gives a tool of two devices one action, which runs on the device named alone
   expect([one.received.length, two.received.length]).toEqual([0, 1]);
   // The other one is never used in place of the one named.
   two.online = false;
-  expect(await errorOf(draw(two.id))).toContain("offline");
+  expect(await errorOf(draw(two.id))).toMatch(/^offline: /);
   expect([one.received.length, two.received.length]).toEqual([0, 1]);
 });
 
@@ -154,7 +175,7 @@ it("offers no action for an ability that is off, and a call says why it does not
   const phone = node.signIn();
   report(phone, false);
   expect(offered()).toEqual([]);
-  expect(await errorOf(draw(phone.id))).toContain("Sketchpad is off on");
+  expect(await errorOf(draw(phone.id))).toMatch(/^off: Sketchpad is off on/);
   expect(await errorOf(draw())).toContain("No device has it on now");
   expect(phone.received).toEqual([]);
 });
@@ -182,14 +203,14 @@ it("runs no call without a device, and lists the devices that have the tool", as
 it("answers why a call did not run, or that its outcome is unknown, and calls once", async () => {
   const phone = node.signIn();
   report(phone);
-  expect(await errorOf(draw(phone.id, {}, {}))).toContain("length");
-  expect(await errorOf(draw("gone"))).toContain("no device with the id");
+  expect(await errorOf(draw(phone.id, {}, {}))).toMatch(/^bad_arguments: .*length/);
+  expect(await errorOf(draw("gone"))).toMatch(/^no_such_device: .*no device with the id/);
   expect(phone.received).toEqual([]);
   phone.answer = () => CUT_LINE;
-  expect(await errorOf(draw(phone.id))).toContain("It may have run");
+  expect(await errorOf(draw(phone.id))).toMatch(/^no_answer: .*It may have run/);
   expect(phone.received).toHaveLength(1);
   phone.answer = () => new DeviceError("no_ink", "The pen is dry.");
-  expect(await errorOf(draw(phone.id))).toContain("The pen is dry.");
+  expect(await errorOf(draw(phone.id))).toBe("no_ink: The pen is dry.");
   expect(phone.received).toHaveLength(2);
 });
 

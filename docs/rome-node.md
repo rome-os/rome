@@ -80,8 +80,11 @@ checks that.
   has its account. Without one it does not run, and the answer lists the devices
   that have the tool. Rome never picks a device or uses another in its place. The
   agent is told which device the guardian writes from.
-- **An outcome is true.** A call that did not run says why. A call that may have
-  reached the device without an answer says that its outcome is unknown. Rome
+- **An outcome is true.** A call that did not run says why, with the reason of
+  `NotRun` in front, such as `offline: …`. A call that may have reached the device
+  without an answer says `no_answer: …`, that its outcome is unknown. A failure of the
+  device itself comes in its own words. An answer names its device by id, and by name
+  when Rome knows it without asking. Rome
   sends nothing twice and keeps nothing for later, so the agent says so and the
   guardian asks again.
 - **Removing a device needs the guardian's approval when an agent asks for it.** It
