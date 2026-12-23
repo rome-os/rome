@@ -1,16 +1,3 @@
 {
-  "entries": [
-    {
-      "tier": "background",
-      "reason": "A shared chat's link carries the files its messages link to",
-      "pr": 4023,
-      "server": "#4021"
-    },
-    {
-      "tier": "background",
-      "reason": "A chat's model menu lists the models the instance offers",
-      "pr": 4052,
-      "server": "#4049"
-    }
-  ]
+  "entries": []
 }
