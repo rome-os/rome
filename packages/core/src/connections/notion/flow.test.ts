@@ -229,7 +229,10 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     notion.validTokens.delete("ntn_first");
 
     const refused = await run(CALL, { path: `/v1/pages/${PAGE}` });
-    expect(refused).toMatchObject({ status: "error", error: expect.stringContaining("renewing") });
+    expect(refused).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("Call it once more"),
+    });
     await settle();
 
     expect(refreshed).toEqual(["r1"]);
