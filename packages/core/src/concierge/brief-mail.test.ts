@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { Item, Pull, PullAsk, PullRead, PullWindow } from "../connections/pull.js";
+import { Effect } from "effect";
+import { actOf } from "../connections/actor/act.js";
 import { gmailPull } from "../connections/gmail/pull.js";
 import { GmailUsage } from "../connections/gmail/usage.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
@@ -164,14 +166,18 @@ describe("the mail of a scheduled brief", () => {
         },
       },
     };
-    const pull = gmailPull(async (path, query) => {
-      const place = String(query?.q ?? "").startsWith("-in:inbox") ? {} : undefined;
-      return {
-        status: 200,
-        headers: {},
-        data: place ?? answers[path.replace("/gmail/v1/users/me", "")],
-      };
-    }, new GmailUsage());
+    const gmail = gmailPull({
+      usage: new GmailUsage(),
+      read: (path, query) => {
+        const place = String(query?.q ?? "").startsWith("-in:inbox") ? {} : undefined;
+        return Effect.succeed({
+          status: 200,
+          headers: {},
+          data: place ?? answers[path.replace("/gmail/v1/users/me", "")],
+        });
+      },
+    });
+    const pull = actOf({ pull: gmail }, (call) => call()).pull!;
     const mail = await readBriefMail(setup({ google: pull }).deps, context);
     expect(mail.gaps).toEqual([]);
     expect(mail.mails).toMatchObject([
