@@ -89,6 +89,13 @@ export function toSlackAppDisplay(profile: SlackAppGrantProfile): ProfileDisplay
   });
 }
 
+/** The workspace as a call names it. Slack lets two workspaces have one name, so
+ *  the id is always there. */
+function slackAppAccountText(record: ProfileRecord): string {
+  const { teamId, workspaceName } = slackAppGrantProfileSchema.parse(record);
+  return workspaceName ? `${workspaceName} (${teamId})` : teamId;
+}
+
 /** The bot is named by its workspace and its bot user, since Slack issues
  *  user ids per workspace. */
 export function slackAppAccountId(record: ProfileRecord): string | null {
@@ -341,6 +348,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // that waits for whichever workspace is approved next.
     reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
     accountIdOf: (record) => slackAppAccountId(record),
+    accountText: slackAppAccountText,
     link: "own_account",
     // A new workspace answers as the guardian's Concierge from its first
     // message (docs/adrs/channels-and-connectors-are-one-connection.md).

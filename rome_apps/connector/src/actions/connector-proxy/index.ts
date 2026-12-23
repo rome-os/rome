@@ -196,10 +196,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           query: { ...Object.fromEntries(url.searchParams), ...query },
         });
         if ("refused" in call) return { status: "error", error: call.refused };
-        const result = await deps.appContext.runAction("system:call_account_tool", {
-          service: SLACK_TOOLKIT,
-          ...call,
-        });
+        const result = await deps.appContext.runAction(`${SLACK_TOOLKIT}:${call.tool}`, call.args);
         if (result.status !== "ok") return result;
         const data = { ok: true, ...(result.data as Record<string, unknown>) };
         return { status: "ok", data: { status: 200, data, headers: {} } };

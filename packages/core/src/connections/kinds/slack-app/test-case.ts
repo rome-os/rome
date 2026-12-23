@@ -29,7 +29,7 @@ export const slackCase: ServiceCase = {
     return {
       credential: { material: { teamId, botUserId, depositKey: "key" }, expiresAt: "never" },
       profile: { teamId, botUserId, workspaceName },
-      name: `Rome (${which})`,
+      name: `${workspaceName} (${teamId})`,
     };
   },
   id: "slack",

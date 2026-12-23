@@ -38,11 +38,7 @@ describe("connector_proxy for Slack", () => {
       body: { channel: "D1", text: "hi" },
     });
 
-    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "slack",
-      tool: "send_message",
-      args: { channel: "D1", text: "hi" },
-    });
+    expect(runAction).toHaveBeenCalledWith("slack:send_message", { channel: "D1", text: "hi" });
     expect(result).toEqual({
       status: "ok",
       data: {
@@ -62,10 +58,7 @@ describe("connector_proxy for Slack", () => {
       query: { channel: "D1" },
     });
 
-    expect(runAction).toHaveBeenCalledWith(
-      "system:call_account_tool",
-      expect.objectContaining({ args: { channel: "D1", limit: 5 } }),
-    );
+    expect(runAction).toHaveBeenCalledWith("slack:read_channel", { channel: "D1", limit: 5 });
   });
 
   it("answers a failed call in the tool's own words", async () => {

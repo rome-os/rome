@@ -677,6 +677,20 @@ describe("the Slack app's channels in chat settings", () => {
   });
 });
 
+describe("a Slack workspace as a call names it", () => {
+  const { accountText } = descriptor();
+
+  it("tells two workspaces of one name apart", () => {
+    const named = (teamId: string) =>
+      accountText!({ teamId, botUserId: "U_BOT", workspaceName: "Acme" });
+    expect([named("T_A"), named("T_B")]).toEqual(["Acme (T_A)", "Acme (T_B)"]);
+  });
+
+  it("is the workspace's id when Slack gave no name", () => {
+    expect(accountText!({ teamId: "T_A", botUserId: "U_BOT" })).toBe("T_A");
+  });
+});
+
 describe("disconnecting the Slack app in Rome (R8)", () => {
   const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
     Effect.runPromise(
