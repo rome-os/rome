@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as createSocketServer } from "node:net";
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { Effect, Fiber } from "effect";
 import { exchange, type HttpCall, neverSent } from "./http-call.js";
@@ -41,6 +41,24 @@ it.each<Record<string, string>>([
   const error = await outcome({ path: "/", method: "POST", body: {}, headers });
   expect(error).toMatchObject({ _tag: "NotSent", cause: expect.any(Error) });
   expect(received).toEqual([]);
+});
+
+it("a server that does not speak TLS never got the request", async () => {
+  url.protocol = "https:";
+  expect(await outcome({ path: "/", method: "POST", body: {} })).toMatchObject({ _tag: "NotSent" });
+  expect(received).toEqual([]);
+});
+
+it.each([
+  ["https:", "NotSent"],
+  // The request went out, so what cut the connection may have come after it ran.
+  ["http:", "NoAnswer"],
+])("a connection the server closes at its first bytes, over %s, is %s", async (protocol, tag) => {
+  const closing = createSocketServer((socket) => socket.once("data", () => socket.end()));
+  await new Promise<void>((resolve) => closing.listen(0, "127.0.0.1", resolve));
+  url = new URL(`${protocol}//127.0.0.1:${(closing.address() as AddressInfo).port}/`);
+  expect((await outcome({ path: "/", method: "POST", body: {} }))._tag).toBe(tag);
+  closing.close();
 });
 
 it("a service that took the request and gave no answer may have run it", async () => {

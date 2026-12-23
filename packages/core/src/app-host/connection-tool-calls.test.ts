@@ -1,5 +1,7 @@
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { afterEach, expect, it, rs } from "@rstest/core";
+import type { ActionSubprocessRunner } from "../apps/actions/action-subprocess.js";
+import type { ActionWorkerPayload } from "../apps/actions/worker-protocol.js";
 import { AsyncResource } from "node:async_hooks";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import {
@@ -359,7 +361,10 @@ it("a worker reaches an account's tool while the account is connected, by its na
         service: { tools: () => [tool] },
       }),
     } as unknown as ConnectionRegistry,
-    names: { all: () => new Map([["shopify-1", "shopify"]]) },
+    names: {
+      all: () => new Map([["shopify-1", "shopify"]]),
+      platformOf: (prefix) => (prefix === "shopify" ? "shopify" : undefined),
+    },
     claimApproval: async () => false,
     offersCard: () => true,
   });
@@ -372,7 +377,18 @@ it("a worker reaches an account's tool while the account is connected, by its na
     ),
   );
   const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
-  rome = await createTestRome({ engine: { findAction: (name) => findConnectorTool(name, call) } });
+  const detached: string[] = [];
+  const dispatch = async ({ actionName, context }: ActionWorkerPayload) => {
+    detached.push(actionName);
+    return { executionId: context.executionId! };
+  };
+  rome = await createTestRome({
+    engine: {
+      findAction: (name) => findConnectorTool(name, call),
+      processRole: "worker",
+      actionSubprocessRunner: { dispatch } as unknown as ActionSubprocessRunner,
+    },
+  });
   registerConnectionToolProxies(rome.actionRegistry, call);
 
   const args = { path: "/x" };
@@ -383,8 +399,15 @@ it("a worker reaches an account's tool while the account is connected, by its na
   expect(callTool).toHaveBeenCalledTimes(2);
   expect(callTool).toHaveBeenCalledWith("call", args);
 
+  // Main runs a detached call.
+  await rome.actionEngine.dispatch("shopify:call", args);
+  expect(detached).toEqual(["shopify:call"]);
+
   connected = false;
-  await expect(rome.actionEngine.run("shopify:call", args)).rejects.toThrow("not found");
+  expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("shopify_not_connected"),
+  });
   expect(await rome.actionEngine.run(ACCOUNT_TOOL_ACTION, byService)).toMatchObject({
     status: "error",
     error: expect.stringContaining("shopify_not_connected"),
