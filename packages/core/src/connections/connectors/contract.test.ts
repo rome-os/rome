@@ -17,6 +17,7 @@ import {
   registerAccountToolCall,
 } from "./connectors.js";
 import { currentCallOf } from "./old-calls.js";
+import { platformOf } from "../platform.js";
 import { hashArgs } from "../../apps/actions/replay.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 import { CredentialRejected } from "../errors.js";
@@ -29,6 +30,7 @@ const errorOf = (result: unknown) => (result as { error: string }).error;
 describe.each(
   SERVICE_CASES.map((service) => ({ kind: service.descriptor().connectionKind, service })),
 )("$kind", ({ kind, service }) => {
+  const platform = platformOf(kind);
   const { call } = service;
   let asked: { url: URL; headers: Headers }[] = [];
   let answer: () => Response;
@@ -92,7 +94,7 @@ describe.each(
     const run = async (prefix: string) =>
       (await actions.get(`${prefix}:${call.tool}`)?.execute(call.args, {} as never)) ?? "no tool";
     const byService = (account?: string) =>
-      connectors.callOf({ service: kind, ...(account ? { account } : {}), ...call });
+      connectors.callOf({ service: platform, ...(account ? { account } : {}), ...call });
     const prefixes = () => connectors.accounts().map(({ prefix }) => prefix);
     return {
       start,
@@ -200,7 +202,7 @@ describe.each(
     const args = { ...call.args, __triggerPayload: { at: "now" } };
     const action = connected.actions.get(`${name}:${call.tool}`)!;
     expect(await action.execute(args, {} as never)).toMatchObject({ status: "ok" });
-    const byService = { service: kind, ...call, __triggerPayload: { at: "now" } };
+    const byService = { service: platform, ...call, __triggerPayload: { at: "now" } };
     expect(
       await connected.actions.get(ACCOUNT_TOOL_ACTION)!.execute(byService, {} as never),
     ).toMatchObject({ status: "ok" });
@@ -275,11 +277,15 @@ describe.each(
     const { connect, registry, connectors, prefixes } = rome();
     const current = () => currentCallOf(registry, connectors, saved.name, saved.args);
     // Not connected: it goes by service, which says what to connect.
-    expect(current()).toMatchObject({
+    const waiting = current()!;
+    expect(waiting).toMatchObject({
       actionName: ACCOUNT_TOOL_ACTION,
-      args: { service: kind, ...now },
+      args: { service: platform, ...now },
     });
+    const again = () => currentCallOf(registry, connectors, waiting.actionName, waiting.args);
+    expect(again()).toBeNull();
     await connect("first");
+    expect(again()).toEqual(current());
     expect(current()).toEqual({ actionName: `${prefixes()[0]}:${now.tool}`, args: now.args });
     expect(currentCallOf(registry, connectors, "system:other", {})).toBeNull();
   });
@@ -306,7 +312,7 @@ describe.each(
       expect(without).toContain("no unused guardian approval");
       expect(without).toContain(untouched);
       // By service it is never run: the approval names the account's own action.
-      const byService = await connectors.callOf({ service: kind, tool, args });
+      const byService = await connectors.callOf({ service: platform, tool, args });
       expect(errorOf(byService)).toContain(name);
       // A call its schema refuses spends no approval.
       expect(errorOf(await approved(invalid))).toContain(untouched);
