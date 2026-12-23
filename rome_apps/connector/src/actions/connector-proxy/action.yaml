@@ -46,8 +46,8 @@ description: |
   on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
   /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
   /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
-  or labels mail, and has no drafts. The connected account has tools of its
-  own, named after it, such as gmail:read, gmail:download and gmail:send.
+  or labels mail, and has no drafts. It has tools of its own: gmail:read,
+  gmail:download and gmail:send, which take the account beside the arguments.
   Download attachments and send mail only with those: every exact message
   requires the guardian's approval card. A read or send that answers
   connection_required says how to connect or reconnect Gmail: follow it.

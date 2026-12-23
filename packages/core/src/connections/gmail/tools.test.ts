@@ -96,7 +96,7 @@ describe("Gmail tools", () => {
     const path = "/gmail/v1/users/me/messages/m1";
     for (const [args, reason] of [
       [{ path: "/gmail/v1/users/me/settings" }, "must be /gmail/v1/users/me/profile"],
-      [{ path, method: "POST" }, "Send with this account's send tool"],
+      [{ path, method: "POST" }, "Send with gmail:send"],
       [{ path, query: { metadataHeaders: [1, 2] } }, "args/query/metadataHeaders"],
       [{ path, query: { format: ["metadata", "full"] } }, "args/query/format"],
       [{ path, query: { access_token: "x" } }, "args/query"],
