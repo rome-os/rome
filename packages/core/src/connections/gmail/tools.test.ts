@@ -158,6 +158,27 @@ describe("Gmail tools", () => {
     expect(account.connectors.callMs("gmail:send")).toBeGreaterThan(180_000);
   });
 
+  it("sends neither of two sends at once whose cards showed another address", async () => {
+    await connect();
+    fetch.mockImplementation(async () => Response.json({ emailAddress: "renamed@example.com" }));
+    const both = [account.approved("send", message), account.approved("send", message)];
+    for (const result of await Promise.all(both))
+      expect(errorOf(result)).toContain("Nothing was sent.");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a saved send that names only an address with that address", async () => {
+    await connect();
+    const { accounts, connectors } = account;
+    const saved = (from: string) =>
+      currentCallOf(accounts, connectors, "core:gmail_send", { from, ...message })!;
+    expect(saved("Guardian@Example.com")).toEqual({ actionName: "gmail:send", args: message });
+    const other = saved("other@example.com");
+    expect(other.actionName).toBe(ACCOUNT_TOOL_ACTION);
+    expect(errorOf(await connectors.callOf(other.args as never))).toContain("other@example.com");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     await connect();
     const { accounts, connectors, connection } = account;

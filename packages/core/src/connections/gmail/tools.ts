@@ -139,6 +139,8 @@ const sameAddress = (address: string) =>
   address.toLowerCase().replace(/@googlemail\.com$/, "@gmail.com");
 
 const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailMessage) {
+  // Read first: another send may correct the address while this one waits.
+  const recorded = mailbox.address;
   // No answer here leaves nothing unknown: the message has not gone yet.
   const profile = yield* mailbox
     .read("/gmail/v1/users/me/profile")
@@ -155,8 +157,7 @@ const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailM
       `Gmail did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
   // The card showed the address Rome has, and Google can rename an account.
-  if (sameAddress(from) !== sameAddress(mailbox.address ?? "")) {
-    const recorded = mailbox.address;
+  if (sameAddress(from) !== sameAddress(recorded ?? "")) {
     mailbox.correct(from);
     return toolError(
       `Gmail sends from ${from}, and the approval card ${recorded ? `said ${recorded}` : "did not say so"}. ${NOTHING_SENT} Rome has corrected the address. Call this tool again: it asks for a new approval, with the right sender.`,
