@@ -159,6 +159,13 @@
         "all": "No service matches “{{query}}”."
       }
     },
+    "addByUrl": {
+      "title": "Add by URL",
+      "connect": "Connect by URL",
+      "label": "URL",
+      "help": "The MCP server URL from the service's help pages.",
+      "signInAs": "Sign in to the same account as before: {{account}}"
+    },
     "composioServices": {
       "more": "More services",
       "fewer": "Fewer services"

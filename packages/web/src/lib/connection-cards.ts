@@ -96,7 +96,13 @@ export interface ConnectionCard {
 /** Whether a kind's detail lists its accounts, each with its own fix and
  *  Disconnect, rather than showing the one account's own detail. */
 export function listsAccounts(kind: Kind): boolean {
-  return kind.origin === "composio" || kind.accounts.length > 1;
+  return !accountsHavePages(kind) || kind.accounts.length > 1;
+}
+
+/** Whether each account of a kind has a detail of its own (agent, chat rules).
+ *  A service through Composio, or one added by its address, has only the list. */
+export function accountsHavePages(kind: Kind): boolean {
+  return kind.origin === "rome" && kind.host === undefined;
 }
 
 /** What a route opens: a kind, or one account of a kind that lists several. */
@@ -127,7 +133,8 @@ export function resolveRoute(
   const id = connection?.id ?? route;
   for (const kind of kinds) {
     const account = kind.accounts.find((entry) => entry.id === id);
-    if (account) return { kind, account: listsAccounts(kind) ? account : null };
+    if (account)
+      return { kind, account: accountsHavePages(kind) && listsAccounts(kind) ? account : null };
     if ((kind.otherWays ?? []).some((way) => way.accounts.some((entry) => entry.id === id))) {
       return { kind, account: null };
     }

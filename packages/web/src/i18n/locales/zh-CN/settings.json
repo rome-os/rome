@@ -159,6 +159,13 @@
         "all": "没有与“{{query}}”匹配的服务。"
       }
     },
+    "addByUrl": {
+      "title": "用网址添加",
+      "connect": "用网址连接",
+      "label": "网址",
+      "help": "服务的帮助文档里给出的 MCP 服务器网址。",
+      "signInAs": "登录时请选原来的账号：{{account}}"
+    },
     "composioServices": {
       "more": "更多服务",
       "fewer": "收起"
