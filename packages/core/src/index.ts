@@ -307,7 +307,7 @@ import {
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
-import { callConnectionTool, registerConnectionTools } from "./connections/tool.js";
+import { registerConnectionTools } from "./connections/tool.js";
 import {
   Connectors,
   nameConnector,
@@ -327,7 +327,6 @@ import {
   createGithubAppWatches,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/watch.js";
-import { GITHUB_CALL_TOOL } from "./connections/github/actions.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import {
   createGithubWatch,
@@ -2282,7 +2281,7 @@ async function main() {
   const githubWatch = createGithubWatch({
     store: githubWebhooks,
     app: githubAppWatches,
-    callGithub: (call) => callConnectionTool(GITHUB_CALL_TOOL, connectionRegistry, call),
+    callGithub: (args) => connectors.callOf({ service: "github", tool: "call", args }),
     async hookUrls() {
       const mailbox = await relayDepositUrl();
       const origin = getConfiguredInstanceOrigin();

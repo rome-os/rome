@@ -20,7 +20,7 @@
 
 import { Effect } from "effect";
 import { z } from "zod";
-import { createGithubActor } from "../github/api.js";
+import { github } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
 import type { Service } from "../service.js";
@@ -255,8 +255,8 @@ const PROVIDERS: Record<
   | ((signIn: Pick<Service, "connect" | "renew">) => Service)
   | NonNullable<ConnectionDescriptor["capabilities"]["actor"]>
 > = {
-  github: { build: createGithubActor },
-  github_app: { build: createGithubActor },
+  github,
+  github_app: github,
   google: {
     build: createGmailActor,
     pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },

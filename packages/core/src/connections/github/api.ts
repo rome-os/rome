@@ -1,56 +1,72 @@
-import { z } from "zod";
-import { type HttpCall, httpCallSchema, type HttpResponse, sendHttpCall } from "../http-call.js";
-import { promised } from "../promised.js";
-import type { Actor, Credential } from "../types.js";
+import { Effect } from "effect";
+import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
+import { CredentialRejected } from "../errors.js";
+import { exchange, type HttpCall, type HttpResponse, httpCallSchema } from "../http-call.js";
+import type { Service } from "../service.js";
 
-// Under the 65 seconds an action worker waits for main.
+// Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
 const REQUEST_TIMEOUT_MS = 60_000;
 
 /** Where a call goes, or why it may not: GitHub's token goes only to github.com
  *  and its subdomains. */
-export function githubEndpoint(
-  call: HttpCall,
-): { ok: true; url: URL } | { ok: false; error: string } {
-  if (!call.path.startsWith("/"))
-    return { ok: false, error: `path must begin with "/"; got "${call.path}".` };
-  const host = call.host ?? "api.github.com";
-  const text = `https://${host}${call.path}`;
-  if (!URL.canParse(text)) return { ok: false, error: `"${text}" is not a valid URL.` };
+function endpointOf({ path, host = "api.github.com" }: HttpCall): URL | string {
+  if (!path.startsWith("/")) return `path must begin with "/"; got "${path}".`;
+  const text = `https://${host}${path}`;
+  if (!URL.canParse(text)) return `"${text}" is not a valid URL.`;
   const url = new URL(text);
-  if (url.hostname !== "github.com" && !url.hostname.endsWith(".github.com"))
-    return { ok: false, error: `"${url.hostname}" is not a GitHub host.` };
-  return { ok: true, url };
+  return url.hostname === "github.com" || url.hostname.endsWith(".github.com")
+    ? url
+    : `"${url.hostname}" is not a GitHub host.`;
 }
 
-/** The Actor of both GitHub connections, whose tokens act for the same user. */
-export function createGithubActor(credential: Credential): Actor {
-  const request = async (call: HttpCall): Promise<HttpResponse> => {
-    const endpoint = githubEndpoint(call);
-    if (!endpoint.ok) throw new Error(endpoint.error);
-    const token = credential.material.accessToken?.trim();
-    if (!token) throw new Error("GitHub access token is unavailable.");
-    return sendHttpCall(endpoint.url, call, {
+/** Whether GitHub refused the token itself. Its other 401s are about the
+ *  endpoint, such as one that takes only an app's own JSON web token, and say
+ *  nothing of the connection. */
+const refusesToken = ({ status, data }: HttpResponse) =>
+  status === 401 && (data as { message?: unknown } | null)?.message === "Bad credentials";
+
+const call = defineTool({
+  name: "call",
+  description:
+    "Call GitHub's REST or GraphQL API as this account. path is the endpoint, such as /user/repos, and host defaults to api.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status.",
+  annotations: { readOnlyHint: false },
+  // A webhook's body carries its signing secret.
+  rome: { secretArgs: ["body"] },
+  input: httpCallSchema,
+  run: Effect.fnUntraced(function* (token: string, input) {
+    if (!token) return toolError("The GitHub connection has no token. Reconnect GitHub.");
+    const url = endpointOf(input);
+    if (typeof url === "string") return toolError(`Refusing to proxy: ${url}`);
+    const answer = yield* exchange(url, input, {
       defaults: {
-        Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "rome-connector",
       },
+      // A caller's own would make the call as another account.
+      fixed: { Authorization: `Bearer ${token}` },
       timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-  };
-  return {
-    operations: () => [
-      {
-        name: "call",
-        description: "Call GitHub's REST or GraphQL API.",
-        inputSchema: z.toJSONSchema(httpCallSchema),
-      },
-    ],
-    invoke: ({ operation, input }) =>
-      promised(async () => {
-        if (operation === "call") return request(httpCallSchema.parse(input));
-        throw new Error("Unsupported GitHub operation.");
-      }),
-  };
-}
+    }).pipe(Effect.catchTag("NotSent", ({ message }) => Effect.succeed({ notSent: message })));
+    if ("notSent" in answer)
+      return toolError(`The call was not sent to GitHub: ${answer.notSent}.`);
+    if (refusesToken(answer))
+      return yield* Effect.fail(
+        new CredentialRejected({ cause: new Error(JSON.stringify(answer.data)) }),
+      );
+    return toolData(answer);
+  }),
+});
+
+const tools = [call];
+
+/** Both GitHub connections: the whole account, and by repository. Their tokens
+ *  act for the same user. */
+export const github = (signIn: Pick<Service, "connect" | "renew">): Service => ({
+  ...signIn,
+  tools: () => tools,
+  events: [],
+  open: (_account, { material }) => ({
+    callTool: callerOf(tools, material.accessToken?.trim() ?? ""),
+    close: Effect.void,
+  }),
+});

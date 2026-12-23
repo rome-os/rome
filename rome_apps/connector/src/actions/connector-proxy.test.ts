@@ -235,7 +235,7 @@ describe("connector_proxy response mapping", () => {
   it("hands a GitHub call to core, and answers as before", async () => {
     runAction.mockResolvedValueOnce({
       status: "ok",
-      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" }, connectionId: "c1" },
+      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" } },
     });
     const result = await run({
       toolkit: "github",
@@ -243,11 +243,10 @@ describe("connector_proxy response mapping", () => {
       method: "GET",
       query: { page: 2 },
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_github", {
-      path: "/user",
-      method: "GET",
-      host: "api.github.com",
-      query: { page: 2 },
+    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
+      service: "github",
+      tool: "call",
+      args: { path: "/user", method: "GET", host: "api.github.com", query: { page: 2 } },
     });
     expect(result).toEqual({
       status: "ok",

@@ -187,8 +187,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // Calls a connected account's tool (connections/connectors). Only main holds
   // the credentials.
   "system:call_account_tool",
-  // The GitHub action (connections/github). Only main calls GitHub with its connection.
-  "system:call_github",
   // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
