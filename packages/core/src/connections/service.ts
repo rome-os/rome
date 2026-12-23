@@ -24,7 +24,7 @@ export interface Service {
   /** What can happen in an account. */
   readonly events: readonly ServiceEventType[];
   /** Opens an account with the credential it uses until it is closed. */
-  open(account: AccountRecord, credential: Credential): AccountSession;
+  open(account: AccountRecord, credential: Credential, host: SessionHost): AccountSession;
 }
 
 /** One open account. A renewed credential opens another. */
@@ -47,6 +47,12 @@ export interface AccountRecord {
   readonly connectionId: ConnectionId;
   /** Nothing secret. The service alone reads its fields. */
   readonly profile: ProfileRecord;
+}
+
+/** What an open account tells Rome. */
+export interface SessionHost {
+  /** The service says something new of the account, such as other tools. */
+  saveProfile(profile: ProfileRecord): void;
 }
 
 /** The request left Rome and nothing came back: it may have been carried out.
