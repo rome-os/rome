@@ -67,9 +67,9 @@ import Testing
         let backend = FakeBackend()
         let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: backend)
         for pick in ["a", "b", "c"] { store.pickModel(pick) }
-        #expect(store.pickingModel == "c")
+        #expect(store.pickingModel == "c" && !store.mayBeDropped)
         try await until { store.pickingModel == nil }
-        #expect(backend.modelsSet == ["c"])
+        #expect(backend.modelsSet == ["c"] && store.mayBeDropped)
         #expect(store.chatSession?.pinnedModel?.selection == "c")
         // One made while another is on its way goes after it.
         backend.duringSetModel = { backend.duringSetModel = nil; store.pickModel("auto") }

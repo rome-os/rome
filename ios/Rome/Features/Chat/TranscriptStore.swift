@@ -379,11 +379,11 @@ final class TranscriptStore {
     }
 
     /// Nothing would be lost if the workspace let go of this store: no
-    /// screen runs it, no send of the guardian's is held or on its way, and
+    /// screen runs it, no send or model pick is held or on its way, and
     /// no share is open. Reopened, the chat loads again (a topic chat from
     /// the copy kept on disk first).
     var mayBeDropped: Bool {
-        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty
+        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty && pickingModel == nil
             && !share.isSelecting && !share.coversChat && !share.creating
     }
 
