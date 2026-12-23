@@ -148,7 +148,7 @@ async function answerTo(
     redirect,
     // An interrupt, such as a renewed credential, ends a read. Any other call may
     // be a write, so once sent it finishes.
-    signal: reads && interrupted ? AbortSignal.any([interrupted, timeout]) : timeout,
+    signal: reads ? AbortSignal.any([interrupted, timeout]) : timeout,
   });
   const text = await response.text();
   let data: unknown = text;
