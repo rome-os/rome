@@ -7,7 +7,7 @@ import type { ApiDeps } from "../deps.js";
 import { stripInternalHeaders } from "../../relay/protocol.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
-import { GITHUB_EVENT_HEADER } from "../../connections/github/watch.js";
+import { GITHUB_EVENT_HEADER } from "../../connections/github/events.js";
 import type { MailboxAnswer } from "../../connections/mailbox.js";
 
 type AppApiEnv = Record<string, never>;
@@ -153,8 +153,8 @@ export function appApiPublicRoutes(deps: ApiDeps): Hono<AppApiEnv> {
   const dispatcher = buildDispatcher(deps);
 
   app.post(DIRECT_GITHUB_PATH, async (c, next) => {
-    if (!deps.githubWatch || !c.req.header(GITHUB_EVENT_HEADER)) return next();
-    const answer = await deps.githubWatch.receive({
+    if (!deps.githubFormerUrls || !c.req.header(GITHUB_EVENT_HEADER)) return next();
+    const answer = await deps.githubFormerUrls.receive({
       path: [],
       headers: c.req.header(),
       body: new Uint8Array(await c.req.arrayBuffer()),

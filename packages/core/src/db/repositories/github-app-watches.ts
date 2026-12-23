@@ -1,39 +1,32 @@
-import { and, eq } from "drizzle-orm";
-import type { GithubAppWatch, GithubAppWatchStore } from "../../connections/github-app/watch.js";
+import { eq } from "drizzle-orm";
+import { EVERY_EVENT } from "../../connections/github/events.js";
+import { actionSubscriptionId } from "../../connections/github/subscriptions.js";
 import type { DrizzleDb } from "../index.js";
-import { watchState } from "../schema.js";
+import { eventSubscriptions, watchState } from "../schema.js";
 
-const kind = "github_app";
-const github = eq(watchState.kind, kind);
-const keyOf = (repo: string) => repo.toLowerCase();
-const byRepo = (repo: string) => and(github, eq(watchState.key, keyOf(repo)));
-
-export class GithubAppWatches implements GithubAppWatchStore {
-  constructor(private readonly db: DrizzleDb) {}
-
-  keys(): string[] {
-    return this.db
-      .select({ key: watchState.key })
-      .from(watchState)
-      .where(github)
-      .all()
-      .map((row) => row.key);
-  }
-
-  get(repo: string): GithubAppWatch | undefined {
-    return this.db.select({ value: watchState.value }).from(watchState).where(byRepo(repo)).get()
-      ?.value as GithubAppWatch | undefined;
-  }
-
-  put(watch: GithubAppWatch): void {
-    this.db
-      .insert(watchState)
-      .values({ kind, key: keyOf(watch.repo), value: watch })
-      .onConflictDoUpdate({ target: [watchState.kind, watchState.key], set: { value: watch } })
-      .run();
-  }
-
-  remove(repo: string): void {
-    this.db.delete(watchState).where(byRepo(repo)).run();
-  }
+/**
+ * Makes a subscription for `account` of each repository that an older Rome followed through
+ * Rome's GitHub App, once: the older record goes in the same transaction. A follow brought
+ * every event of its repository, so the subscription does too. It is one `github_subscribe`
+ * can end, as the older record does not say who made it.
+ */
+export function adoptGithubAppWatches(db: DrizzleDb, account: string): void {
+  const older = eq(watchState.kind, "github_app");
+  db.transaction((tx) => {
+    for (const { key, value } of tx.select().from(watchState).where(older).all()) {
+      const { repo } = value as { repo?: unknown };
+      const target = { repo: typeof repo === "string" ? repo : key };
+      tx.insert(eventSubscriptions)
+        .values({
+          id: actionSubscriptionId(target, EVERY_EVENT),
+          service: "github",
+          account,
+          event: EVERY_EVENT,
+          args: target,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+    tx.delete(watchState).where(older).run();
+  });
 }

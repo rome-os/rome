@@ -3,12 +3,12 @@ name: connector_github_subscribe
 type: custom
 description: |
   Subscribe to GitHub repository or organization events so they flow onto Rome's
-  event bus — Rome's own GitHub webhook, no Composio. Registers a webhook on the
-  repo (`owner/name`) or org using the guardian's GitHub connection, pointing at
-  the relay deposit URL, and returns the `topics` a routine's event-bus
-  trigger binds to (one `provider:event:github.<event>` per requested event).
-  Pass exactly one of `repo` or `org`, plus the `events` to deliver (e.g.
-  ['push', 'pull_request', 'issues'], or ['*'] for all). This is the GitHub
+  event bus, through the guardian's GitHub connection and no Composio. Returns
+  the `topics` a routine's event-bus trigger binds to (one
+  `provider:event:github.<event>` per requested event).
+  Pass exactly one of `repo` (`owner/name`) or `org`, plus the `events` to
+  deliver (e.g. ['push', 'pull_request', 'issues'], or ['*'] for all). When one
+  event is refused, the error says which others were subscribed to. This is the GitHub
   equivalent of connector:connector_event_subscribe — use it instead of connector:connector_event_subscribe
   for GitHub. Requires GitHub connected in Settings → Connections and a relay
   mailbox. Fails closed: not connected, missing relay mailbox, or a GitHub API

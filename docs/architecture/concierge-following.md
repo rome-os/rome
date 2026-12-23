@@ -30,7 +30,7 @@ flowchart TD
         MailWatch["Mail watch<br/><i>verifies, reads what is new</i>"]
         Pull["Pull<br/><i>reads one mail</i>"]
     end
-    GitHubWatch["GitHub watch<br/><i>in core, verifies</i>"]
+    GitHubWatch["GitHub connection<br/><i>in core, verifies</i>"]
     subgraph Conn["Connection: connector app"]
         Ingest["Ingest<br/><i>verifies, dedupes</i>"]
     end

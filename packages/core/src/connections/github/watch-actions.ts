@@ -3,8 +3,8 @@
 
 import { z } from "zod";
 import type { ActionRegistry, ActionResult } from "../../apps/actions/types.js";
-import type { GithubWatch } from "./watch.js";
-import type { GithubTarget } from "./webhooks.js";
+import type { GithubTarget } from "./events.js";
+import type { GithubSubscriptions } from "./subscriptions.js";
 
 export const GITHUB_SUBSCRIBE_ACTION = "core:github_subscribe";
 export const GITHUB_UNSUBSCRIBE_ACTION = "core:github_unsubscribe";
@@ -29,11 +29,11 @@ const unsubscribeSchema = z.object(target).refine(...oneTarget);
 const targetOf = ({ repo, org }: { repo?: string; org?: string }): GithubTarget =>
   repo ? { repo } : { org: org as string };
 
-/** Registers both actions. In a worker, `run` hands each call to main, which alone holds the watch. */
+/** Registers both actions. In a worker, `run` hands each call to main, which alone holds the GitHub connection. */
 export function registerGithubWatchActions(
   actions: Pick<ActionRegistry, "register">,
   run:
-    | Pick<GithubWatch, "subscribe" | "unsubscribe">
+    | Pick<GithubSubscriptions, "subscribe" | "unsubscribe">
     | ((name: string, args: Record<string, unknown>) => Promise<ActionResult>),
 ): void {
   const register = <Schema extends z.ZodType>(
@@ -41,7 +41,7 @@ export function registerGithubWatchActions(
     description: string,
     schema: Schema,
     execute: (
-      watch: Pick<GithubWatch, "subscribe" | "unsubscribe">,
+      github: Pick<GithubSubscriptions, "subscribe" | "unsubscribe">,
       input: z.infer<Schema>,
     ) => Promise<ActionResult>,
   ) =>
@@ -71,12 +71,12 @@ export function registerGithubWatchActions(
     GITHUB_SUBSCRIBE_ACTION,
     "Have a GitHub repository's or organization's events reach Rome's event bus.",
     subscribeSchema,
-    (watch, input) => watch.subscribe(targetOf(input), input.events),
+    (github, input) => github.subscribe(targetOf(input), input.events),
   );
   register(
     GITHUB_UNSUBSCRIBE_ACTION,
-    "Stop a GitHub repository's or organization's events.",
+    "End what core:github_subscribe subscribed to of a GitHub repository or organization. What others in Rome subscribed to goes on.",
     unsubscribeSchema,
-    (watch, input) => watch.unsubscribe(targetOf(input)),
+    (github, input) => github.unsubscribe(targetOf(input)),
   );
 }
