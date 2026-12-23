@@ -3699,7 +3699,7 @@ async function main() {
       githubAppInstall: readGithubAppInstall,
       githubWatch,
       // The pages shared with Notion, on its card in Settings only.
-      notionPages: notionPages(),
+      notionPages: notionPages(connectors),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       connectionSources: [composioSource(composioConnections)],
     };

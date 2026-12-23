@@ -371,7 +371,7 @@ export interface ApiDeps {
   /** The pages shared with a working Notion connection, shown on its view
    *  in Settings. Agents read Notion themselves, so only the dashboard's
    *  list is given it. */
-  notionPages?: (connection: { id: string; act: Act | null }) => Promise<NotionPages | null>;
+  notionPages?: (connection: { id: string }) => Promise<NotionPages | null>;
   /** The card for a link in a chat, shown while the pointer rests on it. */
   linkPreviews?: LinkPreviews;
   /** Connections kept outside Connections, such as Composio's, listed
