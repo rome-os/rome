@@ -320,6 +320,8 @@ describe("ConciergeQuickBar", () => {
     show();
     const again = await openChat(user);
     expect(again.value).toBe("");
+    // The rename did not wait, so it cannot land on one made elsewhere since.
+    expect(server.name).toBe("Lisbon");
     release();
     await waitFor(() => expect(again.value).toBe("Lisbon"));
     await user.clear(again);

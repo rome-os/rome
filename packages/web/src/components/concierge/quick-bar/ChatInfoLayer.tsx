@@ -12,18 +12,26 @@ import { folderInput, isSettingsConflict, WorkingFoldersField } from "../ChatSet
 
 type FolderEdit = (current: WorkingFolder[]) => WorkingFolder[];
 
-/**
- * Each chat's saves still running. They run one after another, each on what the
- * one before it stored, also when the layer or the chat was left and opened again.
- */
-const savesOf = new Map<string, Promise<void>>();
+type SaveOf = "name" | "folders";
 
-function queueSave(chatId: string, save: () => Promise<void>) {
-  const queued = (savesOf.get(chatId) ?? Promise.resolve()).then(save).finally(() => {
-    if (savesOf.get(chatId) === queued) savesOf.delete(chatId);
+/**
+ * Each chat's saves still running, also after the layer or the chat was left.
+ * A folder edit waits for the one before it, whose list it builds on. A name
+ * waits only for another name, so no rename is held back until after one made
+ * somewhere else.
+ */
+const running = new Map<string, Promise<void>>();
+
+function queueSave(chatId: string, of: SaveOf, save: () => Promise<void>) {
+  const key = `${of}:${chatId}`;
+  const queued = (running.get(key) ?? Promise.resolve()).then(save).finally(() => {
+    if (running.get(key) === queued) running.delete(key);
   });
-  savesOf.set(chatId, queued);
+  running.set(key, queued);
 }
+
+const savesDone = (chatId: string) =>
+  Promise.all([running.get(`name:${chatId}`), running.get(`folders:${chatId}`)]);
 
 /** How often one folder edit is made again on a list someone else keeps changing. */
 const EDIT_TRIES = 3;
@@ -43,12 +51,18 @@ export function ChatInfoLayer({
 }) {
   const { t } = useTranslation("chat");
   const nameId = useId();
-  // What the server last answered.
+  // What the server last answered, each save's answer for what it saved.
   const [settings, setSettings] = useState<ConciergeChatSettings | null>(null);
   const stored = useRef<ConciergeChatSettings | null>(null);
-  const showStored = useCallback((answer: ConciergeChatSettings) => {
-    stored.current = answer;
-    setSettings(answer);
+  const showStored = useCallback((read: ConciergeChatSettings, saved?: SaveOf) => {
+    const before = stored.current;
+    stored.current =
+      !saved || !before
+        ? read
+        : saved === "name"
+          ? { ...before, name: read.name }
+          : { ...before, workingFolders: read.workingFolders };
+    setSettings(stored.current);
   }, []);
   const [name, setName] = useState("");
   // Folder edits not stored yet. The list shows them made on the stored one, so
@@ -69,7 +83,7 @@ export function ChatInfoLayer({
 
   useEffect(() => {
     let cancelled = false;
-    (savesOf.get(chatId) ?? Promise.resolve())
+    savesDone(chatId)
       .then(() => getChatSettings(chatId))
       .then(
         (read) => {
@@ -87,11 +101,11 @@ export function ChatInfoLayer({
     };
   }, [chatId, t, showStored]);
 
-  /** Runs `store` after the saves before it, and shows how it went. */
-  const save = (store: () => Promise<void>, onFailed?: () => void) => {
+  /** Runs `store` in its queue, and shows how it went. */
+  const save = (of: SaveOf, store: () => Promise<void>, onFailed?: () => void) => {
     setError(null);
     setSaves((current) => ({ ...current, pending: current.pending + 1 }));
-    queueSave(chatId, async () => {
+    queueSave(chatId, of, async () => {
       let saved = false;
       try {
         await store();
@@ -123,7 +137,8 @@ export function ChatInfoLayer({
     }
     askedName.current = next;
     save(
-      async () => showStored(await updateChatSettings(chatId, { name: next })),
+      "name",
+      async () => showStored(await updateChatSettings(chatId, { name: next }), "name"),
       () => {
         if (askedName.current !== next) return;
         const before = stored.current?.name ?? "";
@@ -164,19 +179,20 @@ export function ChatInfoLayer({
             workingFolders: next.map(folderInput),
             expectedWorkingFolders: before.map(folderInput),
           }),
+          "folders",
         );
         return;
       } catch (failure) {
         const conflict =
           failure instanceof ChatApiError && failure.status === 409 && isSettingsConflict(failure);
         if (!conflict || tries === EDIT_TRIES) throw failure;
-        showStored(await getChatSettings(chatId));
+        showStored(await getChatSettings(chatId), "folders");
       }
     }
   };
   const editFolders = (edit: FolderEdit) => {
     setEdits((current) => [...current, edit]);
-    save(async () => {
+    save("folders", async () => {
       try {
         await storeFolders(edit);
       } finally {
