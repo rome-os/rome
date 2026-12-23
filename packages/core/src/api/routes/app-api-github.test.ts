@@ -11,7 +11,7 @@ function setup(answer: MailboxAnswer = "taken") {
   const app = new Hono().route(
     "/api",
     appApiPublicRoutes({
-      githubWatch: { receive },
+      githubFormerUrls: { receive },
       appCatalog: { get: () => null },
     } as unknown as ApiDeps),
   );
@@ -19,7 +19,7 @@ function setup(answer: MailboxAnswer = "taken") {
 }
 const post = (headers: Record<string, string>) => ({ method: "POST", headers, body: '{"a":1}' });
 
-it("hands a delivery on this Rome's own address to the GitHub watch, whole", async () => {
+it("hands a delivery on this Rome's own address to the former GitHub URLs, whole", async () => {
   const { app, receive } = setup();
   const response = await app.request(URL, post({ "X-GitHub-Event": "push", "X-Other": "1" }));
   expect(response.status).toBe(200);

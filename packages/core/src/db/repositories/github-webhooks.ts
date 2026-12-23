@@ -1,6 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import type { GithubEventStore, OwedGithubEvent } from "../../connections/github/watch.js";
+import type { FormerGithubStore, OwedGithubEvent } from "../../connections/github/former-urls.js";
 import type { DrizzleDb } from "../index.js";
 import { watchState } from "../schema.js";
 
@@ -12,13 +11,12 @@ const row = and(eq(watchState.kind, kind), eq(watchState.key, key));
 const OWED_FOR_SECONDS = 24 * 60 * 60;
 const TRIES = 5;
 
-export class GithubWebhooks implements GithubEventStore {
+export class GithubWebhooks implements FormerGithubStore {
   constructor(private readonly db: DrizzleDb) {}
 
   /**
-   * What GitHub's deliveries are signed with, or undefined before the first
-   * subscription. The one the Connector app made is taken over at the first
-   * read, so that the webhooks it is registered on keep verifying.
+   * What the webhooks of an older Rome sign with, or undefined when it made none. The one the
+   * Connector app made is taken over at the first read, so that its webhooks keep verifying.
    */
   secret(): string | undefined {
     const kept = this.db.select({ value: watchState.value }).from(watchState).where(row).get()
@@ -29,10 +27,6 @@ export class GithubWebhooks implements GithubEventStore {
       sql`SELECT value FROM connector__settings WHERE key = 'githubWebhookSecret'`,
     );
     return old && this.keep(old.value);
-  }
-
-  ensureSecret(): string {
-    return this.secret() ?? this.keep(randomBytes(32).toString("hex"));
   }
 
   /** GitHub's events that the Connector app took and had not published, oldest first. */

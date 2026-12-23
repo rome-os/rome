@@ -26,8 +26,8 @@ type Call = (
   options?: { timeoutMs: number },
 ) => Promise<ActionResult>;
 
-/** The Connector's actions run in workers, and only main holds the GitHub
- *  connection, the secret and the turns, so a worker hands each call to main. */
+/** The Connector's actions run in workers, and only main holds the
+ *  connections and their subscriptions, so a worker hands each call to main. */
 export function registerGithubWatchActionProxies(
   actions: Pick<ActionRegistry, "register">,
   call: Call = callMain,

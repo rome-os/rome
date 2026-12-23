@@ -173,8 +173,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:pull_sources",
   "core:pull_list",
   "core:pull_read",
-  // Subscribing to GitHub's events (connections/github/watch-actions.ts). Main
-  // holds the GitHub connection, the signing secret and the turns.
+  // Subscribing to GitHub's events (connections/github/watch-actions.ts). Only
+  // main holds the connections and their subscriptions.
   "core:github_subscribe",
   "core:github_unsubscribe",
   // Composio through Rome Cloud's gateway (composio/). Only main
