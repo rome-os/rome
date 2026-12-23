@@ -1,12 +1,7 @@
-import { type Ref, useEffect, useId, useRef, useState } from "react";
+import { type Ref, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { Folder, Laptop, Plus, X } from "lucide-react";
-import type {
-  ConciergeChatSettings,
-  WorkingFolder,
-  WorkingFolderInput,
-} from "@rome/api-types/concierge";
+import type { WorkingFolder, WorkingFolderInput } from "@rome/api-types/concierge";
 import { ProjectSelector } from "@/components/project-selector";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -41,12 +36,12 @@ export function isSettingsConflict(failure: ChatApiError): boolean {
 
 /**
  * A Concierge chat's working folders, with a button that adds one from the
- * folder picker (docs/domains/chats.md#working-folder). `onChange` gets the
- * whole next list. The caller saves it.
+ * folder picker (docs/domains/chats.md#working-folder). `onChange` gets an
+ * update to make to the list as it is then: a new project is added once it is
+ * made, by when the list may have changed. The caller saves it.
  */
 export function WorkingFoldersField({
   ref,
-  active,
   folders,
   loading,
   disabled,
@@ -56,13 +51,11 @@ export function WorkingFoldersField({
 }: {
   /** The Add folder button. */
   ref?: Ref<HTMLButtonElement>;
-  /** Whether the field is on screen: the places to pick are read only then. */
-  active: boolean;
   folders: WorkingFolder[];
   loading: boolean;
   disabled: boolean;
   canEdit: boolean;
-  onChange: (next: WorkingFolder[]) => void;
+  onChange: (update: (current: WorkingFolder[]) => WorkingFolder[]) => void;
   /** One folder a row at any screen width, for a narrow host. */
   singleColumn?: boolean;
 }) {
@@ -70,15 +63,12 @@ export function WorkingFoldersField({
   const headingId = useId();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const locations = useChatLocations(active);
+  const locations = useChatLocations(true);
   const creator = useProjectCreator({
     menuOpen: pickerOpen,
     onCreated: (project) => add({ kind: "project", path: project.name }),
     startOnForm: nothingToPick(locations.query.data),
   });
-  useEffect(() => {
-    if (active) setPickerOpen(false);
-  }, [active]);
 
   const projectLabel = (path: string) => {
     const project = locations.query.data?.projects.projects.find(
@@ -102,13 +92,10 @@ export function WorkingFoldersField({
           device: row.deviceName,
         });
 
-  // A new project is added once it is made, by when the list may have changed.
-  const latest = useRef(folders);
-  latest.current = folders;
   const add = (row: WorkingFolder) => {
-    if (!latest.current.some((other) => sameFolder(other, row))) {
-      onChange([...latest.current, row]);
-    }
+    onChange((current) =>
+      current.some((other) => sameFolder(other, row)) ? current : [...current, row],
+    );
     setPickerOpen(false);
     setSearch("");
   };
@@ -129,7 +116,7 @@ export function WorkingFoldersField({
           className={cn("grid grid-cols-1 gap-2", !singleColumn && "sm:grid-cols-2")}
           data-working-folders
         >
-          {folders.map((row, index) => {
+          {folders.map((row) => {
             const label = labelOf(row);
             return (
               <li
@@ -149,7 +136,9 @@ export function WorkingFoldersField({
                     size="sm"
                     label={t("chatSettings.remove", { folder: label })}
                     icon={<X aria-hidden />}
-                    onClick={() => onChange(folders.filter((_, at) => at !== index))}
+                    onClick={() =>
+                      onChange((current) => current.filter((other) => !sameFolder(other, row)))
+                    }
                   />
                 ) : null}
               </li>
@@ -213,67 +202,6 @@ export function WorkingFoldersField({
         />
         {creator.connectDialog}
       </div>
-    </section>
-  );
-}
-
-/**
- * A Concierge chat's memory file, read only, with a link to the Memory page,
- * which edits it (docs/domains/chats.md#chat-memory).
- */
-export function ChatMemoryField({
-  memory,
-  loading,
-  loaded,
-  onOpen,
-  className,
-}: {
-  memory: ConciergeChatSettings["memory"];
-  loading: boolean;
-  /** Whether the settings were read, so that no memory means none is saved. */
-  loaded: boolean;
-  /** The link to the Memory page was followed. */
-  onOpen: () => void;
-  /** On the box the memory scrolls in. */
-  className?: string;
-}) {
-  const { t } = useTranslation("chat");
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-3">
-        <h3 id={headingId} className="text-ui font-medium text-foreground">
-          {t("chatSettings.memory")}
-        </h3>
-        {memory?.content ? (
-          <Link
-            to={`/${memory.path}`}
-            onClick={onOpen}
-            className="text-aux text-primary-text hover:underline"
-          >
-            {t("chatSettings.openMemory")}
-          </Link>
-        ) : null}
-      </div>
-      {loading ? (
-        <Skeleton className="h-[var(--control-h-md)] w-full" />
-      ) : memory?.content ? (
-        <div
-          // The keyboard scrolls it.
-          tabIndex={0}
-          role="region"
-          aria-labelledby={headingId}
-          className={cn(
-            "max-h-64 overflow-y-auto rounded-8 border border-border px-3 py-2 text-ui break-words whitespace-pre-wrap text-foreground",
-            className,
-          )}
-          data-chat-memory
-        >
-          {memory.content}
-        </div>
-      ) : loaded ? (
-        <p className="text-ui text-subtle-foreground">{t("chatSettings.noMemory")}</p>
-      ) : null}
     </section>
   );
 }

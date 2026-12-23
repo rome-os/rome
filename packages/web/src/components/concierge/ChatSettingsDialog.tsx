@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { UserRound } from "lucide-react";
 import type {
   ConciergeChatSettings,
@@ -32,12 +33,7 @@ import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu"
 import { autoRowModel, shownSelection } from "@/components/chat/use-session-identity";
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { emitSessionsChanged } from "@/lib/session-events";
-import {
-  ChatMemoryField,
-  folderInput,
-  isSettingsConflict,
-  WorkingFoldersField,
-} from "./ChatSettingsFields";
+import { folderInput, isSettingsConflict, WorkingFoldersField } from "./ChatSettingsFields";
 
 /** The settings as last read, which a save compares against. */
 interface Read {
@@ -296,7 +292,6 @@ export function ChatSettingsDialog({
           </Field>
           <WorkingFoldersField
             ref={addFolderRef}
-            active={open}
             folders={folders}
             loading={!loaded && !error}
             disabled={!loaded}
@@ -305,12 +300,38 @@ export function ChatSettingsDialog({
           />
           <Separator />
           {/* Read here, changed by asking Rome or on the Memory page. */}
-          <ChatMemoryField
-            memory={memory}
-            loading={!loaded && !error}
-            loaded={loaded}
-            onOpen={onClose}
-          />
+          <section aria-labelledby={`${errorId}-memory`} className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <h3 id={`${errorId}-memory`} className="text-ui font-medium text-foreground">
+                {t("chatSettings.memory")}
+              </h3>
+              {memory?.content ? (
+                <Link
+                  to={`/${memory.path}`}
+                  onClick={onClose}
+                  className="text-aux text-primary-text hover:underline"
+                >
+                  {t("chatSettings.openMemory")}
+                </Link>
+              ) : null}
+            </div>
+            {!loaded && !error ? (
+              <Skeleton className="h-[var(--control-h-md)] w-full" />
+            ) : memory?.content ? (
+              <div
+                // The keyboard scrolls it.
+                tabIndex={0}
+                role="region"
+                aria-labelledby={`${errorId}-memory`}
+                className="max-h-64 overflow-y-auto rounded-8 border border-border px-3 py-2 text-ui break-words whitespace-pre-wrap text-foreground"
+                data-chat-memory
+              >
+                {memory.content}
+              </div>
+            ) : loaded ? (
+              <p className="text-ui text-subtle-foreground">{t("chatSettings.noMemory")}</p>
+            ) : null}
+          </section>
           {error ? (
             <p id={errorId} role="alert" className="text-ui text-destructive-fg">
               {error}
