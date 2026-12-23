@@ -46,7 +46,8 @@ A device is a phone or a computer that the guardian signed in to their Rome
 Cloud account. An **ability** is one thing a device lets Rome do, such as
 Calendar, with one switch on the device and one or more tools. The Rome app
 labels the switch **Live access**. An ability is on when it is switched on there
-and the device's system allows it.
+and the device does not report that its system denies it. Apple Health cannot tell,
+so it counts as allowed.
 
 Core reaches devices through one module, `Devices`
 ([`devices/devices.ts`](../packages/core/src/devices/devices.ts)): list them, list
@@ -55,13 +56,16 @@ source of tools beside [connections](design/connections.md), and neither imports
 the other. `pnpm lint:imports` checks both.
 
 - **Rome Cloud says which devices there are, and each device says what it lets
-  Rome do.** While Rome Cloud is out of reach, the last list stands. A device id is
+  Rome do.** While Rome Cloud is out of reach, the last list stands. After a restart
+  of Rome, the devices that have reported stand in for it. A device id is
   never given to another device, and a new sign-in is a new device. The app
   install keeps its own id, by which synced data is kept.
 - **Each tool of a device is an action, `device:<tool>`,** for agents, routines and
   apps, whatever number of devices have it. A tool of an ability that is off is not
-  offered. Only the guardian's turns reach devices, which
-  [`device-actions.ts`](../packages/core/src/app-host/device-actions.ts) checks.
+  offered. These actions run only for the guardian's own turns and for work that no
+  person started, which
+  [`device-actions.ts`](../packages/core/src/app-host/device-actions.ts) checks. It
+  does not check the `rome-node` command in a shell.
 - **A call names its device,** by id, in the slot where a connected service's tool
   has its account. Without one it does not run, and the answer lists the devices
   that have the tool. Rome never picks a device or uses another in its place. The
@@ -72,12 +76,14 @@ the other. `pnpm lint:imports` checks both.
   guardian asks again.
 - **Removing a device needs the guardian's approval when an agent asks for it.** It
   turns off the synced data of an app install that no other device has.
-- **The older names** `system:run_on_device`, `core:device_run`,
-  `system:read_devices` and `core:device_describe` still answer. The first two run
-  only on a device the call names. At its start Rome moves saved routines from
-  those two to `device:<tool>`. A routine without a device gets the only device
-  that has the tool and reported in the last 7 days. With none or several, Rome
-  asks the guardian.
+- **The older names still answer.** `system:run_on_device` and `core:device_run` run
+  only on a device the call names, and `core:device_describe` answers as
+  `system:read_devices` does. At its start Rome moves saved routines from the first
+  two to `device:<tool>`. A routine without a device gets the only device that has
+  the tool and reported in the last 7 days. With none or several it does nothing,
+  and for an enabled routine of the guardian Rome asks which device to use. When the
+  list of devices does not come in time, such a routine waits for the next start.
+- **Rome sends one intro for an ability,** once it first works on any device.
 
 Computers report no abilities yet, so agents reach them through the `rome-node`
 command. The chat's device folders, and the state and start of the service in

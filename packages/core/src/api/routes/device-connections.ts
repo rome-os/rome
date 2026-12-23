@@ -1,6 +1,6 @@
 // `/api/device-connections`: where a device reports what it lets Agents reach
 // live, and where the web and the phone read it. Contract:
-// docs/design/connections.md.
+// docs/rome-node.md#devices-in-rome.
 
 import { Effect } from "effect";
 import { Hono } from "hono";
