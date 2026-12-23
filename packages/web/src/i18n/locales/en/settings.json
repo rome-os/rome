@@ -1314,7 +1314,6 @@
     "tagline": "Svmmvs · Civitatis"
   },
   "devices": {
-    "title": "Devices",
     "loadFailed": "Failed to load devices",
     "connectionLabel": "Rome connection",
     "connection": {

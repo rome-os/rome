@@ -7,11 +7,11 @@ import {
   FormRowLabel,
   FormRows,
 } from "@rome-os/ui/layout-form";
+import { Section } from "@rome-os/ui/page";
 import { Bell, Laptop, Mic, Monitor, TextCursor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ComputerUseGrantHint } from "@/components/computer-use-grant-hint";
-import { SettingsGroup } from "@/components/settings-group";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -120,7 +120,7 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
   const [notifications, ...otherPermissions] = rows;
 
   return (
-    <SettingsGroup title={t("tabs.This Mac")}>
+    <Section aria-label={t("tabs.This Mac")} className="gap-1">
       <p className="mb-2 text-ui text-muted-foreground">{t("thisMac.description")}</p>
       <FormRows aria-busy={!permissions && !error}>
         {permissionRow(notifications)}
@@ -178,6 +178,6 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
           {t(`thisMac.${error}`)}
         </p>
       )}
-    </SettingsGroup>
+    </Section>
   );
 }

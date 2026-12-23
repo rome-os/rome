@@ -1314,7 +1314,6 @@
     "tagline": "Svmmvs · Civitatis"
   },
   "devices": {
-    "title": "裝置",
     "loadFailed": "裝置載入失敗",
     "connectionLabel": "Rome 連線",
     "connection": {
