@@ -27,6 +27,7 @@ export function toRoutine(row: RoutineRow): Routine {
     enabled: row.enabled ?? true,
     trigger: row.trigger as Trigger,
     actionName: row.actionName,
+    ...(row.account === null ? {} : { account: row.account }),
     args: (row.args ?? {}) as Record<string, unknown>,
     ...(row.keepTriggerPayload === false ? { keepTriggerPayload: false } : {}),
     createdAt: row.createdAt,
@@ -155,7 +156,7 @@ export class RoutinesRepository {
     rewrite: (
       actionName: string,
       args: Record<string, unknown>,
-    ) => { actionName: string; args: Record<string, unknown> } | null,
+    ) => { actionName: string; account?: string; args: Record<string, unknown> } | undefined,
   ): Promise<string[]> {
     const changed: string[] = [];
     for (const { id, name, actionName, args } of await this.db.select().from(routines)) {
@@ -165,7 +166,12 @@ export class RoutinesRepository {
       const unnamed = name === actionName || name === actionName.slice(actionName.indexOf(":") + 1);
       await this.db
         .update(routines)
-        .set({ ...call, ...(unnamed ? { name: call.actionName } : {}) })
+        .set({
+          actionName: call.actionName,
+          account: call.account ?? null,
+          args: call.args,
+          ...(unnamed ? { name: call.actionName } : {}),
+        })
         .where(eq(routines.id, id));
       changed.push(id);
     }
@@ -326,6 +332,7 @@ export class RoutinesRepository {
     managedBy?: string;
     trigger: Trigger;
     actionName: string;
+    account?: string;
     args: Record<string, unknown>;
     enabled?: boolean;
     nextRunAt?: Date;
@@ -352,6 +359,7 @@ export class RoutinesRepository {
       enabled: data.enabled ?? true,
       trigger: data.trigger as unknown,
       actionName: data.actionName,
+      account: data.account ?? null,
       args: data.args as unknown,
       keepTriggerPayload: data.keepTriggerPayload ?? true,
       createdBy,
@@ -370,6 +378,7 @@ export class RoutinesRepository {
       enabled: boolean;
       trigger: Trigger;
       actionName: string;
+      account: string | null;
       args: Record<string, unknown>;
       nextRunAt: Date | null;
       keepTriggerPayload: boolean;
@@ -380,6 +389,7 @@ export class RoutinesRepository {
     if (data.enabled !== undefined) values.enabled = data.enabled;
     if (data.trigger !== undefined) values.trigger = data.trigger;
     if (data.actionName !== undefined) values.actionName = data.actionName;
+    if (data.account !== undefined) values.account = data.account;
     if (data.args !== undefined) values.args = data.args;
     if (data.nextRunAt !== undefined) values.nextRunAt = data.nextRunAt;
     if (data.keepTriggerPayload !== undefined) values.keepTriggerPayload = data.keepTriggerPayload;

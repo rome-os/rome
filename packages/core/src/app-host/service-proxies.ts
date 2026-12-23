@@ -213,12 +213,25 @@ export class ActionRegistryProxy {
   }
 
   /** Returns an error message when args fail the action's input schema, else null. */
-  async validateArgs(actionName: string, args: Record<string, unknown>): Promise<string | null> {
+  async validateArgs(
+    actionName: string,
+    args: Record<string, unknown>,
+    account?: string,
+  ): Promise<string | null> {
     const result = await callMain<{ error: string | null }>("actions.validateArgs", {
       actionName,
       args,
+      account,
     });
     return result.error;
+  }
+
+  /** The account a call of the action means, or why it reaches none. */
+  async accountFor(
+    actionName: string,
+    account?: string,
+  ): Promise<{ account?: string; error?: string }> {
+    return callMain("actions.accountFor", { actionName, account });
   }
 }
 

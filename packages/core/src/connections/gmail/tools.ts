@@ -27,15 +27,11 @@ const answerOf = (answer: GmailResponse): ToolResult =>
     ? toolData(answer)
     : toolError(`Gmail API returned HTTP ${answer.status}.`);
 
-const queryValue = z.union([z.string(), z.number(), z.boolean()], {
-  error: "must be a string, number or boolean",
-});
+const queryValue = z.union([z.string(), z.number(), z.boolean()]);
 // Gmail repeats these parameters for several values (`metadataHeaders=From&
 // metadataHeaders=Subject`), so each takes a list too; a comma-joined string
 // would name one header that does not exist.
-const repeatedValue = z.union([queryValue, z.array(z.string())], {
-  error: "must be a string or a list of strings",
-});
+const repeatedValue = z.union([queryValue, z.array(z.string())]);
 
 const read = defineTool({
   name: "read",
@@ -44,7 +40,8 @@ const read = defineTool({
   annotations: { readOnlyHint: true },
   rome: { permission: canRead },
   input: z.strictObject({
-    // Not a pattern, which the caller would be shown in place of the error here.
+    // `path` and `method` are plain strings in the JSON schema: a caller is shown
+    // its errors in place of those here.
     path: z.string().refine((path) => GMAIL_READ_PATH.test(path), {
       error:
         "must be /gmail/v1/users/me/profile, /history, /messages, /messages/{id}, /threads or /threads/{id}",
@@ -66,7 +63,8 @@ const read = defineTool({
       })
       .optional(),
     method: z
-      .literal("GET", {
+      .string()
+      .refine((method) => method === "GET", {
         error:
           "must be GET: this tool only reads. Send with this account's send tool; every message needs the guardian's approval",
       })

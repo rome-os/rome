@@ -20,8 +20,9 @@ export interface ListedService {
   account?: string | null;
   /** A service the Connector app connects through Composio. */
   connector?: boolean;
-  /** Leads the name of each of the account's tools, as `gmail` in `gmail:send`. */
-  prefix?: string;
+  /** Leads the name of each of its tools, as `gmail` in `gmail:send`. The account
+   *  goes beside a call's arguments. */
+  service?: string;
 }
 
 /** What the header reads its services from. */
@@ -68,7 +69,7 @@ export function connectionsBlock(
         service.state,
         ...(account ? [account] : []),
         ...(service.connector ? ["via connector"] : []),
-        ...(service.prefix ? [`actions ${service.prefix}:*`] : []),
+        ...(service.service ? [`actions ${service.service}:*`] : []),
       ].join(" · "),
     );
   }
@@ -118,7 +119,7 @@ export interface HeaderRegistry {
  */
 export async function registryServices(
   registry: HeaderRegistry,
-  connectorOf: (connectionId: string) => { prefix: string; account: string } | undefined = () =>
+  connectorOf: (connectionId: string) => { service: string; account: string } | undefined = () =>
     undefined,
 ): Promise<ListedService[]> {
   const listed = await Promise.all(
@@ -147,7 +148,7 @@ export async function registryServices(
         state,
         account:
           connector?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
-        ...(connector ? { prefix: connector.prefix } : {}),
+        ...(connector ? { service: connector.service } : {}),
       };
     }),
   );

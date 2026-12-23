@@ -4,12 +4,12 @@
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
-import { Connectors, type ConnectorsDeps } from "./connectors/old-connectors.js";
-import { ConnectorNames } from "./connectors/names.js";
+import { ConnectorActions } from "./connector-actions.js";
+import { type ConnectorsDeps, RomeConnectors } from "./connectors/connectors.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
-import { nameConnector, signedInAccounts } from "./old-signed-in-accounts.js";
+import { signedInAccounts } from "./signed-in-accounts.js";
 
 export async function mailAccount(
   kind: "google" | "microsoft",
@@ -17,13 +17,8 @@ export async function mailAccount(
   claimApproval: ConnectorsDeps["claimApproval"] = async () => true,
 ) {
   const test = createTestDb();
-  const names = new ConnectorNames(test.db);
-  const registry: ConnectionRegistry = new ConnectionRegistry({
+  const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(test.db),
-    onEvent: (tx, event) => {
-      if (event.kind === "connected")
-        nameConnector(names, registry, tx, event.connection, event.profile);
-    },
   });
   registry.register(oauthDescriptor(kind));
   const connection = await registry.giveGrant(
@@ -34,21 +29,18 @@ export async function mailAccount(
     { subject: "me", email: "guardian@example.com", scopes },
   );
   const accounts = signedInAccounts(registry);
-  const connectors = new Connectors({
-    accounts,
-    names,
-    claimApproval,
-    offersCard: () => true,
-  });
+  const connectors = new RomeConnectors({ accounts, claimApproval, offersCard: () => true });
+  const connectorActions = new ConnectorActions(connectors);
   const actions = new ActionRegistryImpl();
-  actions.provide(connectors);
-  const { prefix } = connectors.of(connection.id)!;
-  const action = (tool: string) => actions.get(`${prefix}:${tool}`)!;
+  actions.provide(connectorActions);
+  const [{ service }] = connectors.list();
+  const action = (tool: string) => actions.get(`${service}:${tool}`)!;
   return {
     registry,
     accounts,
     connection,
     connectors,
+    connectorActions,
     actions,
     action,
     call: (tool: string, args: Record<string, unknown>) => action(tool).execute(args, {} as never),

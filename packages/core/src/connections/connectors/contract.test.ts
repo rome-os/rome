@@ -193,6 +193,32 @@ describe.each(
     expect(asked).toHaveLength(1);
   });
 
+  it("a caller that stops waiting is back at once, and the service got the call once", async () => {
+    const { connect, connectors } = rome();
+    await connect("first");
+    let answerNow = (_response: Response) => {};
+    const late = new Promise<Response>((resolve) => {
+      answerNow = resolve;
+    });
+    rs.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      asked.push({ url: new URL(input), headers: new Headers(init?.headers) });
+      return late;
+    });
+    const stop = new AbortController();
+    const waiting = Effect.runPromise(
+      connectors.callTool({ service: service.id, tool: call.tool, args: call.args }),
+      { signal: stop.signal },
+    );
+    const back = expect(waiting).rejects.toBeDefined();
+    await rs.waitFor(() => expect(asked).toHaveLength(1));
+    stop.abort();
+    // The service has not answered yet.
+    await back;
+    answerNow(service.answers());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(asked).toHaveLength(1);
+  });
+
   it("no host address that could be reached is a failure, not an unknown outcome", async () => {
     const { connect, run } = rome();
     await connect("first");
