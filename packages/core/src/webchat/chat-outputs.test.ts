@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -238,6 +238,32 @@ describe("ChatOutputs", () => {
     await write("chat-1", "t1", terms);
     const [output] = await listed("chat-1");
     expect(output.links).toEqual(expect.arrayContaining(["/memory/notes/terms.md", terms]));
+  });
+
+  it("leaves out a chat's memory file, written or shown, and lists other memory files", async () => {
+    mkdirSync(join(memory, "chats"));
+    const own = join(memory, "chats", "chat-1.md");
+    const other = join(memory, "chats.md");
+    writeFileSync(own, "# Chat");
+    writeFileSync(other, "# Chats");
+    await write("chat-1", "t1", own);
+    await write("chat-1", "t2", other);
+    await show("chat-1", "t3", own, `${ID_A}.md`);
+
+    // The records stay: only the list leaves them out, so earlier ones go too.
+    expect(await repo.listFor(["chat-1"])).toHaveLength(3);
+    expect((await listed("chat-1")).map((output) => output.name)).toEqual(["chats.md"]);
+  });
+
+  it("leaves out a chat's memory file named by the memory folder's real path", async () => {
+    const real = join(root, "real-memory");
+    mkdirSync(join(real, "chats"), { recursive: true });
+    rmSync(memory, { recursive: true });
+    symlinkSync(real, memory);
+    const own = join(realpathSync(real), "chats", "chat-1.md");
+    writeFileSync(own, "# Chat");
+    await write("chat-1", "t1", own);
+    expect(await listed("chat-1")).toEqual([]);
   });
 
   it("keeps an earlier shown copy's link when the file is shown again", async () => {
