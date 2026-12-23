@@ -1,7 +1,7 @@
 // Outlook's mail in Microsoft Graph, as one open mailbox. Each call to it goes
 // through `Mailbox`, which alone holds the token.
 
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
 import { NoAnswer } from "../service.js";
@@ -40,7 +40,7 @@ export interface OutlookResponse {
   headers: Record<string, string>;
 }
 
-export type OutlookQuery = Record<string, string | number | boolean | undefined>;
+type OutlookQuery = Record<string, string | number | boolean | undefined>;
 
 export type OutlookFailure = CredentialRejected | NoAnswer | NotSent;
 
@@ -64,7 +64,7 @@ export function outlookSenderAddress(profile: unknown): string | null {
 }
 
 export class Mailbox {
-  #closed = false;
+  readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 
   constructor(
     readonly token: string,
@@ -72,10 +72,11 @@ export class Mailbox {
     readonly address?: unknown,
   ) {}
 
-  /** Nothing more is sent once this ran. A send already on its way finishes. */
-  readonly close = Effect.sync(() => {
-    this.#closed = true;
-  });
+  /** Nothing more is sent once this ran. It ends a read that waits for its
+   *  answer, so no mail arrives after a disconnect. A send on its way finishes. */
+  readonly close = Effect.asVoid(
+    Deferred.fail(this.#closed, new NoAnswer({ cause: new Error("Rome closed the mailbox.") })),
+  );
 
   /** One GET of {@link OUTLOOK_READ_PATH}, answered whatever its status. */
   read(path: string, query?: OutlookQuery): Effect.Effect<OutlookResponse, OutlookFailure> {
@@ -83,10 +84,13 @@ export class Mailbox {
     const unknown = Object.keys(query ?? {}).find(
       (key) => !(OUTLOOK_QUERY_KEYS as readonly string[]).includes(key),
     );
-    if (unknown || !OUTLOOK_READ_PATH.test(path))
+    if (unknown !== undefined || !OUTLOOK_READ_PATH.test(path))
       return Effect.fail(
         new NotSent({
-          message: unknown ? `${unknown} is not a query option` : `${path} is not a mail path`,
+          message:
+            unknown !== undefined
+              ? `"${unknown}" is not a query option`
+              : `${path} is not a mail path`,
           cause: null,
         }),
       );
@@ -103,7 +107,7 @@ export class Mailbox {
     }: { query?: OutlookQuery; method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
   ): Effect.Effect<OutlookResponse, OutlookFailure> {
     return Effect.gen({ self: this }, function* () {
-      if (this.#closed || !this.token)
+      if (Deferred.isDoneUnsafe(this.#closed) || !this.token)
         return yield* Effect.fail(
           new NotSent({
             message: "Rome renewed or ended Outlook's sign-in before the call",
@@ -113,7 +117,7 @@ export class Mailbox {
       const url = new URL(`https://graph.microsoft.com${path}`);
       for (const [key, value] of Object.entries(query))
         if (value !== undefined) url.searchParams.set(key, String(value));
-      const { status, data } = yield* exchange(
+      const asked = exchange(
         url,
         { path, method, ...(body === undefined ? {} : { body }) },
         {
@@ -133,6 +137,9 @@ export class Mailbox {
           redirect: "manual",
         },
       );
+      const { status, data } = yield* method !== "GET"
+        ? asked
+        : Effect.raceFirst(asked, Deferred.await(this.#closed));
       if (status === 401)
         return yield* Effect.fail(
           new CredentialRejected({ cause: new Error("Microsoft refused the access token.") }),

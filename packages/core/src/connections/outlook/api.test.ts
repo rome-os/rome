@@ -146,8 +146,10 @@ describe("Outlook API boundary", () => {
   it("asks Graph only for the known options, also when the mail list asks", async () => {
     const fetch = rs.fn();
     rs.stubGlobal("fetch", fetch);
-    const asked = new Mailbox("token").read("/v1.0/me/messages", { $expand: "attachments" });
-    expect(await Effect.runPromise(Effect.flip(asked))).toMatchObject({ _tag: "NotSent" });
+    for (const query of [{ $expand: "attachments" }, { "": "x", $expand: "attachments" }]) {
+      const asked = new Mailbox("token").read("/v1.0/me/messages", query);
+      expect(await Effect.runPromise(Effect.flip(asked))).toMatchObject({ _tag: "NotSent" });
+    }
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -173,6 +175,19 @@ describe("Outlook API boundary", () => {
     );
     expect(outlookSenderAddress({ mail: null, userPrincipalName: "B@x.com" })).toBe("b@x.com");
     expect(outlookSenderAddress({})).toBeNull();
+  });
+
+  it("ends a read that waits for its answer when the mailbox closes", async () => {
+    const connected = mailbox();
+    rs.stubGlobal("fetch", (_url: unknown, init: RequestInit) => {
+      queueMicrotask(() => connected.stop!());
+      return new Promise((_, reject) => {
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    });
+    await expect(connected.callTool!("read", { path: "/v1.0/me/messages" })).rejects.toMatchObject({
+      name: "NoAnswer",
+    });
   });
 
   it("surfaces a refused token so the connection can renew", async () => {

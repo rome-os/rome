@@ -41,7 +41,8 @@ const read = defineTool({
     },
   },
   input: z.strictObject({
-    path: z.string().regex(OUTLOOK_READ_PATH, {
+    // Not a pattern, which the caller would be shown in place of the error here.
+    path: z.string().refine((path) => OUTLOOK_READ_PATH.test(path), {
       error:
         "must be /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, or a folder's own path or messages",
     }),
@@ -64,7 +65,7 @@ const read = defineTool({
     mailbox.read(path, query).pipe(
       Effect.map(answerOf),
       Effect.catchTag("NotSent", ({ message }) =>
-        Effect.succeed(toolError(`The read was not sent to Outlook: ${message}.`)),
+        Effect.succeed(toolError(`The read was not sent to Outlook: ${message}. Call it again.`)),
       ),
     ),
 });
