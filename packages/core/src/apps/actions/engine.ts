@@ -11,6 +11,8 @@ import type {
 } from "@rome-os/app-runtime";
 import {
   decidesApprovalPerCall,
+  onAccount,
+  type AccountAction,
   type Action,
   type ActionRegistry,
   type ActionResult,
@@ -27,7 +29,7 @@ import { actionExecutionContext, type ActionExecutionStore } from "./context.js"
 import {
   freshCallContext,
   replayContext,
-  hashArgs,
+  hashCall,
   type JournalEntry,
   type ReplayStore,
 } from "./replay.js";
@@ -184,9 +186,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",
-  // Calls a connected account's tool (connections/connectors). Only main holds
-  // the credentials.
-  "system:call_account_tool",
   // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
@@ -208,6 +207,9 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
 
 export interface ActionRunContext {
   initiator?: string;
+  /** The account a connected service's tool runs on, beside its arguments. For
+   *  the call that names it alone, and never inherited by nested calls. */
+  account?: string;
   /** The authenticated session identity accountable for this chain. Root calls
    * that omit it inherit the ambient actor (`runWithSessionActor` — set by the
    * /api middleware and the app WS server) or the parent execution's actor, so
@@ -348,8 +350,8 @@ interface ActionEngineOptions {
    *  owns it, whatever any app's first-party flag says. */
   mainActions?: Pick<ReadonlySet<string>, "has">;
   /** Finds an action the registry does not know, as a worker asks main for a
-   *  connected account's tool. */
-  findAction?(name: string): Promise<Action | undefined>;
+   *  connected service's tool, on the account the call means. */
+  findAction?(name: string, account?: string): Promise<AccountAction | undefined>;
 }
 
 /** The arguments as an execution record keeps them, without the action's
@@ -397,7 +399,7 @@ export function withoutSecrets(
 }
 
 interface ExecutionInvocation {
-  action: Action;
+  action: AccountAction;
   name: string;
   args: Record<string, unknown>;
   executionId: string;
@@ -629,8 +631,9 @@ export class ActionEngine {
     actionEventObserver?: ActionInvocationObserver,
     onRootAccepted?: () => void,
   ): Promise<ActionResult> {
-    const action = await this.actionNamed(name);
-    const runContext = withCurrentHookInvocationContext(context);
+    const { account, ...own } = context ?? {};
+    const action = await this.actionNamed(name, account);
+    const runContext = withCurrentHookInvocationContext(context && own);
 
     const inheritedObserver = observer ?? actionExecutionContext.getStore()?.runtimeObserver;
 
@@ -656,8 +659,10 @@ export class ActionEngine {
     );
   }
 
-  private async actionNamed(name: string): Promise<Action> {
-    const action = this.registry.get(name) ?? (await this.findAction?.(name));
+  private async actionNamed(name: string, account?: string): Promise<AccountAction> {
+    const own = this.registry.get(name);
+    if (own) return onAccount(own, account);
+    const action = await this.findAction?.(name, account);
     if (!action) throw new ActionNotFoundError(name);
     return action;
   }
@@ -667,7 +672,7 @@ export class ActionEngine {
     args: Record<string, unknown>,
     context?: ActionRunContext,
   ): Promise<ActionDispatchReceipt> {
-    const action = await this.actionNamed(name);
+    const action = await this.actionNamed(name, context?.account);
     const store = replayContext.getStore();
     if (store?.coordinationRoot) {
       throw new Error(
@@ -687,6 +692,7 @@ export class ActionEngine {
       actionName: resolvedName,
       args,
       context: {
+        account: action.account,
         initiator: runContext?.initiator,
         actor,
         callerAppId: runContext?.callerAppId,
@@ -743,7 +749,7 @@ export class ActionEngine {
   }
 
   private async handleRootCall(
-    action: Action,
+    action: AccountAction,
     args: Record<string, unknown>,
     context?: ActionRunContext,
     observer?: ActionRunObserver,
@@ -783,6 +789,7 @@ export class ActionEngine {
       journalId,
       rootActionName: action.config.name,
       rootArgs: args,
+      rootAccount: action.account,
       journal: [],
       nextSequence: 0,
       replayIndex: 0,
@@ -915,7 +922,7 @@ export class ActionEngine {
   }
 
   private async handleNestedCall(
-    action: Action,
+    action: AccountAction,
     args: Record<string, unknown>,
     store: ReplayStore,
     context?: ActionRunContext,
@@ -927,7 +934,7 @@ export class ActionEngine {
         `Action "${store.rootActionName}" runs in the main process as a coordination action and may not call other actions (it called "${action.config.name}")`,
       );
     }
-    const argsHash = hashArgs(args);
+    const argsHash = hashCall(args, action.account);
     const run = { action, args, store, context, observer, actionEventObserver };
     if (freshCallContext.getStore() === store) return this.runUnjournaledCall(run);
 
@@ -1124,7 +1131,7 @@ export class ActionEngine {
   }
 
   private async executeNestedInvocation(
-    action: Action,
+    action: AccountAction,
     args: Record<string, unknown>,
     store: ReplayStore,
     context?: ActionRunContext,
@@ -1177,7 +1184,7 @@ export class ActionEngine {
       store.journal.push({
         sequence: store.nextSequence++,
         actionName: action.config.name,
-        argsHash: hashArgs(args),
+        argsHash: hashCall(args, action.account),
         args: withoutSecrets(action, args),
         result,
         status: "completed",
@@ -1405,6 +1412,7 @@ export class ActionEngine {
       args: invocation.args,
       context: {
         ...(invocation.context ?? {}),
+        account: invocation.action.account,
         executionId: invocation.executionId,
         rootExecutionId: invocation.rootExecutionId,
         parentExecutionId: invocation.parentId,
@@ -2299,19 +2307,19 @@ export class ActionEngine {
    *  throws, refusal of the turn included, throws here, so the call does not
    *  run. */
   private async approvalOf(
-    action: Action,
+    action: AccountAction,
     args: Record<string, unknown>,
     store: ReplayStore,
     context: ActionRunContext | undefined,
   ): Promise<CallApproval> {
     if (!action.config.requiresApproval) return { asks: false };
     if (!decidesApprovalPerCall(action)) return { asks: true };
-    const preview = await this.renderPreview(action.config.name, args, store, context);
+    const preview = await this.renderPreview(action, args, store, context);
     return preview ? { asks: true, preview } : { asks: false };
   }
 
   private async recordPendingApproval(
-    action: Action,
+    action: AccountAction,
     args: Record<string, unknown>,
     store: ReplayStore,
     context: ActionRunContext | undefined,
@@ -2330,7 +2338,7 @@ export class ActionEngine {
       store.journal.push({
         sequence: seq,
         actionName,
-        argsHash: hashArgs(args),
+        argsHash: hashCall(args, action.account),
         args: withoutSecrets(action, args),
         result: null,
         status: "pending_approval",
@@ -2339,7 +2347,7 @@ export class ActionEngine {
 
     const description = `Action "${actionName}" requires guardian approval`;
     const approvalId = await this.createApprovalRecord(
-      actionName,
+      action,
       args,
       seq,
       description,
@@ -2359,7 +2367,7 @@ export class ActionEngine {
   }
 
   private async createApprovalRecord(
-    actionName: string,
+    action: AccountAction,
     args: Record<string, unknown>,
     journalSequence: number,
     description: string,
@@ -2367,6 +2375,7 @@ export class ActionEngine {
     context: ActionRunContext | undefined,
     approval: CallApproval & { asks: true },
   ): Promise<string> {
+    const actionName = action.config.name;
     // The preview and the replay both run as the turn that asked: without
     // them a chatless turn reads as outside any turn (app-host chat-calls). A
     // nested call's own context names no turn, so the caller's is read.
@@ -2375,7 +2384,7 @@ export class ActionEngine {
     let preview = approval.preview;
     if (!preview) {
       try {
-        preview = await this.renderPreview(actionName, args, store, context);
+        preview = await this.renderPreview(action, args, store, context);
       } catch (previewErr) {
         log.warn("action preview renderer threw", {
           actionName,
@@ -2390,9 +2399,11 @@ export class ActionEngine {
       payload: {
         actionName,
         args,
+        account: action.account,
         journalSequence,
         rootActionName: store.rootActionName,
         rootArgs: store.rootArgs,
+        rootAccount: store.rootAccount,
         // The run this card replays, and whose journal it reads.
         rootExecutionId: store.journalId,
         replayJournal: store.journal,
@@ -2428,7 +2439,7 @@ export class ActionEngine {
 
   /** The action's own preview of a call, run as the turn that asked. */
   private async renderPreview(
-    actionName: string,
+    action: Action,
     args: Record<string, unknown>,
     store: ReplayStore,
     context: ActionRunContext | undefined,
@@ -2436,9 +2447,8 @@ export class ActionEngine {
     const caller = actionExecutionContext.getStore();
     // The preview is the action's own code, so it runs with what its execute
     // would get (executeNestedInvocation): the caller's accountable human.
-    const action = this.registry.get(actionName) ?? (await this.findAction?.(actionName));
     const previewStore: ActionExecutionStore = {
-      actionName,
+      actionName: action.config.name,
       executionId: context?.executionId ?? store.rootExecutionId,
       rootExecutionId: store.rootExecutionId,
       parentExecutionId: context?.parentExecutionId,
@@ -2454,7 +2464,7 @@ export class ActionEngine {
       agentName: context?.agentName,
       channelThreadKey: context?.channelThreadKey,
     };
-    return actionExecutionContext.run(previewStore, () => action?.preview?.(args));
+    return actionExecutionContext.run(previewStore, () => action.preview?.(args));
   }
 }
 
@@ -2464,7 +2474,7 @@ type CallApproval = { asks: false } | { asks: true; preview?: PreviewPayload };
 
 /** One nested call being handled, passed between the replay helpers. */
 interface NestedRun {
-  action: Action;
+  action: AccountAction;
   args: Record<string, unknown>;
   store: ReplayStore;
   context?: ActionRunContext;

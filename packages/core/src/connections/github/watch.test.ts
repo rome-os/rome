@@ -1,6 +1,9 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
 import type { ActionResult } from "../../apps/actions/types.js";
+import { toolData, toolError } from "../built-in-tool.js";
+import { NotRun } from "../connectors/connectors.js";
 import type { HttpCall } from "../http-call.js";
 import { fakeGithub } from "./fake-github.js";
 import { createGithubWatch, type OwedGithubEvent } from "./watch.js";
@@ -57,10 +60,21 @@ function setup(
       renew: async () => {},
     },
     connectors: {
-      callOf: async ({ args }) =>
+      callTool: ({ args }) =>
         options.connected === false
-          ? { status: "error", error: "github_not_connected: connection_required {} Connect it." }
-          : github.call(args as HttpCall),
+          ? Effect.fail(
+              new NotRun({
+                reason: "not_connected",
+                message: "github_not_connected: connection_required {} Connect it.",
+              }),
+            )
+          : Effect.promise(() => github.call(args as unknown as HttpCall)).pipe(
+              Effect.map((result) =>
+                result.status === "ok"
+                  ? toolData(result.data)
+                  : toolError(result.status === "error" ? result.error : ""),
+              ),
+            ),
     },
     hookUrls: async () => ({
       url: mailbox ? HOOK_URL : null,

@@ -243,10 +243,11 @@ describe("connector_proxy response mapping", () => {
       method: "GET",
       query: { page: 2 },
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "github",
-      tool: "call",
-      args: { path: "/user", method: "GET", host: "api.github.com", query: { page: 2 } },
+    expect(runAction).toHaveBeenCalledWith("github:call", {
+      path: "/user",
+      method: "GET",
+      host: "api.github.com",
+      query: { page: 2 },
     });
     expect(result).toEqual({
       status: "ok",
@@ -345,17 +346,11 @@ describe("Shopify through core", () => {
       status: "ok",
       data: reply,
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "shopify",
-      account: "acme.myshopify.com",
-      tool: "call",
-      args: {
-        path: input.path,
-        method: "POST",
-        body: input.body,
-        query: { a: 1 },
-      },
-    });
+    expect(runAction).toHaveBeenCalledWith(
+      "shopify:call",
+      { path: input.path, method: "POST", body: input.body, query: { a: 1 } },
+      { account: "acme.myshopify.com" },
+    );
     expect(composioProxy).not.toHaveBeenCalled();
   });
 

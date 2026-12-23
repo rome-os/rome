@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { withoutSecrets } from "../../apps/actions/engine.js";
-import { actionResultOf } from "../connectors/old-connectors.js";
+import { actionResultOf } from "../connector-actions.js";
 import { createTestDb } from "../../test/db.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";

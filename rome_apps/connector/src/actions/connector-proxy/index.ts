@@ -135,26 +135,23 @@ export function createAction(
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
       // Core holds the store's token and checks the call. A host names the store meant.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
-        return deps.appContext.runAction("system:call_account_tool", {
-          service: SHOPIFY_TOOLKIT,
-          ...(host !== undefined
-            ? {
-                account: host
-                  .trim()
-                  .replace(/^https?:\/\//i, "")
-                  .replace(/\/+$/, "")
-                  .toLowerCase(),
-              }
-            : {}),
-          tool: "call",
-          args: {
+        return deps.appContext.runAction(
+          `${SHOPIFY_TOOLKIT}:call`,
+          {
             path,
             method,
             ...(query ? { query } : {}),
             ...(body !== undefined ? { body } : {}),
             ...(headers ? { headers } : {}),
           },
-        });
+          {
+            account: host
+              ?.trim()
+              .replace(/^https?:\/\//i, "")
+              .replace(/\/+$/, "")
+              .toLowerCase(),
+          },
+        );
       }
 
       // Assemble the absolute endpoint from the relative `path` + (optional)
@@ -180,17 +177,13 @@ export function createAction(
       // Core calls GitHub with its own connection.
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
         const url = new URL(endpoint);
-        const result = await deps.appContext.runAction("system:call_account_tool", {
-          service: GITHUB_TOOLKIT,
-          tool: "call",
-          args: {
-            path: `${url.pathname}${url.search}`,
-            method,
-            host: url.host,
-            ...(query ? { query } : {}),
-            ...(body !== undefined ? { body } : {}),
-            ...(headers ? { headers } : {}),
-          },
+        const result = await deps.appContext.runAction(`${GITHUB_TOOLKIT}:call`, {
+          path: `${url.pathname}${url.search}`,
+          method,
+          host: url.host,
+          ...(query ? { query } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(headers ? { headers } : {}),
         });
         // An answer of GitHub's own, a refusal included, is no failed call.
         if (result.status !== "ok") return result;

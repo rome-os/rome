@@ -5,7 +5,8 @@
 // GitHub, a separate step. Contract of the gateway's `GET /v1/app`: rome-cloud
 // docs/github-gateway.md.
 
-import type { Connectors } from "../connectors/old-connectors.js";
+import { Effect } from "effect";
+import type { Connectors } from "../connectors/connectors.js";
 import type { HttpResponse } from "../http-call.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { NeededSetting } from "../status.js";
@@ -137,14 +138,6 @@ interface InstalledAccount extends Omit<GithubAppInstallAccount, "newPermissions
   granted: Record<string, string> | null;
 }
 
-/** Whom GitHub is asked as. */
-interface Account {
-  connectionId: string;
-  /** Changes each time the guardian signs in, so nothing read before counts:
-   *  they may have come back from installing the app. */
-  signIn: string;
-}
-
 interface Installations {
   count: number;
   accounts: InstalledAccount[];
@@ -196,47 +189,40 @@ export function githubAppInstall(
     return url;
   }
 
-  async function connectedAccount(): Promise<Account | null> {
+  /** Names the guardian's sign-in, or null without one. Each sign-in is another,
+   *  so nothing read before it counts: they may have come back from installing
+   *  the app. */
+  async function currentSignIn(): Promise<string | null> {
     const connection = connections.find("github_app").find((each) => each.state() !== null);
     const grant = connection && (await connections.grantOf(connection.id).catch(() => null));
-    return grant
-      ? { connectionId: connection.id, signIn: `${connection.id}:${grant.grantEpoch}` }
-      : null;
+    return grant ? `${connection.id}:${grant.grantEpoch}` : null;
   }
 
-  /** What GitHub answers the account, or null when it refuses or takes longer
-   *  than `timeoutMs`. */
-  async function githubGet(
-    { connectionId }: Account,
-    path: string,
-    timeoutMs = REQUEST_TIMEOUT_MS,
-  ): Promise<unknown> {
-    try {
-      const { structuredContent } = await connectors.callTool(
-        connectionId,
-        "call",
-        { method: "GET", path },
-        AbortSignal.timeout(timeoutMs),
-      );
-      const answer = structuredContent as HttpResponse | undefined;
-      return answer && answer.status < 300 ? answer.data : null;
-    } catch {
-      return null;
-    }
-  }
+  /** What GitHub answers, or null when it refuses or takes longer than
+   *  `timeoutMs`. Rome has one GitHub connection at a time, so no account is named. */
+  const githubGet = (path: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<unknown> =>
+    Effect.runPromise(
+      connectors.callTool({ service: "github", tool: "call", args: { method: "GET", path } }).pipe(
+        Effect.timeout(timeoutMs),
+        Effect.map(({ structuredContent }) => {
+          const answer = structuredContent as HttpResponse | undefined;
+          return answer && answer.status < 300 ? answer.data : null;
+        }),
+        Effect.catchCause(() => Effect.succeed(null)),
+      ),
+    );
 
   // An installation's picked repositories, kept by the sign-in, the
   // installation and its last update on GitHub: GitHub lists only the
   // repositories the user reaches. An unanswered list is not kept.
   const picked = new Map<string, { at: number; names: Promise<Picked | null> }>();
-  function pickedRepositories(account: Account, id: number, key: string): Promise<Picked | null> {
+  function pickedRepositories(id: number, key: string): Promise<Picked | null> {
     for (const [k, entry] of picked)
       if (now() - entry.at >= REPOSITORIES_FRESH_MS) picked.delete(k);
     const kept = picked.get(key);
     if (kept) return kept.names;
     // https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token
     const names = githubGet(
-      account,
       `/user/installations/${id}/repositories?per_page=${REPOSITORIES_SHOWN}`,
       REPOSITORIES_TIMEOUT_MS,
     )
@@ -261,7 +247,7 @@ export function githubAppInstall(
     return names;
   }
 
-  async function installedOn(reader: Account, installation: unknown): Promise<InstalledAccount> {
+  async function installedOn(signIn: string, installation: unknown): Promise<InstalledAccount> {
     const { id, account, repository_selection, updated_at, target_type, html_url, permissions } =
       (installation ?? {}) as {
         id?: unknown;
@@ -291,7 +277,7 @@ export function githubAppInstall(
       };
     const repositories =
       typeof id === "number"
-        ? await pickedRepositories(reader, id, `${reader.signIn}:${id}:${String(updated_at)}`)
+        ? await pickedRepositories(id, `${signIn}:${id}:${String(updated_at)}`)
         : null;
     return {
       login,
@@ -309,10 +295,9 @@ export function githubAppInstall(
   async function appPermissions(): Promise<Record<string, string> | null> {
     if (!slug) return null;
     if (asked && now() - asked.at < APP_PERMISSIONS_FRESH_MS) return asked.permissions;
-    const account = await connectedAccount();
-    if (!account) return null;
+    const signIn = await currentSignIn();
+    if (!signIn) return null;
     const permissions = githubGet(
-      account,
       `/apps/${encodeURIComponent(slug)}`,
       REPOSITORIES_TIMEOUT_MS,
     ).then((answer) => {
@@ -331,13 +316,13 @@ export function githubAppInstall(
 
   let counted: { signIn: string; at: number; answer: Promise<Installations | null> } | null = null;
   async function installations(): Promise<Installations | null> {
-    const account = await connectedAccount();
-    if (!account) return null;
-    if (counted?.signIn === account.signIn && now() - counted.at < INSTALLATIONS_FRESH_MS)
+    const signIn = await currentSignIn();
+    if (!signIn) return null;
+    if (counted?.signIn === signIn && now() - counted.at < INSTALLATIONS_FRESH_MS)
       return counted.answer;
     // A user access token of a GitHub App lists only that app's installations.
     // https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token
-    const answer = githubGet(account, "/user/installations?per_page=100")
+    const answer = githubGet("/user/installations?per_page=100")
       .then(async (found) => {
         const body = (found ?? {}) as { total_count?: unknown; installations?: unknown };
         if (typeof body.total_count !== "number") return null;
@@ -345,12 +330,12 @@ export function githubAppInstall(
         return {
           count: body.total_count,
           accounts: await Promise.all(
-            listed.map((installation) => installedOn(account, installation)),
+            listed.map((installation) => installedOn(signIn, installation)),
           ),
         };
       })
       .catch(() => null);
-    counted = { signIn: account.signIn, at: now(), answer };
+    counted = { signIn, at: now(), answer };
     void answer.then((settled) => {
       if (settled === null && counted?.answer === answer) counted = null;
     });

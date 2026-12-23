@@ -1,8 +1,10 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { actOf } from "../actor/act.js";
-import { CredentialRejected } from "../errors.js";
+import { toolData } from "../built-in-tool.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "../registry.js";
+import { NoAnswer } from "../service.js";
 import { githubAppInstall } from "./install.js";
 
 const GATEWAY = "https://github.gateway.test";
@@ -45,14 +47,12 @@ function setup(
     fetchImpl: fetchImpl as unknown as typeof fetch,
     connections: connectionsOf(() => (options.connected === false ? null : `grant-${signIn}`)),
     connectors: {
-      async callTool(connectionId, tool, { method, path }) {
-        expect([connectionId, tool, method]).toEqual(["c1", "call", "GET"]);
-        const response = await fetchImpl(`https://api.github.com${path}`);
-        if (response.status === 401) throw new CredentialRejected({});
-        return {
-          content: [],
-          structuredContent: { status: response.status, data: await response.json(), headers: {} },
-        };
+      callTool: ({ service, account, tool, args }) => {
+        expect([service, account, tool, args.method]).toEqual(["github", undefined, "call", "GET"]);
+        return Effect.promise(async () => {
+          const response = await fetchImpl(`https://api.github.com${args.path}`);
+          return toolData({ status: response.status, data: await response.json(), headers: {} });
+        });
       },
     },
     now: () => clock,
@@ -153,10 +153,7 @@ describe("githubAppInstall", () => {
   });
 
   it("ends its request when GitHub takes longer than 5 seconds", async () => {
-    const late = new AbortController();
-    const timeout = rs
-      .spyOn(AbortSignal, "timeout")
-      .mockImplementation((ms) => (ms === 5_000 ? late.signal : new AbortController().signal));
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const requests: AbortSignal[] = [];
     rs.stubGlobal("fetch", (_url: URL, { signal }: { signal: AbortSignal }) => {
       requests.push(signal);
@@ -178,18 +175,22 @@ describe("githubAppInstall", () => {
         fetchImpl: async () => Response.json({ installUrl: INSTALL_URL }),
         connections: connectionsOf(() => "grant-1"),
         connectors: {
-          callTool: (_id, ...call) => callTool!(...call),
+          callTool: ({ tool, args }) =>
+            Effect.tryPromise({
+              try: (interrupted) => callTool!(tool, args, interrupted),
+              catch: (cause) => new NoAnswer({ cause }),
+            }),
         },
       });
       const answer = read(true);
-      await rs.waitFor(() => expect(requests).toHaveLength(1));
+      await rs.advanceTimersByTimeAsync(4_900);
       const [request] = requests;
       expect(request.aborted).toBe(false);
-      late.abort(new DOMException("late", "TimeoutError"));
+      await rs.advanceTimersByTimeAsync(200);
       expect(await answer).toMatchObject({ url: INSTALL_URL, installations: null });
       expect(request.aborted).toBe(true);
     } finally {
-      timeout.mockRestore();
+      rs.useRealTimers();
       rs.unstubAllGlobals();
     }
   });
