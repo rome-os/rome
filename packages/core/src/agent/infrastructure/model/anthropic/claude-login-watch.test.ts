@@ -608,41 +608,76 @@ describe("claude login watcher when a code is refused (CLI 2.1.354)", () => {
     "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier " +
     "sign-in attempt. Sign in again to get a new code.";
 
-  it("surfaces the CLI's whole message and presses Enter to retry", () => {
-    const { events, sends, watcher } = collect();
+  it("presses Enter to retry", () => {
+    const { sends, watcher } = collect();
     watcher.push(SHORT_URL_OUTPUT);
     watcher.push(REFUSED_OUTPUT);
-    expect(events).toEqual([
-      { type: "auth_url", url: SHORT_URL },
-      { type: "auth_error", message: REFUSED_MESSAGE },
-    ]);
     expect(sends).toEqual(["\r"]);
   });
 
-  it("answers the new sign-in's screens and surfaces its link", () => {
-    const { events, sends, watcher } = collect();
-    watcher.push(SHORT_URL_OUTPUT);
-    watcher.push(REFUSED_OUTPUT);
-    watcher.push(LOGIN_OUTPUT_CHA);
-    expect(sends).toEqual(["\r", "\r"]);
-
-    watcher.push(SHORT_URL_OUTPUT);
-    expect(events.filter((e) => e.type === "auth_url")).toHaveLength(2);
-  });
-
-  it("surfaces each refusal once", () => {
+  it("holds the refusal while the CLI cannot take a code", () => {
     const { events, watcher } = collect();
     watcher.push(SHORT_URL_OUTPUT);
     watcher.push(REFUSED_OUTPUT);
     watcher.push(LOGIN_OUTPUT_CHA);
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("surfaces the CLI's whole message just before the new sign-in's link", () => {
+    const { events, sends, watcher } = collect();
     watcher.push(SHORT_URL_OUTPUT);
     watcher.push(REFUSED_OUTPUT);
+    watcher.push(LOGIN_OUTPUT_CHA);
+    watcher.push(SHORT_URL_OUTPUT);
+    expect(sends).toEqual(["\r", "\r"]);
+    expect(events).toEqual([
+      { type: "auth_url", url: SHORT_URL },
+      { type: "auth_error", message: REFUSED_MESSAGE },
+      { type: "auth_url", url: SHORT_URL },
+    ]);
+  });
+
+  it("surfaces each refusal once", () => {
+    const { events, watcher } = collect();
+    for (let i = 0; i < 2; i++) {
+      watcher.push(SHORT_URL_OUTPUT);
+      watcher.push(REFUSED_OUTPUT);
+      watcher.push(LOGIN_OUTPUT_CHA);
+    }
+    watcher.push(SHORT_URL_OUTPUT);
     expect(events.filter((e) => e.type === "auth_error")).toHaveLength(2);
   });
 
-  it("stops retrying after eight refusals", () => {
-    const { sends, watcher } = collect();
-    for (let i = 0; i < 10; i++) watcher.push(REFUSED_OUTPUT);
+  it("ends the session when the new sign-in shows no link", () => {
+    rs.useFakeTimers();
+    const { events, watcher } = collect();
+    watcher.push(SHORT_URL_OUTPUT);
+    watcher.push(REFUSED_OUTPUT);
+    rs.advanceTimersByTime(19_999);
+    expect(events).toHaveLength(1);
+
+    rs.advanceTimersByTime(1);
+    expect(events.at(-1)).toEqual({
+      type: "error",
+      message: `${REFUSED_MESSAGE} Start the sign-in again.`,
+    });
+  });
+
+  it("ends the session at the ninth refusal instead of retrying", () => {
+    const { events, sends, watcher } = collect();
+    for (let i = 0; i < 9; i++) {
+      watcher.push(REFUSED_OUTPUT);
+      watcher.push(SHORT_URL_OUTPUT);
+    }
     expect(sends).toHaveLength(8);
+    expect(events.at(-1)).toEqual({
+      type: "error",
+      message: `${REFUSED_MESSAGE} Start the sign-in again.`,
+    });
+
+    watcher.push(REFUSED_OUTPUT);
+    watcher.push(SHORT_URL_OUTPUT);
+    expect(sends).toHaveLength(8);
+    expect(events.at(-1)?.type).toBe("error");
   });
 });

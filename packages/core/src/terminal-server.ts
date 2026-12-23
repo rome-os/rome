@@ -210,6 +210,8 @@ export function attachTerminalServer(
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify(event));
         }
+        // The login cannot go on; the client offers a new session.
+        if (event.type === "error") cleanup(session);
       },
       (data) => ptyProcess.write(data),
     );
