@@ -3,7 +3,7 @@ import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import { settled } from "../../connections/actor/talker.js";
-import { CallRefused } from "../../connections/connectors/connectors.js";
+import { CallRefused } from "../../connections/connectors/old-connectors.js";
 import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";

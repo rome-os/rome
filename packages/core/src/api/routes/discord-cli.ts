@@ -20,7 +20,7 @@ import {
   type DiscordBrokerError,
   type DiscordBrokerRequest,
 } from "@rome/api-types/discord-broker";
-import { CallRefused, type Connectors } from "../../connections/connectors/connectors.js";
+import { CallRefused, type Connectors } from "../../connections/connectors/old-connectors.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import type { HttpResponse } from "../../connections/http-call.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";

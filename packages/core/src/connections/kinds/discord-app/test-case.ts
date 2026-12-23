@@ -27,10 +27,9 @@ export const discordAppCase: ServiceCase = {
       expiresAt: "never",
     },
     profile: { botId: which, botUsername: `Rome ${which}` },
-    accountId: which,
     name: `Rome ${which}`,
   }),
-  secondPrefix: "discord-rome-second",
+  id: "discord",
   call: {
     tool: "call",
     args: { path: "/channels/4/messages", method: "POST", body: { content: "hi" } },
