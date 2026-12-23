@@ -458,3 +458,139 @@ describe("claude login watcher on the short sign-in link", () => {
     expect(events).toEqual([]);
   });
 });
+
+// CLI 2.1.354 shapes, captured from a live `claude /login` PTY run in a folder
+// the CLI had not seen, from a home that finished its first run.
+const TRUST_OUTPUT =
+  "\x1b[38;5;220m────────────────────────────────────────\x1b[39m\r\r\n" +
+  "\x1b[2G\x1b[38;5;220m\x1b[1mTrust\x1b[8Gthis\x1b[13Gfolder?\x1b[22m\x1b[39m\r\r\n\r\r\n" +
+  "\x1b[2G\x1b[2m│\x1b[4G\x1b[22m\x1b[1m/home/rome/.rome/default/claude-login\x1b[22m\r\r\n\r\r\n" +
+  "\x1b[2GFiles\x1b[8Ghere\x1b[13Gcan\x1b[17Grun\x1b[21Gcode\x1b[26Gwithout\x1b[34Gasking.\r\r\n\r\r\n" +
+  "\x1b[2G\x1b[38;5;153m❯\x1b[4GNo,\x1b[8Gexit\x1b[39m\r\r\n" +
+  "\x1b[4GYes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Gfolder\r\r\n\r\r\n" +
+  "\x1b[2G\x1b[38;5;248menter\x1b[8Gto\x1b[11Gconfirm\x1b[19G·\x1b[21Gesc\x1b[25Gto\x1b[28Gcancel\x1b[39m\r\r\n";
+
+// The redraw after Down: the cursor leaves "No" and lands on "Yes".
+const TRUST_YES_OUTPUT =
+  "\x1b[1D\x1b[4B\r\x1b[1C\x1b[4A \x1b[4GNo, exit\r\x1b[1C\x1b[1B" +
+  "\x1b[38;5;153m❯\x1b[4GYes, I trust this folder\x1b[39m\r\r\n\r\n\r\n\x1b[1C\x1b[3A";
+
+// The input box once the trust screen closed and `/login` runs.
+const PROMPT_BOX_OUTPUT = "\x1b[2G\x1b[38;5;153m❯\x1b[4G/login\x1b[39m\r\r\n";
+
+// The same screen for a folder inside a git repository, from a live run in a
+// Rome profile folder: it asks to trust the whole repository.
+const TRUST_REPOSITORY_OUTPUT =
+  "\x1b[38;5;220m────────────────────────────────────────\x1b[m\r\r\n" +
+  " \x1b[38;5;220;1mTrust this repository?\x1b[m\r\r\n\r\n" +
+  " \x1b[1m/home/rome/.rome/default\x1b[m\r\r\n\r\n" +
+  " Files here can run code without asking.\r\r\n\r\n" +
+  " \x1b[38;5;153m❯ \x1b[4GNo, exit\x1b[m\r\r\n" +
+  "   Yes, I trust this repository\r\r\n\r\n" +
+  " \x1b[38;5;248menter to confirm · \x1b[21Gesc to cancel\x1b[m\r\r\n";
+
+const DOWN = "\x1b[B";
+
+describe("claude login watcher on the folder-trust screen", () => {
+  it("presses Down off the highlighted No, exit once the screen settles", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(299);
+    expect(sends).toEqual([]);
+
+    rs.advanceTimersByTime(1);
+    expect(sends).toEqual([DOWN]);
+  });
+
+  it("confirms with Enter once Yes is highlighted", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(300);
+    watcher.push(TRUST_YES_OUTPUT);
+    rs.advanceTimersByTime(300);
+    expect(sends).toEqual([DOWN, "\r"]);
+  });
+
+  it("waits for a redraw to end before answering", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(200);
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(200);
+    expect(sends).toEqual([]);
+
+    rs.advanceTimersByTime(100);
+    expect(sends).toEqual([DOWN]);
+  });
+
+  it("presses Down again, never Enter, when a redraw puts the cursor back on No", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(300);
+    watcher.push(TRUST_YES_OUTPUT);
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(1500);
+    expect(sends).toEqual([DOWN, DOWN]);
+  });
+
+  it("lets no retry answer a redraw before it settles", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(300); // Down
+    rs.advanceTimersByTime(1450);
+    watcher.push(TRUST_YES_OUTPUT); // the Down's retry is due 50 ms later
+    rs.advanceTimersByTime(100);
+    watcher.push(TRUST_OUTPUT); // a redraw puts the cursor back on No
+    rs.advanceTimersByTime(300);
+    expect(sends).toEqual([DOWN, DOWN]);
+  });
+
+  it("sends no key to the input box that follows the screen", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(300);
+    watcher.push(TRUST_YES_OUTPUT);
+    rs.advanceTimersByTime(300);
+    watcher.push(PROMPT_BOX_OUTPUT);
+    rs.advanceTimersByTime(10_000);
+    expect(sends).toEqual([DOWN, "\r"]);
+  });
+
+  it("goes on to pick the subscription login and read the link", () => {
+    rs.useFakeTimers();
+    const { events, sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    rs.advanceTimersByTime(300);
+    watcher.push(TRUST_YES_OUTPUT);
+    rs.advanceTimersByTime(300);
+    watcher.push(PROMPT_BOX_OUTPUT);
+    watcher.push(LOGIN_OUTPUT_CHA);
+    expect(sends).toEqual([DOWN, "\r", "\r"]);
+
+    watcher.push(SHORT_URL_OUTPUT);
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("leaves a whole repository untrusted", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_REPOSITORY_OUTPUT);
+    rs.advanceTimersByTime(10_000);
+    expect(sends).toEqual([]);
+  });
+
+  it("sends no key once disposed", () => {
+    rs.useFakeTimers();
+    const { sends, watcher } = collect();
+    watcher.push(TRUST_OUTPUT);
+    watcher.dispose();
+    rs.advanceTimersByTime(10_000);
+    expect(sends).toEqual([]);
+  });
+});

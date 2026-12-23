@@ -1,4 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Server, IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
 import * as pty from "node-pty";
@@ -15,14 +18,22 @@ const log = createLogger("terminal-server");
 interface TerminalCommandPreset {
   cmd: string;
   args: string[];
+  /**
+   * Run in a new, empty, private folder outside any git repository, removed
+   * when the session ends, instead of the server's working folder.
+   */
+  emptyCwd?: boolean;
 }
 
 /** Whitelist of allowed command presets. Adding a new tool = one entry here. */
 export const TERMINAL_COMMAND_PRESETS: Record<string, TerminalCommandPreset> = {
   // `claude /login` enters the subscription OAuth flow and reads the pasted code
-  // from stdin. The login watcher accepts the first-run theme/login defaults,
-  // then surfaces the OAuth URL to the native UI.
-  "claude-login": { cmd: "claude", args: ["/login"] },
+  // from stdin. The login watcher accepts the first-run theme/login defaults
+  // and trusts the working folder, then surfaces the OAuth URL to the native
+  // UI. The folder is a new empty one, so that trust covers no files. Inside
+  // a git repository, such as a profile folder, the CLI would ask to trust the
+  // whole repository instead, which the watcher leaves unanswered.
+  "claude-login": { cmd: "claude", args: ["/login"], emptyCwd: true },
   // Logout (Claude and Codex) is non-interactive and runs via an HTTP endpoint
   // (ai-tools.ts: `claude auth logout` / the app-server `account/logout` RPC),
   // not a PTY — so login is the only terminal preset.
@@ -36,9 +47,22 @@ interface TerminalSession {
   timer: ReturnType<typeof setTimeout>;
   pingTimer: ReturnType<typeof setTimeout> | null;
   disposeLoginWatcher?: () => void;
+  emptyCwd?: string;
 }
 
 const sessions = new Set<TerminalSession>();
+
+// Best effort: a folder left behind costs nothing, but a throw here would
+// reach the process-wide uncaughtException handler, which exits Rome.
+function removeEmptyCwd(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (err) {
+    log.warn("could not remove the login folder", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 function cleanup(session: TerminalSession) {
   sessions.delete(session);
@@ -56,6 +80,10 @@ function cleanup(session: TerminalSession) {
   }
   if (session.ws.readyState === WebSocket.OPEN) {
     session.ws.close();
+  }
+  if (session.emptyCwd !== undefined) {
+    removeEmptyCwd(session.emptyCwd);
+    session.emptyCwd = undefined;
   }
 }
 
@@ -113,14 +141,20 @@ export function attachTerminalServer(
     log.info("terminal session started", { preset, cmd: command.cmd });
 
     let ptyProcess: pty.IPty;
+    // mkdtemp creates the folder with mode 0700 under a name no one can claim
+    // first, so no other local user can place files in it.
+    let emptyCwd: string | undefined;
     try {
+      if (command.emptyCwd) emptyCwd = mkdtempSync(join(tmpdir(), "rome-claude-login-"));
       ptyProcess = pty.spawn(command.cmd, command.args, {
         name: "xterm-256color",
         cols: 80,
         rows: 24,
+        cwd: emptyCwd,
         env: process.env as Record<string, string>,
       });
     } catch (err) {
+      if (emptyCwd !== undefined) removeEmptyCwd(emptyCwd);
       log.error("failed to spawn PTY", {
         preset,
         error: err instanceof Error ? err.message : String(err),
@@ -144,6 +178,7 @@ export function attachTerminalServer(
         cleanup(session);
       }, SESSION_TIMEOUT_MS),
       pingTimer: null,
+      emptyCwd,
     };
     sessions.add(session);
 
