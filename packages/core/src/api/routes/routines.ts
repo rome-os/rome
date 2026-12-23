@@ -61,7 +61,8 @@ export function routinesRoutes(deps: ApiDeps): Hono {
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line
   // without a per-card request. Rome's own daily briefs come marked with
-  // `system`, which the page shows read-only.
+  // `system`, which the page shows read-only. A tool of an account comes with
+  // the `service` it is of, which its name alone does not say.
   app.get("/routines", async (c) => {
     const viewer = sessionOwnerKey(await currentSessionActor());
     const listed = await listRoutinesWithLastRun({
@@ -74,10 +75,12 @@ export function routinesRoutes(deps: ApiDeps): Hono {
         // Each person sees only their own briefs. A routine kept with no
         // creator is the guardian's.
         if (system && routineOwnerKey(row) !== viewer) return [];
+        const service = deps.connectors?.platformOf(row.actionName);
         return [
           {
             ...publicRoutineRow(row),
             ...(system ? { system } : {}),
+            ...(service ? { service } : {}),
             lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
           },
         ];

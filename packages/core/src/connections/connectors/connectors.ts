@@ -85,7 +85,8 @@ export const accountToolCallSchema = z.strictObject({
    *  it is shown by. Absent, the one account that is connected. */
   account: z.string().optional(),
   /** Only for calls saved before tools had their account's name, and goes with
-   *  them: Rome's id for the connection. A connection made later has another. */
+   *  them: Rome's id for the connection. A connection made later has another. It
+   *  alone decides which account is meant, and `account` then only says whose it was. */
   connection: z.string().optional(),
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
@@ -214,10 +215,11 @@ export class Connectors implements ActionSource {
     return this.accounts().filter(
       (each) =>
         each.platform === service &&
-        (connection === undefined || each.connectionId === connection) &&
-        (account === undefined ||
-          each.accountId === account ||
-          each.account.toLowerCase() === account.toLowerCase()),
+        (connection !== undefined
+          ? each.connectionId === connection
+          : account === undefined ||
+            each.accountId === account ||
+            each.account.toLowerCase() === account.toLowerCase()),
     );
   }
 
@@ -302,7 +304,7 @@ export class Connectors implements ActionSource {
     const meant = this.meant(call);
     if (meant.length === 0 && connection !== undefined)
       return failure(
-        `The ${label} account this call was saved for is no longer connected. Save it again with the tool of the account it should use: ${connected
+        `The ${label} account this call was saved for${account ? `, ${account},` : ""} is no longer connected. Save it again with the tool of the account it should use: ${connected
           .map((each) => `${each.prefix}:${name} (${each.account})`)
           .join(", ")}.`,
       );
@@ -360,9 +362,15 @@ export class Connectors implements ActionSource {
     };
   }
 
+  /** The platform whose account action `name` is a tool of, connected or not. */
+  platformOf(name: string): string | undefined {
+    return this.deps.names.platformOf(name.split(":")[0]);
+  }
+
   /** Runs a tool of one account for Rome's own code, which reads the outcome
    *  itself. Rejects with {@link CallRefused}, `CredentialRejected` or `NoAnswer`,
-   *  or with the reason of the `signal` that stopped it. A sent write goes on. */
+   *  or with the reason of the `signal` that stopped it. The service decides what
+   *  that does to a write already sent. */
   async callTool(
     connectionId: string,
     name: string,

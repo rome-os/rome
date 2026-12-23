@@ -47,6 +47,8 @@ export interface Routine {
   enabled: boolean;
   trigger: Trigger;
   actionName: string;
+  // The service, such as `github`, when the action is a tool of a connected account.
+  service?: string;
   args: Record<string, unknown>;
   createdAt: string;
   lastFiredAt: string | null;
@@ -295,8 +297,19 @@ function pickMessageArg(args: Record<string, unknown>): string | null {
   return null;
 }
 
-export function describeOutcome(actionName: string, args: Record<string, unknown>): string {
+export function describeOutcome({
+  actionName,
+  args,
+  service,
+}: Pick<Routine, "actionName" | "args" | "service">): string {
   const localName = artifactLocalName(actionName);
+  // A tool of an account has a short name, such as `call`, which reads only with
+  // its service. While no account is connected the call names both itself.
+  const tool =
+    actionName === "system:call_account_tool"
+      ? { name: String(args.tool), service: String(args.service) }
+      : service && { name: localName, service };
+  if (tool) return `${humanizeActionName(tool.name)} ${tool.service}`;
   const base = KNOWN_OUTCOMES[localName] ?? humanizeActionName(localName);
   const msg = pickMessageArg(args);
   // Only fold in a message arg for message-shaped actions, where quoting it
@@ -320,9 +333,11 @@ export function hasOwnName(routine: Pick<Routine, "name" | "actionName">): boole
 
 /** What the routine is called: its own name, else the humanized outcome. Never
  * surfaces the snake_case action id. */
-export function routineDisplayName(routine: Pick<Routine, "name" | "actionName" | "args">): string {
+export function routineDisplayName(
+  routine: Pick<Routine, "name" | "actionName" | "args" | "service">,
+): string {
   if (hasOwnName(routine)) return routine.name.trim();
-  const outcome = describeOutcome(routine.actionName, routine.args);
+  const outcome = describeOutcome(routine);
   return outcome.charAt(0).toUpperCase() + outcome.slice(1);
 }
 
