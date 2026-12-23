@@ -9,29 +9,9 @@ import { Input } from "@/components/ui/input";
 import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-api";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { folderInput, isSettingsConflict, WorkingFoldersField } from "../ChatSettingsFields";
+import { queueSave, type SaveOf, savesDone } from "../chat-settings-saves";
 
 type FolderEdit = (current: WorkingFolder[]) => WorkingFolder[];
-
-type SaveOf = "name" | "folders";
-
-/**
- * Each chat's saves still running, also after the layer or the chat was left.
- * A folder edit waits for the one before it, whose list it builds on. A name
- * waits only for another name, so no rename is held back until after one made
- * somewhere else.
- */
-const running = new Map<string, Promise<void>>();
-
-function queueSave(chatId: string, of: SaveOf, save: () => Promise<void>) {
-  const key = `${of}:${chatId}`;
-  const queued = (running.get(key) ?? Promise.resolve()).then(save).finally(() => {
-    if (running.get(key) === queued) running.delete(key);
-  });
-  running.set(key, queued);
-}
-
-const savesDone = (chatId: string) =>
-  Promise.all([running.get(`name:${chatId}`), running.get(`folders:${chatId}`)]);
 
 /** How often one folder edit is made again on a list someone else keeps changing. */
 const EDIT_TRIES = 3;

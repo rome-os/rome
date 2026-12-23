@@ -12,6 +12,7 @@ import { modelOptionLabel } from "@/lib/model-options";
 import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-api";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as taskListModule from "../TaskList" with { rstest: "importActual" };
+import { ChatSettingsDialog } from "../ChatSettingsDialog";
 import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
 import { quickTasks } from "./quick-tasks";
 
@@ -330,6 +331,38 @@ describe("ConciergeQuickBar", () => {
     expect([server.name, server.paths]).toEqual(["Porto", []]);
     await user.type(again, " draft");
     expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  it("holds the Settings dialog's read until its saves are stored", async () => {
+    const server = serve([]);
+    const user = userEvent.setup();
+    show();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const patch = rs.mocked(updateChatSettings).getMockImplementation()!;
+    rs.mocked(updateChatSettings).mockImplementationOnce(async (id, update) => {
+      const answer = await patch(id, update);
+      await held;
+      return answer;
+    });
+    const name = await openChat(user);
+    await user.clear(name);
+    await user.type(name, "Paris{Enter}");
+    await user.clear(name);
+    await user.type(name, "Lisbon{Enter}");
+    cleanup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const field = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    release();
+    await waitFor(() => expect(field.value).toBe("Lisbon"));
+    expect(server.name).toBe("Lisbon");
   });
 
   it("puts a folder back when its removal fails, and says why", async () => {
