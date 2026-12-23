@@ -303,6 +303,8 @@ describe("a change to the account's list", () => {
     // The removed one's last report was still on its way.
     report(phone);
     expect(tools()[0].devices.map(({ device }) => device)).toEqual([late.id]);
+    const stored = new DeviceConnectionsRepository(testDb.db).list();
+    expect(stored.map(({ device }) => device.id)).toEqual([late.id]);
   });
 
   it("stores the new name with the next report after a rename", async () => {

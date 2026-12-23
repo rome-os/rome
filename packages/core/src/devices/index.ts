@@ -203,6 +203,8 @@ export function createDevices(deps: DevicesDeps): Devices {
     remove,
     receiveReport: (report) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
+        // A row of a removed device would keep its install's synced data on.
+        if (removed.has(report.device)) return;
         const listed = known?.devices.find(({ id }) => id === report.device);
         store.report(storedReportOf(report, listed, store.list()), now);
       }),
