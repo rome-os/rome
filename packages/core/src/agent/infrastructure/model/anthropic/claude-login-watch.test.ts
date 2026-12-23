@@ -478,6 +478,14 @@ const TRUST_YES_OUTPUT =
 // The input box once the trust screen closed and `/login` runs.
 const PROMPT_BOX_OUTPUT = "\x1b[2G\x1b[38;5;153m❯\x1b[4G/login\x1b[39m\r\r\n";
 
+// A refused code: the error wraps across rows, then waits for Enter.
+const REFUSED_OUTPUT =
+  "\r\x1b[2C\x1b[3A\x1b[38;5;211m✘\x1b[5GOAuth error: That code wasn't accepted. It may be incomplete, expired, " +
+  "\r\x1b[4C\x1b[1Balready used, or from an earlier sign-in attempt. Sign in again to get a " +
+  "\r\x1b[2C\x1b[1B\x1b[39m  \x1b[38;5;211mnew code.\x1b[39m\x1b[K\r\r\n\r\r\n" +
+  "\x1b[3G\x1b[38;5;153mPress\x1b[9G\x1b[1mEnter\x1b[22m to\x1b[18Gretry\x1b[39m\r\r\n\r\r\n" +
+  "\x1b[3G\x1b[38;5;248mesc\x1b[7Gto\x1b[10Gcancel\x1b[39m\r\r\n";
+
 // The same screen for a folder inside a git repository, from a live run in a
 // Rome profile folder: it asks to trust the whole repository.
 const TRUST_REPOSITORY_OUTPUT =
@@ -592,5 +600,49 @@ describe("claude login watcher on the folder-trust screen", () => {
     watcher.dispose();
     rs.advanceTimersByTime(10_000);
     expect(sends).toEqual([]);
+  });
+});
+
+describe("claude login watcher when a code is refused (CLI 2.1.354)", () => {
+  const REFUSED_MESSAGE =
+    "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier " +
+    "sign-in attempt. Sign in again to get a new code.";
+
+  it("surfaces the CLI's whole message and presses Enter to retry", () => {
+    const { events, sends, watcher } = collect();
+    watcher.push(SHORT_URL_OUTPUT);
+    watcher.push(REFUSED_OUTPUT);
+    expect(events).toEqual([
+      { type: "auth_url", url: SHORT_URL },
+      { type: "auth_error", message: REFUSED_MESSAGE },
+    ]);
+    expect(sends).toEqual(["\r"]);
+  });
+
+  it("answers the new sign-in's screens and surfaces its link", () => {
+    const { events, sends, watcher } = collect();
+    watcher.push(SHORT_URL_OUTPUT);
+    watcher.push(REFUSED_OUTPUT);
+    watcher.push(LOGIN_OUTPUT_CHA);
+    expect(sends).toEqual(["\r", "\r"]);
+
+    watcher.push(SHORT_URL_OUTPUT);
+    expect(events.filter((e) => e.type === "auth_url")).toHaveLength(2);
+  });
+
+  it("surfaces each refusal once", () => {
+    const { events, watcher } = collect();
+    watcher.push(SHORT_URL_OUTPUT);
+    watcher.push(REFUSED_OUTPUT);
+    watcher.push(LOGIN_OUTPUT_CHA);
+    watcher.push(SHORT_URL_OUTPUT);
+    watcher.push(REFUSED_OUTPUT);
+    expect(events.filter((e) => e.type === "auth_error")).toHaveLength(2);
+  });
+
+  it("stops retrying after eight refusals", () => {
+    const { sends, watcher } = collect();
+    for (let i = 0; i < 10; i++) watcher.push(REFUSED_OUTPUT);
+    expect(sends).toHaveLength(8);
   });
 });
