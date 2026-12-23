@@ -1,4 +1,5 @@
 import { isWidgetAppPath } from "@rome-os/app-runtime";
+import { Effect } from "effect";
 import { type Context, Hono } from "hono";
 import { currentChatOwner, currentSessionActor, memberEmail } from "../../access/session-actor.js";
 import { isRetiredSuggestionCard, retiredCardText } from "../../concierge/connection-intros.js";
@@ -16,9 +17,8 @@ import {
   NOT_THIS_TIME_ANSWER,
 } from "../../commit-credit/card.js";
 import type { SetupStartOutcome } from "../../connections/index.js";
-import { createLiveRoutes } from "../../connections/device/live-route.js";
 import { ASKING_DEVICE_HEADER } from "../../apps/actions/asking-device.js";
-import type { DeviceConnection } from "../../devices/repository.js";
+import type { Devices } from "../../devices/devices.js";
 import { DECLINED_LOCATION, sharedLocationAnswer } from "../../webchat/location-card.js";
 import {
   DECLINE_LOCATION_EVENT,
@@ -45,8 +45,9 @@ export function refusal(body: { error: string }, init: { status: number }): Resp
 interface CoreIo {
   /** The connections, as `GET /api/connections` lists them to the caller. */
   connections(): Promise<ConnectionStatus[]>;
-  /** The device connections, as `GET /api/device-connections` lists them to the caller. */
-  deviceConnections(): Promise<DeviceConnection[]>;
+  /** Whether the ability is on: on the device the card was raised for, else on
+   *  any device. */
+  abilityIsOn(ability: string): boolean;
   /** The origin the caller reached Rome at, for turning a path into a link. */
   origin: string;
   /** The props core stored with the widget, which a client cannot change. */
@@ -94,29 +95,6 @@ interface ConnectionStatus {
 }
 
 /**
- * Whether a device connection of `kind` works, and its title, by the live
- * route's own choice (connections/device/live-route.ts) over the connections
- * `GET /api/device-connections` lists to the caller: a card raised for the
- * device the guardian asked from (`props.deviceId`) reads that device alone,
- * and one raised for no device skips devices silent for 7 days. So the card
- * and the read after it agree.
- */
-async function deviceKindState(kind: string, io: CoreIo) {
-  const deviceId = typeof io.props.deviceId === "string" ? io.props.deviceId : undefined;
-  const rows = await io.deviceConnections();
-  const pointer = createLiveRoutes({ list: () => rows }).forKind(kind, {
-    askingDeviceId: deviceId,
-  });
-  return {
-    working: pointer.state === "working",
-    label:
-      (pointer.state !== "not_connected" ? pointer.title : undefined) ??
-      rows.find((c) => c.capability === kind)?.title ??
-      kind,
-  };
-}
-
-/**
  * The setup the Connections page's button starts for a kind that does not
  * work: Reconnect on a broken connection, which starts afresh, else Connect on
  * the kind, or on the one connection it lists. Null when no listing names a grant.
@@ -141,7 +119,7 @@ function setupTarget(ofKind: readonly ConnectionStatus[]): SetupStartRequest | n
  * connection is working; its
  * Check answers once the connection is working; its Dismiss declines. For a
  * device kind, Connect opens the device's page, which the device's own app
- * turns into its flow, and Check reads the device connections. Core
+ * turns into its flow, and Check asks whether the ability is on. Core
  * turns the answer into what the agent reads when the turn starts.
  */
 const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
@@ -153,8 +131,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     connect: async (context, io) => {
       const kind = String(io.props.kind ?? context.kind ?? "");
       if (io.props.device === true) {
-        const device = await deviceKindState(kind, io);
-        if (device.working) return { answer: { kind, status: "connected" } };
+        if (io.abilityIsOn(kind)) return { answer: { kind, status: "connected" } };
         return { open: deviceConnectPath(kind) };
       }
       const ofKind = (await io.connections()).filter((c) => c.connectionKind === kind);
@@ -200,11 +177,11 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     check: async (context, io) => {
       const kind = String(io.props.kind ?? context.kind ?? "");
       if (io.props.device === true) {
-        const device = await deviceKindState(kind, io);
-        if (device.working) return { answer: { kind, status: "connected" } };
+        if (io.abilityIsOn(kind)) return { answer: { kind, status: "connected" } };
+        const label = typeof io.props.label === "string" ? io.props.label : kind;
         return refusal(
           {
-            error: `${device.label} isn't connected yet. Connect it on your device, then try again.`,
+            error: `${label} isn't connected yet. Connect it on your device, then try again.`,
           },
           { status: 409 },
         );
@@ -389,6 +366,8 @@ export interface WidgetEventDeps {
   /** Starts a connection's setup: the operation behind the Connections page's
    *  Connect. Absent, the connect card's Connect starts none and says so. */
   startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
+  /** Which abilities are on, for a device's connect card. Absent, none is. */
+  devices?: Pick<Devices, "tools">;
   /** The guardian's language, which a refusal is written in. */
   language?: () => Promise<string | null>;
   /**
@@ -539,15 +518,14 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
           } | null;
           return res.ok ? (listed?.connections ?? []) : [];
         },
-        deviceConnections: async () => {
-          const res = await deps.forward(
-            new Request(new URL("/api/device-connections", c.req.url), { headers }),
-            c.env,
+        abilityIsOn: (ability) => {
+          const { deviceId } = widget.props;
+          return Effect.runSync(deps.devices?.tools() ?? Effect.succeed([])).some(
+            (tool) =>
+              tool.ability === ability &&
+              (typeof deviceId !== "string" ||
+                tool.devices.some(({ device }) => device === deviceId)),
           );
-          const listed = (await res.json().catch(() => null)) as {
-            connections?: DeviceConnection[];
-          } | null;
-          return res.ok ? (listed?.connections ?? []) : [];
         },
       });
       if (reply instanceof Response) return reply;

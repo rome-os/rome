@@ -2,6 +2,7 @@
 // live, and where the web and the phone read it. Contract:
 // docs/design/connections.md.
 
+import { Effect } from "effect";
 import { Hono } from "hono";
 import { enteredPerson } from "../../access/require-entry.js";
 import { bySignedInSession } from "../../access/team.js";
@@ -9,18 +10,37 @@ import { readCappedBody } from "../../lib/read-capped-body.js";
 import { createLogger } from "../../logger.js";
 import type { ConnectionIntros } from "../../concierge/connection-intros.js";
 import { DEVICE_INTROS } from "../../connections/device/intros.js";
+import type { Device, Devices } from "../../devices/devices.js";
 import { deviceReportSchema, MAX_REPORT_BYTES } from "../../devices/report.js";
 import type { DeviceConnectionsRepository } from "../../devices/repository.js";
 
 const log = createLogger("device-connections");
 
 export interface DeviceConnectionRoutesDeps {
+  devices: Pick<Devices, "list">;
   deviceConnections: DeviceConnectionsRepository;
   /** What Rome posts once a capability is connected. Absent, nothing. */
   connectionIntros?: Pick<ConnectionIntros, "connected">;
   /** The guardian's language, which a capability's name is read in. */
   language?: () => Promise<string | null>;
   now?: () => number;
+}
+
+/** Each ability of a device, as `GET /api/device-connections` lists it. */
+function connectionsOf(device: Device) {
+  return device.abilities.map((ability) => ({
+    id: `${device.id}:${ability.id}`,
+    device: { id: device.id, name: device.name, platform: device.platform ?? null },
+    originId: device.installId ?? null,
+    capability: ability.id,
+    title: ability.title,
+    summary: ability.summary ?? null,
+    labels: ability.labels ?? {},
+    icon: ability.icon ?? null,
+    feeds: ability.syncs ?? null,
+    state: ability.on ? "working" : "off",
+    lastSeenAt: device.lastReportAt,
+  }));
 }
 
 export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
@@ -43,7 +63,10 @@ export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
     await next();
   });
 
-  app.get("/device-connections", (c) => c.json({ connections: deps.deviceConnections.list() }));
+  app.get("/device-connections", async (c) => {
+    const devices = await Effect.runPromise(deps.devices.list());
+    return c.json({ connections: devices.flatMap(connectionsOf) });
+  });
 
   app.put("/device-connections", async (c) => {
     // Only JSON, so a browser cannot send a report from another page without

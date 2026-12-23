@@ -191,10 +191,10 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
-  /** The guardian's phones and computers. The device routes still read
-   *  `deviceConnections` and `nodeDevices` (rome-os/rome#4082). */
+  /** The guardian's phones and computers. A phone's report still
+   *  goes to `deviceConnections` (rome-os/rome#4082). */
   devices: Devices;
-  /** What each of the guardian's devices lets Agents reach live. */
+  /** Where a phone's report is stored. */
   deviceConnections: DeviceConnectionsRepository;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
