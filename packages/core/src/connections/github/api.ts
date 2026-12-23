@@ -1,11 +1,14 @@
 import { Effect } from "effect";
 import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
-import { CredentialRejected } from "../errors.js";
+import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { exchange, type HttpCall, type HttpResponse, httpCallSchema } from "../http-call.js";
 import type { Service } from "../service.js";
+import type { Credential } from "../types.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
 const REQUEST_TIMEOUT_MS = 60_000;
+// Under the 30 seconds a renewal has (ANSWER_LIMIT_MS).
+const CONFIRM_TIMEOUT_MS = 10_000;
 
 /** Where a call goes, or why it may not: GitHub's token goes only to github.com
  *  and its subdomains. */
@@ -25,6 +28,42 @@ function endpointOf({ path, host = "api.github.com" }: HttpCall): URL | string {
 const refusesToken = ({ status, data }: HttpResponse) =>
   status === 401 && (data as { message?: unknown } | null)?.message === "Bad credentials";
 
+const rejected = ({ data }: HttpResponse) =>
+  new CredentialRejected({ cause: new Error(JSON.stringify(data)) });
+
+/** Sends `call` with the account's token. */
+const send = (url: URL, call: HttpCall, token: string, timeoutMs: number) =>
+  exchange(url, call, {
+    defaults: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "rome-connector",
+    },
+    timeoutMs,
+  });
+
+/** Asks GitHub whether it still takes a token that cannot be renewed. GitHub may
+ *  refuse a good token for a moment, and only the guardian can replace this one. */
+const confirm = Effect.fnUntraced(function* (credential: Credential) {
+  const answer = yield* send(
+    new URL("https://api.github.com/user"),
+    { path: "/user", method: "GET" },
+    credential.material.accessToken?.trim() ?? "",
+    CONFIRM_TIMEOUT_MS,
+  ).pipe(
+    Effect.mapError(
+      (cause) => new RenewalUnavailable({ message: "GitHub could not be asked", cause }),
+    ),
+  );
+  if (refusesToken(answer)) return yield* Effect.fail(rejected(answer));
+  if (answer.status !== 200)
+    return yield* Effect.fail(
+      new RenewalUnavailable({ message: `GitHub answered ${answer.status}` }),
+    );
+  return credential;
+});
+
 const call = defineTool({
   name: "call",
   description:
@@ -42,21 +81,12 @@ const call = defineTool({
       return toolError(
         "Refusing to proxy: a call may not carry an Authorization header. It runs as the connected GitHub account. Leave the header out.",
       );
-    const answer = yield* exchange(url, input, {
-      defaults: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "rome-connector",
-      },
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    }).pipe(Effect.catchTag("NotSent", ({ message }) => Effect.succeed({ notSent: message })));
+    const answer = yield* send(url, input, token, REQUEST_TIMEOUT_MS).pipe(
+      Effect.catchTag("NotSent", ({ message }) => Effect.succeed({ notSent: message })),
+    );
     if ("notSent" in answer)
       return toolError(`The call was not sent to GitHub: ${answer.notSent}.`);
-    if (refusesToken(answer))
-      return yield* Effect.fail(
-        new CredentialRejected({ cause: new Error(JSON.stringify(answer.data)) }),
-      );
+    if (refusesToken(answer)) return yield* Effect.fail(rejected(answer));
     return toolData(answer);
   }),
 });
@@ -67,6 +97,10 @@ const tools = [call];
  *  act for the same user. */
 export const github = (signIn: Pick<Service, "connect" | "renew">): Service => ({
   ...signIn,
+  renew: (credential) =>
+    credential.expiresAt === "never" && !credential.material.refreshToken
+      ? confirm(credential)
+      : signIn.renew(credential),
   tools: () => tools,
   events: [],
   open: (_account, { material }) => ({

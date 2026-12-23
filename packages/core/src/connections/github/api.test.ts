@@ -1,8 +1,12 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { withoutSecrets } from "../../apps/actions/engine.js";
 import { actionResultOf } from "../connectors/connectors.js";
-import { CredentialRejected } from "../errors.js";
+import { createTestDb } from "../../test/db.js";
+import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { ConnectionRegistry } from "../registry.js";
+import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { acting } from "../test-fixtures.js";
 
 const service = oauthDescriptor("github").service!;
@@ -117,5 +121,70 @@ describe("GitHub call", () => {
       });
     }
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a refused GitHub token", () => {
+  const credential = { material: { accessToken: "gho_x" }, expiresAt: "never" } as const;
+  const refused = async () => Response.json({ message: "Bad credentials" }, { status: 401 });
+  const renew = (answer: () => Promise<Response>) => {
+    const { fetch } = setup(answer);
+    return { fetch, renewed: Effect.runPromise(service.renew(credential)) };
+  };
+
+  it("stays in use when GitHub takes it on a second look", async () => {
+    const { fetch, renewed } = renew(ok);
+    expect(await renewed).toBe(credential);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, { headers }] = fetch.mock.calls[0];
+    expect(String(url)).toBe("https://api.github.com/user");
+    expect((headers as Headers).get("authorization")).toBe("Bearer gho_x");
+  });
+
+  it("is given up when GitHub refuses it again", async () => {
+    await expect(renew(refused).renewed).rejects.toBeInstanceOf(CredentialRejected);
+  });
+
+  it("is given up unasked once it has expired", async () => {
+    const { fetch } = setup(ok);
+    const expired = { ...credential, expiresAt: new Date(0) };
+    await expect(Effect.runPromise(service.renew(expired))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("is kept when GitHub does not say", async () => {
+    for (const answer of [
+      async () => Response.json({ message: "Server Error" }, { status: 502 }),
+      async () => Response.json({ message: "Requires authentication" }, { status: 401 }),
+      async () => Promise.reject(new TypeError("fetch failed")),
+    ])
+      await expect(renew(answer).renewed).rejects.toBeInstanceOf(RenewalUnavailable);
+  });
+
+  it("asks once for each refused call, and leaves the connection working", async () => {
+    const { db, close } = createTestDb();
+    const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+    registry.register({ ...oauthDescriptor("github"), custody: undefined });
+    const { fetch } = setup(ok);
+    // GitHub takes the token at /user and refuses it for the call.
+    fetch.mockImplementation(async (url) => (url.pathname === "/user" ? ok() : refused()));
+    const connection = await registry.giveGrant("github", undefined, "user", credential, {
+      login: "octocat",
+    });
+    const args = { path: "/repos/o/r", method: "GET" };
+    const call = () => connection.act!.callTool!("call", args);
+    await expect(call()).rejects.toBeInstanceOf(CredentialRejected);
+    await rs.waitFor(async () =>
+      expect((await registry.grantOf(connection.id))?.lastRenewedAt).toBeDefined(),
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await expect(call()).rejects.toBeInstanceOf(CredentialRejected);
+    await rs.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    expect(connection.state()).toBe("working");
+    await registry.stopAll();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    close();
   });
 });
