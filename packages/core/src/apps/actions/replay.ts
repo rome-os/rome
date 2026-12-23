@@ -82,6 +82,18 @@ export function hashCall(args: Record<string, unknown>, account?: string): strin
   return hashArgs(account === undefined ? args : { account, args });
 }
 
+/** Whether a journal row is of this call, whose {@link hashCall} is `hash`. A row
+ *  written before a call named its account has the hash of the arguments alone.
+ *  Without that match, an approval that waited through the upgrade would run
+ *  again the writes made before it was asked. */
+export function isSameCall(
+  row: Pick<JournalEntry, "argsHash">,
+  args: Record<string, unknown>,
+  hash: string,
+): boolean {
+  return row.argsHash === hash || row.argsHash === hashArgs(args);
+}
+
 /** The journal sequence an action-execution card owns. A payload written
  *  before `journalSequence` existed falls back to its snapshot's only pending
  *  row for the call; two identical rows are ambiguous, so it binds nothing. */
