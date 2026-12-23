@@ -27,6 +27,7 @@ import {
 } from "./oauth-providers.js";
 import { clearProviderTokenFile, syncProviderTokenFile } from "./provider-token-files.js";
 import { romeCloudOAuth } from "../schemes.js";
+import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
 import type { ConnectionDescriptor, Credential, GrantCustody, ProfileRecord } from "../types.js";
 
@@ -170,6 +171,7 @@ export function makeOAuthProviderSetup(
 export function makeOAuthProviderDescriptor(
   provider: OAuthProvider,
   setupDeps: OAuthProviderSetupDeps,
+  posted: PostedEvents,
 ): ConnectionDescriptor {
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
@@ -192,10 +194,10 @@ export function makeOAuthProviderDescriptor(
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
     serviceId: kind.serviceId,
-    adapter: kind.adapter({
-      requestAccess: setup,
-      renewAccess: (_address, credential) => renew(credential),
-    }),
+    adapter: kind.adapter(
+      { requestAccess: setup, renewAccess: (_address, credential) => renew(credential) },
+      posted,
+    ),
     address: kind.address,
     capabilities: {},
   };

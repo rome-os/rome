@@ -1,9 +1,8 @@
 import { NodeDeviceActivity } from "@rome-os/node-ui";
 import { Page } from "@rome-os/ui/page";
-import { ArrowLeft } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { deviceHref, nodeConsoleUrl, useDevicesQuery } from "@/components/devices-section";
 import { useDeviceManage } from "@/hooks/use-device-manage";
 import { useSettingsBack } from "@/hooks/use-settings-back";
@@ -14,7 +13,7 @@ import { useThisDevice } from "@/hooks/use-this-device";
  * link from the Devices tab opens it and the back button closes it.
  */
 export default function DeviceActivityPage() {
-  const { t, i18n } = useTranslation("settings");
+  const { i18n } = useTranslation();
   const { deviceId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -46,15 +45,6 @@ export default function DeviceActivityPage() {
         selected={Number.isSafeInteger(command) && command > 0 ? command : null}
         onSelect={(id) =>
           setParams(id === null ? {} : { command: String(id) }, { replace: params.has("command") })
-        }
-        nav={
-          <Link
-            to={deviceHref(null)}
-            className="inline-flex items-center gap-2 text-ui text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            {t("devices.title")}
-          </Link>
         }
       />
     </Page>

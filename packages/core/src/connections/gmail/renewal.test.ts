@@ -7,6 +7,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { heldConnections } from "../held-connections.js";
 import { ConnectionActions } from "../connection-actions.js";
 import { RomeConnections } from "../connection-layer/connections.js";
+import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),
@@ -37,13 +38,17 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       };
     });
     registry.register(
-      makeOAuthProviderDescriptor("google", {
-        beginRedirect: async () => "https://example.test",
-        redeem: async () => {
-          throw new Error("No real consent in tests");
+      makeOAuthProviderDescriptor(
+        "google",
+        {
+          beginRedirect: async () => "https://example.test",
+          redeem: async () => {
+            throw new Error("No real consent in tests");
+          },
+          refresh,
         },
-        refresh,
-      }),
+        NO_POSTED_EVENTS,
+      ),
     );
     const connection = await registry.connect("google");
     await registry.giveGrant(

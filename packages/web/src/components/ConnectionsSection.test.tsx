@@ -127,28 +127,22 @@ function section(
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ConnectionsSection
-          kinds={kinds}
-          connections={connections}
-          addByUrl={addByUrl}
-          loading={false}
-          error={null}
-          onRefresh={onRefresh}
-          onFlash={onFlash}
-        />
-      </MemoryRouter>
+      <ConnectionsSection
+        kinds={kinds}
+        connections={connections}
+        addByUrl={addByUrl}
+        loading={false}
+        error={null}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+      />
     </QueryClientProvider>
   );
 }
 
 function renderSection(...args: Parameters<typeof section>) {
-  return render(section(...args));
+  return render(section(...args), { wrapper: MemoryRouter });
 }
-
-/** Leaves the open detail pane by its back button. */
-const goBack = () =>
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
 
 const list = () => screen.getByRole("region", { name: "Connections" });
 /** The tile of `kind`. */
@@ -513,17 +507,22 @@ describe("ConnectionsSection — adding an account", () => {
           finish = resolve;
         }),
     );
-    const shown = renderSection([first], { onRefresh });
+    const inSettings = (accounts: ApiConnection[]) => (
+      <MemoryRouter initialEntries={["/settings/connections"]}>
+        <SettingsDialog onClose={rs.fn()}>{section(accounts, { onRefresh })}</SettingsDialog>
+      </MemoryRouter>
+    );
+    const shown = render(inSettings([first]));
     fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
     fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
 
-    goBack();
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
     finish(view([first, added]));
-    shown.rerender(section([first, added], { onRefresh }));
+    shown.rerender(inSettings([first, added]));
 
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Feishu" })).toBeNull();
   });
 });
 

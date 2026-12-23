@@ -593,6 +593,7 @@ import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
+import { PostedEvents } from "./connections/posted-events.js";
 import { accountHolder, headerOf, kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
@@ -2944,7 +2945,14 @@ async function main() {
     const depositUrl = await relayDepositUrl();
     return depositUrl ? endpointOf(depositUrl, owner) : null;
   };
+  const postedEvents = new PostedEvents({
+    mailboxUrl: relayDepositUrl,
+    claimMailbox: () => mailboxClaims.claim(),
+    holds: (service, connectionId) =>
+      held.all().some((each) => each.service === service && each.connectionId === connectionId),
+  });
   registerBuiltinConnections(connectionRegistry, {
+    postedEvents,
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
     // in this instance's own relay mailbox (drained below).
