@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { withForwardedApprovalId } from "../connections/approved-send.js";
@@ -20,6 +21,8 @@ import type { ConnectionRegistry } from "../connections/registry.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
 import { ConnectionActions } from "../connections/connection-actions.js";
+import { DeviceActions } from "./device-actions.js";
+import { reachesGuardianOwn } from "./caller-notify.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { toolData } from "../connections/built-in-tool.js";
 import {
@@ -364,4 +367,52 @@ it("a worker reaches a service's tool on the account it names, while that is con
     status: "error",
     error: expect.stringContaining("shopify_not_connected"),
   });
+});
+
+it("an app in a worker reaches a device only on a turn of the guardian's", async () => {
+  const ran: string[] = [];
+  const deviceActions = new DeviceActions(
+    {
+      list: () => Effect.succeed([]),
+      tools: () =>
+        Effect.succeed([
+          {
+            name: "sketch.look",
+            description: "",
+            readOnly: true,
+            ability: "sketchpad",
+            devices: [{ device: "dev-1", inputSchema: { type: "object" } }],
+          },
+        ]),
+      callTool: ({ device }) =>
+        Effect.sync(() => {
+          ran.push(device);
+          return { content: [{ type: "text", text: "a line" }] };
+        }),
+    },
+    (turn) => reachesGuardianOwn(turn, async () => null),
+  );
+  const worker = peers(
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(new ActionRegistryImpl(), deviceActions),
+    ),
+  );
+  const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
+  rome = await createTestRome({
+    engine: { findAction: (name, account) => findConnectionTool(name, account, call) },
+  });
+  rome.actionRegistry.register({
+    config: workflowConfig,
+    execute: () => callAction("device:sketch.look", {}, { account: "dev-1" }),
+  });
+  const as = (actor: { kind: string; accountId?: string }) =>
+    rome.actionEngine.run(workflowConfig.name, {}, { initiator: "test", actor: actor as never });
+  expect(await as({ kind: "visitor", accountId: "v" })).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("guardian_only"),
+  });
+  expect(ran).toEqual([]);
+  expect(await as({ kind: "guardian" })).toMatchObject({ status: "ok", data: "a line" });
+  expect(ran).toEqual(["dev-1"]);
 });

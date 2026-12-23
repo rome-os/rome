@@ -432,7 +432,8 @@ import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
-import { connectionToolWorkerCalls } from "./app-host/connection-tool-calls.js";
+import { DeviceActions } from "./app-host/device-actions.js";
+import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
@@ -1286,6 +1287,13 @@ async function main() {
   });
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
+  const deviceActions = new DeviceActions(devices, (turn) => guardianOwn(turn));
+  actionRegistry.provide(deviceActions);
+  const mainTools: MainTools = {
+    get: (name) => connectionActions.get(name) ?? deviceActions.get(name),
+    callMs: (name) =>
+      deviceActions.get(name) ? deviceActions.callMs() : connectionActions.callMs(name),
+  };
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -1299,7 +1307,7 @@ async function main() {
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
       mainActions: {
-        has: (name) => agentToolNames.has(name) || connectionActions.get(name) !== undefined,
+        has: (name) => agentToolNames.has(name) || mainTools.get(name) !== undefined,
       },
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
@@ -1892,7 +1900,10 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
-        connectedServiceOf: (name) => connectionActions.connectedServiceOf(name),
+        offeredTo: (name, turn) => deviceActions.offeredTo(name, turn),
+        connectedServiceOf: (name, thread) =>
+          connectionActions.connectedServiceOf(name) ??
+          deviceActions.connectedServiceOf(name, thread),
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
@@ -3437,7 +3448,7 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...connectionToolWorkerCalls(actionRegistry, connectionActions),
+      ...connectionToolWorkerCalls(actionRegistry, mainTools),
       ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
