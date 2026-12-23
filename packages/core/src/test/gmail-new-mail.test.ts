@@ -278,6 +278,23 @@ describe("a follow or an event wait", () => {
     expect(await s.source.status()).toMatchObject({ status: "no_relay" });
   });
 
+  it("that fails while the mailbox is tried again does not end the tries", async () => {
+    const s = rome();
+    s.google.gateway = () => Response.json({}, { status: 502 });
+    const { source, start, connect } = await s.boot();
+    await start();
+    await connect();
+    // The first try ends after 30 seconds, and the next one is due a minute later.
+    await pass(70_000);
+    const answer = source.ensure(false);
+    await pass(30_000);
+    expect(await answer).toMatchObject({ ok: false });
+    s.google.gateway = undefined;
+    await pass(2 * 60_000);
+    expect(s.store.subscriptionsTo("gmail")).toHaveLength(1);
+    expect(s.google.hook).not.toBeNull();
+  });
+
   it("is told what is missing", async () => {
     const s = rome();
     const { source, start, connect } = await s.boot();
@@ -309,6 +326,7 @@ describe("a follow or an event wait", () => {
       ok: false,
       error: expect.stringMatching(/Google refused to announce this mailbox \(403\)/) as string,
     });
+    await settle();
     expect(s.store.subscriptionsTo("gmail")).toEqual([]);
   });
 });
