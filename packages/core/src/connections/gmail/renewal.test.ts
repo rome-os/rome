@@ -67,6 +67,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       registry,
       names: { all: () => new Map([[connection.id, "gmail"]]) },
       claimApproval: async () => false,
+      offersCard: () => true,
     });
     const read = connectors.get("gmail:read")!;
     expect(await read.execute({ path: "/gmail/v1/users/me/profile" }, {} as never)).toMatchObject({

@@ -28,6 +28,7 @@ import type {
   RenewalUnavailable,
 } from "./errors.js";
 import type { AccountRecord, Service, ToolResult } from "./service.js";
+import type { OldCalls } from "./connectors/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
 import type { LiveMailWatcher, MailWatcher } from "./mail-watch.js";
@@ -675,6 +676,10 @@ interface KindDeclaration {
   /** What Rome follows for the person by itself once they connect a new
    *  account of the kind, such as Gmail's new mail. */
   autoFollow?: AutoFollow;
+  /** @deprecated The names the service's tools had while one connection of a
+   *  kind was assumed, each with the call it is now. Routines saved under them
+   *  are rewritten at boot (connectors/old-calls.ts). */
+  oldCalls?: OldCalls;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;

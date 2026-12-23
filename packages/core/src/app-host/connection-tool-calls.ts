@@ -13,6 +13,7 @@ import {
   ACCOUNT_TOOL_ACTION,
   CALL_TIMEOUT_MS,
   type Connectors,
+  LONGEST_CALL_MS,
   registerAccountToolCall,
 } from "../connections/connectors/connectors.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
@@ -80,7 +81,8 @@ export function registerConnectionToolProxies(
 ): void {
   const forward = forwardWith(call);
   registerConnectionTools(actions, SERVICE_TOOLS, undefined, { forward });
-  registerAccountToolCall(actions, (input) => forward(ACCOUNT_TOOL_ACTION, input));
+  const byService = forwardWith(call, LONGEST_CALL_MS);
+  registerAccountToolCall(actions, (input) => byService(ACCOUNT_TOOL_ACTION, input));
   registerMailActions(actions, undefined, forward);
   registerPullActions(actions, undefined, forward);
 }

@@ -32,7 +32,12 @@ export async function mailAccount(
     { material: { accessToken: "test-token" }, expiresAt: "never" },
     { subject: "me", email: "guardian@example.com", scopes },
   );
-  const connectors = new Connectors({ registry, names, claimApproval });
+  const connectors = new Connectors({
+    registry,
+    names,
+    claimApproval,
+    offersCard: () => true,
+  });
   const actions = new ActionRegistryImpl();
   actions.provide(connectors);
   const { prefix } = connectors.of(connection.id)!;

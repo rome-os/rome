@@ -136,8 +136,10 @@ const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailM
   const profile = yield* mailbox
     .read("/gmail/v1/users/me/profile")
     .pipe(
-      Effect.catchTag("NoAnswer", () =>
-        Effect.fail(new NotSent({ message: "Gmail did not say which address it sends from" })),
+      Effect.catchTag("NoAnswer", (cause) =>
+        Effect.fail(
+          new NotSent({ message: "Gmail did not say which address it sends from", cause }),
+        ),
       ),
     );
   const from = (profile.data as { emailAddress?: unknown } | null)?.emailAddress;

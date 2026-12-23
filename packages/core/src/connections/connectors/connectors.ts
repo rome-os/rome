@@ -27,13 +27,16 @@ import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { ServiceTool, ToolResult } from "../service.js";
 import type { Connection, ConnectionDescriptor, ProfileRecord } from "../types.js";
-import type { ConnectorNames } from "./names.js";
+import { type ConnectorNames, kindsOfService } from "./names.js";
 
 const log = createLogger("connectors");
 
 /** How long a call may take when its tool does not say. A tool may read before
  *  it writes: two 30-second requests. */
 export const CALL_TIMEOUT_MS = 65_000;
+/** The most a tool that needs no approval may ask for: how long a worker waits
+ *  for a call by service, before it knows which tool that reaches. */
+export const LONGEST_CALL_MS = 120_000;
 
 export const ACCOUNT_TOOL_ACTION = "system:call_account_tool";
 
@@ -58,7 +61,7 @@ export const accountToolCallSchema = z.strictObject({
   service: z.string().min(1),
   /** The platform's own id for the account the caller means. Absent, the one
    *  account that is connected. */
-  account: z.string().min(1).optional(),
+  account: z.string().optional(),
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
 });
@@ -69,6 +72,26 @@ export interface ConnectorsDeps {
   names: Pick<ConnectorNames, "all">;
   /** Spends an approval on one exact call. False when it covers no such call or is spent. */
   claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
+  /** Whether the agent tool `connect_service` connects accounts of the kind. */
+  offersCard(kind: string): boolean;
+}
+
+/** A call Rome refused before it asked the service. `message` says why and what
+ *  to do about it. */
+export class CallRefused extends Error {
+  constructor(
+    readonly reason:
+      | "not_connected"
+      | "broken"
+      | "missing_scope"
+      | "unknown_tool"
+      | "needs_approval"
+      | "invalid_input",
+    message: string,
+  ) {
+    super(message);
+    this.name = "CallRefused";
+  }
 }
 
 /** The account with its service, said once when the service names no account. */
@@ -79,7 +102,7 @@ const named = (
 
 /** The action of one tool. A server may put a colon in a tool's name, which
  *  an action's name keeps for its prefix. */
-const actionNameOf = ({ prefix }: Connector, { name }: ServiceTool) =>
+const actionNameOf = ({ prefix }: Connector, { name }: Pick<ServiceTool, "name">) =>
   `${prefix}:${name.replaceAll(":", "_")}`;
 
 /** What the service and the account of a connection are called. */
@@ -88,7 +111,12 @@ function identityOf(descriptor: ConnectionDescriptor, profile: ProfileRecord) {
   let account = service;
   try {
     const shown = descriptor.reviveProfile?.(profile);
-    account = shown?.handle ?? shown?.email ?? shown?.displayName ?? service;
+    account =
+      shown?.[descriptor.mentionedBy ?? "handle"] ??
+      shown?.handle ??
+      shown?.email ??
+      shown?.displayName ??
+      service;
   } catch (error) {
     // One account's record must not cost the others their tools.
     log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
@@ -175,6 +203,26 @@ export class Connectors implements ActionSource {
     return this.accounts().find((connector) => connector.connectionId === connectionId);
   }
 
+  /** The connector of a connection with tools an agent may call. */
+  ofAgents(connectionId: string): Connector | undefined {
+    const connector = this.of(connectionId);
+    return connector?.tools.some((tool) => !tool.rome?.appAccess) ? connector : undefined;
+  }
+
+  /** The accounts of a service a caller may mean: the one with `accountId`, or
+   *  every one. */
+  meant(service: string, accountId?: string): Connector[] {
+    const kinds = kindsOfService(service);
+    return this.accounts().filter(
+      (each) =>
+        kinds.includes(each.kind) && (accountId === undefined || each.accountId === accountId),
+    );
+  }
+
+  actionName(connector: Connector, tool: string): string {
+    return actionNameOf(connector, { name: tool });
+  }
+
   list(): Action[] {
     return this.accounts().flatMap((connector) =>
       connector.tools.map((tool) => this.#actionOf(connector, tool)),
@@ -207,7 +255,7 @@ export class Connectors implements ActionSource {
   /** Runs a tool of a connected account of `service`, for code that knows the
    *  service it needs and not the account's prefix. */
   async callOf({ service, account, tool: name, args }: AccountToolCall): Promise<ActionResult> {
-    const connected = this.accounts().filter(({ kind }) => kind === service);
+    const connected = this.meant(service);
     const label = this.deps.registry.getDescriptor(service)?.label ?? service;
     if (connected.length === 0)
       return failure(
@@ -215,13 +263,13 @@ export class Connectors implements ActionSource {
           kind: service,
           service: label,
           state: "not_connected",
-          connect: "connect_service",
+          connect: this.#connects(service),
         }),
       );
-    const meant = account ? connected.filter(({ accountId }) => accountId === account) : connected;
+    const meant = this.meant(service, account);
     if (meant.length === 0)
       return failure(
-        `${label} is connected to ${connected.map((each) => each.account).join(", ")}, not ${account}.`,
+        `${label} is connected to ${connected.map((each) => each.account).join(", ")}, not "${account}". Leave the account out to call the one that is connected.`,
       );
     if (meant.length > 1)
       return failure(
@@ -240,8 +288,13 @@ export class Connectors implements ActionSource {
     return this.#call(connector, tool, args);
   }
 
+  /** What connects a kind that is not connected. */
+  #connects(kind: string) {
+    return this.deps.offersCard(kind) ? "connect_service" : "settings";
+  }
+
   #actionOf(connector: Connector, tool: ServiceTool): Action {
-    const { approval, secretArgs } = tool.rome ?? {};
+    const { approval, secretArgs, appAccess } = tool.rome ?? {};
     const config: ActionConfig & SecretArgsConfig = {
       name: actionNameOf(connector, tool),
       type: "system",
@@ -251,6 +304,8 @@ export class Connectors implements ActionSource {
       speed: "moderate",
       reliability: "high",
       sideEffects: tool.annotations?.readOnlyHint ? "read-only" : "write",
+      // Only apps call it, through the App SDK.
+      ...(appAccess ? { visibility: "explicit" as const } : {}),
       ...(approval ? { requiresApproval: true } : {}),
       ...(secretArgs ? { secretArgs } : {}),
     };
@@ -264,71 +319,45 @@ export class Connectors implements ActionSource {
     };
   }
 
+  /** Runs a tool of one account for Rome's own code, which reads the outcome
+   *  itself. Rejects with {@link CallRefused}, `CredentialRejected` or `NoAnswer`. */
+  async callTool(
+    connectionId: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const connector = this.of(connectionId);
+    if (!connector) throw new CallRefused("not_connected", "This account is not connected.");
+    const tool = connector.tools.find((each) => each.name === name);
+    if (!tool) throw new CallRefused("unknown_tool", `${connector.service} has no tool "${name}".`);
+    if (tool.rome?.approval)
+      throw new CallRefused("needs_approval", `${name} needs the guardian's approval.`);
+    return this.#run(connector, tool, args);
+  }
+
+  /** {@link #run}, with its outcome as an agent reads it. */
   async #call(
     connector: Connector,
     tool: ServiceTool,
     given: Record<string, unknown>,
   ): Promise<ActionResult> {
-    const { kind, service, connectionId } = connector;
-    const args = ownArgs(given);
+    const { service } = connector;
     const name = actionNameOf(connector, tool);
-    const { permission, approval } = tool.rome ?? {};
-    const untouched = approval?.untouched;
-    const refuse = (error: string) => failure([error, untouched].filter(Boolean).join(" "));
-    const required = (
-      code: string,
-      state: "not_connected" | "broken" | "missing_scope",
-      detail?: string,
-    ) =>
-      failure(
-        connectionRequiredError(
-          `${kind}_${code}`,
-          {
-            kind,
-            service: named(connector, (what, account) => `${what} (${account})`),
-            state,
-            connect: state === "not_connected" ? "connect_service" : "settings",
-          },
-          [detail, untouched].filter(Boolean).join(" "),
-        ),
-      );
-    /** The account's live handle, or why there is none. */
-    const reach = () => {
-      const connection = this.deps.registry.all().find(({ id }) => id === connectionId);
-      if (!connection || connection.state() === null)
-        return { refusal: required("not_connected", "not_connected") };
-      const callTool = connection.act?.callTool;
-      return callTool
-        ? { connection, callTool }
-        : { refusal: required("connection_broken", "broken") };
-    };
-
-    const found = reach();
-    if (found.refusal) return found.refusal;
-    const { scopes } = found.connection.account.profile;
-    if (permission && !(Array.isArray(scopes) && permission.granted(scopes)))
-      return required("permission_missing", "missing_scope", permission.detail);
-    if (approval) {
-      // The service words what is wrong with a call. One that waits for approval
-      // is checked here, before the approval is spent.
-      const invalid = validateActionArgs(name, args, tool.inputSchema);
-      if (invalid) return refuse(invalid);
-      const approvalId = approvedSendId();
-      // The approval keeps a routine's payload with the arguments it covers.
-      if (!approvalId || !(await this.deps.claimApproval(approvalId, name, hashArgs(given))))
-        return refuse("This exact call has no unused guardian approval.");
-    }
-    // Read again: a renewal while the approval was claimed replaces the handle.
-    const live = reach();
-    if (live.refusal) return live.refusal;
+    const untouched = tool.rome?.approval?.untouched;
     try {
-      return actionResultOf(await live.callTool(tool.name, args));
+      return actionResultOf(await this.#run(connector, tool, given));
     } catch (error) {
+      if (error instanceof CallRefused) return failure(error.message);
       log.warn("tool call failed", { action: name, error });
       // Refused before it ran. The connection renews its sign-in now, or breaks.
       if (error instanceof CredentialRejected)
-        return refuse(
-          `${service} refused its sign-in, so ${name} did not run. Rome is renewing it: call it once more.`,
+        return failure(
+          [
+            `${service} refused its sign-in, so ${name} did not run. Rome is renewing it: call it once more.`,
+            untouched,
+          ]
+            .filter(Boolean)
+            .join(" "),
         );
       // `NoAnswer`, or a fault in Rome while the call was out.
       return failure(
@@ -337,6 +366,61 @@ export class Connectors implements ActionSource {
         }`,
       );
     }
+  }
+
+  /** The one way to a service: finds the live account, checks its state, the
+   *  permission and the approval, then calls. */
+  async #run(
+    connector: Connector,
+    tool: ServiceTool,
+    given: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const { kind, service, connectionId } = connector;
+    const args = ownArgs(given);
+    const name = actionNameOf(connector, tool);
+    const { permission, approval } = tool.rome ?? {};
+    const refused = (reason: CallRefused["reason"], ...why: (string | undefined)[]) =>
+      new CallRefused(reason, [...why, approval?.untouched].filter(Boolean).join(" "));
+    const required = (
+      code: string,
+      state: "not_connected" | "broken" | "missing_scope",
+      detail?: string,
+    ) =>
+      refused(
+        state,
+        connectionRequiredError(`${kind}_${code}`, {
+          kind,
+          service: named(connector, (what, account) => `${what} (${account})`),
+          state,
+          connect: state === "not_connected" ? this.#connects(kind) : "settings",
+        }),
+        detail,
+      );
+    /** The account's live handle. */
+    const reach = () => {
+      const connection = this.deps.registry.all().find(({ id }) => id === connectionId);
+      if (!connection || connection.state() === null)
+        throw required("not_connected", "not_connected");
+      const callTool = connection.act?.callTool;
+      if (!callTool) throw required("connection_broken", "broken");
+      return { callTool, scopes: connection.account.profile.scopes };
+    };
+
+    const { scopes } = reach();
+    if (permission && !(Array.isArray(scopes) && permission.granted(scopes)))
+      throw required("permission_missing", "missing_scope", permission.detail);
+    if (approval) {
+      // The service words what is wrong with a call. One that waits for approval
+      // is checked here, before the approval is spent.
+      const invalid = validateActionArgs(name, args, tool.inputSchema);
+      if (invalid) throw refused("invalid_input", invalid);
+      const approvalId = approvedSendId();
+      // The approval keeps a routine's payload with the arguments it covers.
+      if (!approvalId || !(await this.deps.claimApproval(approvalId, name, hashArgs(given))))
+        throw refused("needs_approval", "This exact call has no unused guardian approval.");
+    }
+    // Read again: a renewal while the approval was claimed replaces the handle.
+    return reach().callTool(tool.name, args);
   }
 }
 
@@ -367,7 +451,7 @@ export function registerAccountToolCall(
     config,
     inputSchema: z.toJSONSchema(accountToolCallSchema),
     async execute(args) {
-      const parsed = accountToolCallSchema.safeParse(args);
+      const parsed = accountToolCallSchema.safeParse(ownArgs(args));
       return parsed.success ? run(parsed.data) : failure("Invalid account tool call.");
     },
   });

@@ -2,10 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import {
-  githubGrantProfileSchema,
-  type GithubGrantProfile,
-} from "../connections/oauth/descriptor.js";
+import { githubGrantProfileSchema, type GithubGrantProfile } from "../connections/github/kind.js";
 import { DrizzleConnectionsRepository } from "../connections/index.js";
 import { readGithubAccessTokenFile } from "../connections/oauth/provider-token-files.js";
 import { createLogger } from "../logger.js";

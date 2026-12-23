@@ -5,6 +5,11 @@ import { gmailCase } from "../gmail/test-case.js";
 import { shopifyCase } from "../shopify/test-case.js";
 import type { Credential, ConnectionDescriptor, ProfileRecord } from "../types.js";
 
+interface SampleCall {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
 export interface ServiceCase {
   descriptor(): ConnectionDescriptor;
   /** One of two accounts of the service. */
@@ -17,8 +22,21 @@ export interface ServiceCase {
   };
   /** The prefix of the second account, once the first has the service's name. */
   secondPrefix: string;
-  /** A call that changes something and needs no approval. */
-  call: { tool: string; args: Record<string, unknown> };
+  /** A call that needs no approval. It changes something, unless the service
+   *  has only `readOnly` ones without approval. */
+  call: SampleCall & { readOnly?: true };
+  /** A call that needs the guardian's approval, for a service that has one. */
+  approved?: SampleCall & {
+    /** The same call with arguments its schema refuses. */
+    invalid: Record<string, unknown>;
+  };
+  /** Only apps call its tools (`rome.appAccess`). */
+  appOnly?: true;
+  /** What an agent is told to use when it is not connected. */
+  connectWith: "connect_service" | "settings";
+  /** Calls a routine may have saved under the names from before accounts had
+   *  tools, each with what it is now. */
+  old?: readonly { saved: { name: string; args: Record<string, unknown> }; now: SampleCall }[];
   answers(): Response;
   refusesSignIn(): Response;
   /** Whether the service took this request as one from the account. */

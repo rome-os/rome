@@ -53,7 +53,7 @@ export class Mailbox {
   ): Effect.Effect<GmailResponse, GmailFailure> {
     return GMAIL_READ_PATH.test(path)
       ? this.request(path, { query, counted })
-      : Effect.fail(new NotSent({ message: `${path} is not a mail path` }));
+      : Effect.fail(new NotSent({ message: `${path} is not a mail path`, cause: null }));
   }
 
   /** A GET, or a POST of `post`, answered whatever its status. */
@@ -64,7 +64,10 @@ export class Mailbox {
     return Effect.gen({ self: this }, function* () {
       if (this.#closed || !this.token)
         return yield* Effect.fail(
-          new NotSent({ message: "Rome renewed or ended Gmail's sign-in before the call" }),
+          new NotSent({
+            message: "Rome renewed or ended Gmail's sign-in before the call",
+            cause: null,
+          }),
         );
       const url = new URL(`https://gmail.googleapis.com${path}`);
       for (const [key, value] of Object.entries(query)) {
