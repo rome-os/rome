@@ -169,7 +169,8 @@ describe("CallbackPage return-leg routing", () => {
     const fetchMock = stubFetch({});
     renderCallback("?code=c-late&state=s-direct-late&iss=https%3A%2F%2Fauth.example.com");
 
-    expect(await screen.findByRole("link", { name: /login/i })).toBeTruthy();
+    expect(await screen.findByText("Connection failed")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /login/i })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/oauth/redeem"))).toBe(
       false,
     );
