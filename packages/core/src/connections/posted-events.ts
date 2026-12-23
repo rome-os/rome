@@ -1,0 +1,220 @@
+// What the services that post to Rome share: a URL in Rome's relay mailbox for each
+// connection, the clock, and trying again. Each service brings only how it reads one
+// request and how it compares itself with what is wanted. Only adapters use this file.
+//
+// While `followEvents` runs, one loop does everything for its connection, so a request
+// is never read while the service is being compared.
+
+import { isDeepStrictEqual } from "node:util";
+import { Deferred, Effect, Queue } from "effect";
+import { createLogger } from "../logger.js";
+import type { CredentialRejected } from "./errors.js";
+import type { NotSent } from "./http-call.js";
+import { accountUrlOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js";
+import type { EventSource, NoAnswer, Progress, ServiceClient } from "./service-adapter.js";
+
+const log = createLogger("posted-events");
+
+/** How long it waits after the service could not be asked. */
+const AGAIN_MS = 60_000;
+/** A timer cannot wait for more than 24 days. */
+const LONGEST_SLEEP_MS = 24 * 60 * 60_000;
+
+const NO_RELAY =
+  "This Rome has no relay mailbox, so outside events cannot reach it. Connect it to Rome Cloud, or fix Relay health in Settings.";
+
+/** What a service keeps of its events, as JSON, such as a signing secret and how far it
+ *  was read. */
+export interface Known<Data> {
+  data: Data;
+  /** When to compare again at the latest, in milliseconds since 1970. */
+  syncBy: number;
+}
+
+/** What was learned, and what is known after it. */
+export interface Told<Data> extends Known<Data> {
+  events: Progress["events"];
+}
+
+/** What one service does itself. */
+export interface PostingService<Data> {
+  /** What `request` tells of, or null when the service did not send it. One that only says
+   *  that something is new answers no events, and a `syncBy` of now. */
+  read(request: MailboxDelivery, known: Known<Data>): Told<Data> | null;
+  /** Brings the service in line with `wanted`, has it post to `url`, renews what lapses,
+   *  and reads what no request told of. `known` is null the first time.
+   *
+   *  It is never interrupted, so each call it makes needs a time limit. One that failed
+   *  halfway is made again with the same `known`, and has to find what the first one made. */
+  sync(ask: {
+    wanted: readonly EventSource[];
+    url: string;
+    known: Known<Data> | null;
+  }): Effect.Effect<
+    Told<Data> & Pick<Progress, "refused">,
+    CredentialRejected | NoAnswer | NotSent
+  >;
+}
+
+/** The `syncState` of a service that posts to Rome. */
+export interface PostedSyncState<Data> extends Known<Data> {
+  /** What the service accepted, and the URL it posts to. With both unchanged, a restart
+   *  asks the service nothing before `syncBy`. */
+  wanted: readonly EventSource[];
+  url: string;
+}
+
+export interface PostedEventsDeps {
+  /** The URL of Rome's relay mailbox. Null while there is none. */
+  mailboxUrl(): Promise<string | null>;
+  /** Keeps the relay mailbox drained until the function it returns is called. */
+  claimMailbox(): () => void;
+  /** Whether `connectionId` is a connection of `service`, also one that needs a new sign-in. */
+  holds(service: string, connectionId: string): boolean;
+}
+
+interface Post {
+  request: MailboxDelivery;
+  answer: Deferred.Deferred<MailboxAnswer>;
+}
+
+export class PostedEvents {
+  /** The requests of each connection that is followed now, by its id. */
+  readonly #followed = new Map<string, Queue.Queue<Post>>();
+
+  constructor(private readonly deps: PostedEventsDeps) {}
+
+  /** Takes the requests below `service`'s name in the relay mailbox. */
+  receiver(service: string): { receive(request: MailboxDelivery): Promise<MailboxAnswer> } {
+    return {
+      receive: async (request) => {
+        const [connectionId, ...below] = request.path ?? [];
+        if (!connectionId || below.length > 0 || !this.deps.holds(service, connectionId)) {
+          log.warn("mailbox request rejected: its connection is gone", { service });
+          return "rejected";
+        }
+        const posts = this.#followed.get(connectionId);
+        if (!posts) return "not_yet";
+        const answer = Deferred.makeUnsafe<MailboxAnswer>();
+        Queue.offerUnsafe(posts, { request, answer });
+        return Effect.runPromise(Deferred.await(answer));
+      },
+    };
+  }
+
+  /** `ServiceClient.followEvents` of a connection of `service`. */
+  follow<Data>(
+    service: string,
+    connectionId: string,
+    { read, sync }: PostingService<Data>,
+  ): ServiceClient["followEvents"] {
+    const urlNow = Effect.promise(async () => {
+      const mailbox = await this.deps.mailboxUrl();
+      return mailbox && accountUrlOf(accountUrlOf(mailbox, service), connectionId);
+    });
+    return ({ wanted, syncState, save }) =>
+      Effect.gen({ self: this }, function* () {
+        const posts = yield* this.#take(connectionId);
+        let state = syncState as PostedSyncState<Data> | null;
+        /** When the next round is due. */
+        let due = 0;
+        let saidNoRelay = false;
+
+        const round = Effect.gen(function* () {
+          // Without a mailbox, what is there can still be ended.
+          const url = (yield* urlNow) ?? (wanted.length === 0 ? state?.url : null);
+          if (!url) {
+            const refused = wanted.map((source) => ({ source, message: NO_RELAY }));
+            if (!saidNoRelay) yield* save({ events: [], syncState: state, refused });
+            saidNoRelay = true;
+            due = Date.now() + AGAIN_MS;
+            return;
+          }
+          const { events, refused, data, syncBy } = yield* sync({ wanted, url, known: state });
+          const accepted = wanted.filter(
+            (each) => !refused.some(({ source }) => isDeepStrictEqual(source, each)),
+          );
+          const next = { data, syncBy, wanted: accepted, url };
+          yield* save({ events, syncState: next, refused });
+          state = next;
+          due = syncBy;
+        }).pipe(
+          Effect.catchTags({
+            NoAnswer: (error) => Effect.succeed(error),
+            NotSent: (error) => Effect.succeed(error),
+          }),
+          Effect.map((failure) => {
+            if (!failure) return;
+            due = Date.now() + AGAIN_MS;
+            log.warn("a service could not be asked about its events", {
+              service,
+              connectionId,
+              error: String(failure.cause ?? failure),
+            });
+          }),
+          // Stopped halfway, what the service just made would be known to nobody.
+          Effect.uninterruptible,
+        );
+
+        const answerNext = Effect.gen(function* () {
+          const { request, answer } = yield* Queue.take(posts);
+          const said = yield* Effect.exit(
+            Effect.gen(function* () {
+              if (!state) return "not_yet";
+              const told = read(request, state);
+              if (!told) return "rejected";
+              const { events, data, syncBy } = told;
+              const next = { ...state, data, syncBy };
+              yield* save({ events, syncState: next, refused: [] });
+              // When it is late already, a round failed and waits for its minute.
+              if (syncBy < state.syncBy) due = Math.min(due, syncBy);
+              state = next;
+              return "taken";
+            }),
+          );
+          // A throw fails the request, and the relay sends it again.
+          yield* Deferred.done(answer, said);
+        }).pipe(Effect.uninterruptible);
+
+        if (state && sameSources(state.wanted, wanted) && state.url === (yield* urlNow)) {
+          due = state.syncBy;
+          if (due > Date.now()) yield* save({ events: [], syncState: state, refused: [] });
+        }
+        for (;;) {
+          if (due <= Date.now()) {
+            yield* round;
+            continue;
+          }
+          const posted = yield* Effect.raceFirst(
+            // It stays in the queue, so an interruption here loses none.
+            Effect.as(Queue.peek(posts), true),
+            Effect.as(Effect.sleep(Math.min(due - Date.now(), LONGEST_SLEEP_MS)), false),
+          );
+          if (posted) yield* answerNext;
+        }
+      }).pipe(Effect.scoped);
+  }
+
+  /** The requests of `connectionId`, and a drained mailbox, for as long as the scope is open.
+   *  Those left at its end are sent again. */
+  #take(connectionId: string) {
+    return Effect.acquireRelease(
+      Effect.gen({ self: this }, function* () {
+        const posts = yield* Queue.unbounded<Post>();
+        this.#followed.set(connectionId, posts);
+        return { posts, release: this.deps.claimMailbox() };
+      }),
+      ({ posts, release }) =>
+        Effect.gen({ self: this }, function* () {
+          this.#followed.delete(connectionId);
+          release();
+          for (const { answer } of yield* Queue.clear(posts))
+            yield* Deferred.succeed(answer, "not_yet");
+        }),
+    ).pipe(Effect.map(({ posts }) => posts));
+  }
+}
+
+const sameSources = (one: readonly EventSource[], other: readonly EventSource[]) =>
+  one.length === other.length &&
+  one.every((each) => other.some((another) => isDeepStrictEqual(each, another)));
