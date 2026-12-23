@@ -3300,6 +3300,8 @@ export function Chat({
                   pickedModel?.sessionId !== mainSessionId
                     ? pinnedHintText(shownPin, t)
                     : undefined,
+                // Nothing tells an open chat that another tab or teammate changed it.
+                onOpen: () => void pickSettled.current.then(refreshModels),
               }
             : undefined
         }

@@ -3916,6 +3916,8 @@ describe("Chat Concierge empty state", () => {
     await user.click(await screen.findByText("pinnedHint.kept"));
     const auto = await screen.findByRole("option", { name: /modelSelector.options.auto/ });
     expect(document.querySelector("[role=option] .lucide-check")).toBeNull();
+    // Opened, the picker reads the chat's model again: another tab may have changed it.
+    expect(refreshModels).toHaveBeenCalledTimes(1);
     await user.click(auto);
     expect(updateSessionModel).toHaveBeenCalledWith("channel-1", "auto");
     await waitFor(() => expect(dot()).toBeNull());
@@ -3923,7 +3925,7 @@ describe("Chat Concierge empty state", () => {
     expect(screen.getByText("pinnedHint.kept")).toBeTruthy();
     expect(dot()).toBeTruthy();
     expect(toast.error).toHaveBeenCalledWith("modelSelector.saveFailed");
-    expect(refreshModels).toHaveBeenCalled();
+    expect(refreshModels).toHaveBeenCalledTimes(2);
   });
 
   it("pins and unpins a topic chat from the header's ⋯ menu, and offers no pin in the main chat", async () => {

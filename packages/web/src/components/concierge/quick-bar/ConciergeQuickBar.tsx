@@ -28,6 +28,8 @@ export interface ConciergeQuickBarProps {
      * model stored for another provider.
      */
     keptOn?: string;
+    /** Called as the picker opens, to read the chat's model again. */
+    onOpen?: () => void;
   };
   /** Whether a task chat needs its owner. */
   tasksNeedYou?: boolean;
@@ -295,7 +297,10 @@ function ModelChip({
   return (
     <ModelSelectorMenu
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (next) model.onOpen?.();
+        onOpenChange(next);
+      }}
       value={kept ? "" : model.value}
       onChange={model.onChange}
       disabled={false}
