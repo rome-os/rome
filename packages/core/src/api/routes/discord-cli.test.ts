@@ -433,17 +433,17 @@ describe("Discord CLI loopback broker routes", () => {
       expect(await response.json()).toMatchObject({ error: { type } });
     });
 
-    it("passes the call on, with repeated parameters, and Discord's answer back", async () => {
+    it("passes the call on, with its parameters in order, and Discord's answer back", async () => {
       const read = await ask(
         () => Response.json([{ id: "9" }]),
         [
           ["tag", "a"],
-          ["tag", "b"],
           ["limit", "5"],
+          ["tag", "b"],
         ],
       );
       expect(read.urls).toEqual([
-        "https://discord.romeos.io/v1/discord/channels/4/messages?tag=a&tag=b&limit=5",
+        "https://discord.romeos.io/v1/discord/channels/4/messages?tag=a&limit=5&tag=b",
       ]);
       expect(read).toMatchObject({
         status: 200,

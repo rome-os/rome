@@ -26,8 +26,13 @@ const call = defineTool({
   annotations: { readOnlyHint: false },
   input: httpCallSchema.omit({ host: true }).extend({
     method: z.enum(DISCORD_BROKER_METHODS),
-    /** A list repeats its parameter. */
-    query: z.record(z.string(), z.union([queryValue, z.array(queryValue)])).optional(),
+    query: z
+      .union([
+        z.record(z.string(), z.union([queryValue, z.array(queryValue)])),
+        z.array(z.array(z.string()).length(2)),
+      ])
+      .describe("Parameters by name, where a list repeats one, or [name, value] pairs in order.")
+      .optional(),
     timeoutMs: z.number().int().min(DISCORD_MIN_TIMEOUT_MS).max(DISCORD_MAX_TIMEOUT_MS).optional(),
   }),
   rome: { timeoutMs: DISCORD_MAX_TIMEOUT_MS },
@@ -40,9 +45,11 @@ const call = defineTool({
           version: DISCORD_BROKER_VERSION,
           method: input.method,
           endpoint: input.path,
-          query: Object.entries(input.query ?? {}).flatMap(([name, value]) =>
-            [value].flat().map((each) => [name, String(each)]),
-          ),
+          query: Array.isArray(input.query)
+            ? input.query
+            : Object.entries(input.query ?? {}).flatMap(([name, value]) =>
+                [value].flat().map((each) => [name, String(each)]),
+              ),
           headers: input.headers ?? {},
           body: input.body ?? null,
           timeoutMs: input.timeoutMs ?? DISCORD_DEFAULT_TIMEOUT_MS,

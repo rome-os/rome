@@ -175,6 +175,8 @@ const reactionPath = Effect.fnUntraced(function* (input: {
   return `/v1/discord/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(input.emoji)}/@me`;
 });
 
+/** `api` alone does not use `fetchImpl`: it sends through `exchange`, which
+ *  uses the global `fetch`. */
 export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch): DiscordAppCloud {
   const worker = (path: string, method: RomeCloudRequest["method"], body?: unknown) =>
     request({
@@ -350,18 +352,13 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       const url = new URL(`/v1/discord${call.endpoint}`, DISCORD_WORKER_ORIGIN);
       for (const [name, value] of call.query) url.searchParams.append(name, value);
       const hasBody = call.body !== null && call.body !== undefined;
-      const body = yield* Effect.try({
-        try: () => (hasBody ? { body: JSON.stringify(call.body) } : {}),
-        catch: (cause) =>
-          new NotSent({ message: `the body is not JSON (${(cause as Error).message})`, cause }),
-      });
       const answer = yield* exchange(
         url,
         {
           method: call.method,
           path: call.endpoint,
           headers: call.headers,
-          ...body,
+          ...(hasBody ? { body: call.body } : {}),
         },
         {
           defaults: {},

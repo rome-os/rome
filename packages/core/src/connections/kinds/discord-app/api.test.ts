@@ -73,6 +73,12 @@ describe("a call to Discord as Rome's bot", () => {
     expect(sent[1].headers.get("content-type")).toBe("application/json");
   });
 
+  it("sends a body given as JSON text as it is", async () => {
+    await Effect.runPromise(call({ method: "POST", path: MESSAGES, body: '{"content":"hi"}' }));
+    expect(sent[0].body).toEqual({ content: "hi" });
+    expect(sent[0].headers.get("content-type")).toBe("application/json");
+  });
+
   it("gives no data for an answer without a body", async () => {
     answer = () => new Response(null, { status: 204 });
     expect(await Effect.runPromise(call({ method: "PUT", path: "/x" }))).toMatchObject({

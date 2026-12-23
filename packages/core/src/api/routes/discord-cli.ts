@@ -183,17 +183,9 @@ async function callRomesBot(
   request: ConnectionApiRequest,
 ): Promise<ConnectionApiResult> {
   if (!connectors) throw new Error("The Discord CLI needs the connectors to reach Rome's bot.");
-  // A repeated parameter keeps each of its values.
-  const query = Object.fromEntries(
-    request.query.map(([name]) => [
-      name,
-      request.query.flatMap(([each, value]) => (each === name ? [value] : [])),
-    ]),
-  );
   try {
     const { structuredContent, content } = await connectors.callTool(bot.id, "call", {
       ...request,
-      query,
     });
     // Discord's answer, also one that is an error.
     if (
