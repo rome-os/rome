@@ -122,13 +122,17 @@ describe("Gmail tools", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("sends nothing when Gmail's address is no longer the one on the card", async () => {
+  it("corrects the address when the card showed another one, and sends nothing", async () => {
     await connect();
     fetch.mockImplementation(async () => Response.json({ emailAddress: "renamed@example.com" }));
     const error = errorOf(await account.approved("send", message));
     expect(error).toContain("renamed@example.com");
     expect(error).toContain("Nothing was sent.");
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await account.action("send").preview!(message)).toMatchObject({
+      fields: expect.arrayContaining([{ label: "From", value: "renamed@example.com" }]),
+    });
+    expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
   });
 
   it("says which limit a message is over, and that nothing was sent", async () => {
@@ -148,9 +152,9 @@ describe("Gmail tools", () => {
 
   it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     await connect();
-    const { registry, connectors, connection } = account;
+    const { accounts, connectors, connection } = account;
     const saved = (connectionId: string) =>
-      currentCallOf(registry, connectors, "core:gmail_send", {
+      currentCallOf(accounts, connectors, "core:gmail_send", {
         connectionId,
         from: "alias@example.com",
         ...message,
@@ -162,7 +166,7 @@ describe("Gmail tools", () => {
     // A download names its mailbox the same way.
     const file = { messageId: "m", partId: "0" };
     const download = (connectionId: string) =>
-      currentCallOf(registry, connectors, "core:gmail_download_attachment", {
+      currentCallOf(accounts, connectors, "core:gmail_download_attachment", {
         connectionId,
         ...file,
       })!.actionName;

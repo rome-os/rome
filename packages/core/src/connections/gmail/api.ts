@@ -39,9 +39,16 @@ export class Mailbox {
 
   constructor(
     readonly token: string,
-    /** The account's address, which an approval card shows as the sender. */
-    readonly address?: unknown,
+    /** The address Rome has for the account, which an approval card shows as the sender. */
+    public address?: string,
+    private readonly saveAddress: (address: string) => void = () => {},
   ) {}
+
+  /** Has Rome keep the address that Gmail really sends from. */
+  correct(address: string): void {
+    this.address = address;
+    this.saveAddress(address);
+  }
 
   /** Nothing more is sent once this ran. It ends a read that waits for its
    *  answer, so no mail arrives after a disconnect. A send on its way finishes. */

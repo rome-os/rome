@@ -4,11 +4,12 @@
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
-import { Connectors, type ConnectorsDeps, nameConnector } from "./connectors/connectors.js";
+import { Connectors, type ConnectorsDeps } from "./connectors/connectors.js";
 import { ConnectorNames } from "./connectors/names.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
+import { nameConnector, signedInAccounts } from "./signed-in-accounts.js";
 
 export async function mailAccount(
   kind: "google" | "microsoft",
@@ -32,8 +33,9 @@ export async function mailAccount(
     { material: { accessToken: "test-token" }, expiresAt: "never" },
     { subject: "me", email: "guardian@example.com", scopes },
   );
+  const accounts = signedInAccounts(registry);
   const connectors = new Connectors({
-    registry,
+    accounts,
     names,
     claimApproval,
     offersCard: () => true,
@@ -44,6 +46,7 @@ export async function mailAccount(
   const action = (tool: string) => actions.get(`${prefix}:${tool}`)!;
   return {
     registry,
+    accounts,
     connection,
     connectors,
     actions,

@@ -154,12 +154,14 @@ const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailM
     return toolError(
       `Gmail did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
-  // The card shows the address the account was connected with, and Google can
-  // rename an account.
-  if (sameAddress(from) !== sameAddress(String(mailbox.address ?? "")))
+  // The card showed the address Rome has, and Google can rename an account.
+  if (sameAddress(from) !== sameAddress(mailbox.address ?? "")) {
+    const recorded = mailbox.address;
+    mailbox.correct(from);
     return toolError(
-      `Gmail now sends from ${from}, not from the approved ${mailbox.address ?? "account"}. ${NOTHING_SENT} Ask the guardian to reconnect Gmail in Settings → Connections, then request fresh approval.`,
+      `Gmail sends from ${from}, and the approval card ${recorded ? `said ${recorded}` : "did not say so"}. ${NOTHING_SENT} Rome has corrected the address. Call this tool again: it asks for a new approval, with the right sender.`,
     );
+  }
   const files = yield* Effect.forEach(input.attachments ?? [], approvedBytes);
   const { path, ...request } = sendRequest(from, input, files);
   return answerOf(yield* mailbox.request(path, request));

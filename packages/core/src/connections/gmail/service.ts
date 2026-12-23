@@ -13,8 +13,12 @@ export const gmail = (signIn: Pick<Service, "connect" | "renew">): Service => ({
   tools: () => gmailTools,
   events: [],
   pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
-  open({ profile }, { material }) {
-    const mailbox = new Mailbox(material.accessToken?.trim() ?? "", profile.email);
+  open({ profile }, { material }, host) {
+    const mailbox = new Mailbox(
+      material.accessToken?.trim() ?? "",
+      typeof profile.email === "string" ? profile.email : undefined,
+      (email) => host.saveProfile({ ...profile, email }),
+    );
     return {
       callTool: callerOf(gmailTools, mailbox),
       // `gmailPull` asks and answers with promises (rome-os/rome#3984).
