@@ -383,13 +383,102 @@ private func properties(_ data: Data) -> [CFString: Any] {
     }
 }
 
+/// A file as another app keeps it, `size` bytes long.
+private func picked(_ name: String, _ bytes: Data = Data("%PDF".utf8), size: Int? = nil) throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "picked-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let url = folder.appending(path: name)
+    try bytes.write(to: url)
+    if let size {
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.close()
+    }
+    return url
+}
+
+@MainActor
+@Suite struct PickedFileTests {
+    private func png() -> Data { photo(width: 60, height: 40).pngData()! }
+
+    @Test func picturesTakeTheFourSlotsAndOtherFilesNone() async throws {
+        let attachments = ComposerAttachments()
+        let pictures = try (1...5).map { try picked("shot \($0).png", png()) }
+        #expect(await !attachments.add(files: pictures + [try picked("plan.pdf")]))
+        #expect(attachments.images.map { $0.file?.name } == [nil, nil, nil, nil, "plan.pdf"])
+        #expect(attachments.isFull && !attachments.isPreparing)
+        #expect(await attachments.add(files: [try picked("notes.txt")]))
+        #expect(attachments.images.count == 6)
+    }
+
+    @Test func aPictureOrMovieThatCannotGoAsOneGoesAsAFile() async throws {
+        let attachments = ComposerAttachments()
+        #expect(await attachments.add(files: [try picked("logo.svg", Data("<svg/>".utf8)), try picked("clip.mov", Data([1, 2, 3]))]))
+        #expect(attachments.images.map { $0.file?.name } == ["logo.svg", "clip.mov"])
+        #expect(attachments.remaining == 4)
+    }
+
+    @Test func aFileOverItsLimitOrTheMessagesIsLeftOut() async throws {
+        let attachments = ComposerAttachments()
+        #expect(await !attachments.add(files: [try picked("big.zip", size: AttachedFile.maxBytes + 1)]))
+        #expect(attachments.images.isEmpty)
+        #expect(await attachments.add(files: [try picked("fits.zip", size: AttachedFile.maxBytes)]))
+        #expect(await !attachments.add(files: [try picked("more.zip", size: 11 * 1024 * 1024)]))
+        #expect(attachments.images.map { $0.file?.name } == ["fits.zip"])
+    }
+
+    @Test func theCopyOutlivesThePickedFileAndGoesWithItsLastUse() async throws {
+        let attachments = ComposerAttachments()
+        let source = try picked("plan.pdf")
+        #expect(await attachments.add(files: [source]))
+        try FileManager.default.removeItem(at: source)
+        var taken = attachments.take()
+        let copy = try #require(taken.first?.file?.url)
+        #expect(try Data(contentsOf: copy) == Data("%PDF".utf8))
+        taken = []
+        #expect(!FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
+    }
+
+    @Test func filesGoInTheirPlaceAmongThePhotosUnderTheirOwnNames() async throws {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
+        let file = try AttachedFile(picked("旅行 plan.pdf"), name: "旅行 plan.pdf")
+        #expect(store.send("", images: [ComposerImage(file: file), ComposerImage(data: Data([0xFF, 0xD8]))]))
+        for _ in 0..<20 where backend.sentFiles.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.sentFiles.map(\.name) == ["旅行 plan.pdf", "photo-2.jpg"])
+        #expect(backend.sentFiles.map(\.mimeType) == ["application/pdf", "image/jpeg"])
+        #expect(backend.sentFiles.first?.file == file)
+    }
+
+    @Test func onlyAFileThatIsNoPictureOrVideoShowsByItsName() throws {
+        func local(_ name: String) throws -> UserImage { .local(ComposerImage(file: try AttachedFile(picked(name), name: name))) }
+        #expect(try local("plan.pdf").fileName == "plan.pdf")
+        #expect(try local("clip.mov").fileName == nil)
+        #expect(UserImage.local(ComposerImage(data: Data([1]))).fileName == nil)
+        let stored = UploadLines.split("- File 1: [plan.pdf](</projects/a/plan.pdf>)\n- File 2: [a.png](</projects/a/a.png>)").uploads
+        #expect(stored.map { UserImage.stored($0).fileName } == ["plan.pdf", nil])
+    }
+}
+
 @Suite struct MultipartTests {
-    @Test func fieldsAndFilesGoAsFormParts() {
-        let body = APIClient.multipartBody(
-            boundary: "b",
-            fields: [("text", "hi")],
-            files: [OutgoingFile(name: "photo-1.png", mimeType: "image/png", data: Data([1, 2]))]
-        )
+    @Test func aFileOnDiskGoesWhole() throws {
+        // Longer than one piece of the copy.
+        let bytes = Data((0..<(3 << 19)).map { UInt8(truncatingIfNeeded: $0) })
+        let file = try AttachedFile(picked("a.bin", bytes), name: "a.bin")
+        let body = try written([OutgoingFile(name: "a.bin", mimeType: "application/octet-stream", data: Data(), file: file)])
+        #expect(body.range(of: bytes) != nil)
+        #expect(body.suffix(9) == Data("\r\n--b--\r\n".utf8))
+    }
+
+    private func written(_ files: [OutgoingFile]) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appending(path: "body-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try APIClient.writeMultipartBody(to: url, boundary: "b", fields: [("text", "hi")], files: files)
+        return try Data(contentsOf: url)
+    }
+
+    @Test func fieldsAndFilesGoAsFormParts() throws {
+        let body = try written([OutgoingFile(name: "photo-1.png", mimeType: "image/png", data: Data([1, 2]))])
         let text = String(decoding: body, as: UTF8.self)
         #expect(text.hasPrefix("--b\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhi\r\n"))
         #expect(text.contains("--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"photo-1.png\"\r\nContent-Type: image/png\r\n\r\n\u{1}\u{2}\r\n"))
