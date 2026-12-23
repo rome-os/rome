@@ -129,6 +129,28 @@ describe("send_message", () => {
     expect(textOf(result)).toContain("is_archived");
   });
 
+  it("says to connect again when Slack refuses its sign-in partway through a long message", async () => {
+    const slack = open((asked, nth) =>
+      nth === 1 ? posted(asked, nth) : Response.json({ ok: false, error: "token_revoked" }),
+    );
+    const text = Array.from({ length: 2_000 }, () => "ten chars.").join("\n");
+
+    const result = await call(slack, "send_message", { channel: "C1", text });
+
+    expect(textOf(result)).toMatch(/took the first 1 of this message's \d+ parts/);
+    expect(textOf(result)).toContain("connects Slack again in Settings");
+  });
+
+  it("sends nothing when the account's session closes while the channel is looked up", async () => {
+    const slack = open(() => {
+      Effect.runSync(slack.session.close);
+      return Response.json({ ok: true, channels: [{ id: "C1", name: "news", is_member: true }] });
+    });
+    const result = await call(slack, "send_message", { channel: "#news", text: "hi" });
+    expect(textOf(result)).toContain("Nothing was sent");
+    expect(slack.asked.map(({ method }) => method)).toEqual(["users.conversations"]);
+  });
+
   it("says when the part of a long message that failed may have arrived", async () => {
     const slack = open((asked, nth) =>
       nth === 1 ? posted(asked, nth) : new Response("bad gateway", { status: 502 }),
@@ -209,6 +231,24 @@ describe("read_channel", () => {
     );
     const result = await call(slack, "read_channel", { channel: "C1" });
     expect(result.structuredContent).toMatchObject({ messages: [{ user: "U_EXT" }] });
+  });
+
+  it("hands on a page Slack answered before it refused the sign-in, and says names are missing", async () => {
+    const slack = open(
+      () => page([said(1)]),
+      MATERIAL,
+      () => Response.json({ ok: false, error: "token_revoked" }),
+    );
+    for (const [tool, args] of [
+      ["read_channel", { channel: "C1" }],
+      ["read_thread", { channel: "C1", ts: ts(1) }],
+    ] as const) {
+      const result = await call(slack, tool, args);
+      expect(result.structuredContent).toMatchObject({
+        messages: [{ text: "message 1" }],
+        warning: expect.stringContaining("connects Slack again in Settings"),
+      });
+    }
   });
 
   it("says how to let the app into a channel it is not in", async () => {
@@ -371,7 +411,7 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
     const waiting = tool(closing);
     await rs.advanceTimersByTimeAsync(1_000);
     await runSlackEffect(closing.close);
-    expect(textOf(await waiting)).toContain("Nothing was read");
+    expect(textOf(await waiting)).toContain("Slack was disconnected");
     const next = chat();
     await rs.advanceTimersByTimeAsync(59_000);
     expect(await next).toEqual([]);

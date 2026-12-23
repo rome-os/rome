@@ -305,6 +305,7 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
       const { teamId, botUserId } = material;
       const scope = Scope.makeUnsafe();
       const closed = Deferred.makeUnsafe<void>();
+      let signInRefused = false;
       return {
         callTool: callerOf(slackTools, {
           chats: new SlackChats({
@@ -313,8 +314,12 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
             botUserId,
             gates: deps.api.readGates(teamId),
             assumeOwnWorkspace: true,
+            refused: () => {
+              signInRefused = true;
+            },
           }),
           readBack: deps.readBack,
+          signInRefused: () => signInRefused,
           closed: Deferred.await(closed),
           services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
             Context.add(Scope.Scope, scope),

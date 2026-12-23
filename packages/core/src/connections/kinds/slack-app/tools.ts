@@ -22,6 +22,9 @@ interface OpenSlack {
   chats: SlackChats;
   /** Runs on every page read, before anyone is handed it. */
   readBack(page: readonly ChannelMessage[]): Promise<void>;
+  /** Whether Slack refused the sign-in while it was asked who an author is,
+   *  which fails no read. */
+  signInRefused(): boolean;
   /** Ends when the session closes. */
   closed: Effect.Effect<void>;
   services: Context.Context<SlackWorkspace | Scope.Scope>;
@@ -44,7 +47,11 @@ function outcomeOf(error: SlackFailure): Effect.Effect<ToolResult, CredentialRej
           mayHaveRun(error.cause)
             ? `Whether it took part ${error.sentParts + 1} is unknown: check the chat before you send the rest.`
             : "It took none of the rest."
-        } ${error.cause.message}`,
+        } ${error.cause.message}${
+          error.cause._tag === "SlackCredentialRefused"
+            ? ". Slack no longer accepts Rome's sign-in: the guardian connects Slack again in Settings before you send the rest."
+            : ""
+        }`,
       );
     case "SlackUnreachable":
     case "SlackRefused":
@@ -66,16 +73,15 @@ const answer = <A, E extends SlackFailure>(
 ) =>
   call.pipe(Effect.map(toolData), Effect.catch(outcomeOf), Effect.provideContext(slack.services));
 
-/** A read that the account's session ends, so that it leaves the line. */
+/** A read that ends when the account's session does, so that it leaves the line
+ *  and nothing is sent on its answer. */
 const whileOpen = <A, E, R>({ closed }: OpenSlack, read: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(
     read,
     Effect.andThen(
       closed,
       Effect.fail(
-        cannot(
-          "Nothing was read: Slack was disconnected or its sign-in changed meanwhile. Read again.",
-        ),
+        cannot("Slack was disconnected or its sign-in changed before it answered. Call again."),
       ),
     ),
   );
@@ -90,6 +96,15 @@ const pageOf = (slack: OpenSlack, chat: string, read: TalkHistoryRead) =>
       }),
     ),
   );
+
+/** What a page says when Slack stopped taking the sign-in after answering it. */
+const namesMissing = (slack: OpenSlack) =>
+  slack.signInRefused()
+    ? {
+        warning:
+          "Some authors' names were not looked up, because Slack no longer accepts Rome's sign-in. The guardian connects Slack again in Settings.",
+      }
+    : {};
 
 const channel = z
   .string()
@@ -151,17 +166,18 @@ const sendMessage = defineTool({
       slack,
       // A channel's name is looked up first, so that a lookup that fails is known
       // to have sent nothing.
-      slack.chats
-        .resolveNow(thread_ts ? `${channel}:${thread_ts}` : channel)
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "SlackCredentialRefused"
-              ? error
-              : cannot(`Nothing was sent. ${error.message}`),
-          ),
-          Effect.flatMap((chatId) => slack.chats.send(chatId, { text })),
-          Effect.map(({ messageId }) => ({ channel, ts: messageId ? tsOf({ messageId }) : null })),
+      whileOpen(
+        slack,
+        slack.chats.resolveNow(thread_ts ? `${channel}:${thread_ts}` : channel),
+      ).pipe(
+        Effect.mapError((error) =>
+          error._tag === "SlackCredentialRefused"
+            ? error
+            : cannot(`Nothing was sent. ${error.message}`),
         ),
+        Effect.flatMap((chatId) => slack.chats.send(chatId, { text })),
+        Effect.map(({ messageId }) => ({ channel, ts: messageId ? tsOf({ messageId }) : null })),
+      ),
     ),
 });
 
@@ -196,6 +212,7 @@ const readChannel = defineTool({
             // A page can hold fewer than `limit` with more before it. Only an
             // empty one, or one that reached `oldest`, says nothing is left.
             has_more: messages.length > 0 && messages.length === page.length,
+            ...namesMissing(slack),
           };
         }),
       ),
@@ -225,6 +242,7 @@ const readThread = defineTool({
           messages: page.map(wireOf).reverse(),
           has_more: page.length > 0,
           response_metadata: { next_cursor: page[0] ? tsOf(page[0]) : "" },
+          ...namesMissing(slack),
         })),
       ),
     ),
