@@ -248,6 +248,21 @@ describe("Gmail API boundary", () => {
     ).resolves.toMatchObject({ structuredContent: { status: 200 } });
   });
 
+  it("ends a read that waits for its answer when the mailbox closes", async () => {
+    const connected = open();
+    rs.stubGlobal("fetch", (_url: unknown, init: RequestInit) => {
+      queueMicrotask(() => connected.stop!());
+      return new Promise((_, reject) => {
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    });
+    await expect(
+      connected.callTool!("read", { path: "/gmail/v1/users/me/messages" }),
+    ).rejects.toMatchObject({
+      name: "NoAnswer",
+    });
+  });
+
   it("does not follow redirects and signals rejected credentials without retrying a send", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({}, { status: 401 }));
     rs.stubGlobal("fetch", fetch);
