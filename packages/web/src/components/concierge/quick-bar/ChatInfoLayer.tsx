@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -12,6 +12,19 @@ import { folderInput, isSettingsConflict, WorkingFoldersField } from "../ChatSet
 
 type FolderEdit = (current: WorkingFolder[]) => WorkingFolder[];
 
+/**
+ * Each chat's saves still running. They run one after another, each on what the
+ * one before it stored, also when the layer or the chat was left and opened again.
+ */
+const savesOf = new Map<string, Promise<void>>();
+
+function queueSave(chatId: string, save: () => Promise<void>) {
+  const queued = (savesOf.get(chatId) ?? Promise.resolve()).then(save).finally(() => {
+    if (savesOf.get(chatId) === queued) savesOf.delete(chatId);
+  });
+  savesOf.set(chatId, queued);
+}
+
 /** How often one folder edit is made again on a list someone else keeps changing. */
 const EDIT_TRIES = 3;
 
@@ -23,17 +36,10 @@ const EDIT_TRIES = 3;
 export function ChatInfoLayer({
   chatId,
   keptName,
-  queue,
 }: {
   chatId: string;
   /** The name of a chat that keeps it: the main chat or an app main chat. */
   keptName?: string;
-  /**
-   * The chat's saves, which run one after another, each on what the one before
-   * it stored. The host holds it, so a save left running as the layer closed
-   * still comes before those of the next one.
-   */
-  queue: RefObject<Promise<void>>;
 }) {
   const { t } = useTranslation("chat");
   const nameId = useId();
@@ -63,7 +69,7 @@ export function ChatInfoLayer({
 
   useEffect(() => {
     let cancelled = false;
-    queue.current
+    (savesOf.get(chatId) ?? Promise.resolve())
       .then(() => getChatSettings(chatId))
       .then(
         (read) => {
@@ -79,13 +85,13 @@ export function ChatInfoLayer({
     return () => {
       cancelled = true;
     };
-  }, [chatId, t, queue, showStored]);
+  }, [chatId, t, showStored]);
 
   /** Runs `store` after the saves before it, and shows how it went. */
   const save = (store: () => Promise<void>, onFailed?: () => void) => {
     setError(null);
     setSaves((current) => ({ ...current, pending: current.pending + 1 }));
-    queue.current = queue.current.then(async () => {
+    queueSave(chatId, async () => {
       let saved = false;
       try {
         await store();

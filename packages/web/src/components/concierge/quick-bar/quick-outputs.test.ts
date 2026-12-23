@@ -27,14 +27,14 @@ describe("quickOutputs", () => {
         output("22.md", { link: null, links: ["/home/rome/memory/22.md", "/memory/22.md"] }),
         output("gone.md", { missing: true }),
         output("closed.md", { contentUrl: null }),
-        ..."sync.sh app.yaml data.json build.log pairs.jsonl server.conf index.mts .env.local pull"
+        ..."sync.sh app.yaml data.json build.log pairs.jsonl server.conf index.mts .env.local main.tf Cargo.lock pull"
           .split(" ")
           .map((name) => output(name)),
-        ...["plan.md", "shot.png", "page.html", "rows.csv", "promo.mp4", "old.pdf"].map((name) =>
+        ...["plan.md", "shot.png", "page.html", "rows.csv", "bundle.zip", "old.pdf"].map((name) =>
           output(name),
         ),
       ]),
-    ).toEqual(["plan.md", "shot.png", "page.html", "rows.csv", "promo.mp4"]);
+    ).toEqual(["plan.md", "shot.png", "page.html", "rows.csv", "bundle.zip"]);
   });
 
   it("takes two pictures of each task chat and of the chat itself, and fills no gap with more", () => {

@@ -301,7 +301,7 @@ describe("ConciergeQuickBar", () => {
     expect(server.name).toBe("Trip 2");
   });
 
-  it("saves in order when the layer is closed and opened again during a save", async () => {
+  it("saves in order when the chat is left and opened again during a save", async () => {
     const server = serve(["rome"]);
     const user = userEvent.setup();
     show();
@@ -316,7 +316,8 @@ describe("ConciergeQuickBar", () => {
     await user.click(await screen.findByRole("button", { name: "Remove rome" }));
     await user.clear(name);
     await user.type(name, "Lisbon");
-    await user.click(document.body);
+    cleanup();
+    show();
     const again = await openChat(user);
     expect(again.value).toBe("");
     release();
