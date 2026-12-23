@@ -54,10 +54,9 @@ export const feishuCase: ServiceCase = {
       expiresAt: "never",
     },
     profile: { appId: `cli_${which}`, botName: `Rome ${which}`, domain: "feishu" },
-    accountId: `cli_${which}`,
     name: `Rome ${which}`,
   }),
-  secondPrefix: "feishu-rome-second",
+  id: "feishu",
   call: {
     tool: "feishu.document.update",
     args: { documentId: "DocumentA", mode: "append", content: "x" },
