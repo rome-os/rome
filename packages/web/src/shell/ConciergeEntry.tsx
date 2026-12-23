@@ -300,9 +300,16 @@ export function ConciergeChats({
     () => new Map(scope === "all" ? topics.map((chat) => [chat.id, chatOwner(chat, viewer)]) : []),
     [scope, topics, viewer],
   );
+  // Only the people whose initial shows take a hue.
   const hues = useMemo(
-    () => ownerHues([...owners.values()].flatMap((o) => (o.name && !o.avatarUrl ? [o.name] : []))),
-    [owners],
+    () =>
+      ownerHues(
+        topics.flatMap((chat) => {
+          const owner = owners.get(chat.id);
+          return owner?.name && !owner.avatarUrl && !chat.connection ? [owner.name] : [];
+        }),
+      ),
+    [topics, owners],
   );
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
   // A reply in any topic chat, shown or not yet scrolled to, refetches the
@@ -441,7 +448,8 @@ function ConciergeTopicEntry({
   const title =
     (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : ownName) ||
     t("recentChats.newChat");
-  // The dialogs that act on the chat name another owner too: no avatar shows there.
+  // Another owner is named wherever their avatar does not say it: to a screen
+  // reader, and in the dialogs that act on the chat.
   const nameWithOwner = chat.owner ? `${title} · ${chat.owner}` : title;
   // A chat on a connection is read here and spoken in on its platform: it
   // keeps its platform's mark, and has no archive or delete
@@ -521,7 +529,11 @@ function ConciergeTopicEntry({
           className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : `${IDLE_CLASS} group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface`}`}
           aria-current={active ? "page" : undefined}
           aria-label={
-            count > 0 ? t("recentChats.topicChatUnread", { name: title, count, label }) : undefined
+            count > 0
+              ? t("recentChats.topicChatUnread", { name: nameWithOwner, count, label })
+              : chat.owner
+                ? nameWithOwner
+                : undefined
           }
         >
           <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
@@ -599,7 +611,7 @@ function ConciergeTopicEntry({
         <DropdownMenuTrigger asChild>
           <IconButton
             size="sm"
-            label={t("recentChats.topicChatActions", { name: title })}
+            label={t("recentChats.topicChatActions", { name: nameWithOwner })}
             icon={<Ellipsis aria-hidden />}
             // Filled with the row's own fill, so it hides the name under it.
             className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}

@@ -496,8 +496,30 @@ describe("Whose chat a row is", () => {
     // Nobody started a chat on a connection here, and the main chat is always the viewer's.
     expect(avatar("Direct message")).toBeNull();
     expect(document.querySelectorAll("[data-chat-owner]")).toHaveLength(2);
-    expect(screen.getByRole("link", { name: "Release notes" })).toBeTruthy();
+    expect(screen.getByText("Release notes")).toBeTruthy();
     expect(screen.queryByText(/ada@example.com/)).toBeNull();
+  });
+
+  it("tells a screen reader two people's chats of one name apart", () => {
+    topic("a", { name: "Notes", owner: "ada@example.com" });
+    topic("b", { name: "Notes", owner: "bo@example.com" });
+    mount(null, "active", "all");
+    for (const owner of ["ada@example.com", "bo@example.com"]) {
+      expect(screen.getByRole("link", { name: `Notes · ${owner}` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Actions for Notes · ${owner}` })).toBeTruthy();
+    }
+  });
+
+  it("spends no tint on an owner whose avatar does not show", () => {
+    for (let i = 0; i < 8; i++) topic(`chat-${i}`, { owner: `z${i + 1}@example.com` });
+    state.chats[0].connection = connection;
+    topic("chat-8", { owner: "z0@example.com" });
+    mount(null, "active", "all");
+    const hues = [...document.querySelectorAll<HTMLElement>("[data-chat-owner]")].map((el) =>
+      el.style.getPropertyValue("--owner-hue"),
+    );
+    expect(hues).toHaveLength(8);
+    expect(new Set(hues).size).toBe(8);
   });
 
   it("shows none under My chats", () => {
@@ -513,7 +535,7 @@ describe("Whose chat a row is", () => {
   ])("says it in the tooltip of %s", async (id, extra, line) => {
     topic(id, extra);
     mount(null, "active", "all");
-    await userEvent.setup().hover(screen.getByRole("link", { name: id }));
+    await userEvent.setup().hover(screen.getByText(id));
     expect((await screen.findByRole("tooltip")).textContent).toContain(`${id}${line}`);
   });
 
@@ -530,7 +552,7 @@ describe("Whose chat a row is", () => {
     mount(null, "active", "all");
     await userEvent
       .setup()
-      .click(screen.getByRole("button", { name: "Actions for Release notes" }));
+      .click(screen.getByRole("button", { name: "Actions for Release notes · ada@example.com" }));
     expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
   });

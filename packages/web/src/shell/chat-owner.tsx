@@ -64,7 +64,10 @@ export function ChatOwnerAvatar({ owner, hue }: { owner: ChatOwner; hue: number 
       style={hue === undefined ? undefined : ({ "--owner-hue": hue } as CSSProperties)}
     >
       {owner.avatarUrl ? <AvatarImage src={owner.avatarUrl} alt="" /> : null}
-      <AvatarFallback data-chat-owner-initial={hue === undefined ? "" : "tinted"}>
+      <AvatarFallback
+        className="text-aux"
+        data-chat-owner-initial={hue === undefined ? "" : "tinted"}
+      >
         {initial || <UserRound className="size-3" />}
       </AvatarFallback>
     </Avatar>

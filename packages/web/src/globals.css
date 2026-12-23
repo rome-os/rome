@@ -311,12 +311,6 @@
 }
 
 /* The initial of a chat's owner in the chat list, on the tint of their hue. */
-[data-chat-owner-initial] {
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1;
-}
-
 [data-chat-owner-initial="tinted"] {
   background-color: oklch(0.92 0.05 var(--owner-hue));
   color: oklch(0.42 0.1 var(--owner-hue));
