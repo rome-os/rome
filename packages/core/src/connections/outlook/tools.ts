@@ -5,7 +5,14 @@ import { z } from "zod";
 import { type BuiltInTool, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { NotSent } from "../http-call.js";
 import type { ToolResult } from "../service.js";
-import { hasScope, type Mailbox, OUTLOOK_READ_PATH, type OutlookResponse } from "./api.js";
+import {
+  hasScope,
+  type Mailbox,
+  OUTLOOK_QUERY_KEYS,
+  OUTLOOK_READ_PATH,
+  type OutlookResponse,
+  outlookSenderAddress,
+} from "./api.js";
 
 const NOTHING_SENT = "Nothing was sent.";
 
@@ -40,19 +47,7 @@ const read = defineTool({
     }),
     query: z
       .partialRecord(
-        z.enum([
-          "$select",
-          "$filter",
-          "$search",
-          "$top",
-          "$skip",
-          "$orderby",
-          "$count",
-          // A folder's message delta, which is how new mail is caught up.
-          "$deltatoken",
-          "$skiptoken",
-          "changeType",
-        ]),
+        z.enum(OUTLOOK_QUERY_KEYS),
         z.union([z.string(), z.number(), z.boolean()], {
           error: "must be a string, number or boolean",
         }),
@@ -113,19 +108,16 @@ const sendMessage = Effect.fnUntraced(function* (
         ),
       ),
     );
-  const { mail, userPrincipalName } = (profile.data ?? {}) as Record<string, unknown>;
-  const addresses = [mail, userPrincipalName].flatMap((each) =>
-    typeof each === "string" && each ? [each.toLowerCase()] : [],
-  );
-  if (profile.status !== 200 || !addresses.length)
+  const sender = outlookSenderAddress(profile.data);
+  if (profile.status !== 200 || !sender)
     return toolError(
       `Outlook did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
   // The card shows the address the account was connected with, and Microsoft can
   // rename an account.
-  if (!addresses.includes(String(mailbox.address ?? "").toLowerCase()))
+  if (sender !== String(mailbox.address ?? "").toLowerCase())
     return toolError(
-      `Outlook now sends from ${addresses[0]}, not from the approved ${mailbox.address ?? "account"}. ${NOTHING_SENT} Ask the guardian to reconnect Outlook in Settings → Connections, then request fresh approval.`,
+      `Outlook now sends from ${sender}, not from the approved ${mailbox.address ?? "account"}. ${NOTHING_SENT} Ask the guardian to reconnect Outlook in Settings → Connections, then request fresh approval.`,
     );
   // Only the plain-text fields the card shows: no Cc, Bcc, attachments or headers.
   return answerOf(

@@ -17,6 +17,21 @@ export const OUTLOOK_READ_PATH = new RegExp(
   `^/v1\\.0/me(?:/messages(?:/${id})?|/mailFolders(?:/${id}(?:/messages(?:/${id})?)?)?)?$`,
 );
 
+/** What a read may ask for. No `$expand`, which would bring attachments. */
+export const OUTLOOK_QUERY_KEYS = [
+  "$select",
+  "$filter",
+  "$search",
+  "$top",
+  "$skip",
+  "$orderby",
+  "$count",
+  // A folder's message delta, which is how new mail is caught up.
+  "$deltatoken",
+  "$skiptoken",
+  "changeType",
+] as const;
+
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export interface OutlookResponse {
@@ -64,9 +79,18 @@ export class Mailbox {
 
   /** One GET of {@link OUTLOOK_READ_PATH}, answered whatever its status. */
   read(path: string, query?: OutlookQuery): Effect.Effect<OutlookResponse, OutlookFailure> {
-    return OUTLOOK_READ_PATH.test(path)
-      ? this.request(path, { query })
-      : Effect.fail(new NotSent({ message: `${path} is not a mail path`, cause: null }));
+    // Also for the mail list, whose page token an agent hands in.
+    const unknown = Object.keys(query ?? {}).find(
+      (key) => !(OUTLOOK_QUERY_KEYS as readonly string[]).includes(key),
+    );
+    if (unknown || !OUTLOOK_READ_PATH.test(path))
+      return Effect.fail(
+        new NotSent({
+          message: unknown ? `${unknown} is not a query option` : `${path} is not a mail path`,
+          cause: null,
+        }),
+      );
+    return this.request(path, { query });
   }
 
   /** One call to Graph, answered whatever its status. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
-import { outlookSenderAddress } from "./api.js";
+import { Mailbox, outlookSenderAddress } from "./api.js";
 import { OUTLOOK_SUBSCRIPTION_RESOURCE } from "./subscription.js";
 import { acting } from "../test-fixtures.js";
 
@@ -131,6 +132,23 @@ describe("Outlook API boundary", () => {
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toMatch(/someone-else@example.com.*Nothing was sent/);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when the card shows the sign-in name and mail goes out under another", async () => {
+    const fetch = rs.fn(async () =>
+      Response.json({ mail: "new@example.com", userPrincipalName: "guardian@example.com" }),
+    );
+    rs.stubGlobal("fetch", fetch);
+    expect(await send(message)).toMatchObject({ isError: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks Graph only for the known options, also when the mail list asks", async () => {
+    const fetch = rs.fn();
+    rs.stubGlobal("fetch", fetch);
+    const asked = new Mailbox("token").read("/v1.0/me/messages", { $expand: "attachments" });
+    expect(await Effect.runPromise(Effect.flip(asked))).toMatchObject({ _tag: "NotSent" });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("refuses hidden recipients, header injection and extra fields", async () => {
