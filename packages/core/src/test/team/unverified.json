@@ -178,6 +178,7 @@
     "POST /api/concierge/chats/:chatId/service-connected",
     "POST /api/connections/:id/grants/:name/setup",
     "POST /api/connections/:idOrKind/start",
+    "POST /api/connections/added",
     "POST /api/connections/discord-app/install-link",
     "POST /api/conversation-settings/reset",
     "POST /api/desktop/navigate-chatgpt",
