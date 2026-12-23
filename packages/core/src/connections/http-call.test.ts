@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { type AddressInfo, createServer as createSocketServer } from "node:net";
+import { type AddressInfo, createServer as createSocketServer, type Socket } from "node:net";
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { Effect, Fiber } from "effect";
 import { exchange, type HttpCall, neverSent } from "./http-call.js";
@@ -49,16 +49,72 @@ it("a server that does not speak TLS never got the request", async () => {
   expect(received).toEqual([]);
 });
 
-it.each([
-  ["https:", "NotSent"],
-  // The request went out, so what cut the connection may have come after it ran.
-  ["http:", "NoAnswer"],
-])("a connection the server closes at its first bytes, over %s, is %s", async (protocol, tag) => {
-  const closing = createSocketServer((socket) => socket.once("data", () => socket.end()));
-  await new Promise<void>((resolve) => closing.listen(0, "127.0.0.1", resolve));
-  url = new URL(`${protocol}//127.0.0.1:${(closing.address() as AddressInfo).port}/`);
-  expect((await outcome({ path: "/", method: "POST", body: {} }))._tag).toBe(tag);
-  closing.close();
+/** What a server does with the first bytes it gets, which over TLS are the
+ *  handshake's and over HTTP the request's. */
+const FIRST_BYTES: Record<string, (socket: Socket) => void> = {
+  "closes the connection": (socket) => socket.end(),
+  "resets the connection": (socket) => socket.resetAndDestroy(),
+  "gives no answer": () => {},
+  "refuses with a TLS alert": (socket) => socket.end(Buffer.from([21, 3, 3, 0, 2, 2, 80])),
+};
+it.each(
+  Object.keys(FIRST_BYTES).flatMap((what): [string, string, string][] => [
+    [what, "https:", "NotSent"],
+    // The request went out, so what cut the connection may have come after it ran.
+    [what, "http:", "NoAnswer"],
+  ]),
+)("a server that %s at its first bytes, over %s, is %s", async (what, protocol, tag) => {
+  const sockets: Socket[] = [];
+  const cutting = createSocketServer((socket) => {
+    sockets.push(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => FIRST_BYTES[what](socket));
+  });
+  await new Promise<void>((resolve) => cutting.listen(0, "127.0.0.1", resolve));
+  url = new URL(`${protocol}//127.0.0.1:${(cutting.address() as AddressInfo).port}/`);
+  expect((await outcome({ path: "/", method: "POST", body: {} }, 500))._tag).toBe(tag);
+  for (const socket of sockets) socket.destroy();
+  cutting.close();
+});
+
+it("tells calls that run at once apart", async () => {
+  const dead = new URL("https://127.0.0.1:1/");
+  dead.port = String((server.address() as AddressInfo).port);
+  const call: HttpCall = { path: "/", method: "POST", body: {} };
+  const tagOf = (to: URL) =>
+    Effect.runPromise(Effect.flip(exchange(to, call, { defaults: {}, timeoutMs: 300 }))).then(
+      ({ _tag }) => _tag,
+    );
+  expect(await Promise.all([tagOf(url), tagOf(dead), tagOf(url)])).toEqual([
+    "NoAnswer",
+    "NotSent",
+    "NoAnswer",
+  ]);
+});
+
+it.each(["1", "999"])("a caller's Content-Length of %s is counted again", async (length) => {
+  const body = { title: "你好" };
+  let got = "";
+  server.removeAllListeners("request");
+  server.on("request", (request, response) => {
+    request.on("data", (chunk) => (got += chunk));
+    request.on("end", () => response.end());
+  });
+  const headers = { "Content-Length": length };
+  await Effect.runPromise(send({ path: "/", method: "POST", body, headers }));
+  expect(JSON.parse(got)).toEqual(body);
+});
+
+it("a request whose redirect leads nowhere may have run", async () => {
+  const gone = createSocketServer();
+  await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
+  const { port } = gone.address() as AddressInfo;
+  await new Promise((resolve) => gone.close(resolve));
+  server.removeAllListeners("request");
+  server.on("request", (_request, response) =>
+    response.writeHead(307, { Location: `http://127.0.0.1:${port}/` }).end(),
+  );
+  expect((await outcome({ path: "/", method: "POST", body: {} }))._tag).toBe("NoAnswer");
 });
 
 it("a service that took the request and gave no answer may have run it", async () => {

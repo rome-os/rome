@@ -308,12 +308,9 @@ import {
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { callConnectionTool, registerConnectionTools } from "./connections/tool.js";
-import {
-  Connectors,
-  nameConnector,
-  registerAccountToolCall,
-} from "./connections/connectors/connectors.js";
+import { Connectors, registerAccountToolCall } from "./connections/connectors/connectors.js";
 import { ConnectorNames } from "./connections/connectors/names.js";
+import { nameConnector, signedInAccounts } from "./connections/signed-in-accounts.js";
 import { currentCallOf } from "./connections/connectors/old-calls.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
@@ -1253,11 +1250,12 @@ async function main() {
     source: config.actionWorkerMaxProcesses === undefined ? "memory" : "env",
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
+  const signedIn = signedInAccounts(connectionRegistry);
   const connectors = new Connectors({
-    registry: connectionRegistry,
+    accounts: signedIn,
     names: connectorNames,
-    claimApproval: (id, action, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, action, argsHash),
+    claimApproval: (id, action, argsHash, card) =>
+      approvalsRepo.claimApprovedEffect(id, action, argsHash, card),
     offersCard: (kind) => connectableKinds().some((each) => each === kind),
   });
   actionRegistry.provide(connectors);
@@ -3258,13 +3256,13 @@ async function main() {
   // Connections made before accounts had tools of their own get their names now.
   db.transaction((tx) => {
     for (const connection of connectionRegistry.all())
-      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.account.profile);
+      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.profile);
   });
   /** Moves routines saved under a tool's old name to the account's own tool.
    *  Answers their ids. */
   const renameRoutineCalls = async () => {
     const renamed = await routinesRepo.deprecatedRewriteCalls((name, args) =>
-      currentCallOf(connectionRegistry, connectors, name, args),
+      currentCallOf(signedIn, connectors, name, args),
     );
     if (renamed.length > 0) log.info("old tool names on routines rewritten", { renamed });
     return renamed;

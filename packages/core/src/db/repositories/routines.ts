@@ -158,10 +158,15 @@ export class RoutinesRepository {
     ) => { actionName: string; args: Record<string, unknown> } | null,
   ): Promise<string[]> {
     const changed: string[] = [];
-    for (const { id, actionName, args } of await this.db.select().from(routines)) {
+    for (const { id, name, actionName, args } of await this.db.select().from(routines)) {
       const call = rewrite(actionName, (args ?? {}) as Record<string, unknown>);
       if (!call) continue;
-      await this.db.update(routines).set(call).where(eq(routines.id, id));
+      // A routine named for its action has no name of its own, and still has none.
+      const unnamed = name === actionName || name === actionName.slice(actionName.indexOf(":") + 1);
+      await this.db
+        .update(routines)
+        .set({ ...call, ...(unnamed ? { name: call.actionName } : {}) })
+        .where(eq(routines.id, id));
       changed.push(id);
     }
     return changed;

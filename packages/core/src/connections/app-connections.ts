@@ -468,7 +468,7 @@ function dataOf({ structuredContent, isError }: ToolResult): unknown {
 
 export function appAccessibleOperations(
   registry: Pick<ConnectionRegistry, "getDescriptor">,
-  connection: Pick<Connection, "connectionKind" | "account">,
+  connection: Pick<Connection, "connectionKind">,
   identity: string,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
   const descriptor = registry.getDescriptor(connection.connectionKind);
@@ -479,7 +479,7 @@ export function appAccessibleOperations(
     return failure("identity_not_found", "The identity cannot be isolated for App access.");
   }
   const declared: readonly OperationDescriptor[] =
-    descriptor.service?.tools(connection.account).map(({ rome, description = "", ...tool }) => ({
+    descriptor.service?.tools().map(({ rome, description = "", ...tool }) => ({
       ...tool,
       description,
       appAccess: rome?.appAccess,

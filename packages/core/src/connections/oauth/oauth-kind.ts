@@ -7,18 +7,28 @@ import type { Service } from "../service.js";
 import type { SetupInteraction } from "../setup/types.js";
 import type { ConnectionDescriptor, GrantName, ProfileDisplay, ProfileRecord } from "../types.js";
 
-export interface OAuthKind {
+interface OAuthKindBase {
   /** What the one credential is for: a `user`, a `store`, a `workspace`. */
   grant: GrantName;
   profile: AccountProfile;
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
-  /** The service, for a provider whose accounts have tools of their own. */
-  service?(signIn: Pick<Service, "connect" | "renew">): Service;
   oldCalls?: ConnectionDescriptor["oldCalls"];
-  /** What a provider without a `service` acts with. */
-  actor?: ConnectionDescriptor["capabilities"]["actor"];
 }
+export type OAuthKind = OAuthKindBase &
+  (
+    | {
+        /** The service, for a provider whose accounts have tools of their own. */
+        service(signIn: Pick<Service, "connect" | "renew">): Service;
+        /** Where it is reached (`ConnectionDescriptor.address`). */
+        address: NonNullable<ConnectionDescriptor["address"]>;
+      }
+    | {
+        service?: undefined;
+        /** What a provider without a `service` acts with. */
+        actor?: ConnectionDescriptor["capabilities"]["actor"];
+      }
+  );
 
 /** What a connection records of the provider's account. */
 export interface AccountProfile {

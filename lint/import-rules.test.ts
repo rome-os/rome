@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "@rstest/core";
 import { checkImports, formatImportViolation } from "./import-rules.js";
+import { connectorRules } from "./rules/connectors.js";
 import { contextEntryRules, contextRules } from "./rules/contexts.js";
 import { featureRulesFor } from "./rules/features.js";
 import { kindRulesFor } from "./rules/kinds.js";
@@ -363,6 +364,42 @@ describe("checkImports with the kind rules", () => {
       "connections/kinds/slack/slack.ts:3 → hono [kind-hono-stays-in-http]",
       "connections/kinds/slack/store.ts:1 → drizzle-orm [kind-drizzle-stays-in-infrastructure]",
       "connections/registry.ts:1 → ./kinds/slack/index.js (connections/kinds/slack/index.ts) [connections-root-names-no-kind]",
+    ]);
+  });
+});
+
+describe("checkImports with the connector rule", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-connectors-"));
+  afterAll(() => rmSync(at, { recursive: true, force: true }));
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), text);
+  };
+  put("package.json", JSON.stringify({ type: "module" }));
+  put(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+  );
+  put("src/connections/service.ts", "export type Service = { id: string };\n");
+  put("src/connections/registry.ts", "export type Registry = { id: string };\n");
+  put("src/connections/gmail/service.ts", "export const gmail = 1;\n");
+  put("src/connections/connectors/names.ts", "export const names = 1;\n");
+  const text = [
+    'import "./names.js";',
+    'import type { Service } from "../service.js";',
+    'import type { Registry } from "../registry.js";',
+    'import "../gmail/service.js";',
+  ].join("\n");
+  put("src/connections/connectors/connectors.ts", text);
+  put("src/connections/connectors/connectors.test.ts", text);
+
+  it("lets the connector layer reach a service only by its interface, tests excepted", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), connectorRules)
+      .map(formatImportViolation)
+      .map((line) => line.replace(/: .*$/, ""));
+    expect(lines).toEqual([
+      "connections/connectors/connectors.ts:3 → ../registry.js (connections/registry.ts) [connectors-know-services-by-interface]",
+      "connections/connectors/connectors.ts:4 → ../gmail/service.js (connections/gmail/service.ts) [connectors-know-services-by-interface]",
     ]);
   });
 });
