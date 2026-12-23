@@ -17,16 +17,22 @@ final class ThreadFocusUITests: XCTestCase {
         app.launchEnvironment["ROME_DEMO"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        let quotes = app.buttons.matching(identifier: "reply-quote")
+        // The upper of the demo's two quotes. With the chain of the lower one
+        // open, XCTest still finds this one tappable in the chat behind it.
+        let quotes = app.buttons.matching(identifier: "reply-quote").matching(NSPredicate(format: "label BEGINSWITH %@", "The buttons on the sign-in page"))
         var quote: XCUIElement?
-        for _ in 0..<8 {
+        let window = app.windows.firstMatch
+        for _ in 0..<20 {
             // XCTest can fail to compute a hit point for a retained offscreen row.
             quote = quotes.allElementsBoundByIndex.first { button in
                 let frame = button.frame
                 return !frame.isEmpty && frame.minY > 150 && frame.maxY < 650 && button.isHittable
             }
             if quote != nil { break }
-            app.swipeDown()
+            // Drags that stop where they end: a swipe can fling past the quote.
+            // They start under the notification offer.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)), withVelocity: .default, thenHoldForDuration: 0.3)
         }
         guard let quote else { XCTFail("No visible demo quote"); return }
         keep("reply-chain-before")
