@@ -283,8 +283,13 @@ protocol RomeBackend: AnyObject, Sendable {
     func reportDeviceConnections(_ report: DeviceConnectionReport) async throws
     /// Makes a public link to these turns of the chat, showing the Agent as
     /// `agentName` (nil: the page says Rome). No title: the instance names
-    /// the share after the first turn.
-    func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink
+    /// the share after the first turn. `files` are the ids, from `shareFiles`,
+    /// of the files the link carries copies of. A 422 means one of them can
+    /// no longer go, and no link was made.
+    func shareChat(sessionId: String, turnIds: [String], files: [String], agentName: String?) async throws -> ChatShareLink
+    /// The files these turns' messages link to, those that cannot go with a
+    /// link included. 404 from an instance whose links carry no files.
+    func shareFiles(sessionId: String, turnIds: [String]) async throws -> [ChatShareFile]
     /// Every live share link of the signed-in person, across their chats,
     /// newest first, each with its chat's name: chat links and file links,
     /// without a kind this build does not know.
@@ -882,15 +887,21 @@ final class LiveBackend: RomeBackend {
         try await client.get("/build-info", reportsUnauthorized: false)
     }
 
-    func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink {
-        try await client.post("/chat/sessions/\(escape(sessionId))/share", json: Self.shareBody(turnIds: turnIds, agentName: agentName), as: ChatShareLink.self)
+    func shareChat(sessionId: String, turnIds: [String], files: [String], agentName: String?) async throws -> ChatShareLink {
+        try await client.post("/chat/sessions/\(escape(sessionId))/share", json: Self.shareBody(turnIds: turnIds, files: files, agentName: agentName), as: ChatShareLink.self)
+    }
+
+    func shareFiles(sessionId: String, turnIds: [String]) async throws -> [ChatShareFile] {
+        let body: JSONValue = .object(["turnIds": .array(turnIds.map(JSONValue.string))])
+        return try await client.post("/chat/sessions/\(escape(sessionId))/share/files", json: body, as: ChatShareFiles.self).files
     }
 
     /// `layout` is always empty: the app shares turns only, so a chat's
     /// saved tiles (a project's files) never ride along, as they would by
     /// default.
-    static func shareBody(turnIds: [String], agentName: String?) -> JSONValue {
+    static func shareBody(turnIds: [String], files: [String], agentName: String?) -> JSONValue {
         var body: [String: JSONValue] = ["turnIds": .array(turnIds.map(JSONValue.string)), "layout": .array([])]
+        if !files.isEmpty { body["files"] = .array(files.map(JSONValue.string)) }
         if let agentName { body["agentName"] = .string(agentName) }
         return .object(body)
     }
@@ -1086,7 +1097,8 @@ extension RomeBackend {
     func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws { throw APIError.notFound }
     func switchProviderFailure(messageId: String, change: JSONValue) async throws -> Bool { throw APIError.notFound }
     func continueProviderFailure(messageId: String) async throws { throw APIError.notFound }
-    func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink { throw APIError.notFound }
+    func shareChat(sessionId: String, turnIds: [String], files: [String], agentName: String?) async throws -> ChatShareLink { throw APIError.notFound }
+    func shareFiles(sessionId: String, turnIds: [String]) async throws -> [ChatShareFile] { throw APIError.notFound }
     func allShares() async throws -> [ChatShareLink] { [] }
     func revokeShare(id: String) async throws {}
     func team() async throws -> TeamMembers { TeamMembers(cloudEmailAccess: []) }

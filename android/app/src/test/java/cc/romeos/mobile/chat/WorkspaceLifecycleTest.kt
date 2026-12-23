@@ -520,6 +520,31 @@ class WorkspaceLifecycleTest {
         assertTrue(space.archived.value.isEmpty())
     }
 
+    @Test fun aRenameSendsOnlyTheNameAndARefusedOneKeepsTheOldName() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","name":"Trip"}]}"""
+        space.refreshChats().join()
+        val failures = Channel<Int>(Channel.UNLIMITED)
+        val actions = TopicActions(space, this) { failures.trySend(it) }
+        fun rename() {
+            actions.rename(space.chats.value.single())
+            assertTrue(actions.asking is TopicActions.Ask.Rename)
+            actions.confirm { space.renameTopic("trip", "Kyoto trip") }
+        }
+        topicCode = 409
+        rename()
+        assertEquals(R.string.rename_failed, withTimeout(5_000) { failures.receive() })
+        assertEquals("Trip", space.chats.value.single().name)
+
+        topicCode = 200
+        listedChats = """{"chats":[{"id":"trip","name":"Kyoto trip"}]}"""
+        rename()
+        withTimeout(5_000) { while (space.chats.value.single().name != "Kyoto trip") delay(10) }
+        val sent = requests.last { it.url.encodedPath == "/api/concierge/chats/trip/settings" }
+        assertEquals("PATCH", sent.method)
+        assertEquals("""{"name":"Kyoto trip"}""", sent.body?.utf8())
+    }
+
     @Test fun pendingPinDisablesOtherWritesUntilSuccessOrFailure() = runBlocking {
         val space = workspace()
         val failures = mutableListOf<Int>()

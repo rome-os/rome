@@ -1,10 +1,11 @@
 // The dashboard's routes for the GitHub row of Settings → Team: each member
 // shows which GitHub account is theirs, so that the commits Rome's agent makes
-// for them name them as the author, or says no. Only the signed-in person's
-// own browser changes their own row. Rule:
+// for them name them as the author, removes it, or says their name never goes
+// on commits. Only the signed-in person's own browser changes their own row.
+// Rule:
 // docs/adrs/commit-author-follows-who-asked.md.
 
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { isSameOriginMutationRequest } from "../lib/mutation-origin.js";
 import { createLogger } from "../logger.js";
 import type { CommitCreditChoices } from "./choices.js";
@@ -16,8 +17,10 @@ const log = createLogger("commit-credit");
 /** Where Settings → Team is, which the browser goes back to with what came of a link. */
 export const TEAM_SETTINGS_PATH = "/settings/team";
 
-/** How the person's commits are signed now. */
-export type CommitCreditChoice = "github" | "declined" | "undecided";
+/** How the person's commits are signed now: with their GitHub account; by
+ *  Rome, asking first, as they never chose or took their account away; or by
+ *  Rome, as they said never. */
+export type CommitCreditChoice = "github" | "removed" | "declined" | "undecided";
 
 export interface TeamGitHubRoutesDeps {
   cloud: GitHubLinkCloud;
@@ -85,13 +88,14 @@ export function teamGitHubRoutes(deps: TeamGitHubRoutesDeps): Hono {
   const base = "/team/github";
 
   const view = async (personId: string): Promise<TeamGitHubView> => {
-    const [account, declined] = await Promise.all([
+    const [account, declined, removed] = await Promise.all([
       deps.accounts.of(personId),
       deps.choices.declined(personId),
+      deps.choices.removed(personId),
     ]);
     return {
       available: deps.origin() !== null,
-      choice: account ? "github" : declined ? "declined" : "undecided",
+      choice: account ? "github" : declined ? "declined" : removed ? "removed" : "undecided",
       account,
     };
   };
@@ -134,7 +138,7 @@ export function teamGitHubRoutes(deps: TeamGitHubRoutesDeps): Hono {
       const { personId: _personId, ...account } = read;
       const linked = await deps.accounts.linked(personId, account);
       if (linked !== "added") return c.redirect(back(linked === "taken" ? "taken" : "failed"), 303);
-      await deps.choices.undecline(personId);
+      await deps.choices.linked(personId);
       // The browser goes on to Settings while the chat goes on by itself.
       void deps.linkedBack?.(personId, c.req.raw, c.env).catch((error: unknown) => {
         log.warn("a chat card waiting on a GitHub link was not answered", {
@@ -150,16 +154,37 @@ export function teamGitHubRoutes(deps: TeamGitHubRoutesDeps): Hono {
     }
   });
 
-  // The member says their name stays off commits, and any GitHub account they
-  // showed belongs to nobody here again.
-  app.post(`${base}/decline`, async (c) => {
+  const own = async (c: Context): Promise<string | Response> => {
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
-    const personId = await deps.member();
-    if (!personId) return c.json({ error: "Ask from your own signed-in browser." }, 403);
+    return (await deps.member()) ?? c.json({ error: "Ask from your own signed-in browser." }, 403);
+  };
+
+  // The member takes their GitHub account away. Rome asks how to sign their
+  // next commit, not now.
+  app.post(`${base}/unlink`, async (c) => {
+    const personId = await own(c);
+    if (personId instanceof Response) return personId;
+    if (await deps.accounts.unlinked(personId)) await deps.choices.markRemoved(personId);
+    return c.json(await view(personId));
+  });
+
+  // The member says their name never goes on commits, and any GitHub account
+  // they showed belongs to nobody here again.
+  app.post(`${base}/decline`, async (c) => {
+    const personId = await own(c);
+    if (personId instanceof Response) return personId;
     await deps.accounts.unlinked(personId);
     await deps.choices.decline(personId);
+    return c.json(await view(personId));
+  });
+
+  // The member takes their never back: Rome asks before their next commit.
+  app.delete(`${base}/decline`, async (c) => {
+    const personId = await own(c);
+    if (personId instanceof Response) return personId;
+    await deps.choices.undecline(personId);
     return c.json(await view(personId));
   });
 
