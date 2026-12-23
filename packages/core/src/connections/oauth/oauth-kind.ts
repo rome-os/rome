@@ -15,6 +15,7 @@ export interface OAuthKind {
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   /** The service, for a provider whose accounts have tools of their own. */
   service?(signIn: Pick<Service, "connect" | "renew">): Service;
+  oldCalls?: ConnectionDescriptor["oldCalls"];
   /** What a provider without a `service` acts with. */
   actor?: ConnectionDescriptor["capabilities"]["actor"];
 }

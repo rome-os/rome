@@ -2,7 +2,8 @@
 // when it is connected again it gets the same one, and no other account ever
 // takes it, so a routine that names a tool never reaches someone else's account.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
+import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { isValidAppId } from "../../apps/packaging/app-id.js";
 import type { DrizzleDb, DrizzleTx } from "../../db/index.js";
 import { connectorNames } from "../../db/schema.js";
@@ -15,6 +16,10 @@ export interface NamedAccount {
   service: string;
   account: string;
 }
+
+/** The kinds that reach one account of a service: `kind`, and those that can't
+ *  be connected beside it. */
+export const kindsOfService = (kind: string): string[] => [kind, ...(KIND_EXCLUDES[kind] ?? [])];
 
 /** Text as a prefix: an app id's grammar, which action names already follow. */
 function slug(text: string): string {
@@ -50,14 +55,21 @@ export class ConnectorNames {
   claim(
     tx: DrizzleTx,
     connectionId: ConnectionId,
-    { kind, accountId, service, account }: NamedAccount,
+    { kind, accountId, service: label, account }: NamedAccount,
   ): void {
+    // What follows in brackets says how it is connected: "GitHub (by repository)".
+    const service = label.replace(/\s*\(.*\)$/, "");
     const rowOf = (where: ReturnType<typeof eq> | undefined) =>
       tx.select().from(connectorNames).where(where).get();
     const held =
       rowOf(eq(connectorNames.connectionId, connectionId)) ??
       (accountId
-        ? rowOf(and(eq(connectorNames.kind, kind), eq(connectorNames.accountId, accountId)))
+        ? rowOf(
+            and(
+              inArray(connectorNames.kind, kindsOfService(kind)),
+              eq(connectorNames.accountId, accountId),
+            ),
+          )
         : undefined);
     if (held) {
       tx.update(connectorNames)

@@ -8,7 +8,19 @@ import { createTestDb } from "../../test/db.js";
 import { parseConnectionRequired } from "../connection-required.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { Connectors, nameConnector } from "./connectors.js";
+import {
+  ACCOUNT_TOOL_ACTION,
+  CallRefused,
+  Connectors,
+  LONGEST_CALL_MS,
+  nameConnector,
+  registerAccountToolCall,
+} from "./connectors.js";
+import { currentCallOf } from "./old-calls.js";
+import { hashArgs } from "../../apps/actions/replay.js";
+import { withForwardedApprovalId } from "../approved-send.js";
+import { CredentialRejected } from "../errors.js";
+import { NoAnswer } from "../service.js";
 import { ConnectorNames } from "./names.js";
 import { SERVICE_CASES } from "./test-services.js";
 
@@ -39,18 +51,31 @@ describe.each(
     const test = createTestDb();
     close = test.close;
     const names = new ConnectorNames(test.db);
-    const registry: ConnectionRegistry = new ConnectionRegistry({
-      repository: new DrizzleConnectionsRepository(test.db),
-      onEvent: (tx, event) => {
-        if (event.kind === "connected" || event.kind === "fixed")
-          nameConnector(names, registry, tx, event.connection, event.profile);
-      },
-    });
     const descriptor = { ...service.descriptor(), severalAccounts: true };
-    registry.register(descriptor);
-    const connectors = new Connectors({ registry, names, claimApproval: async () => false });
+    /** Rome as it starts over the same database. */
+    const start = () => {
+      const registry: ConnectionRegistry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(test.db),
+        onEvent: (tx, event) => {
+          if (event.kind === "connected" || event.kind === "fixed")
+            nameConnector(names, registry, tx, event.connection, event.profile);
+        },
+      });
+      registry.register(descriptor);
+      const connectors = new Connectors({
+        registry,
+        names,
+        claimApproval: async (id, action, argsHash) =>
+          approvals.delete([id, action, argsHash].join()),
+        offersCard: () => service.connectWith === "connect_service",
+      });
+      return { registry, connectors };
+    };
+    const approvals = new Set<string>();
+    const { registry, connectors } = start();
     const actions = new ActionRegistryImpl();
     actions.provide(connectors);
+    registerAccountToolCall(actions, (input) => connectors.callOf(input));
     const connect = async (which: "first" | "second") => {
       const { credential, profile } = service.account(which);
       const connection = await registry.giveGrant(
@@ -69,7 +94,18 @@ describe.each(
     const byService = (account?: string) =>
       connectors.callOf({ service: kind, ...(account ? { account } : {}), ...call });
     const prefixes = () => connectors.accounts().map(({ prefix }) => prefix);
-    return { registry, actions, connect, run, byService, prefixes, descriptor };
+    return {
+      start,
+      registry,
+      connectors,
+      approvals,
+      actions,
+      connect,
+      run,
+      byService,
+      prefixes,
+      descriptor,
+    };
   }
   const prefix = async (connected: ReturnType<typeof rome>) => {
     await connected.connect("first");
@@ -82,14 +118,19 @@ describe.each(
     const [name] = prefixes();
     const held = actions.get(`${name}:${call.tool}`)!;
     expect(await run(name)).toMatchObject({ status: "ok" });
-    expect(actions.getForAgent(["*"]).map(({ config }) => config.name)).toContain(held.config.name);
+    const offered = actions.getForAgent(["*"]).some(({ config }) => config.name.startsWith(name));
+    expect(offered).toBe(!service.appOnly);
 
     await registry.disconnect(id);
     expect(await run(name)).toBe("no tool");
-    expect(actions.list()).toEqual([]);
+    expect(actions.list()).toEqual([ACCOUNT_TOOL_ACTION]);
     // Whoever still holds the action reaches nothing.
     const late = errorOf(await held.execute(call.args, {} as never));
-    expect(parseConnectionRequired(late)).toMatchObject({ kind, state: "not_connected" });
+    expect(parseConnectionRequired(late)).toMatchObject({
+      kind,
+      state: "not_connected",
+      connect: service.connectWith,
+    });
     expect(asked).toHaveLength(1);
   });
 
@@ -124,12 +165,12 @@ describe.each(
     expect(parseConnectionRequired(missing)).toMatchObject({
       kind,
       state: "not_connected",
-      connect: "connect_service",
+      connect: service.connectWith,
     });
     await connect("first");
     const { accountId, name } = service.account("second");
     expect(await byService()).toMatchObject({ status: "ok" });
-    expect(errorOf(await byService(accountId))).toContain(`not ${accountId}`);
+    expect(errorOf(await byService(accountId))).toContain(`not "${accountId}"`);
     await connect("second");
     expect(asked).toHaveLength(1);
     expect(errorOf(await byService())).toContain(`(${name})`);
@@ -159,6 +200,10 @@ describe.each(
     const args = { ...call.args, __triggerPayload: { at: "now" } };
     const action = connected.actions.get(`${name}:${call.tool}`)!;
     expect(await action.execute(args, {} as never)).toMatchObject({ status: "ok" });
+    const byService = { service: kind, ...call, __triggerPayload: { at: "now" } };
+    expect(
+      await connected.actions.get(ACCOUNT_TOOL_ACTION)!.execute(byService, {} as never),
+    ).toMatchObject({ status: "ok" });
   });
 
   it("no answer leaves the outcome unknown, and nothing calls again", async () => {
@@ -167,20 +212,115 @@ describe.each(
     answer = () => {
       throw new DOMException("timed out", "TimeoutError");
     };
-    expect(errorOf(await connected.run(name))).toMatch(/did not answer .*outcome is unknown/);
+    const error = errorOf(await connected.run(name));
+    expect(error).toContain("did not answer");
+    expect(error.includes("outcome is unknown")).toBe(!call.readOnly);
     expect(asked).toHaveLength(1);
   });
 
-  it("a call that never left Rome is a failure, not an unknown outcome", async () => {
+  it.each([
+    "ENOTFOUND",
+    "DEPTH_ZERO_SELF_SIGNED_CERT",
+  ])("a call that never left Rome (%s) is a failure, not an unknown outcome", async (code) => {
     const connected = rome();
     const name = await prefix(connected);
     answer = () => {
-      throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("no"), { code }) });
     };
     const error = errorOf(await connected.run(name));
     expect(error).toContain("not sent");
     expect(error).not.toContain("unknown");
   });
+
+  it("Rome's own code reads the outcome itself", async () => {
+    const { connect, connectors, registry } = rome();
+    const id = await connect("first");
+    const direct = () => connectors.callTool(id, call.tool, call.args);
+    expect(await direct()).not.toHaveProperty("isError");
+    await expect(connectors.callTool(id, "no such tool", {})).rejects.toBeInstanceOf(CallRefused);
+    answer = () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    await expect(direct()).rejects.toBeInstanceOf(NoAnswer);
+    answer = service.refusesSignIn;
+    await expect(direct()).rejects.toBeInstanceOf(CredentialRejected);
+    await registry.disconnect(id);
+    await expect(direct()).rejects.toMatchObject({ reason: "not_connected" });
+  });
+
+  it("a broken account keeps its name when Rome starts again", async () => {
+    const connected = rome();
+    const name = await prefix(connected);
+    const before = connected.connectors.accounts()[0].account;
+    answer = service.refusesSignIn;
+    await connected.run(name);
+    await rs.waitFor(() => expect(connected.registry.all()[0].state()).toBe("broken"));
+    const again = connected.start();
+    await again.registry.load();
+    expect(again.registry.all()[0].state()).toBe("broken");
+    expect(again.connectors.accounts()).toMatchObject([{ prefix: name, account: before }]);
+  });
+
+  it("no tool that a worker may call by service outlasts its wait", async () => {
+    const connected = rome();
+    await connected.connect("first");
+    for (const { rome: extra } of connected.connectors.accounts()[0].tools)
+      if (!extra?.approval) expect(extra?.timeoutMs ?? 0).toBeLessThanOrEqual(LONGEST_CALL_MS);
+  });
+
+  it.each(service.old ?? [])("a routine saved as $saved.name runs the account's tool", async ({
+    saved,
+    now,
+  }) => {
+    const { connect, registry, connectors, prefixes } = rome();
+    const current = () => currentCallOf(registry, connectors, saved.name, saved.args);
+    // Not connected: it goes by service, which says what to connect.
+    expect(current()).toMatchObject({
+      actionName: ACCOUNT_TOOL_ACTION,
+      args: { service: kind, ...now },
+    });
+    await connect("first");
+    expect(current()).toEqual({ actionName: `${prefixes()[0]}:${now.tool}`, args: now.args });
+    expect(currentCallOf(registry, connectors, "system:other", {})).toBeNull();
+  });
+
+  it.runIf(service.approved !== undefined)(
+    "a tool with approval runs once for each approval",
+    async () => {
+      const { tool, args, invalid } = service.approved!;
+      const connected = rome();
+      const name = `${await prefix(connected)}:${tool}`;
+      const { connectors, approvals, actions } = connected;
+      const { untouched } = connectors.accounts()[0].tools.find((each) => each.name === tool)!.rome!
+        .approval!;
+      const action = actions.get(name)!;
+      const approved = (given: Record<string, unknown>) => {
+        approvals.add(["approval-1", name, hashArgs(given)].join());
+        return withForwardedApprovalId("approval-1", () => action.execute(given, {} as never));
+      };
+      expect(action.config.requiresApproval).toBe(true);
+      expect(await action.preview!(args)).toMatchObject({ kind: "generic" });
+
+      // Not approved, or approved for something else.
+      const without = errorOf(await action.execute(args, {} as never));
+      expect(without).toContain("no unused guardian approval");
+      expect(without).toContain(untouched);
+      // By service it is never run: the approval names the account's own action.
+      const byService = await connectors.callOf({ service: kind, tool, args });
+      expect(errorOf(byService)).toContain(name);
+      // A call its schema refuses spends no approval.
+      expect(errorOf(await approved(invalid))).toContain(untouched);
+      expect(approvals.size).toBe(1);
+      expect(asked).toEqual([]);
+
+      expect(await approved(args)).toMatchObject({ status: "ok" });
+      const sent = asked.length;
+      expect(sent).toBeGreaterThan(0);
+      const again = withForwardedApprovalId("approval-1", () => action.execute(args, {} as never));
+      expect(errorOf(await again)).toContain("no unused guardian approval");
+      expect(asked).toHaveLength(sent);
+    },
+  );
 
   it("an account whose record no longer reads costs no other its tools", async () => {
     const { connect, descriptor, prefixes } = rome();

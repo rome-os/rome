@@ -83,4 +83,11 @@ export const shopifyKind: OAuthKind = {
   },
   asksFirst: askStore,
   service: shopify,
+  oldCalls: {
+    "system:call_shopify": ({ host, ...args }) => ({
+      tool: "call",
+      ...(typeof host === "string" ? { account: normalizeShopifyShopDomain(host) ?? host } : {}),
+      args,
+    }),
+  },
 };

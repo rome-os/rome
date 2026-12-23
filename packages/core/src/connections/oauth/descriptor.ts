@@ -110,8 +110,8 @@ export function makeOAuthProviderSetup(
   provider: OAuthProvider,
   deps: OAuthProviderSetupDeps,
 ): SetupFn {
-  const label = connectCardLabel(provider);
   return Effect.fnUntraced(function* (interact, ctx) {
+    const label = connectCardLabel(provider);
     const blocked = deps.blockedBy?.();
     if (blocked) return yield* Effect.fail(new Error(blocked));
     const asked = yield* oauthKindOf(provider).asksFirst?.(interact) ?? Effect.succeed(undefined);
@@ -167,7 +167,7 @@ export function makeOAuthProviderDescriptor(
 ): ConnectionDescriptor {
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
-  const { grant, profile, service, actor } = oauthKindOf(provider);
+  const { grant, profile, service, oldCalls, actor } = oauthKindOf(provider);
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
@@ -182,6 +182,7 @@ export function makeOAuthProviderDescriptor(
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
+    ...(oldCalls ? { oldCalls } : {}),
     ...(service
       ? { service: service({ connect: setup, renew }), capabilities: {} }
       : { auth: { setup, renew }, capabilities: { actor } }),
