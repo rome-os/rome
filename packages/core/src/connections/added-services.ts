@@ -154,11 +154,12 @@ function malformed(text: string, what: "name" | "account", max: number): string 
 }
 
 const MAX_LINE = 110;
+const SENTENCE_END = /(?<=[.!?])(?<!\b(?:e\.g|i\.e)\.)\s|\n|(?<=[。！？])/i;
 
 /** What a tool does, for the guardian: the first sentence the service says of it,
  *  or its name where that is too long for a line. */
 function whatItDoes({ name, title, description = "" }: ServiceTool): string {
-  const [sentence = ""] = description.trim().split(/(?<=[.!?])\s|\n|(?<=[。！？])/);
+  const [sentence = ""] = description.trim().split(SENTENCE_END);
   const line = sentence.trim().replace(/[.。]$/, "");
   if (line && line.length <= MAX_LINE) return line;
   const words = title?.trim() || name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-./]+/g, " ");

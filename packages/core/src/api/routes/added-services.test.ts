@@ -718,7 +718,11 @@ it("names the account as the service when the account is left empty, and says wh
       Effect.succeed({
         credential: { material: {}, expiresAt: "never" as const },
         tools: [
-          { name: "search", description: "Search the docs. Returns ids.", inputSchema: {} },
+          {
+            name: "search",
+            description: "Search the docs (e.g. by title). Returns ids.",
+            inputSchema: {},
+          },
           { name: "list_openIssues", inputSchema: {} },
           { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
         ],
@@ -735,7 +739,7 @@ it("names the account as the service when the account is left empty, and says wh
   expect(rome.connectors.list()).toMatchObject([{ account: "公司文档" }]);
   const { kinds } = (await rome.send("GET", "/connections")).body;
   expect(kinds.find((kind: { host?: string }) => kind.host).about.lines).toEqual([
-    "Search the docs",
+    "Search the docs (e.g. by title)",
     "List open Issues",
     "Archive",
   ]);

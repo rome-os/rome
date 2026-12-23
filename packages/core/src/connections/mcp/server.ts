@@ -153,8 +153,14 @@ export function whyNotConnected(host: string, error: unknown): string {
   if (neverSent(error))
     return `Rome could not reach ${host}. Check the URL for a typo, or try again later.`;
   const status = error instanceof SdkHttpError ? (error.status ?? 0) : 0;
-  if (status >= 500 || status === 429 || isTimeout(error))
+  // `fetch` throws a TypeError when the line is cut after the request went out.
+  if (status >= 500 || status === 429 || isTimeout(error) || error instanceof TypeError)
     return `${host} is not answering properly right now. Try again later.`;
+  const said = rpcErrorOf(error);
+  const answered = said ? ` It answered "${said}".` : "";
+  if (status === 403)
+    return `${host} refused access.${answered} Check that your account or key may use it.`;
+  if (said) return `${host} did not let Rome connect.${answered}`;
   return `${host} answered, but Rome found no service to connect at this URL. Copy the whole URL from the service's help page. It often ends in /mcp.`;
 }
 

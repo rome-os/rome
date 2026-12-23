@@ -725,6 +725,7 @@ describe("TileConnect by address", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
       if (init?.method !== "POST") return json({ state: polled });
+      if (String(input).endsWith("/cancel")) return json({});
       bodies.push(JSON.parse(String(init?.body)));
       const start = starts.shift()!;
       if ("error" in start) return json(start, 400);
@@ -763,6 +764,13 @@ describe("TileConnect by address", () => {
     fireEvent.change(field(), { target: { value: address } });
     fireEvent.submit(field().form!);
   }
+
+  it("names the host of an address without its https://", async () => {
+    fakeAdding({ state: { status: "awaiting-redirect", url: "https://signin" } });
+    renderAdd();
+    send("mcp.example.com/mcp");
+    expect(await screen.findByRole("dialog", { name: "Connect mcp.example.com" })).toBeTruthy();
+  });
 
   it("asks for the address, opens the sign-in, asks what is left, and connects", async () => {
     const server = fakeAdding({ state: { status: "awaiting-redirect", url: "https://signin" } });

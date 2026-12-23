@@ -461,14 +461,17 @@ function ConnectWait({
   const { t } = useTranslation("settings");
   return (
     <div className="space-y-3" role="status">
-      <p className="flex items-start gap-2 text-ui text-foreground wrap-anywhere">
-        {blocked ? null : <Spinner size="sm" className="mt-1 shrink-0" />}
-        {page
-          ? t(blocked ? "connections.addByUrl.signInBlocked" : "connections.addByUrl.signInOpen", {
-              host,
-            })
-          : t("connections.addByUrl.waiting", { host })}
-      </p>
+      {error && !page ? null : (
+        <p className="flex items-start gap-2 text-ui text-foreground wrap-anywhere">
+          {blocked ? null : <Spinner size="sm" className="mt-1 shrink-0" />}
+          {page
+            ? t(
+                blocked ? "connections.addByUrl.signInBlocked" : "connections.addByUrl.signInOpen",
+                { host },
+              )
+            : t("connections.addByUrl.waiting", { host })}
+        </p>
+      )}
       {error ? <p className="text-aux text-destructive-fg">{error}</p> : null}
       <div className="flex flex-wrap justify-end gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onCancel}>
@@ -488,7 +491,9 @@ function ConnectWait({
 
 /** The part of an address that may be shown, as the rest can hold a key. */
 function hostOf(address: string): string | null {
-  return URL.canParse(address) ? new URL(address).host : null;
+  // Rome adds the https:// that a pasted address lacks.
+  const url = /^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`;
+  return (URL.canParse(url) && new URL(url).host) || null;
 }
 
 /** The platform page a setup sends the guardian to: a sign-in page, or the

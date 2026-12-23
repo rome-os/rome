@@ -96,6 +96,22 @@ describe("a server without a sign-in", () => {
     expect(why).not.toContain("secret-key");
   });
 
+  it("does not blame the address when the server refuses access or connecting", async () => {
+    await start({ signIn: "key" });
+    const said = { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Plan too small" } };
+    server.instead = ({ token }) => (token === "small" ? { status: 403, body: said } : undefined);
+    const who = person({ keys: ["small", "the-key"] });
+    await signedIn(who);
+    expect(JSON.stringify(who.forms)).toContain(
+      `${server.host} refused access. It answered \\"Plan too small\\". Check that your account or key may use it.`,
+    );
+    await start({});
+    server.instead = ({ id }) => ({ status: 200, body: { ...said, id } });
+    expect(await failureOf(person())).toBe(
+      `${server.host} did not let Rome connect. It answered "Plan too small".`,
+    );
+  });
+
   it("says so when nothing answers", async () => {
     await start({});
     await server.close();
