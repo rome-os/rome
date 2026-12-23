@@ -263,7 +263,7 @@ export function romeManagedToolExecuteHint(toolkit: string): string {
   const send = ROME_MAIL_SEND_ACTION[toolkit.toLowerCase()];
   const reads = send
     ? `Read mail with connector:connector_proxy (toolkit "${toolkit}"), and send it with ${send}, which asks the guardian to approve each message.`
-    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.${toolkit.toLowerCase() === "notion" ? " Trash, comment, and change database columns in a way that loses values with the connected Notion account's write tool, such as notion:write, which asks the guardian to approve each change." : ""}`;
+    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.${toolkit.toLowerCase() === "notion" ? " Trash, comment, and change database columns in a way that loses values with notion:write, which asks the guardian to approve each change." : ""}`;
   return `${toolkit} is managed by Rome and has no Composio tools. ${reads} If it is not connected: ${romeManagedConnectHint(toolkit)}`;
 }
 

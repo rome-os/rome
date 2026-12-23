@@ -50,10 +50,9 @@ between that check and the change is not noticed.
 
 Replies in a discussion name the discussion by its id only.
 
-Settings connects one Notion workspace at a time. A tool belongs to one
-workspace, so its arguments never name one. `connector:connector_proxy` knows only
-the service, and with two workspaces connected it refuses the call and names the
-tools to use.
+Settings connects one Notion workspace at a time. A call
+names the workspace beside its arguments, never in them. `connector:connector_proxy`
+knows only the service, and with two workspaces connected it refuses the call.
 
 Tests use fake credentials and provider replies. No real Notion consent or
 workspace is used.
