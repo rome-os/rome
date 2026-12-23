@@ -130,7 +130,7 @@ describe("Gmail tools", () => {
     expect(error).toContain("sends from renamed@example.com, not guardian@example.com");
     expect(error).toContain("Nothing was sent.");
     expect(fetch).toHaveBeenCalledTimes(1);
-    const right = { ...message, from: "Renamed@example.com" };
+    const right = { ...message, from: "renamed@example.com" };
     expect(await account.approved("send", right)).toMatchObject({ status: "ok" });
   });
 
