@@ -17,7 +17,7 @@ import { createLogger } from "../logger.js";
 import { makeFiberRuntime } from "./actor/fibers.js";
 import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Service, ServiceTool } from "./service.js";
+import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
 import type { ConnectionDescriptor, Credential } from "./types.js";
@@ -49,7 +49,7 @@ export interface AddedServiceAccess {
     Scope.Scope
   >;
   /** The service that connects so and has these tools. */
-  serviceOf(its: Pick<Service, "connect" | "tools">): Service;
+  adapterOf(its: Pick<ServiceAdapter, "requestAccess" | "tools">): ServiceAdapter;
 }
 
 export interface AddedServices {
@@ -478,7 +478,7 @@ export class RomeAddedServices implements AddedServices {
         avatarUrl: undefined,
       }),
       address: addressOf,
-      service: access.serviceOf({ connect, tools: () => record()?.tools ?? [] }),
+      adapter: access.adapterOf({ requestAccess: connect, tools: () => record()?.tools ?? [] }),
       capabilities: {},
     };
   }

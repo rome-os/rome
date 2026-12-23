@@ -5,7 +5,11 @@ import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import { settled } from "../../connections/actor/talker.js";
-import { NotRun, RomeConnectors, type ToolCall } from "../../connections/connectors/connectors.js";
+import {
+  NotRun,
+  RomeConnections,
+  type ToolCall,
+} from "../../connections/connection-layer/connections.js";
 import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
@@ -292,7 +296,7 @@ describe("Discord CLI loopback broker routes", () => {
 
     it("acts as Rome's own bot when it is the only one, and for its own channels", async () => {
       const invoked: string[] = [];
-      const connectors = {
+      const connections = {
         callTool: ({ service }: ToolCall) => {
           invoked.push(service);
           return Effect.succeed({
@@ -304,7 +308,7 @@ describe("Discord CLI loopback broker routes", () => {
       const app = bot("app-1", invoked, "discord_app");
       const routes = discordCliRoutes(
         {
-          connectors,
+          connections,
           connectionRegistry: {
             find: (kind: string) =>
               kind === "discord_app" ? [app] : kind === "discord" ? [bot("conn-1", invoked)] : [],
@@ -325,7 +329,7 @@ describe("Discord CLI loopback broker routes", () => {
 
       const response = await discordCliRoutes(
         {
-          connectors,
+          connections,
           connectionRegistry: {
             find: (kind: string) => (kind === "discord_app" ? [app] : []),
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
@@ -388,12 +392,12 @@ describe("Discord CLI loopback broker routes", () => {
         return answer();
       });
       const { credential, name } = discordAppCase.account("first");
-      const { service } = discordAppCase.descriptor();
-      const session = service!.open({ address: "https://discord.romeos.io", credential });
+      const { adapter } = discordAppCase.descriptor();
+      const client = adapter!.createClient("https://discord.romeos.io", credential);
       const routes = discordCliRoutes(
         {
-          connectors: new RomeConnectors({
-            accounts: {
+          connections: new RomeConnections({
+            held: {
               all: () => [
                 {
                   connectionId: "app-1",
@@ -402,8 +406,8 @@ describe("Discord CLI loopback broker routes", () => {
                   label: "Discord",
                   account: name,
                   scopes: [],
-                  tools: service!.tools(),
-                  callTool: (tool, args) => settled(session.callTool(tool, args)),
+                  tools: adapter!.tools(),
+                  callTool: (tool, args) => settled(client.callTool(tool, args)),
                 },
               ],
               services: () => [],
@@ -438,12 +442,12 @@ describe("Discord CLI loopback broker routes", () => {
     }
 
     it.each([
-      ["needs_sign_in", "credential_rejected"],
+      ["needs_reconnect", "credential_rejected"],
       ["not_connected", "not_authenticated"],
     ] as const)("a bot that turns out %s is reported as %s", async (reason, type) => {
       const routes = discordCliRoutes(
         {
-          connectors: {
+          connections: {
             callTool: () => Effect.fail(new NotRun({ reason, message: "refused" })),
           },
           connectionRegistry: {

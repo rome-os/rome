@@ -12,7 +12,7 @@ import { callMain, isTransportUncertain } from "../apps/actions/worker-rpc-clien
 import type { WorkerRpcHandler } from "../apps/actions/worker-rpc.js";
 import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import { approvedSendId, withForwardedApprovalId } from "../connections/approved-send.js";
-import { CALL_TIMEOUT_MS, type ConnectorActions } from "../connections/connector-actions.js";
+import { CALL_TIMEOUT_MS, type ConnectionActions } from "../connections/connection-actions.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
 
@@ -116,19 +116,19 @@ export async function findConnectorTool(
 /** Only an action's own body reaches its credential-bearing main implementation. */
 export function connectionToolWorkerCalls(
   actions: Pick<ActionRegistry, "get">,
-  connectors?: Pick<ConnectorActions, "get" | "callMs">,
+  connections?: Pick<ConnectionActions, "get" | "callMs">,
 ): Record<string, WorkerRpcHandler> {
   const connectorAction = (name: string, account?: string) => {
-    const action = connectors?.get(name);
+    const action = connections?.get(name);
     return action && onAccount(action, account);
   };
   return {
     [FIND]: async (params): Promise<FoundTool | null> => {
       const { name, account: asked } = parseWorkerCallParams(FIND, findSchema, params);
       const action = connectorAction(name, asked);
-      if (!action || !connectors) return null;
+      if (!action || !connections) return null;
       const { config, inputSchema, account, refused } = action;
-      return { config, inputSchema, account, refused, timeoutMs: connectors.callMs(name) };
+      return { config, inputSchema, account, refused, timeoutMs: connections.callMs(name) };
     },
     [PREVIEW]: async (params) => {
       const { name, args, account } = parseWorkerCallParams(PREVIEW, previewSchema, params);

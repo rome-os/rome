@@ -171,7 +171,7 @@ describe("where the tools reach an app", () => {
     { stored: undefined, kept: undefined, reached: "https://open.feishu.cn" },
   ])("profile $stored, credential $kept: $reached", ({ stored, kept, reached }) => {
     const asked: string[] = [];
-    const { service, address } = createFeishuDescriptor({
+    const { adapter, address } = createFeishuDescriptor({
       chatSettings: {} as never,
       listAgents: () => [],
       requestAs: (to) => {
@@ -179,12 +179,9 @@ describe("where the tools reach an app", () => {
         return () => Effect.never;
       },
     });
-    service!.open({
-      address: (address as (profile: ProfileRecord) => string)({ domain: stored }),
-      credential: {
-        material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
-        expiresAt: "never",
-      },
+    adapter!.createClient((address as (profile: ProfileRecord) => string)({ domain: stored }), {
+      material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
+      expiresAt: "never",
     });
     expect(asked).toEqual([reached]);
   });
@@ -193,7 +190,7 @@ describe("where the tools reach an app", () => {
 describe("feishu descriptor shape", () => {
   it("declares one `app` grant and a talker needing it", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
-    const tools = desc.service!.tools();
+    const tools = desc.adapter!.tools();
     expect(desc.connectionKind).toBe("feishu");
     expect(desc.grant).toBe("app");
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -228,7 +225,7 @@ describe("feishu descriptor shape", () => {
   });
 
   it("describes its tools without another tool's name, which an app writes in another way", () => {
-    const tools = makeDescriptor(new FakeLarkChannel()).service!.tools();
+    const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools();
     const said = tools.map(({ description, inputSchema }) =>
       JSON.stringify([description, inputSchema]),
     );

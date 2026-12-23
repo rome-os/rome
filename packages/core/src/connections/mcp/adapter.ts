@@ -1,5 +1,5 @@
-// A remote MCP server as a service. What keeps its name, its account and its
-// tools gives `connect` and `tools`.
+// The adapter of a remote MCP server. What keeps its name, its account and its
+// tools gives `requestAccess` and `tools`.
 
 import {
   InsufficientScopeError,
@@ -11,8 +11,14 @@ import { Data, Deferred, Duration, Effect, Exit, Fiber, RcRef, Scope } from "eff
 import { toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { neverSent } from "../http-call.js";
-import { type Link, NoAnswer, type Service, type Session, type ToolResult } from "../service.js";
-import { renew, tokenOf } from "./credential.js";
+import {
+  NoAnswer,
+  type ServiceAdapter,
+  type ServiceClient,
+  type ToolResult,
+} from "../service-adapter.js";
+import type { Credential } from "../types.js";
+import { renewAccess, tokenOf } from "./credential.js";
 import {
   CALL_LIMIT_MS,
   type OpenServer,
@@ -23,11 +29,13 @@ import {
   whyUnusable,
 } from "./server.js";
 
-export const remoteMcp = (its: Pick<Service, "connect" | "tools">): Service => ({
+export const remoteMcp = (
+  its: Pick<ServiceAdapter, "requestAccess" | "tools">,
+): ServiceAdapter => ({
   ...its,
-  renew,
+  renewAccess,
   events: [],
-  open: (link) => openSession(link, its.tools),
+  createClient: (address, credential) => makeClient(address, credential, its.tools),
 });
 
 /** A request that came to nothing. */
@@ -44,7 +52,11 @@ class Failed extends Data.TaggedError("Failed")<{
 const staysOpen = (error: unknown) =>
   error instanceof InsufficientScopeError || error instanceof ProtocolError;
 
-function openSession({ address, credential }: Link, tools: Service["tools"]): Session {
+function makeClient(
+  address: string,
+  credential: Credential,
+  tools: ServiceAdapter["tools"],
+): ServiceClient {
   const { host } = new URL(address);
   const closed = Deferred.makeUnsafe<never, Failed>();
   const isClosed = () => Deferred.isDoneUnsafe(closed);

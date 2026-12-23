@@ -2,7 +2,7 @@ import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../errors.js";
-import { actionResultOf } from "../connector-actions.js";
+import { actionResultOf } from "../connection-actions.js";
 import { acting } from "../test-fixtures.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 
@@ -21,9 +21,9 @@ function setup(answer: (url: URL, init: RequestInit) => Promise<Response>) {
   const fetch = rs.fn(answer);
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    oauthDescriptor("shopify").service!.open({
-      address: `https://${STORE}`,
-      credential: { material: { accessToken: "shpat_x" }, expiresAt: "never" },
+    oauthDescriptor("shopify").adapter!.createClient(`https://${STORE}`, {
+      material: { accessToken: "shpat_x" },
+      expiresAt: "never",
     }),
   );
   const call = async (args: Record<string, unknown>) =>

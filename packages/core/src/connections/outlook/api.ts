@@ -4,7 +4,7 @@
 import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
-import { NoAnswer } from "../service.js";
+import { NoAnswer } from "../service-adapter.js";
 
 // Graph ids are base64; well-known folder names (inbox, sentitems) match too.
 // An id's `+`, `/` or `=` may come percent-encoded, so it stays one path

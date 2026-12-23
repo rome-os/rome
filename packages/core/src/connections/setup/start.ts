@@ -3,7 +3,7 @@
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
 import { ADDED_SERVICE_GRANT, type AddedServices, alreadyConnectedAs } from "../added-services.js";
-import { signInOf } from "../sign-in.js";
+import { accessOf } from "../access.js";
 import type { ConnectionRegistry } from "../registry.js";
 import {
   NoSetupError,
@@ -106,7 +106,7 @@ export async function startConnectionSetup(
   // Checked before anything below touches the account, so a start for a
   // grant with no setup changes nothing.
   const descriptor = registry.getDescriptor(target.connectionKind);
-  if (descriptor?.grant !== grant || !signInOf(descriptor).connect) {
+  if (descriptor?.grant !== grant || !accessOf(descriptor).requestAccess) {
     return refused(404, "No setup for this grant.");
   }
   // A deprecated kind connects no new account. The grant write refuses one

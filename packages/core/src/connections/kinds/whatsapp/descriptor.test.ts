@@ -1,7 +1,7 @@
 // The WhatsApp descriptor over the real adapter and a fake socket: write-through
 // to the capability's own state, fault mapping, starting and stopping.
 
-import { signInOf } from "../../sign-in.js";
+import { accessOf } from "../../access.js";
 import { promised } from "../../promised.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -89,8 +89,8 @@ const closed = (statusCode: number) => ({
 
 describe("whatsapp descriptor shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
-    const scheme = signInOf(createWhatsAppDescriptor({ syncSink: noSync }));
-    await expect(Effect.runPromise(scheme.renew(sessionCred(), {}))).rejects.toBeInstanceOf(
+    const scheme = accessOf(createWhatsAppDescriptor({ syncSink: noSync }));
+    await expect(Effect.runPromise(scheme.renewAccess(sessionCred(), {}))).rejects.toBeInstanceOf(
       CredentialRejected,
     );
   });

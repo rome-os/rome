@@ -12,9 +12,9 @@ const message = {
 };
 const open = () =>
   acting(
-    oauthDescriptor("google").service!.open({
-      address: "https://gmail.googleapis.com",
-      credential: { material: { accessToken: "test-token" }, expiresAt: "never" },
+    oauthDescriptor("google").adapter!.createClient("https://gmail.googleapis.com", {
+      material: { accessToken: "test-token" },
+      expiresAt: "never",
     }),
   );
 const refused = { isError: true };

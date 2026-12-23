@@ -23,9 +23,9 @@ import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { hashArgs } from "../../apps/actions/replay.js";
-import { ConnectorActions } from "../connector-actions.js";
-import { RomeConnectors } from "../connectors/connectors.js";
-import { signedInAccounts } from "../signed-in-accounts.js";
+import { ConnectionActions } from "../connection-actions.js";
+import { RomeConnections } from "../connection-layer/connections.js";
+import { heldConnections } from "../held-connections.js";
 
 const CALL = "notion:call";
 const WRITE = "notion:write";
@@ -162,9 +162,9 @@ async function connectedRome() {
   notion.validTokens.add("ntn_first");
   await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
   rome.actionRegistry.provide(
-    new ConnectorActions(
-      new RomeConnectors({
-        accounts: signedInAccounts(registry),
+    new ConnectionActions(
+      new RomeConnections({
+        held: heldConnections(registry),
         offersCard: () => true,
         claimApproval: (id, { service, account, tool, args }, card) =>
           rome.repos.approvals.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {

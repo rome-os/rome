@@ -375,7 +375,7 @@ function placeholderView(
 
   const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
     const cap =
-      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.service : undefined);
+      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.adapter : undefined);
     if (!cap) return { state: "unsupported" };
     return { state: "needs-auth", missingGrants: [descriptor.grant] };
   };

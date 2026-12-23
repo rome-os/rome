@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
-import type { NotRun } from "../connectors/connectors.js";
-import { currentCallOf } from "../connectors/old-calls.js";
+import type { NotRun } from "../connection-layer/connections.js";
+import { currentCallOf } from "../connection-layer/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
@@ -21,13 +21,13 @@ async function connect(scopes = SCOPES) {
 
 /** Why a call without an approval did not run. */
 const refused = (
-  { connectors }: Awaited<ReturnType<typeof mailAccount>>,
+  { connections }: Awaited<ReturnType<typeof mailAccount>>,
   tool: string,
   args: Record<string, unknown>,
   on?: string,
 ) =>
   Effect.runPromise(
-    Effect.flip(connectors.callTool({ service: "outlook", account: on, tool, args })),
+    Effect.flip(connections.callTool({ service: "outlook", account: on, tool, args })),
   ) as Promise<NotRun>;
 
 beforeEach(() => {

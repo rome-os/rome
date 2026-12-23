@@ -26,7 +26,7 @@ export const githubKind: OAuthKind = {
     avatarUrl: profile.avatarUrl,
   })),
   serviceId: "github",
-  service: github,
+  adapter: github,
   address: "https://api.github.com",
   oldCalls: { "system:call_github": (args) => ({ tool: "call", args }) },
 };

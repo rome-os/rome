@@ -28,7 +28,7 @@ import { platformOf } from "@rome/api-types/platform";
 import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
-import { signInOf } from "../sign-in.js";
+import { accessOf } from "../access.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
@@ -232,7 +232,7 @@ export class SetupManager {
     // Read before a live setup ends: the kind of a service being added is
     // registered only while a setup of it runs.
     const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
-    const fn = descriptor?.grant === grant ? signInOf(descriptor).connect : undefined;
+    const fn = descriptor?.grant === grant ? accessOf(descriptor).requestAccess : undefined;
     if (!fn) throw new NoSetupError(target.connectionKind, grant);
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);

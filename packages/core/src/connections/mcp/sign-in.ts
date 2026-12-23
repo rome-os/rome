@@ -16,7 +16,7 @@ import {
   RegistrationRejectedError,
 } from "@modelcontextprotocol/client";
 import { Effect } from "effect";
-import type { ServiceTool } from "../service.js";
+import type { ServiceTool } from "../service-adapter.js";
 import { askUntil } from "../setup/ask-until.js";
 import type { SetupContext, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";

@@ -75,10 +75,7 @@ function answer(url: URL): Response {
 beforeEach(() => {
   gmailId = crypto.randomUUID();
   gmailAct = acting(
-    oauthDescriptor("google").service!.open({
-      address: "https://gmail.googleapis.com",
-      credential,
-    }),
+    oauthDescriptor("google").adapter!.createClient("https://gmail.googleapis.com", credential),
   );
   broken = [];
   missing = [];
@@ -105,10 +102,10 @@ function run(name: string, args: Record<string, unknown>) {
       id: "outlook",
       connectionKind: "microsoft",
       act: acting(
-        oauthDescriptor("microsoft").service!.open({
-          address: "https://graph.microsoft.com",
+        oauthDescriptor("microsoft").adapter!.createClient(
+          "https://graph.microsoft.com",
           credential,
-        }),
+        ),
       ),
     },
   ]
@@ -122,7 +119,7 @@ function run(name: string, args: Record<string, unknown>) {
     all: () => connections,
     getDescriptor: (kind: string) => ({
       label: kind === "google" ? "Gmail" : "Outlook",
-      service: { pulls: { granted: () => true } },
+      adapter: { pulls: { granted: () => true } },
     }),
     grantOf: async () => ({ profile: { email: "Me@x.io", scopes: [GMAIL_READ_SCOPE] } }),
   } as unknown as ConnectionRegistry);

@@ -17,10 +17,10 @@ import { hashArgs } from "../apps/actions/replay.js";
 import { callAction } from "../apps/actions/call-action.js";
 import { mailAccount } from "../connections/mail-test-account.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import { signedInAccounts } from "../connections/signed-in-accounts.js";
+import { heldConnections } from "../connections/held-connections.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
-import { ConnectorActions } from "../connections/connector-actions.js";
-import { RomeConnectors } from "../connections/connectors/connectors.js";
+import { ConnectionActions } from "../connections/connection-actions.js";
+import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { toolData } from "../connections/built-in-tool.js";
 import {
   connectionToolWorkerCalls,
@@ -95,7 +95,7 @@ async function setup() {
   const worker = peers(
     new WorkerRpcServer(
       {} as WorkerRpcServices,
-      connectionToolWorkerCalls(mainActions, mail.connectorActions),
+      connectionToolWorkerCalls(mainActions, mail.connectionActions),
     ),
   );
   const call = (method: string, params: unknown) =>
@@ -284,8 +284,8 @@ it("a worker reaches a service's tool on the account it names, while that is con
     },
   };
   let claim = async () => true;
-  const connectors = new RomeConnectors({
-    accounts: signedInAccounts({
+  const connections = new RomeConnections({
+    held: heldConnections({
       all: () => (connected ? [{ ...store, state: () => "working" }] : []),
       registeredKinds: () => ["shopify"],
       getDescriptor: () => ({
@@ -293,18 +293,18 @@ it("a worker reaches a service's tool on the account it names, while that is con
         connectionKind: "shopify",
         reviveProfile: ({ login }: typeof profile) => ({ handle: login }),
         serviceId: "shopify",
-        service: { tools: () => [tool, send] },
+        adapter: { tools: () => [tool, send] },
       }),
     } as unknown as ConnectionRegistry),
     claimApproval: () => claim(),
     offersCard: () => true,
   });
-  const connectorActions = new ConnectorActions(connectors);
-  mainActions.provide(connectorActions);
+  const connectionActions = new ConnectionActions(connections);
+  mainActions.provide(connectionActions);
   const worker = peers(
     new WorkerRpcServer(
       {} as WorkerRpcServices,
-      connectionToolWorkerCalls(mainActions, connectorActions),
+      connectionToolWorkerCalls(mainActions, connectionActions),
     ),
   );
   const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);

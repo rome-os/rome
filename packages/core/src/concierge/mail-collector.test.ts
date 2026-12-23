@@ -64,7 +64,7 @@ function setup(
       },
     ],
     getDescriptor: () => ({
-      service: { pulls: { granted: (s: string[]) => s.includes("read") } },
+      adapter: { pulls: { granted: (s: string[]) => s.includes("read") } },
     }),
     grantOf: async () => ({ profile: { scopes: options.scopes ?? ["read"] } }),
   };

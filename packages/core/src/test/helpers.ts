@@ -464,7 +464,7 @@ export interface TestDeps extends ApiDeps {
   transports: Map<string, FakeTransport>;
   /** The Connections behind `channels` and `channelsService`. A test that
    *  fakes a talker builds its own with `createTestConnections`. */
-  connections: TestConnections;
+  testConnections: TestConnections;
 }
 
 export interface BuildTestDepsOptions {
@@ -772,7 +772,7 @@ export async function buildTestDeps(
   });
 
   return {
-    connections,
+    testConnections: connections,
     channelsService,
     chatSettings: emptyChatSettings,
     actionEngine,

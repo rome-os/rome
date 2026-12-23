@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "@rstest/core";
 import { checkImports, formatImportViolation } from "./import-rules.js";
-import { connectorRules } from "./rules/connectors.js";
+import { connectionLayerRules } from "./rules/connection-layer.js";
 import { contextEntryRules, contextRules } from "./rules/contexts.js";
 import { deviceRules } from "./rules/devices.js";
 import { featureRulesFor } from "./rules/features.js";
@@ -369,8 +369,8 @@ describe("checkImports with the kind rules", () => {
   });
 });
 
-describe("checkImports with the connector rule", () => {
-  const at = mkdtempSync(join(tmpdir(), "import-rules-connectors-"));
+describe("checkImports with the connection layer rule", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-connection-layer-"));
   afterAll(() => rmSync(at, { recursive: true, force: true }));
   const put = (path: string, text: string) => {
     mkdirSync(dirname(join(at, path)), { recursive: true });
@@ -381,26 +381,26 @@ describe("checkImports with the connector rule", () => {
     "tsconfig.json",
     JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
   );
-  put("src/connections/service.ts", "export type Service = { id: string };\n");
+  put("src/connections/service-adapter.ts", "export type ServiceAdapter = { id: string };\n");
   put("src/connections/registry.ts", "export type Registry = { id: string };\n");
-  put("src/connections/gmail/service.ts", "export const gmail = 1;\n");
-  put("src/connections/connectors/names.ts", "export const names = 1;\n");
+  put("src/connections/gmail/adapter.ts", "export const gmail = 1;\n");
+  put("src/connections/connection-layer/names.ts", "export const names = 1;\n");
   const text = [
     'import "./names.js";',
-    'import type { Service } from "../service.js";',
+    'import type { ServiceAdapter } from "../service-adapter.js";',
     'import type { Registry } from "../registry.js";',
-    'import "../gmail/service.js";',
+    'import "../gmail/adapter.js";',
   ].join("\n");
-  put("src/connections/connectors/connectors.ts", text);
-  put("src/connections/connectors/connectors.test.ts", text);
+  put("src/connections/connection-layer/connections.ts", text);
+  put("src/connections/connection-layer/connections.test.ts", text);
 
-  it("lets the connector layer reach a service only by its interface, tests excepted", () => {
-    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), connectorRules)
+  it("lets the connection layer reach a service only by its adapter interface, tests excepted", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), connectionLayerRules)
       .map(formatImportViolation)
       .map((line) => line.replace(/: .*$/, ""));
     expect(lines).toEqual([
-      "connections/connectors/connectors.ts:3 → ../registry.js (connections/registry.ts) [connectors-know-services-by-interface]",
-      "connections/connectors/connectors.ts:4 → ../gmail/service.js (connections/gmail/service.ts) [connectors-know-services-by-interface]",
+      "connections/connection-layer/connections.ts:3 → ../registry.js (connections/registry.ts) [connection-layer-knows-services-by-interface]",
+      "connections/connection-layer/connections.ts:4 → ../gmail/adapter.js (connections/gmail/adapter.ts) [connection-layer-knows-services-by-interface]",
     ]);
   });
 });

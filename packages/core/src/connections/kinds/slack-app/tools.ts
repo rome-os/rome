@@ -6,7 +6,7 @@ import { type Context, Effect, type Scope } from "effect";
 import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer, type ToolResult } from "../../service.js";
+import { NoAnswer, type ToolResult } from "../../service-adapter.js";
 import type { TalkHistoryRead } from "../../types.js";
 import type { SlackChats } from "./chats.js";
 import { cannot, mayHaveRun, type SlackCredentialRefused } from "./errors.js";

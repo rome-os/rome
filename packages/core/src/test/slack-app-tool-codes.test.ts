@@ -25,7 +25,7 @@ it.each([
     const codes = accountCodeContext(db);
     const person = await createIdentity(db).createPerson({ accounts: [] });
     const { code } = await accountCodeIssued(codes, person.id);
-    const { service } = makeSlackAppDescriptor({
+    const { adapter } = makeSlackAppDescriptor({
       api: createSlackAppWebApi("https://slack.test", {
         http: fakeWorker(({ url }) =>
           url.endsWith("users.info")
@@ -41,15 +41,12 @@ it.each([
       depositUrl: async () => null,
       readBack: accountCodeReadBack({ codes }).messages,
     });
-    const session = service!.open({
-      address: "https://slack.com/api",
-      credential: {
-        material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
-        expiresAt: "never",
-      },
+    const client = adapter!.createClient("https://slack.com/api", {
+      material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
+      expiresAt: "never",
     });
 
-    const page = await Effect.runPromise(session.callTool(tool, { channel: "C1", ...args }));
+    const page = await Effect.runPromise(client.callTool(tool, { channel: "C1", ...args }));
 
     expect(page.structuredContent).toMatchObject({ messages: [{ text: code }] });
     await expect(

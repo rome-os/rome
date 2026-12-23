@@ -23,7 +23,7 @@ export interface AgentAction {
   cancellable: boolean;
   inputSchema: Record<string, unknown>;
   /** The connected service whose tool it is, with the accounts it runs on. */
-  connector?: {
+  connectedService?: {
     service: string;
     /** The service's name as a person reads it. */
     label: string;
@@ -88,17 +88,17 @@ export function toActionSummary(action: AgentAction): ActionSummary {
 export function listActions(actions: readonly AgentAction[]) {
   const rows = new Map<string, ActionSummary | { name: string; description: string }>();
   for (const action of actions) {
-    const { connector } = action;
-    if (!connector) {
+    const { connectedService } = action;
+    if (!connectedService) {
       rows.set(action.name, toActionSummary(action));
       continue;
     }
-    const { service, label } = connector;
+    const { service, label } = connectedService;
     const name = `${service}:*`;
     if (rows.has(name)) continue;
-    const tools = actions.filter((each) => each.connector?.service === service);
+    const tools = actions.filter((each) => each.connectedService?.service === service);
     const accounts = new Set(
-      tools.flatMap((each) => each.connector!.accounts.map(({ account }) => account)),
+      tools.flatMap((each) => each.connectedService!.accounts.map(({ account }) => account)),
     );
     rows.set(name, {
       name,
@@ -197,9 +197,9 @@ function argumentTypeGuidance(prop: Record<string, unknown>): string | undefined
 /** An action's arguments. A connected service's tool also says which accounts
  *  it runs on, and the arguments of each where they differ. */
 function describeArguments(action: AgentAction) {
-  const { connector } = action;
-  if (!connector) return { arguments: summarizeActionArguments(action) };
-  const accounts = connector.accounts.map((each) => ({
+  const { connectedService } = action;
+  if (!connectedService) return { arguments: summarizeActionArguments(action) };
+  const accounts = connectedService.accounts.map((each) => ({
     account: each.account,
     arguments: summarizeActionArguments(each),
   }));

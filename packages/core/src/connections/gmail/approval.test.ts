@@ -43,7 +43,7 @@ async function setup() {
       },
     },
   });
-  rome.actionRegistry.provide(account.connectorActions);
+  rome.actionRegistry.provide(account.connectionActions);
   const fetch = rs.fn(async (url: URL, _init?: RequestInit) =>
     url.pathname.endsWith("/profile")
       ? Response.json({ emailAddress: FROM })

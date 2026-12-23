@@ -1,4 +1,4 @@
-import { signInOf } from "../../sign-in.js";
+import { accessOf } from "../../access.js";
 import { runSetup, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -37,7 +37,7 @@ describe("connecting LinkedIn", () => {
     const probes = rs.fn(async (_args: string[]) => answer());
     const openLoginTab = rs.fn(async () => true);
     const show = rs.fn();
-    const setup = signInOf(
+    const setup = accessOf(
       createLinkedInDescriptor({
         syncSink: {} as LinkedInSyncSink,
         minIntervalMs: 60_000,
@@ -46,7 +46,7 @@ describe("connecting LinkedIn", () => {
         openLoginTab,
         clock: time,
       }),
-    ).connect;
+    ).requestAccess;
     const outcome = runSetup(setup!, { show }, { signal: cancel.signal }).then(
       (grant) => ({ grant }),
       (error: unknown) => ({ error }),
@@ -91,7 +91,7 @@ describe("connecting LinkedIn", () => {
     const minute = 60_000;
     const time = clock();
     let probes = 0;
-    const setup = signInOf(
+    const setup = accessOf(
       createLinkedInDescriptor({
         syncSink: {} as LinkedInSyncSink,
         minIntervalMs: minute,
@@ -104,7 +104,7 @@ describe("connecting LinkedIn", () => {
         openLoginTab: async () => true,
         clock: time,
       }),
-    ).connect;
+    ).requestAccess;
     let ended = false;
     const outcome = runSetup(setup!, { show: () => {} }).catch(() => {
       ended = true;
@@ -130,14 +130,14 @@ describe("connecting LinkedIn", () => {
 describe("renewing the LinkedIn session", () => {
   const renewOn = (answer: OpencliResult) =>
     Effect.runPromise(
-      signInOf(
+      accessOf(
         createLinkedInDescriptor({
           syncSink: {} as LinkedInSyncSink,
           minIntervalMs: 60_000,
           maxIntervalMs: 60_000,
           run: fakeOpencli(async () => answer),
         }),
-      ).renew(cred, {}),
+      ).renewAccess(cred, {}),
     );
 
   it("needs a new sign-in only when the browser is signed out", async () => {

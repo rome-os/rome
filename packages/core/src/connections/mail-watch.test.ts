@@ -14,7 +14,7 @@ import {
   type MailWatchState,
 } from "./mail-watch.js";
 import { outlookWatch } from "./outlook/watch.js";
-import { NoAnswer } from "./service.js";
+import { NoAnswer } from "./service-adapter.js";
 import type { ConnectionState } from "./types.js";
 
 const GATEWAY = "https://google.gateway.test";

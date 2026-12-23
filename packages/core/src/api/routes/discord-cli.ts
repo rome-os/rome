@@ -21,18 +21,18 @@ import {
   type DiscordBrokerError,
   type DiscordBrokerRequest,
 } from "@rome/api-types/discord-broker";
-import { type Connectors, NotRun } from "../../connections/connectors/connectors.js";
+import { type Connections, NotRun } from "../../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import type { HttpResponse } from "../../connections/http-call.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
-import type { ToolResult } from "../../connections/service.js";
+import type { ToolResult } from "../../connections/service-adapter.js";
 import type { Connection } from "../../connections/types.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 
 const log = createLogger("discord-cli-broker");
 
 type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> & {
-  connectors?: Pick<Connectors, "callTool">;
+  connections?: Pick<Connections, "callTool">;
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
 
@@ -151,7 +151,7 @@ async function execute(
     return { status: 200, body: responseEnvelope };
   } catch (error) {
     if (error instanceof CredentialRejected) return credentialRejected();
-    if (error instanceof NotRun && error.reason === "needs_sign_in") return credentialRejected();
+    if (error instanceof NotRun && error.reason === "needs_reconnect") return credentialRejected();
     // It was disconnected after it was picked.
     if (error instanceof NotRun && error.reason === "not_connected") return notAuthenticated();
     log.error("discord broker request failed", {
@@ -181,15 +181,15 @@ async function execute(
  *  server, so the call names none. A call that got no answer, or was not sent, is
  *  a failure of the network to the CLI. */
 async function callRomesBot(
-  { connectors }: DiscordCliRouteDeps,
+  { connections }: DiscordCliRouteDeps,
   request: ConnectionApiRequest,
 ): Promise<ConnectionApiResult> {
-  if (!connectors) throw new Error("The Discord CLI needs the connectors to reach Rome's bot.");
+  if (!connections) throw new Error("The Discord CLI needs the connections to reach Rome's bot.");
   // The CLI has parsed its JSON, so text here is a JSON string. The tool takes
   // text for JSON already written.
   const body = typeof request.body === "string" ? JSON.stringify(request.body) : request.body;
   return await Effect.runPromise(
-    connectors.callTool({ service: "discord", tool: "call", args: { ...request, body } }).pipe(
+    connections.callTool({ service: "discord", tool: "call", args: { ...request, body } }).pipe(
       Effect.map(resultOf),
       Effect.catchTag("NoAnswer", ({ cause }) =>
         Effect.succeed<ConnectionApiResult>({

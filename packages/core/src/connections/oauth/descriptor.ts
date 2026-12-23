@@ -192,9 +192,9 @@ export function makeOAuthProviderDescriptor(
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
     serviceId: kind.serviceId,
-    service: kind.service({
-      connect: setup,
-      renew: ({ credential }) => renew(credential),
+    adapter: kind.adapter({
+      requestAccess: setup,
+      renewAccess: (_address, credential) => renew(credential),
     }),
     address: kind.address,
     capabilities: {},

@@ -14,7 +14,7 @@ import { z } from "zod";
 import { callerOf, defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
 import { httpCallSchema } from "../../http-call.js";
-import type { Link, Service } from "../../service.js";
+import type { ServiceAdapter } from "../../service-adapter.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
@@ -37,7 +37,7 @@ const call = defineTool({
   }),
   rome: { timeoutMs: DISCORD_MAX_TIMEOUT_MS },
   run: Effect.fnUntraced(function* (
-    { address, api }: Pick<DiscordAppCloud, "api"> & Pick<Link, "address">,
+    { address, api }: Pick<DiscordAppCloud, "api"> & { address: string },
     input,
   ) {
     // Keeps the path inside Discord's API: this Rome's token also opens the
@@ -86,14 +86,14 @@ const tools = [call];
 
 /** Rome's bot, which acts with this Rome's own token: Discord's service knows
  *  by it which servers and direct messages the bot may reach. */
-export const discordAppService = (
-  signIn: Pick<Service, "connect" | "renew" | "disconnect">,
+export const discordAppServiceAdapter = (
+  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess" | "revokeAccess">,
   cloud: DiscordAppCloud,
-): Service => ({
-  ...signIn,
+): ServiceAdapter => ({
+  ...access,
   tools: () => tools,
   events: [],
-  open: ({ address }) => ({
+  createClient: (address) => ({
     callTool: callerOf(tools, { address, api: cloud.api }),
     close: Effect.void,
   }),

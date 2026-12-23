@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { setInstanceTokenInMemory } from "../../../instance/instance-identity.js";
-import type { ServiceCase } from "../../../test/connector-services.js";
+import type { ServiceCase } from "../../../test/service-cases.js";
 import { createDiscordAppDescriptor } from "./descriptor.js";
 import { romeCloudDiscordApp } from "./worker.js";
 
