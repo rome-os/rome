@@ -34,6 +34,7 @@ export class DeviceError {
   constructor(
     readonly code: string,
     readonly message: string,
+    readonly kind?: string,
   ) {}
 }
 

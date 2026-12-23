@@ -129,6 +129,8 @@ describe("connect_service", () => {
       render: { props: { kind: "apple_health", device: true, deviceId: "dev-asking" } },
     });
     expect(await ask()).toContain("already connected on dev-other's name.");
+    // A phone asks about what only a computer has.
+    expect(await ask("dev-without-it")).toContain("already connected on dev-other's name.");
   });
 
   it("takes a kind by the name Settings shows, in any case", async () => {

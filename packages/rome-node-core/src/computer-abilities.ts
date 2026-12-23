@@ -2,6 +2,8 @@
 // the agent that calls it. The actions themselves are in executor.ts and
 // computer-use/host.ts.
 
+import { SESSION_API } from "./computer-use/protocol.js";
+
 /** One action of a computer, as a tool. */
 export interface ComputerTool {
   /** The action's name, unique on a computer. */
@@ -18,6 +20,9 @@ export interface ComputerAbility {
   /** Where `system.info` lists a capability with this id, its `state` says
    *  whether the computer's system allows the ability. */
   id: string;
+  /** The version of that capability the tools are written for. The same names
+   *  take other arguments in another version. */
+  sessionApi?: number;
   title: string;
   summary: string;
   /** The title and summary by language. */
@@ -49,7 +54,7 @@ const commandsAndFiles: ComputerAbility = {
     {
       name: "exec",
       description:
-        "Runs a program on the computer and answers with its exitCode, signal, stdout and stderr once it ends. An exitCode other than 0 is the program's own failure. No shell is involved: for a pipe, a redirection or a builtin, run one, such as sh with -c on macOS and Linux, or powershell.exe with -NoProfile and -Command on Windows. The program gets no input. Rome waits one minute. A program that takes longer goes on running there, but its answer is lost: start a long one in the background with its output in a file, and read the file later.",
+        "Runs a program on the computer and answers with its exitCode, signal, stdout and stderr once it ends. An exitCode other than 0 is the program's own failure. No shell is involved: for a pipe, a redirection or a builtin, run one, such as sh with -c on macOS and Linux, or powershell.exe with -NoProfile and -Command on Windows. The program gets no input. Rome waits one minute. A program that takes longer goes on running there, but its answer is lost: start a long one in the background with its output in a file, and read the file later. Programs, background ones included, can be stopped when the computer sleeps or loses its connection, so check that a long one reached its end.",
       readOnly: false,
       inputSchema: input(
         {
@@ -110,6 +115,7 @@ const element = {
 
 const appWindows: ComputerAbility = {
   id: "computer_use",
+  sessionApi: SESSION_API,
   title: "App windows",
   summary: "Rome sees and uses the windows of apps on this computer.",
   labels: {

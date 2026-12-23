@@ -104,7 +104,8 @@ The answer names actions only. Their descriptions and schemas are in
 [`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so a
 computer needs no update. A computer whose switch is off names none, and its known
 abilities then stay, turned off. App windows are on when the `computer_use`
-capability has the state `on`.
+capability has the state `on`. A Mac app from before version 1.1.273 gives the same
+action names other arguments, so it gets no app window tools until it is updated.
 
 The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
 `fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents

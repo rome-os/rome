@@ -29,11 +29,23 @@ export function resultOf(value: unknown): ToolResult {
   };
 }
 
+const unsure = (device: string, tool: string, message: string) =>
+  new NoAnswerError({
+    message: `${device} was asked to run ${tool} and does not know whether it happened. ${message}`,
+  });
+
 /** How a call that Rome Node or the device answered with an error code ended. */
 export function failureOf(
-  { code, message, details }: { code: string; message: string; details?: Record<string, unknown> },
+  {
+    code,
+    message,
+    kind,
+    details,
+  }: { code: string; message: string; kind?: string; details?: Record<string, unknown> },
   { device, tool }: { device: string; tool: string },
 ): ToolResult | NotRunError | NoAnswerError {
+  // What ran it stopped halfway.
+  if (kind === "interrupted") return unsure(device, tool, message);
   switch (code) {
     // The gateway had no connection of the device to pass the call to.
     case "target_unavailable":
@@ -67,9 +79,7 @@ export function failureOf(
       return notRun("unavailable", `${message} ${tool} did not run on ${device}.`);
     // The device answered, and cannot tell itself.
     case "action_outcome_unknown":
-      return new NoAnswerError({
-        message: `${device} was asked to run ${tool} and does not know whether it happened. ${message}`,
-      });
+      return unsure(device, tool, message);
     case "unknown_outcome":
       return new NoAnswerError({
         message: `${device} was asked to run ${tool}, and no answer came. It may have run. Check before you call it again.`,

@@ -240,7 +240,7 @@ describe("a computer, which is asked", () => {
     actions: ["system.info", "exec", "fs.list", "fs.mkdir"],
     frameVersion: 1,
     transferVersion: 1,
-    capabilities: [{ id: "computer_use", state: "off", actions: ["computer.getApps"] }],
+    capabilities: [{ id: "computer_use", state: "off", sessionApi: 8 }],
     audit: { state: "ok" },
     ...more,
   });
@@ -285,17 +285,26 @@ describe("a computer, which is asked", () => {
 
   it("offers app windows only where the system allows them", async () => {
     const actions = ["system.info", "exec", "computer.getApps", "computer.act"];
+    const window = (state: string, sessionApi = 8) => ({ id: "computer_use", state, sessionApi });
     const mac = computer({
-      info: linux({ actions, capabilities: [{ id: "computer_use", state: "needs_permission" }] }),
+      info: linux({ actions, capabilities: [window("needs_permission")] }),
     });
     expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
       ["commands_and_files", true],
       ["computer_use", false],
     ]);
     expect(names()).toEqual(["exec"]);
-    mac.info = linux({ actions, capabilities: [{ id: "computer_use", state: "on" }] });
+    mac.info = linux({ actions, capabilities: [window("on")] });
     await list();
     expect(names()).toEqual(["exec", "computer.getApps", "computer.act"]);
+    mac.answer = () => new DeviceError("request_timeout", "Input may have run.", "interrupted");
+    expect(await call(mac.id, { session: "s", windowId: 1 }, "computer.act")).toMatchObject({
+      _tag: "NoAnswer",
+    });
+    // An older Mac app gives the same names other arguments.
+    mac.info = linux({ actions, capabilities: [window("on", 5)] });
+    await list();
+    expect(names()).toEqual(["exec"]);
   });
 
   it("has no answer for a command whose answer was lost, which is sent once", async () => {

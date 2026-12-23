@@ -10,7 +10,9 @@ import type { ReportedAbility } from "./reports.js";
 const answerSchema = z.object({
   actions: z.array(z.string()),
   /** What needs more than the computer's switch, such as a permission of its system. */
-  capabilities: z.array(z.object({ id: z.string(), state: z.string() })).catch([]),
+  capabilities: z
+    .array(z.object({ id: z.string(), state: z.string(), sessionApi: z.number().optional() }))
+    .catch([]),
 });
 
 /** The report that `info`, a device's answer to `system.info`, stands for, or
@@ -25,12 +27,17 @@ export function reportOfAnswer(
   const answer = answerSchema.safeParse(info);
   if (!answer.success) return undefined;
   const { actions, capabilities } = answer.data;
-  const abilities = COMPUTER_ABILITIES.flatMap(({ tools, ...ability }): ReportedAbility[] => {
-    const known = before.find(({ id }) => id === ability.id);
-    const named = tools.filter(({ name }) => actions.includes(name));
-    if (named.length === 0) return known ? [{ ...known, on: false }] : [];
-    const state = capabilities.find(({ id }) => id === ability.id)?.state;
-    return [{ ...ability, on: state === undefined || state === "on", tools: named }];
-  });
+  const abilities = COMPUTER_ABILITIES.flatMap(
+    ({ tools, sessionApi, ...ability }): ReportedAbility[] => {
+      const known = before.find(({ id }) => id === ability.id);
+      const capability = capabilities.find(({ id }) => id === ability.id);
+      const named =
+        sessionApi === capability?.sessionApi
+          ? tools.filter(({ name }) => actions.includes(name))
+          : [];
+      if (named.length === 0) return known ? [{ ...known, on: false }] : [];
+      return [{ ...ability, on: !capability || capability.state === "on", tools: named }];
+    },
+  );
   return abilities.length > 0 ? { device, abilities } : undefined;
 }
