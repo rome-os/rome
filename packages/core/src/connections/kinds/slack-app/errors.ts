@@ -1,6 +1,7 @@
 // The ways the Slack app connection's calls fail, each its own type, so a
 // caller's type says which it must handle.
 
+import { neverSent } from "../../http-call.js";
 import { Data } from "effect";
 
 /** Slack refused the workspace's token itself, or Rome Cloud no longer holds
@@ -72,6 +73,16 @@ export function slackRefusal(
   return CREDENTIAL_CODES.has(code)
     ? new SlackCredentialRefused({ code, message })
     : new SlackRefused({ code, message });
+}
+
+/** Codes that leave open whether Slack did what it was asked. */
+const OUTCOME_UNKNOWN =
+  /^(http_5\d\d|internal_error|fatal_error|unreadable_answer|missing_message_id)$/;
+
+/** Whether Slack may have done what the call that failed with `error` asked. */
+export function mayHaveRun(error: SlackCallError): boolean {
+  if (error instanceof SlackUnreachable) return neverSent(error) === null;
+  return error instanceof SlackRefused && OUTCOME_UNKNOWN.test(error.code);
 }
 
 export function romeCloudUnavailable(code = "unauthorized"): RomeCloudUnavailable {

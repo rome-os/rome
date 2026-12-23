@@ -32,7 +32,7 @@ import {
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
-import { SlackChats, type SlackReadGates, slackReadGates } from "./chats.js";
+import { SlackChats } from "./chats.js";
 import { slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
@@ -265,7 +265,7 @@ const needsApproval = () =>
     cause: new SlackCredentialRefused({ code: "not_authed", message: REAPPROVE_FOR_GATEWAY }),
   });
 
-function slackService(deps: SlackAppDescriptorDeps, gates: SlackReadGates): Service {
+function slackService(deps: SlackAppDescriptorDeps): Service {
   return {
     connect: makeSlackAppSetup(deps),
     // A workspace the Worker let go needs the same sign-in again.
@@ -302,7 +302,14 @@ function slackService(deps: SlackAppDescriptorDeps, gates: SlackReadGates): Serv
       const scope = Scope.makeUnsafe();
       return {
         callTool: callerOf(slackTools, {
-          chats: new SlackChats({ channel: SLACK_APP_KIND, teamId, botUserId, gates }),
+          // It takes turns with the talker's reads at Slack itself: a read that
+          // comes too soon after one waits as long as Slack asks.
+          chats: new SlackChats({
+            channel: SLACK_APP_KIND,
+            teamId,
+            botUserId,
+            assumeOwnWorkspace: true,
+          }),
           services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
             Context.add(Scope.Scope, scope),
           ),
@@ -316,9 +323,6 @@ function slackService(deps: SlackAppDescriptorDeps, gates: SlackReadGates): Serv
 }
 
 export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): ConnectionDescriptor {
-  // The talker and the account's tools read the same workspace, for which Slack
-  // allows one read a minute, so they take turns at the same gates.
-  const gates = slackReadGates();
   return {
     connectionKind: SLACK_APP_KIND,
     needsRomeCloud: true,
@@ -334,7 +338,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // An official app offers no chat rules: every chat runs at the defaults.
     chatRules: { offers: [] },
     grant: "bot",
-    service: slackService(deps, gates),
+    service: slackService(deps),
     capabilities: {
       talker: {
         // Every read asks Slack (slack-app/timeline.ts).
@@ -364,7 +368,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             depositKey,
             api: deps.api,
             cloud: deps.cloud,
-            gates,
             ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             onFault: (fault) => onFault?.(fault),
           });

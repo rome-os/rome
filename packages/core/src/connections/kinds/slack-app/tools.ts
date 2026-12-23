@@ -6,10 +6,9 @@ import { type Context, Effect, type Scope } from "effect";
 import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
-import { neverSent } from "../../http-call.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
 import type { SlackChats } from "./chats.js";
-import { cannot } from "./errors.js";
+import { cannot, mayHaveRun } from "./errors.js";
 import type { SlackWorkspace } from "./web-api.js";
 
 /** A read waits up to a minute for its turn, then for Slack's answer. */
@@ -23,9 +22,6 @@ export interface OpenSlack {
   services: Context.Context<SlackWorkspace | Scope.Scope>;
 }
 
-/** Codes that leave open whether Slack did what it was asked. */
-const OUTCOME_UNKNOWN = /^(http_5\d\d|internal_error|fatal_error|missing_message_id)$/;
-
 type SlackFailure =
   | Effect.Error<ReturnType<SlackChats["send"]>>
   | Effect.Error<ReturnType<SlackChats["read"]>>
@@ -37,18 +33,22 @@ function outcomeOf(error: SlackFailure): Effect.Effect<ToolResult, CredentialRej
   switch (error._tag) {
     case "SlackCredentialRefused":
       return Effect.fail(new CredentialRejected({ grant: "bot", cause: error }));
-    case "SlackUnreachable":
-      return neverSent(error)
-        ? failed(`The call was not sent to Slack. ${error.message}`)
-        : Effect.fail(new NoAnswer({ cause: error }));
     case "SlackCutShort":
       return failed(
-        `Slack took the first ${error.sentParts} of this message's ${error.parts} parts, so do not send it whole again. The rest failed: ${error.cause.message}`,
+        `Slack took the first ${error.sentParts} of this message's ${error.parts} parts, so do not send it whole again. ${
+          mayHaveRun(error.cause)
+            ? `Whether it took part ${error.sentParts + 1} is unknown: check the chat before you send the rest.`
+            : "It took none of the rest."
+        } ${error.cause.message}`,
       );
+    case "SlackUnreachable":
     case "SlackRefused":
-      return OUTCOME_UNKNOWN.test(error.code)
-        ? Effect.fail(new NoAnswer({ cause: error }))
-        : failed(error.message);
+      if (mayHaveRun(error)) return Effect.fail(new NoAnswer({ cause: error }));
+      return failed(
+        error._tag === "SlackUnreachable"
+          ? `The call was not sent to Slack. ${error.message}`
+          : error.message,
+      );
     default:
       return failed(error.message);
   }

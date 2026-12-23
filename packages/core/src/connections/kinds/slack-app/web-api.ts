@@ -225,9 +225,13 @@ export function createSlackAppWebApi(
   const read = Effect.fn("SlackWebApi.read")(function* ({ status, body }: Answer) {
     if (status < 200 || status >= 300) {
       if (status === 429) return yield* slackRefusal("ratelimited");
+      // Slack may have done what it was asked before the failure, whatever
+      // the body calls it.
+      if (status >= 500) return yield* workerRefusal(status, undefined);
       return yield* workerRefusal(status, typeof body?.error === "string" ? body.error : undefined);
     }
-    if (!body?.ok) return yield* slackRefusal(body?.error ?? "unknown_error");
+    if (!body) return yield* slackRefusal("unreadable_answer", "Slack's answer could not be read.");
+    if (!body.ok) return yield* slackRefusal(body.error ?? "unknown_error");
     return body;
   });
 

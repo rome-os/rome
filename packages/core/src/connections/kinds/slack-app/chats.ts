@@ -53,7 +53,7 @@ export interface SlackReadGates {
   replies: SlackReadGate;
 }
 
-export function slackReadGates(): SlackReadGates {
+function slackReadGates(): SlackReadGates {
   const gate = () =>
     new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
   return { history: gate(), replies: gate() };
@@ -111,7 +111,12 @@ export interface SlackChatsConfig {
   channel: string;
   teamId: string;
   botUserId: string;
-  gates: SlackReadGates;
+  /** Defaults to gates of its own, at Slack's allowance. */
+  gates?: SlackReadGates;
+  /** Reads an author whose workspace Slack has not said as one of this
+   *  workspace, for a reader that leaves the workspace out. Without it such a
+   *  read fails. */
+  assumeOwnWorkspace?: boolean;
   /** Slack refused the credential while it was asked who an account is, which
    *  fails no call. */
   refused?: (error: SlackCredentialRefused) => void;
@@ -137,7 +142,11 @@ export class SlackChats {
   /** The channels the app is a member of, by name. */
   private readonly memberChannels = new SlackMemberChannels();
 
-  constructor(private readonly config: SlackChatsConfig) {}
+  private readonly gates: SlackReadGates;
+
+  constructor(private readonly config: SlackChatsConfig) {
+    this.gates = config.gates ?? slackReadGates();
+  }
 
   /** `chatId`, with a channel's name in it made the channel's id as Slack
    *  names it now. */
@@ -209,7 +218,7 @@ export class SlackChats {
 
   /** One page of a chat's history, taking its turn at the read gate. */
   private historyPage = (channelId: string, bounds: { latest?: string }) =>
-    this.config.gates.history.run(this.fetchPage(channelId, bounds.latest));
+    this.gates.history.run(this.fetchPage(channelId, bounds.latest));
 
   private fetchPage = Effect.fn("SlackChats.fetchPage")(function* (
     this: SlackChats,
@@ -274,7 +283,7 @@ export class SlackChats {
     read: TalkHistoryRead,
   ) {
     const oldest = read.newerThan;
-    const page = yield* this.config.gates.replies.run(
+    const page = yield* this.gates.replies.run(
       SlackWorkspace.use((slack) =>
         slack.conversationReplies({
           channel: channelId,
@@ -356,7 +365,11 @@ export class SlackChats {
     if (!user) return {};
     const named = names.get(user) ?? {};
     const heard = this.heardWorkspaces.get(user);
-    if (!heard) return named;
+    if (!heard) {
+      return this.config.assumeOwnWorkspace && !named.teamId?.startsWith("T")
+        ? { ...named, teamId: this.config.teamId }
+        : named;
+    }
     const { teams: _teams, ...rest } = named;
     return { ...rest, teamId: heard };
   }

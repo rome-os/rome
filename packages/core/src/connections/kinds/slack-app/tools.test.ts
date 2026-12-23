@@ -2,7 +2,7 @@
 // at Slack. What every service's tools share is in connectors/contract.test.ts.
 
 import { describe, expect, it } from "@rstest/core";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service.js";
@@ -16,17 +16,20 @@ type Slack = (asked: Asked, nth: number) => Response;
 const MATERIAL = { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" };
 
 /** The account's session, with every request its calls make. */
-function open(slack: Slack, material: Record<string, string> = MATERIAL) {
+function open(
+  slack: Slack,
+  material: Record<string, string> = MATERIAL,
+  member = () =>
+    Response.json({
+      ok: true,
+      user: { team_id: "T_A", profile: { display_name: "Ouou" } },
+    }),
+) {
   const asked: Asked[] = [];
   const http = fakeWorker((request) => {
     const method = request.url.slice(request.url.lastIndexOf("/") + 1);
     const args = bodyOf(request) as Record<string, unknown>;
-    if (method === "users.info") {
-      return Response.json({
-        ok: true,
-        user: { team_id: "T_A", profile: { display_name: "Ouou" } },
-      });
-    }
+    if (method === "users.info") return member();
     asked.push({ method, args });
     return slack({ method, args }, asked.length);
   });
@@ -90,7 +93,9 @@ describe("send_message", () => {
   it("leaves the outcome open when Slack broke down over a message", async () => {
     for (const answer of [
       () => new Response("bad gateway", { status: 502 }),
+      () => Response.json({ ok: false, error: "slack_unreachable" }, { status: 502 }),
       () => Response.json({ ok: false, error: "internal_error" }),
+      () => new Response('{"ok":tr', { status: 200 }),
     ]) {
       const slack = open(answer);
       const error = await failure(slack, "send_message", { channel: "C1", text: "hi" });
@@ -116,7 +121,17 @@ describe("send_message", () => {
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/took the first 1 of this message's \d+ parts/);
+    expect(textOf(result)).toContain("took none of the rest");
     expect(textOf(result)).toContain("is_archived");
+  });
+
+  it("says when the part of a long message that failed may have arrived", async () => {
+    const slack = open((asked, nth) =>
+      nth === 1 ? posted(asked, nth) : new Response("bad gateway", { status: 502 }),
+    );
+    const text = Array.from({ length: 2_000 }, () => "ten chars.").join("\n");
+    const result = await call(slack, "send_message", { channel: "C1", text });
+    expect(textOf(result)).toMatch(/took the first 1 of .*Whether it took part 2 is unknown/);
   });
 
   it("finishes a message already sent when the account's session closes", async () => {
@@ -180,6 +195,55 @@ describe("read_channel", () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("1700000000.000100");
     expect(slack.asked).toEqual([]);
+  });
+
+  it("reads a message whose author's workspace Slack has not said", async () => {
+    const slack = open(
+      () => page([said(100, { user: "U_EXT", user_team: "E_ORG" })]),
+      MATERIAL,
+      () => Response.json({ ok: false, error: "user_not_found" }),
+    );
+    const result = await call(slack, "read_channel", { channel: "C1" });
+    expect(result.structuredContent).toMatchObject({ messages: [{ user: "U_EXT" }] });
+  });
+
+  it("does not wait for a read in another account", async () => {
+    const { service } = makeSlackAppDescriptor({
+      api: createSlackAppWebApi("https://slack.test", {
+        http: fakeWorker(() => page([])),
+        bearer: async () => "token",
+      }),
+      cloud: fakeSlackCloud([]),
+      depositUrl: async () => null,
+    });
+    const read = (teamId: string) =>
+      service!
+        .open(
+          { connectionId: teamId, profile: {} },
+          { material: { ...MATERIAL, teamId }, expiresAt: "never" },
+        )
+        .callTool("read_channel", { channel: "C1" });
+    // The clock stands still, so a read that waited would never end.
+    const results = await onTestClock(Effect.all([read("T_A"), read("T_B")]));
+    expect(results.map(({ isError }) => isError)).toEqual([undefined, undefined]);
+  });
+
+  it("waits as long as Slack asks when a chat has just read", async () => {
+    const slack = open((_, nth) =>
+      nth === 1
+        ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+        : page([said(100)]),
+    );
+    const result = await onTestClock(
+      Effect.gen(function* () {
+        const reading = yield* Effect.forkChild(
+          slack.session.callTool("read_channel", { channel: "C1" }),
+        );
+        yield* TestClock.adjust("1 minute");
+        return yield* Fiber.join(reading);
+      }),
+    );
+    expect(result.structuredContent).toMatchObject({ messages: [{ ts: ts(100) }] });
   });
 
   it("says how to let the app into a channel it is not in", async () => {
