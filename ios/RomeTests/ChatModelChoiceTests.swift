@@ -90,7 +90,7 @@ import Testing
         // A message sent on it stays here, to retry; the next one goes.
         store.pickModel("b")
         #expect(store.send("One"))
-        try await until { if case .failed? = store.pending.first?.state { true } else { false } }
+        try await until { if case .failed(let failure)? = store.pending.first?.state { failure.retryable } else { false } }
         #expect(backend.sentInputIds.isEmpty && store.pickingModel == nil)
         #expect(store.send("Two"))
         try await until { backend.sentInputIds.count == 1 }

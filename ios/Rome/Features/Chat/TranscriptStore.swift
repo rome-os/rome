@@ -1762,7 +1762,8 @@ final class TranscriptStore {
 
     /// Messages and model picks go in the order they were made, so a message
     /// runs on the model that showed when it was sent: the server reads the
-    /// chat's model only once it has the whole message.
+    /// chat's model only once it has the whole message. One it queues behind
+    /// a running turn takes the chat's model as its own turn starts.
     private enum Outgoing {
         /// With an error, the message fails at once and offers Retry.
         case send((Error?) async -> Void)
@@ -1818,10 +1819,12 @@ final class TranscriptStore {
             // A newer pick right behind it makes up for it.
             if case .pick? = waiting.first { return }
             say(String(localized: "Could not change the model. Try again."))
-            // The messages sent on it do not go to the model from before.
+            // The messages sent on it do not go to the model from before. A
+            // refused model is no refusal of theirs: they can go again.
+            let refused = SendFailure(error).retryable ? error : CancellationError()
             while case .send(let send)? = waiting.first {
                 waiting.removeFirst()
-                Task { await send(error) }
+                Task { await send(refused) }
             }
             // The server may have the pick even so.
             readsAfterPick = true
