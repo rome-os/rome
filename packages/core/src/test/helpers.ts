@@ -856,10 +856,6 @@ export async function buildTestDeps(
     relayDrainer: new RelayDrainer([], async () => ({ status: 200 })),
     nodeDevices: {
       start: async () => {},
-      listFiles: async () => ({ ok: false, code: "offline" }),
-      createFolder: async () => ({ ok: false, code: "offline" }),
-      listDevices: async () => ({ devices: [] }),
-      runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
       getStatus: async () => ({
         connection: "not_configured",
         checkedAt: new Date().toISOString(),

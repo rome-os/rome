@@ -1670,7 +1670,7 @@ async function main() {
     settingsRepo,
     chatMemory: createChatMemory(),
     // Checks a device folder a topic chat's Settings add as a working folder.
-    devices: nodeDevices,
+    devices,
     // What an app chat tells the Concierge about its app.
     describeApp: (appId) => describeApp(appCatalog, appId),
     reactInChat: async (chat, messageId, emoji) => {

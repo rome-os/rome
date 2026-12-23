@@ -55,8 +55,7 @@ Core reaches devices through one module, `Devices`
 their tools, call a tool, rename, remove, and take a device's report. Devices are a
 source of tools beside [connections](design/connections.md), and neither imports
 the other. `pnpm lint:imports` checks both. No code that uses a device asks for its
-platform, except where a chat looks for devices with folders. `pnpm lint:devices`
-checks that.
+platform, which `pnpm lint:devices` checks.
 
 - **Rome Cloud says which devices there are, and each device says what it lets
   Rome do.** While Rome Cloud is out of reach, the last list stands. After a restart
@@ -109,8 +108,8 @@ action names other arguments, so it gets no app window tools until it is updated
 
 The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
 `fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents
-use the `rome-node` command. The chat's device folders, and the state and start of
-the service in Settings, use the client of Rome Node beside `Devices`.
+use the `rome-node` command. The state and start of the service in Settings use the
+client of Rome Node beside `Devices`.
 
 ## Device status in Settings
 
@@ -308,19 +307,20 @@ both architectures.
 ## Chat device folders
 
 A new chat can work in a folder on a connected device instead of in a Rome
-project. With at least one authorized device, the composer's project selector
+project. With at least one device that has folders, the composer's project selector
 opens on two levels: first Rome Cloud and each device, then Rome Cloud's
 projects or that device's folders. The selector reads its projects and devices
-in one request, `GET /api/chat/locations`, so the menu draws once. Its device
-list is Cloud's list, which sends nothing to any device, so it shows no online
-status. It lists only devices that run rome-node, by their platform (macOS,
-Windows or Linux), so a phone is not offered. When Cloud's list fails or takes longer than 3 seconds, the answer has
-no devices and the menu keeps one level. In the Mac app, the computer the app
+in one request, `GET /api/chat/locations`, so the menu draws once. It lists the
+[devices](#devices-in-rome) that have the tool `fs.list` on, so a phone is not
+offered, nor a computer whose switch is off. A computer that is offline is listed
+once it has been online with this Rome, and the menu shows no online status. While
+Rome Cloud is out of reach, the last list stands. When the list takes longer than 5
+seconds, the answer has no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system
 folder dialog instead of the drawn folder list while the app connects it.
 Opening a device lists its folders with
-`fs.list`, through `GET /api/devices/:deviceId/files?path=`. That request is the
-only probe: an offline device, or one that needs an update, is marked then.
+`fs.list`, through `GET /api/devices/:deviceId/files?path=`. An offline device, or
+one that needs an update, is marked then.
 The route leaves out entries whose name starts with a dot. With
 `includeHidden=1` it keeps them and marks each entry `hidden`; the web and iOS
 pickers ask for them, hide them, and show one again when a search matches it.
@@ -332,7 +332,8 @@ A chat holds a project or a device folder, never both, and
 
 Rome sets the folder only when it creates the chat. `POST /api/chat/sessions`
 takes `deviceFolder: { deviceId, path }`, lists the path once to check it, and
-stores the real path with the device name and platform from Cloud's list. The
+stores the real path with the device's name and platform, and with the folder's
+`AGENTS.md`, else its `CLAUDE.md`, which it reads once with `exec`. The
 session response returns `deviceFolder`, or `null`.
 
 The agent still runs on Rome, in `projects/default`. Every user message of the

@@ -1,5 +1,6 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { describe, expect, it } from "@rstest/core";
 import type { WorkingFolder } from "@rome/api-types/concierge";
+import { folderAt, folderDevices, OFFLINE } from "../test/folder-devices.js";
 import {
   applyFolderChanges,
   checkWorkingFolders,
@@ -9,18 +10,8 @@ import {
 } from "./working-folders.js";
 
 const projectPaths = async () => ["default", "rome-oss", "apps/notes"];
-const mac = { id: "mac-1", name: "MacBook", platform: "macos" };
-const devices = (code?: "offline" | "not_found") => ({
-  listFiles: rs.fn(async (_deviceId: string, path?: string) =>
-    code
-      ? { ok: false as const, code }
-      : {
-          ok: true as const,
-          folder: { path: `/real${path}`, parent: null, entries: [], truncated: false },
-        },
-  ),
-  listDevices: async () => ({ devices: [mac] }),
-});
+const devices = (offline = false) =>
+  folderDevices((_tool, { path }) => (offline ? OFFLINE : folderAt(`/real${path}`)));
 
 describe("checkWorkingFolders", () => {
   it("stores projects by their path under the root and device folders by their real path", async () => {
@@ -54,7 +45,7 @@ describe("checkWorkingFolders", () => {
       platform: "macos",
       path: "/code/rome",
     };
-    const offline = devices("offline");
+    const offline = devices(true);
     expect(
       await checkWorkingFolders(
         [
@@ -65,7 +56,7 @@ describe("checkWorkingFolders", () => {
         { projectPaths, devices: offline },
       ),
     ).toEqual([{ kind: "project", path: "rome-oss" }, kept]);
-    expect(offline.listFiles).not.toHaveBeenCalled();
+    expect(offline.callTool).not.toHaveBeenCalled();
     await expect(
       checkWorkingFolders([kept, { kind: "device", deviceId: "mac-1", path: "/new" }], [kept], {
         projectPaths,

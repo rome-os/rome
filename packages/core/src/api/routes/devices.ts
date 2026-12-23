@@ -10,6 +10,7 @@ import {
   deviceRenameSchema,
 } from "@rome/api-types/devices";
 import type { NoAnswer, NotRun } from "../../devices/devices.js";
+import { createFolder, listFolder } from "../../webchat/device-folder.js";
 import type { ApiDeps } from "../deps.js";
 
 const filesErrorStatus = {
@@ -72,7 +73,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): H
   // a search matches one.
   app.get("/devices/:deviceId/files", async (c) => {
     c.header("Cache-Control", "no-store");
-    const result = await deps.nodeDevices.listFiles(
+    const result = await listFolder(
+      deps.devices,
       c.req.param("deviceId"),
       c.req.query("path") || undefined,
     );
@@ -90,7 +92,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): H
     const body = deviceFolderCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success || !isFolderName(body.data.name))
       return c.json({ error: "invalid_name" }, 400);
-    const result = await deps.nodeDevices.createFolder(
+    const result = await createFolder(
+      deps.devices,
       c.req.param("deviceId"),
       body.data.parent,
       body.data.name,

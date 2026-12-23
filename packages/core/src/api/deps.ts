@@ -217,10 +217,7 @@ export interface ApiDeps {
   appsRoot?: string;
   settingsRepo: SettingsRepository;
   feedback: FeedbackRelay;
-  nodeDevices: Pick<
-    ReturnType<typeof createNodeDevicesService>,
-    "getStatus" | "start" | "listFiles" | "createFolder" | "listDevices" | "runAction"
-  >;
+  nodeDevices: Pick<ReturnType<typeof createNodeDevicesService>, "getStatus" | "start">;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;
   /** The guardian's Rome Cloud account, whose signup survey a first sign-in reads. */
