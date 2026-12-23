@@ -1,8 +1,8 @@
-import type { ActionConfig, AppActionRuntimeDeps, ChannelsService } from "@rome-os/app-runtime";
+import type { ActionConfig, ActionResult, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { describe, expect, it, rs } from "@rstest/core";
 
-// connector_proxy answers Slack through Rome's own Slack app connection: the
-// channels service, never a token.
+// connector_proxy answers Slack through the tools of Rome's own Slack app
+// account, never with a token.
 const { createAction } = await import("./connector-proxy/index.js");
 
 const config: ActionConfig = {
@@ -15,146 +15,68 @@ const config: ActionConfig = {
   sideEffects: "write",
 };
 
-const APP = { platform: "slack", id: "T1/B1" };
-
-function run(channelsService: ChannelsService | undefined, input: Record<string, unknown>) {
-  const deps = { appContext: { db: {} }, channelsService } as unknown as AppActionRuntimeDeps;
-  return createAction(config, deps).execute(input);
+function proxy(answer: ActionResult) {
+  const runAction = rs.fn(async (_name: string, _args: unknown) => answer);
+  const deps = { appContext: { db: {}, runAction } } as unknown as AppActionRuntimeDeps;
+  return {
+    runAction,
+    run: (input: Record<string, unknown>) =>
+      createAction(config, deps).execute({ toolkit: "slack", ...input }),
+  };
 }
 
-describe("connector_proxy for Slack through Rome's Slack app", () => {
-  it("sends through the Slack app connection", async () => {
-    const send = rs.fn(async () => ({ chatId: "D1", messageId: "1700000000.000200" }));
-    const service = {
-      list: async () => [{ name: "slack_app", account: APP, platform: "slack", sendable: true }],
-      send,
-      query: rs.fn(),
-    } as unknown as ChannelsService;
+describe("connector_proxy for Slack", () => {
+  it("calls the account's tool and answers as Slack's Web API does", async () => {
+    const { run, runAction } = proxy({
+      status: "ok",
+      data: { channel: "D1", ts: "1700000000.000200" },
+    });
 
-    const result = await run(service, {
-      toolkit: "slack",
+    const result = await run({
       path: "/api/chat.postMessage",
       method: "POST",
       body: { channel: "D1", text: "hi" },
     });
 
-    expect(send).toHaveBeenCalledWith(APP, "D1", { text: "hi" });
-    expect(result).toMatchObject({
+    expect(runAction).toHaveBeenCalledWith("slack:send_message", { channel: "D1", text: "hi" });
+    expect(result).toEqual({
       status: "ok",
-      data: { data: { ok: true, ts: "1700000000.000200" } },
+      data: {
+        status: 200,
+        data: { ok: true, channel: "D1", ts: "1700000000.000200" },
+        headers: {},
+      },
     });
   });
 
   it("reads parameters from the path's query string, letting query win a clash", async () => {
-    const send = rs.fn(async () => ({ chatId: "C1:1700000000.000100", messageId: "1.2" }));
-    const queried = rs.fn(async () => []);
-    const service = {
-      list: async () => [{ name: "slack_app", account: APP, platform: "slack", sendable: true }],
-      send,
-      query: queried,
-    } as unknown as ChannelsService;
+    const { run, runAction } = proxy({ status: "ok", data: { messages: [], has_more: false } });
 
-    await run(service, {
-      toolkit: "slack",
-      path: "/api/chat.postMessage?thread_ts=1700000000.000100",
-      method: "POST",
-      body: { channel: "C1", text: "re" },
-    });
-    await run(service, {
-      toolkit: "slack",
+    await run({
       path: "/api/conversations.history?channel=D_PATH&limit=5",
       method: "GET",
       query: { channel: "D1" },
     });
 
-    expect(send).toHaveBeenCalledWith(APP, "C1:1700000000.000100", { text: "re" });
-    expect(queried).toHaveBeenCalledWith(APP, expect.objectContaining({ chatId: "D1", limit: 5 }));
+    expect(runAction).toHaveBeenCalledWith("slack:read_channel", { channel: "D1", limit: 5 });
   });
 
-  it("points at Settings when Rome's Slack app is not connected", async () => {
-    const service = {
-      list: async () => [],
-      send: rs.fn(),
-      query: rs.fn(),
-    } as unknown as ChannelsService;
-
-    for (const channels of [service, undefined]) {
-      const result = await run(channels, {
-        toolkit: "slack",
-        path: "/api/auth.test",
-        method: "POST",
-      });
-      expect(result).toMatchObject({
-        status: "error",
-        error: expect.stringMatching(/Settings → Connections/),
-      });
-    }
+  it("answers a failed call in the tool's own words", async () => {
+    const failed = { status: "error", error: "slack_not_connected" } as const;
+    const { run } = proxy(failed);
+    expect(await run({ path: "/api/conversations.list", method: "GET" })).toEqual(failed);
   });
 
-  it("still refuses an off-provider host before reaching the connection", async () => {
-    const list = rs.fn();
-    const result = await run({ list } as unknown as ChannelsService, {
-      toolkit: "slack",
-      path: "/api/chat.postMessage",
-      host: "evil.example.com",
-      method: "POST",
-    });
+  it("refuses an off-provider host and a method it does not offer, calling nothing", async () => {
+    const { run, runAction } = proxy({ status: "ok", data: {} });
 
-    expect(result).toMatchObject({
+    expect(
+      await run({ path: "/api/chat.postMessage", host: "evil.example.com", method: "POST" }),
+    ).toMatchObject({ status: "error", error: expect.stringMatching(/Refusing to proxy/) });
+    expect(await run({ path: "/api/auth.test", method: "POST" })).toMatchObject({
       status: "error",
-      error: expect.stringMatching(/Refusing to proxy/),
+      error: expect.stringContaining("isn't offered"),
     });
-    expect(list).not.toHaveBeenCalled();
-  });
-});
-
-describe("connector_proxy picks Rome's Slack app", () => {
-  // Rome's Slack app is the one kind of connection on Slack with a talker, so
-  // its channel is the one on the Slack platform, whatever its opaque name.
-  it("takes the one channel on Slack, whatever it is named", async () => {
-    const send = rs.fn(async () => ({ chatId: "D1", messageId: "1700000000.000200" }));
-    const service = {
-      list: async () => [
-        {
-          name: "1d9e-discord",
-          account: { platform: "discord", id: "B9" },
-          platform: "discord",
-          sendable: true,
-        },
-        { name: "3f1c9a52-opaque", account: APP, platform: "slack", sendable: true },
-      ],
-      send,
-      query: rs.fn(),
-    } as unknown as ChannelsService;
-
-    await run(service, {
-      toolkit: "slack",
-      path: "/api/chat.postMessage",
-      method: "POST",
-      body: { channel: "D1", text: "hi" },
-    });
-
-    expect(send).toHaveBeenCalledWith(APP, "D1", { text: "hi" });
-  });
-
-  it("fails a call while the Slack app's connection names no account", async () => {
-    const locked = {
-      list: async () => [{ name: "slack_app", platform: "slack", sendable: true }],
-      send: rs.fn(),
-      query: rs.fn(),
-    } as unknown as ChannelsService;
-
-    const result = await run(locked, {
-      toolkit: "slack",
-      path: "/api/chat.postMessage",
-      method: "POST",
-      body: { channel: "D1", text: "hi" },
-    });
-
-    expect(result).toMatchObject({
-      status: "error",
-      error: expect.stringMatching(/cannot make calls now/),
-    });
-    expect(locked.send).not.toHaveBeenCalled();
+    expect(runAction).not.toHaveBeenCalled();
   });
 });

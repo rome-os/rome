@@ -27,6 +27,10 @@ const DEPOSIT_KEY = "deposit-key-a";
 const MEMBER = "U_GUARDIAN";
 const CHAT = "D_GUARDIAN";
 
+/** Gates that never make a read wait. */
+const openGate = () => new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 });
+const openGates = () => ({ history: openGate(), replies: openGate() });
+
 const tsOf = (i: number) => `1700000000.${String(i).padStart(6, "0")}`;
 
 /** Slack's side of the direct message: every message said there, answered as
@@ -112,7 +116,7 @@ describe("a new session in a Slack app chat (R13, option b)", () => {
             removeReaction: () => Effect.void,
             postEphemeral: () => Effect.void,
           },
-          readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+          gates: openGates(),
         }),
       );
       onFrame = (frame) => adapter.handleFrame(frame);
@@ -200,7 +204,7 @@ describe("a new session in a Slack app chat (R13, option b)", () => {
           removeReaction: () => Effect.void,
           postEphemeral: () => Effect.void,
         },
-        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+        gates: openGates(),
       }),
     );
     adapter.onInbound(() => {});
@@ -254,7 +258,7 @@ describe("a mention inside a Slack thread (R14)", () => {
           removeReaction: () => Effect.void,
           postEphemeral: () => Effect.void,
         },
-        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+        gates: openGates(),
       }),
     );
     onFrame = (frame) => adapter.handleFrame(frame);
@@ -332,7 +336,7 @@ describe("a mention inside a Slack thread (R14)", () => {
           removeReaction: () => Effect.void,
           postEphemeral: () => Effect.void,
         },
-        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+        gates: openGates(),
       }),
     );
     await adapter.start();
@@ -407,7 +411,10 @@ describe("a mention inside a Slack thread (R14)", () => {
           postEphemeral: () => Effect.void,
         },
         // Slack's pacing, scaled down: one thread read per 300 ms.
-        repliesGate: new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 }),
+        gates: {
+          history: openGate(),
+          replies: new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 }),
+        },
       }),
     );
     await adapter.start();
@@ -462,7 +469,7 @@ describe("a mention inside a Slack thread (R14)", () => {
           removeReaction: () => Effect.void,
           postEphemeral: () => Effect.void,
         },
-        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+        gates: openGates(),
       }),
     );
     onFrame = (frame) => adapter.handleFrame(frame);

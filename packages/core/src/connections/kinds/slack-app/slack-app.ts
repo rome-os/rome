@@ -13,17 +13,15 @@
 
 import { promised } from "../../promised.js";
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
-import { Cache, Cause, Clock, Context, Effect, Exit, Fiber, FiberSet, Option, Scope } from "effect";
+import { Cause, Clock, Context, Effect, Exit, FiberSet, Scope } from "effect";
 import { createLogger } from "../../../logger.js";
 import { makeFiberRuntime } from "../../actor/fibers.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
-import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
+import { replyToShaped } from "../../outbound/send-refusals.js";
 import type { MailboxRead, TalkHistoryRead } from "../../types.js";
 import {
   parseSlackChatId,
-  replyThreadOf,
   type SlackEventCallback,
-  slackMessageId,
   slackSenderId,
   slackUserIdOf,
   splitSlackText,
@@ -32,22 +30,18 @@ import {
 import { isDepositedFor } from "./deposit.js";
 import {
   authorOf,
-  inTimeline,
   isOfWorkspace,
   isSaid,
-  type SlackMember,
   SlackWorkspaceUnknown,
   slackMessage,
   slackPicture,
   type SlackWireMessage,
 } from "./message.js";
-import { cannot, SlackCredentialRefused, SlackRefused } from "./errors.js";
-import { SlackReadGate } from "./read-gate.js";
+import { SlackChats, SlackCutShort, SLACK_MESSAGE_ID } from "./chats.js";
+import { SlackCredentialRefused, SlackRefused } from "./errors.js";
+import { type SlackReadGates, slackReadGates } from "./read-gate.js";
 import { type SlackAppCloud, SlackCloud } from "./rome-cloud.js";
-import { readTimeline } from "./timeline.js";
-import { SlackMemberChannels } from "./channels.js";
-import { compareTs } from "./timeline-order.js";
-import { inWorkspace, type SlackAppWebApi, type SlackChannel, SlackWorkspace } from "./web-api.js";
+import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
 import { CredentialRejected } from "../../errors.js";
 import type { Message } from "../../message.js";
 import { type PrivateMessageOptions, PrivateMessageRefused } from "../../types.js";
@@ -61,17 +55,20 @@ const STOPPED = "Slack app adapter stopped.";
 type Fault = { kind: "credential" | "transport"; cause: unknown };
 
 /** What the adapter's calls need: Slack's Web API in its workspace, through
- *  the Worker, and Rome Cloud. */
-type SlackServices = SlackWorkspace | SlackCloud;
+ *  the Worker, Rome Cloud, and the scope they run in. */
+type SlackServices = SlackWorkspace | SlackCloud | Scope.Scope;
 
 /** Runs effects with `services` as fibers of `scope`: closing it interrupts
  *  them. A failure is handed back as the fiber's result, so the set never
  *  keeps it (and the request it holds) for the adapter's life. */
-function runnerIn(scope: Scope.Closeable, services: Context.Context<SlackServices>) {
+function runnerIn(
+  scope: Scope.Closeable,
+  services: Context.Context<Exclude<SlackServices, Scope.Scope>>,
+) {
   const run = runtime.runSync(
     FiberSet.makeRuntimePromise<SlackServices, unknown, unknown>().pipe(
       Scope.provide(scope),
-      Effect.provideContext(services),
+      Effect.provideContext(Context.add(services, Scope.Scope, scope)),
     ),
   );
   return async <A, E>(effect: Effect.Effect<A, E, SlackServices>): Promise<A> => {
@@ -81,7 +78,6 @@ function runnerIn(scope: Scope.Closeable, services: Context.Context<SlackService
   };
 }
 
-const SLACK_MESSAGE_ID = /^\d+\.\d+(?::\d+\.\d+)?$/;
 /** Slack's names for the emoji the Concierge reacts with (CONCIERGE_REACTIONS). */
 const SLACK_EMOJI_NAMES: Readonly<Record<string, string>> = {
   "👍": "+1",
@@ -96,22 +92,6 @@ const SLACK_EMOJI_NAMES: Readonly<Record<string, string>> = {
   "👀": "eyes",
   "⚠️": "warning",
 };
-const USER_NAME_CACHE_SIZE = 500;
-/** How long Slack's answer about an account is kept. An account made a guest
- *  or deleted reads as it was until then. */
-const USER_NAME_TTL_MS = 5 * 60 * 1000;
-/** How long a history read waits for its authors' names. */
-const NAME_WAIT_MS = 3_000;
-
-/** Slack's allowance for conversations.history: one request a minute in a
- *  workspace, of at most 15 messages. */
-const HISTORY_INTERVAL_MS = 60 * 1000;
-const HISTORY_PAGE = 15;
-/** The longest a read holds its turn waiting for Slack's next request. */
-const HISTORY_MAX_WAIT_MS = 60 * 1000;
-/** Slack's refusals that mean the app may not read a conversation. */
-const NOT_READABLE = new Set(["channel_not_found", "not_in_channel", "missing_scope"]);
-
 /** Slack's refusals of a private message that are about the member, not the
  *  app: one who is not in the chat cannot be shown it there. */
 const NOT_SHOWN_PRIVATELY = new Set(["user_not_in_channel"]);
@@ -188,51 +168,10 @@ export interface SlackAppAdapterConfig {
    *  send that account in a direct message, or null for none. The adapter
    *  never decides whose the account is. */
   accountLinked?: (link: SlackAppAccountLink) => Promise<string | null>;
-  /** How reads of Slack's history take turns. Defaults to Slack's allowance. */
-  readGate?: SlackReadGate;
-  /** How reads of a thread take turns. Slack allows conversations.replies
-   *  its own request a minute, apart from conversations.history. Defaults to
-   *  `readGate` when one is given, else to Slack's allowance. */
-  repliesGate?: SlackReadGate;
+  /** Defaults to gates of its own, at Slack's allowance. */
+  gates?: SlackReadGates;
   /** The clock its waits and kept answers go by. Defaults to the system's. */
   clock?: Clock.Clock;
-}
-
-/** What a read of a channel says when the workspace was connected before
- *  Rome's Slack app asked to read channels. */
-export const REAPPROVE_FOR_HISTORY =
-  "Rome's Slack app may not read channels in this workspace yet: it was connected before the app asked for that. Ask the guardian to approve the app again from Slack in Settings › Connections.";
-
-/** A read's failure as an agent reads it: a chat the app may not read named,
- *  with what would let it. */
-function unreadable<E>(error: E, chatId: string) {
-  if (!(error instanceof SlackRefused) || !NOT_READABLE.has(error.code)) return error;
-  if (error.code === "missing_scope") {
-    return cannot(
-      `This Slack account may not read chat ${chatId} (missing_scope). ${REAPPROVE_FOR_HISTORY}`,
-    );
-  }
-  if (error.code === "not_in_channel") {
-    return cannot(
-      `Rome's Slack app is not a member of chat ${chatId}, so it may not read it (not_in_channel). Someone in Slack can add it with /invite.`,
-    );
-  }
-  return cannot(`This Slack account may not read chat ${chatId} (${error.code})`);
-}
-
-/** The message's own ts: a reply's id names its thread first. */
-function tsOfId(messageId: string | undefined): string {
-  return messageId ? messageId.slice(messageId.lastIndexOf(":") + 1) : "";
-}
-
-/** Whether a message said at `ts` is within a read's bounds. */
-function withinRead(ts: string, read: TalkHistoryRead): boolean {
-  const at = Number.parseFloat(ts) * 1_000;
-  if (read.since && at < read.since.getTime()) return false;
-  if (read.until && at > read.until.getTime()) return false;
-  if (read.olderThan && compareTs(ts, read.olderThan) >= 0) return false;
-  if (read.newerThan && compareTs(ts, read.newerThan) <= 0) return false;
-  return true;
 }
 
 /**
@@ -289,30 +228,13 @@ const NOTHING: MailboxRead = { messages: [] };
 
 export class SlackAppAdapter {
   private readonly dedup = new InboundDedup(5_000);
-  /** Slack's answers about accounts. A second ask for an account Slack has
-   *  not answered yet waits on the first. An answer without the member's
-   *  workspace is not kept, so a message held for want of it asks again. */
-  private readonly names = runtime.runSync(
-    Cache.makeWith((userId: string) => this.askSlackForName(userId), {
-      capacity: USER_NAME_CACHE_SIZE,
-      requireServicesAt: "lookup",
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value.teamId?.startsWith("T") ? USER_NAME_TTL_MS : 0,
-    }),
-  );
-  /** The workspace each author was heard under, so a read names them as
-   *  they were heard. */
-  private readonly heardWorkspaces = new Map<string, string>();
+  private readonly chats: SlackChats;
   /** Every call the adapter makes runs in this scope. Stopping closes it,
    *  which interrupts what still waits on Slack. */
   #scope = Scope.makeUnsafe();
-  readonly #services: Context.Context<SlackServices>;
+  readonly #services: Context.Context<Exclude<SlackServices, Scope.Scope>>;
   #fork: ReturnType<typeof runnerIn>;
   private depositKey: string;
-  private readonly readGate: SlackReadGate;
-  private readonly repliesGate: SlackReadGate;
-  /** The channels the app is a member of, by name. */
-  private readonly memberChannels: SlackMemberChannels;
   constructor(private readonly config: SlackAppAdapterConfig) {
     this.depositKey = config.depositKey;
     const services = Context.make(SlackWorkspace, inWorkspace(config.api, config.teamId)).pipe(
@@ -320,14 +242,13 @@ export class SlackAppAdapter {
     );
     this.#services = config.clock ? Context.add(services, Clock.Clock, config.clock) : services;
     this.#fork = runnerIn(this.#scope, this.#services);
-    this.memberChannels = new SlackMemberChannels();
-    this.readGate =
-      config.readGate ??
-      new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
-    this.repliesGate =
-      config.repliesGate ??
-      config.readGate ??
-      new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
+    this.chats = new SlackChats({
+      channel: config.channel,
+      teamId: config.teamId,
+      botUserId: config.botUserId,
+      gates: config.gates ?? slackReadGates(),
+      refused: (cause) => config.onFault?.({ kind: "credential", cause }),
+    });
   }
 
   /** Reads frames from the mailbox from now on. */
@@ -372,11 +293,6 @@ export class SlackAppAdapter {
     this.#fork(effect).catch((error: unknown) => {
       if (!this.#stopped) log.warn("slack app work failed", { error: describe(error) });
     });
-  }
-
-  /** `chatId`, with a channel's name in it made the channel's id. */
-  #resolve(chatId: string, fresh = false) {
-    return this.memberChannels.resolve(chatId, { fresh });
   }
 
   /**
@@ -474,10 +390,10 @@ export class SlackAppAdapter {
     if (!isSaid(event.subtype)) return NOTHING;
     const author = event.user ?? (mention ? authorOf(event) : undefined);
     if (!author || typeof event.text !== "string") return NOTHING;
-    const name = event.user ? yield* Cache.get(this.names, event.user) : {};
+    const name = event.user ? yield* this.chats.member(event.user) : {};
     let said: ChannelMessage | null;
     try {
-      said = slackMessage(this.context(event.channel), wire, name);
+      said = slackMessage(this.chats.context(event.channel), wire, name);
     } catch (error) {
       if (!(error instanceof SlackWorkspaceUnknown)) throw error;
       // The mailbox delivers it again, and the directory is asked again.
@@ -486,7 +402,7 @@ export class SlackAppAdapter {
     }
     if (!said) return NOTHING;
     if (event.user) {
-      this.rememberWorkspace(event.user, said.senderId.slice(0, said.senderId.indexOf("/")));
+      this.chats.rememberWorkspace(event.user, said.senderId.slice(0, said.senderId.indexOf("/")));
     }
 
     const message: ChannelMessage = {
@@ -581,24 +497,10 @@ export class SlackAppAdapter {
   }
 
   async send(named: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
-    refuseAttachments("slack", message);
-    const text = textToSend("slack", message).trim();
-    const replyTo = replyToShaped("slack", message.replyToMessageId, SLACK_MESSAGE_ID);
     return this.#run(
-      Effect.gen({ self: this }, function* () {
-        // Only a channel's name waits on Slack, so a send by id posts at once.
-        const chatId = yield* this.#resolve(named, true);
-        const parsed = parseSlackChatId(chatId);
-        const threadTs = parsed.threadTs ?? replyThreadOf(parsed.channelId, replyTo);
-        let firstTs: string | undefined;
-        for (const chunk of splitSlackText(text)) {
-          const sent = yield* SlackWorkspace.use((slack) =>
-            slack.postMessage({ channel: parsed.channelId, markdown: chunk, threadTs }),
-          );
-          firstTs ??= sent.ts;
-        }
-        return { chatId, ...(firstTs ? { messageId: slackMessageId(firstTs, threadTs) } : {}) };
-      }),
+      this.chats
+        .send(named, message)
+        .pipe(Effect.mapError((error) => (error instanceof SlackCutShort ? error.cause : error))),
     );
   }
 
@@ -617,7 +519,7 @@ export class SlackAppAdapter {
     const replyTo = replyToShaped("slack", options.replyToMessageId, SLACK_MESSAGE_ID);
     const user = slackUserIdOf(accountId.trim());
     const sent = Effect.gen({ self: this }, function* () {
-      const parsed = parseSlackChatId(yield* this.#resolve(named, true));
+      const parsed = parseSlackChatId(yield* this.chats.resolveNow(named));
       const threadTs = parsed.threadTs ?? threadOfMessage(replyTo);
       for (const chunk of splitSlackText(text.trim())) {
         yield* SlackWorkspace.use((slack) =>
@@ -658,132 +560,14 @@ export class SlackAppAdapter {
     return { channel: parseSlackChatId(chatId).channelId, timestamp, name };
   }
 
-  private context(chatId: string) {
-    return {
-      channel: this.config.channel,
-      teamId: this.config.teamId,
-      botUserId: this.config.botUserId,
-      chatId,
-    };
-  }
-
-  /** One page of a chat's history, taking its turn at the read gate. */
-  private historyPage = (channelId: string, bounds: { latest?: string }) =>
-    this.readGate.run(this.fetchPage(channelId, bounds.latest));
-
-  private fetchPage = Effect.fn("SlackApp.fetchPage")(function* (
-    this: SlackAppAdapter,
-    channelId: string,
-    latest: string | undefined,
-  ) {
-    const page = yield* SlackWorkspace.use((slack) =>
-      slack.conversationHistory({
-        channel: channelId,
-        ...(latest ? { latest } : {}),
-        limit: HISTORY_PAGE,
-      }),
-    );
-    const wires = page.messages.filter(inTimeline);
-    const names = yield* this.namesOf(wires);
-    const messages: Array<{ ts: string; message: ChannelMessage }> = [];
-    for (const wire of wires) {
-      const message = slackMessage(this.context(channelId), wire, this.memberOf(wire.user, names));
-      if (message) messages.push({ ts: wire.ts, message });
-    }
-    return { messages, hasMore: page.hasMore, oldest: page.messages.at(-1)?.ts };
-  });
-
-  /**
-   * The messages of a chat's timeline within `read`'s bounds, newest first.
-   * Replies inside a thread are not in it. Rejects naming the chat when the
-   * app may not read it.
-   */
+  /** Contract: `SlackChats.read`. */
   async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
-    // A broadcast reply's id names its thread too, as `<thread ts>:<ts>`; its
-    // place in the timeline is its own ts.
-    const bound = (field: "olderThan" | "newerThan", id: string | undefined) => {
-      if (id === undefined) return undefined;
-      const match = /^(?:\d+\.\d+:)?(\d+\.\d+)$/.exec(id);
-      if (!match) {
-        throw new Error(
-          `${field} "${id}" is no Slack message id here: one looks like 1700000000.000100`,
-        );
-      }
-      return match[1];
-    };
-    const olderThan = bound("olderThan", read.olderThan);
-    const newerThan = bound("newerThan", read.newerThan);
-    const within: TalkHistoryRead = {
-      ...read,
-      ...(olderThan ? { olderThan } : {}),
-      ...(newerThan ? { newerThan } : {}),
-    };
-    const history = Effect.gen({ self: this }, function* () {
-      const { channelId, threadTs } = parseSlackChatId(yield* this.#resolve(chatId));
-      return yield* (
-        threadTs
-          ? this.readThread(channelId, threadTs, within)
-          : readTimeline(this.historyPage, channelId as ChatId, within)
-      ).pipe(Effect.mapError((error) => unreadable(error, chatId)));
-    });
-    return this.#run(history);
+    return this.#run(this.chats.read(chatId, read));
   }
 
-  /**
-   * A thread's messages within `read`'s bounds, newest first, its root
-   * included. Slack answers a thread oldest first, one page of 15 a minute,
-   * so one read is one page: a read below a bound (`olderThan`, `until`)
-   * answers the newest of the thread's first page, and any other read answers
-   * the oldest `limit` from the thread's start or just after `newerThan`. A
-   * longer thread is read on with `newerThan`, each page asking Slack from
-   * there, until a read comes back empty.
-   */
-  private readThread = Effect.fn("SlackApp.readThread")(function* (
-    this: SlackAppAdapter,
-    channelId: string,
-    threadTs: string,
-    read: TalkHistoryRead,
-  ) {
-    const oldest = read.newerThan;
-    const page = yield* this.repliesGate.run(
-      SlackWorkspace.use((slack) =>
-        slack.conversationReplies({
-          channel: channelId,
-          ts: threadTs,
-          limit: HISTORY_PAGE,
-          ...(oldest ? { oldest } : {}),
-        }),
-      ),
-    );
-    const wires = page.messages.filter((wire) => isSaid(wire.subtype));
-    const names = yield* this.namesOf(wires);
-    const messages: ChannelMessage[] = [];
-    for (const wire of wires) {
-      if (!withinRead(wire.ts, read)) continue;
-      const message = slackMessage(this.context(channelId), wire, this.memberOf(wire.user, names));
-      if (message) messages.push(message);
-    }
-    // A page Slack goes on from that held nothing Rome reads, such as only
-    // file shares with no text, must not read as the thread's end.
-    const lastRaw = page.messages.at(-1)?.ts;
-    if (messages.length === 0 && page.nextCursor && lastRaw) {
-      return yield* cannot(
-        `Slack's page of thread ${channelId}:${threadTs} held only messages Rome does not read, such as files with no text, and the thread goes on. Read on with newerThan=${lastRaw}, which conversations.replies takes as its cursor.`,
-      );
-    }
-    messages.sort((a, b) => compareTs(tsOfId(b.messageId), tsOfId(a.messageId)));
-    // A read on from a message answers the messages just after it, whatever
-    // bounds it above.
-    const below =
-      read.newerThan === undefined && (read.olderThan !== undefined || read.until !== undefined);
-    return below
-      ? messages.slice(0, read.limit)
-      : messages.slice(Math.max(0, messages.length - read.limit));
-  });
-
-  /** The channels the app is a member of, by name. */
-  channels(): Promise<SlackChannel[]> {
-    return this.#run(this.memberChannels.list());
+  /** Contract: `SlackChats.channels`. */
+  channels(input: { query?: string; cursor?: string; limit: number }) {
+    return this.#run(this.chats.channels(input));
   }
 
   /** The direct-message conversation with a member of this workspace. */
@@ -795,66 +579,5 @@ export class SlackAppAdapter {
     return (await this.#run(
       SlackWorkspace.use((slack) => slack.openDirectMessage(userId)),
     )) as ChatId;
-  }
-
-  /** The names of the authors of `wires` but the app's own bot, each looked
-   *  up once and all together. A page is answered without the names Slack
-   *  has not given within {@link NAME_WAIT_MS}, so a slow lookup never holds
-   *  up a read. Each lookup runs in the adapter's scope, apart from the
-   *  read: a read that stops waiting leaves it running and its late answer
-   *  is still kept, and stopping the adapter ends it. */
-  private namesOf(wires: readonly SlackWireMessage[]) {
-    const authors = new Set(
-      wires.flatMap((wire) =>
-        wire.user && wire.user !== this.config.botUserId ? [wire.user] : [],
-      ),
-    );
-    const named = Effect.forEach(
-      authors,
-      (id) =>
-        Effect.forkIn(Cache.get(this.names, id), this.#scope).pipe(
-          Effect.flatMap(Fiber.join),
-          Effect.timeoutOption(NAME_WAIT_MS),
-          Effect.map((name) => [id, Option.getOrElse(name, () => ({}))] as const),
-        ),
-      { concurrency: "unbounded" },
-    );
-    return Effect.map(named, (pairs) => new Map(pairs));
-  }
-
-  /** What is known of `user` for a read: the workspace they were heard
-   *  under, which a read keeps over the directory's, or else the directory's
-   *  answer. */
-  private memberOf(user: string | undefined, names: Map<string, SlackMember>): SlackMember {
-    if (!user) return {};
-    const named = names.get(user) ?? {};
-    const heard = this.heardWorkspaces.get(user);
-    if (!heard) return named;
-    const { teams: _teams, ...rest } = named;
-    return { ...rest, teamId: heard };
-  }
-
-  private rememberWorkspace(user: string, workspace: string): void {
-    this.heardWorkspaces.delete(user);
-    if (this.heardWorkspaces.size >= USER_NAME_CACHE_SIZE) {
-      const oldest = this.heardWorkspaces.keys().next().value;
-      if (oldest !== undefined) this.heardWorkspaces.delete(oldest);
-    }
-    this.heardWorkspaces.set(user, workspace);
-  }
-
-  /** A member's name, best effort: a failed lookup leaves the message unnamed. */
-  private askSlackForName(userId: string) {
-    return SlackWorkspace.use((slack) => slack.userName(userId)).pipe(
-      Effect.catch((error) =>
-        Effect.sync((): SlackMember => {
-          if (error instanceof SlackCredentialRefused) {
-            this.config.onFault?.({ kind: "credential", cause: error });
-          }
-          log.warn("slack user lookup failed", { error: describe(error) });
-          return {};
-        }),
-      ),
-    );
   }
 }

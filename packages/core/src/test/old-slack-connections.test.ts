@@ -193,8 +193,8 @@ describe("a stored Connection of a kind Rome no longer offers", () => {
       accounts: romeAccounts(repository),
     });
 
-    // The connector takes the channel on the Slack platform as Rome's Slack
-    // app (`slackAppConnection`), so finding none keeps Slack unconnected.
+    // An app takes the channel on the Slack platform as Rome's Slack app, so
+    // finding none keeps Slack unconnected.
     const listed = await channels.list();
     expect(
       listed.filter((summary) => OLD.some((old) => old.platform === summary.platform)),
