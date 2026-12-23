@@ -851,7 +851,8 @@
     "channel": "Channel",
     "sendMessage": "Send a message",
     "action": "Action",
-    "account": "Account"
+    "account": "Account",
+    "device": "Device"
   },
   "voiceConversation": {
     "start": "Voice conversation",

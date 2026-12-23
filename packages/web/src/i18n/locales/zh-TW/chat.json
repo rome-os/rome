@@ -851,7 +851,8 @@
     "channel": "管道",
     "sendMessage": "傳送訊息",
     "action": "動作",
-    "account": "帳號"
+    "account": "帳號",
+    "device": "裝置"
   },
   "voiceConversation": {
     "start": "語音對話",
