@@ -84,13 +84,13 @@ export class RomeNode {
   );
 
   /** Fails with why Rome Node did not take a request, for an error that a client
-   *  threw before it sent one. */
-  unusable(error: unknown): Effect.Effect<never, NotRunError> {
+   *  threw before it sent one. `otherwise` is for when Rome Node runs. */
+  unusable(error: unknown, otherwise = reasonOf(error)): Effect.Effect<never, NotRunError> {
     const setup = setupFault(error);
     if (setup) return Effect.fail(unavailable(setup));
-    if (error instanceof DeviceActionError) return Effect.fail(unavailable(error.message));
+    if (error instanceof DeviceActionError) return Effect.fail(unavailable(otherwise));
     return Effect.flatMap(this.running, (running) =>
-      Effect.fail(unavailable(running ? reasonOf(error) : SERVICE.notRunning)),
+      Effect.fail(unavailable(running ? otherwise : SERVICE.notRunning)),
     );
   }
 

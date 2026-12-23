@@ -140,7 +140,9 @@ export function createDevices(deps: DevicesDeps): Devices {
         let device = find();
         if (!device) {
           yield* refresh(node).pipe(
-            Effect.catchTag("NotListed", ({ cause }) => node.unusable(cause)),
+            Effect.catchTag("NotListed", ({ cause }) =>
+              node.unusable(cause, "Rome could not read the list of devices from Rome Cloud."),
+            ),
           );
           device = find();
         }

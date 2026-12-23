@@ -53,9 +53,10 @@ export const readDevices = agentTool({
 });
 
 async function describeDevices({ devices, romeNode }: DeviceToolDeps, turn: ToolTurn) {
-  const listed = await Effect.runPromise(devices.list());
-  // Read after the list, which starts Rome Node when it does not run.
-  const service = await romeNode.state();
+  const [listed, service] = await Promise.all([
+    Effect.runPromise(devices.list()),
+    romeNode.state(),
+  ]);
   const tools = Effect.runSync(devices.tools());
   const asking = askingDeviceOf(turn.channelContext);
   const note = noteOn(listed, service);
@@ -119,13 +120,13 @@ function capabilityOf(
  *  Node, with the step that helps. */
 const SERVICE_NOTES: Partial<Record<DeviceServiceState, string>> = {
   not_configured:
-    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud, so Rome reaches no device. The guardian links it in Settings › Devices.",
+    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud, so Rome reaches no device. The guardian links it with Reconnect in Settings › Advanced › Diagnosis.",
   not_running:
     "Rome's device service is not running, so Rome cannot tell which devices are online. Settings › Devices can start it.",
   incompatible:
     "Another version of Rome's device service is still running, so Rome reaches no device. It has to be restarted: Settings › Devices says how.",
   revoked:
-    "This Rome was removed from the Rome Cloud account, so it reaches no device. The guardian links it again in Settings › Devices.",
+    "This Rome was removed from the Rome Cloud account, so it reaches no device. The guardian links it again with Reconnect in Settings › Advanced › Diagnosis.",
   superseded:
     "Another Rome took over this one's connection to Rome Cloud, so it reaches no device. Settings › Devices shows the state.",
   retrying:

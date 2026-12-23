@@ -206,6 +206,14 @@ describe("when Rome Node cannot be used", () => {
     expect(phone.received).toEqual([]);
   });
 
+  it("does not blame Rome Node when Rome Cloud is out of reach", async () => {
+    node.cloud = "down";
+    expect(await call("not-listed")).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("the list of devices from Rome Cloud"),
+    });
+  });
+
   it("says so for an app window too, whose errors the client answers", () => {
     const at = { device: "Mac", tool: "computer.act" };
     const words = (code: string, details: Record<string, unknown>) =>

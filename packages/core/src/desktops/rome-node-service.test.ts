@@ -1,5 +1,11 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
-import { describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { createDevices } from "../devices/index.js";
+import { createTestDb } from "../test/db.js";
 import { createRomeNodeService } from "./rome-node-service.js";
 
 const failures = [
@@ -16,6 +22,7 @@ describe("the state of Rome Node", () => {
     const service = createRomeNodeService(
       () => ({ disconnect() {}, getDevicesStatus: async () => null }),
       start,
+      async () => true,
     );
     expect(await service.state()).toBe("not_running");
     expect(start).not.toHaveBeenCalled();
@@ -56,5 +63,29 @@ describe("starting Rome Node", () => {
     const service = createRomeNodeService(undefined, start);
     expect(await service.start()).toBe(code);
     expect(start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a Rome that is not linked to Rome Cloud", () => {
+  let directory: string;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "rome-not-linked-"));
+    rs.stubEnv("ROME_NODE_CONFIG_DIR", directory);
+  });
+  afterEach(async () => {
+    rs.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("is told apart from a stopped Rome Node, by its state and by a call", async () => {
+    expect(await createRomeNodeService().state()).toBe("not_configured");
+    const testDb = createTestDb();
+    const devices = createDevices({ db: testDb.db, turnOffSyncedData: () => {} });
+    const call = devices.callTool({ device: "phone", tool: "sketch.draw", args: {} });
+    expect(await Effect.runPromise(Effect.flip(call))).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("not linked to Rome Cloud"),
+    });
+    testDb.close();
   });
 });

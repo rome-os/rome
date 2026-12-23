@@ -21,7 +21,7 @@ export const unavailable = (detail: string) =>
 /** Why Rome Node itself cannot be used, and the step that helps. */
 export const SERVICE = {
   notSetUp:
-    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud. The person links it in Settings › Devices.",
+    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud. The person links it with Reconnect in Settings › Advanced › Diagnosis.",
   notRunning:
     "Rome's device service is not running and did not start. The person can start it in Settings › Devices.",
   otherVersion:
