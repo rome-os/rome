@@ -202,7 +202,7 @@ import {
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
-import { savesDone } from "@/components/concierge/chat-settings-saves";
+import { foldersStored } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
@@ -2594,8 +2594,6 @@ export function Chat({
       await runTurnLifecycle(
         sendingSessionId,
         async () => {
-          // The turn reads the chat's working folders, so one just changed is stored first.
-          await savesDone(sendingSessionId);
           const formData = new FormData();
           formData.set("text", sentText);
           if (snapshot.inputId) formData.set("inputId", snapshot.inputId);
@@ -2623,6 +2621,11 @@ export function Chat({
               : null
             : snapshotWorkspaceForSend(workspaceContextRegistry);
           if (ws) formData.set("workspace", JSON.stringify(ws));
+          // The turn reads the chat's working folders, so one just changed is
+          // stored first, and a change that failed holds the message back.
+          if (!(await foldersStored(sendingSessionId))) {
+            return { ok: false, status: 409, message: t("stream.errors.foldersNotStored") };
+          }
           // POST returns JSON `{ turnId }`. SSE lives on a
           // separate GET keyed by turnId.
           const accepted = await postSessionTurn(sendingSessionId, formData, {

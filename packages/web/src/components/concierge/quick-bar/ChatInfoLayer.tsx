@@ -101,6 +101,7 @@ export function ChatInfoLayer({
       } finally {
         setSaves((current) => ({ pending: current.pending - 1, saved }));
       }
+      return saved;
     });
   };
 

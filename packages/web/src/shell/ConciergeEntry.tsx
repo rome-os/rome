@@ -452,13 +452,16 @@ function ConciergeTopicEntry({
       setRenamed({ from: chat.name, to });
       // After a name the quick bar is still saving, so the later one stays.
       queueSave(id, "name", async () => {
-        try {
-          await updateChatSettings(id, { name: to });
-        } catch {
+        const stored = await updateChatSettings(id, { name: to }).then(
+          () => true,
+          () => false,
+        );
+        if (!stored) {
           setRenamed(null);
           toast.error(t("recentChats.renameFailed"));
         }
         emitSessionsChanged();
+        return stored;
       });
     },
   });

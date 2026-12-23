@@ -780,7 +780,8 @@
       "reconnecting": "Can't reach Rome, reconnecting…",
       "unreachable": "Can't reach Rome, try again soon.",
       "updating": "Updating now, try again soon.",
-      "updatingReconnecting": "Updating now, reconnecting…"
+      "updatingReconnecting": "Updating now, reconnecting…",
+      "foldersNotStored": "The working folder change was not saved, so the message was not sent. Check the folders, then send it again."
     }
   },
   "empty": {

@@ -7,16 +7,24 @@ export type SaveOf = "name" | "folders";
  * waits only for another name, so no rename is held back until after one made
  * somewhere else.
  */
-const running = new Map<string, Promise<void>>();
+const running = new Map<string, Promise<boolean>>();
 
-export function queueSave(chatId: string, of: SaveOf, save: () => Promise<void>) {
+/** Runs `save` in its turn. It never rejects, and answers whether it stored. */
+export function queueSave(chatId: string, of: SaveOf, save: () => Promise<boolean>) {
   const key = `${of}:${chatId}`;
-  const queued = (running.get(key) ?? Promise.resolve()).then(save).finally(() => {
-    if (running.get(key) === queued) running.delete(key);
-  });
+  const before = running.get(key) ?? Promise.resolve(true);
+  const queued = before
+    .then(async (stored) => (await save()) && stored)
+    .finally(() => {
+      if (running.get(key) === queued) running.delete(key);
+    });
   running.set(key, queued);
 }
 
 /** Once no save of the chat is left running, so its settings read as they will stay. */
 export const savesDone = (chatId: string) =>
   Promise.all([running.get(`name:${chatId}`), running.get(`folders:${chatId}`)]);
+
+/** Once no folder edit of the chat is left running: whether they were all stored. */
+export const foldersStored = (chatId: string) =>
+  running.get(`folders:${chatId}`) ?? Promise.resolve(true);

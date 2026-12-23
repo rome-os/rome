@@ -3214,17 +3214,29 @@ describe("Chat voice conversation words", () => {
     expect((rs.mocked(postSessionTurn).mock.calls[1][1] as FormData).get("priority")).toBe("next");
   });
 
-  it("sends a message once the working folder changed just before it is stored", async () => {
+  it("sends a message once the working folder changed just before it is stored, and not when that failed", async () => {
     rs.mocked(postSessionTurn).mockResolvedValue({ ok: false, error: "intercepted" });
-    let stored = () => {};
-    queueSave("concierge", "folders", () => new Promise<void>((resolve) => (stored = resolve)));
+    let settle = (_stored: boolean) => {};
+    const change = () =>
+      queueSave("concierge", "folders", () => new Promise<boolean>((done) => (settle = done)));
+    change();
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
     fireEvent.click(await screen.findByTestId("concierge-send-button"));
     // The message shows at once, and goes out after the save.
     await waitFor(() => expect(screen.getAllByTestId("user-row")).toHaveLength(1));
     expect(postSessionTurn).not.toHaveBeenCalled();
-    stored();
+    settle(true);
     await waitFor(() => expect(postSessionTurn).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryAllByTestId("user-row")).toHaveLength(0));
+
+    change();
+    // A later edit that is stored does not make up for the one that failed.
+    queueSave("concierge", "folders", async () => true);
+    fireEvent.click(screen.getByTestId("concierge-send-button"));
+    await waitFor(() => expect(screen.getAllByTestId("user-row")).toHaveLength(1));
+    settle(false);
+    await waitFor(() => expect(screen.queryAllByTestId("user-row")).toHaveLength(0));
+    expect(postSessionTurn).toHaveBeenCalledTimes(1);
   });
 
   it("brings the newest message into view when a conversation starts in a chat scrolled up", async () => {

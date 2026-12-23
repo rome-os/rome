@@ -576,7 +576,11 @@ describe("A topic chat's row menu", () => {
     topic("Trips");
     mount();
     let release = () => {};
-    queueSave("Trips", "name", () => new Promise<void>((resolve) => (release = resolve)));
+    queueSave(
+      "Trips",
+      "name",
+      () => new Promise<boolean>((resolve) => (release = () => resolve(true))),
+    );
     const { user } = await openMenu("Trips");
     await user.click(screen.getByRole("menuitem", { name: "Rename" }));
     const field = await screen.findByRole("textbox", { name: "Chat name" });

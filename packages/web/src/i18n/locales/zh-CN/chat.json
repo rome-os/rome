@@ -780,7 +780,8 @@
       "reconnecting": "暂时连不上 Rome，重连中…",
       "unreachable": "暂时连不上 Rome，稍后再试。",
       "updating": "正在升级，稍后再试。",
-      "updatingReconnecting": "正在升级，重连中…"
+      "updatingReconnecting": "正在升级，重连中…",
+      "foldersNotStored": "工作目录没有保存成功，消息没有发出。请检查工作目录后再发一次。"
     }
   },
   "empty": {
