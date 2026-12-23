@@ -125,6 +125,7 @@ export function RoutineDraftCard({
       name: draft.name,
       trigger: draft.trigger,
       actionName: draft.actionName,
+      ...(draft.account ? { account: draft.account } : {}),
       args: draft.args,
       ...(routineKey ? { key: routineKey } : {}),
       ...(chatId ? { chatId } : {}),
@@ -464,6 +465,7 @@ function DraftDetails({ draft }: { draft: RoutineDraftSpec }) {
           <SpecRow label={t("routineCard.then")} value={draft.thenSummary} />
         )}
         <SpecRow label={t("routineCard.action")} value={draft.actionName} mono />
+        {draft.account && <SpecRow label={t("routineCard.account")} value={draft.account} />}
       </dl>
     </div>
   );

@@ -13,7 +13,6 @@ const ALLOWED: ReadonlySet<string> = new Set([
   "connections/service.ts",
   "connections/errors.ts",
   "connections/connection-required.ts",
-  "connections/approved-send.ts",
 ]);
 
 export const connectorRules: ImportRule[] = [

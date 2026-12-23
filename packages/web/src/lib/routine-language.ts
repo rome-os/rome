@@ -47,8 +47,10 @@ export interface Routine {
   enabled: boolean;
   trigger: Trigger;
   actionName: string;
-  // The service, such as `gmail`, when the action is a tool of a connected account.
+  // The service, such as `gmail`, when the action is a connected service's tool.
   service?: string;
+  // The account that tool runs on, when the routine names one.
+  account?: string | null;
   args: Record<string, unknown>;
   createdAt: string;
   lastFiredAt: string | null;
@@ -303,12 +305,9 @@ export function describeOutcome({
   service,
 }: Pick<Routine, "actionName" | "args" | "service">): string {
   const localName = artifactLocalName(actionName);
-  // A tool of an account has a short name, such as `call`, which reads only with
-  // its service. While no account is connected the call names the tool itself.
-  if (service) {
-    const tool = actionName === "system:call_account_tool" ? String(args.tool) : localName;
-    return `${humanizeActionName(tool)} ${service}`;
-  }
+  // A service's tool has a short name, such as `call`, which reads only with its
+  // service.
+  if (service) return `${humanizeActionName(localName)} ${service}`;
   const base = KNOWN_OUTCOMES[localName] ?? humanizeActionName(localName);
   const msg = pickMessageArg(args);
   // Only fold in a message arg for message-shaped actions, where quoting it
@@ -320,8 +319,13 @@ export function describeOutcome({
 }
 
 /** The action a routine runs, in the short form a list has room for. */
-export function actionLabel(routine: Pick<Routine, "actionName" | "args" | "service">): string {
-  return routine.service ? describeOutcome(routine) : artifactLocalName(routine.actionName);
+export function actionLabel({
+  actionName,
+  service,
+}: Pick<Routine, "actionName" | "service">): string {
+  return service
+    ? describeOutcome({ actionName, service, args: {} })
+    : artifactLocalName(actionName);
 }
 
 // Agent-created routines often name themselves after the action they run,

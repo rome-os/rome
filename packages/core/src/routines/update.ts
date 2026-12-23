@@ -130,8 +130,8 @@ export async function changeRoutine(
   if (changesWhat) {
     const args = request.args ?? routine.args;
     // Another action may be another service's, whose accounts are its own.
-    const account =
-      request.account ?? (request.actionName === undefined ? routine.account : undefined);
+    const sameAction = [undefined, routine.actionName].includes(request.actionName?.trim());
+    const account = request.account ?? (sameAction ? routine.account : undefined);
     const action = await checkRoutineAction(deps, {
       actionName: request.actionName ?? routine.actionName,
       account,
