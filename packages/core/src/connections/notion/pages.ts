@@ -4,7 +4,7 @@
 // reaches, of which the shared ones are those whose parent it does not reach.
 // https://developers.notion.com/reference/post-search
 
-import type { Act } from "../types.js";
+import type { Connectors } from "../connectors/connectors.js";
 import { notionPageTitle, plainText, type NotionResponse } from "./api.js";
 
 /** The pages and databases shared with a Notion connection. */
@@ -43,7 +43,7 @@ const FRESH_MS = 15_000;
 const bareId = (id: unknown) =>
   typeof id === "string" ? id.replace(/-/g, "").toLowerCase() : null;
 
-type CallTool = NonNullable<Act["callTool"]>;
+type Calls = Pick<Connectors, "callTool">;
 
 interface Found {
   id: string;
@@ -87,11 +87,11 @@ function shared(all: Found[]): Found[] {
   return roots.length > 0 ? roots : all.filter((page) => page.inBlock);
 }
 
-async function listShared(callTool: CallTool): Promise<NotionPages | null> {
+async function listShared(connectors: Calls, id: string): Promise<NotionPages | null> {
   const all: Found[] = [];
   let cursor: string | undefined;
   for (let request = 0; request < MAX_REQUESTS; request++) {
-    const reply = await callTool("call", {
+    const reply = await connectors.callTool(id, "call", {
       method: "POST",
       path: "/v1/search",
       body: {
@@ -129,22 +129,22 @@ async function listShared(callTool: CallTool): Promise<NotionPages | null> {
  * through the connection's own tool and kept 15 seconds per connection. A
  * listing waits at most 2 seconds; when Notion is slow or fails, it answers
  * the connection's last answer. A failed read is not kept, so the next look
- * asks again. A
- * refused token reaches the connection as any other call's would.
+ * asks again.
  */
 export function notionPages(
+  connectors: Calls,
   options: NotionPagesOptions = {},
-): (connection: { id: string; act: Act | null }) => Promise<NotionPages | null> {
+): (connection: { id: string }) => Promise<NotionPages | null> {
   const now = options.now ?? Date.now;
   const waitMs = options.waitMs ?? WAIT_MS;
   const kept = new Map<string, { at: number; pages: Promise<NotionPages | null> }>();
   // Each connection's last answer, shown while a newer read is slow or fails.
   const last = new Map<string, NotionPages>();
 
-  function read(id: string, callTool: CallTool): Promise<NotionPages | null> {
+  function read(id: string): Promise<NotionPages | null> {
     const entry = kept.get(id);
     if (entry) return entry.pages;
-    const pages = listShared(callTool).catch(() => null);
+    const pages = listShared(connectors, id).catch(() => null);
     const fresh = { at: now(), pages };
     kept.set(id, fresh);
     void pages.then((answer) => {
@@ -156,15 +156,14 @@ export function notionPages(
     return pages;
   }
 
-  return async ({ id, act }) => {
+  return async ({ id }) => {
     for (const [key, entry] of kept) if (now() - entry.at >= FRESH_MS) kept.delete(key);
-    if (!act?.callTool) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), waitMs);
     });
     try {
-      return (await Promise.race([read(id, act.callTool), late])) ?? last.get(id) ?? null;
+      return (await Promise.race([read(id), late])) ?? last.get(id) ?? null;
     } finally {
       clearTimeout(timer);
     }

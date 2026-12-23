@@ -20,6 +20,16 @@ export const shopifyCase: ServiceCase = {
       body: { query: "mutation { x }" },
     },
   },
+  connectWith: "connect_service",
+  old: [
+    {
+      saved: {
+        name: "system:call_shopify",
+        args: { host: domain("first"), path: "/x", method: "POST" },
+      },
+      now: { tool: "call", args: { path: "/x", method: "POST" } },
+    },
+  ],
   answers: () => Response.json({ data: { shop: { name: "Acme" } } }),
   refusesSignIn: () => Response.json({ errors: "Invalid API key" }, { status: 401 }),
   isFrom: ({ url, headers }, which) =>

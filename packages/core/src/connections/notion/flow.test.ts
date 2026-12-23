@@ -168,6 +168,7 @@ async function connectedRome() {
     new Connectors({
       registry,
       names,
+      offersCard: () => true,
       claimApproval: (id, action, argsHash) =>
         rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
     }),

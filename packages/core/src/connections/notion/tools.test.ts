@@ -413,7 +413,9 @@ describe("Notion tools", () => {
   });
 
   it("keeps a call that changed nothing apart from one whose outcome is unknown", async () => {
-    const down = Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+    const down = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("no such host"), { code: "ENOTFOUND" }),
+    });
     const slow = new DOMException("timed out", "TimeoutError");
     const block = { type: "paragraph", paragraph: { rich_text: [{ plain_text: "Old plan" }] } };
     const trash = { operation: "trash", blockId: ID, text: "Old plan" };

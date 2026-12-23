@@ -314,6 +314,7 @@ import {
   registerAccountToolCall,
 } from "./connections/connectors/connectors.js";
 import { ConnectorNames } from "./connections/connectors/names.js";
+import { currentCallOf } from "./connections/connectors/old-calls.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
   createMailWatch,
@@ -348,7 +349,7 @@ import { composioSource } from "./api/routes/composio-connections.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
-import { deviceKinds, deviceKindState } from "./connections/connect-card.js";
+import { connectableKinds, deviceKinds, deviceKindState } from "./connections/connect-card.js";
 import { APPLE_CALENDAR } from "./personal-data/sources/apple-calendar.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";
@@ -1253,6 +1254,7 @@ async function main() {
     names: connectorNames,
     claimApproval: (id, action, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, action, argsHash),
+    offersCard: (kind) => connectableKinds().some((each) => each === kind),
   });
   actionRegistry.provide(connectors);
   registerAccountToolCall(actionRegistry, (input) => connectors.callOf(input));
@@ -1280,6 +1282,7 @@ async function main() {
       const view = appCatalog.get(appId);
       return isResolvedApp(view) && view.enabled;
     },
+    connectors,
   });
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
@@ -1899,7 +1902,8 @@ async function main() {
             agentName === "concierge" ||
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
-                connections: () => registryServices(connectionRegistry, (id) => connectors.of(id)),
+                connections: () =>
+                  registryServices(connectionRegistry, (id) => connectors.ofAgents(id)),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
                     ? concierge.following.connectedServices?.()
@@ -3252,6 +3256,12 @@ async function main() {
     for (const connection of connectionRegistry.all())
       nameConnector(connectorNames, connectionRegistry, tx, connection, connection.account.profile);
   });
+  const rewrittenRoutines = await routinesRepo.deprecatedRewriteCalls((name, args) =>
+    currentCallOf(connectionRegistry, connectors, name, args),
+  );
+  if (rewrittenRoutines > 0) {
+    log.info("old tool names on routines rewritten", { routines: rewrittenRoutines });
+  }
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.
@@ -3534,6 +3544,7 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
+      connectors,
       agentNameEvents,
       personalData: personalDataRepo,
       beforeIngest: (source, envelope, receivedAt) =>
@@ -3687,7 +3698,7 @@ async function main() {
       githubAppInstall: readGithubAppInstall,
       githubWatch,
       // The pages shared with Notion, on its card in Settings only.
-      notionPages: notionPages(),
+      notionPages: notionPages(connectors),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       connectionSources: [composioSource(composioConnections)],
     };

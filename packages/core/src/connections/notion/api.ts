@@ -52,8 +52,8 @@ export const request = Effect.fnUntraced(function* (
     timeoutMs: REQUEST_TIMEOUT_MS,
     redirect: "manual",
   }).pipe(
-    Effect.catchTag("NotSent", ({ message }) =>
-      Effect.fail(new Stopped({ message: `The call was not sent to Notion: ${message}.` })),
+    Effect.catchTag("NotSent", ({ message, cause }) =>
+      Effect.fail(new Stopped({ message: `The call was not sent to Notion: ${message}.`, cause })),
     ),
   );
   if (status === 401)
