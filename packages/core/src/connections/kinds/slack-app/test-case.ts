@@ -13,6 +13,7 @@ const workspace = (which: "first" | "second") => ({
 export const slackCase: ServiceCase = {
   descriptor: () =>
     makeSlackAppDescriptor({
+      readBack: async () => {},
       api: createSlackAppWebApi("https://slack.test", { bearer: async () => "instance-token" }),
       cloud: fakeSlackCloud(
         (["first", "second"] as const).map((which) => {

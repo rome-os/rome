@@ -106,6 +106,7 @@ describe("a Slack app backlog, end to end", () => {
     });
     registry.register(
       makeSlackAppDescriptor({
+        readBack: async () => {},
         api: {
           postMessage: () => Effect.succeed({ ts: "9.0" }),
           openDirectMessage: () => Effect.succeed("D_NEW"),

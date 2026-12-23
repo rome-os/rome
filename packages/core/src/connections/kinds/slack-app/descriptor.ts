@@ -13,7 +13,7 @@
 // instance's relay mailbox (`kinds/slack-app/slack-app.ts`), and replies and
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
-import type { ChatId } from "@rome-os/app-runtime";
+import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { Context, Deferred, Effect, Exit, Schedule, Scope } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
@@ -237,6 +237,10 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
 }
 
 export interface SlackAppDescriptorDeps {
+  /** Runs on every page of messages the account's tools read, before anyone is
+   *  handed it, as on a page a channel's history answers. It voids the account
+   *  codes there (docs/design/identity.md). */
+  readBack(page: readonly ChannelMessage[]): Promise<void>;
   api: SlackAppWebApi;
   cloud: SlackAppCloud;
   /** The public address of this instance's relay mailbox, or null while Rome
@@ -310,6 +314,7 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
             botUserId,
             assumeOwnWorkspace: true,
           }),
+          readBack: deps.readBack,
           services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
             Context.add(Scope.Scope, scope),
           ),

@@ -64,7 +64,7 @@ const NOT_READABLE = new Set(["channel_not_found", "not_in_channel", "missing_sc
 
 /** What a read of a channel says when the workspace was connected before
  *  Rome's Slack app asked to read channels. */
-export const REAPPROVE_FOR_HISTORY =
+const REAPPROVE_FOR_HISTORY =
   "Rome's Slack app may not read channels in this workspace yet: it was connected before the app asked for that. Ask the guardian to approve the app again from Slack in Settings › Connections.";
 
 /** A read's failure as an agent reads it: a chat the app may not read named,

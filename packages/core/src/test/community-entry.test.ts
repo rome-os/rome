@@ -92,6 +92,7 @@ describe("an account nobody holds, through the Slack app connection", () => {
     });
     registry.register(
       makeSlackAppDescriptor({
+        readBack: async () => {},
         api: {
           postMessage: () => Effect.succeed({ ts: "9.0" }),
           openDirectMessage: () => Effect.succeed("D_NEW"),

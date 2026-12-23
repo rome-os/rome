@@ -90,6 +90,7 @@ function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
 
 function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
   return makeSlackAppDescriptor({
+    readBack: async () => {},
     api: fakeApi(),
     cloud: cloud({}, [[WORKSPACE]]),
     depositUrl: async () => DEPOSIT_URL,

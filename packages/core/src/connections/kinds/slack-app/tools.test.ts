@@ -34,6 +34,7 @@ function open(
     return slack({ method, args }, asked.length);
   });
   const { service } = makeSlackAppDescriptor({
+    readBack: async () => {},
     api: createSlackAppWebApi("https://slack.test", { http, bearer: async () => "token" }),
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
@@ -209,6 +210,7 @@ describe("read_channel", () => {
 
   it("does not wait for a read in another account", async () => {
     const { service } = makeSlackAppDescriptor({
+      readBack: async () => {},
       api: createSlackAppWebApi("https://slack.test", {
         http: fakeWorker(() => page([])),
         bearer: async () => "token",

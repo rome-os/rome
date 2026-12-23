@@ -2919,6 +2919,7 @@ async function main() {
     slackApp: {
       api: createSlackAppWebApi(config.slackGatewayUrl),
       cloud: slackAppCloud,
+      readBack: readBack.messages,
       accountLinked: (link) => teamSlackAccounts.linked(link),
       depositUrl: endpointUrl(SLACK_APP_KIND),
       claimMailbox: () => mailboxClaims.claim(),

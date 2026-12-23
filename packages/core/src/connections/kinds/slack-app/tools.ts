@@ -7,6 +7,7 @@ import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
+import type { TalkHistoryRead } from "../../types.js";
 import type { SlackChats } from "./chats.js";
 import { cannot, mayHaveRun } from "./errors.js";
 import type { SlackWorkspace } from "./web-api.js";
@@ -17,8 +18,10 @@ const DEFAULT_LIMIT = 100;
 const MAX_LISTED = 200;
 
 /** The app's account while it is open. */
-export interface OpenSlack {
+interface OpenSlack {
   chats: SlackChats;
+  /** Runs on every page read, before anyone is handed it. */
+  readBack(page: readonly ChannelMessage[]): Promise<void>;
   services: Context.Context<SlackWorkspace | Scope.Scope>;
 }
 
@@ -60,6 +63,17 @@ const answer = <A, E extends SlackFailure>(
   call: Effect.Effect<A, E, SlackWorkspace | Scope.Scope>,
 ) =>
   call.pipe(Effect.map(toolData), Effect.catch(outcomeOf), Effect.provideContext(slack.services));
+
+/** A page of `chat`, read back before it is handed on. */
+const pageOf = ({ chats, readBack }: OpenSlack, chat: string, read: TalkHistoryRead) =>
+  chats.read(chat as ChatId, read).pipe(
+    Effect.tap((page) =>
+      Effect.tryPromise({
+        try: () => readBack(page),
+        catch: (error) => cannot(`Could not read these messages: ${(error as Error).message}`),
+      }),
+    ),
+  );
 
 const channel = z
   .string()
@@ -150,27 +164,25 @@ const readChannel = defineTool({
   run: (slack: OpenSlack, { channel, limit, latest, oldest }) =>
     answer(
       slack,
-      slack.chats
-        .read(channel as ChatId, {
-          limit,
-          ...(latest ? { olderThan: messageTime(latest) } : {}),
-          ...(oldest ? { since: new Date(Number(oldest) * 1_000) } : {}),
-        })
-        .pipe(
-          Effect.map((page) => {
-            // `since` holds milliseconds and includes its bound, while `oldest`
-            // is exact to the microsecond and excludes its own.
-            const messages = page.filter(
-              (message) => !oldest || microsOf(tsOf(message)) > microsOf(oldest),
-            );
-            return {
-              messages: messages.map(wireOf),
-              // A page can hold fewer than `limit` with more before it. Only an
-              // empty one, or one that reached `oldest`, says nothing is left.
-              has_more: messages.length > 0 && messages.length === page.length,
-            };
-          }),
-        ),
+      pageOf(slack, channel, {
+        limit,
+        ...(latest ? { olderThan: messageTime(latest) } : {}),
+        ...(oldest ? { since: new Date(Number(oldest) * 1_000) } : {}),
+      }).pipe(
+        Effect.map((page) => {
+          // `since` holds milliseconds and includes its bound, while `oldest`
+          // is exact to the microsecond and excludes its own.
+          const messages = page.filter(
+            (message) => !oldest || microsOf(tsOf(message)) > microsOf(oldest),
+          );
+          return {
+            messages: messages.map(wireOf),
+            // A page can hold fewer than `limit` with more before it. Only an
+            // empty one, or one that reached `oldest`, says nothing is left.
+            has_more: messages.length > 0 && messages.length === page.length,
+          };
+        }),
+      ),
     ),
 });
 
@@ -189,18 +201,16 @@ const readThread = defineTool({
   run: (slack: OpenSlack, { channel, ts, limit, cursor }) =>
     answer(
       slack,
-      slack.chats
-        .read(`${channel}:${ts}` as ChatId, {
-          limit,
-          ...(cursor ? { newerThan: messageTime(cursor) } : {}),
-        })
-        .pipe(
-          Effect.map((page) => ({
-            messages: page.map(wireOf).reverse(),
-            has_more: page.length > 0,
-            response_metadata: { next_cursor: page[0] ? tsOf(page[0]) : "" },
-          })),
-        ),
+      pageOf(slack, `${channel}:${ts}`, {
+        limit,
+        ...(cursor ? { newerThan: messageTime(cursor) } : {}),
+      }).pipe(
+        Effect.map((page) => ({
+          messages: page.map(wireOf).reverse(),
+          has_more: page.length > 0,
+          response_metadata: { next_cursor: page[0] ? tsOf(page[0]) : "" },
+        })),
+      ),
     ),
 });
 
