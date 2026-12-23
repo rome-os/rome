@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { ServiceCase } from "../../connectors/test-services.js";
+import type { ServiceCase } from "../../../test/connector-services.js";
 import { makeSlackAppDescriptor } from "./descriptor.js";
 import { fakeSlackCloud } from "./test-fakes.js";
 import { createSlackAppWebApi, SLACK_TEAM_HEADER } from "./web-api.js";

@@ -9,6 +9,7 @@ import { CredentialRejected } from "../../errors.js";
 import { neverSent } from "../../http-call.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
 import type { SlackChats } from "./chats.js";
+import { cannot } from "./errors.js";
 import type { SlackWorkspace } from "./web-api.js";
 
 /** A read waits up to a minute for its turn, then for Slack's answer. */
@@ -118,12 +119,19 @@ const sendMessage = defineTool({
   run: (slack: OpenSlack, { channel, text, thread_ts }) =>
     answer(
       slack,
-      slack.chats.send(thread_ts ? `${channel}:${thread_ts}` : channel, { text }).pipe(
-        Effect.map(({ messageId }) => ({
-          channel,
-          ts: messageId ? tsOf({ messageId }) : null,
-        })),
-      ),
+      // A channel's name is looked up first, so that a lookup that fails is known
+      // to have sent nothing.
+      slack.chats
+        .resolveNow(thread_ts ? `${channel}:${thread_ts}` : channel)
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "SlackCredentialRefused"
+              ? error
+              : cannot(`Nothing was sent. ${error.message}`),
+          ),
+          Effect.flatMap((chatId) => slack.chats.send(chatId, { text })),
+          Effect.map(({ messageId }) => ({ channel, ts: messageId ? tsOf({ messageId }) : null })),
+        ),
     ),
 });
 

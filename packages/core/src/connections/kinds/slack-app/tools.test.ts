@@ -99,6 +99,13 @@ describe("send_message", () => {
     }
   });
 
+  it("knows nothing was sent when it could not look the channel's name up", async () => {
+    const slack = open(() => new Response("bad gateway", { status: 502 }));
+    const result = await call(slack, "send_message", { channel: "#news", text: "hi" });
+    expect(textOf(result)).toContain("Nothing was sent");
+    expect(slack.asked.map(({ method }) => method)).toEqual(["users.conversations"]);
+  });
+
   it("says how much of a long message Slack took before it refused the rest", async () => {
     const slack = open((asked, nth) =>
       nth === 1 ? posted(asked, nth) : Response.json({ ok: false, error: "is_archived" }),

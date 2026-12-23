@@ -23,7 +23,7 @@ import { withForwardedApprovalId } from "../approved-send.js";
 import { CredentialRejected } from "../errors.js";
 import { NoAnswer } from "../service.js";
 import { ConnectorNames } from "./names.js";
-import { SERVICE_CASES } from "./test-services.js";
+import { SERVICE_CASES } from "../../test/connector-services.js";
 
 const errorOf = (result: unknown) => (result as { error: string }).error;
 
