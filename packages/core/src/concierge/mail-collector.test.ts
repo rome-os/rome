@@ -64,7 +64,7 @@ function setup(
       },
     ],
     getDescriptor: () => ({
-      capabilities: { actor: { pulls: { granted: (s: string[]) => s.includes("read") } } },
+      service: { pulls: { granted: (s: string[]) => s.includes("read") } },
     }),
     grantOf: async () => ({ profile: { scopes: options.scopes ?? ["read"] } }),
   };
