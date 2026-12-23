@@ -32,8 +32,9 @@ export interface StandInRequest {
 }
 
 export interface StandInOptions {
-  /** How the server lets a caller in. `page` is OAuth with registration. */
-  signIn?: "none" | "page" | "key";
+  /** How the server lets a caller in. `page` is OAuth with registration, and
+   *  `optional` offers it but works without. */
+  signIn?: "none" | "page" | "key" | "optional";
 }
 
 const PATH = "/mcp";
@@ -74,10 +75,12 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
     /** Answers a request in the server's place, or leaves it to the server. */
     instead: (_request: StandInRequest): Answer | undefined | Promise<Answer | undefined> =>
       undefined,
-    /** Answers the token endpoint in its place. */
-    insteadOfToken: (): Answer | undefined => undefined,
+    /** Answers a path of the sign-in in its place, such as `/token`. */
+    insteadOfSignIn: (_path: string): Answer | undefined => undefined,
     /** False, and the authorization server takes no registrations. */
     registers: true,
+    /** True, and an `optional` server refuses a call without a sign-in. */
+    callsNeedSignIn: false,
     /** How long an access token holds. */
     expiresIn: 3600,
     /** Whether a sign-in gives a refresh token. */
@@ -122,6 +125,8 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
   }
 
   function authorizationServer(path: string, body: string): Answer {
+    const instead = standIn.insteadOfSignIn(path);
+    if (instead) return instead;
     if (path === `/.well-known/oauth-protected-resource${PATH}`)
       return ok({ resource: standIn.address, authorization_servers: [origin] });
     if (path === "/.well-known/oauth-authorization-server")
@@ -140,8 +145,6 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
       return ok({ ...JSON.parse(body), client_id: id });
     }
     if (path !== "/token") return { status: 404 };
-    const instead = standIn.insteadOfToken();
-    if (instead) return instead;
     const form = new URLSearchParams(body);
     if (!clients.has(form.get("client_id") ?? "")) return refusal("invalid_client");
     if (form.get("resource") !== standIn.address) return refusal("invalid_target");
@@ -172,7 +175,12 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
     requests.push(received);
     const instead = await standIn.instead(received);
     if (instead) return instead;
-    if (signIn !== "none" && !accessTokens.has(token ?? ""))
+    const open =
+      signIn === "none" ||
+      (signIn === "optional" &&
+        token === undefined &&
+        !(standIn.callsNeedSignIn && method === "tools/call"));
+    if (!open && !accessTokens.has(token ?? ""))
       return { status: 401, headers: { "www-authenticate": 'Bearer realm="stand-in"' } };
     const session = request.headers["mcp-session-id"];
     if (typeof session === "string" && !sessions.has(session)) return { status: 404 };
@@ -220,7 +228,7 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
       }
       const answer: Answer = path.startsWith(PATH)
         ? await mcpServer(request, path, body, gone.signal)
-        : signIn === "page"
+        : signIn === "page" || signIn === "optional"
           ? authorizationServer(path, body)
           : { status: 404 };
       const text = typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body);
