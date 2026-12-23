@@ -59,6 +59,36 @@ import Testing
         #expect(session.categoryOptions == [])
     }
 
+    /// The simulator has no silent switch, so this checks the category only.
+    @MainActor
+    @Test func playingAFileSoundsOnSilentAndPutsTheAudioSessionBack() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.soloAmbient, mode: .default, options: [])
+        let playback = PlaybackSession(voiceRuns: { false })
+        playback.take(session)
+        #expect(session.category == .playback)
+        playback.release(session)
+        #expect(session.category == .soloAmbient)
+        #expect(session.mode == .default)
+        // Closed twice, it leaves alone what came after.
+        try session.setCategory(.playback)
+        defer { try? session.setCategory(.soloAmbient) }
+        playback.release(session)
+        #expect(session.category == .playback)
+    }
+
+    @MainActor
+    @Test func playingAFileLeavesTheAudioSessionToARunningVoice() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord)
+        defer { try? session.setCategory(.soloAmbient) }
+        let playback = PlaybackSession(voiceRuns: { true })
+        playback.take(session)
+        #expect(session.category == .playAndRecord)
+        playback.release(session)
+        #expect(session.category == .playAndRecord)
+    }
+
     @Test func isTheSystemDefaultUntilOneIsChosenAndAgainAfterItIsCleared() {
         let choice = fresh()
         #expect(choice.chosen == nil)

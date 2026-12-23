@@ -115,6 +115,28 @@ extension ImageSource {
         if case .instance(let path, _) = self { return path.hasPrefix("/assets/") }
         return false
     }
+
+    /// The video or audio file it names, by its extension, with the link that
+    /// opens it as a text link to it does; nil for a picture.
+    var media: (kind: FileKind, link: URL)? {
+        let link: URL?
+        switch self {
+        case .asset(let path):
+            link = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap { URL(string: "/" + $0) }
+        case .instance(let path, let query):
+            link = URL(string: "/api" + path + (query.map { "?" + $0 } ?? ""))
+        case .external(let url):
+            link = url
+        case .rejected:
+            link = nil
+        }
+        guard let link else { return nil }
+        let kind = FileKind(name: link.path(percentEncoded: false))
+        return kind == .video || kind == .audio ? (kind, link) : nil
+    }
+
+    /// Whether the picture viewer has a page for it.
+    var isPicture: Bool { self != .rejected && media == nil }
 }
 
 /// The widths the instance makes a picture's thumbnail at with `?w=`, as
@@ -227,7 +249,8 @@ enum ViewerImage: Identifiable, Hashable {
 }
 
 /// A Markdown image in a reply: as wide as the bubble, at most about 240 pt
-/// tall, filled and cropped. A tap opens the viewer.
+/// tall, filled and cropped. A tap opens the viewer. A video or audio file
+/// written as an image shows a play button instead.
 struct MarkdownImageView: View {
     let source: ImageSource
     let alt: String
@@ -262,6 +285,10 @@ struct MarkdownImageView: View {
                     .romeFont(15)
                     .foregroundStyle(Palette.sub)
                     .onAppear { imageLog.notice("reply image not loaded, not an allowed source: \(src, privacy: .public)") }
+            } else if let media = source.media {
+                MediaTile(kind: media.kind, link: media.link, label: alt)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 120)
             } else if let image {
                 Color.clear
                     .aspectRatio(CGFloat(image.width) / CGFloat(max(1, image.height)), contentMode: .fit)
@@ -320,6 +347,38 @@ struct MarkdownImageView: View {
                 failed = true
             }
         }
+    }
+}
+
+/// A video or audio file written as an image. A tap opens it as a text link
+/// to it does: in the system player when the phone can play it.
+struct MediaTile: View {
+    let kind: FileKind
+    let link: URL
+    var label: String = ""
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Palette.fill
+            .overlay {
+                VStack(spacing: 6) {
+                    Image(systemName: "play.circle.fill").romeFont(36)
+                    title.romeFont(12, .medium).lineLimit(1)
+                }
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, 12)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { openURL(link) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits([.isButton, .startsMediaSession])
+    }
+
+    private var title: Text {
+        if !label.isEmpty { return Text(verbatim: label) }
+        return kind == .video ? Text("Video") : Text("Audio")
     }
 }
 
