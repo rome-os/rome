@@ -152,10 +152,19 @@ describe("connect_service", () => {
   });
 
   it("hands a device kind's card to a session whose own tool connects the rest", async () => {
-    const connect = deviceConnect({ devices: async () => [health("dev-1")] }, true);
+    let reads = 0;
+    const devices = async () => {
+      reads += 1;
+      return [health("dev-1")];
+    };
+    const described = [{ kind: "apple_health", label: "Apple Health" }];
+    const connect = deviceConnect(described, { devices }, true);
     expect(await connect("github")).toBeNull();
     // A name, which a connector toolkit may share, is the session's own tool's.
     expect(await connect("Apple Health")).toBeNull();
+    // Connecting a toolkit waits for no device.
+    expect(await connect("linear")).toBeNull();
+    expect(reads).toBe(0);
     const shown = await connect("apple_health");
     expect(JSON.parse(shown!.content[0]!.text)).toMatchObject({
       render: { props: { kind: "apple_health", device: true } },

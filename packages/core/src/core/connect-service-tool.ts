@@ -125,20 +125,21 @@ export async function connectServiceCall(
 }
 
 /**
- * The card for a device kind `kind` names, or null when it names none, for a
+ * The card for a kind among `describedKinds`, or null for any other, for a
  * session whose own `connect_service` connects the rest (the Concierge's).
  */
 export function deviceConnect(
+  describedKinds: readonly DeviceKind[],
   sources: ConnectServiceSources,
   widgetsShow: boolean,
 ): (kind: string) => Promise<RomeToolResult | null> {
   return async (kind) => {
-    if (connectableKindNamed(kind)) return null;
     // Only a device kind's own id: a name such as "Calendar" may be a
-    // connector toolkit's too, which the session's own tool connects.
-    const devices = (await sources.devices?.()) ?? [];
-    if (!deviceKinds(devices).some((device) => device.kind === kind)) return null;
-    return connectServiceCall({ kind }, { ...sources, devices: async () => devices }, widgetsShow);
+    // connector toolkit's too, which the session's own tool connects. A
+    // toolkit is told apart by what the description named, so that connecting
+    // one never waits for the devices.
+    if (!describedKinds.some((device) => device.kind === kind)) return null;
+    return connectServiceCall({ kind }, sources, widgetsShow);
   };
 }
 
