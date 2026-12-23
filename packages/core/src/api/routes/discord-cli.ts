@@ -20,7 +20,7 @@ import {
   type DiscordBrokerError,
   type DiscordBrokerRequest,
 } from "@rome/api-types/discord-broker";
-import { CallRefused } from "../../connections/connectors/connectors.js";
+import { CallRefused, type Connectors } from "../../connections/connectors/connectors.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import type { HttpResponse } from "../../connections/http-call.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
@@ -30,7 +30,8 @@ import type { ChannelRecordsRepository } from "../../db/repositories/channel-rec
 
 const log = createLogger("discord-cli-broker");
 
-type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager" | "connectors"> & {
+type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> & {
+  connectors?: Pick<Connectors, "callTool">;
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
 
