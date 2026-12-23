@@ -16,7 +16,8 @@ export const deviceConnections = sqliteTable(
     title: text("title").notNull(),
     // The command prefix, without the dot, such as `health`.
     prefix: text("prefix").notNull(),
-    personal: integer("personal", { mode: "boolean" }).notNull(),
+    // Its tools read the person's own data. Null when the device does not say.
+    personal: integer("personal", { mode: "boolean" }),
     // Each operation as the device reports it: name, access, and the optional
     // description, input schema and examples.
     operations: text("operations", { mode: "json" })

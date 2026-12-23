@@ -188,6 +188,17 @@ describe("why an ability is off", () => {
   });
 });
 
+describe("whether an ability reads the person's own data", () => {
+  it("is what the device last said, and absent when it does not say", async () => {
+    const phone = node.signIn();
+    for (const personal of [true, false, undefined]) {
+      report(phone, [{ ...sketchpad, ...(personal === undefined ? {} : { personal }) }]);
+      start();
+      expect((await list())[0].abilities[0].personal).toBe(personal);
+    }
+  });
+});
+
 describe("a call", () => {
   let phone: TestDevice;
   let other: TestDevice;
@@ -317,7 +328,12 @@ describe("a computer, which is asked", () => {
 
   it("offers app windows only where the system allows them", async () => {
     const actions = ["system.info", "exec", "computer.getApps", "computer.act"];
-    const window = (state: string, sessionApi = 8) => ({ id: "computer_use", state, sessionApi });
+    const window = (state: string, sessionApi = 8) => ({
+      id: "computer_use",
+      state,
+      sessionApi,
+      personal: true,
+    });
     const mac = computer({
       info: linux({ actions, capabilities: [window("needs_permission")] }),
     });
@@ -326,6 +342,8 @@ describe("a computer, which is asked", () => {
       ["commands_and_files", undefined],
       ["computer_use", "not_allowed"],
     ]);
+    // It says so of its windows alone.
+    expect((await list())[0].abilities.map(({ personal }) => personal)).toEqual([undefined, true]);
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
     mac.info = linux({ actions, capabilities: [window("on")] });
     await list();

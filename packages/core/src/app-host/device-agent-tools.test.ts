@@ -107,6 +107,7 @@ describe.each(["system:read_devices", "core:device_describe"])("%s", (name) => {
                 kind: "sketchpad",
                 title: "Sketchpad",
                 state: "working",
+                personal: "unknown",
                 operations: [
                   {
                     action: "device:sketch.draw",

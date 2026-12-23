@@ -301,6 +301,8 @@ export interface DescribedAbility extends Omit<ComputerAbility, "sessionApi"> {
   /** Why it is off, where the computer can tell: `not_allowed` when its system
    *  refuses it, so that no switch in the Rome app helps. */
   offBecause?: "switched_off" | "not_allowed";
+  /** Its tools read the person's own data. Absent when the computer does not say. */
+  personal?: boolean;
 }
 
 /** By the state of the capability that stands for the ability. */
@@ -319,7 +321,7 @@ export function abilitiesOf({
   actions: readonly string[];
   /** Absent for a computer without file transfers. */
   transferVersion?: number;
-  capabilities: readonly { id: string; state: string; sessionApi?: number }[];
+  capabilities: readonly { id: string; state: string; sessionApi?: number; personal?: boolean }[];
 }): DescribedAbility[] {
   return COMPUTER_ABILITIES.flatMap(({ tools, sessionApi, ...ability }) => {
     const capability = capabilities.find(({ id }) => id === ability.id);
@@ -334,6 +336,7 @@ export function abilitiesOf({
         ...ability,
         on: !capability || capability.state === "on",
         ...(offBecause ? { offBecause } : {}),
+        ...(capability?.personal === undefined ? {} : { personal: capability.personal }),
         tools: having,
       },
     ];
