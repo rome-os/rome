@@ -532,7 +532,9 @@ describe("How a Feishu call ends", () => {
     const answers: unknown[] = [created, { code: 0, data: {} }];
     const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
     const result = await account.callTool("feishu.document.create", { title: "T", content: "x" });
-    expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted the last step/);
+    expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted one more step/);
+    // The text may be in the document, so no advice to add it.
+    expect(textOf(result)).not.toMatch(/empty|add its text/);
   });
 
   it("a write whose second step never left Rome is not to be retried as a whole", async () => {

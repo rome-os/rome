@@ -52,8 +52,10 @@ const append = Effect.fnUntraced(function* (
       },
       revision,
       {
-        did: () =>
-          `${Math.min(offset + 50, children.length)} of ${children.length} paragraphs were added to the end of document ${documentId}. ${next}`,
+        did: () => ({
+          done: `${Math.min(offset + 50, children.length)} of ${children.length} paragraphs were added to the end of document ${documentId}.`,
+          next,
+        }),
       },
     );
     revisionId = result.document_revision_id;
@@ -139,8 +141,10 @@ export const documentOperations = [
           }),
         }),
         {
-          did: ({ document }) =>
-            `Document ${document.document_id} was created, still empty. Do not create it again: add its text with feishu.document.update.`,
+          did: ({ document }) => ({
+            done: `Document ${document.document_id} was created.`,
+            next: "It is still empty. Do not create it again: add its text with feishu.document.update.",
+          }),
         },
       );
       const id = document.document_id;
@@ -189,7 +193,7 @@ export const documentOperations = [
         documentId,
         blocks,
         currentRevision,
-        mode === "append"
+        existingChildCount === 0
           ? "Do not add those again."
           : "The old text is still there. Overwriting again with the whole new text removes it and what was added.",
       );

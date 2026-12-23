@@ -21,14 +21,19 @@ export interface FeishuSession {
   closed: Effect.Effect<never, NoAnswer>;
 }
 
+interface Done {
+  done: string;
+  next: string;
+}
+
 /** Asks Feishu for `endpoint` and checks the part of the answer that `schema`
  *  names. `documentRead` reads Feishu's codes as they are for a document's text.
- *  `did` says what a write did and how to go on from there, for when a later step
- *  of the same call fails. */
+ *  `did` says what a write did, and how to go on when the next step of the same
+ *  call is not done. */
 export type RequestData = <S extends z.ZodType>(
   endpoint: Endpoint,
   schema: S,
-  options?: { documentRead?: boolean; did?: (data: z.output<S>) => string },
+  options?: { documentRead?: boolean; did?: (data: z.output<S>) => Done },
 ) => Effect.Effect<z.output<S>, FeishuCallError>;
 export const failed = (...failure: ConstructorParameters<typeof ProviderOperationError>) =>
   Effect.fail(new ProviderOperationError(...failure));
@@ -105,7 +110,7 @@ export function operation<S extends z.ZodType>(
       // Only this call's fiber and the request it waits for write these. A read that
       // a write starts with does not count as `left`: losing it changed nothing.
       let left = false;
-      let changed = "";
+      let changed: Done | undefined;
       const request: RequestData = Effect.fnUntraced(function* (
         endpoint,
         schema,
@@ -132,18 +137,24 @@ export function operation<S extends z.ZodType>(
         const data = schema.safeParse(answer.data.data);
         if (!data.success) {
           if (changes)
-            changed = `${changed} Feishu accepted the last step, but its answer does not read: check the result.`;
+            changed = {
+              done: `${changed?.done ?? ""} Feishu accepted one more step, but its answer does not read.`,
+              next: "Any step after it was not done. Look at what is there before you change anything more.",
+            };
           return yield* failed("provider_response_invalid");
         }
-        if (changes) changed = did?.(data.data) ?? "The last step.";
+        if (changes) changed = did?.(data.data) ?? { done: "The last step.", next: "" };
         return data.data;
       });
       const failure = ({ reason, retryable }: ProviderOperationError, why = EXPLAINED[reason]) =>
         Effect.succeed(
-          toolError(changed ? `${why} Already done: ${changed.trim()}` : why, {
-            reason,
-            retryable: retryable && !changed,
-          }),
+          toolError(
+            changed ? `${why} Already done: ${changed.done.trim()} ${changed.next}`.trim() : why,
+            {
+              reason,
+              retryable: retryable && !changed,
+            },
+          ),
         );
       const running = Effect.gen(() => run(given, request)).pipe(
         Effect.timeoutOrElse({

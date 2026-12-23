@@ -221,8 +221,10 @@ export const calendarOperations = [
         },
         z.object({ event: eventDetails }),
         {
-          did: ({ event }) =>
-            `Event ${event.event_id} was created, but the people were not invited. Do not create it again: the person invites them in Feishu.`,
+          did: ({ event }) => ({
+            done: `Event ${event.event_id} was created.`,
+            next: "The people were not invited, and no tool adds them to an event that exists. Do not create it again: tell the person.",
+          }),
         },
       );
       const ids = input.attendeeOpenIds;
