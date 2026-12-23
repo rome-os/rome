@@ -92,6 +92,11 @@ final class SpokenTextRevealer {
     /// During a hold the text around the words is dimmer than they are, and
     /// the newest words stay in view when the field scrolls.
     var holding = false
+    /// The finger is on Cancel: the words fade back, and the text around them,
+    /// which stays, does not.
+    var cancelling = false {
+        didSet { if cancelling != oldValue { draw() } }
+    }
 
     /// `onDraw` gets the field's whole text each time it changes.
     init(view: PastingTextView, before: String, after: String, onDraw: @escaping (String) -> Void) {
@@ -152,7 +157,10 @@ final class SpokenTextRevealer {
         // its own shade while the rest keep the text color.
         let start = (before as NSString).length
         let wordsEnd = start + (shownText as NSString).length
-        if holding {
+        let strength = color.cgColor.alpha * (cancelling ? 0.35 : 1)
+        if cancelling {
+            text.addAttribute(.foregroundColor, value: color.withAlphaComponent(strength), range: NSRange(location: start, length: wordsEnd - start))
+        } else if holding {
             let dim = UIColor(Palette.sub)
             text.addAttribute(.foregroundColor, value: dim, range: NSRange(location: 0, length: start))
             text.addAttribute(.foregroundColor, value: dim, range: NSRange(location: wordsEnd, length: text.length - wordsEnd))
@@ -163,7 +171,7 @@ final class SpokenTextRevealer {
             guard opacity < 1 else { break }
             let length = (String(reveal.shown[index].character) as NSString).length
             end -= length
-            text.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.cgColor.alpha * opacity), range: NSRange(location: end, length: length))
+            text.addAttribute(.foregroundColor, value: color.withAlphaComponent(strength * opacity), range: NSRange(location: end, length: length))
         }
         view.attributedText = text
         if holding, view.isScrollEnabled {

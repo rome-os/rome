@@ -1,12 +1,67 @@
 import SwiftUI
 
-/// What letting go does now, at the panel's left. It fades from one line to
-/// the next in place.
+/// The message field's row while it takes speech instead of typing: hold it to
+/// talk, or tap it to talk hands-free. It hands on each touch as it happens,
+/// because listening starts as the finger goes down.
+struct HoldToTalkBar: View {
+    enum Touch {
+        /// The finger is down, this far from where it went down.
+        case at(CGSize, Date)
+        /// The same at the last point, which `at` may not have reported.
+        case lifted(CGSize, Date)
+        /// The system took the touch. Also comes after `lifted`, when it says nothing new.
+        case cancelled
+    }
+
+    /// False during a hold: the panel shows instead, and this only keeps the touch.
+    let shown: Bool
+    let onTouch: (Touch) -> Void
+    /// VoiceOver's activation, which is always a tap.
+    let onActivate: () -> Void
+
+    @GestureState private var touching = false
+
+    var body: some View {
+        Text("Hold to talk")
+            .romeFont(16, .semibold)
+            .foregroundStyle(Palette.fg)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            // In the field's middle, clear of the controls at its right.
+            .padding(.horizontal, 95)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.height)
+            .opacity(!shown ? 0 : touching ? 0.5 : 1)
+            .contentShape(Rectangle())
+            // Read in screen space: the field grows under the finger.
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($touching) { _, touching, _ in touching = true }
+                    .onChanged { onTouch(.at($0.translation, $0.time)) }
+                    .onEnded { onTouch(.lifted($0.translation, $0.time)) }
+            )
+            // `onEnded` never runs for a touch the system takes; this does.
+            .onChange(of: touching) { _, now in if !now { onTouch(.cancelled) } }
+            .accessibilityElement()
+            .accessibilityLabel("Start voice input")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, onActivate)
+            .accessibilityIdentifier("voice-input")
+            .accessibilityHidden(!shown)
+    }
+
+    static let height: CGFloat = 50
+}
+
+/// What letting go does now, between Cancel and Edit. It fades from one line
+/// to the next in place.
 struct HoldStatus: View {
+    static let height: CGFloat = 60
+
     let target: ReleaseTarget
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack {
             switch target {
             case .send: line("Release to send", Palette.primaryText)
             case .cancel: line("Release to cancel", Palette.destructive)
@@ -21,48 +76,30 @@ struct HoldStatus: View {
         Text(text)
             .romeFont(16, .semibold)
             .foregroundStyle(color)
+            .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.7)
+            // Clear of a circle the drop has filled.
+            .frame(width: 2 * (ReleaseTarget.editSpot.x - 40), height: Self.height)
             .transition(.opacity)
     }
 }
 
-/// The line above the field that says how to hold, with its ×.
-struct HoldHintLine: View {
-    let text: LocalizedStringKey
-    let onClose: () -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(text)
-                .romeFont(13)
-                .foregroundStyle(Palette.sub)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .romeFont(11, .semibold)
-                    .foregroundStyle(Palette.sub)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Close")
-        }
-        .accessibilityIdentifier("hold-hint")
-    }
-}
-
-/// The held microphone as a drop of water: it follows the finger, stays joined
-/// to its place by a thinning neck, and lets go once it reaches Cancel or
-/// Edit. Colors never blend: the drop covers the gray circles, and a target's
-/// color spreads over it from its middle. Decoration only: `HoldStatus` says
-/// what letting go does.
+/// The held bar as a drop of water. It grows from the field's middle wherever
+/// the finger went down, so Cancel and Edit are equally far. It moves with the
+/// finger, stays joined to its place by a thinning neck, and lets go once it
+/// reaches Cancel or Edit. Colors never blend: the drop covers the gray
+/// circles, and a target's color spreads over it from its middle. Decoration
+/// only: `HoldStatus` says what letting go does.
 struct HoldDrop: View {
     let motion: HoldMotion
     let target: ReleaseTarget
 
-    static let size = CGSize(width: 224, height: 200)
-    /// The microphone's center from this view's right and bottom edges.
+    static let size = CGSize(width: 336, height: 172)
+    /// The drop's place: this far above the view's bottom, in its middle.
     static let inset: CGFloat = 48
+    /// The same above the field's bottom.
+    static let floor: CGFloat = 40
     private static let headRadius: CGFloat = 32
     private static let spotRadius: CGFloat = 22
 
@@ -74,7 +111,7 @@ struct HoldDrop: View {
         TimelineView(.animation) { timeline in
             Canvas { context, size in
                 motion.advance(to: timeline.date, target: target, still: reduceMotion)
-                context.translateBy(x: size.width - Self.inset, y: size.height - Self.inset)
+                context.translateBy(x: size.width / 2, y: size.height - Self.inset)
                 draw(in: &context)
             } symbols: {
                 Image(systemName: "mic").romeFont(24, .medium).foregroundStyle(.white).tag(Symbol.microphone)
@@ -93,7 +130,7 @@ struct HoldDrop: View {
         .accessibilityHidden(true)
     }
 
-    /// Draws around the microphone's center at the origin.
+    /// Draws around the drop's place at the origin.
     private func draw(in context: inout GraphicsContext) {
         let scale = max(0, motion.springs.size.value)
         let head = Disc(center: motion.head, radius: Self.headRadius * scale)

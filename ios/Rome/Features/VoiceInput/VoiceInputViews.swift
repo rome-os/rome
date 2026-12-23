@@ -1,60 +1,41 @@
 import SwiftUI
 import UIKit
 
-/// The microphone beside the message field: one tap starts listening, one
-/// stops it, and a hold talks until the finger lifts. It hands on each touch
-/// as it happens, because listening starts as the finger goes down.
+/// Beside the message field: the stop while voice input listens, otherwise the
+/// switch between typing and the "Hold to talk" bar.
 struct VoiceInputButton: View {
-    enum Touch {
-        /// The finger is down, this far from where it went down.
-        case at(CGSize, Date)
-        /// The same at the last point, which `at` may not have reported.
-        case lifted(CGSize, Date)
-        /// The system took the touch. Also comes after `lifted`, when it says nothing new.
-        case cancelled
-    }
-
     let state: VoiceInputController.State
-    /// A hold is on: `HoldDrop` draws the microphone instead.
-    var held = false
-    let onTouch: (Touch) -> Void
-    /// VoiceOver's activation, which is always a tap.
-    let onActivate: () -> Void
-
-    @GestureState private var touching = false
+    /// The bar shows, so the switch goes back to typing.
+    let talks: Bool
+    let onTap: () -> Void
 
     private var label: LocalizedStringKey {
         switch state {
-        case .idle: "Start voice input"
+        case .idle: talks ? "Switch to typing" : "Switch to talking"
         case .listening: "Stop voice input"
         case .finishing: "Finishing voice input"
         }
     }
 
+    private var symbol: String {
+        if state != .idle { return "stop.circle.fill" }
+        return talks ? "keyboard" : "mic"
+    }
+
     var body: some View {
-        Image(systemName: state == .listening ? "stop.circle.fill" : "mic")
-            .romeFont(17, .medium)
-            .foregroundStyle(Palette.sub)
-            .opacity(held ? 0 : state == .finishing ? 0.5 : 1)
-            .scaleEffect(touching ? 0.9 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: touching)
-            .frame(width: 36, height: 36)
-            .contentShape(Circle())
-            // Read in screen space: the field grows under the finger.
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .updating($touching) { _, touching, _ in touching = true }
-                    .onChanged { onTouch(.at($0.translation, $0.time)) }
-                    .onEnded { onTouch(.lifted($0.translation, $0.time)) }
-            )
-            // `onEnded` never runs for a touch the system takes; this does.
-            .onChange(of: touching) { _, now in if !now { onTouch(.cancelled) } }
-            .disabled(state == .finishing)
-            .accessibilityElement()
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(state == .listening ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction(.default, onActivate)
-            .accessibilityIdentifier("voice-input")
+        Button(action: onTap) {
+            Image(systemName: symbol)
+                .romeFont(17, .medium)
+                .foregroundStyle(Palette.sub)
+                .opacity(state == .finishing ? 0.5 : 1)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.9))
+        .disabled(state == .finishing)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(state == .listening ? .isSelected : [])
+        .accessibilityIdentifier(state == .idle ? "voice-input-switch" : "voice-input")
     }
 }
 
@@ -88,6 +69,15 @@ struct VoiceInputNotice: View {
 /// only: the voice control says whether it listens.
 struct VoiceInputWaveform: View {
     let meter: VoiceLevelMeter
+    /// During a hold the bars run outward from both sides of the drop, leaving
+    /// this much on each side of the middle; nil runs one row to the right edge.
+    var middle: CGFloat? = nil
+
+    private static let fadeLeft: [Gradient.Stop] = [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)]
+    private static let fadeBoth: [Gradient.Stop] = [
+        .init(color: .clear, location: 0), .init(color: .black, location: 0.25),
+        .init(color: .black, location: 0.75), .init(color: .clear, location: 1),
+    ]
 
     static let height: CGFloat = 28
     static let barWidth: CGFloat = 3
@@ -108,14 +98,19 @@ struct VoiceInputWaveform: View {
             Canvas { context, size in
                 let now = timeline.date
                 bars.advance(to: now, meter: meter, steps: steps, keeping: Self.capacity(width: size.width) + 1)
-                Self.draw(bars.values, in: &context, size: size, slide: reduceMotion ? 0 : bars.slide(at: now))
+                let slide = reduceMotion ? 0 : bars.slide(at: now)
+                guard let middle else { return Self.draw(bars.values, in: &context, size: size, slide: slide) }
+                let side = CGSize(width: max(0, size.width / 2 - middle), height: size.height)
+                Self.draw(bars.values, in: &context, size: side, slide: slide)
+                context.translateBy(x: size.width, y: 0)
+                context.scaleBy(x: -1, y: 1)
+                Self.draw(bars.values, in: &context, size: side, slide: slide)
             }
         }
         .frame(height: Self.height)
-        // The oldest steps fade out at the left edge.
+        // The oldest steps fade out at the outer edge.
         .mask {
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)],
-                           startPoint: .leading, endPoint: .trailing)
+            LinearGradient(stops: middle == nil ? Self.fadeLeft : Self.fadeBoth, startPoint: .leading, endPoint: .trailing)
         }
         .accessibilityHidden(true)
         .accessibilityIdentifier("voice-input-waveform")

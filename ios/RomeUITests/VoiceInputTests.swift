@@ -4,9 +4,11 @@ import UIKit
 /// Leg B of the voice input rules on iOS. It drives the Debug app on a simulator against the
 /// stand-in instance, through the accessibility contract: the control is "Start voice input"
 /// when idle, "Stop voice input" with the selected trait while listening, and "Finishing voice
-/// input" while the last words arrive. The notice is its own element. Each test names the rule
-/// it scores, so the verifier's report can say which leg scored which rule. Unless a test says
-/// otherwise it plays a four-minute hum, so only the test's own stop ends listening.
+/// input" while the last words arrive. When idle it is the "Hold to talk" bar, which takes the
+/// place of typing: `voiceControl` switches to the bar and `typeInTheField` back. The notice is
+/// its own element. Each test names the rule it scores, so the verifier's report can say which
+/// leg scored which rule. Unless a test says otherwise it plays a four-minute hum, so only the
+/// test's own stop ends listening.
 ///
 /// Rule 1's 0.5 s is timed inside the app, since XCUITest waits for the app to go idle around
 /// every tap (1 to 13 s on a CI runner). The app marks each start with a `StartListening`
@@ -90,7 +92,7 @@ final class VoiceInputTests: XCTestCase {
     @MainActor
     func testRules2And3WordsShowWhileSpeakingAndStay() throws {
         let app = try launch(recording: "speech")
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         let field = onScreen(app.textViews, "message-field")
         try requireControl(app, control, "the Chat has no voice control")
         // A draft an earlier test left would pass both checks without a word heard.
@@ -118,7 +120,7 @@ final class VoiceInputTests: XCTestCase {
         ]
         for item in cases {
             let app = try launch(microphone: "denied", language: item.language)
-            let control = onScreen(app.buttons, "voice-input")
+            let control = voiceControl(app)
             try requireControl(app, control, "\(item.language): no voice control when refused")
             XCTAssertEqual(control.label, item.start, "\(item.language): the control is not named in this language")
             control.tap()
@@ -129,13 +131,12 @@ final class VoiceInputTests: XCTestCase {
                 return
             }
             XCTAssertTrue(item.says(notice.label), "\(item.language): the notice says \"\(notice.label)\"; wanted \(item.wanted)")
-            let stays = onScreen(app.buttons, "voice-input")
+            let stays = voiceControl(app)
             XCTAssertTrue(stays.exists && stays.label == item.start, "\(item.language): the control did not stay after the refusal")
             let typed = "typed after refusing \(item.language) \(Int(Date().timeIntervalSince1970))"
-            let field = onScreen(app.textViews, "message-field")
             // A draft an earlier test left in this chat is kept across launches, as it should be,
-            // and the tap may put the cursor anywhere in it: check the typed words, not the whole field.
-            field.tap()
+            // and the cursor may be anywhere in it: check the typed words, not the whole field.
+            let field = typeInTheField(app)
             field.typeText(typed)
             XCTAssertTrue((field.value as? String ?? "").contains(typed), "\(item.language): a key was lost after the notice")
             onScreen(app.buttons, "send").tap()
@@ -160,7 +161,7 @@ final class VoiceInputTests: XCTestCase {
             touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Open navigation"))).tap()
             let other = app.buttons.matching(identifier: "topic-chat").firstMatch
             if other.waitForExistence(timeout: 3) { other.tap() } else { app.buttons["New topic chat"].tap() }
-            _ = onScreen(app.textViews, "message-field").waitForExistence(timeout: 10)
+            _ = onScreen(app.buttons, "voice-input-switch").waitForExistence(timeout: 10)
             touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Open navigation"))).tap()
             touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Chat"))).tap()
             return app
@@ -228,7 +229,7 @@ final class VoiceInputTests: XCTestCase {
         // The reason Rome sends when its route to the transcriber drops mid-message.
         try standIn(["error": ["reason": "provider-unavailable", "afterMs": 10000]])
         try checkWordsKept(app, stop: "a transcriber error", notice: "Transcription service unavailable. Listening stopped") {
-            let control = onScreen(app.buttons, "voice-input")
+            let control = voiceControl(app)
             _ = waitForLabel(control, "Start voice input", timeout: 20)
             return app
         }
@@ -241,7 +242,7 @@ final class VoiceInputTests: XCTestCase {
         let app = try launch()
         try standIn(["drop": ["afterMs": 10000, "refuseMs": 5000]])
         try checkWordsKept(app, stop: "losing the network", notice: "Connection to Rome lost. Listening stopped") {
-            _ = waitForLabel(onScreen(app.buttons, "voice-input"), "Start voice input", timeout: 20)
+            _ = waitForLabel(voiceControl(app), "Start voice input", timeout: 20)
             return app
         }
         // The stand-in refuses connections for 5 s after the drop; the next test must not start
@@ -261,7 +262,7 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertTrue(onScreen(app.textViews, "message-field").waitForExistence(timeout: 15), "the Chat has no message field")
         // Give the app the time it takes to ask Rome whether voice input is offered.
         Thread.sleep(forTimeInterval: 5)
-        if app.buttons.matching(identifier: "voice-input").count > 0 {
+        if app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice-input")).count > 0 {
             printScreen(app, "rule 11: refused")
             XCTFail("the Chat shows a voice control while Rome Cloud refuses voice input")
         }
@@ -278,7 +279,7 @@ final class VoiceInputTests: XCTestCase {
     @MainActor
     func testRule9EveryStopClosesTheMicrophone() throws {
         let app = try launch()
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         try requireControl(app, control, "the Chat has no voice control")
         // A stand-in instance without the network control leaves that stop out, and says so.
         let canDrop = (try? standIn(["drop": NSNull()])) != nil
@@ -294,7 +295,7 @@ final class VoiceInputTests: XCTestCase {
         measure(metrics: [stopListening], options: options) {
             let stop = stops[index % stops.count]
             index += 1
-            let control = onScreen(app.buttons, "voice-input")
+            let control = voiceControl(app)
             XCTAssertTrue(waitForLabel(control, "Start voice input", timeout: 30), "not idle before \(stop)")
             if stop == "a transcriber error" {
                 try? standIn(["error": ["reason": "provider-unavailable", "afterMs": 12000]])
@@ -311,7 +312,7 @@ final class VoiceInputTests: XCTestCase {
                 touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Open navigation"))).tap()
                 let other = app.buttons.matching(identifier: "topic-chat").firstMatch
                 if other.waitForExistence(timeout: 3) { other.tap() } else { app.buttons["New topic chat"].tap() }
-                _ = onScreen(app.textViews, "message-field").waitForExistence(timeout: 10)
+                _ = onScreen(app.buttons, "voice-input-switch").waitForExistence(timeout: 10)
                 touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Open navigation"))).tap()
                 touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Chat"))).tap()
             case "the background":
@@ -323,7 +324,7 @@ final class VoiceInputTests: XCTestCase {
             default:
                 control.tap()
             }
-            let idle = waitForLabel(onScreen(app.buttons, "voice-input"), "Start voice input", timeout: 30)
+            let idle = waitForLabel(voiceControl(app), "Start voice input", timeout: 30)
             stopMeasuring()
             XCTAssertTrue(idle, "listening was still shown 30 s after \(stop)")
             // The stand-in refuses new connections for 5 s after it drops the network.
@@ -346,7 +347,7 @@ final class VoiceInputTests: XCTestCase {
         let filler = Array(repeating: "and", count: 600 - 14).joined(separator: " ")
         try standIn(["transcript": "\(first) \(filler) \(last)"])
         defer { try? standIn(["transcript": Self.transcript]) }
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         try requireControl(app, control, "the Chat has no voice control")
         emptyTheField(app, "rule 4")
         let field = onScreen(app.textViews, "message-field")
@@ -380,7 +381,7 @@ final class VoiceInputTests: XCTestCase {
         let app = try launch()
         // The voice control shows once the app has read voice input's info, so the checks
         // below test a loaded Settings, not one still waiting for it.
-        try requireControl(app, onScreen(app.buttons, "voice-input"), "the Chat has no voice control")
+        try requireControl(app, voiceControl(app), "the Chat has no voice control")
         touchable(app.buttons.matching(NSPredicate(format: "label == %@", "Open navigation"))).tap()
         let settings = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "settings")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "the navigation has no settings")
@@ -430,7 +431,7 @@ final class VoiceInputTests: XCTestCase {
         let phrase = "only you send \(Int(Date().timeIntervalSince1970))"
         try standIn(["transcript": phrase])
         defer { try? standIn(["transcript": Self.transcript]) }
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         try requireControl(app, control, "the Chat has no voice control")
         emptyTheField(app, "rule 5")
         let field = onScreen(app.textViews, "message-field")
@@ -458,15 +459,15 @@ final class VoiceInputTests: XCTestCase {
         let spoken = "spoken after typing"
         try standIn(["transcript": spoken])
         defer { try? standIn(["transcript": Self.transcript]) }
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         try requireControl(app, control, "the Chat has no voice control")
         for undo in [false, true] {
             emptyTheField(app, "rule 6")
-            let field = onScreen(app.textViews, "message-field")
+            let field = typeInTheField(app)
             let typed = "Typed \(Int(Date().timeIntervalSince1970))"
-            field.tap()
             field.typeText(typed)
             let whole = "\(typed) \(spoken)"
+            _ = voiceControl(app)
             XCTAssertTrue(tapUntil(control, NSPredicate(format: "label == %@", "Stop voice input")), "listening never started")
             let heard = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", spoken), object: field)
             XCTAssertEqual(XCTWaiter().wait(for: [heard], timeout: 30), .completed, "the spoken words never reached the field")
@@ -477,6 +478,7 @@ final class VoiceInputTests: XCTestCase {
             if undo {
                 // XCUITest cannot synthesize the three-finger undo gesture on the runner, so undo
                 // comes from the simulator's hardware keyboard, as Command-Z.
+                field.tap()
                 field.typeKey("z", modifierFlags: .command)
                 let undone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", typed), object: field)
                 if XCTWaiter().wait(for: [undone], timeout: 5) != .completed {
@@ -516,7 +518,7 @@ final class VoiceInputTests: XCTestCase {
         try standIn(["transcript": ""])
         defer { try? standIn(["transcript": Self.transcript]) }
         let app = try launch(recording: Self.cycles)
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         let field = onScreen(app.textViews, "message-field")
         try requireControl(app, control, "the Chat has no voice control")
         emptyTheField(app, "rule 14")
@@ -648,7 +650,7 @@ final class VoiceInputTests: XCTestCase {
         let (start, stopLabel) = language == "en" ? ("Start voice input", "Stop voice input") : ("开始语音输入", "停止语音输入")
         try standIn(["transcript": Self.longTranscript])
         defer { try? standIn(["transcript": Self.transcript]) }
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         try requireControl(app, control, "\(stop): the Chat has no voice control")
         let field = onScreen(app.textViews, "message-field")
         emptyTheField(app, stop)
@@ -683,7 +685,7 @@ final class VoiceInputTests: XCTestCase {
         } else {
             XCTAssertEqual(notice.label, expected, "\(stop): the notice says something else")
         }
-        if onScreen(back.buttons, "voice-input").label != start {
+        if voiceControl(back).label != start {
             XCTFail("\(stop): listening was still shown after the stop")
         }
         return back
@@ -694,6 +696,8 @@ final class VoiceInputTests: XCTestCase {
     @MainActor
     private func emptyTheField(_ app: XCUIApplication, _ check: String) {
         // Send shows only while there is something to send, and a draft shows with the field.
+        // The bar hides an empty field.
+        guard app.textViews.matching(identifier: "message-field").count > 0 else { return }
         let field = onScreen(app.textViews, "message-field")
         guard fieldText(field).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
               app.buttons.matching(identifier: "send").firstMatch.waitForExistence(timeout: 2)
@@ -712,7 +716,31 @@ final class VoiceInputTests: XCTestCase {
 
     @MainActor
     private func fieldText(_ field: XCUIElement) -> String {
-        field.value as? String ?? ""
+        // The bar hides an empty field.
+        field.exists ? field.value as? String ?? "" : ""
+    }
+
+    /// The voice control. A field remembers typing or the bar, across launches too, so this
+    /// switches to the bar first.
+    @MainActor
+    private func voiceControl(_ app: XCUIApplication) -> XCUIElement {
+        let either = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voice-input"))
+        _ = either.firstMatch.waitForExistence(timeout: 15)
+        if either.count > 0, app.buttons.matching(identifier: "voice-input").count == 0 {
+            onScreen(app.buttons, "voice-input-switch").tap()
+        }
+        return onScreen(app.buttons, "voice-input")
+    }
+
+    /// The message field with its keyboard up.
+    @MainActor
+    private func typeInTheField(_ app: XCUIApplication) -> XCUIElement {
+        if app.buttons.matching(identifier: "voice-input").count > 0 {
+            onScreen(app.buttons, "voice-input-switch").tap()
+        }
+        let field = onScreen(app.textViews, "message-field")
+        field.tap()
+        return field
     }
 
     private func words(_ text: String) -> [String] {
@@ -750,9 +778,8 @@ final class VoiceInputTests: XCTestCase {
     /// interval is measured; the CI job holds every one to rule 1's 0.5 s.
     @MainActor
     private func checkStartsAndStops(_ app: XCUIApplication, field: String) throws {
-        let control = onScreen(app.buttons, "voice-input")
+        let control = voiceControl(app)
         try requireControl(app, control, "\(field) has no voice control")
-        XCTAssertTrue(onScreen(app.textViews, "message-field").exists, "\(field) has no message field")
         // Each start adds words, so start from an empty field rather than one earlier runs grew.
         emptyTheField(app, field)
         let options = XCTMeasureOptions()

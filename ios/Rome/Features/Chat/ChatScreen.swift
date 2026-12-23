@@ -24,6 +24,12 @@ struct ChatScreen: View {
 
     private var store: TranscriptStore { workspace.concierge }
 
+    /// Brings the keyboard up, unless the field shows the "Hold to talk" bar,
+    /// which a voice conversation takes away.
+    private func focusComposer() {
+        if !workspace.voiceInput.talks || workspace.voiceConversation.active { composerFocused = true }
+    }
+
     /// What shows is read: the drawer's Chat row loses its count now, not
     /// at the list's next read. Only when the store marks it read: on
     /// screen, with no reply chain in focus.
@@ -58,7 +64,7 @@ struct ChatScreen: View {
             .modifier(ChatHeaderFade(workspace: workspace, store: store))
         }
         // Reply brings the keyboard up.
-        .onChange(of: store.replies) { composerFocused = true }
+        .onChange(of: store.replies) { focusComposer() }
         .sheet(item: $settings) { asked in
             ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, main: asked.main)
         }
@@ -89,7 +95,7 @@ struct ChatScreen: View {
         ), share: Binding(
             get: { workspace.composerShares[conciergeChatID] },
             set: { workspace.composerShares[conciergeChatID] = $0 }
-        )) { composerFocused = true }
+        )) { focusComposer() }
         .toolbar(.hidden, for: .navigationBar)
         #if DEBUG
         .onChange(of: model.debugCommand) { _, command in

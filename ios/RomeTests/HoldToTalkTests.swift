@@ -9,22 +9,24 @@ import UIKit
 
     @Test func theFingerPicksATargetWellBeforeItsCircle() {
         #expect(ReleaseTarget.reached(by: .zero, from: .send) == .send)
-        #expect(ReleaseTarget.reached(by: CGSize(width: 0, height: -45), from: .send) == .send)
-        #expect(ReleaseTarget.reached(by: CGSize(width: 0, height: -53), from: .send) == .edit)
-        #expect(ReleaseTarget.reached(by: CGSize(width: -60, height: -55), from: .send) == .cancel)
-        #expect(ReleaseTarget.reached(by: CGSize(width: -70, height: 0), from: .send) == .cancel)
-        // Down and to the right is no target.
-        #expect(ReleaseTarget.reached(by: CGSize(width: 90, height: 40), from: .send) == .send)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -53, height: 0), from: .send) == .cancel)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 53, height: 0), from: .send) == .edit)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -90, height: -76), from: .send) == .cancel)
+        // Straight up still sends.
+        #expect(ReleaseTarget.reached(by: CGSize(width: 10, height: -150), from: .send) == .send)
+    }
+
+    @Test func cancelAndEditAreEquallyFar() {
+        #expect(ReleaseTarget.cancelSpot.x == -ReleaseTarget.editSpot.x)
+        #expect(ReleaseTarget.cancelSpot.y == ReleaseTarget.editSpot.y)
     }
 
     @Test func aFingerRestingOnAnEdgeKeepsItsTarget() {
-        let edge = CGSize(width: 0, height: -44)
+        let edge = CGSize(width: 44, height: 0)
         #expect(ReleaseTarget.reached(by: edge, from: .send) == .send)
         #expect(ReleaseTarget.reached(by: edge, from: .edit) == .edit)
-        let between = CGSize(width: -46, height: -80)
-        #expect(ReleaseTarget.reached(by: between, from: .edit) == .edit)
-        #expect(ReleaseTarget.reached(by: between, from: .cancel) == .cancel)
-        // Back to the microphone sends again.
+        #expect(ReleaseTarget.reached(by: edge, from: .cancel) == .send)
+        // Back to where it went down sends again.
         #expect(ReleaseTarget.reached(by: CGSize(width: -10, height: -10), from: .cancel) == .send)
     }
 
@@ -39,16 +41,12 @@ import UIKit
         #expect(press.isUp)
     }
 
-    /// Left listening, a swipe that starts on the microphone would record on.
+    /// Left listening, a swipe that starts on the bar would record on.
     @Test func slidingOffBeforeTheDelayTakesTheTouchBack() {
         let press = HoldPress(delay: .seconds(60))
         press.begin { true }
         press.move(to: CGSize(width: 0, height: -90))
         #expect(press.end() == .hold(.cancel))
-        // The stop tap keeps its words wherever the finger goes.
-        press.begin()
-        press.move(to: CGSize(width: 0, height: -90))
-        #expect(press.end() == .tap)
     }
 
     @Test func aTouchThatStaysIsAHoldAndEndsWhereTheFingerIs() async {
@@ -58,7 +56,7 @@ import UIKit
         #expect(press.target == .send)
         press.move(to: CGSize(width: -98, height: -78))
         #expect(press.target == .cancel)
-        press.move(to: CGSize(width: 0, height: -94))
+        press.move(to: CGSize(width: 98, height: -78))
         #expect(press.end(at: .now + 1) == .hold(.edit))
         #expect(press.target == nil)
     }
@@ -78,10 +76,6 @@ import UIKit
         await waitUntil { swiped.target != nil }
         swiped.move(to: CGSize(width: 60, height: 10))
         #expect(swiped.end(at: down.addingTimeInterval(0.01)) == .hold(.cancel))
-        // The stop tap has no hold, however long it stays.
-        let stop = HoldPress(delay: .milliseconds(1))
-        stop.begin(at: down)
-        #expect(stop.end(at: down.addingTimeInterval(5)) == .tap)
     }
 
     /// Listening that stops by itself under the finger leaves nothing to send.
@@ -163,27 +157,30 @@ import UIKit
         #expect(voice.notice == nil)
     }
 
-    // MARK: The hint
-
-    @Test func theHintShowsThreeTimesAtMost() {
-        let hint = HoldHint(defaults: UserDefaults(suiteName: "hold-hint-\(UUID())")!)
-        #expect((0..<5).map { _ in hint.take() } == [true, true, true, false, false])
-    }
-
-    @Test func theHintNeverShowsAfterAHoldOrItsClose() {
-        let hint = HoldHint(defaults: UserDefaults(suiteName: "hold-hint-\(UUID())")!)
-        #expect(hint.take())
-        hint.learned()
-        #expect(!hint.take())
+    /// On Cancel the new words fade back and the draft, which stays, does not.
+    @Test func cancelFadesOnlyTheNewWords() async throws {
+        let view = PastingTextView()
+        view.textColor = .black
+        let revealer = SpokenTextRevealer(view: view, before: "Draft ", after: "", onDraw: { _ in })
+        revealer.holding = true
+        revealer.show("words")
+        revealer.cancelling = true
+        await waitUntil { (view.attributedText?.length ?? 0) > 6 }
+        let text = try #require(view.attributedText)
+        let alpha = { (at: Int) in (text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? UIColor)?.cgColor.alpha }
+        #expect(alpha(0) == 1)
+        let word = try #require(alpha(6))
+        #expect(word < 0.4)
+        revealer.stop()
     }
 
     // MARK: The drop
 
     @Test func theDropStretchesFromItsPlaceAndLetsGoOnATarget() {
         let motion = HoldMotion()
-        motion.travel = CGSize(width: 0, height: -40)
+        motion.travel = CGSize(width: 40, height: 0)
         settle(motion, .send)
-        #expect(abs(motion.head.y + 40) < 0.5)
+        #expect(abs(motion.head.x - 40) < 0.5)
         #expect(HoldDrop.distance(motion.tail, .zero) < 0.5)
         settle(motion, .edit)
         #expect(HoldDrop.distance(motion.head, ReleaseTarget.editSpot) < 0.5)
@@ -195,9 +192,9 @@ import UIKit
 
     @Test func reduceMotionMovesAtOnceAndNeverStretches() {
         let motion = HoldMotion()
-        motion.travel = CGSize(width: 0, height: -40)
+        motion.travel = CGSize(width: 40, height: 0)
         motion.advance(to: .now, target: .send, still: true)
-        #expect(motion.head == CGPoint(x: 0, y: -40))
+        #expect(motion.head == CGPoint(x: 40, y: 0))
         #expect(motion.tail == motion.head)
         motion.advance(to: .now, target: .cancel, still: true)
         #expect(motion.head == ReleaseTarget.cancelSpot)
@@ -218,7 +215,7 @@ import UIKit
         motion.advance(to: .now, target: .cancel, still: true)
         let renderer = ImageRenderer(content: HoldDrop(motion: motion, target: .cancel).environment(\.colorScheme, .light))
         let image = try #require(renderer.cgImage)
-        let center = CGPoint(x: HoldDrop.size.width - HoldDrop.inset + ReleaseTarget.cancelSpot.x, y: HoldDrop.size.height - HoldDrop.inset + ReleaseTarget.cancelSpot.y)
+        let center = CGPoint(x: HoldDrop.size.width / 2 + ReleaseTarget.cancelSpot.x, y: HoldDrop.size.height - HoldDrop.inset + ReleaseTarget.cancelSpot.y)
         for offset in [CGPoint(x: -22, y: 0), CGPoint(x: 22, y: 0), CGPoint(x: 0, y: 22)] {
             let color = try pixel(of: image, at: CGPoint(x: center.x + offset.x, y: center.y + offset.y))
             #expect(zip(color, [0xCD, 0x48, 0x42]).allSatisfy { abs($0 - $1) < 8 }, "\(color)")

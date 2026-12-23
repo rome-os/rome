@@ -20,8 +20,6 @@ struct ComposerTextView: UIViewRepresentable {
     var editable = true
     /// Keeps the keyboard up while `editable` is false. Its keys do nothing.
     var keepsKeyboard = false
-    /// The most lines shown before the text scrolls; nil for the usual limit.
-    var lineCap: Int? = nil
     /// Set while voice input listens: Return on a hardware keyboard calls it,
     /// and the field holds keyboard focus so that Return reaches it.
     var onReturn: (() -> Void)? = nil
@@ -35,10 +33,10 @@ struct ComposerTextView: UIViewRepresentable {
 
     static let maxLines = 6
 
-    static func heightLimit(lineHeight: CGFloat, inset: CGFloat, expanded: Bool, lines: Int? = nil) -> CGFloat {
+    static func heightLimit(lineHeight: CGFloat, inset: CGFloat, expanded: Bool) -> CGFloat {
         // Leave room for the keyboard and conversation at large text sizes.
         max(lineHeight + inset * 2, min(expanded ? 280 : 160,
-            lineHeight * CGFloat(lines ?? (expanded ? 12 : maxLines)) + inset * 2))
+            lineHeight * CGFloat(expanded ? 12 : maxLines) + inset * 2))
     }
 
     func makeUIView(context: Context) -> PastingTextView {
@@ -119,7 +117,7 @@ struct ComposerTextView: UIViewRepresentable {
         let width = proposal.width ?? 240
         let fitting = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let lineHeight = (view.font ?? Self.font(for: context.environment.dynamicTypeSize)).lineHeight
-        let cap = Self.heightLimit(lineHeight: lineHeight, inset: view.textContainerInset.top, expanded: expanded, lines: lineCap)
+        let cap = Self.heightLimit(lineHeight: lineHeight, inset: view.textContainerInset.top, expanded: expanded)
         let compact = width == compactWidth ? fitting
             : view.sizeThatFits(CGSize(width: max(1, compactWidth), height: .greatestFiniteMagnitude))
         let multiline = compact.height > lineHeight + view.textContainerInset.top * 2 + lineHeight / 2

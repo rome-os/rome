@@ -112,7 +112,7 @@ struct TopicChatScreen: View {
             .animation(.easeOut(duration: 0.2), value: archived)
         }
         // Reply brings the keyboard up.
-        .onChange(of: store?.replies) { composerFocused = true }
+        .onChange(of: store?.replies) { focusComposer() }
         .sheet(item: $settings) { asked in
             ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
         }
@@ -142,7 +142,7 @@ struct TopicChatScreen: View {
         ), share: Binding(
             get: { workspace.composerShares[chatId ?? draftKey] },
             set: { workspace.composerShares[chatId ?? draftKey] = $0 }
-        )) { composerFocused = true }
+        )) { focusComposer() }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
@@ -186,7 +186,7 @@ struct TopicChatScreen: View {
             guard chatId == nil, !archived else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, chatId == nil, draft.isEmpty, attachments.images.isEmpty, !attachments.isPreparing else { return }
-            composerFocused = true
+            focusComposer()
         }
         // A chat on a connection hears nothing live: its people speak on
         // their platform, so it reads itself again while it is on screen.
@@ -205,6 +205,12 @@ struct TopicChatScreen: View {
             // Left blank, the chat is never made, and its draft goes with it.
             if chatId == nil && starting == nil { workspace.drafts.discard(chat: draftKey) }
         }
+    }
+
+    /// Brings the keyboard up, unless the field shows the "Hold to talk" bar,
+    /// which a voice conversation takes away.
+    private func focusComposer() {
+        if !workspace.voiceInput.talks || workspace.voiceConversation.active { composerFocused = true }
     }
 
     /// Read only while it is the chat on screen: never under an instance
