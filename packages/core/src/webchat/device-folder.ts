@@ -161,10 +161,16 @@ export async function resolveDeviceFolder(
   deviceId: string,
   path: string,
 ): Promise<ResolvedDeviceFolder> {
-  const known = Effect.runPromise(devices.list());
+  const find = () =>
+    Effect.runPromise(devices.list()).then(
+      (all) => all.find(({ id }) => id === deviceId),
+      () => undefined,
+    );
+  const first = find();
   const listing = await listFolder(devices, deviceId, homeRelativePath(path));
   if (!listing.ok) return listing;
-  const device = (await known).find((item) => item.id === deviceId);
+  // The listing may have been what started Rome Node, which the list does not.
+  const device = (await first) ?? (await find());
   return {
     ok: true,
     folder: {

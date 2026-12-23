@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
 import type { Devices } from "../devices/devices.js";
 import { createDevices } from "../devices/index.js";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -120,6 +121,18 @@ describe("resolveDeviceFolder", () => {
     });
     // The device resolves a path against home and expands no `~`.
     expect(mac.received).toEqual([{ tool: "fs.list", args: { path: "code/rome" } }]);
+  });
+
+  it("names the device also when the first list came before Rome could reach devices", async () => {
+    const mac = signIn({ answer: () => folderAt("/code") });
+    let lists = 0;
+    const late = {
+      ...devices,
+      list: () => Effect.suspend(() => (lists++ === 0 ? Effect.succeed([]) : devices.list())),
+    };
+    expect(await resolveDeviceFolder(late, mac.id, "/code")).toMatchObject({
+      folder: { deviceName: "Mac", platform: "macos" },
+    });
   });
 
   it("passes the listing's error on, and words it for an agent", async () => {
