@@ -36,7 +36,7 @@ Gmail's topic was `provider:event:google.gmail_new_message` before. The upgrade 
 
 ## A check renews and catches up
 
-A check renews the watch and then reads, so it also finds mail that no request told of. It runs when Rome starts, every six hours, and when a connection is made or fixed. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
+A check renews the watch and then reads, so it also finds mail that no request told of. It runs every six hours and when a connection is made or fixed. A check that fell due while Rome was off runs when it starts, and Outlook's runs at each start. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
 
 - Every connected mailbox is subscribed to, whether or not anyone follows it. One that could not be is tried again after a minute, then after twice as long each time, up to an hour.
 - Each renewal sends the address that the relay mailbox has now, and the same signing secret.
@@ -51,9 +51,9 @@ The relay holds back the requests behind one that it has to send again. So the w
 
 | Answer | When |
 | --- | --- |
-| `taken` | what is new was stored, nothing is watched, or only the guardian can fix the connection |
-| `not_yet` | the read failed and may work soon, or routines do not listen yet |
-| `rejected` | the gateway's signature is missing or wrong |
+| `taken` | what is new was stored. For Outlook also when nothing is watched, or only the guardian can fix the connection |
+| `not_yet` | the read failed and may work soon, or routines do not listen yet. For Gmail also while its connection is broken |
+| `rejected` | the gateway's signature is missing or wrong. For Gmail also when the connection is gone |
 
 ## One place holds a mailbox's watch
 
