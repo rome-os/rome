@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import type { DiscordBrokerRequest } from "@rome/api-types/discord-broker";
 import { Effect } from "effect";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
@@ -375,10 +376,15 @@ describe("Discord CLI loopback broker routes", () => {
       rs.unstubAllGlobals();
     });
 
-    async function ask(answer: () => Response, query: Array<[string, string]> = []) {
+    async function ask(
+      answer: () => Response,
+      { query = [], ...sent }: Partial<DiscordBrokerRequest> = {},
+    ) {
       const urls: string[] = [];
-      rs.stubGlobal("fetch", async (url: URL) => {
+      const bodies: unknown[] = [];
+      rs.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
         urls.push(url.toString());
+        bodies.push(init.body);
         return answer();
       });
       const { credential, name } = discordAppCase.account("first");
@@ -425,9 +431,10 @@ describe("Discord CLI loopback broker routes", () => {
           headers: {},
           body: null,
           timeoutMs: 5_000,
+          ...sent,
         }),
       });
-      return { urls, status: response.status, body: await response.json() };
+      return { urls, bodies, status: response.status, body: await response.json() };
     }
 
     it.each([
@@ -454,14 +461,13 @@ describe("Discord CLI loopback broker routes", () => {
     });
 
     it("passes the call on, with its parameters in order, and Discord's answer back", async () => {
-      const read = await ask(
-        () => Response.json([{ id: "9" }]),
-        [
+      const read = await ask(() => Response.json([{ id: "9" }]), {
+        query: [
           ["tag", "a"],
           ["limit", "5"],
           ["tag", "b"],
         ],
-      );
+      });
       expect(read.urls).toEqual([
         "https://discord.romeos.io/v1/discord/channels/4/messages?tag=a&limit=5&tag=b",
       ]);
@@ -469,6 +475,14 @@ describe("Discord CLI loopback broker routes", () => {
         status: 200,
         body: { version: 1, status: 200, body: [{ id: "9" }] },
       });
+    });
+
+    it.each([
+      ["hello"],
+      [{ content: "hi" }],
+    ])("sends the JSON value %j as that value", async (body) => {
+      const { bodies } = await ask(() => Response.json({}), { method: "POST", body });
+      expect(bodies.map((sent) => JSON.parse(String(sent)))).toEqual([body]);
     });
 
     it("passes an error of Discord's back as Discord gave it", async () => {

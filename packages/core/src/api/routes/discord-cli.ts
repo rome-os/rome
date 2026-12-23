@@ -185,8 +185,11 @@ async function callRomesBot(
   request: ConnectionApiRequest,
 ): Promise<ConnectionApiResult> {
   if (!connectors) throw new Error("The Discord CLI needs the connectors to reach Rome's bot.");
+  // The CLI has parsed its JSON, so text here is a JSON string. The tool takes
+  // text for JSON already written.
+  const body = typeof request.body === "string" ? JSON.stringify(request.body) : request.body;
   return await Effect.runPromise(
-    connectors.callTool({ service: "discord", tool: "call", args: { ...request } }).pipe(
+    connectors.callTool({ service: "discord", tool: "call", args: { ...request, body } }).pipe(
       Effect.map(resultOf),
       Effect.catchTag("NoAnswer", ({ cause }) =>
         Effect.succeed<ConnectionApiResult>({
