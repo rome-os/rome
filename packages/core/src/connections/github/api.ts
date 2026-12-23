@@ -14,9 +14,9 @@ function endpointOf({ path, host = "api.github.com" }: HttpCall): URL | string {
   const text = `https://${host}${path}`;
   if (!URL.canParse(text)) return `"${text}" is not a valid URL.`;
   const url = new URL(text);
-  return url.hostname === "github.com" || url.hostname.endsWith(".github.com")
-    ? url
-    : `"${url.hostname}" is not a GitHub host.`;
+  // `host` has the port, and a login in the address would never be sent.
+  const isGithub = url.host === "github.com" || url.host.endsWith(".github.com");
+  return isGithub && !url.username && !url.password ? url : `"${host}" is not a GitHub host.`;
 }
 
 /** Whether GitHub refused the token itself. Its other 401s are about the

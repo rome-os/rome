@@ -1,4 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import type { Connector } from "../connectors/connectors.js";
+import { CredentialRejected } from "../errors.js";
 import { githubAppInstall } from "./install.js";
 
 const GATEWAY = "https://github.gateway.test";
@@ -10,16 +12,17 @@ function setup(
     installations?: { status: number; body: unknown };
     repositories?: { status: number; body: unknown };
     appPermissions?: { status: number; body: unknown };
-    token?: string | null;
+    /** GitHub's id of the connected user, or null when none is. */
+    user?: string | null;
   } = {},
 ) {
   let clock = 0;
-  let token = options.token === undefined ? "ghu_token" : options.token;
+  let user = options.user === undefined ? "user-1" : options.user;
   let installations = options.installations ?? {
     status: 200,
     body: { total_count: 2, installations: [] },
   };
-  const fetchImpl = rs.fn(async (url: URL | string, _init?: RequestInit) => {
+  const fetchImpl = rs.fn(async (url: URL | string) => {
     const answer = String(url).startsWith(GATEWAY)
       ? (options.app ?? { status: 200, body: { slug: "rome-os-dev", installUrl: INSTALL_URL } })
       : String(url).includes("/repositories")
@@ -32,7 +35,19 @@ function setup(
   const read = githubAppInstall({
     gatewayUrl: GATEWAY,
     fetchImpl: fetchImpl as unknown as typeof fetch,
-    readToken: async () => token,
+    connectors: {
+      accounts: () =>
+        user ? [{ connectionId: "c1", kind: "github_app", accountId: user } as Connector] : [],
+      async callTool(connectionId, tool, { method, path }) {
+        expect([connectionId, tool, method]).toEqual(["c1", "call", "GET"]);
+        const response = await fetchImpl(`https://api.github.com${path}`);
+        if (response.status === 401) throw new CredentialRejected({});
+        return {
+          content: [],
+          structuredContent: { status: response.status, data: await response.json(), headers: {} },
+        };
+      },
+    },
     now: () => clock,
   });
   const calls = (host: string) =>
@@ -41,7 +56,7 @@ function setup(
     read,
     calls,
     tick: (ms: number) => void (clock += ms),
-    setToken: (next: string) => void (token = next),
+    signInAs: (next: string) => void (user = next),
     setInstallations: (body: unknown) => void (installations = { status: 200, body }),
   };
 }
@@ -77,7 +92,7 @@ const TWO_INSTALLATIONS = {
 };
 
 describe("githubAppInstall", () => {
-  it("names the gateway's install page and counts the installations with the user's token", async () => {
+  it("names the gateway's install page and counts the installations as the connected account", async () => {
     const { read, calls } = setup();
 
     expect(await read(true)).toEqual({
@@ -87,9 +102,8 @@ describe("githubAppInstall", () => {
       accountPermissions: ["emails", "gists"],
     });
 
-    const [[url, init]] = calls(INSTALLATIONS);
+    const [[url]] = calls(INSTALLATIONS);
     expect(String(url)).toBe("https://api.github.com/user/installations?per_page=100");
-    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer ghu_token");
   });
 
   it("reports no installation as 0, the case the dashboard warns about", async () => {
@@ -108,11 +122,11 @@ describe("githubAppInstall", () => {
     expect(calls(INSTALLATIONS)).toHaveLength(0);
   });
 
-  it("reports the installations unknown when GitHub refuses or there is no token", async () => {
+  it("reports the installations unknown when GitHub refuses or no account is connected", async () => {
     const refused = setup({ installations: { status: 401, body: { message: "Bad credentials" } } });
     expect((await refused.read(true)).installations).toBeNull();
-    const tokenless = setup({ token: null });
-    expect((await tokenless.read(true)).installations).toBeNull();
+    const nobody = setup({ user: null });
+    expect((await nobody.read(true)).installations).toBeNull();
   });
 
   it("asks the gateway once, and again only a minute after it failed", async () => {
@@ -131,6 +145,25 @@ describe("githubAppInstall", () => {
     expect(down.calls(GATEWAY)).toHaveLength(2);
   });
 
+  it("does not wait longer than 5 seconds for GitHub", async () => {
+    rs.useFakeTimers();
+    try {
+      const read = githubAppInstall({
+        gatewayUrl: GATEWAY,
+        fetchImpl: async () => Response.json({ installUrl: INSTALL_URL }),
+        connectors: {
+          accounts: () => [{ connectionId: "c1", kind: "github_app" } as Connector],
+          callTool: () => new Promise(() => {}),
+        },
+      });
+      const answer = read(true);
+      await rs.advanceTimersByTimeAsync(5_000);
+      expect(await answer).toMatchObject({ url: INSTALL_URL, installations: null });
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("keeps no unanswered count, so the next look asks GitHub again", async () => {
     const { read, calls } = setup({ installations: { status: 502, body: {} } });
     expect((await read(true)).installations).toBeNull();
@@ -147,8 +180,8 @@ describe("githubAppInstall", () => {
     expect(calls(INSTALLATIONS)).toHaveLength(1);
   });
 
-  it("keeps a count 15 seconds for one token, and asks again for a new token", async () => {
-    const { read, calls, tick, setToken } = setup();
+  it("keeps a count 15 seconds for one account, and asks again for another", async () => {
+    const { read, calls, tick, signInAs } = setup();
     await read(true);
     tick(10_000);
     await read(true);
@@ -156,7 +189,7 @@ describe("githubAppInstall", () => {
     tick(5_000);
     await read(true);
     expect(calls(INSTALLATIONS)).toHaveLength(2);
-    setToken("ghu_renewed");
+    signInAs("user-2");
     await read(true);
     expect(calls(INSTALLATIONS)).toHaveLength(3);
   });
@@ -232,12 +265,12 @@ describe("githubAppInstall", () => {
     expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
   });
 
-  it("asks again for a new token, since GitHub lists the repositories its user reaches", async () => {
-    const { read, calls, setToken } = setup({
+  it("asks again for another account, since GitHub lists the repositories its user reaches", async () => {
+    const { read, calls, signInAs } = setup({
       installations: { status: 200, body: TWO_INSTALLATIONS },
     });
     await read(true);
-    setToken("ghu_other_user");
+    signInAs("user-2");
     await read(true);
     expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
   });

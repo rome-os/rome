@@ -2306,7 +2306,10 @@ async function main() {
   registerGithubWatchActions(actionRegistry, githubWatch);
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
-  const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
+  const readGithubAppInstall = githubAppInstall({
+    gatewayUrl: config.githubGatewayUrl,
+    connectors,
+  });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
   registerComposioAction(actionRegistry, composioConnections);

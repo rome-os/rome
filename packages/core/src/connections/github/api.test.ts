@@ -97,6 +97,8 @@ describe("GitHub call", () => {
       { host: "notgithub.com" },
       { host: "api.github.com@evil.example" },
       { host: "evil.example/api.github.com" },
+      { host: "x:y@api.github.com" },
+      { host: "api.github.com:22" },
       { path: "@evil.example/user" },
       { path: ".evil.example/user" },
     ]) {

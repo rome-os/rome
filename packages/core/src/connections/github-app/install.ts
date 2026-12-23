@@ -5,7 +5,8 @@
 // GitHub, a separate step. Contract of the gateway's `GET /v1/app`: rome-cloud
 // docs/github-gateway.md.
 
-import { readGithubAccessTokenFile } from "../oauth/provider-token-files.js";
+import type { Connectors } from "../connectors/connectors.js";
+import type { HttpResponse } from "../http-call.js";
 import type { NeededSetting } from "../status.js";
 
 /** Rome's GitHub App on the connection's view. */
@@ -53,12 +54,11 @@ export interface GithubAppInstallOptions {
   /** The GitHub gateway Worker's origin (`config.githubGatewayUrl`). */
   gatewayUrl: string;
   fetchImpl?: typeof fetch;
-  /** The guardian's GitHub App user access token, from GitHub's token file. */
-  readToken?: () => Promise<string | null>;
+  /** Reaches GitHub as the connected account. */
+  connectors: Pick<Connectors, "accounts" | "callTool">;
   now?: () => number;
 }
 
-const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
 /** The repository lists wait on the installations, and the connections list
  *  waits on both, so a slow GitHub costs the names first: the line then says
@@ -135,6 +135,13 @@ interface InstalledAccount extends Omit<GithubAppInstallAccount, "newPermissions
   granted: Record<string, string> | null;
 }
 
+/** Whom GitHub is asked as. */
+interface Account {
+  connectionId: string;
+  /** Changes with the person who signed in. */
+  key: string;
+}
+
 interface Installations {
   count: number;
   accounts: InstalledAccount[];
@@ -148,8 +155,8 @@ interface Picked {
 /**
  * Returns a reader of the install state. The install page is asked of the
  * gateway once and kept; the installations are asked of GitHub with the
- * connection's own token, and GitHub's answer is kept 15 seconds for one
- * token. Each installation on picked repositories also names the first few,
+ * connection's own tool, and GitHub's answer is kept 15 seconds for one
+ * account. Each installation on picked repositories also names the first few,
  * kept 5 minutes so the dashboard's reads do not ask GitHub again each time.
  * The app's own permissions are kept 10 minutes, and each installation's are
  * compared with them: an installation approves new ones on GitHub. An
@@ -159,7 +166,7 @@ export function githubAppInstall(
   options: GithubAppInstallOptions,
 ): (connected: boolean) => Promise<GithubAppInstall> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const readToken = options.readToken ?? readGithubAccessTokenFile;
+  const { connectors } = options;
   const now = options.now ?? Date.now;
 
   let url: string | null = null;
@@ -186,39 +193,56 @@ export function githubAppInstall(
     return url;
   }
 
-  function githubGet(
-    path: string,
-    token: string,
-    timeoutMs = REQUEST_TIMEOUT_MS,
-  ): Promise<Response> {
-    return fetchImpl(`${GITHUB_API}${path}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+  /** The connected account, by its connection and GitHub's id of the user. */
+  function connectedAccount(): Account | null {
+    const found = connectors.accounts().find(({ kind }) => kind === "github_app");
+    return found
+      ? { connectionId: found.connectionId, key: `${found.connectionId}:${found.accountId}` }
+      : null;
   }
 
-  // An installation's picked repositories, kept by the token, the installation
-  // and its last update on GitHub: GitHub lists only the repositories the
-  // token's user reaches. An unanswered list is not kept.
+  /** What GitHub answers the account, or null when it refuses or takes longer
+   *  than `timeoutMs`, which is shorter than the tool's own limit. */
+  async function githubGet(
+    { connectionId }: Account,
+    path: string,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    try {
+      const result = await Promise.race([
+        connectors.callTool(connectionId, "call", { method: "GET", path }),
+        late,
+      ]);
+      const answer = result?.structuredContent as HttpResponse | undefined;
+      return answer && answer.status < 300 ? answer.data : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // An installation's picked repositories, kept by the account, the
+  // installation and its last update on GitHub: GitHub lists only the
+  // repositories the user reaches. An unanswered list is not kept.
   const picked = new Map<string, { at: number; names: Promise<Picked | null> }>();
-  function pickedRepositories(token: string, id: number, key: string): Promise<Picked | null> {
+  function pickedRepositories(account: Account, id: number, key: string): Promise<Picked | null> {
     for (const [k, entry] of picked)
       if (now() - entry.at >= REPOSITORIES_FRESH_MS) picked.delete(k);
     const kept = picked.get(key);
     if (kept) return kept.names;
     // https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-user-access-token
     const names = githubGet(
+      account,
       `/user/installations/${id}/repositories?per_page=${REPOSITORIES_SHOWN}`,
-      token,
       REPOSITORIES_TIMEOUT_MS,
     )
-      .then(async (response) => {
-        if (!response.ok) return null;
-        const body = (await response.json()) as {
+      .then((answer) => {
+        const body = (answer ?? {}) as {
           total_count?: unknown;
           repositories?: { name?: unknown }[];
         };
@@ -238,7 +262,7 @@ export function githubAppInstall(
     return names;
   }
 
-  async function installedOn(token: string, installation: unknown): Promise<InstalledAccount> {
+  async function installedOn(reader: Account, installation: unknown): Promise<InstalledAccount> {
     const { id, account, repository_selection, updated_at, target_type, html_url, permissions } =
       (installation ?? {}) as {
         id?: unknown;
@@ -268,7 +292,7 @@ export function githubAppInstall(
       };
     const repositories =
       typeof id === "number"
-        ? await pickedRepositories(token, id, `${token}:${id}:${String(updated_at)}`)
+        ? await pickedRepositories(reader, id, `${reader.key}:${id}:${String(updated_at)}`)
         : null;
     return {
       login,
@@ -280,27 +304,24 @@ export function githubAppInstall(
   }
 
   // The permissions the app asks for, from GitHub's public page of the app,
-  // asked with the token for its higher rate limit. An unanswered read is not
+  // asked as the account for its higher rate limit. An unanswered read is not
   // kept. https://docs.github.com/en/rest/apps/apps#get-an-app
   let asked: { at: number; permissions: Promise<Record<string, string> | null> } | null = null;
   async function appPermissions(): Promise<Record<string, string> | null> {
     if (!slug) return null;
     if (asked && now() - asked.at < APP_PERMISSIONS_FRESH_MS) return asked.permissions;
-    const token = await readToken().catch(() => null);
-    if (!token) return null;
+    const account = connectedAccount();
+    if (!account) return null;
     const permissions = githubGet(
+      account,
       `/apps/${encodeURIComponent(slug)}`,
-      token,
       REPOSITORIES_TIMEOUT_MS,
-    )
-      .then(async (response) => {
-        if (!response.ok) return null;
-        const body = (await response.json()) as { permissions?: unknown };
-        return body.permissions && typeof body.permissions === "object"
-          ? (body.permissions as Record<string, string>)
-          : null;
-      })
-      .catch(() => null);
+    ).then((answer) => {
+      const body = (answer ?? {}) as { permissions?: unknown };
+      return body.permissions && typeof body.permissions === "object"
+        ? (body.permissions as Record<string, string>)
+        : null;
+    });
     const entry = { at: now(), permissions };
     asked = entry;
     void permissions.then((answer) => {
@@ -309,29 +330,28 @@ export function githubAppInstall(
     return permissions;
   }
 
-  let counted: { token: string; at: number; answer: Promise<Installations | null> } | null = null;
+  let counted: { key: string; at: number; answer: Promise<Installations | null> } | null = null;
   async function installations(): Promise<Installations | null> {
-    const token = await readToken().catch(() => null);
-    if (!token) return null;
-    if (counted?.token === token && now() - counted.at < INSTALLATIONS_FRESH_MS)
+    const account = connectedAccount();
+    if (!account) return null;
+    if (counted?.key === account.key && now() - counted.at < INSTALLATIONS_FRESH_MS)
       return counted.answer;
     // A user access token of a GitHub App lists only that app's installations.
     // https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token
-    const answer = githubGet("/user/installations?per_page=100", token)
-      .then(async (response) => {
-        if (!response.ok) return null;
-        const body = (await response.json()) as { total_count?: unknown; installations?: unknown };
+    const answer = githubGet(account, "/user/installations?per_page=100")
+      .then(async (found) => {
+        const body = (found ?? {}) as { total_count?: unknown; installations?: unknown };
         if (typeof body.total_count !== "number") return null;
         const listed = Array.isArray(body.installations) ? body.installations : [];
         return {
           count: body.total_count,
           accounts: await Promise.all(
-            listed.map((installation) => installedOn(token, installation)),
+            listed.map((installation) => installedOn(account, installation)),
           ),
         };
       })
       .catch(() => null);
-    counted = { token, at: now(), answer };
+    counted = { key: account.key, at: now(), answer };
     void answer.then((settled) => {
       if (settled === null && counted?.answer === answer) counted = null;
     });
