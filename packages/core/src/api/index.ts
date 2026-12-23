@@ -1,4 +1,4 @@
-import { widgetEventRoutes } from "./routes/widget-events.js";
+import { refusal, widgetEventRoutes } from "./routes/widget-events.js";
 import { devicesRoutes } from "./routes/devices.js";
 import { personalDataRoutes } from "../personal-data/routes.js";
 import { deviceConnectionRoutes } from "./routes/device-connections.js";
@@ -272,7 +272,7 @@ export function buildApp(
         const admitted = await admitVisitorAt(deps, appId);
         return admitted.ok
           ? { chatId: admitted.chatId }
-          : Response.json({ error: admitted.error }, { status: admitted.status });
+          : refusal({ error: admitted.error }, { status: admitted.status });
       },
       // The setup `POST /connections/:id/grants/:name/setup` starts, so the
       // connect card's Connect is the Connections page's.

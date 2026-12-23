@@ -30,6 +30,16 @@ import {
  *  widget open. A Response is sent as it is, such as a refusal. */
 type CoreReply = { answer: unknown } | { open: string } | { ok: true } | Response;
 
+/** A refusal as a Response. `Response.json()` cannot make it: Rome's web server
+ *  replaces the global `Response`, and what `Response.json()` returns then
+ *  fails `instanceof Response`, by which the callers here tell a refusal. */
+export function refusal(body: { error: string }, init: { status: number }): Response {
+  return new Response(JSON.stringify(body), {
+    ...init,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 /** What a core handler may read while it decides. */
 interface CoreIo {
   /** The connections, as `GET /api/connections` lists them to the caller. */
@@ -156,30 +166,27 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
         const reason =
           ofKind.find((c) => c.connect?.unavailableReason)?.connect?.unavailableReason ??
           `${kind} can't be connected from the chat on this instance.`;
-        return Response.json({ error: reason }, { status: 409 });
+        return refusal({ error: reason }, { status: 409 });
       }
       // Shopify asks which store on its own install page, which the
       // Connections page's Connect opens too.
       if (kind === "shopify") return { open: connect.url };
       if (!io.sameOrigin) {
-        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+        return refusal({ error: "Cross-site requests are not allowed." }, { status: 403 });
       }
       const target = setupTarget(ofKind);
       if (!target) {
-        return Response.json(
-          { error: `Connect ${kind} in Settings › Connections.` },
-          { status: 409 },
-        );
+        return refusal({ error: `Connect ${kind} in Settings › Connections.` }, { status: 409 });
       }
       const outcome = await io.startSetup(target);
       if (outcome.status === "refused") {
-        return Response.json({ error: outcome.error }, { status: outcome.code });
+        return refusal({ error: outcome.error }, { status: outcome.code });
       }
       const { state } = outcome.started;
       if (state.status === "awaiting-redirect") return { open: state.url };
       if (state.status === "done") return { answer: { kind, status: "connected" } };
       const label = ofKind[0]?.kindLabel ?? kind;
-      return Response.json(
+      return refusal(
         {
           error:
             state.status === "failed"
@@ -194,7 +201,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       if (io.props.device === true) {
         const device = await deviceKindState(kind, io);
         if (device.working) return { answer: { kind, status: "connected" } };
-        return Response.json(
+        return refusal(
           {
             error: `${device.label} isn't connected yet. Connect it on your device, then try again.`,
           },
@@ -207,7 +214,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       }
       // Pressed before the authorization landed: say so, so the press shows.
       const label = connections[0]?.kindLabel ?? kind;
-      return Response.json(
+      return refusal(
         { error: `${label} isn't connected yet. Finish authorizing, then try again.` },
         { status: 409 },
       );
@@ -220,7 +227,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
   [COMMIT_CREDIT_CARD_ID]: {
     connect: async (_context, io) => {
       if (!io.sameOrigin) {
-        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+        return refusal({ error: "Cross-site requests are not allowed." }, { status: 403 });
       }
       const asked = await askedMember(io);
       if (asked instanceof Response) return asked;
@@ -236,13 +243,13 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       const started = await asked.port.start(asked.personId, io.widgetId);
       if ("url" in started) return { open: started.url };
       if ("linked" in started) return { answer: LINKED_ANSWER };
-      return Response.json({ error: started.error }, { status: started.status });
+      return refusal({ error: started.error }, { status: started.status });
     },
     check: async (_context, io) => {
       const asked = await askedMember(io);
       if (asked instanceof Response) return asked;
       if (await asked.port.linked(asked.personId)) return { answer: LINKED_ANSWER };
-      return Response.json(
+      return refusal(
         { error: "Your GitHub account isn't linked yet. Finish on GitHub, then try again." },
         { status: 409 },
       );
@@ -255,7 +262,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     never: async (_context, io) => {
       // Never is kept, as Settings → Team's switch is.
       if (!io.sameOrigin) {
-        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+        return refusal({ error: "Cross-site requests are not allowed." }, { status: 403 });
       }
       const asked = await unlinkedMember(io);
       if (asked instanceof Response) return asked;
@@ -267,12 +274,12 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
   [LOCATION_CARD_ID]: {
     [SHARE_LOCATION_EVENT]: async (context, io) => {
       const shared = sharedLocationAnswer(context);
-      if (!shared) return Response.json({ error: "No location was sent." }, { status: 400 });
+      if (!shared) return refusal({ error: "No location was sent." }, { status: 400 });
       // Only a press shares. A client built when cards could share by
       // themselves may still send one; it records nothing, and the client
       // shows Share and Not now.
       if (context.auto === true) {
-        return Response.json({ error: "Only a press shares a location." }, { status: 409 });
+        return refusal({ error: "Only a press shares a location." }, { status: 409 });
       }
       // A share is the location of whoever pressed it.
       const email = await io.memberEmail();
@@ -289,13 +296,10 @@ async function askedMember(
 ): Promise<{ port: CommitCreditCardPort; personId: string } | Response> {
   const personId = typeof io.props.personId === "string" ? io.props.personId : "";
   if (!io.commitCredit) {
-    return Response.json({ error: "Link GitHub in Settings → Team." }, { status: 409 });
+    return refusal({ error: "Link GitHub in Settings → Team." }, { status: 409 });
   }
   if (!personId || (await io.commitCredit.presser()) !== personId) {
-    return Response.json(
-      { error: "Only the person this card asks can answer it." },
-      { status: 403 },
-    );
+    return refusal({ error: "Only the person this card asks can answer it." }, { status: 403 });
   }
   return { port: io.commitCredit, personId };
 }
@@ -309,7 +313,7 @@ async function unlinkedMember(
   const asked = await askedMember(io);
   if (asked instanceof Response) return asked;
   if (await asked.port.linked(asked.personId)) {
-    return Response.json(
+    return refusal(
       {
         error:
           "Your GitHub account is linked, so commits carry your name. Press Link GitHub to go on, or change it in Settings → Team.",
@@ -630,7 +634,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     // Two clients can press the same card at once: the first answer wins,
     // and the other is refused until the chat has stored the first.
     if (answering.has(widgetId)) {
-      return Response.json({ error: "This card was already answered" }, { status: 400 });
+      return refusal({ error: "This card was already answered" }, { status: 400 });
     }
     answering.add(widgetId);
     const turn = isObject(turnFields) ? turnFields : {};
