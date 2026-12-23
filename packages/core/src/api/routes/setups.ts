@@ -19,8 +19,13 @@ import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
-import { ADDED_SERVICE_GRANT, alreadyConnectedAs } from "../../connections/added-services.js";
-import { startConnectionSetup } from "../../connections/index.js";
+import {
+  type SetupStartDeps,
+  type SetupStarter,
+  type SetupStartOutcome,
+  startAddedServiceSetup,
+  startConnectionSetup,
+} from "../../connections/index.js";
 import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
@@ -51,62 +56,67 @@ export async function requestRomeCloudAccount(): Promise<string | undefined> {
   return actor?.kind === "visitor" || actor?.kind === "guardian" ? actor.accountId : undefined;
 }
 
-/**
- * Who is starting a connect and from which chat, for what Rome posts once it
- * is connected. A client names the chat its connect card is in; Rome checks
- * it is that person's when it posts.
- */
-async function originOf(chatId: unknown): Promise<{ owner: string | null; fromChat?: string }> {
-  return {
-    owner: await currentChatOwner().catch(() => null),
-    ...(typeof chatId === "string" && chatId.trim() ? { fromChat: chatId.trim() } : {}),
-  };
-}
-
 /** What a client sends to start a setup. */
 interface StartBody {
   force?: unknown;
-  /** The new address of a service added by its address, for a reconnect that
-   *  changes it. It can hold a key, so no answer repeats it. */
+  /** The address of a service to add, or the new one of a service a reconnect
+   *  moves. It can hold a key, so no answer repeats it. */
   address?: unknown;
   returnOrigin?: unknown;
   chatId?: unknown;
 }
 
-/** The address a start names, where it names one. */
-const addressIn = ({ address }: StartBody) =>
-  address === undefined ? {} : { address: typeof address === "string" ? address : "" };
+const startBody = (c: Context) => c.req.json<StartBody>().catch((): StartBody => ({}));
+
+const addressIn = ({ address }: StartBody) => (typeof address === "string" ? address : "");
+
+/** The person this request runs for, as who starts a setup. A client names the
+ *  chat its connect card is in; Rome checks it is that person's when it posts. */
+async function starterOf(c: Context, { returnOrigin, chatId }: StartBody): Promise<SetupStarter> {
+  return {
+    startedBy: await requestRomeCloudAccount(),
+    returnOrigin: returnOriginOf(c.req.header("origin"), returnOrigin),
+    owner: await currentChatOwner().catch(() => null),
+    ...(typeof chatId === "string" && chatId.trim() ? { fromChat: chatId.trim() } : {}),
+  };
+}
+
+function answerStart(c: Context, outcome: SetupStartOutcome): Response {
+  if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
+  c.header("Cache-Control", "no-store");
+  return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+}
+
+/** What a start works with on this Rome. */
+export const setupStartDeps = (deps: ApiDeps): SetupStartDeps => ({
+  registry: requireConnectionRegistry(deps),
+  manager: requireSetupManager(deps),
+  offered: kindOffered,
+  addByUrlOffered: remoteMcpOffered,
+  addedServices: deps.addedServices,
+});
 
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
-  // Start or re-attach a setup for one grant.
+  const start = async (c: Context, idOrKind: string, grant: string) => {
+    const body = await startBody(c);
+    const outcome = await startConnectionSetup(setupStartDeps(deps), {
+      ...(await starterOf(c, body)),
+      idOrKind,
+      grant,
+      force: body.force === true,
+      ...(body.address === undefined ? {} : { address: addressIn(body) }),
+    });
+    return answerStart(c, outcome);
+  };
+
+  // Start or re-attach a setup for one grant. `force` cancels the live one and
+  // starts over.
   app.post("/connections/:id/grants/:name/setup", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
-    const body = await c.req.json<StartBody>().catch((): StartBody => ({}));
-    const startedBy = await requestRomeCloudAccount();
-    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
-    const outcome = await startConnectionSetup(
-      {
-        registry: requireConnectionRegistry(deps),
-        manager: requireSetupManager(deps),
-        offered: kindOffered,
-        ...(deps.addedServices ? { addedServices: deps.addedServices } : {}),
-      },
-      {
-        idOrKind: c.req.param("id"),
-        grant: c.req.param("name"),
-        force: body.force === true,
-        ...addressIn(body),
-        ...(startedBy ? { startedBy } : {}),
-        ...(returnOrigin ? { returnOrigin } : {}),
-        ...(await originOf(body.chatId)),
-      },
-    );
-    if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
-    c.header("Cache-Control", "no-store");
-    return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+    return start(c, c.req.param("id"), c.req.param("name"));
   });
 
   // Connect what `GET /api/connections` lists: a kind, for a new connection,
@@ -137,30 +147,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         state: { status: "awaiting-redirect", url: link.connectUrl },
       });
     }
-    const body = await c.req.json<StartBody>().catch((): StartBody => ({}));
-    const startedBy = await requestRomeCloudAccount();
-    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
-    const outcome = await startConnectionSetup(
-      {
-        registry,
-        manager: requireSetupManager(deps),
-        offered: kindOffered,
-        ...(deps.addedServices ? { addedServices: deps.addedServices } : {}),
-      },
-      {
-        ...(await originOf(body.chatId)),
-        idOrKind,
-        grant: descriptor.grant,
-        // Cancels the live setup and starts over, as the grant's setup route does.
-        force: body.force === true,
-        ...addressIn(body),
-        ...(startedBy ? { startedBy } : {}),
-        ...(returnOrigin ? { returnOrigin } : {}),
-      },
-    );
-    if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
-    c.header("Cache-Control", "no-store");
-    return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+    return start(c, idOrKind, descriptor.grant);
   });
 
   // Connect a service by its address, for a new connection. The address may hold
@@ -168,42 +155,12 @@ export function setupsRoutes(deps: ApiDeps): Hono {
   app.post("/connections/added", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
-    if (!deps.addedServices || !(await remoteMcpOffered()))
-      return c.json({ error: "Unknown connection." }, 404);
-    const body = await c.req
-      .json<{ address?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
-      .catch(() => ({}) as { address?: unknown; returnOrigin?: unknown; chatId?: unknown });
-    const startedBy = await requestRomeCloudAccount();
-    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
-    const origin = await originOf(body.chatId);
-    const prepared = deps.addedServices.prepare(
-      typeof body.address === "string" ? body.address : "",
-    );
-    if (prepared.status === "not_an_address") return c.json({ error: prepared.message }, 400);
-    if (prepared.status === "already_added") {
-      return c.json({ error: alreadyConnectedAs(prepared.name) }, 409);
-    }
-    try {
-      const outcome = await startConnectionSetup(
-        {
-          registry: requireConnectionRegistry(deps),
-          manager: requireSetupManager(deps),
-          offered: kindOffered,
-        },
-        {
-          idOrKind: prepared.id,
-          grant: ADDED_SERVICE_GRANT,
-          ...(startedBy ? { startedBy } : {}),
-          ...(returnOrigin ? { returnOrigin } : {}),
-          ...origin,
-        },
-      );
-      if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
-      c.header("Cache-Control", "no-store");
-      return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
-    } finally {
-      prepared.release();
-    }
+    const body = await startBody(c);
+    const outcome = await startAddedServiceSetup(setupStartDeps(deps), {
+      ...(await starterOf(c, body)),
+      address: addressIn(body),
+    });
+    return answerStart(c, outcome);
   });
 
   // Poll a setup's current state.
