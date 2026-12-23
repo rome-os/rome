@@ -1115,7 +1115,6 @@
     "pathOnDevice": "{{path}} on {{device}}",
     "loadFailed": "Couldn't load the settings.",
     "memory": "Memory",
-    "noMemory": "Nothing saved for this chat yet. Tell Rome in the chat what to remember.",
     "readOnly": "These settings can't be changed from here.",
     "ownerName": "Owner: {{owner}}"
   },

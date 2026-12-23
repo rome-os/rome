@@ -32,6 +32,7 @@ import {
   type ToolTasksHost,
 } from "@/pages/free/tool-tasks";
 import { ThemeProvider } from "@/hooks/use-theme";
+import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
 import { Chat } from "./Chat";
 import { cacheChatMessages } from "./chat-message-cache";
 import enChat from "@/i18n/locales/en/chat.json";
@@ -59,6 +60,7 @@ import {
   pinSession,
   postSessionTurn,
   renameSession,
+  updateSessionModel,
 } from "@/lib/chat-api";
 
 let agentRoleLabel = enChat.roles.agent;
@@ -596,6 +598,7 @@ rs.mock("@/lib/chat-api", () => {
       devices: [],
     }),
     pinSession: rs.fn().mockResolvedValue(undefined),
+    updateSessionModel: rs.fn(chatApiModule.updateSessionModel),
     interruptTurn: rs.fn(),
     listSessionMessages,
     // A server with no reply chains to open, unless a test says otherwise.
@@ -3880,6 +3883,44 @@ describe("Chat Concierge empty state", () => {
     );
     await waitFor(() => expect(dot()).toBeTruthy());
     expect(document.querySelector("[data-quick-tasks-dot]")).toBeNull();
+  });
+
+  it("says a failed pick in a chat on a connection, and shows where it is kept again", async () => {
+    const user = userEvent.setup();
+    // Rome chose a ChatGPT model, and the chat is held on Claude: it runs none of the rows.
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "plans",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      largeModelSelection: LARGE_MODEL_OPTIONS.find((option) => option.id.startsWith("openai/"))!
+        .id,
+      pinnedModel: { by: "kept", providerId: "anthropic", selection: null, model: null },
+      refreshModels,
+    });
+    let fail!: () => void;
+    rs.mocked(updateSessionModel).mockReturnValueOnce(
+      new Promise((_, reject) => (fail = () => reject(new Error("offline")))),
+    );
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    const dot = () => document.querySelector("[data-quick-model-dot]");
+    await user.click(await screen.findByText("pinnedHint.kept"));
+    const auto = await screen.findByRole("option", { name: /modelSelector.options.auto/ });
+    expect(document.querySelector("[role=option] .lucide-check")).toBeNull();
+    await user.click(auto);
+    expect(updateSessionModel).toHaveBeenCalledWith("channel-1", "auto");
+    await waitFor(() => expect(dot()).toBeNull());
+    await act(async () => fail());
+    expect(screen.getByText("pinnedHint.kept")).toBeTruthy();
+    expect(dot()).toBeTruthy();
+    expect(toast.error).toHaveBeenCalledWith("modelSelector.saveFailed");
+    expect(refreshModels).toHaveBeenCalled();
   });
 
   it("pins and unpins a topic chat from the header's ⋯ menu, and offers no pin in the main chat", async () => {

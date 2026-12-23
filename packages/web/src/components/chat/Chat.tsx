@@ -698,7 +698,6 @@ export function Chat({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   // The header's Rename asks for the new name in a dialog.
   const [renameOpen, setRenameOpen] = useState(false);
-  // A topic chat's Settings edit its name and working folders.
   // Reactions live events changed since the messages loaded. A
   // reconnect reloads the messages, which then say how each stands.
   const [liveReactions, setLiveReactions] = useState<LiveReactions>(new Map());
@@ -778,7 +777,6 @@ export function Chat({
     (next: string) => {
       if (!mainSessionId) return;
       const sessionId = mainSessionId;
-      const previous = chatModelValue;
       setPickedModel({ sessionId, value: next });
       // The saved chat says whether the pick pinned it, or Auto let it follow.
       // Once it is applied, the pick stops overriding it, so a later change,
@@ -796,12 +794,17 @@ export function Chat({
         },
         () => {
           if (pick !== pickGeneration.current) return;
-          setPickedModel({ sessionId, value: previous });
-          setStreamError(t("modelSelector.saveFailed"));
+          // What the chat stores shows again, a provider it is kept on too. It is
+          // read once more, as an earlier pick may be stored and its answer ignored.
+          setPickedModel((current) => (current?.sessionId === sessionId ? null : current));
+          void refreshModels();
+          // A chat on a connection has no composer to show the error in.
+          if (onConnection) toast.error(t("modelSelector.saveFailed"));
+          else setStreamError(t("modelSelector.saveFailed"));
         },
       );
     },
-    [mainSessionId, chatModelValue, t, applySession],
+    [mainSessionId, onConnection, t, applySession, refreshModels],
   );
   // The open chat's own effort, when it stores one, as a task chat stores its
   // depth's: every turn runs at it, so the menu shows it and takes no pick.
@@ -3290,7 +3293,9 @@ export function Chat({
                 autoModel,
                 // A pick not answered yet, such as Auto, already replaces it.
                 keptOn:
-                  shownPin?.by === "kept" && pickedModel?.sessionId !== mainSessionId
+                  shownPin?.by === "kept" &&
+                  shownPin.selection === null &&
+                  pickedModel?.sessionId !== mainSessionId
                     ? pinnedHintText(shownPin, t)
                     : undefined,
               }

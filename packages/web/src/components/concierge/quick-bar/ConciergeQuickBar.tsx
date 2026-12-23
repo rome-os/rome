@@ -22,7 +22,11 @@ export interface ConciergeQuickBarProps {
     value: string;
     onChange: (next: string) => void;
     autoModel?: string | null;
-    /** Where a chat kept off the default provider runs, such as "On ChatGPT". */
+    /**
+     * Where a chat kept off the default provider with no model of its own runs,
+     * such as "On ChatGPT". It shows in place of `value`, which may name a
+     * model stored for another provider.
+     */
     keptOn?: string;
   };
   /** Whether a task chat needs its owner. */
@@ -281,9 +285,9 @@ function ModelChip({
   const autoModelName = useAutoModelName(model);
   const option = LARGE_MODEL_OPTIONS.find((candidate) => candidate.id === model.value);
   const auto = model.value === DEFAULT_LARGE_MODEL_SELECTION;
-  // Kept on a provider with no model of its own, the chat stores no pick, so no
-  // row is checked, and Auto takes it back to the default as from any pick.
-  const kept = auto ? model.keptOn : undefined;
+  // Kept on a provider with no model of its own, the chat runs none of the rows,
+  // so none is checked, and Auto takes it back to the default as from any pick.
+  const kept = model.keptOn;
   const offDefault = !auto || kept !== undefined;
   const picked = option ? modelOptionLabel(option, t("modelSelector.options.auto")) : model.value;
   // On Auto the chip names the model that runs, and says it is Auto's choice where there is room.

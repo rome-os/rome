@@ -1115,7 +1115,6 @@
     "pathOnDevice": "{{device}} 上的 {{path}}",
     "loadFailed": "无法加载设置。",
     "memory": "记忆",
-    "noMemory": "这个对话还没有记下内容。在对话里告诉 Rome 要记住什么。",
     "readOnly": "这里不能修改这些设置。",
     "ownerName": "所有者：{{owner}}"
   },

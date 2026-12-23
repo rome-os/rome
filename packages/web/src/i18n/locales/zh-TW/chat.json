@@ -1115,7 +1115,6 @@
     "pathOnDevice": "{{device}} 上的 {{path}}",
     "loadFailed": "無法載入設定。",
     "memory": "記憶",
-    "noMemory": "這個對話還沒有記下內容。在對話裡告訴 Rome 要記住什麼。",
     "readOnly": "這裡不能修改這些設定。",
     "ownerName": "所有者：{{owner}}"
   },

@@ -17,14 +17,7 @@ import type {
 } from "@/components/chat/ChatComposer";
 import { useSettings } from "@/hooks/use-settings";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
-import {
-  COMMON_LARGE_MODEL_IDS,
-  DEFAULT_LARGE_MODEL_SELECTION,
-  DEFAULT_PROJECT_NAME,
-  DEFAULT_REASONING_EFFORT,
-  LARGE_MODEL_OPTIONS,
-  runnableLargeModelOptions,
-} from "@/lib/chat-constants";
+import { DEFAULT_PROJECT_NAME, DEFAULT_REASONING_EFFORT } from "@/lib/chat-constants";
 import { isReasoningEffort } from "@/lib/chat-helpers";
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
@@ -91,7 +84,7 @@ export interface ConciergeComposerProps {
    */
   voiceControlsHidden?: boolean;
   /**
-   * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
+   * A box for plain text only, as a visitor chat's: no `+`, files, `/`
    * skills or voice conversation. Dictation stays, where the person may use it.
    */
   textOnly?: boolean;
@@ -105,7 +98,7 @@ export interface ConciergeComposerProps {
  * The Concierge chat's composer: one line of text between a `+` and Send,
  * which shows once there is something to send. While the field is empty its
  * place starts a voice conversation.
- * The `+` menu holds file upload. The chat's model is in the quick bar below.
+ * The `+` opens the file picker. The chat's model is in the quick bar below.
  * It sends what `ChatComposer` sends, so the
  * chat posts its turns the same way.
  */
