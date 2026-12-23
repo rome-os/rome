@@ -37,7 +37,6 @@ it.each<Record<string, string>>([
   { Expect: "100-continue" },
   { "Transfer-Encoding": "chunked" },
   { "bad name": "x" },
-  { "Content-Length": "999" },
 ])("a header fetch refuses was never sent: %o", async (headers) => {
   const error = await outcome({ path: "/", method: "POST", body: {}, headers });
   expect(error).toMatchObject({ _tag: "NotSent", cause: expect.any(Error) });
@@ -93,10 +92,27 @@ it("tells calls that run at once apart", async () => {
   ]);
 });
 
+it.each(["1", "999"])("a caller's Content-Length of %s is counted again", async (length) => {
+  const body = { title: "你好" };
+  let got = "";
+  server.removeAllListeners("request");
+  server.on("request", (request, response) => {
+    request.on("data", (chunk) => (got += chunk));
+    request.on("end", () => response.end());
+  });
+  const headers = { "Content-Length": length };
+  await Effect.runPromise(send({ path: "/", method: "POST", body, headers }));
+  expect(JSON.parse(got)).toEqual(body);
+});
+
 it("a request whose redirect leads nowhere may have run", async () => {
+  const gone = createSocketServer();
+  await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
+  const { port } = gone.address() as AddressInfo;
+  await new Promise((resolve) => gone.close(resolve));
   server.removeAllListeners("request");
   server.on("request", (_request, response) =>
-    response.writeHead(307, { Location: "https://127.0.0.1:9/" }).end(),
+    response.writeHead(307, { Location: `http://127.0.0.1:${port}/` }).end(),
   );
   expect((await outcome({ path: "/", method: "POST", body: {} }))._tag).toBe("NoAnswer");
 });
