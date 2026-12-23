@@ -566,6 +566,7 @@ enum MarkdownParser {
         for run in result.runs {
             if run.link != nil {
                 result[run.range].foregroundColor = Palette.primaryText
+                if SharedColors.underlinesLinks { result[run.range].underlineStyle = Text.LineStyle.single }
             }
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
                 result[run.range].backgroundColor = Palette.fill

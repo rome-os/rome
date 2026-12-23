@@ -28,6 +28,15 @@ struct SharedColorsTests {
         }
     }
 
+    /// Slate's links are the text's own black or white, so a line marks them.
+    @Test func onlySlateUnderlinesLinks() throws {
+        for theme in SharedColors.themes {
+            let link = try #require(theme.pair("primaryText"))
+            #expect(link.light.isGray == (theme.id == "slate"), "\(theme.id)")
+            #expect(link.dark.isGray == (theme.id == "slate"), "\(theme.id)")
+        }
+    }
+
     @Test func aColorFollowsLightAndDark() {
         let glass = UIColor(Palette.glass)
         #expect(rgba(glass, .light) == [255, 255, 255, 78])

@@ -17,6 +17,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import cc.romeos.mobile.R
 import cc.romeos.mobile.settings.ColorTheme
 
@@ -164,6 +166,10 @@ class StatusColors(
 
 /** The status hues of the theme on screen, light or dark. */
 val LocalStatusColors = staticCompositionLocalOf<StatusColors> { error("Status colors are read inside RomeTheme") }
+
+/** A link in [color], underlined where that has no hue: Slate's links are the text's own black or white. */
+internal fun linkStyle(color: Color) =
+    SpanStyle(color = color, textDecoration = if (color.red == color.green && color.green == color.blue) TextDecoration.Underline else null)
 
 /** Material 3 Expressive with Rome's colors, in the theme Settings keeps: its components' current shapes and its springier motion. */
 @Composable

@@ -3,8 +3,10 @@ package cc.romeos.mobile.settings
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextDecoration
 import cc.romeos.mobile.R
 import cc.romeos.mobile.ui.RomeColors
+import cc.romeos.mobile.ui.linkStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -54,6 +56,8 @@ class ColorThemeTest {
                 assertTrue(at, contrast(scheme.onBackground, scheme.background) >= 7)
                 assertTrue(at, contrast(scheme.onSurfaceVariant, scheme.background) >= 4.5)
                 assertTrue(at, contrast(scheme.tertiary, scheme.background) >= link)
+                // Slate's links are the text's own black or white, so a line marks them.
+                assertEquals(at, if (theme.id == "slate") TextDecoration.Underline else null, linkStyle(scheme.tertiary).textDecoration)
             }
         }
     }

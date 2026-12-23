@@ -29,6 +29,9 @@ enum SharedColors {
             hex = value
         }
 
+        /// Black, white or a gray: no hue.
+        var isGray: Bool { hex >> 16 == (hex >> 8) & 0xFF && hex >> 16 == hex & 0xFF }
+
         var uiColor: UIColor {
             UIColor(
                 red: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -77,6 +80,10 @@ enum SharedColors {
     /// theme reaches. A view that reads it draws again when it changes.
     static var themeID: String { shown.colors.id }
 
+    /// Whether links need a line under them: Slate's are the text's own black
+    /// or white, so color alone does not mark them.
+    static var underlinesLinks: Bool { shown.colors.underlinesLinks }
+
     /// Draws every color in `theme` from now on.
     static func show(_ theme: Theme) {
         shown.colors = Shades(theme: theme)
@@ -93,11 +100,13 @@ enum SharedColors {
     /// Every color of one theme, made once: the text of a chat reads several for each row.
     private struct Shades: Sendable {
         let id: String
+        let underlinesLinks: Bool
         let named: [String: Color]
         let shades: [String: (light: UIColor, dark: UIColor)]
 
         init(theme: Theme?) {
             id = theme?.id ?? "ember"
+            underlinesLinks = theme?.pair("primaryText")?.light.isGray ?? false
             shades = all.reduce(into: [:]) { shades, entry in
                 let pair = theme?.colors[entry.key] ?? entry.value
                 shades[entry.key] = (pair.light.uiColor, pair.dark.uiColor)

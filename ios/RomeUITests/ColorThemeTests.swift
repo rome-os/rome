@@ -41,7 +41,7 @@ final class ColorThemeTests: XCTestCase {
         return app
     }
 
-    /// Picks the theme in Settings, then closes Settings.
+    /// Picks the theme in Settings, then closes Settings and the drawer it opened from.
     @MainActor
     private func pick(_ name: String, in app: XCUIApplication) {
         let settings = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "settings")).firstMatch
@@ -63,6 +63,15 @@ final class ColorThemeTests: XCTestCase {
         keep(app.screenshot(), "settings in \(name)")
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(theme.waitForNonExistence(timeout: 10), "Settings did not close")
+        let window = app.windows.firstMatch
+        func drawerShown() -> Bool { settings.exists && window.frame.contains(CGPoint(x: settings.frame.midX, y: settings.frame.midY)) }
+        let deadline = Date().addingTimeInterval(20)
+        while drawerShown(), Date() < deadline {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertFalse(drawerShown(), "the drawer did not close")
     }
 
     /// How many pixels on screen have each theme's accent.
