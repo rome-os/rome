@@ -34,6 +34,7 @@ export const slackCase: ServiceCase = {
   },
   secondPrefix: "slack-rome-second",
   call: { tool: "send_message", args: { channel: "C1", text: "hi" } },
+  connectWith: "settings",
   answers: () => Response.json({ ok: true, ts: "1700000000.000100" }),
   refusesSignIn: () => Response.json({ ok: false, error: "token_revoked" }),
   isFrom: ({ url, headers }, which) =>

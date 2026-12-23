@@ -35,7 +35,10 @@ function open(slack: Slack, material: Record<string, string> = MATERIAL) {
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
   });
-  const session = service!.open({ profile: {} }, { material, expiresAt: "never" });
+  const session = service!.open(
+    { connectionId: "c1", profile: {} },
+    { material, expiresAt: "never" },
+  );
   return { asked, session };
 }
 

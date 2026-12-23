@@ -32,7 +32,6 @@ import {
   disconnectConnection,
   type SetupManager,
 } from "../../connections/index.js";
-import { actStatusOf } from "../../connections/acts-with-grant.js";
 import {
   type GithubAppInstall,
   githubAppSettings,
@@ -73,17 +72,11 @@ import {
  *  nothing itself: the Concierge's list overlays what a provider watches. */
 export type WireCapabilities = Record<Capability | "watch", CapabilityStatus>;
 
-function wireCapabilities(
-  status: Record<Capability, CapabilityStatus>,
-  descriptor: ConnectionDescriptor | null | undefined,
-  grants: Record<GrantName, GrantState>,
-): WireCapabilities {
-  return {
-    ...status,
-    act: actStatusOf(descriptor, status.act, grants),
-    watch: { state: "unsupported" },
-  };
-}
+const wireCapabilities = (status: Record<Capability, CapabilityStatus>): WireCapabilities => ({
+  ...status,
+  watch: { state: "unsupported" },
+});
+
 /** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
 type SetupLookup = (idOrKind: string, grant: string) => string | null;
 
@@ -301,11 +294,7 @@ function buildConnectionView(
     state: conn.state(),
     grants,
     display,
-    capabilities: wireCapabilities(
-      conn.status(),
-      registry.getDescriptor(conn.connectionKind),
-      grants,
-    ),
+    capabilities: wireCapabilities(conn.status()),
     connect: connectHint(
       registry.getDescriptor(conn.connectionKind) ?? null,
       conn.connectionKind,
@@ -381,11 +370,10 @@ function placeholderView(
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
-  const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
-    const cap = descriptor.capabilities[kind];
-    if (!cap) return { state: "unsupported" };
-    return { state: "needs-auth", missingGrants: [descriptor.grant] };
-  };
+  const capStatus = (declared: unknown): CapabilityStatus =>
+    declared
+      ? { state: "needs-auth", missingGrants: [descriptor.grant] }
+      : { state: "unsupported" };
 
   return {
     id: null,
@@ -395,14 +383,10 @@ function placeholderView(
     state: null,
     grants,
     display,
-    capabilities: wireCapabilities(
-      {
-        chat: capStatus("talker"),
-        act: capStatus("actor"),
-      },
-      descriptor,
-      grants,
-    ),
+    capabilities: wireCapabilities({
+      chat: capStatus(descriptor.capabilities.talker),
+      act: capStatus(descriptor.service ?? descriptor.capabilities.actor),
+    }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),

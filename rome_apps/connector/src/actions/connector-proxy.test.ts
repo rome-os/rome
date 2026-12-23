@@ -286,16 +286,6 @@ describe("connector_proxy response mapping", () => {
     expect(runAction).not.toHaveBeenCalled();
   });
 
-  it("routes Slack with no Slack app connected to Settings, not connector_connect", async () => {
-    // Slack goes through Rome's own Slack app, never Composio, so the agent is
-    // pointed at Settings → Connections, never asked to run connector_connect.
-    const result = await run({ toolkit: "slack", path: "/api/auth.test", method: "POST" });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/settings/i);
-    expect(result.error).not.toMatch(/connector_connect/);
-  });
-
   it("refuses an off-provider host for Slack before asking the Slack app", async () => {
     const result = await run({
       toolkit: "slack",
