@@ -279,7 +279,8 @@
     "noTrace": "No execution was recorded for this run.",
     "whatItRuns": "What it runs",
     "action": "Action",
-    "account": "Account"
+    "account": "Account",
+    "device": "Device"
   },
   "paused": {
     "hidden_one": "{{count}} paused routine hidden",
