@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { MemoryRouter } from "react-router-dom";
 import type { ConciergeChatSettings } from "@rome/api-types/concierge";
 import type { TaskListGroup, TaskListTaskItem } from "@rome/api-types/task-list";
+import { ThemeProvider } from "@/hooks/use-theme";
 import i18n from "@/i18n";
 import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
 import { modelOptionLabel } from "@/lib/model-options";
@@ -87,9 +88,11 @@ const show = (over: Partial<ConciergeQuickBarProps> = {}) => {
   };
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ConciergeQuickBar {...props} />
-      </MemoryRouter>
+      <ThemeProvider>
+        <MemoryRouter>
+          <ConciergeQuickBar {...props} />
+        </MemoryRouter>
+      </ThemeProvider>
     </QueryClientProvider>,
   );
   return props;
@@ -181,17 +184,110 @@ describe("ConciergeQuickBar", () => {
     expect(document.querySelector("[data-quick-tasks-dot]")).toBeNull();
   });
 
-  it("shows the chat's memory in its own layer, and leads to the page that edits it", async () => {
-    const user = userEvent.setup();
-    show();
-    await openChat(user);
-    expect(screen.queryByText("Use metric units")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Memory" }));
-    expect(await screen.findByText("Use metric units")).toBeTruthy();
-    const edit = screen.getByRole("link", { name: "Edit in Memory" });
-    expect(edit.getAttribute("href")).toBe("/memory/chats/topic-1.md");
-    await user.click(edit);
-    expect(screen.queryByText("Use metric units")).toBeNull();
+  describe("memory", () => {
+    let puts: { path: string; content: string }[];
+    let answer: () => Promise<Response>;
+    beforeEach(() => {
+      puts = [];
+      answer = async () => Response.json({ success: true });
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        puts.push(JSON.parse(String(init?.body)));
+        return answer();
+      });
+    });
+    afterEach(() => {
+      rs.mocked(globalThis.fetch).mockRestore();
+    });
+    const holds = (content: string) =>
+      rs
+        .mocked(getChatSettings)
+        .mockResolvedValue(settings({ memory: { path: "memory/chats/topic-1.md", content } }));
+    const openMemory = (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(screen.getByRole("button", { name: "Memory" }));
+    const editor = () => screen.findByRole("textbox", { name: "Memory" });
+
+    it("shows the memory without its title line, and links to its page", async () => {
+      const user = userEvent.setup();
+      holds("# Kyoto trip\n\nUse metric units");
+      show();
+      await openMemory(user);
+      expect(await screen.findByText("Use metric units")).toBeTruthy();
+      expect(screen.queryByText(/Kyoto trip/)).toBeNull();
+      const page = screen.getByRole("link", { name: "Open in Memory" });
+      expect(page.getAttribute("href")).toBe("/memory/chats/topic-1.md");
+      await user.click(page);
+      expect(screen.queryByText("Use metric units")).toBeNull();
+    });
+
+    it("edits the file as it is when Edit is pressed, and keeps its title line", async () => {
+      const user = userEvent.setup();
+      holds("# Kyoto trip\n\nOld");
+      show();
+      await openMemory(user);
+      await screen.findByText("Old");
+      holds("# Kyoto trip\n\nNew");
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      const field = (await editor()) as HTMLTextAreaElement;
+      expect(field.value).toBe("New");
+      expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+      await user.type(field, " and more");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("New and more")).toBeTruthy();
+      expect(screen.getByText("Saved")).toBeTruthy();
+      expect(puts).toEqual([
+        {
+          path: "memory/chats/topic-1.md",
+          content: "# Kyoto trip\n\nNew and more\n",
+          commit: false,
+        },
+      ]);
+    });
+
+    it("writes the first note of an empty memory, titled with the chat's name", async () => {
+      const user = userEvent.setup();
+      holds("");
+      show();
+      await openMemory(user);
+      await user.click(await screen.findByRole("button", { name: "Write the first note" }));
+      await user.type(await editor(), "Ask first");
+      await user.keyboard("{Control>}{Enter}{/Control}");
+      expect(await screen.findByText("Ask first")).toBeTruthy();
+      expect(puts[0]?.content).toBe(`# ${settings().name}\n\nAsk first\n`);
+    });
+
+    it("opens again on unsaved text, and Cancel drops it", async () => {
+      const user = userEvent.setup();
+      show();
+      await openMemory(user);
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(await editor(), " always");
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await openMemory(user);
+      expect(((await editor()) as HTMLTextAreaElement).value).toBe("Use metric units always");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText("Use metric units")).toBeTruthy();
+      await openMemory(user);
+      await openMemory(user);
+      expect(await screen.findByText("Use metric units")).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(puts).toEqual([]);
+    });
+
+    it("keeps what was typed when the save fails", async () => {
+      const user = userEvent.setup();
+      answer = async () => new Response(null, { status: 500 });
+      show();
+      await openMemory(user);
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(await editor(), "!");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect((await screen.findByRole("alert")).textContent).toBe("Failed to save the memory");
+      expect(((await editor()) as HTMLTextAreaElement).value).toBe("Use metric units!");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+    });
   });
 
   it("picks a model by keyboard with no search field, from the whole list too", async () => {
