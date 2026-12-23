@@ -2,6 +2,7 @@
 // carries them, on a Rome Node whose devices are the test's.
 
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
+import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { deviceConnections } from "../db/schema/devices.js";
@@ -129,15 +130,31 @@ it("asks which of several devices, once, and never picks one later", async () =>
     expect(await saved(each)).toEqual({ actionName: DRAW, account: null, args: {} });
 });
 
+const silence = (device: TestDevice) =>
+  testDb.db
+    .update(deviceConnections)
+    .set({ lastSeenAt: Date.now() - 8 * 24 * 60 * 60 * 1000 })
+    .where(eq(deviceConnections.deviceId, device.id));
+
 it("asks before it uses a device that has long been silent", async () => {
   const phone = node.signIn({ name: "Old phone" });
   report(phone);
-  const weekAgo = Date.now() - 8 * 24 * 60 * 60 * 1000;
-  await testDb.db.update(deviceConnections).set({ lastSeenAt: weekAgo });
+  await silence(phone);
   const id = await save("core:device_run", { operation: "sketch.draw" });
   await carry();
   expect(asked).toEqual([{ id, tool: "sketch.draw", names: ["Old phone"] }]);
   expect((await saved(id)).account).toBeNull();
+});
+
+it("gives a call the phone in use, beside a replaced one that never signed out", async () => {
+  const [old, phone] = [node.signIn({ name: "Old phone" }), node.signIn({ name: "New phone" })];
+  report(old);
+  await silence(old);
+  report(phone);
+  const id = await save("system:run_on_device", { operation: "sketch.draw" });
+  await carry();
+  expect((await saved(id)).account).toBe(phone.id);
+  expect(asked).toEqual([]);
 });
 
 it("asks when no device has the tool on, and carries the call though asking failed", async () => {

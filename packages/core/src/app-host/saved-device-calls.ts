@@ -31,10 +31,11 @@ interface DeviceCall {
 
 /**
  * @deprecated Rewrites every routine saved under an older name. One that names
- * no device gets the only device that has its tool on. With several, none, or
- * one long silent, it is left without one, so its runs do nothing, and `ask`
- * puts the choice to the guardian. No device is ever chosen for it later: it then has the new name.
- * When Rome cannot list the devices, such a routine waits for the next start.
+ * no device gets the only device that has its tool on and was heard from in the
+ * last week. With several or none, it is left without one, so its runs do
+ * nothing, and `ask` puts the choice to the guardian. No device is ever chosen
+ * for it later: it then has the new name. When Rome cannot list the devices,
+ * such a routine waits for the next start.
  * Call before the routine engine starts. Goes once no instance has such a routine.
  */
 export async function carrySavedDeviceCalls(deps: {
@@ -82,9 +83,12 @@ export async function carrySavedDeviceCalls(deps: {
   if (carried.length > 0) log.info("routines carried to the devices' own tools", { carried });
 }
 
-/** The older tools never chose a silent device, so none is chosen here. */
-const onlyOne = (devices: readonly Having[]): string | undefined =>
-  devices.length === 1 && !devices[0].silent ? devices[0].id : undefined;
+/** A lost or replaced phone never says goodbye, so a silent device does not
+ *  count. The older tools never chose one either. */
+function onlyOne(devices: readonly Having[]): string | undefined {
+  const heard = devices.filter(({ silent }) => !silent);
+  return heard.length === 1 ? heard[0].id : undefined;
+}
 
 /** Where each older name has the tool's arguments and the device's id. */
 const SLOTS = new Map([
