@@ -44,7 +44,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
   While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation, and no capability is rebuilt after its connection to the platform dropped. The next boot starts what the saved state needs.
 
-  A disconnect operation waits at most 5 s for the transports to stop, then tries up to three times, 1 and 2 s apart, each try waiting at most 6 s for the platform: 26 s in all, inside the 30 s the iOS and Android apps wait for a disconnect. A try that finds nothing left at the platform counts as done. When all three fail, the operation still ends, and the disconnect carries why the platform may still hold access.
+  A disconnect operation waits at most 5 s for the transports to stop, gives a service that sends events at most 3 s to end them, then tries up to three times, 1 and 2 s apart, each try waiting at most 6 s for the platform: 29 s in all, inside the 30 s the iOS and Android apps wait for a disconnect. A try that finds nothing left at the platform counts as done. When all three fail, the operation still ends, and the disconnect carries why the platform may still hold access.
 
   A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 
