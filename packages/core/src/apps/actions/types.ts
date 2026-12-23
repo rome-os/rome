@@ -26,7 +26,8 @@ export function decidesApprovalPerCall(action: Action): boolean {
   return (action as { [APPROVAL_PER_CALL]?: boolean })[APPROVAL_PER_CALL] === true;
 }
 
-/** An action on the account a call means. */
+/** An action on the account a call means. For a device's tool, the account is
+ *  the device's id. */
 export interface AccountAction extends Action {
   /** Kept with the call, wherever it is recorded, approved or run again. */
   readonly account?: string;
@@ -62,7 +63,7 @@ export function onAccount(action: Action, account?: string): AccountAction {
   const on = (action as { [ON_ACCOUNT]?: (account?: string) => AccountAction })[ON_ACCOUNT];
   if (on) return on(account);
   if (account === undefined) return action;
-  const refused = `${action.config.name} is not a tool of a connected service, so it takes no account. Call it again without one.`;
+  const refused = `${action.config.name} is not a tool of a connected service or a device, so it takes no account. Call it again without one.`;
   return {
     config: { ...action.config, requiresApproval: false },
     account,

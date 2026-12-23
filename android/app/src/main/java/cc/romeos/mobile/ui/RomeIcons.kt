@@ -25,6 +25,7 @@ object RomeIcons {
     val Audio @Composable get() = icon(R.drawable.ic_music_note)
     val CalendarClock @Composable get() = icon(R.drawable.ic_calendar_clock)
     val Camera @Composable get() = icon(R.drawable.ic_photo_camera)
+    val Brain @Composable get() = icon(R.drawable.ic_neurology)
     val Cancel @Composable get() = icon(R.drawable.ic_cancel)
     val Chat @Composable get() = icon(R.drawable.ic_chat_round)
     val ChatBubble @Composable get() = icon(R.drawable.ic_chat_bubble)

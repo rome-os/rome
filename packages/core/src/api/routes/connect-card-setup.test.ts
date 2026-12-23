@@ -20,7 +20,7 @@ import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { SetupManager } from "../../connections/setup/manager.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
-import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
 import { runWithSessionActor } from "../../access/session-actor.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";

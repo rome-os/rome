@@ -192,7 +192,8 @@ export interface ActionInvocation<TEvent extends ActionEvent = ActionEvent, TOut
 export interface RunActionOptions {
   /** The account a connected service's tool runs on, as Rome shows it, such as
    * `acme.myshopify.com` for `shopify:call`. May be left out while the service
-   * has one account. No other action takes it. */
+   * has one account. For a device's tool, such as `device:calendar.create`, it
+   * is the device's id, and always given. No other action takes it. */
   account?: string;
   detached?: false;
 }
@@ -1744,7 +1745,8 @@ export interface RoutineDraftSpec {
   trigger: ScheduleTrigger | EventBusTrigger | ManualTrigger;
   /** Action the routine fires. */
   actionName: string;
-  /** The account it runs on, when the action is a connected service's tool. */
+  /** The account it runs on, when the action is a connected service's tool, or
+   *  the device's id for a device's tool. */
   account?: string;
   /** Single argument object for the action. */
   args: Record<string, unknown>;
@@ -3253,7 +3255,8 @@ export interface Routine {
   enabled: boolean;
   trigger: Trigger;
   actionName: string;
-  /** The account it runs on, when the action is a connected service's tool. */
+  /** The account it runs on, when the action is a connected service's tool, or
+   *  the device's id for a device's tool. */
   account?: string;
   args: Record<string, unknown>;
   createdAt: Date;

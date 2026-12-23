@@ -59,7 +59,7 @@ export function actionResultOf({ content, structuredContent, isError }: ToolResu
 }
 
 /** A call's own arguments, without the payload a routine adds to every fire. */
-function ownArgs(args: Record<string, unknown>): Record<string, unknown> {
+export function ownArgs(args: Record<string, unknown>): Record<string, unknown> {
   const { __triggerPayload: _payload, ...own } = args;
   return own;
 }

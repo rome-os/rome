@@ -8,6 +8,7 @@ import {
   taskInputActor,
   admitTaskInput,
 } from "../webchat/task-input-actor.js";
+import type { Device } from "../devices/devices.js";
 import type { SessionToolContext } from "./session-tools.js";
 import { romeToolPorts } from "./rome-tool-ports.js";
 
@@ -55,7 +56,7 @@ function turn(overrides: Partial<TurnFacts> = {}): TurnFacts {
 function ports(
   sessionTools = rs.fn(async () => []),
   taskOwner?: (taskId: string) => Promise<string | null>,
-  deviceKinds?: () => { kind: string; label: string }[],
+  devices?: readonly Device[],
 ) {
   const run = rs.fn(async () => ({ status: "ok" as const, data: { routineId: "r1" } }));
   const engine = { run } as unknown as ActionEngine;
@@ -66,15 +67,15 @@ function ports(
     webchatRepo: { getSession } as never,
     ...(taskOwner ? { taskOwner } : {}),
     sessionTools,
-    ...(deviceKinds ? { deviceKinds } : {}),
+    ...(devices ? { devices: { described: async () => devices, now: async () => devices } } : {}),
   });
   return { ...built, run, getSession, provided: sessionTools };
 }
 
 describe("romeToolPorts actions", () => {
-  it("lists and permits only what the turn's agent may call, under any of its names", () => {
+  it("lists and permits only what the turn's agent may call, under any of its names", async () => {
     const { actions } = ports();
-    expect(actions.list(turn()).map((a) => a.name)).toEqual([
+    expect((await actions.list(turn())).map((a) => a.name)).toEqual([
       "system:send_message",
       "system:create_routine",
     ]);
@@ -82,12 +83,12 @@ describe("romeToolPorts actions", () => {
     expect(actions.permits(turn(), "secret")).toBe(false);
   });
 
-  it("finds an action the turn's agent may call under any of its names, and no other", () => {
+  it("finds an action the turn's agent may call under any of its names, and no other", async () => {
     const { actions } = ports();
-    expect(actions.find(turn(), "send")?.name).toBe("system:send_message");
-    expect(actions.find(turn(), "system:send_message")?.name).toBe("system:send_message");
-    expect(actions.find(turn(), "secret")).toBeUndefined();
-    expect(actions.find(turn(), "missing")).toBeUndefined();
+    expect((await actions.find(turn(), "send"))?.name).toBe("system:send_message");
+    expect((await actions.find(turn(), "system:send_message"))?.name).toBe("system:send_message");
+    expect(await actions.find(turn(), "secret")).toBeUndefined();
+    expect(await actions.find(turn(), "missing")).toBeUndefined();
   });
 
   it("runs a permitted action attributed to the turn, and refuses any other", async () => {
@@ -118,7 +119,7 @@ describe("romeToolPorts actions", () => {
       expect(await actions.run(turn({ actions: allowed }), "wiki:gone", {})).toMatchObject({
         error: "not connected",
       });
-    expect(actions.list(turn({ actions: ["*"] }))).toEqual([]);
+    expect(await actions.list(turn({ actions: ["*"] }))).toEqual([]);
     run.mockClear();
     for (const other of [
       turn(),
@@ -158,12 +159,13 @@ describe("romeToolPorts actions of a turn with limited tools (docs/design/access
       tier: () => tier,
       threadContext: () => ({ channel: "discord_app", threadId: "900", threadType: "group" }),
     });
-  const names = (tier: "team" | "community" | "event") => actions.list(at(tier)).map((a) => a.name);
+  const names = async (tier: "team" | "community" | "event") =>
+    (await actions.list(at(tier))).map((a) => a.name);
 
   it("calls only its tier's few actions", async () => {
-    expect(names("team")).toEqual(tierActions.map((a) => a.config.name));
-    expect(names("community")).toEqual(["system:fetch_channel_history"]);
-    expect(names("event")).toEqual([
+    expect(await names("team")).toEqual(tierActions.map((a) => a.config.name));
+    expect(await names("community")).toEqual(["system:fetch_channel_history"]);
+    expect(await names("event")).toEqual([
       "system:fetch_channel_history",
       "core:mail_search",
       "core:mail_read",
@@ -234,7 +236,7 @@ describe("romeToolPorts actions of an agent of one app's visitors", () => {
 
   it("calls its chat's app's own actions, less those that need an approval, in place of its list", async () => {
     const visitorTurn = turn({ app: "notes", actions: ["system:send_message"] });
-    expect(actions.list(visitorTurn).map((a) => a.name)).toEqual(["notes:add"]);
+    expect((await actions.list(visitorTurn)).map((a) => a.name)).toEqual(["notes:add"]);
     await actions.run(visitorTurn, "notes:add", {});
     expect(run).toHaveBeenCalledTimes(1);
     for (const name of ["notes:wipe", "other:read", "system:send_message"]) {
@@ -242,8 +244,8 @@ describe("romeToolPorts actions of an agent of one app's visitors", () => {
     }
   });
 
-  it("calls none in a chat with no app", () => {
-    expect(actions.list(turn({ app: null, actions: ["*"] }))).toEqual([]);
+  it("calls none in a chat with no app", async () => {
+    expect(await actions.list(turn({ app: null, actions: ["*"] }))).toEqual([]);
   });
 });
 
@@ -393,10 +395,15 @@ describe("romeToolPorts sessionTools", () => {
 
   it("hands the session's own connect_service the device kinds' card", async () => {
     const provider = rs.fn(async (_context: SessionToolContext) => []);
-    const { sessionTools } = ports(provider, undefined, () => [
-      { kind: "apple_health", label: "Apple Health" },
+    const { sessionTools } = ports(provider, undefined, [
+      {
+        id: "dev-1",
+        name: "iPhone",
+        abilities: [{ id: "apple_health", title: "Apple Health", on: false }],
+      },
     ]);
     await sessionTools.forTurn(turn(), true);
+    expect(provider.mock.calls[0]![0].connectDeviceKinds).toMatchObject([{ kind: "apple_health" }]);
     const connectDevice = provider.mock.calls[0]![0].connectDevice!;
     expect(await connectDevice("github")).toBeNull();
     const shown = await connectDevice("apple_health");

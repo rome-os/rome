@@ -8,15 +8,13 @@ import {
   type DeviceConnectionState,
   type DeviceLabel,
   type DeviceOperation,
-  type DeviceReport,
-  deviceConnectionId,
   deviceConnectionState,
   type Permission,
+  type StoredReport,
 } from "./report.js";
 
 /** A device connection as Rome lists it, its state computed on read. */
 export interface DeviceConnection {
-  id: string;
   device: { id: string; name: string | null; platform: string | null };
   /** The personal-data origin of the app install that reports it, or null. */
   originId: string | null;
@@ -48,7 +46,7 @@ export class DeviceConnectionsRepository {
    * Replaces one device's rows with its report: a capability the report no
    * longer lists is removed, the others written as reported.
    */
-  report(report: DeviceReport, now: number): DeviceConnection[] {
+  report(report: StoredReport, now: number): void {
     const deviceId = report.device.id;
     const capabilities = report.connections.map((c) => c.capability);
     this.db.transaction((tx) => {
@@ -90,7 +88,6 @@ export class DeviceConnectionsRepository {
           .run();
       }
     });
-    return this.list().filter((c) => c.device.id === deviceId);
   }
 
   /**
@@ -129,29 +126,10 @@ export class DeviceConnectionsRepository {
       .all()
       .map(toConnection);
   }
-
-  /** The connection with id `<deviceId>:<capability>`, or undefined. */
-  byId(id: string): DeviceConnection | undefined {
-    // A capability holds no colon, so the last one splits the id.
-    const at = id.lastIndexOf(":");
-    if (at <= 0) return undefined;
-    const row = this.db
-      .select()
-      .from(deviceConnections)
-      .where(
-        and(
-          eq(deviceConnections.deviceId, id.slice(0, at)),
-          eq(deviceConnections.capability, id.slice(at + 1)),
-        ),
-      )
-      .get();
-    return row ? toConnection(row) : undefined;
-  }
 }
 
 function toConnection(row: Row): DeviceConnection {
   return {
-    id: deviceConnectionId(row.deviceId, row.capability),
     device: { id: row.deviceId, name: row.deviceName, platform: row.platform },
     originId: row.originId,
     capability: row.capability,

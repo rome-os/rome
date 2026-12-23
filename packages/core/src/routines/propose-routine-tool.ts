@@ -403,7 +403,7 @@ export function proposeRoutineTools(input: {
           account: {
             type: "string",
             description:
-              "Only when the action is a connected service's tool: the account to run it on, as the action's description lists it. May be left out while the service has one account.",
+              "Only when the action is a connected service's tool: the account to run it on, as the action's description lists it. May be left out while the service has one account. For a device's tool: the device's id, always.",
           },
           args: {
             type: "object",

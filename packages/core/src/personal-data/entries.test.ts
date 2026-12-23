@@ -224,7 +224,7 @@ describe("entries", () => {
     expect(fresh.freshness.events.syncedThrough).toBe(iso(NOW));
     const atSync = list({ start: "2026-11-18T12:00", end: "2026-11-18T18:00" }, NOW);
     expect(atSync.freshness.events).toMatchObject({ coversWindow: true });
-    expect(atSync.connection).toBeUndefined();
+    expect(atSync.gapMs).toBeUndefined();
   });
 
   it("does not cover a window past the 15 days the phone sends, however recent the sync", () => {

@@ -22,6 +22,7 @@
     "DELETE /api/chats/:chatId/tasks/routines/:routineId",
     "DELETE /api/connections/:id",
     "DELETE /api/connections/discord-app/servers/:serverId",
+    "DELETE /api/devices/:deviceId",
     "DELETE /api/memory/file",
     "DELETE /api/projects/file",
     "DELETE /api/showcase-presets/:id",

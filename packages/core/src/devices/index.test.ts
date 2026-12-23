@@ -128,7 +128,6 @@ describe("a device of any kind", () => {
     const phone = node.signIn();
     new DeviceConnectionsRepository(testDb.db).report(
       {
-        version: 1,
         device: { id: phone.id },
         connections: [
           {
@@ -290,6 +289,29 @@ describe("a change to the account's list", () => {
     node.cloud = "lose answers";
     expect(await endOf(devices.remove(phone.id))).toBe("done");
     expect(turnedOff).toEqual(["install-1"]);
+  });
+
+  it("keeps a device that signed in while another was being removed", async () => {
+    const phone = node.signIn();
+    report(phone);
+    const removal = endOf(devices.remove(phone.id));
+    while (node.devices.has(phone.id)) await new Promise((resolve) => setImmediate(resolve));
+    const late = node.signIn();
+    report(late);
+    expect(await removal).toBe("done");
+    // The removed one's last report was still on its way.
+    report(phone);
+    expect(tools()[0].devices.map(({ device }) => device)).toEqual([late.id]);
+    const stored = new DeviceConnectionsRepository(testDb.db).list();
+    expect(stored.map(({ device }) => device.id)).toEqual([late.id]);
+  });
+
+  it("stores the new name with the next report after a rename", async () => {
+    const phone = node.signIn();
+    await list();
+    await endOf(devices.rename(phone.id, " Work iPhone "));
+    report(phone);
+    expect(new DeviceConnectionsRepository(testDb.db).list()[0].device.name).toBe("Work iPhone");
   });
 
   it("turns off the synced data of a device that Rome Cloud removed before", async () => {

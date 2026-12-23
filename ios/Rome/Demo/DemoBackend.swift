@@ -1004,13 +1004,15 @@ final class DemoBackend: RomeBackend {
 
     func aiTools() async throws -> AIToolsStatus {
         let now = Date.now
-        var claude = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 62, resetsAt: RomeDate.string(now.addingTimeInterval(3 * 3600))), sevenDay: nil), quotaExhausted: false)
-        var codex = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 12, resetsAt: nil), sevenDay: .init(usedPercent: 8, resetsAt: RomeDate.string(now.addingTimeInterval(5 * 86_400)))), quotaExhausted: false)
+        // Claude reports a weekly limit only, as some plans do.
+        var claude = AIToolsStatus.Provider(loggedIn: true, usage: .init(sevenDay: .init(usedPercent: 62, resetsAt: RomeDate.string(now.addingTimeInterval(3 * 86_400)))), quotaExhausted: false)
+        var codex = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 12, resetsAt: RomeDate.string(now.addingTimeInterval(2.2 * 3600))), sevenDay: .init(usedPercent: 8, resetsAt: RomeDate.string(now.addingTimeInterval(5 * 86_400)))), quotaExhausted: false)
         var provider: DefaultModelProvider? = .openai
         switch Self.aiModelPreview {
         case .ready: break
         case .paused:
             codex.quotaExhausted = true
+            codex.usage?.fiveHour?.usedPercent = 100
             // 14:20 today, or tomorrow once that has passed.
             var until = Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: now) ?? now
             if until <= now { until = until.addingTimeInterval(86_400) }

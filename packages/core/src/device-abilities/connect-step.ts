@@ -1,8 +1,6 @@
 // What the Agent tells the guardian when a device connection cannot answer:
-// the step to turn it on. The personal-data pointer and `core:device_run`
-// give the same words. Concept: docs/design/connections.md.
-
-import type { DeviceConnectionState } from "../../devices/report.js";
+// the step to turn it on. The personal-data pointer and
+// `system:read_devices` give the same words. Concept: docs/design/connections.md.
 
 export type ConnectStepTarget =
   | {
@@ -10,7 +8,7 @@ export type ConnectStepTarget =
       kind: string;
       title: string;
       device: { name: string | null };
-      state: DeviceConnectionState;
+      state: "working" | "off";
     }
   | { state: "not_connected"; kind?: string; device?: { id: string } };
 
@@ -32,15 +30,9 @@ export function connectStep(target: ConnectStepTarget, before?: string): string 
   const on = target.device.name ? `${target.title} on ${target.device.name}` : target.title;
   if (target.state === "off") {
     return (
-      `Live access to ${on} is off. ${then("offer")} to turn it on: show the card with ` +
+      `Live access to ${on} is off: it is switched off there, or the device's system does not allow it. ${then("offer")} to turn it on: show the card with ` +
       `connect_service and kind "${target.kind}" when connect_service lists it, otherwise ` +
       "ask the guardian to turn on Live access in the Rome app on their device."
-    );
-  }
-  if (target.state === "broken") {
-    return (
-      `The device's permission for ${on} is denied. ${then("ask")} the guardian to ` +
-      "allow it in the device's settings."
     );
   }
   return undefined;

@@ -279,7 +279,8 @@
     "noTrace": "此次运行未记录执行。",
     "whatItRuns": "运行内容",
     "action": "动作",
-    "account": "账号"
+    "account": "账号",
+    "device": "设备"
   },
   "paused": {
     "hidden_one": "已隐藏 {{count}} 个已暂停的例程",

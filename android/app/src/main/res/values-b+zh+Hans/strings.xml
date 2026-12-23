@@ -442,6 +442,9 @@
     <string name="ai_quota_used_up_until">额度已用完，%1$s 恢复</string>
     <string name="ai_used_5h">5 小时额度已用 %1$d%%</string>
     <string name="ai_used_7d">7 天额度已用 %1$d%%</string>
+    <string name="ai_window_5h">5 小时窗口</string>
+    <string name="ai_window_7d">7 天窗口</string>
+    <string name="ai_resets_in">%1$s后重置</string>
     <string name="ai_loading">正在读取…</string>
     <string name="ai_api_key_needs_update">API 密钥需要更新</string>
     <string name="ai_api_key">API 密钥</string>

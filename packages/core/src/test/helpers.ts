@@ -823,7 +823,6 @@ export async function buildTestDeps(
       createClient: () =>
         createNodeClient(createNodeConfig({ directory: join(appDomainRoot, "rome-node") })),
     }),
-    deviceConnections: new DeviceConnectionsRepository(db),
     routineEngine,
     eventCatalog: new EventCatalog(),
     appCatalog,
@@ -860,8 +859,6 @@ export async function buildTestDeps(
       listFiles: async () => ({ ok: false, code: "offline" }),
       createFolder: async () => ({ ok: false, code: "offline" }),
       listDevices: async () => ({ devices: [] }),
-      renameDevice: async () => ({ ok: true }),
-      removeDevice: async () => ({ ok: true }),
       runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
       getStatus: async () => ({
         connection: "not_configured",
@@ -996,7 +993,6 @@ import {
 } from "@rome-os/app-runtime";
 import { testChannelSurface } from "./channel-surface.js";
 import { createDevices } from "../devices/index.js";
-import { DeviceConnectionsRepository } from "../devices/repository.js";
 import { createNodeClient, createNodeConfig } from "@rome-os/node-core/client";
 import { PersonalDataRepository } from "../personal-data/repository.js";
 import { PERSONAL_DATA_SOURCES } from "../personal-data/sources/index.js";

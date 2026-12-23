@@ -4,7 +4,7 @@ import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
-import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
 import { locationCardUiFromProps } from "../../webchat/location-card.js";
 import { testReceipt, testTurnHandle } from "../../test/turn-handle.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";

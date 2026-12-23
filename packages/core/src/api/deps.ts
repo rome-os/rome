@@ -12,7 +12,6 @@ import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { Devices } from "../devices/devices.js";
-import type { DeviceConnectionsRepository } from "../devices/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
 import type { CloudProfileService } from "../instance/cloud-profile.js";
@@ -191,11 +190,8 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
-  /** The guardian's phones and computers. The device routes still read
-   *  `deviceConnections` and `nodeDevices` (rome-os/rome#4082). */
+  /** The guardian's phones and computers. */
   devices: Devices;
-  /** What each of the guardian's devices lets Agents reach live. */
-  deviceConnections: DeviceConnectionsRepository;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */
@@ -223,14 +219,7 @@ export interface ApiDeps {
   feedback: FeedbackRelay;
   nodeDevices: Pick<
     ReturnType<typeof createNodeDevicesService>,
-    | "getStatus"
-    | "start"
-    | "listFiles"
-    | "createFolder"
-    | "listDevices"
-    | "renameDevice"
-    | "removeDevice"
-    | "runAction"
+    "getStatus" | "start" | "listFiles" | "createFolder" | "listDevices" | "runAction"
   >;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;

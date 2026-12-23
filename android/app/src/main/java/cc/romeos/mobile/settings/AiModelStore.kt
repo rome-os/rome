@@ -5,6 +5,7 @@ import cc.romeos.mobile.net.AiToolsStatus
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.ROME_CREDITS
 import cc.romeos.mobile.net.RomeCreditsResponse
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,9 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
     ) {
         val summary: AiSummary get() = AiSummary.of(status, showsUsage, credits?.availableDollars)
 
-        fun line(account: AiAccount): AiAccountLine = AiAccountLine.of(status?.provider(account), showsUsage)
+        fun line(account: AiAccount): AiAccountLine = AiAccountLine.of(status?.provider(account))
+
+        fun usageBars(account: AiAccount, now: Instant): List<AiUsageBar> = AiUsageBar.of(status?.provider(account), showsUsage, now)
 
         /** The default as the server reads it; null before it has one. */
         val defaultProvider: String? get() = status?.defaultProvider?.provider

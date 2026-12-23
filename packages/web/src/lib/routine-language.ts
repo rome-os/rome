@@ -49,7 +49,8 @@ export interface Routine {
   actionName: string;
   // The service, such as `gmail`, when the action is a connected service's tool.
   service?: string;
-  // The account that tool runs on, when the routine names one.
+  // The account that tool runs on, when the routine names one. For a tool of the
+  // guardian's devices, the device's id.
   account?: string | null;
   args: Record<string, unknown>;
   createdAt: string;
@@ -58,6 +59,12 @@ export interface Routine {
   // The most recent run, attached by GET /routines so the card can show its
   // status badge (Active / Running / Failed) without a per-card request.
   lastRun?: { status: RoutineRun["status"]; firedAt: string } | null;
+}
+
+/** True when the action is a tool of the guardian's devices, such as
+ * `device:calendar_create_event`. */
+export function isDeviceAction(actionName: string): boolean {
+  return actionName.startsWith("device:");
 }
 
 export function isScheduleTrigger(tr: Trigger): tr is ScheduleTrigger {

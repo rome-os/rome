@@ -3,6 +3,8 @@ package cc.romeos.mobile.settings
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.AiToolsStatus
 import cc.romeos.mobile.net.ROME_CREDITS
+import java.time.Duration
+import java.time.Instant
 import kotlin.math.roundToInt
 
 // What Settings' AI Tools row and page say about the AI model, as iOS's AIModel.swift decides
@@ -21,6 +23,63 @@ data class AiUsed(val percent: Int, val fiveHour: Boolean) {
             )
             val tightest = windows.maxByOrNull { it.first } ?: return null
             return AiUsed(tightest.first.coerceIn(0.0, 100.0).roundToInt(), tightest.second)
+        }
+    }
+}
+
+/**
+ * One usage window of an account, as the web's usage tile reads it: its share used (0 to 100),
+ * the share of its time that has passed (null with no reset time), and the time left before it
+ * resets (null with none known, or once it has passed).
+ */
+data class AiUsageBar(val window: Window, val usedPercent: Double, val elapsedPercent: Double?, val resetsIn: Duration?) {
+    enum class Window(val length: Duration) { FiveHour(Duration.ofHours(5)), SevenDay(Duration.ofDays(7)) }
+
+    /** How the usage compares with the time that has passed. */
+    enum class Tone { Success, Warning, Destructive, Muted }
+
+    /** The web's rule (`getUsageTone` in ai-tools-panel.tsx). */
+    val tone: Tone
+        get() {
+            if (usedPercent < 10) return Tone.Success
+            if (elapsedPercent == null || elapsedPercent <= 0) return if (usedPercent > 98) Tone.Destructive else Tone.Muted
+            val ratio = usedPercent / elapsedPercent
+            return when {
+                ratio < 0.85 -> Tone.Success
+                ratio > 1.15 || usedPercent > 98 || usedPercent - elapsedPercent > 10 -> Tone.Destructive
+                else -> Tone.Warning
+            }
+        }
+
+    companion object {
+        /**
+         * The bars of an account: one for each window it reports, so a plan with only a weekly
+         * limit has one. None for an API key, or a login that ended.
+         */
+        fun of(provider: AiToolsStatus.Provider?, showsUsage: Boolean, now: Instant): List<AiUsageBar> {
+            val usage = provider?.usage ?: return emptyList()
+            if (!showsUsage || provider.loggedIn != true || provider.needsReauth == true || provider.usesApiKey || usage.error != null) return emptyList()
+            return listOf(Window.FiveHour to usage.fiveHour, Window.SevenDay to usage.sevenDay).mapNotNull { (window, read) ->
+                val used = read?.usedPercent ?: return@mapNotNull null
+                val left = read.resetsAt?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { Duration.between(now, it) }
+                AiUsageBar(
+                    window = window,
+                    usedPercent = used.coerceIn(0.0, 100.0),
+                    elapsedPercent = left?.let { ((1 - it.toMillis().toDouble() / window.length.toMillis()) * 100).coerceIn(0.0, 100.0) },
+                    resetsIn = left?.takeIf { it > Duration.ZERO },
+                )
+            }
+        }
+    }
+}
+
+/** A time left as its two largest units, rounded down: 4 days 6 hours, 2 hours 10 minutes, or 5 minutes. */
+data class AiTimeLeft(val days: Long, val hours: Long, val minutes: Long) {
+    companion object {
+        fun of(left: Duration): AiTimeLeft {
+            val total = left.toMinutes().coerceAtLeast(1)
+            val days = total / (24 * 60)
+            return AiTimeLeft(days, total / 60 % 24, if (days > 0) 0 else total % 60)
         }
     }
 }
@@ -84,7 +143,7 @@ sealed interface AiSummary {
 }
 
 /** What an account's row on the AI Tools page says, and the button it offers. */
-data class AiAccountLine(val state: State, val used: AiUsed? = null, val quotaUntil: String? = null) {
+data class AiAccountLine(val state: State, val quotaUntil: String? = null) {
     enum class State { Loading, ApiKey, ApiKeyNeedsUpdate, Expired, NotLoggedIn, LoggedIn, QuotaUsedUp }
 
     /** `LogInOrOut`: an expired login, which the server still counts as signed in. */
@@ -106,14 +165,14 @@ data class AiAccountLine(val state: State, val used: AiUsed? = null, val quotaUn
         }
 
     companion object {
-        fun of(provider: AiToolsStatus.Provider?, showsUsage: Boolean): AiAccountLine = when {
+        fun of(provider: AiToolsStatus.Provider?): AiAccountLine = when {
             provider == null -> AiAccountLine(State.Loading)
             // An API key is managed on the web: it has no login or usage here.
             provider.usesApiKey -> AiAccountLine(if (provider.needsReauth == true) State.ApiKeyNeedsUpdate else State.ApiKey)
             provider.needsReauth == true -> AiAccountLine(State.Expired)
             provider.loggedIn != true -> AiAccountLine(State.NotLoggedIn)
             provider.quotaExhausted == true -> AiAccountLine(State.QuotaUsedUp, quotaUntil = provider.quotaExhaustedUntil)
-            else -> AiAccountLine(State.LoggedIn, used = if (showsUsage) AiUsed.of(provider.usage) else null)
+            else -> AiAccountLine(State.LoggedIn)
         }
     }
 }

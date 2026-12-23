@@ -1,13 +1,18 @@
 package cc.romeos.mobile.ui
 
 import android.content.ClipData
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,17 +79,21 @@ import cc.romeos.mobile.net.ROME_CREDITS
 import cc.romeos.mobile.settings.AiAccountLine
 import cc.romeos.mobile.settings.AiDefaultDialog
 import cc.romeos.mobile.settings.AiSummary
+import cc.romeos.mobile.settings.AiTimeLeft
 import cc.romeos.mobile.settings.AiTone
+import cc.romeos.mobile.settings.AiUsageBar
 import cc.romeos.mobile.settings.AiUsed
 import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.SettingsPage
 import java.text.NumberFormat
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Settings' AI Tools, as iOS's AIModel.swift and AILogin.swift draw them: the row on Settings,
@@ -103,7 +115,7 @@ internal fun AiToolsRow(workspace: Workspace, onClick: () -> Unit) {
             .semantics(mergeDescendants = true) {}
             .padding(start = 16.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        Icon(RomeIcons.Sparkles, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+        Icon(RomeIcons.Brain, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stringResource(R.string.ai_tools), style = RowTitle, color = MaterialTheme.colorScheme.onSurface)
             // One line: a long state loses its tail, never wraps.
@@ -130,6 +142,13 @@ internal fun AiToolsPage(workspace: Workspace) {
     var dialog by remember { mutableStateOf<AiDefaultDialog?>(null) }
     LaunchedEffect(Unit) { store.refresh() }
     val summary = state.summary
+    // The time left and the time mark move while the page is open.
+    val now by produceState(Instant.now(), state) {
+        while (true) {
+            value = Instant.now()
+            delay(60_000)
+        }
+    }
     SettingsPageScaffold(title = stringResource(R.string.ai_tools), onBack = workspace::settingsBack) {
         Spacer(Modifier.height(8.dp))
         // No default: why the guardian is here.
@@ -158,6 +177,7 @@ internal fun AiToolsPage(workspace: Workspace) {
                     mark = ImageVector.vectorResource(if (account == AiAccount.ChatGpt) R.drawable.chatgpt_mark else R.drawable.claude_mark),
                     name = account.brand,
                     line = lineText(line),
+                    usage = state.usageBars(account, now),
                     tone = line.tone,
                     action = line.action,
                     isDefault = summary.named == account.wire,
@@ -203,6 +223,7 @@ private fun AccountRow(
     onSetDefault: () -> Unit,
     onLogIn: (() -> Unit)? = null,
     onLogOut: () -> Unit = {},
+    usage: List<AiUsageBar> = emptyList(),
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -257,6 +278,84 @@ private fun AccountRow(
             AiAccountLine.Action.None -> Unit
         }
     }
+    if (usage.isNotEmpty()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = AccountTextStart, end = 14.dp, bottom = 14.dp),
+        ) {
+            usage.forEach { UsageBar(it) }
+        }
+    }
+}
+
+/**
+ * A usage window: its name, when it resets and its share used, over a bar with a mark at the
+ * share of its time that has passed. The bar's color compares the two, so the mark explains it.
+ */
+@Composable
+private fun UsageBar(bar: AiUsageBar) {
+    val status = LocalStatusColors.current
+    val scheme = MaterialTheme.colorScheme
+    val color = when (bar.tone) {
+        AiUsageBar.Tone.Success -> status.success
+        AiUsageBar.Tone.Warning -> status.warning
+        AiUsageBar.Tone.Destructive -> scheme.error
+        AiUsageBar.Tone.Muted -> scheme.outline
+    }
+    val percentColor = when (bar.tone) {
+        AiUsageBar.Tone.Warning -> status.warningText
+        AiUsageBar.Tone.Destructive -> scheme.error
+        AiUsageBar.Tone.Success, AiUsageBar.Tone.Muted -> scheme.onSurface
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.semantics(mergeDescendants = true) {}) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // On one line where they fit, wrapped at a large text size.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                Text(
+                    stringResource(if (bar.window == AiUsageBar.Window.FiveHour) R.string.ai_window_5h else R.string.ai_window_7d),
+                    style = RowLine,
+                    color = scheme.onSurface,
+                    modifier = Modifier.alignByBaseline(),
+                )
+                bar.resetsIn?.let {
+                    Text(
+                        stringResource(R.string.ai_resets_in, timeLeft(it)),
+                        style = RowLine,
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+            }
+            val locale = LocalConfiguration.current.locales[0]
+            Text(NumberFormat.getPercentInstance(locale).format(bar.usedPercent / 100), style = RowLine, color = percentColor)
+        }
+        BoxWithConstraints(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxWidth().height(10.dp)) {
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(settingsColors().fill)) {
+                Box(Modifier.fillMaxWidth((bar.usedPercent / 100).toFloat()).height(6.dp).clip(CircleShape).background(color))
+            }
+            bar.elapsedPercent?.let {
+                // Kept off the rounded ends, as on the web.
+                Box(
+                    Modifier
+                        .offset(x = maxWidth * (it.coerceIn(2.0, 98.0) / 100).toFloat())
+                        .width(1.5.dp)
+                        .height(10.dp)
+                        .background(scheme.onSurfaceVariant),
+                )
+            }
+        }
+    }
+}
+
+/** "4d 6h", "2h 10m" or "5m", in the app's language. */
+@Composable
+private fun timeLeft(left: Duration): String {
+    val time = AiTimeLeft.of(left)
+    val measures = listOf(time.days to MeasureUnit.DAY, time.hours to MeasureUnit.HOUR, time.minutes to MeasureUnit.MINUTE)
+        .filter { it.first > 0 }
+        .map { Measure(it.first, it.second) }
+    return MeasureFormat.getInstance(LocalConfiguration.current.locales[0], MeasureFormat.FormatWidth.NARROW).formatMeasures(*measures.toTypedArray())
 }
 
 /** A row's action, as iOS's capsules: filled for the step the page asks for, quiet otherwise. */
@@ -580,7 +679,7 @@ private fun lineText(line: AiAccountLine): String {
         AiAccountLine.State.Expired -> stringResource(R.string.ai_login_expired)
         AiAccountLine.State.NotLoggedIn -> stringResource(R.string.ai_not_logged_in)
         AiAccountLine.State.QuotaUsedUp -> "$loggedIn · ${quotaText(line.quotaUntil)}"
-        AiAccountLine.State.LoggedIn -> line.used?.let { "$loggedIn · ${usedText(it)}" } ?: loggedIn
+        AiAccountLine.State.LoggedIn -> loggedIn
     }
 }
 

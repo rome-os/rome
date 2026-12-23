@@ -153,6 +153,7 @@ describe("Routines API", () => {
   it("saves the account of the card's draft when a phone sends none", async () => {
     const deps = await buildTestDeps(testDb.db);
     registerStubAction(deps.actionRegistry, "shopify:call");
+    registerStubAction(deps.actionRegistry, "device:calendar.create");
     const meant = rs
       .spyOn(deps.actionRegistry, "accountFor")
       .mockImplementation((_name, account) => ({ account: account ?? "only.example" }));
@@ -195,7 +196,14 @@ describe("Routines API", () => {
     expect(await turnOn("chat-routine:mine")).toBe("a.example");
     expect(await turnOn("chat-routine:other", { account: "c.example" })).toBe("c.example");
     expect(await turnOn("chat-routine:old")).toBe("only.example");
-    expect(meant).toHaveBeenCalledTimes(3);
+    await card("chat-routine:phone", { account: "phone-1" });
+    expect(await turnOn("chat-routine:phone", { actionName: "device:calendar.create" })).toBe(
+      "phone-1",
+    );
+    registerStubAction(deps.actionRegistry, "system:note");
+    await card("chat-routine:note", { account: "stray" });
+    expect(await turnOn("chat-routine:note", { actionName: "system:note" })).not.toBe("stray");
+    expect(meant).toHaveBeenCalledTimes(5);
   });
 
   it("works for the chat whose card turns it on", async () => {

@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
@@ -298,8 +299,8 @@ import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
+import type { Devices } from "./devices/devices.js";
 import { createDevices } from "./devices/index.js";
-import { DeviceConnectionsRepository } from "./devices/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
 import {
   pullOf,
@@ -344,10 +345,8 @@ import { createLinkPreviews } from "./link-previews/index.js";
 import { COMPOSIO_SERVICES, ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
-import { registerDeviceActions } from "./connections/device/actions.js";
-import { createLiveRoutes } from "./connections/device/live-route.js";
-import { withDeviceLifecycle } from "./devices/lifecycle.js";
-import { connectableKinds, deviceKinds, deviceKindState } from "./connections/connect-card.js";
+import { connectableKinds } from "./connections/connect-card.js";
+import { describedDevices } from "./device-abilities/described-devices.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";
 import { chatsTaskChatMessages } from "./concierge/task-chat.js";
@@ -430,7 +429,10 @@ import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
-import { connectionToolWorkerCalls } from "./app-host/connection-tool-calls.js";
+import { DeviceActions } from "./app-host/device-actions.js";
+import { registerOlderDeviceActions } from "./app-host/device-agent-tools.js";
+import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
+import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
@@ -719,13 +721,18 @@ async function main() {
     for (const spec of PERSONAL_DATA_SOURCES)
       personalDataRepo.setState(spec.source, originId, "off");
   };
-  // A device removed from the account through this Rome loses its connection
-  // rows; an origin the removal leaves with no install is turned off.
-  const nodeDevices = withDeviceLifecycle(createNodeDevicesService(), {
-    connections: () => deviceConnectionsRepo,
-    turnOriginOff,
-  });
-  const devices = createDevices({ db, turnOffSyncedData: turnOriginOff });
+  const nodeDevices = createNodeDevicesService();
+  const deviceModule = createDevices({ db, turnOffSyncedData: turnOriginOff });
+  const described = describedDevices(deviceModule, (error) =>
+    log.warn("Could not read the devices for connect_service", { error: String(error) }),
+  );
+  const readDescribedAgain = Effect.sync(described.readAgain);
+  const devices: Devices = {
+    ...deviceModule,
+    remove: (device) => Effect.tap(deviceModule.remove(device), () => readDescribedAgain),
+    receiveReport: (report) =>
+      Effect.tap(deviceModule.receiveReport(report), () => readDescribedAgain),
+  };
   const provisionNodeCaller = createNodeCallerProvisioner();
 
   // App keys: guardian-entered values go live in process.env before any app
@@ -807,10 +814,6 @@ async function main() {
   const dashboardAccessState = new DashboardAccessState();
   const routinesRepo = new RoutinesRepository(db);
   const personalDataRepo = new PersonalDataRepository(db, PERSONAL_DATA_SOURCES);
-  const deviceConnectionsRepo = new DeviceConnectionsRepository(db);
-  // Which device connection answers a live read for a turn: one choice for
-  // device_run, the personal-data pointer and the connect card.
-  const deviceLiveRoutes = createLiveRoutes(deviceConnectionsRepo);
   const routineRunsRepo = new RoutineRunsRepository(db);
   // Runs before the action engine, routine engine, and ingress below exist, so
   // every `running` row it ends belongs to the stopped process.
@@ -1271,6 +1274,13 @@ async function main() {
   });
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
+  const deviceActions = new DeviceActions(devices, (turn) => guardianOwn(turn));
+  actionRegistry.provide(deviceActions);
+  const mainTools: MainTools = {
+    get: (name) => connectionActions.get(name) ?? deviceActions.get(name),
+    callMs: (name) =>
+      deviceActions.get(name) ? deviceActions.callMs() : connectionActions.callMs(name),
+  };
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -1284,7 +1294,7 @@ async function main() {
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
       mainActions: {
-        has: (name) => agentToolNames.has(name) || connectionActions.get(name) !== undefined,
+        has: (name) => agentToolNames.has(name) || mainTools.get(name) !== undefined,
       },
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
@@ -1877,7 +1887,10 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
-        connectedServiceOf: (name) => connectionActions.connectedServiceOf(name),
+        offeredTo: (name, turn) => deviceActions.offeredTo(name, turn),
+        connectedServiceOf: (name, thread) =>
+          connectionActions.connectedServiceOf(name) ??
+          deviceActions.connectedServiceOf(name, thread),
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
@@ -1890,12 +1903,11 @@ async function main() {
           const owner = ownerKey ?? GUARDIAN_OWNER;
           return { tzid: await ownerTimezone(owner), floating: owner === GUARDIAN_OWNER };
         },
-        deviceKinds: () => deviceKinds(deviceConnectionsRepo.list()),
+        devices: { described: described.current, now: () => Effect.runPromise(devices.list()) },
         guardianLanguage: async () => {
           const stored = await settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
           return typeof stored === "string" ? stored : null;
         },
-        deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
         connected: (kind) =>
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
         kindState: (kind) => {
@@ -2332,14 +2344,11 @@ async function main() {
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
     guardianTimeZone: () => resolveGuardianTimezone(settingsRepo),
-    connections: deviceLiveRoutes,
+    devices,
     guardianOwn,
   });
-  registerDeviceActions(actionRegistry, {
-    connections: deviceConnectionsRepo,
-    run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
-    guardianOwn,
-  });
+  const deviceToolDeps = { devices, actions: deviceActions, guardianOwn };
+  registerOlderDeviceActions(actionRegistry, deviceToolDeps);
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
     // The Routines page's records, and the rules a changed routine meets as a new one does.
@@ -2355,13 +2364,7 @@ async function main() {
       hasTriggerType: (type) => routineEngine.hasProvider(type),
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
-    // The service the Devices page calls, and what each device reported.
-    devices: {
-      devices: nodeDevices,
-      connections: deviceConnectionsRepo,
-      run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
-      guardianOwn,
-    },
+    devices: deviceToolDeps,
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {
       connections: () =>
@@ -3423,7 +3426,7 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...connectionToolWorkerCalls(actionRegistry, connectionActions),
+      ...connectionToolWorkerCalls(actionRegistry, mainTools),
       ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
@@ -3567,7 +3570,6 @@ async function main() {
       agentNameEvents,
       personalData: personalDataRepo,
       devices,
-      deviceConnections: deviceConnectionsRepo,
       concierge,
       connectOrigins,
       ...(connectionIntros ? { connectionIntros } : {}),
@@ -3725,11 +3727,15 @@ async function main() {
     canSync: () => isInstanceLinked(),
   });
 
+  // Whom a routine's fires act for.
+  const routineOwner = async (row: Parameters<typeof toRoutine>[0]) => {
+    const actor = (await routinesRepo.creatorOf(row.id)) ?? (await legacyActorOf(toRoutine(row)));
+    return sessionOwnerKey(actor ?? undefined) ?? GUARDIAN_OWNER;
+  };
   await pauseRetiredEventRoutines({
     routines: routinesRepo,
     tell: async (row, service) => {
-      const actor = (await routinesRepo.creatorOf(row.id)) ?? (await legacyActorOf(toRoutine(row)));
-      const owner = sessionOwnerKey(actor ?? undefined) ?? GUARDIAN_OWNER;
+      const owner = await routineOwner(row);
       await concierge.sayAsRome(
         (await concierge.deliveryChat(row.chatId, owner)) ?? (await concierge.ensureChatId(owner)),
         {
@@ -3737,6 +3743,24 @@ async function main() {
           content: retiredEventNotice(row.name, service, await concierge.language()),
         },
         `retired-event:${row.id}`,
+      );
+    },
+  });
+  await carrySavedDeviceCalls({
+    routines: routinesRepo,
+    devices,
+    startRomeNode: provisionNodeCaller,
+    ask: async (row, tool, names) => {
+      // Which devices there are is for the guardian alone: a routine that acts
+      // for anyone else is refused them, and its chat may have other readers.
+      if ((await routineOwner(row)) !== GUARDIAN_OWNER) return;
+      await concierge.sayAsRome(
+        await concierge.ensureChatId(GUARDIAN_OWNER),
+        {
+          type: "text",
+          content: deviceChoiceNotice(row.name, tool, names, await concierge.language()),
+        },
+        `device-choice:${row.id}`,
       );
     },
   });
