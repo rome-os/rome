@@ -46,8 +46,9 @@ export interface TestRomeNode {
   readonly devices: Map<string, TestDevice>;
   signIn(device?: Partial<TestDevice>): TestDevice;
   /** `down`: Rome Cloud answers no request for the list or a change to it.
-   *  `lose answers`: it makes the change, and its answer is lost. */
-  cloud: "up" | "down" | "lose answers";
+   *  `lose answers`: it makes the change, and its answer is lost.
+   *  `signed out`: it refuses this Rome's sign-in. */
+  cloud: "up" | "down" | "lose answers" | "signed out";
   close(): Promise<void>;
 }
 
@@ -71,6 +72,8 @@ export async function startRomeNode(): Promise<TestRomeNode> {
     if (request.url === "/v1/gateway/config")
       return answer(response, 200, { gatewayUrl: `ws://127.0.0.1:${cloudPort}/gateway` });
     if (node.cloud === "down") return answer(response, 503, {});
+    if (node.cloud === "signed out")
+      return answer(response, 401, { error: "invalid_device_session" });
     if (request.method === "GET")
       return answer(response, 200, {
         items: [...devices.values()].map((device) => ({

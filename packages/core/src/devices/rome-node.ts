@@ -150,6 +150,8 @@ export class RomeNode {
             return notRun("no_such_device", `There is no device with the id "${device}".`);
           if (error.code === "invalid_device_name" || error.code === "invalid_request")
             return notRun("bad_arguments", error.message);
+          // Rome Cloud no longer takes this Rome's sign-in, so it changed nothing.
+          if (error.code === "invalid_device_session") return unavailable(error.message);
         }
         return new NoAnswerError({
           message:

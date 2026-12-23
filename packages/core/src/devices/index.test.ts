@@ -264,6 +264,9 @@ describe("a change to the account's list", () => {
     expect(await endOf(devices.rename(crypto.randomUUID(), "x"))).toBe("no_such_device");
     node.cloud = "down";
     expect(await endOf(devices.rename(phone.id, "Home iPhone"))).toBe("NoAnswer");
+    node.cloud = "signed out";
+    expect(await endOf(devices.rename(phone.id, "Home iPhone"))).toBe("unavailable");
+    expect(await endOf(devices.remove(phone.id))).toBe("unavailable");
   });
 
   it("turns off the synced data of a removed install, unless another sign-in has it", async () => {
