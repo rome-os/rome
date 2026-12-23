@@ -75,8 +75,14 @@ function mount(
   active: string | null = null,
   status: "all" | "active" | "archived" = "active",
   scope: "mine" | "all" = "mine",
+  activeChats?: ConciergeChatDto[],
 ) {
   const queryClient = new QueryClient();
+  if (activeChats) {
+    queryClient.setQueryData(conciergeModule.conciergeChatsQueryKey("active", scope), {
+      chats: activeChats,
+    });
+  }
   let open = active;
   const tree = () => (
     <QueryClientProvider client={queryClient}>
@@ -543,8 +549,39 @@ describe("Whose chat a row is", () => {
 
   it("shows none under My chats", () => {
     topic("Mine");
+    topic("Theirs", { owner: "ada@example.com" });
     mount();
     expect(document.querySelector("[data-chat-owner]")).toBeNull();
+  });
+
+  it("shows none under All chats while every chat is the viewer's own", async () => {
+    topic("Mine");
+    topic("Old", { archived: true });
+    const view = mount(null, "all", "all");
+    expect(document.querySelector("[data-chat-owner]")).toBeNull();
+    await userEvent.setup().hover(screen.getByText("Mine"));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // Someone else's first chat brings every row its avatar.
+    state.chats = [...state.chats, { ...state.chats[0], id: "Theirs", owner: "ada@example.com" }];
+    view.update();
+    expect(avatar("Mine")).toBeTruthy();
+    expect(avatar("Theirs")).toBeTruthy();
+  });
+
+  it("keeps the avatars under Archived when only the active chats have another owner", () => {
+    topic("Old", { archived: true });
+    mount(null, "archived", "all", [
+      { id: "Theirs", name: "Theirs", main: false, unread: 0, owner: "ada@example.com" },
+    ] as ConciergeChatDto[]);
+    expect(avatar("Old")).toBeTruthy();
+  });
+
+  it("counts another owner's chat inside a closed group", () => {
+    topic("Mine");
+    topic("Theirs", { owner: "ada@example.com", older: true });
+    mount(null, "active", "all");
+    expect(avatar("Theirs")).toBeNull();
+    expect(avatar("Mine")).toBeTruthy();
   });
 
   it.each([
@@ -553,6 +590,7 @@ describe("Whose chat a row is", () => {
     ["Ana", { owner: "ada@example.com", connection }, "Owner: ada@example.com"],
   ])("says it in the tooltip of %s", async (id, extra, line) => {
     topic(id, extra);
+    topic("Theirs", { owner: "bo@example.com" });
     mount(null, "active", "all");
     await userEvent.setup().hover(screen.getByText(id));
     expect((await screen.findByRole("tooltip")).textContent).toContain(`${id}${line}`);
