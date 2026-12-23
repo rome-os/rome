@@ -99,7 +99,8 @@ export function actionTools(
     },
     {
       name: "execute_action",
-      description: "Execute one available action with object arguments in json_args.",
+      description:
+        "Execute one available action with object arguments in json_args. For a connected service's action, account says which account it runs on.",
       inputSchema: {
         type: "object",
         properties: {
@@ -108,6 +109,11 @@ export function actionTools(
             type: "object",
             description: "Object arguments to pass to the action.",
             additionalProperties: true,
+          },
+          account: {
+            type: "string",
+            description:
+              "Only for the action of a connected service: the account to run it on, as the action's description lists it. May be left out while the service has one account. Never put it in json_args, which go to the service as they are.",
           },
         },
         required: ["action_name", "json_args"],
@@ -122,7 +128,12 @@ export function actionTools(
             action: actionName,
           });
           return actionToolOutput(
-            await actions.run(turn, actionName, parsedArgs),
+            await actions.run(
+              turn,
+              actionName,
+              parsedArgs,
+              typeof args.account === "string" && args.account ? args.account : undefined,
+            ),
             widgetsShow,
             actions.appOf(actionName),
           );

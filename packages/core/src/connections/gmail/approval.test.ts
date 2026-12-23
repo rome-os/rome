@@ -1,5 +1,6 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { callAction } from "../../apps/actions/call-action.js";
+import { hashArgs } from "../../apps/actions/replay.js";
 import { createTestRome, type TestRome } from "../../test/kit/index.js";
 import { mailAccount } from "../mail-test-account.js";
 
@@ -29,7 +30,11 @@ async function setup() {
       "https://www.googleapis.com/auth/gmail.readonly",
       "https://www.googleapis.com/auth/gmail.send",
     ],
-    (...claim) => rome.repos.approvals.claimApprovedEffect(...claim),
+    (id, { service, account: on, tool, args }, card) =>
+      rome.repos.approvals.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {
+        account: on,
+        card: { kind: "generic", ...card },
+      }),
   );
   rome = await createTestRome({
     engine: {
@@ -38,7 +43,7 @@ async function setup() {
       },
     },
   });
-  rome.actionRegistry.provide(account.connectors);
+  rome.actionRegistry.provide(account.connectorActions);
   const fetch = rs.fn(async (url: URL, _init?: RequestInit) =>
     url.pathname.endsWith("/profile")
       ? Response.json({ emailAddress: FROM })

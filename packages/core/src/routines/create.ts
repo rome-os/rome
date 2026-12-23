@@ -100,6 +100,13 @@ export const createRoutineInputSchema = z.object({
     .discriminatedUnion("type", [scheduleTriggerSchema, eventBusTriggerSchema, manualTriggerSchema])
     .describe("When the routine fires"),
   actionName: z.string().min(1).describe("Name of the action to run when the trigger fires"),
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Only when the action is a connected service's tool: the account to run it on, as the action's description lists it. May be left out while the service has one account",
+    ),
   args: z
     .record(z.string(), z.unknown())
     .optional()
@@ -144,12 +151,20 @@ export interface CreateRoutineDeps {
  * it is registered, whether it is explicit, and whether args fit its input
  * schema. Named (rather than an inline shape) so the dependency reads as a
  * contract; the runtime passes the full registry, which satisfies it. */
+type Awaitable<T> = T | Promise<T>;
+
 export interface ActionExistenceChecker {
   has(name: string): boolean | Promise<boolean>;
   /** True when the action is `visibility: explicit`. */
   isExplicit(name: string): boolean | Promise<boolean>;
   /** An error message when `args` fail the action's input schema, else null. */
-  validateArgs(name: string, args: Record<string, unknown>): string | null | Promise<string | null>;
+  validateArgs(
+    name: string,
+    args: Record<string, unknown>,
+    account?: string,
+  ): string | null | Promise<string | null>;
+  /** The account a call of the action means, or why it reaches none. */
+  accountFor?(name: string, account?: string): Awaitable<{ account?: string; error?: string }>;
   /** The action's full ID, for a routine saved under the name it was asked by. */
   getCanonicalName?(name: string): string | undefined | Promise<string | undefined>;
 }
@@ -433,9 +448,9 @@ export async function createRoutine(
   }
   const input = parsed.data;
   const args = input.args ?? {};
-  const action = await checkRoutineAction(deps, input.actionName, args, creator);
+  const action = await checkRoutineAction(deps, { ...input, args }, creator);
   if (!action.ok) return { status: "error", error: action.error };
-  const actionName = action.value;
+  const { actionName, account } = action.value;
 
   const named = checkRoutineName(input.name);
   if (!named.ok) return { status: "error", error: named.error };
@@ -484,6 +499,7 @@ export async function createRoutine(
     managedBy,
     trigger,
     actionName,
+    account,
     args,
     enabled,
     ...(madeIn ? { madeIn } : {}),
@@ -500,6 +516,7 @@ export async function createRoutine(
       enabled: true,
       trigger,
       actionName,
+      account,
       args,
       createdAt: new Date(),
     };
@@ -512,14 +529,17 @@ export async function createRoutine(
 /** A check's outcome: the value to store, or why it is refused. */
 export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
 
-/** Whether a routine may run `actionName` with `args` on every fire, by the
- * rules a new routine meets. Answers the trimmed full action id. */
+/** Whether a routine may run a call on every fire, by the rules a new routine
+ * meets. Answers the trimmed full action id, and the account the call means. */
 export async function checkRoutineAction(
   deps: Pick<CreateRoutineDeps, "actionRegistry" | "agentRunner" | "isTaskChat">,
-  rawActionName: string,
-  args: Record<string, unknown>,
+  {
+    actionName: rawActionName,
+    account: askedAccount,
+    args,
+  }: { actionName: string; account?: string; args: Record<string, unknown> },
   creator: RoutineCreator = creatorOfRunningAction(),
-): Promise<Checked<string>> {
+): Promise<Checked<{ actionName: string; account?: string }>> {
   if (RESERVED_ARG_KEY in args) {
     return { ok: false, error: `args may not contain reserved key "${RESERVED_ARG_KEY}"` };
   }
@@ -564,16 +584,21 @@ export async function checkRoutineAction(
       };
     }
   }
+  // Saved with the account it means now, so an account connected later never
+  // leaves the routine with a choice to make.
+  const meant = (await deps.actionRegistry.accountFor?.(actionName, askedAccount)) ?? {};
+  if (meant.error !== undefined) return { ok: false, error: meant.error };
+  const { account } = meant;
   // Every fire passes these stored args to the action, so args its input
   // schema rejects would fail every fire.
-  const argsError = await deps.actionRegistry.validateArgs(actionName, args);
+  const argsError = await deps.actionRegistry.validateArgs(actionName, args, account);
   if (argsError) return { ok: false, error: argsError };
   // Its message would start no turn there, so nobody would hear of it.
   const messageInto = webchatMessageTarget(actionName, args);
   if (messageInto && (await deps.isTaskChat?.(messageInto))) {
     return { ok: false, error: TASK_CHAT_SEND_REFUSAL };
   }
-  return { ok: true, value: actionName };
+  return { ok: true, value: { actionName, account } };
 }
 
 /** The routine's display name, trimmed, so a whitespace-only " " is never

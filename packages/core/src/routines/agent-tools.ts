@@ -79,6 +79,7 @@ export const readRoutines = agentTool({
             ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
             ...(system ? { system } : {}),
             actionName: routine.actionName,
+            ...(routine.account ? { account: routine.account } : {}),
             trigger: routine.trigger,
             lastRun: lastRun ? { status: lastRun.status, firedAt: iso(lastRun.firedAt) } : null,
           };
@@ -101,6 +102,9 @@ export const changeRoutineTool = agentTool({
     actionName: createRoutineInputSchema.shape.actionName
       .optional()
       .describe("The full id of the action it runs from now on. Omit to keep it."),
+    account: createRoutineInputSchema.shape.account.describe(
+      "Only when its action is a connected service's tool: the account it runs on from now on. Omit to keep it.",
+    ),
     args: createRoutineInputSchema.shape.args.describe(
       "The whole argument object its action gets from now on, replacing the old one. Omit to keep it.",
     ),
@@ -113,7 +117,7 @@ export const changeRoutineTool = agentTool({
     if (!id) return toolError(notFound(id));
     const { routineId: _id, ...request } = input;
     if (Object.values(request).every((value) => value === undefined)) {
-      return toolError("Pass what changes: name, actionName, args or trigger.");
+      return toolError("Pass what changes: name, actionName, account, args or trigger.");
     }
     const result = await changeRoutine(deps, id, request);
     if (result.status === "not-found") return toolError(notFound(id));
@@ -124,6 +128,7 @@ export const changeRoutineTool = agentTool({
       name: routine.name,
       enabled: routine.enabled,
       actionName: routine.actionName,
+      ...(routine.account ? { account: routine.account } : {}),
       args: routine.args,
       trigger: routine.trigger,
     };
@@ -250,6 +255,7 @@ async function routineWithRuns(deps: RoutineToolDeps, id: string, limit: number 
       ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
       ...(system ? { system } : {}),
       actionName: routine.actionName,
+      ...(routine.account ? { account: routine.account } : {}),
       args: routine.args,
       trigger: routine.trigger,
       // Run now never sets lastFiredAt, so the newest run says when it last ran.
