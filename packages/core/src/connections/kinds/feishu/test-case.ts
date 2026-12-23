@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { ServiceCase } from "../../connectors/test-services.js";
+import type { ServiceCase } from "../../../test/connector-services.js";
 import { createFeishuDescriptor } from "./descriptor.js";
 import { createFeishuRequest } from "./transport.js";
 
