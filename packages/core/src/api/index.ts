@@ -33,6 +33,7 @@ import { needsNoEntry } from "./ways-in.js";
 import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
 import { aiToolsRoutes } from "./routes/ai-tools.js";
+import { modelsRoutes } from "./routes/models.js";
 import { actionsRoutes } from "./routes/actions.js";
 import { appsRoutes, subscribeCatalogChanges } from "./routes/apps.js";
 import { agentsRoutes } from "./routes/agents.js";
@@ -195,6 +196,7 @@ export function buildApp(
   api.route("/", trustedInstallationsRoutes(deps));
   api.route("/", accountCodesRoutes(deps));
   api.route("/", aiToolsRoutes(deps));
+  api.route("/", modelsRoutes(deps));
   api.route("/", actionsRoutes(deps));
   api.route("/", appsRoutes(deps));
   api.route("/", agentsRoutes(deps));
