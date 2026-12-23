@@ -1,8 +1,7 @@
 // Every tool the services declare. Main and the workers register this one list,
 // so a tool added here is callable from both.
 
-import { GMAIL_TOOLS } from "./gmail/actions.js";
 import { OUTLOOK_TOOLS } from "./outlook/actions.js";
 import type { ConnectionTool } from "./tool.js";
 
-export const SERVICE_TOOLS: readonly ConnectionTool[] = [...GMAIL_TOOLS, ...OUTLOOK_TOOLS];
+export const SERVICE_TOOLS: readonly ConnectionTool[] = OUTLOOK_TOOLS;

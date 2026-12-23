@@ -22,6 +22,7 @@ const GITHUB_TOOLKIT = "github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";
+const GMAIL_HOSTS: ReadonlySet<string> = new Set(["gmail.googleapis.com", "www.googleapis.com"]);
 const NOTION_TOOLKIT = "notion";
 
 // The headers a Notion call may carry: only the API version, under
@@ -220,10 +221,17 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // Gmail runs only on Rome's Google connection, whose credential stays in
       // core: core reads it, and says how to connect Gmail when it isn't.
       if (toolkit.toLowerCase() === GMAIL_TOOLKIT) {
-        return await deps.appContext.runAction("core:gmail_read", {
+        const { host: called } = new URL(endpoint);
+        if (!GMAIL_HOSTS.has(called)) {
+          return {
+            status: "error",
+            error: `Refusing to proxy: Gmail is at ${[...GMAIL_HOSTS].join(" or ")}, not ${called}.`,
+          };
+        }
+        // The tool refuses what is no plain read, in its own words.
+        return await deps.appContext.runAction("gmail:read", {
           path,
           method,
-          host: new URL(endpoint).host,
           ...(query ? { query } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(headers !== undefined ? { headers } : {}),

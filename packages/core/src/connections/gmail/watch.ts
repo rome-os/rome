@@ -2,10 +2,18 @@
 // new inbox mail read from the mailbox's history. Rome Cloud's Google gateway is
 // told of a change by Pub/Sub (rome-cloud docs/google-gateway.md).
 
+import { Effect } from "effect";
 import { createLogger } from "../../logger.js";
-import type { MailChanges, MailWatchKind } from "../mail-watch.js";
+import {
+  askMailGateway,
+  type MailCallFailed,
+  type MailChanges,
+  type MailWatchAsk,
+  type MailWatchKind,
+  type MailWatchStart,
+} from "../mail-watch.js";
 import { PullFailed } from "../pull.js";
-import { GMAIL_READ_SCOPE } from "./api.js";
+import { GMAIL_READ_SCOPE, type Mailbox } from "./api.js";
 
 const log = createLogger("gmail-watch");
 
@@ -81,3 +89,41 @@ export const gmailWatch: MailWatchKind<Position> = {
     } while (pageToken);
   },
 };
+
+/** Has Gmail announce the mailbox's new inbox mail. The gateway says whose
+ *  mailbox it is and names the Pub/Sub topic, and Gmail then publishes to it. */
+export const startGmailWatch = Effect.fnUntraced(function* (
+  mailbox: Mailbox,
+  ask: MailWatchAsk,
+): Effect.fn.Return<MailWatchStart, MailCallFailed> {
+  const { ok, status, body } = yield* askMailGateway(ask, mailbox.token);
+  const { emailAddress, topicName } = body ?? {};
+  if (
+    !ok ||
+    typeof emailAddress !== "string" ||
+    typeof topicName !== "string" ||
+    !emailAddress ||
+    !topicName
+  )
+    return { ok: false, status, body };
+  if (!ask.deposit) return { ok: true, emailAddress, topicName };
+  // https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/watch
+  const started = yield* mailbox.request("/gmail/v1/users/me/watch", {
+    post: { body: { topicName, labelIds: ["INBOX"], labelFilterBehavior: "include" } },
+  });
+  const { historyId, expiration } = (started.data ?? {}) as Record<string, unknown>;
+  if (started.status !== 200 || (typeof historyId !== "string" && typeof historyId !== "number"))
+    return {
+      ok: false,
+      status: started.status,
+      body: { error: "gmail_watch_refused", gmail: started.data },
+    };
+  return {
+    ok: true,
+    emailAddress,
+    topicName,
+    historyId: String(historyId),
+    // When Gmail stops announcing unless the watch is renewed, in epoch ms.
+    ...(expiration !== undefined ? { expiration: String(expiration) } : {}),
+  };
+});

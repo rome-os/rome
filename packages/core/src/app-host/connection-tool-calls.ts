@@ -13,8 +13,6 @@ import type { WorkerRpcHandler } from "../apps/actions/worker-rpc.js";
 import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import { approvedSendId, withForwardedApprovalId } from "../connections/approved-send.js";
 import { CALL_TIMEOUT_MS, type ConnectorActions } from "../connections/connector-actions.js";
-import { GMAIL_SEND_ACTION } from "../connections/gmail/actions.js";
-import { GMAIL_UPLOAD_TIMEOUT_MS } from "../connections/gmail/attachments.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
 import { SERVICE_TOOLS } from "../connections/service-tools.js";
@@ -88,13 +86,7 @@ export function registerConnectionToolProxies(
   call: Call = callMain,
 ): void {
   const forward = forwardWith(call);
-  registerConnectionTools(actions, SERVICE_TOOLS, undefined, {
-    forward: (name, args, approvalId) =>
-      // A Gmail upload also needs its profile read and file checks before it starts.
-      name === GMAIL_SEND_ACTION && Array.isArray(args.attachments)
-        ? forwardWith(call, GMAIL_UPLOAD_TIMEOUT_MS + 45_000)(name, args, approvalId)
-        : forward(name, args, approvalId),
-  });
+  registerConnectionTools(actions, SERVICE_TOOLS, undefined, { forward });
   registerMailActions(actions, undefined, forward);
   registerPullActions(actions, undefined, forward);
 }
