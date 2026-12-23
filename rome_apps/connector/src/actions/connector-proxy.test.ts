@@ -416,14 +416,13 @@ describe("Rome-managed Outlook routing", () => {
   it("uses Core without Composio sign-in or sharing the Outlook credential", async () => {
     const managed = {
       status: "ok",
-      data: { status: 200, data: { value: [] }, connectionId: "microsoft-1" },
+      data: { status: 200, data: { value: [] } },
     };
     runAction.mockResolvedValueOnce(managed);
     expect(await run(input)).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:outlook_read", {
+    expect(runAction).toHaveBeenCalledWith("outlook:read", {
       path: input.path,
       method: "GET",
-      host: "graph.microsoft.com",
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -452,10 +451,7 @@ describe("Rome-managed Outlook routing", () => {
     ]) {
       runAction.mockClear();
       await run({ ...input, path });
-      expect(runAction).toHaveBeenCalledWith(
-        "core:outlook_read",
-        expect.objectContaining({ path }),
-      );
+      expect(runAction).toHaveBeenCalledWith("outlook:read", expect.objectContaining({ path }));
     }
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -465,8 +461,17 @@ describe("Rome-managed Outlook routing", () => {
       expect(result).toMatchObject({ status: "error" });
       expect((result as { error: string }).error).toContain("mail only");
     }
-    expect(runAction).not.toHaveBeenCalledWith("core:outlook_read", expect.anything());
+    expect(runAction).not.toHaveBeenCalled();
     expect(composioProxy).not.toHaveBeenCalled();
+  });
+  it("refuses another host in place of leaving it out", async () => {
+    for (const host of ["graph.microsoft.com:8443", "foo.graph.microsoft.com"]) {
+      expect(await run({ ...input, host })).toMatchObject({
+        status: "error",
+        error: expect.stringContaining(`not ${host}`),
+      });
+    }
+    expect(runAction).not.toHaveBeenCalled();
   });
   it("answers core's not-connected reply without reaching Composio", async () => {
     const notConnected = {

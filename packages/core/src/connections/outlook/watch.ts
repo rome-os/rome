@@ -6,8 +6,7 @@
 import { createLogger } from "../../logger.js";
 import type { MailChanges, MailWatchKind } from "../mail-watch.js";
 import { PullFailed } from "../pull.js";
-import { hasScope } from "./actions.js";
-import { outlookSenderAddress } from "./api.js";
+import { hasScope, outlookSenderAddress } from "./api.js";
 
 const log = createLogger("outlook-watch");
 

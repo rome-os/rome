@@ -4,6 +4,7 @@
 // `grantProfileFromBundle`) turn a provider's OAuth bundle into the grant's
 // material and profile shapes.
 
+import { Effect } from "effect";
 import type { OAuthProvider } from "./oauth/oauth-providers.js";
 import { normalizeScopes, type OAuthTokenBundle } from "./oauth/oauth-token-bundle.js";
 import { oauthKindOf } from "./oauth/descriptor.js";
@@ -83,9 +84,11 @@ export async function importProviderBundle(
   const credential = credentialFromBundle(bundle);
   if (!credential) return false;
 
-  const profile =
+  const { complete, grant } = oauthKindOf(provider);
+  let profile =
     account !== undefined ? grantProfileFromBundle(provider, bundle, account) : undefined;
-  const grant = oauthKindOf(provider).grant;
+  if (profile && complete)
+    profile = await Effect.runPromise(complete(profile, credential.material.accessToken ?? ""));
   // A turn of the kind's mailbox like every other grant: refused while a
   // disconnect of the connection runs, a fresh connection once it is deleted.
   // A sign-in during that disconnect grants nothing and is not refused.

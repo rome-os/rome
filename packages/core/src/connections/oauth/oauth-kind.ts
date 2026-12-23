@@ -11,6 +11,10 @@ interface OAuthKindBase {
   /** What the one credential is for: a `user`, a `store`, a `workspace`. */
   grant: GrantName;
   profile: AccountProfile;
+  /** The record with what the sign-in left out of it, asked of the provider.
+   *  Fails when it cannot be had, which fails the grant before anything is
+   *  saved. */
+  complete?(record: ProfileRecord, accessToken: string): Effect.Effect<ProfileRecord, Error>;
   accountText?: ConnectionDescriptor["accountText"];
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;

@@ -58,13 +58,10 @@ description: |
   /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id} and
   /v1.0/me/mailFolders/{id}/messages, without custom headers/body. It never
   modifies, moves, deletes or flags mail, and attachments are not supported.
-  Read replies include connectionId: send only via core:outlook_send with that
-  connectionId and /v1.0/me's address as From, and every exact message
-  requires the guardian's approval card. Other Graph paths (calendar,
+  It has tools of its own: outlook:read and outlook:send, which take the account
+  beside the arguments. Send mail only with outlook:send: every exact message requires the guardian's approval card. Other Graph paths (calendar,
   contacts) are refused. A read or send that answers connection_required says
-  how to connect or reconnect Outlook: follow it. After an
-  outlook_connection_changed send, read
-  /v1.0/me again and follow what it answers.
+  how to connect or reconnect Outlook: follow it.
 
   Notion runs on Rome's own Notion connection, through notion:call:
   reads (search, pages, blocks, databases, data sources, comments, users) and

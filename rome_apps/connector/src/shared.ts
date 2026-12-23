@@ -38,7 +38,7 @@ const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = {
 /** What sends mail through a Rome-managed mail toolkit: its proxy only reads. */
 const ROME_MAIL_SEND_ACTION: Readonly<Record<string, string>> = {
   gmail: "gmail:send",
-  outlook: "core:outlook_send",
+  outlook: "outlook:send",
 };
 
 export function isRomeManagedToolkit(toolkit: string): boolean {

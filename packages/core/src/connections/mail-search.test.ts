@@ -3,7 +3,6 @@ import type { Action } from "../apps/actions/types.js";
 import { GMAIL_READ_SCOPE } from "./gmail/api.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
-import { createOutlookActor } from "./outlook/api.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
 import { acting } from "./test-fixtures.js";
@@ -102,7 +101,16 @@ function run(name: string, args: Record<string, unknown>) {
       connectionKind: "google",
       act: gmailAct,
     },
-    { id: "outlook", connectionKind: "microsoft", act: acting(createOutlookActor(credential)) },
+    {
+      id: "outlook",
+      connectionKind: "microsoft",
+      act: acting(
+        oauthDescriptor("microsoft").service!.open({
+          address: "https://graph.microsoft.com",
+          credential,
+        }),
+      ),
+    },
   ]
     .filter(({ connectionKind }) => !missing.includes(connectionKind))
     .map((connection) =>

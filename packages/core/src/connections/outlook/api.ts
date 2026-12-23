@@ -1,19 +1,24 @@
-import { Effect } from "effect";
-import { z } from "zod";
+// Outlook's mail in Microsoft Graph, as one open mailbox. Each call to it goes
+// through `Mailbox`, which alone holds the token.
+
+import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
-import { promised, promisedPull } from "../promised.js";
-import { askMailGateway, type MailWatchAsk, type MailWatchStart } from "../mail-watch.js";
+import { exchange, NotSent } from "../http-call.js";
 import { NoAnswer } from "../service.js";
-import type { Actor, Credential, SecretRecord } from "../types.js";
-import { outlookPull } from "./pull.js";
 
 // Graph ids are base64; well-known folder names (inbox, sentitems) match too.
 // An id's `+`, `/` or `=` may come percent-encoded, so it stays one path
 // segment. No `.`, so no segment can climb out of the path.
 const id = "(?:[A-Za-z0-9_=-]|%(?:2[BbFf]|3[Dd]))+";
-// `$deltatoken`, `$skiptoken` and `changeType` read a folder's message delta
-// (`/mailFolders/{id}/messages/delta`), which is how new mail is caught up.
-const queryKeys = [
+
+/** What may be read of a mailbox: its profile, messages and folders. No
+ *  attachments, MIME (`$value`) or other Graph APIs. */
+export const OUTLOOK_READ_PATH = new RegExp(
+  `^/v1\\.0/me(?:/messages(?:/${id})?|/mailFolders(?:/${id}(?:/messages(?:/${id})?)?)?)?$`,
+);
+
+/** What a read may ask for. No `$expand`, which would bring attachments. */
+export const OUTLOOK_QUERY_KEYS = [
   "$select",
   "$filter",
   "$search",
@@ -21,56 +26,36 @@ const queryKeys = [
   "$skip",
   "$orderby",
   "$count",
+  // A folder's message delta, which is how new mail is caught up.
   "$deltatoken",
   "$skiptoken",
   "changeType",
 ] as const;
-const queryValue = z.union([z.string(), z.number(), z.boolean()]);
-export const outlookReadSchema = z
-  .object({
-    // Profile, messages and folders only: no attachments, MIME ($value) or other Graph APIs.
-    path: z
-      .string()
-      .regex(
-        new RegExp(
-          `^/v1\\.0/me(?:/messages(?:/${id})?|/mailFolders(?:/${id}(?:/messages(?:/${id})?)?)?)?$`,
-        ),
-      ),
-    query: z.partialRecord(z.enum(queryKeys), queryValue).optional(),
-    method: z.literal("GET").optional(),
-    host: z.literal("graph.microsoft.com").optional(),
-    body: z.never().optional(),
-    headers: z.never().optional(),
-  })
-  .strict();
 
-const email = z.email().regex(/^[^\s<>(),;:\\"\r\n]+@[^\s<>(),;:\\"\r\n]+$/);
-export const outlookSendSchema = z
-  .object({
-    connectionId: z.string().min(1),
-    from: email,
-    to: z.array(email).min(1).max(50),
-    subject: z
-      .string()
-      .max(998)
-      .refine((value) => !/[\r\n\x00-\x1f\x7f]/.test(value)),
-    body: z.string().max(1_000_000),
-  })
-  .strict();
-export type OutlookSendInput = z.infer<typeof outlookSendSchema>;
+export const OUTLOOK_ADDRESS = "https://graph.microsoft.com";
 
-/** The inbox's new messages, as every subscription of a Rome names them. */
-export const OUTLOOK_SUBSCRIPTION_RESOURCE = "me/mailFolders('inbox')/messages";
-/**
- * How long a subscription is made to last. Graph allows Outlook messages under
- * seven days; Rome renews every six hours, so three leave room for missed renewals.
- */
-export const OUTLOOK_SUBSCRIPTION_LIFETIME_MS = 3 * 24 * 60 * 60_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export interface OutlookResponse {
   status: number;
   data: unknown;
   headers: Record<string, string>;
+}
+
+type OutlookQuery = Record<string, string | number | boolean | undefined>;
+
+export type OutlookFailure = CredentialRejected | NoAnswer | NotSent;
+
+/** Microsoft reports Graph scopes either bare or with the Graph resource prefix. */
+export function hasScope(scopes: unknown, scope: string): boolean {
+  return (
+    Array.isArray(scopes) &&
+    scopes.some(
+      (granted) =>
+        typeof granted === "string" &&
+        [scope, `https://graph.microsoft.com/${scope}`].includes(granted),
+    )
+  );
 }
 
 /** The mailbox Graph sends from. Personal accounts may leave `mail` empty. */
@@ -80,238 +65,100 @@ export function outlookSenderAddress(profile: unknown): string | null {
   return typeof address === "string" && address ? address.toLowerCase() : null;
 }
 
-/** Only the plain-text fields shown on the approval card: no Cc, Bcc, attachments or headers. */
-export function outlookSendMailBody(input: OutlookSendInput) {
-  return {
-    message: {
-      subject: input.subject,
-      body: { contentType: "Text", content: input.body },
-      toRecipients: input.to.map((address) => ({ emailAddress: { address } })),
-    },
-    saveToSentItems: true,
-  };
-}
+export class Mailbox {
+  readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 
-/** A Core-only Actor: no appAccess, no token file, and no general-purpose authenticated proxy. */
-export function createOutlookActor(credential: Credential): Actor {
-  const lifetime = new AbortController();
-  const material = async (): Promise<SecretRecord> => credential.material;
-  const request = async (
-    path: string,
-    query?: Record<string, string | number | boolean | undefined>,
-    body?: unknown,
-    method: "GET" | "POST" | "PATCH" | "DELETE" = body === undefined ? "GET" : "POST",
-    signal?: AbortSignal,
-  ): Promise<OutlookResponse> => {
-    const url = new URL(`https://graph.microsoft.com${path}`);
-    for (const [key, value] of Object.entries(query ?? {})) {
-      if (value === undefined) continue;
-      url.searchParams.set(key, String(value));
-    }
-    lifetime.signal.throwIfAborted();
-    const token = (await material()).accessToken;
-    lifetime.signal.throwIfAborted();
-    if (!token) throw new Error("Microsoft access token is unavailable.");
-    const response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        // Persisted message references must survive moves within the mailbox.
-        ...(method === "GET" && path.includes("/messages")
-          ? { Prefer: 'IdType="ImmutableId"' }
-          : {}),
-        // Graph requires this for $search and for $count on messages.
-        ...(query?.$search !== undefined || query?.$count !== undefined
-          ? { ConsistencyLevel: "eventual" }
-          : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: "manual",
-      // A send already dispatched with approval finishes across routine renewal.
-      signal:
-        path === "/v1.0/me/sendMail"
-          ? AbortSignal.timeout(30_000)
-          : AbortSignal.any([
-              lifetime.signal,
-              AbortSignal.timeout(30_000),
-              ...(signal ? [signal] : []),
-            ]),
-    });
-    if (response.status === 401)
-      throw new CredentialRejected({ cause: new Error("Microsoft refused the access token.") });
-    // sendMail answers 202 with an empty body.
-    const text = await response.text();
-    return {
-      status: response.status,
-      data: text ? JSON.parse(text) : null,
-      headers: { "content-type": "application/json" },
-    };
-  };
-  /**
-   * Make the inbox's subscription, or renew it. Graph keeps one subscription
-   * per app, resource and change type, so every Rome on this mailbox shares
-   * one: a create that answers 409 renews the one that is there, unless it
-   * posts to another URL, which is replaced. Graph never shows a subscription's
-   * clientState, so the URL tells: the gateway's names the key of its
-   * clientState (rome-cloud docs/microsoft-gateway.md).
-   * https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions
-   */
-  const subscribe = async (
-    target: { notificationUrl: string; lifecycleNotificationUrl: string; clientState: string },
-    kept: { subscriptionId?: string; clientState?: string; notificationUrl?: string },
-  ): Promise<{ id: string; expirationDateTime: string } | OutlookResponse> => {
-    const expirationDateTime = new Date(
-      Date.now() + OUTLOOK_SUBSCRIPTION_LIFETIME_MS,
-    ).toISOString();
-    const renew = async (id: string) => {
-      const renewed = await request(
-        `/v1.0/subscriptions/${encodeURIComponent(id)}`,
-        undefined,
-        { expirationDateTime },
-        "PATCH",
-      );
-      return renewed.status === 200 ? { id, expirationDateTime } : renewed;
-    };
-    const create = () =>
-      request("/v1.0/subscriptions", undefined, {
-        changeType: "created",
-        notificationUrl: target.notificationUrl,
-        lifecycleNotificationUrl: target.lifecycleNotificationUrl,
-        resource: OUTLOOK_SUBSCRIPTION_RESOURCE,
-        expirationDateTime,
-        clientState: target.clientState,
-        latestSupportedTlsVersion: "v1_2",
-      });
-    const remove = (id: string) =>
-      request(`/v1.0/subscriptions/${encodeURIComponent(id)}`, undefined, undefined, "DELETE");
-    if (
-      kept.subscriptionId &&
-      kept.clientState === target.clientState &&
-      kept.notificationUrl === target.notificationUrl
-    ) {
-      const renewed = await renew(kept.subscriptionId);
-      if (!("status" in renewed) || renewed.status !== 404) return renewed;
-    } else if (kept.subscriptionId) {
-      // The gateway's clientState or URL changed, and a subscription keeps its
-      // clientState for life: the gateway drops what it posts now, so it is
-      // made again.
-      await remove(kept.subscriptionId);
-    }
-    let created = await create();
-    if (created.status === 409) {
-      const listed = await request("/v1.0/subscriptions");
-      const existing = (
-        ((listed.data as { value?: unknown } | null)?.value ?? []) as Record<string, unknown>[]
-      ).find(
-        (entry) =>
-          // Graph may name the user instead of `me`.
-          typeof entry?.resource === "string" &&
-          /(?:^|\/)mailfolders\('inbox'\)\/messages$/i.test(entry.resource) &&
-          entry.changeType === "created",
-      );
-      if (!existing || typeof existing.id !== "string") return created;
-      if (existing.notificationUrl === target.notificationUrl) return renew(existing.id);
-      await remove(existing.id);
-      created = await create();
-    }
-    const id = (created.data as { id?: unknown } | null)?.id;
-    return created.status === 201 && typeof id === "string" ? { id, expirationDateTime } : created;
-  };
-  const watch = async (ask: MailWatchAsk): Promise<MailWatchStart> => {
-    lifetime.signal.throwIfAborted();
-    const token = (await material()).accessToken;
-    if (!token) throw new Error("Microsoft access token is unavailable.");
-    const { ok, status, body } = await Effect.runPromise(askMailGateway(ask, token));
-    const text = (key: string) => (typeof body?.[key] === "string" ? (body[key] as string) : "");
-    const [mailboxId, emailAddress, notificationUrl, lifecycleNotificationUrl, clientState] = [
-      "mailboxId",
-      "emailAddress",
-      "notificationUrl",
-      "lifecycleNotificationUrl",
-      "clientState",
-    ].map(text);
-    if (
-      !ok ||
-      !mailboxId ||
-      !emailAddress ||
-      !notificationUrl ||
-      !lifecycleNotificationUrl ||
-      !clientState
-    )
-      return { ok: false, status, body };
-    if (!ask.deposit) return { ok: true, mailboxId, emailAddress };
-    const subscription = await subscribe(
-      { notificationUrl, lifecycleNotificationUrl, clientState },
-      ask.kept ?? {},
+  constructor(
+    private readonly address: string,
+    readonly token: string,
+  ) {}
+
+  /** Nothing more is sent once this ran. It ends a read that waits for its
+   *  answer, so no mail arrives after a disconnect. A send on its way finishes. */
+  readonly close = Effect.asVoid(
+    Deferred.fail(this.#closed, new NoAnswer({ cause: new Error("Rome closed the mailbox.") })),
+  );
+
+  /** One GET of {@link OUTLOOK_READ_PATH}, answered whatever its status. */
+  read(path: string, query?: OutlookQuery): Effect.Effect<OutlookResponse, OutlookFailure> {
+    // Also for the mail list, whose page token an agent hands in.
+    const unknown = Object.keys(query ?? {}).find(
+      (key) => !(OUTLOOK_QUERY_KEYS as readonly string[]).includes(key),
     );
-    if ("status" in subscription)
+    if (unknown !== undefined || !OUTLOOK_READ_PATH.test(path))
+      return Effect.fail(
+        new NotSent({
+          message:
+            unknown !== undefined
+              ? `"${unknown}" is not a query option`
+              : `${path} is not a mail path`,
+          cause: null,
+        }),
+      );
+    return this.request(path, { query });
+  }
+
+  /** One call to Graph, answered whatever its status. */
+  request(
+    path: string,
+    {
+      query = {},
+      method = "GET",
+      body,
+    }: { query?: OutlookQuery; method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+  ): Effect.Effect<OutlookResponse, OutlookFailure> {
+    return Effect.gen({ self: this }, function* () {
+      if (Deferred.isDoneUnsafe(this.#closed) || !this.token)
+        return yield* Effect.fail(
+          new NotSent({
+            message: "Rome renewed or ended Outlook's sign-in before the call",
+            cause: null,
+          }),
+        );
+      const url = new URL(path, this.address);
+      for (const [key, value] of Object.entries(query))
+        if (value !== undefined) url.searchParams.set(key, String(value));
+      const asked = exchange(
+        url,
+        { path, method, ...(body === undefined ? {} : { body }) },
+        {
+          defaults: {},
+          fixed: {
+            Authorization: `Bearer ${this.token}`,
+            // Persisted message references must survive moves within the mailbox.
+            ...(method === "GET" && path.includes("/messages")
+              ? { Prefer: 'IdType="ImmutableId"' }
+              : {}),
+            // Graph requires this for $search and for $count on messages.
+            ...(query.$search !== undefined || query.$count !== undefined
+              ? { ConsistencyLevel: "eventual" }
+              : {}),
+          },
+          timeoutMs: REQUEST_TIMEOUT_MS,
+          redirect: "manual",
+        },
+      );
+      const { status, data } = yield* method !== "GET"
+        ? asked
+        : Effect.raceFirst(asked, Deferred.await(this.#closed));
+      if (status === 401)
+        return yield* Effect.fail(
+          new CredentialRejected({ cause: new Error("Microsoft refused the access token.") }),
+        );
+      // Text here is no answer of Graph's. A list would read it as no mail and a 404
+      // as mail that is gone, and behind a failed gateway a send may have gone out.
+      // A read refused with an empty body is one: its status says it all.
+      if (
+        (((method === "GET" || status < 300) && data !== "") || status === 200 || status >= 500) &&
+        (data === null || typeof data !== "object")
+      )
+        return yield* Effect.fail(new NoAnswer({ cause: new Error("The answer is not JSON.") }));
+      // sendMail answers 202 with an empty body.
       return {
-        ok: false,
-        status: subscription.status,
-        body: { error: "graph_subscription_refused", graph: subscription.data },
+        status,
+        data: data === "" ? null : data,
+        headers: { "content-type": "application/json" },
       };
-    return {
-      ok: true,
-      mailboxId,
-      emailAddress,
-      subscriptionId: subscription.id,
-      clientState,
-      notificationUrl,
-      expirationDateTime: subscription.expirationDateTime,
-    };
-  };
-  const failed = (error: Error) =>
-    error instanceof CredentialRejected ? error : new NoAnswer({ cause: error });
-  return {
-    operations: () => [
-      {
-        name: "read",
-        description: "Read the Outlook profile, messages and mail folders.",
-        inputSchema: z.toJSONSchema(outlookReadSchema),
-      },
-      {
-        name: "send",
-        description: "Send an exact message approved through core:outlook_send.",
-        inputSchema: z.toJSONSchema(outlookSendSchema),
-      },
-    ],
-    pull: promisedPull(
-      outlookPull((path, query, signal) => {
-        const parsed = outlookReadSchema.parse({ path, query });
-        return request(parsed.path, parsed.query, undefined, "GET", signal);
-      }, outlookSenderAddress),
-    ),
-    watch: {
-      start: (ask) => promised(() => watch(ask)).pipe(Effect.mapError(failed)),
-      read: (path, query) =>
-        promised(async () => {
-          const parsed = outlookReadSchema.parse({ path, query });
-          return request(parsed.path, parsed.query);
-        }).pipe(Effect.mapError(failed)),
-    },
-    close: Effect.sync(() => lifetime.abort()),
-    invoke: ({ operation, input }) =>
-      promised(async () => {
-        if (operation === "read") {
-          const parsed = outlookReadSchema.parse(input);
-          return request(parsed.path, parsed.query);
-        }
-        if (operation === "send") {
-          const parsed = outlookSendSchema.parse(input);
-          // A queued approval must not switch senders after a disconnect/reconnect.
-          const profile = await request("/v1.0/me");
-          if (
-            profile.status !== 200 ||
-            outlookSenderAddress(profile.data) !== parsed.from.toLowerCase()
-          ) {
-            throw new Error(
-              "The connected Outlook sender does not match the approved From address.",
-            );
-          }
-          return request("/v1.0/me/sendMail", undefined, outlookSendMailBody(parsed));
-        }
-        throw new Error("Unsupported Outlook operation.");
-      }),
-  };
+    });
+  }
 }
