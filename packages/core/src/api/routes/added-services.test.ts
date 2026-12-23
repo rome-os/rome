@@ -639,7 +639,9 @@ it("reads nothing once the service is removed, and says that it is no longer con
   expect(w.service.reads).toBe(1);
   expect(await action()!.execute({})).toEqual({
     status: "error",
-    error: expect.stringMatching(/mcp\.example\.com is not connected.*no longer connected/),
+    error: expect.stringMatching(
+      /mcp\.example\.com is not connected.*no longer connected.*first added with/,
+    ),
   });
   expect(rome.actions.list()).toEqual([]);
 });
