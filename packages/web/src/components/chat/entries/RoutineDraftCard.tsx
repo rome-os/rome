@@ -21,6 +21,8 @@ import {
   type RoutineRef,
 } from "@/lib/chat-api";
 import type { RoutineDraftSpec } from "@/lib/chat-types";
+import { isDeviceAction } from "@/lib/routine-language";
+import { useDeviceName } from "@/hooks/use-device-name";
 import { useRoutines, useRunRoutineNow } from "@/hooks/use-routines";
 
 type CardState =
@@ -465,10 +467,20 @@ function DraftDetails({ draft }: { draft: RoutineDraftSpec }) {
           <SpecRow label={t("routineCard.then")} value={draft.thenSummary} />
         )}
         <SpecRow label={t("routineCard.action")} value={draft.actionName} mono />
-        {draft.account && <SpecRow label={t("routineCard.account")} value={draft.account} />}
+        {draft.account &&
+          (isDeviceAction(draft.actionName) ? (
+            <DeviceRow deviceId={draft.account} />
+          ) : (
+            <SpecRow label={t("routineCard.account")} value={draft.account} />
+          ))}
       </dl>
     </div>
   );
+}
+
+function DeviceRow({ deviceId }: { deviceId: string }) {
+  const { t } = useTranslation("chat");
+  return <SpecRow label={t("routineCard.device")} value={useDeviceName(deviceId)} />;
 }
 
 function SpecRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
