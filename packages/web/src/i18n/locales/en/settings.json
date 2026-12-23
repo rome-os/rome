@@ -353,6 +353,16 @@
         "cancelled": "Cancelled"
       },
       "forms": {
+        "added_service_name": {
+          "fields": {
+            "name": {
+              "label": "Name"
+            },
+            "account": {
+              "label": "Which account did you sign in to?"
+            }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {

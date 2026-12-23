@@ -175,13 +175,13 @@ function AccountRow({
   const title = account.name ?? account.handle ?? kind.name;
   // Two accounts can share a name, so the confirm names the handle too.
   const name = account.name && account.handle ? `${title} (${account.handle})` : title;
-  // Rome cannot tell who signed in to a service added by its address, so the
-  // guardian has to pick the same account again. A service with no sign-in has
-  // its own name as its account.
+  // A service added by its address has its own name as its account, unless the
+  // guardian gave another after signing in.
+  const namedAsKind = kind.host !== undefined && account.name === kind.name;
+  // Rome cannot tell who signed in to such a service, so the guardian has to
+  // pick the same account again.
   const signInAs =
-    kind.host && account.status.state === "broken" && account.name !== kind.name
-      ? account.name
-      : null;
+    kind.host && account.status.state === "broken" && !namedAsKind ? account.name : null;
   const { disconnect, disconnecting } = useDisconnect({
     connectionId: account.id,
     name,
@@ -191,7 +191,7 @@ function AccountRow({
   return (
     <ListRow className="flex-wrap">
       <ListRowContent>
-        <ListRowTitle className="truncate">{title}</ListRowTitle>
+        {namedAsKind ? null : <ListRowTitle className="truncate">{title}</ListRowTitle>}
         {account.name && account.handle ? (
           <ListRowDescription className="truncate">{account.handle}</ListRowDescription>
         ) : null}
