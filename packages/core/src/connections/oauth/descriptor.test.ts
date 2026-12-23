@@ -160,7 +160,7 @@ describe("OAuth profile revival", () => {
     expect(() => revive?.({ avatarUrl: "https://example.com/a.png" })).toThrow();
   });
 
-  it("revives Notion's stored schema: the workspace and who connected it are the handle", () => {
+  it("revives Notion's stored schema: the workspace name is the handle", () => {
     const revive = oauthDescriptor("notion").reviveProfile;
     const display = revive?.({
       subject: "bot-1",
@@ -171,17 +171,22 @@ describe("OAuth profile revival", () => {
     });
     expect(display).toEqual({
       displayName: "Ada Lovelace",
-      handle: "Acme (ada@example.com)",
+      handle: "Acme",
       email: "ada@example.com",
       avatarUrl: "https://example.com/ada.png",
     });
-    const handle = (record: Record<string, string>) =>
-      revive?.({ subject: "bot-1", ...record }).handle;
-    // Notion gives an email only to an integration that may read it.
-    expect(handle({ login: "Acme", displayName: "Ada Lovelace" })).toBe("Acme (Ada Lovelace)");
-    expect(handle({ login: "Acme" })).toBe("Acme");
-    expect(handle({ email: "ada@example.com" })).toBeUndefined();
     expect(() => revive?.({ teamId: "T1" })).toThrow();
+  });
+
+  it("names a Notion account by the workspace and who connected it", () => {
+    const text = (record: Record<string, string>) =>
+      oauthDescriptor("notion").accountText?.({ subject: "bot-1", ...record });
+    const ada = { login: "Acme", displayName: "Ada Lovelace" };
+    expect(text({ ...ada, email: "ada@example.com" })).toBe("Acme (ada@example.com)");
+    // Notion gives an email only to an integration that may read it.
+    expect(text(ada)).toBe("Acme (Ada Lovelace)");
+    expect(text({ login: "Acme" })).toBe("Acme");
+    expect(text({ email: "ada@example.com" })).toBeUndefined();
   });
 
   it("rejects reviving a stored record carrying keys outside the connectionKind's schema", () => {

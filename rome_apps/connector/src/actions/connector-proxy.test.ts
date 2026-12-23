@@ -346,17 +346,11 @@ describe("Shopify through core", () => {
       status: "ok",
       data: reply,
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "shopify",
-      account: "acme.myshopify.com",
-      tool: "call",
-      args: {
-        path: input.path,
-        method: "POST",
-        body: input.body,
-        query: { a: 1 },
-      },
-    });
+    expect(runAction).toHaveBeenCalledWith(
+      "shopify:call",
+      { path: input.path, method: "POST", body: input.body, query: { a: 1 } },
+      { account: "acme.myshopify.com" },
+    );
     expect(composioProxy).not.toHaveBeenCalled();
   });
 
@@ -503,15 +497,11 @@ describe("Notion routing", () => {
         headers: { "notion-version": "2022-06-28", "Content-Type": "application/json" },
       }),
     ).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "notion",
-      tool: "call",
-      args: {
-        path: `/v1/blocks/${PAGE}/children`,
-        method: "GET",
-        query: { page_size: "50", start_cursor: "c1" },
-        headers: { "Notion-Version": "2022-06-28" },
-      },
+    expect(runAction).toHaveBeenCalledWith("notion:call", {
+      path: `/v1/blocks/${PAGE}/children`,
+      method: "GET",
+      query: { page_size: "50", start_cursor: "c1" },
+      headers: { "Notion-Version": "2022-06-28" },
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -525,7 +515,7 @@ describe("Notion routing", () => {
       body: {},
       headers: { "content-type": "application/json" },
     });
-    expect(runAction.mock.calls.at(-1)?.[1]).not.toHaveProperty("args.headers");
+    expect(runAction.mock.calls.at(-1)?.[1]).not.toHaveProperty("headers");
   });
 
   it("does not switch to Composio on a broken grant or an approval-gated call", async () => {

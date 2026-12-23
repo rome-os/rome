@@ -24,6 +24,8 @@ const idOf = (label: string): string =>
 /** The account as a person reads it, or its service where it has no name. */
 function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): string {
   try {
+    const text = descriptor.accountText?.(profile);
+    if (text) return text;
     const shown = descriptor.reviveProfile?.(profile);
     const name =
       shown?.[descriptor.mentionedBy ?? "handle"] ??

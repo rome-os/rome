@@ -23,8 +23,10 @@ without an expiry; Rome then renews when Notion refuses the token. That
 renewal happens once per grant: a token refused again after a renewal needs
 a reconnect.
 
-Core keeps the Notion credential, not a token file. Each connected workspace has
-two tools of its own, `call` and `write`, as actions such as `notion:call`.
+Core keeps the Notion credential, not a token file. Notion has
+two tools, `notion:call` and `notion:write`, however many workspaces are
+connected. A call names its account, such as `Acme (yu@acme.com)`, when more
+than one is.
 `call` allows only listed calls: search, pages, blocks, databases,
 data sources, comments and users for reading, and creating pages, changing a
 page's properties, appending or changing blocks, creating databases and

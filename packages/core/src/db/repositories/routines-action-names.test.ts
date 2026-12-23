@@ -46,7 +46,7 @@ describe("routines saved under an action's old bare name", () => {
     const other = await save("system:send_message");
 
     const rewritten = await repo.deprecatedRewriteCalls((name, { host: _host, ...args }) =>
-      name === "system:call_shop" ? { actionName: "shop:call", args } : null,
+      name === "system:call_shop" ? { actionName: "shop:call", account: "a", args } : undefined,
     );
 
     expect(rewritten).toEqual([old, short, named]);
@@ -56,6 +56,7 @@ describe("routines saved under an action's old bare name", () => {
     expect(await repo.findById(old)).toMatchObject({
       name: "shop:call",
       actionName: "shop:call",
+      account: "a",
       args: { path: "/" },
     });
     expect(await repo.findById(other)).toMatchObject({ args: { host: "a", path: "/" } });

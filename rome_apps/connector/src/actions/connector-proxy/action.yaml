@@ -68,14 +68,14 @@ description: |
   outlook_connection_changed send, read
   /v1.0/me again and follow what it answers.
 
-  Notion runs on Rome's own Notion connection, through its account's call tool:
+  Notion runs on Rome's own Notion connection, through notion:call:
   reads (search, pages, blocks, databases, data sources, comments, users) and
   ordinary edits (create a page, change a page's properties, append or change
   blocks, create a database, add or rename its columns). Moving a page or block
   to the trash, erasing page content, posting comments, and database changes
   that can lose values (removing a column or its options, changing its type) are
   refused there with notion_approval_required: use
-  the account's write tool, such as notion:write, which needs the guardian's
+  notion:write, which needs the guardian's
   approval of that exact change.
   Only the Notion-Version header may be set. A
   call that answers connection_required says how to connect or reconnect

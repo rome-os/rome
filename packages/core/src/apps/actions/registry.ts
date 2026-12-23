@@ -1,4 +1,4 @@
-import type { Action, ActionRegistry, ActionSource } from "./types.js";
+import { type Action, type ActionRegistry, type ActionSource, onAccount } from "./types.js";
 import type { ArtifactMetadata } from "../types.js";
 import { validateActionArgs } from "./validate-action-args.js";
 import {
@@ -89,10 +89,19 @@ export class ActionRegistryImpl implements ActionRegistry {
   /** Checks args against the named action's input schema. Returns an error
    * message, or null when the args fit, the action declares no schema, or the
    * action is unknown (`has()` answers that). */
-  validateArgs(name: string, args: Record<string, unknown>): string | null {
+  validateArgs(name: string, args: Record<string, unknown>, account?: string): string | null {
     const action = this.get(name);
     if (!action) return null;
-    return validateActionArgs(action.config.name, args, action.inputSchema);
+    return validateActionArgs(action.config.name, args, onAccount(action, account).inputSchema);
+  }
+
+  /** The account a call of the named action means, or why it reaches none.
+   *  Neither for an action that takes no account. */
+  accountFor(name: string, account?: string): { account?: string; error?: string } {
+    const action = this.get(name);
+    if (!action) return {};
+    const { account: meant, refused } = onAccount(action, account);
+    return refused === undefined ? { account: meant } : { error: refused };
   }
 
   getCanonicalName(name: string): string | undefined {

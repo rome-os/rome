@@ -7,7 +7,7 @@
 // asked each time. `SignedInAccounts` is all this layer knows of a connection
 // or a service.
 
-import { Cause, Data, Effect, Exit } from "effect";
+import { Data, Effect, Result } from "effect";
 import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
 import { createLogger } from "../../logger.js";
 import { connectionRequiredError } from "../connection-required.js";
@@ -93,7 +93,9 @@ export interface Connectors {
   /** The account a call means, by the rule `callTool` follows, for whoever keeps
    *  or shows the call before it runs. */
   accountFor(call: Pick<ToolCall, "service" | "account">): Effect.Effect<string, NotRun>;
-  /** Runs a tool. It never runs one twice by itself. */
+  /** Runs a tool. It never runs one twice by itself. A caller that stops waiting
+   *  is back at once: a read is cancelled, and a write already sent goes on to its
+   *  own end, with an outcome the caller does not know. */
   callTool(call: ToolCall): Effect.Effect<ToolResult, NotRun | NoAnswer>;
 }
 
@@ -232,25 +234,22 @@ export class RomeConnectors implements Connectors {
 
   /** Runs a tool on the connection an app names by its id, which the App SDK does
    *  until milestone 5 of rome-os/rome#4034. It rejects with `NotRun`,
-   *  `CredentialRejected` or `NoAnswer`, or with the reason of the `signal` that
-   *  stopped it. The service decides what that does to a write already sent. */
+   *  `CredentialRejected` or `NoAnswer`. */
   async callToolOn(
     connectionId: string,
     name: string,
     args: Record<string, unknown>,
-    signal?: AbortSignal,
   ): Promise<ToolResult> {
     const account = this.deps.accounts.all().find((each) => each.connectionId === connectionId);
     if (!account)
       throw new NotRun({ reason: "not_connected", message: "This account is not connected." });
     const tool = account.tools.find((each) => each.name === name);
     if (!tool) throw this.#unknownTool(account, name);
-    const exit = await Effect.runPromiseExit(this.#run(account, tool, args, undefined, signal));
-    if (Exit.isSuccess(exit)) return exit.value;
-    const error = Cause.squash(exit.cause);
-    throw signal?.aborted && error instanceof NoAnswer && error.cause === signal.reason
-      ? signal.reason
-      : error;
+    const answer = await Effect.runPromise(
+      Effect.result(this.#run(account, tool, args, undefined)),
+    );
+    if (Result.isFailure(answer)) throw answer.failure;
+    return answer.success;
   }
 
   /** The one account a call means. It never picks: none and several are refused. */
@@ -311,7 +310,6 @@ export class RomeConnectors implements Connectors {
     tool: ServiceTool,
     args: Record<string, unknown>,
     approval: string | undefined,
-    signal?: AbortSignal,
   ): Effect.Effect<ToolResult, NotRun | NoAnswer | CredentialRejected> {
     const { kind, label, service, connectionId, scopes } = account;
     const required = (
@@ -366,7 +364,7 @@ export class RomeConnectors implements Connectors {
 
     function sent(callTool: NonNullable<SignedInAccount["callTool"]>) {
       return Effect.tryPromise({
-        try: (own) => callTool(tool.name, args, signal ?? own),
+        try: (signal) => callTool(tool.name, args, signal),
         catch: (error) =>
           error instanceof NoAnswer || error instanceof CredentialRejected
             ? error

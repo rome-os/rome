@@ -4,7 +4,7 @@
 // reaches, of which the shared ones are those whose parent it does not reach.
 // https://developers.notion.com/reference/post-search
 
-import type { Connectors } from "../connectors/old-connectors.js";
+import type { RomeConnectors } from "../connectors/connectors.js";
 import { notionPageTitle, plainText, type NotionResponse } from "./api.js";
 
 /** The pages and databases shared with a Notion connection. */
@@ -43,7 +43,7 @@ const FRESH_MS = 15_000;
 const bareId = (id: unknown) =>
   typeof id === "string" ? id.replace(/-/g, "").toLowerCase() : null;
 
-type Calls = Pick<Connectors, "callTool">;
+type Calls = Pick<RomeConnectors, "callToolOn">;
 
 interface Found {
   id: string;
@@ -91,7 +91,7 @@ async function listShared(connectors: Calls, id: string): Promise<NotionPages | 
   const all: Found[] = [];
   let cursor: string | undefined;
   for (let request = 0; request < MAX_REQUESTS; request++) {
-    const reply = await connectors.callTool(id, "call", {
+    const reply = await connectors.callToolOn(id, "call", {
       method: "POST",
       path: "/v1/search",
       body: {

@@ -500,16 +500,6 @@ export const watchState = sqliteTable(
   (t) => [primaryKey({ columns: [t.kind, t.key] })],
 );
 
-// The prefix each connector's tools are named by (connections/connectors/names.ts).
-// A row outlives its connection, so no other account ever takes its prefix.
-export const connectorNames = sqliteTable("connector_names", {
-  prefix: text("prefix").primaryKey(),
-  platform: text("platform").notNull(),
-  // The platform's own id for the account, or null when the service does not say.
-  accountId: text("account_id"),
-  connectionId: text("connection_id").unique(),
-});
-
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value", { mode: "json" }).notNull(),
@@ -1465,6 +1455,9 @@ export const routines = sqliteTable(
     trigger: text("trigger", { mode: "json" }).notNull(),
 
     actionName: text("action_name").notNull(),
+    // The account it runs on, as Rome shows it, when the action is a connected
+    // service's tool. Null on one saved while Rome could not tell which.
+    account: text("account"),
     args: text("args", { mode: "json" }).notNull(), // JSON array
     // Whether a run's record keeps the payload that fired it. Off for a routine
     // whose payloads are private and large, such as a whole mail: its runs then

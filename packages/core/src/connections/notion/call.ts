@@ -193,7 +193,7 @@ function notionColumnLoss(columns: readonly NotionColumn[], properties: unknown)
 const ALLOWED_SUMMARY =
   "Reads: POST /v1/search; GET /v1/users, /v1/users/me, /v1/users/{id}; GET /v1/pages/{id} and /v1/pages/{id}/properties/{property}; GET /v1/blocks/{id} and /v1/blocks/{id}/children; GET /v1/databases/{id} or /v1/data_sources/{id} and POST their /query; GET /v1/comments and /v1/comments/{id}. Edits: POST /v1/pages (create), PATCH /v1/pages/{id} (properties, icon, cover), PATCH /v1/blocks/{id}/children (append), PATCH /v1/blocks/{id} (change a block), POST /v1/databases (create a database), PATCH /v1/databases/{id} or /v1/data_sources/{id} (title, description, icon, cover, is_inline, properties: add or rename columns, change settings). Query: start_cursor, page_size, block_id, filter_properties. The only header is Notion-Version (default 2022-06-28).";
 
-const WRITE_TOOL = "the `write` tool of the same Notion account, such as notion:write";
+const WRITE_TOOL = "notion:write with the same account";
 
 /** Refuses a change of columns that can lose what pages hold. */
 function keepsValues(database: unknown, properties: unknown): void {

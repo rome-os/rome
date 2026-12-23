@@ -22,9 +22,10 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
-import { Connectors } from "../connectors/old-connectors.js";
-import { ConnectorNames } from "../connectors/names.js";
-import { nameConnector, signedInAccounts } from "../old-signed-in-accounts.js";
+import { hashArgs } from "../../apps/actions/replay.js";
+import { ConnectorActions } from "../connector-actions.js";
+import { RomeConnectors } from "../connectors/connectors.js";
+import { signedInAccounts } from "../signed-in-accounts.js";
 
 const CALL = "notion:call";
 const WRITE = "notion:write";
@@ -147,13 +148,8 @@ async function connectedRome() {
   });
   const { db, close } = createTestDb();
   closers.push(close);
-  const names = new ConnectorNames(db);
   const registry: ConnectionRegistry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),
-    onEvent: (tx, event) => {
-      if (event.kind === "connected" || event.kind === "fixed")
-        nameConnector(names, registry, tx, event.connection, event.profile);
-    },
   });
   registry.register(
     makeOAuthProviderDescriptor("notion", {
@@ -166,12 +162,17 @@ async function connectedRome() {
   notion.validTokens.add("ntn_first");
   await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
   rome.actionRegistry.provide(
-    new Connectors({
-      accounts: signedInAccounts(registry),
-      names,
-      offersCard: () => true,
-      claimApproval: (...claim) => rome.repos.approvals.claimApprovedEffect(...claim),
-    }),
+    new ConnectorActions(
+      new RomeConnectors({
+        accounts: signedInAccounts(registry),
+        offersCard: () => true,
+        claimApproval: (id, { service, account, tool, args }, card) =>
+          rome.repos.approvals.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {
+            account,
+            card: { kind: "generic", ...card },
+          }),
+      }),
+    ),
   );
   const run = (name: string, args: Record<string, unknown>) => rome.actionEngine.run(name, args);
   return { registry, cards, run };
