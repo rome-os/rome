@@ -202,6 +202,7 @@ import {
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
+import { savesDone } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
@@ -2593,6 +2594,8 @@ export function Chat({
       await runTurnLifecycle(
         sendingSessionId,
         async () => {
+          // The turn reads the chat's working folders, so one just changed is stored first.
+          await savesDone(sendingSessionId);
           const formData = new FormData();
           formData.set("text", sentText);
           if (snapshot.inputId) formData.set("inputId", snapshot.inputId);

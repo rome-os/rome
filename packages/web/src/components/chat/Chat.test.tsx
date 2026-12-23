@@ -12,6 +12,7 @@ import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
   rstest: "importActual",
 };
+import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { requestConciergeJump } from "@/components/concierge/concierge-jump";
 import { searchJumpState } from "@/lib/chat-search-jump";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
@@ -3211,6 +3212,19 @@ describe("Chat voice conversation words", () => {
     fireEvent.click(screen.getByTestId("concierge-send-in-conversation"));
     await waitFor(() => expect(postSessionTurn).toHaveBeenCalledTimes(2));
     expect((rs.mocked(postSessionTurn).mock.calls[1][1] as FormData).get("priority")).toBe("next");
+  });
+
+  it("sends a message once the working folder changed just before it is stored", async () => {
+    rs.mocked(postSessionTurn).mockResolvedValue({ ok: false, error: "intercepted" });
+    let stored = () => {};
+    queueSave("concierge", "folders", () => new Promise<void>((resolve) => (stored = resolve)));
+    renderChat(<Chat sessionId="concierge" variant="concierge" />);
+    fireEvent.click(await screen.findByTestId("concierge-send-button"));
+    // The message shows at once, and goes out after the save.
+    await waitFor(() => expect(screen.getAllByTestId("user-row")).toHaveLength(1));
+    expect(postSessionTurn).not.toHaveBeenCalled();
+    stored();
+    await waitFor(() => expect(postSessionTurn).toHaveBeenCalledTimes(1));
   });
 
   it("brings the newest message into view when a conversation starts in a chat scrolled up", async () => {
