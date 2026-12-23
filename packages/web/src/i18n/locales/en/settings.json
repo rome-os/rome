@@ -164,6 +164,7 @@
       "notListed": "Service not listed?",
       "label": "URL",
       "help": "Look for “MCP server URL” in the service's help pages. Some services do not have one.",
+      "trust": "Connect only services you trust. A harmful one can trick Rome into sharing or changing your data.",
       "changeLabel": "New URL",
       "change": "Change URL",
       "changeOf": "Change URL of {{name}}",

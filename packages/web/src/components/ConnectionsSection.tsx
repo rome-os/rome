@@ -20,7 +20,7 @@ import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
 
 /** Whether a search is a service's address, pasted where names go. */
-const isAddress = (text: string) => /^https?:\/\//i.test(text);
+const isAddress = (text: string) => /^(https?:\/\/|[^\s/:]+\.[^\s/:]+\/)/i.test(text);
 /** The longest search a button repeats. */
 const MAX_WANTED = 24;
 

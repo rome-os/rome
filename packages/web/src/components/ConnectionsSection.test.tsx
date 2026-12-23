@@ -706,10 +706,12 @@ describe("Services added by URL", () => {
     expect(within(dialog).getByLabelText<HTMLInputElement>("URL").value).toBe("");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    const address = "https://mcp.example.com/mcp";
-    fireEvent.change(search, { target: { value: address } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
-    expect(screen.getByLabelText<HTMLInputElement>("URL").value).toBe(address);
+    for (const address of ["https://mcp.example.com/mcp", "mcp.example.com/mcp"]) {
+      fireEvent.change(search, { target: { value: address } });
+      fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
+      expect(screen.getByLabelText<HTMLInputElement>("URL").value).toBe(address);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    }
   });
 
   it("names the host on the tile, and the account on the service's page", () => {

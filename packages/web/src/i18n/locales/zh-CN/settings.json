@@ -164,6 +164,7 @@
       "notListed": "列表里没有要找的服务？",
       "label": "网址",
       "help": "在这个服务的帮助页里找“MCP server URL”。有些服务没有。",
+      "trust": "只连接你信任的服务。恶意的服务可能骗 Rome 泄露或改动你的数据。",
       "changeLabel": "新网址",
       "change": "更换网址",
       "changeOf": "更换{{name}}的网址",

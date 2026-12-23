@@ -54,10 +54,11 @@ export function AddressForm({
           spellCheck={false}
           placeholder={host ? `https://${host}/…` : "https://mcp.example.com/mcp"}
           value={address}
-          aria-describedby={`${id}-help`}
+          aria-describedby={`${id}-help ${id}-trust`}
           onChange={(event) => setAddress(event.target.value)}
         />
         <FieldDescription id={`${id}-help`}>{t("connections.addByUrl.help")}</FieldDescription>
+        <FieldDescription id={`${id}-trust`}>{t("connections.addByUrl.trust")}</FieldDescription>
       </Field>
       {error ? (
         <p role="alert" className="text-aux text-destructive-fg wrap-anywhere">
