@@ -10,6 +10,7 @@ import { featureRulesFor } from "./rules/features.js";
 import { kindRulesFor } from "./rules/kinds.js";
 import { layerRules, layerRulesFor } from "./rules/layers.js";
 import { libraryRules } from "./rules/library.js";
+import { serviceRules } from "./rules/services.js";
 
 const root = mkdtempSync(join(tmpdir(), "import-rules-"));
 
@@ -401,6 +402,48 @@ describe("checkImports with the connection layer rule", () => {
     expect(lines).toEqual([
       "connections/connection-layer/connections.ts:3 → ../registry.js (connections/registry.ts) [connection-layer-knows-services-by-interface]",
       "connections/connection-layer/connections.ts:4 → ../gmail/adapter.js (connections/gmail/adapter.ts) [connection-layer-knows-services-by-interface]",
+    ]);
+  });
+});
+
+describe("checkImports with the service folder rule", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-services-"));
+  afterAll(() => rmSync(at, { recursive: true, force: true }));
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), text);
+  };
+  put("package.json", JSON.stringify({ type: "module" }));
+  put(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+  );
+  put("src/connections/oauth/providers.ts", "export const providers = 1;\n");
+  put("src/connections/gmail/adapter.ts", "export type Gmail = { id: string };\n");
+  put("src/connections/github-app/watch.ts", "export const watch = 1;\n");
+  put("src/connections/kinds/slack-app/index.ts", 'import "./run.js";\n');
+  put("src/connections/kinds/slack-app/run.ts", "export const run = 1;\n");
+  const outside = [
+    'import type { Gmail } from "../connections/gmail/adapter.js";',
+    'import "../connections/kinds/slack-app/index.js";',
+    'import "../connections/kinds/slack-app/run.js";',
+    'import "../connections/oauth/providers.js";',
+  ].join("\n");
+  put("src/chats/probe.ts", outside);
+  put("src/chats/probe.test.ts", outside);
+  put("src/test/probe.ts", outside);
+  put("src/wiring/connection-kinds.ts", outside);
+  put("src/connections/github/watch.ts", 'import "../github-app/watch.js";\n');
+  put("src/connections/outlook/api.ts", 'import "../gmail/adapter.js";\n');
+
+  it("closes a service's folder to all but what registers services, its own files and tests", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), serviceRules)
+      .map(formatImportViolation)
+      .map((line) => line.replace(/: .*$/, ""));
+    expect(lines).toEqual([
+      "chats/probe.ts:1 → ../connections/gmail/adapter.js (connections/gmail/adapter.ts) [service-folders-stay-closed]",
+      "chats/probe.ts:3 → ../connections/kinds/slack-app/run.js (connections/kinds/slack-app/run.ts) [service-folders-stay-closed]",
+      "connections/outlook/api.ts:1 → ../gmail/adapter.js (connections/gmail/adapter.ts) [service-folders-stay-closed]",
     ]);
   });
 });
