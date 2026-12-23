@@ -286,17 +286,17 @@ extension NodeHostTests {
         let connections = DeviceConnections(node: rig.host, defaults: rig.defaults)
         connections.device = { ("dev-1", "iPhone") }
         var reports: [DeviceConnectionReport] = []
-        // An unreachable Rome: the send hangs until the test lets it go, so
-        // only the limit can release sign-out, however long a busy runner takes.
-        var letGo: CheckedContinuation<Void, Never>?
+        // An unreachable Rome: the send hangs for longer than any busy runner
+        // takes, and the limit cancels it.
+        var sendEnded = false
         connections.send = { report in
             reports.append(report)
-            await withCheckedContinuation { letGo = $0 }
+            do { try await Task.sleep(for: .seconds(300)) } catch { return false }
+            sendEnded = true
             return false
         }
         await connections.reportNone(for: connections.device?(), limit: .milliseconds(200))
-        #expect(letGo != nil, "the send still hangs as sign-out goes on")
-        letGo?.resume()
+        #expect(!sendEnded, "sign-out waited for the send")
         #expect(reports.count == 1 && reports[0].connections.isEmpty, "an empty report was sent")
     }
 

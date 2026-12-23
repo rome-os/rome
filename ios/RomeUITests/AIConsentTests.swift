@@ -18,7 +18,7 @@ final class AIConsentTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["AI and your data"].exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Anthropic (Claude)'")).firstMatch.exists, "the AI company is not named")
         XCTAssertFalse(app.textViews.matching(identifier: "message-field").firstMatch.exists, "Chat's message field shows before agreeing")
-        let field = app.textViews.matching(identifier: "message-field").firstMatch
-        XCTAssertTrue(act(until: { field.exists }) { agree.tapIfShown() }, "Chat did not open after agreeing")
+        agree.tap()
+        XCTAssertTrue(app.textViews.matching(identifier: "message-field").firstMatch.waitForExistence(timeout: 10), "Chat did not open after agreeing")
     }
 }
