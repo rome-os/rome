@@ -45,8 +45,9 @@ final class PhotoViewerTests: XCTestCase {
         openTopic(app)
         // The three photos come first, then the one sent with text.
         let photos = app.descendants(matching: .any).matching(identifier: "user-photo")
+        // On a busy runner one look at the page alone took 20 s.
         let loaded = expectation(for: NSPredicate(format: "count >= 4"), evaluatedWith: photos)
-        wait(for: [loaded], timeout: 20)
+        wait(for: [loaded], timeout: 60)
         let window = app.windows.firstMatch.frame
         let shown = photos.allElementsBoundByIndex
             .filter { window.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }

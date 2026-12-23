@@ -20,7 +20,7 @@ extension LastInstanceDefaults {
         }
 
         private func list(b: String) {
-            InstanceListProtocol.list = #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"\#(b)"}]}"#
+            InstanceListProtocol.state.list = #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"\#(b)"}]}"#
         }
 
         private func withCleanDefaults(_ body: () async -> Void) async {
@@ -48,7 +48,7 @@ extension LastInstanceDefaults {
                 await app.openInstance(preferring: nil)
                 #expect(app.phase == .settingUp(instanceName: "B"))
                 // A list that cannot be read leaves the page as it is.
-                InstanceListProtocol.list = "not json"
+                InstanceListProtocol.state.list = "not json"
                 await app.checkQuietly()
                 #expect(app.phase == .settingUp(instanceName: "B"))
                 list(b: "failed")

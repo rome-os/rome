@@ -113,18 +113,12 @@ final class ReplyMenuTests: XCTestCase {
         let answer = bubble(app, "Answer ")
         openMenu(app, on: answer, showing: "Report").tap()
         let note = app.textFields["report-note"]
-        XCTAssertTrue(note.waitForExistence(timeout: 5), "no Report sheet")
+        XCTAssertTrue(note.waitForExistence(timeout: 15), "no Report sheet")
         note.tap()
         note.typeText("Made up facts")
-        let confirmation = app.staticTexts["Reported. Thank you."].firstMatch
         app.buttons["report-send"].tap()
-        // The sheet dismisses after 1.2s. Check immediately, before
-        // waitForExistence would make its first query on a busy simulator.
-        let deadline = Date().addingTimeInterval(5)
-        repeat {
-            if confirmation.exists { return }
-            Thread.sleep(forTimeInterval: 0.1)
-        } while Date() < deadline
-        XCTFail("the report did not send")
+        // The thanks are up for 1.2 s, too short to look for on a busy
+        // simulator. They take the note's place, which a failed report keeps.
+        XCTAssertTrue(note.waitForNonExistence(timeout: 15), "the report did not send")
     }
 }
