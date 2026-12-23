@@ -28,8 +28,13 @@ enum ReleaseTarget: Equatable {
     /// to the left is Cancel, to the right Edit. A finger that went down nearer
     /// a circle, `start` right of the drop's place, picks it on reaching it,
     /// after 24 pt at least. Going back 16 pt from there sends again, so a
-    /// finger resting on an edge does not flicker between two targets.
+    /// finger resting on an edge does not flicker between two targets. A finger
+    /// up on a circle picks it, also straight up from below.
     static func reached(by travel: CGSize, from current: ReleaseTarget, start: CGFloat = 0) -> ReleaseTarget {
+        if travel.height < -44 {
+            for circle in [ReleaseTarget.cancel, .edit]
+            where abs(start + travel.width - circle.spot.x) < (current == circle ? 30 : 22) { return circle }
+        }
         let side: ReleaseTarget = travel.width < 0 ? .cancel : .edit
         let toCircle = side == .cancel ? start - cancelSpot.x : editSpot.x - start
         let needed = min(52, max(24, toCircle - 22))

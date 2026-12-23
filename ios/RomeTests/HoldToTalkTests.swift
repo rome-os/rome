@@ -22,6 +22,10 @@ import UIKit
         #expect(ReleaseTarget.reached(by: CGSize(width: 35, height: 0), from: .send, start: 85) == .edit)
         #expect(ReleaseTarget.reached(by: CGSize(width: -20, height: 0), from: .send, start: -128) == .send)
         #expect(ReleaseTarget.reached(by: CGSize(width: -10, height: 0), from: .cancel, start: -128) == .cancel)
+        // Up onto a circle from below it.
+        #expect(ReleaseTarget.reached(by: CGSize(width: -10, height: -76), from: .send, start: -110) == .cancel)
+        #expect(ReleaseTarget.reached(by: CGSize(width: 10, height: -76), from: .send, start: 110) == .edit)
+        #expect(ReleaseTarget.reached(by: CGSize(width: -20, height: -76), from: .send, start: -100) == .cancel)
         // Away from the near circle, the other one takes the usual slide.
         #expect(ReleaseTarget.reached(by: CGSize(width: 50, height: 0), from: .send, start: -128) == .send)
         #expect(ReleaseTarget.reached(by: CGSize(width: 53, height: 0), from: .send, start: -128) == .edit)
@@ -175,13 +179,17 @@ import UIKit
         let revealer = SpokenTextRevealer(view: view, before: "Draft ", after: "", onDraw: { _ in })
         revealer.holding = true
         revealer.show("words")
+        let color = { (at: Int) -> UIColor? in
+            guard let text = view.attributedText, text.length > at else { return nil }
+            return text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? UIColor
+        }
+        // The last letter has faded in.
+        await waitUntil { color(10)?.cgColor.alpha == 1 }
+        #expect(color(0) != UIColor.black)
         revealer.cancelling = true
-        await waitUntil { (view.attributedText?.length ?? 0) > 6 }
-        let text = try #require(view.attributedText)
-        let alpha = { (at: Int) in (text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? UIColor)?.cgColor.alpha }
-        #expect(alpha(0) == 1)
-        let word = try #require(alpha(6))
-        #expect(word < 0.4)
+        #expect(color(0) == UIColor.black)
+        let word = try #require(color(6)?.cgColor.alpha)
+        #expect(abs(word - 0.35) < 0.01)
         revealer.stop()
     }
 
