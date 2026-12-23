@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
 import type { NotRun } from "../connectors/connectors.js";
-import { currentCallOf, DISCONNECTED_ACCOUNT } from "../connectors/old-calls.js";
+import { currentCallOf } from "../connectors/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
@@ -93,7 +93,7 @@ describe("Outlook tools", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a saved send with the connection it named, else with its address", async () => {
+  it("keeps a saved send with the connection it named, or with its address when it named none", async () => {
     const account = await connect();
     const { id: connectionId } = account.connection;
     const saved = (name: string, args: Record<string, unknown>) =>
@@ -102,18 +102,16 @@ describe("Outlook tools", () => {
         (kind) => account.registry.getDescriptor(kind)?.oldCalls,
         name,
         args,
-      )!;
+      );
     const alias = { ...message, from: "alias@example.com" };
     const send = { actionName: "outlook:send", args: alias };
     expect(saved("core:outlook_send", { connectionId, ...alias })).toEqual({
       ...send,
       account: FROM,
     });
-    for (const old of [alias, { connectionId: "gone", ...alias }])
-      expect(saved("core:outlook_send", old)).toEqual({ ...send, account: alias.from });
-    expect(saved("core:outlook_read", { connectionId: "gone", ...ME }).account).toBe(
-      DISCONNECTED_ACCOUNT,
-    );
+    expect(saved("core:outlook_send", alias)).toEqual({ ...send, account: alias.from });
+    expect(saved("core:outlook_send", { connectionId: "gone", ...alias })).toBeUndefined();
+    expect(saved("core:outlook_read", { connectionId: "gone", ...ME })).toBeUndefined();
     expect(await refused(account, "send", alias, alias.from)).toMatchObject({
       reason: "not_connected",
       message: expect.stringContaining(alias.from),
