@@ -28,7 +28,7 @@ async function setup() {
       "https://www.googleapis.com/auth/gmail.readonly",
       "https://www.googleapis.com/auth/gmail.send",
     ],
-    (id, action, argsHash) => rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
+    (...claim) => rome.repos.approvals.claimApprovedEffect(...claim),
   );
   rome = await createTestRome({
     engine: {
@@ -110,6 +110,31 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
   await rome.approvalHandler.onApproved(rejected.approvalId);
   const next = await rome.actionEngine.run("gmail:send", { ...message, body: "Changed body" });
   expect(next.status).toBe("pending_approval");
+  expect(sent()).toHaveLength(1);
+});
+
+it("sends only under a card that shows the address Gmail sends from", async () => {
+  const { cards, fetch, sent } = await setup();
+  const ask = () => rome.actionEngine.run("gmail:send", message);
+  const approve = async (card: number) => {
+    const { approvalId } = cards[card] as { approvalId: string };
+    await rome.repos.approvals.resolvePending(approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(approvalId);
+  };
+  // Two cards wait while the mailbox gets another address.
+  await ask();
+  await ask();
+  const renamed = "renamed@example.com";
+  fetch.mockImplementation(async () => Response.json({ emailAddress: renamed, id: "sent" }));
+  await approve(0);
+  await approve(1);
+  expect(sent()).toEqual([]);
+
+  await ask();
+  expect(cards[2]).toMatchObject({
+    preview: { fields: expect.arrayContaining([{ label: "From", value: renamed }]) },
+  });
+  await approve(2);
   expect(sent()).toHaveLength(1);
 });
 

@@ -14,6 +14,7 @@ const open = () =>
     oauthDescriptor("google").service!.open(
       { connectionId: "google-1", profile: { email: FROM } },
       { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { saveProfile: () => {} },
     ),
   );
 const refused = { isError: true };

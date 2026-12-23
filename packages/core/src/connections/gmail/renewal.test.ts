@@ -3,6 +3,7 @@ import { createTestDb } from "../../test/db.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
+import { signedInAccounts } from "../signed-in-accounts.js";
 import { Connectors } from "../connectors/connectors.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
@@ -64,7 +65,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       .mockResolvedValue(Response.json({ emailAddress: "guardian@example.com" }));
     rs.stubGlobal("fetch", fetch);
     const connectors = new Connectors({
-      registry,
+      accounts: signedInAccounts(registry),
       names: { all: () => new Map([[connection.id, "gmail"]]), platformOf: () => undefined },
       claimApproval: async () => false,
       offersCard: () => true,

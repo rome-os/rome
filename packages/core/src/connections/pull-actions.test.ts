@@ -25,6 +25,7 @@ beforeEach(() => {
     google.service!.open(
       { connectionId, profile: {} },
       { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { saveProfile: () => {} },
     ),
   );
   refuse = null;
