@@ -19,6 +19,7 @@ import {
   tooSoon,
 } from "./errors.js";
 import { type SlackMember, type SlackWireMessage, slackPicture } from "./message.js";
+import { type SlackReadGates, SlackWorkspaceGates } from "./read-gate.js";
 
 const SLACK_API_TIMEOUT_MS = 15_000;
 const SLACK_RATE_LIMIT_MAX_WAIT_MS = 30_000;
@@ -70,6 +71,12 @@ export interface SlackAppWebApi {
     teamId: string,
     input: { cursor?: string; limit: number },
   ): Effect.Effect<{ channels: SlackChannel[]; nextCursor?: string }, SlackReadError>;
+}
+
+/** The client of Slack's Web API for every workspace. It keeps the turns their
+ *  reads take, since a workspace's chats and its account's tools share them. */
+export interface SlackAppClient extends SlackAppWebApi {
+  readGates(teamId: string): SlackReadGates;
 }
 
 /** A channel the app is a member of, as Slack names it. */
@@ -180,7 +187,7 @@ export function createSlackAppWebApi(
     http = fetchHttpClient,
     bearer = cloudBearer,
   }: { http?: HttpClient.HttpClient; bearer?: () => Promise<string | null> } = {},
-): SlackAppWebApi {
+): SlackAppClient {
   const origin = new URL(workerOrigin).origin;
   const client = HttpClient.withScope(http);
 
@@ -273,7 +280,10 @@ export function createSlackAppWebApi(
         () => Effect.void,
       );
 
+  const gates = new SlackWorkspaceGates();
+
   return {
+    readGates: (teamId) => gates.of(teamId),
     postMessage: (teamId, input) =>
       call(teamId, "chat.postMessage", {
         channel: input.channel,

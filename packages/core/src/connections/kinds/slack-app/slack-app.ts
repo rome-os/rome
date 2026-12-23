@@ -37,8 +37,9 @@ import {
   slackPicture,
   type SlackWireMessage,
 } from "./message.js";
-import { SlackChats, SlackCutShort, type SlackReadGates, SLACK_MESSAGE_ID } from "./chats.js";
+import { SlackChats, SlackCutShort, SLACK_MESSAGE_ID } from "./chats.js";
 import { SlackCredentialRefused, SlackRefused } from "./errors.js";
+import { type SlackReadGates, slackReadGates } from "./read-gate.js";
 import { type SlackAppCloud, SlackCloud } from "./rome-cloud.js";
 import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
 import { CredentialRejected } from "../../errors.js";
@@ -245,7 +246,7 @@ export class SlackAppAdapter {
       channel: config.channel,
       teamId: config.teamId,
       botUserId: config.botUserId,
-      gates: config.gates,
+      gates: config.gates ?? slackReadGates(),
       refused: (cause) => config.onFault?.({ kind: "credential", cause }),
     });
   }

@@ -22,6 +22,8 @@ interface OpenSlack {
   chats: SlackChats;
   /** Runs on every page read, before anyone is handed it. */
   readBack(page: readonly ChannelMessage[]): Promise<void>;
+  /** Ends when the session closes. */
+  closed: Effect.Effect<void>;
   services: Context.Context<SlackWorkspace | Scope.Scope>;
 }
 
@@ -64,12 +66,26 @@ const answer = <A, E extends SlackFailure>(
 ) =>
   call.pipe(Effect.map(toolData), Effect.catch(outcomeOf), Effect.provideContext(slack.services));
 
+/** A read that the account's session ends, so that it leaves the line. */
+const whileOpen = <A, E, R>({ closed }: OpenSlack, read: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(
+    read,
+    Effect.andThen(
+      closed,
+      Effect.fail(
+        cannot(
+          "Nothing was read: Slack was disconnected or its sign-in changed meanwhile. Read again.",
+        ),
+      ),
+    ),
+  );
+
 /** A page of `chat`, read back before it is handed on. */
-const pageOf = ({ chats, readBack }: OpenSlack, chat: string, read: TalkHistoryRead) =>
-  chats.read(chat as ChatId, read).pipe(
+const pageOf = (slack: OpenSlack, chat: string, read: TalkHistoryRead) =>
+  whileOpen(slack, slack.chats.read(chat as ChatId, read)).pipe(
     Effect.tap((page) =>
       Effect.tryPromise({
-        try: () => readBack(page),
+        try: () => slack.readBack(page),
         catch: (error) => cannot(`Could not read these messages: ${(error as Error).message}`),
       }),
     ),

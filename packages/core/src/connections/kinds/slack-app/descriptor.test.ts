@@ -7,7 +7,8 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { depositSignature, SLACK_SIGNATURE_HEADER } from "./deposit.js";
 import { RomeCloudUnavailable, SlackRefused, SlackUnreachable, slackRefusal } from "./errors.js";
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
-import type { SlackAppWebApi } from "./web-api.js";
+import { slackReadGates } from "./read-gate.js";
+import type { SlackAppClient, SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
 import {
   makeSlackAppDescriptor,
@@ -73,8 +74,9 @@ function setup(c: SlackAppCloud, depositUrl: string | null = DEPOSIT_URL) {
   return makeSlackAppSetup({ cloud: c, depositUrl: async () => depositUrl, approval: fast });
 }
 
-function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
+function fakeApi(overrides: Partial<SlackAppClient> = {}): SlackAppClient {
   return {
+    readGates: slackReadGates,
     postMessage: () => Effect.succeed({ ts: "3.0" }),
     openDirectMessage: () => Effect.succeed("D1"),
     userName: () => Effect.succeed({}),

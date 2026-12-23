@@ -1806,7 +1806,7 @@ describe("Slack app reads Slack refused as too soon", () => {
     await onTestClock(
       Effect.gen(function* () {
         const refused = yield* after(13_000, yield* Effect.forkChild(Effect.flip(gate.run(busy))));
-        expect(refused).toBeInstanceOf(SlackTooSoon);
+        expect(refused.message).toMatch(/Try again in 60 seconds/);
         expect(yield* after(60_000, yield* Effect.forkChild(gate.run(busy)))).toBe("page");
       }),
     );

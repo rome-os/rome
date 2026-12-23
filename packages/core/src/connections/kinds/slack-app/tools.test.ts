@@ -1,14 +1,17 @@
 // Rome's Slack app's tools against a fake of the Worker that makes its calls
 // at Slack. What every service's tools share is in connectors/contract.test.ts.
 
-import { describe, expect, it } from "@rstest/core";
-import { Effect, Fiber } from "effect";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
+import { driven, fakeKit } from "../../test-fixtures.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service.js";
 import { makeSlackAppDescriptor, REAPPROVE_FOR_GATEWAY } from "./descriptor.js";
 import { bodyOf, fakeSlackCloud, fakeWorker, onTestClock } from "./test-fakes.js";
-import { createSlackAppWebApi } from "./web-api.js";
+import { SlackWorkspaceGates } from "./read-gate.js";
+import { runSlackEffect } from "./run.js";
+import { createSlackAppWebApi, SLACK_TEAM_HEADER } from "./web-api.js";
 
 type Asked = { method: string; args: Record<string, unknown> };
 type Slack = (asked: Asked, nth: number) => Response;
@@ -208,46 +211,6 @@ describe("read_channel", () => {
     expect(result.structuredContent).toMatchObject({ messages: [{ user: "U_EXT" }] });
   });
 
-  it("does not wait for a read in another account", async () => {
-    const { service } = makeSlackAppDescriptor({
-      readBack: async () => {},
-      api: createSlackAppWebApi("https://slack.test", {
-        http: fakeWorker(() => page([])),
-        bearer: async () => "token",
-      }),
-      cloud: fakeSlackCloud([]),
-      depositUrl: async () => null,
-    });
-    const read = (teamId: string) =>
-      service!
-        .open(
-          { connectionId: teamId, profile: {} },
-          { material: { ...MATERIAL, teamId }, expiresAt: "never" },
-        )
-        .callTool("read_channel", { channel: "C1" });
-    // The clock stands still, so a read that waited would never end.
-    const results = await onTestClock(Effect.all([read("T_A"), read("T_B")]));
-    expect(results.map(({ isError }) => isError)).toEqual([undefined, undefined]);
-  });
-
-  it("waits as long as Slack asks when a chat has just read", async () => {
-    const slack = open((_, nth) =>
-      nth === 1
-        ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
-        : page([said(100)]),
-    );
-    const result = await onTestClock(
-      Effect.gen(function* () {
-        const reading = yield* Effect.forkChild(
-          slack.session.callTool("read_channel", { channel: "C1" }),
-        );
-        yield* TestClock.adjust("1 minute");
-        return yield* Fiber.join(reading);
-      }),
-    );
-    expect(result.structuredContent).toMatchObject({ messages: [{ ts: ts(100) }] });
-  });
-
   it("says how to let the app into a channel it is not in", async () => {
     const slack = open(() => Response.json({ ok: false, error: "not_in_channel" }));
     const result = await call(slack, "read_channel", { channel: "C1" });
@@ -320,5 +283,109 @@ describe("list_channels", () => {
     const slack = open(() => Response.json({ ok: false, error: "missing_scope" }));
     const result = await call(slack, "list_channels", {});
     expect(result.isError).toBe(true);
+  });
+});
+
+describe("reads of Slack, which allows a workspace one a minute", () => {
+  beforeEach(() => {
+    rs.useFakeTimers({ now: 1_700_000_000_000 });
+  });
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  /** Slack holding each workspace to one read a minute, and its two accounts. */
+  function limited() {
+    const last = new Map<string, number>();
+    const reads: string[] = [];
+    const descriptor = makeSlackAppDescriptor({
+      readBack: async () => {},
+      api: createSlackAppWebApi("https://slack.test", {
+        http: fakeWorker(({ headers }) => {
+          const team = headers[SLACK_TEAM_HEADER]!;
+          const wait = (last.get(team) ?? -60_000) + 60_000 - Date.now();
+          if (wait > 0) {
+            return new Response(null, {
+              status: 429,
+              headers: { "retry-after": String(Math.ceil(wait / 1_000)) },
+            });
+          }
+          last.set(team, Date.now());
+          reads.push(team);
+          return page([]);
+        }),
+        bearer: async () => "token",
+      }),
+      cloud: fakeSlackCloud([]),
+      depositUrl: async () => null,
+    });
+    const credential = (teamId: string) => ({
+      material: { ...MATERIAL, teamId },
+      expiresAt: "never" as const,
+    });
+    const session = (teamId: string) =>
+      descriptor.service!.open({ connectionId: teamId, profile: {} }, credential(teamId));
+    const talker = driven(descriptor.capabilities.talker!.build(credential("T_A"), fakeKit().kit))!;
+    return {
+      reads,
+      session,
+      tool: (opened = session("T_A")) =>
+        runSlackEffect(opened.callTool("read_channel", { channel: "C1" })),
+      chat: () => talker.history!.read("C1" as never, { limit: 10 }),
+    };
+  }
+
+  it("lets a workspace's chats and tools wait in one line", async () => {
+    const { reads, tool, chat } = limited();
+    for (const [first, second] of [
+      [chat, tool],
+      [tool, chat],
+    ]) {
+      await first();
+      const waiting = second();
+      await rs.advanceTimersByTimeAsync(5_000);
+      // The line is full: the next is refused at once, and takes no one's turn.
+      const refused = await first().then(
+        (result) => textOf(result as never),
+        (error: Error) => error.message,
+      );
+      expect(refused).toMatch(/Try again in \d+ seconds/);
+      await rs.advanceTimersByTimeAsync(55_000);
+      expect(await waiting).toBeDefined();
+      await rs.advanceTimersByTimeAsync(60_000);
+    }
+    expect(reads).toHaveLength(4);
+  });
+
+  it("does not hold up one workspace for another", async () => {
+    const { reads, session, tool } = limited();
+    await tool();
+    await tool(session("T_B"));
+    expect(reads).toEqual(["T_A", "T_B"]);
+  });
+
+  it("takes a closed account's read out of the line", async () => {
+    const { reads, session, tool, chat } = limited();
+    await chat();
+    const closing = session("T_A");
+    const waiting = tool(closing);
+    await rs.advanceTimersByTimeAsync(1_000);
+    await runSlackEffect(closing.close);
+    expect(textOf(await waiting)).toContain("Nothing was read");
+    const next = chat();
+    await rs.advanceTimersByTimeAsync(59_000);
+    expect(await next).toEqual([]);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("keeps nothing for a workspace once its limit has passed", async () => {
+    const gates = new SlackWorkspaceGates();
+    const read = (team: string) => runSlackEffect(gates.of(team).history.run(Effect.void));
+    await read("T_A");
+    await read("T_B");
+    expect(gates.size).toBe(2);
+    await rs.advanceTimersByTimeAsync(60_000);
+    await read("T_C");
+    expect(gates.size).toBe(1);
   });
 });

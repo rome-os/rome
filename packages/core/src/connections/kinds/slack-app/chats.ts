@@ -24,7 +24,7 @@ import {
   slackMessage,
   type SlackWireMessage,
 } from "./message.js";
-import { SlackReadGate } from "./read-gate.js";
+import type { SlackReadGates } from "./read-gate.js";
 import { readTimeline } from "./timeline.js";
 import { compareTs } from "./timeline-order.js";
 import { SlackWorkspace } from "./web-api.js";
@@ -40,24 +40,7 @@ const USER_NAME_TTL_MS = 5 * 60 * 1000;
 /** How long a history read waits for its authors' names. */
 const NAME_WAIT_MS = 3_000;
 
-/** Slack's allowance for conversations.history: one request a minute in a
- *  workspace, of at most 15 messages. */
-const HISTORY_INTERVAL_MS = 60 * 1000;
 const HISTORY_PAGE = 15;
-/** The longest a read holds its turn waiting for Slack's next request. */
-const HISTORY_MAX_WAIT_MS = 60 * 1000;
-/** How reads of Slack's history take turns. Slack allows conversations.replies
- *  its own request a minute, apart from conversations.history. */
-export interface SlackReadGates {
-  history: SlackReadGate;
-  replies: SlackReadGate;
-}
-
-function slackReadGates(): SlackReadGates {
-  const gate = () =>
-    new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
-  return { history: gate(), replies: gate() };
-}
 
 /** Slack's refusals that mean the app may not read a conversation. */
 const NOT_READABLE = new Set(["channel_not_found", "not_in_channel", "missing_scope"]);
@@ -111,8 +94,7 @@ export interface SlackChatsConfig {
   channel: string;
   teamId: string;
   botUserId: string;
-  /** Defaults to gates of its own, at Slack's allowance. */
-  gates?: SlackReadGates;
+  gates: SlackReadGates;
   /** Reads an author whose workspace Slack has not said as one of this
    *  workspace, for a reader that leaves the workspace out. Without it such a
    *  read fails. */
@@ -142,11 +124,7 @@ export class SlackChats {
   /** The channels the app is a member of, by name. */
   private readonly memberChannels = new SlackMemberChannels();
 
-  private readonly gates: SlackReadGates;
-
-  constructor(private readonly config: SlackChatsConfig) {
-    this.gates = config.gates ?? slackReadGates();
-  }
+  constructor(private readonly config: SlackChatsConfig) {}
 
   /** `chatId`, with a channel's name in it made the channel's id as Slack
    *  names it now. */
@@ -218,7 +196,7 @@ export class SlackChats {
 
   /** One page of a chat's history, taking its turn at the read gate. */
   private historyPage = (channelId: string, bounds: { latest?: string }) =>
-    this.gates.history.run(this.fetchPage(channelId, bounds.latest));
+    this.config.gates.history.run(this.fetchPage(channelId, bounds.latest));
 
   private fetchPage = Effect.fn("SlackChats.fetchPage")(function* (
     this: SlackChats,
@@ -283,7 +261,7 @@ export class SlackChats {
     read: TalkHistoryRead,
   ) {
     const oldest = read.newerThan;
-    const page = yield* this.gates.replies.run(
+    const page = yield* this.config.gates.replies.run(
       SlackWorkspace.use((slack) =>
         slack.conversationReplies({
           channel: channelId,

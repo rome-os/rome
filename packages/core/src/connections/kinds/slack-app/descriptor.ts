@@ -34,7 +34,7 @@ import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import { SlackChats } from "./chats.js";
 import { slackTools } from "./tools.js";
-import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
+import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
 import type { Service } from "../../service.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -241,7 +241,7 @@ export interface SlackAppDescriptorDeps {
    *  handed it, as on a page a channel's history answers. It voids the account
    *  codes there (docs/design/identity.md). */
   readBack(page: readonly ChannelMessage[]): Promise<void>;
-  api: SlackAppWebApi;
+  api: SlackAppClient;
   cloud: SlackAppCloud;
   /** The public address of this instance's relay mailbox, or null while Rome
    *  Cloud has not given one. */
@@ -304,24 +304,25 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
       if (!material) return { callTool: () => Effect.fail(needsApproval()), close: Effect.void };
       const { teamId, botUserId } = material;
       const scope = Scope.makeUnsafe();
+      const closed = Deferred.makeUnsafe<void>();
       return {
         callTool: callerOf(slackTools, {
-          // It takes turns with the talker's reads at Slack itself: a read that
-          // comes too soon after one waits as long as Slack asks.
           chats: new SlackChats({
             channel: SLACK_APP_KIND,
             teamId,
             botUserId,
+            gates: deps.api.readGates(teamId),
             assumeOwnWorkspace: true,
           }),
           readBack: deps.readBack,
+          closed: Deferred.await(closed),
           services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
             Context.add(Scope.Scope, scope),
           ),
         }),
-        // Ends the name lookups a read left running. A call runs in its
-        // caller's fiber, so one already sent still finishes.
-        close: Scope.close(scope, Exit.void),
+        // Ends the reads and the name lookups they left running. A message
+        // already sent still finishes.
+        close: Effect.andThen(Deferred.succeed(closed, undefined), Scope.close(scope, Exit.void)),
       };
     },
   };
@@ -373,6 +374,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             depositKey,
             api: deps.api,
             cloud: deps.cloud,
+            gates: deps.api.readGates(material.teamId),
             ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             onFault: (fault) => onFault?.(fault),
           });
