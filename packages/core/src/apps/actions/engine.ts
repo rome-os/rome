@@ -30,6 +30,7 @@ import {
   freshCallContext,
   replayContext,
   hashCall,
+  isSameCall,
   type JournalEntry,
   type ReplayStore,
 } from "./replay.js";
@@ -936,7 +937,7 @@ export class ActionEngine {
     if (store.mode === "replay") {
       const entry = store.journal[store.replayIndex];
 
-      if (entry && entry.actionName === action.config.name && entry.argsHash === argsHash) {
+      if (entry && entry.actionName === action.config.name && isSameCall(entry, args, argsHash)) {
         // Every matched branch takes its slot before its first await, so
         // concurrent calls (Promise.all) take consecutive entries.
         if (entry.status === "completed" && entry.result !== null) {

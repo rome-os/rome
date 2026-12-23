@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
-import { currentCallOf, DISCONNECTED_ACCOUNT } from "../connectors/old-calls.js";
+import { currentCallOf } from "../connectors/old-calls.js";
 import type { NotRun } from "../connectors/connectors.js";
 import { mailAccount } from "../mail-test-account.js";
 
@@ -171,14 +171,14 @@ describe("Gmail tools", () => {
       (kind) => account.registry.getDescriptor(kind)?.oldCalls,
       name,
       args,
-    )!;
+    );
 
   it("keeps a saved send that names only an address with that address", async () => {
     await connect();
     const from = "other@example.com";
     const send = saved("core:gmail_send", { ...message, from });
     expect(send).toEqual({ actionName: "gmail:send", account: from, args: { ...message, from } });
-    expect(await refused("send", send.args, send.account)).toMatchObject({
+    expect(await refused("send", send!.args, send!.account)).toMatchObject({
       reason: "not_connected",
       message: expect.stringContaining(from),
     });
@@ -194,7 +194,7 @@ describe("Gmail tools", () => {
       account: FROM,
       args: alias,
     });
-    expect(saved("core:gmail_send", { connectionId: "gone", ...alias }).account).toBe(alias.from);
+    expect(saved("core:gmail_send", { connectionId: "gone", ...alias })).toBeUndefined();
     const download = (id: string) =>
       saved("core:gmail_download_attachment", { connectionId: id, ...FILE });
     expect(download(connectionId)).toEqual({
@@ -202,7 +202,7 @@ describe("Gmail tools", () => {
       account: FROM,
       args: FILE,
     });
-    expect(download("gone").account).toBe(DISCONNECTED_ACCOUNT);
+    expect(download("gone")).toBeUndefined();
   });
 
   it("takes a page that is no answer of Gmail's for no answer, not for mail that is not there", async () => {
