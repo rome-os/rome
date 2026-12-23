@@ -3,8 +3,8 @@ import { createTestDb } from "../../test/db.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
-import { signedInAccounts } from "../signed-in-accounts.js";
-import { Connectors } from "../connectors/connectors.js";
+import { signedInAccounts } from "../old-signed-in-accounts.js";
+import { Connectors } from "../connectors/old-connectors.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),

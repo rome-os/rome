@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { parseConnectionRequired } from "../connection-required.js";
-import { ACCOUNT_TOOL_ACTION } from "../connectors/connectors.js";
+import { ACCOUNT_TOOL_ACTION } from "../connectors/old-connectors.js";
 import { currentCallOf } from "../connectors/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 

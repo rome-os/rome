@@ -15,7 +15,7 @@ import {
   type Connectors,
   LONGEST_CALL_MS,
   registerAccountToolCall,
-} from "../connections/connectors/connectors.js";
+} from "../connections/connectors/old-connectors.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
 import { SERVICE_TOOLS } from "../connections/service-tools.js";

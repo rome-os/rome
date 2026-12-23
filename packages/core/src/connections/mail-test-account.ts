@@ -4,12 +4,12 @@
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
-import { Connectors, type ConnectorsDeps } from "./connectors/connectors.js";
+import { Connectors, type ConnectorsDeps } from "./connectors/old-connectors.js";
 import { ConnectorNames } from "./connectors/names.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
-import { nameConnector, signedInAccounts } from "./signed-in-accounts.js";
+import { nameConnector, signedInAccounts } from "./old-signed-in-accounts.js";
 
 export async function mailAccount(
   kind: "google" | "microsoft",
