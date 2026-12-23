@@ -244,6 +244,11 @@ describe("feishu descriptor shape", () => {
     }
   });
 
+  it("names an app without a known name by its id", () => {
+    const { accountText } = makeDescriptor(new FakeLarkChannel());
+    expect(accountText?.({ appId: "cli_a", domain: "feishu" })).toBe("cli_a");
+  });
+
   it("requests permission to add and remove processing reactions", () => {
     expect(feishuRegistrationAddons().scopes.tenant).toContain("im:message.reactions:write_only");
   });

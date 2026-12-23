@@ -53,8 +53,9 @@ export const feishuCase: ServiceCase = {
       material: { appId: `cli_${which}`, appSecret: "synthetic-only", domain: "feishu" },
       expiresAt: "never",
     },
-    profile: { appId: `cli_${which}`, botName: `Rome ${which}`, domain: "feishu" },
-    name: `Rome ${which}`,
+    profile: { appId: `cli_${which}`, botName: "Rome", domain: "feishu" },
+    // Two apps of one name are two accounts.
+    name: `Rome (cli_${which})`,
   }),
   id: "feishu",
   call: {

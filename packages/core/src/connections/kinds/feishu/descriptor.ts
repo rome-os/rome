@@ -529,6 +529,11 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.
     mentionedBy: "displayName",
+    // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
+    accountText: (record) => {
+      const { appId, botName } = feishuGrantProfileSchema.parse(record);
+      return appId && botName ? `${botName} (${appId})` : appId;
+    },
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
     link: "own_account",
     grant: "app",

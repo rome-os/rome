@@ -4,9 +4,8 @@ import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { AppConnectionBroker } from "./app-connections.js";
-import { Connectors } from "./connectors/old-connectors.js";
-import { nameConnector, signedInAccounts } from "./old-signed-in-accounts.js";
-import { ConnectorNames } from "./connectors/names.js";
+import { RomeConnectors } from "./connectors/connectors.js";
+import { signedInAccounts } from "./signed-in-accounts.js";
 import { feishu } from "./kinds/feishu/index.js";
 import type { Endpoint } from "./kinds/feishu/transport.js";
 const operation = "feishu.document.read";
@@ -33,18 +32,12 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
         }),
   });
   if (!full) throw new Error("Expected Feishu descriptor");
-  const names = new ConnectorNames(db);
-  const registry: ConnectionRegistry = new ConnectionRegistry({
+  const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),
-    onEvent: (tx, event) => {
-      if (event.kind === "connected")
-        nameConnector(names, registry, tx, event.connection, event.profile);
-    },
   });
   registry.register({ ...full, capabilities: {} });
-  const connectors = new Connectors({
+  const connectors = new RomeConnectors({
     accounts: signedInAccounts(registry),
-    names,
     claimApproval: async () => false,
     offersCard: () => false,
   });
