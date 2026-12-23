@@ -194,7 +194,7 @@ const ROW_THUMBNAIL_WIDTH: ImageThumbnailWidth = 160;
  * A picture's own thumbnail in its row, loaded only as the row comes near the
  * view; its kind's icon while it loads, when it fails, and for any other file.
  */
-function OutputIcon({ output, type }: { output: ChatOutput; type: OutputType }) {
+export function OutputIcon({ output, type }: { output: ChatOutput; type: OutputType }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const src = output.thumbnailUrl ? thumbnailAt(output.thumbnailUrl, ROW_THUMBNAIL_WIDTH) : null;
@@ -230,7 +230,7 @@ function sameDay(a: Date, b: Date) {
 }
 
 /** The time today, the date earlier, and the year only when it is not this one. */
-function whenLabel(at: Date, now: Date, locale: string): string {
+export function whenLabel(at: Date, now: Date, locale: string): string {
   if (sameDay(at, now)) {
     return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
   }

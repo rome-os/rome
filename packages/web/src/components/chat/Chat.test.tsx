@@ -12,6 +12,7 @@ import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
   rstest: "importActual",
 };
+import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { requestConciergeJump } from "@/components/concierge/concierge-jump";
 import { searchJumpState } from "@/lib/chat-search-jump";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
@@ -3213,6 +3214,31 @@ describe("Chat voice conversation words", () => {
     expect((rs.mocked(postSessionTurn).mock.calls[1][1] as FormData).get("priority")).toBe("next");
   });
 
+  it("sends a message once the working folder changed just before it is stored, and not when that failed", async () => {
+    rs.mocked(postSessionTurn).mockResolvedValue({ ok: false, error: "intercepted" });
+    let settle = (_stored: boolean) => {};
+    const change = () =>
+      queueSave("concierge", "folders", () => new Promise<boolean>((done) => (settle = done)));
+    change();
+    renderChat(<Chat sessionId="concierge" variant="concierge" />);
+    fireEvent.click(await screen.findByTestId("concierge-send-button"));
+    // The message shows at once, and goes out after the save.
+    await waitFor(() => expect(screen.getAllByTestId("user-row")).toHaveLength(1));
+    expect(postSessionTurn).not.toHaveBeenCalled();
+    settle(true);
+    await waitFor(() => expect(postSessionTurn).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryAllByTestId("user-row")).toHaveLength(0));
+
+    change();
+    // A later edit that is stored does not make up for the one that failed.
+    queueSave("concierge", "folders", async () => true);
+    fireEvent.click(screen.getByTestId("concierge-send-button"));
+    await waitFor(() => expect(screen.getAllByTestId("user-row")).toHaveLength(1));
+    settle(false);
+    await waitFor(() => expect(screen.queryAllByTestId("user-row")).toHaveLength(0));
+    expect(postSessionTurn).toHaveBeenCalledTimes(1);
+  });
+
   it("brings the newest message into view when a conversation starts in a chat scrolled up", async () => {
     stickToBottom.isAtBottom = false;
     renderChat(<Chat sessionId="concierge" variant="concierge" />);
@@ -3470,7 +3496,7 @@ describe("Chat Concierge empty state", () => {
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(capsule.className).toContain("sr-only");
     // No task list yet: no Tasks button.
-    expect(screen.queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
     view.unmount();
 
     rs.mocked(listSessionMessages).mockResolvedValueOnce([
@@ -3484,7 +3510,11 @@ describe("Chat Concierge empty state", () => {
     ]);
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await screen.findByTestId("user-row");
-    expect(await screen.findByRole("button", { name: "concierge.menu.tasks" })).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-concierge-header] [data-chat-header-tasks]"),
+      ).toBeTruthy(),
+    );
     // Idle with a message, the capsule is read but not drawn, as in any chat.
     const idle = document.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(idle.className).toContain("sr-only");
@@ -3688,7 +3718,13 @@ describe("Chat Concierge empty state", () => {
     ]);
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     // The header settles once the chat loads; Tasks has its own button.
-    fireEvent.click(await screen.findByRole("button", { name: "concierge.menu.tasks" }));
+    fireEvent.click(
+      await waitFor(() => {
+        const button = document.querySelector("[data-chat-header-tasks]");
+        if (!button) throw new Error("no Tasks button");
+        return button;
+      }),
+    );
     expect(mockOpenTaskList).toHaveBeenCalled();
     // The logo opens nothing.
     expect(document.querySelector("[data-concierge-header-badge]")?.tagName).toBe("DIV");

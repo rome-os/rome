@@ -313,7 +313,7 @@ export interface ApiDeps {
   /** The GitHub row of Settings → Team, where a member shows which GitHub
    *  account the commits Rome makes for them name. Absent, there is none. */
   teamGitHubRoutes?: Hono;
-  /** The chat card that asks a member before their first commit, which the
+  /** The chat card that asks a member before a commit of theirs, which the
    *  widget route answers, and through which Rome's API it answers one for a
    *  member back from GitHub. Absent, its Link GitHub points to Settings. */
   commitCreditCard?: Pick<CommitCredit, "card" | "answerCardsThrough">;

@@ -8,6 +8,7 @@ import type { ConciergeChatSettings } from "@rome/api-types/concierge";
 import i18n from "@/i18n";
 import {
   ChatApiError,
+  createProject,
   getChatSettings,
   getSession,
   updateChatSettings,
@@ -20,6 +21,7 @@ rs.mock("@/lib/chat-api", () => ({
   ...chatApiModule,
   getChatSettings: rs.fn(),
   updateChatSettings: rs.fn(),
+  createProject: rs.fn(),
   getSession: rs.fn(),
   updateSessionModel: rs.fn(),
 }));
@@ -143,6 +145,27 @@ describe("ChatSettingsDialog", () => {
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove garden" })).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("adds a project made after the dialog was reopened to the list as read then", async () => {
+    const user = userEvent.setup();
+    let made = (_project: Awaited<ReturnType<typeof createProject>>) => {};
+    rs.mocked(createProject).mockReturnValue(new Promise((resolve) => (made = resolve)));
+    const dialog = (open: boolean) => (
+      <ChatSettingsDialog open={open} chatId="topic-1" onClose={() => {}} />
+    );
+    const view = render(dialog(true));
+    await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
+    await user.click(await screen.findByText("Create project"));
+    await user.type(await screen.findByPlaceholderText(/name/i), "garden{Enter}");
+    await waitFor(() => expect(createProject).toHaveBeenCalledWith("garden"));
+    view.rerender(dialog(false));
+    view.rerender(dialog(true));
+    await screen.findByRole("button", { name: "Remove rome" });
+    made({ name: "garden", path: "/projects/garden" } as never);
+    expect(await screen.findByRole("button", { name: "Remove garden" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove rome" })).toBeTruthy();
   });
 
   it("shows another owner's chat read-only to someone who may not edit it, and names its owner", async () => {

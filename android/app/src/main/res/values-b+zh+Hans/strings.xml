@@ -326,11 +326,14 @@
     <string name="settings">设置</string>
     <string name="pin_failed">置顶失败</string>
     <string name="unpin_failed">取消置顶失败</string>
+    <string name="rename_failed">重命名失败</string>
     <string name="archive_failed">归档失败</string>
     <string name="unarchive_failed">取消归档失败</string>
     <string name="delete_chat_failed">删除聊天失败</string>
     <string name="pin">置顶</string>
     <string name="unpin">取消置顶</string>
+    <string name="rename">重命名</string>
+    <string name="rename_chat_title">重命名聊天</string>
     <string name="archive">归档</string>
     <string name="unarchive">取消归档</string>
     <string name="delete">删除</string>

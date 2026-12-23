@@ -219,7 +219,21 @@
     "noApps": "No apps with a page",
     "noAppMatches": "No apps match “{{query}}”",
     "removeApp": "Remove {{name}}",
-    "draftApp": "App"
+    "draftApp": "App",
+    "quickBar": {
+      "label": "Chat shortcuts",
+      "chat": "Chat info",
+      "info": "Info",
+      "editMemory": "Edit in Memory",
+      "memoryLoadFailed": "Failed to load the memory",
+      "modelNow": "Model: {{model}}",
+      "openTasks": "All tasks",
+      "openOutputs": "All outputs",
+      "noTasks": "Nothing waiting for you, running or due later.",
+      "otherOutputs": "Only working files so far. See them in All outputs.",
+      "saving": "Saving…",
+      "saved": "Saved"
+    }
   },
   "reply": {
     "action": "Reply",
@@ -766,7 +780,8 @@
       "reconnecting": "Can't reach Rome, reconnecting…",
       "unreachable": "Can't reach Rome, try again soon.",
       "updating": "Updating now, try again soon.",
-      "updatingReconnecting": "Updating now, reconnecting…"
+      "updatingReconnecting": "Updating now, reconnecting…",
+      "foldersNotStored": "The working folder change was not saved, so the message was not sent. Check the folders, then send it again."
     }
   },
   "empty": {
