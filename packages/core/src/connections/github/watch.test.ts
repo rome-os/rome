@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "@rstest/core";
 import type { ActionResult } from "../../apps/actions/types.js";
+import type { HttpCall } from "../http-call.js";
 import { fakeGithub } from "./fake-github.js";
 import { createGithubWatch, type OwedGithubEvent } from "./watch.js";
 
@@ -55,10 +56,12 @@ function setup(
       stop: answer("stop"),
       renew: async () => {},
     },
-    callGithub: async (call) =>
-      options.connected === false
-        ? { status: "error", error: "github_not_connected: connection_required {} Connect it." }
-        : github.call(call),
+    connectors: {
+      callOf: async ({ args }) =>
+        options.connected === false
+          ? { status: "error", error: "github_not_connected: connection_required {} Connect it." }
+          : github.call(args as HttpCall),
+    },
     hookUrls: async () => ({
       url: mailbox ? HOOK_URL : null,
       former: mailbox ? [MAILBOX, `${MAILBOX}/apps/connector/github`] : [],

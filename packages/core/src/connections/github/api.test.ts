@@ -50,20 +50,24 @@ describe("GitHub call", () => {
     });
   });
 
-  it("lets a caller header replace a default, and never the account's token", async () => {
+  it("lets a caller header replace a default, and refuses one that signs the call", async () => {
     const { fetch, call } = setup(ok);
     await call({
       ...user,
       headers: {
         "X-GitHub-API-Version": "2026-03-10",
         accept: "application/vnd.github.raw",
-        authorization: "Bearer other",
       },
     });
     const headers = fetch.mock.calls[0][1].headers as Headers;
     expect(headers.get("x-github-api-version")).toBe("2026-03-10");
     expect(headers.get("accept")).toBe("application/vnd.github.raw");
     expect(headers.get("authorization")).toBe("Bearer gho_x");
+    expect(await call({ ...user, headers: { authorization: "Bearer other" } })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("Authorization header"),
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("answers with GitHub's refusal and its status", async () => {

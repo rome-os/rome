@@ -37,14 +37,18 @@ const call = defineTool({
     if (!token) return toolError("The GitHub connection has no token. Reconnect GitHub.");
     const url = endpointOf(input);
     if (typeof url === "string") return toolError(`Refusing to proxy: ${url}`);
+    // It would make the call as another account.
+    if (Object.keys(input.headers ?? {}).some((name) => name.toLowerCase() === "authorization"))
+      return toolError(
+        "Refusing to proxy: a call may not carry an Authorization header. It runs as the connected GitHub account. Leave the header out.",
+      );
     const answer = yield* exchange(url, input, {
       defaults: {
+        Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "rome-connector",
       },
-      // A caller's own would make the call as another account.
-      fixed: { Authorization: `Bearer ${token}` },
       timeoutMs: REQUEST_TIMEOUT_MS,
     }).pipe(Effect.catchTag("NotSent", ({ message }) => Effect.succeed({ notSent: message })));
     if ("notSent" in answer)

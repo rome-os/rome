@@ -8,6 +8,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { EventFilterCondition } from "@rome-os/app-runtime";
 import type { ActionResult } from "../../apps/actions/types.js";
 import { createLogger } from "../../logger.js";
+import type { Connectors } from "../connectors/connectors.js";
 import { type GithubAppWatches, notByRepository } from "../github-app/watch.js";
 import { headerOf, type MailboxAnswer, type MailboxDelivery } from "../mailbox.js";
 import {
@@ -75,7 +76,7 @@ export interface GithubEventStore {
 export interface GithubWatchDeps {
   store: GithubEventStore;
   app: GithubAppWatches;
-  callGithub: CallGithub;
+  connectors: Pick<Connectors, "callOf">;
   /** Where Rome's webhooks post. No `url` while this Rome has no relay mailbox. */
   hookUrls(): Promise<Omit<GithubHookUrls, "url"> & { url: string | null }>;
   /** Where the GitHub App's gateway posts, or null as above. */
@@ -136,7 +137,9 @@ function topicsOf(events: readonly string[]) {
 
 /** Create it at boot: what it publishes reaches routines in the async context it is created in. */
 export function createGithubWatch(deps: GithubWatchDeps) {
-  const { store, app, callGithub } = deps;
+  const { store, app, connectors } = deps;
+  const callGithub: CallGithub = (args) =>
+    connectors.callOf({ service: "github", tool: "call", args });
   const outside = AsyncLocalStorage.snapshot();
 
   let started = false;

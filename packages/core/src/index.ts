@@ -2289,7 +2289,7 @@ async function main() {
   const githubWatch = createGithubWatch({
     store: githubWebhooks,
     app: githubAppWatches,
-    callGithub: (args) => connectors.callOf({ service: "github", tool: "call", args }),
+    connectors,
     async hookUrls() {
       const mailbox = await relayDepositUrl();
       const origin = getConfiguredInstanceOrigin();
