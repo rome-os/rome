@@ -150,10 +150,12 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     }
 
     // A phone app from before calls named their account turns a card on without
-    // the account its draft has.
+    // the account its draft has. Any other action takes none, and is refused one.
+    const takesAccount =
+      body.actionName && (serviceOf(body.actionName) || body.actionName.startsWith("device:"));
     const account =
       body.account ??
-      (madeIn && body.key
+      (madeIn && body.key && takesAccount
         ? draftAccount(await deps.webchatRepo.getMessages(madeIn), body.key)
         : undefined);
 

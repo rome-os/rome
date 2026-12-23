@@ -200,7 +200,10 @@ describe("Routines API", () => {
     expect(await turnOn("chat-routine:phone", { actionName: "device:calendar.create" })).toBe(
       "phone-1",
     );
-    expect(meant).toHaveBeenCalledTimes(4);
+    registerStubAction(deps.actionRegistry, "system:note");
+    await card("chat-routine:note", { account: "stray" });
+    expect(await turnOn("chat-routine:note", { actionName: "system:note" })).not.toBe("stray");
+    expect(meant).toHaveBeenCalledTimes(5);
   });
 
   it("works for the chat whose card turns it on", async () => {
