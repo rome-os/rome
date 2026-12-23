@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 export function AddressForm({
   initial,
   host,
+  change = false,
   busy,
   error,
   onSubmit,
@@ -18,9 +19,11 @@ export function AddressForm({
 }: {
   /** The address to start from, such as one to correct. */
   initial: string;
-  /** The host of the service reconnected, which keeps its address when none is
-   *  given. */
+  /** The host of the service reconnected. */
   host?: string;
+  /** Moves the service on `host`, so the new address has to be given. Without
+   *  it an empty one keeps the address there is. */
+  change?: boolean;
   busy: boolean;
   error: string | null;
   onSubmit: (address: string) => void;
@@ -30,7 +33,7 @@ export function AddressForm({
   const [address, setAddress] = useState(initial);
   const id = useId();
   const entered = address.trim();
-  const ready = entered !== "" || host !== undefined;
+  const ready = entered !== "" || (host !== undefined && !change);
   return (
     <form
       noValidate
@@ -42,7 +45,13 @@ export function AddressForm({
     >
       <Field>
         <FieldLabel htmlFor={id}>
-          {t(host ? "connections.addByUrl.newLabel" : "connections.addByUrl.label")}
+          {t(
+            change
+              ? "connections.addByUrl.changeLabel"
+              : host
+                ? "connections.addByUrl.newLabel"
+                : "connections.addByUrl.label",
+          )}
         </FieldLabel>
         {/* It can hold a key, so the browser is asked not to remember it. */}
         <Input
@@ -58,7 +67,9 @@ export function AddressForm({
           onChange={(event) => setAddress(event.target.value)}
         />
         <FieldDescription id={`${id}-help`}>
-          {host ? t("connections.addByUrl.keep", { host }) : t("connections.addByUrl.help")}
+          {host && !change
+            ? t("connections.addByUrl.keep", { host })
+            : t("connections.addByUrl.help")}
         </FieldDescription>
       </Field>
       {error ? (
@@ -72,7 +83,9 @@ export function AddressForm({
         </Button>
         <Button type="submit" disabled={busy || !ready}>
           {busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
-          {t(host ? "channels.reconnect" : "common.connect")}
+          {t(
+            change ? "connections.addByUrl.change" : host ? "channels.reconnect" : "common.connect",
+          )}
         </Button>
       </div>
     </form>

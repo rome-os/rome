@@ -40,6 +40,7 @@ export function TileConnect({
   again = false,
   byAddress = false,
   host,
+  change = false,
   mark,
   label,
   prominent = false,
@@ -65,6 +66,9 @@ export function TileConnect({
   byAddress?: boolean;
   /** The host of the service that `again` reconnects by its address. */
   host?: string;
+  /** With `again` and `host`: moves a service that still works to a new
+   *  address, in place of Reconnect. */
+  change?: boolean;
   /** The dialog's mark, in place of the brand of `service`. */
   mark?: ReactNode;
   /** The button's words, in place of Connect or Reconnect. */
@@ -88,6 +92,9 @@ export function TileConnect({
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
+  const againLabel = t(change ? "connections.addByUrl.changeOf" : "connections.reconnectService", {
+    name,
+  });
   const after = PAGE_AFTER_CONNECT[service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
@@ -337,13 +344,18 @@ export function TileConnect({
           aria-label={
             label ??
             (again
-              ? t("connections.reconnectService", { name })
+              ? againLabel
               : byAddress
                 ? t("connections.addByUrl.connect")
                 : t("connections.connectService", { name }))
           }
         >
-          {label ?? (again ? t("channels.reconnect") : t("common.connect"))}
+          {label ??
+            (change
+              ? t("connections.addByUrl.change")
+              : again
+                ? t("channels.reconnect")
+                : t("common.connect"))}
           {pageArrow && after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
@@ -353,7 +365,7 @@ export function TileConnect({
             {mark ?? <ConnectionBrandBadge connection={service} />}
             <DialogTitle>
               {again
-                ? t("connections.reconnectService", { name: shownName })
+                ? againLabel
                 : asksAddress
                   ? name
                   : t("connections.connectService", { name: shownName })}
@@ -365,6 +377,7 @@ export function TileConnect({
             <AddressForm
               initial={address ?? ""}
               host={again ? host : undefined}
+              change={change}
               busy={setup.busy}
               error={setup.error ?? refusal}
               onSubmit={(to) => {

@@ -300,7 +300,8 @@ it("moves a service to a new address at a reconnect, and its saved calls with it
   let rome = await w.start();
   await rome.connect(DOCS, "公司文档");
   const [{ id }] = w.rows();
-  const start = `/connections/${rome.registry.all()[0].id}/start`;
+  const [listed] = (await rome.send("GET", "/connections")).body.kinds;
+  const start = listed.accounts[0].changeAddress.start.replace("/api", "");
   const moved = "https://mcp.example.org/docs?key=s3cret";
   w.changeTool("find");
 

@@ -710,6 +710,25 @@ describe("Services added by URL", () => {
     expect(within(page).queryByText(/Sign in to the same account/)).toBeNull();
   });
 
+  it("moves a service that still works to a new address, which has to be given", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (init?.method === "POST") bodies.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ cid: "c", state: { status: "done", grant: {} } }));
+    });
+    render(section([added("authorized")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change URL of Company docs" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Change URL of Company docs" });
+    const change = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Change URL" });
+    expect(change.disabled).toBe(true);
+    const address = "https://mcp.example.org/mcp";
+    fireEvent.change(within(dialog).getByLabelText("New URL"), { target: { value: address } });
+    fireEvent.click(change);
+    await waitFor(() => expect(bodies).toMatchObject([{ address }]));
+  });
+
   it("says which account to sign in to again, unless the service has no sign-in", () => {
     const { unmount } = render(section([added("degraded")]));
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));

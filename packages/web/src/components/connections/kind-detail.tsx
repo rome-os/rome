@@ -218,6 +218,20 @@ function AccountRow({
               onRefresh={onRefresh}
               onFlash={onFlash}
             />
+            {account.changeAddress && "start" in account.changeAddress ? (
+              <TileConnect
+                service={kind.kind}
+                name={kind.name}
+                start={account.changeAddress.start}
+                again
+                byAddress
+                host={kind.host}
+                change
+                mark={<KindBadge kind={kind} />}
+                onRefresh={onRefresh}
+                onFlash={onFlash}
+              />
+            ) : null}
             {onOpen ? (
               <Button
                 type="button"
