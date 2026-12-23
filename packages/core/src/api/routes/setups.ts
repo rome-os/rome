@@ -23,7 +23,7 @@ import { ADDED_SERVICE_GRANT, alreadyConnectedAs } from "../../connections/added
 import { startConnectionSetup } from "../../connections/index.js";
 import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
-import { addByUrlOffered, kindOffered } from "../kinds-on-trial.js";
+import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import type { SetupState } from "../../connections/setup/types.js";
 import { sourceOwning } from "../connection-source.js";
@@ -168,7 +168,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
   app.post("/connections/added", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
-    if (!deps.addedServices || !(await addByUrlOffered()))
+    if (!deps.addedServices || !(await remoteMcpOffered()))
       return c.json({ error: "Unknown connection." }, 404);
     const body = await c.req
       .json<{ address?: unknown; returnOrigin?: unknown; chatId?: unknown }>()

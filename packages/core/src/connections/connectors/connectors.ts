@@ -287,7 +287,7 @@ export class RomeConnectors implements Connectors {
         message: connectionRequiredError(
           codeOf(service, "not_connected"),
           { kind: service, service: host, state: "not_connected", connect: "settings" },
-          `It is a service the guardian added by its URL, and it is no longer connected. Added again with the same URL${account === undefined ? "" : `, as "${account}"`}, it answers this call again.`,
+          `It is a service the guardian added by its URL, and it is no longer connected. Added again with the URL it was first added with${account === undefined ? "" : `, as "${account}"`}, it answers this call again.`,
         ),
       });
     const { kind, label } = known ?? { kind: service, label: service };
