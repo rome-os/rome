@@ -18,12 +18,16 @@ const start = async (options: StandInOptions) => {
 };
 afterEach(() => server.close());
 
-/** The person who signs in: the keys they paste, in order, and what the page
- *  sends back. */
+/** The person who signs in: whether they sign in where they can choose, the keys
+ *  they paste, in order, and what the page sends back. */
 function person({
+  chooses = "yes",
+  renewing = false,
   keys = [],
   returns = (page) => server.consent(page),
 }: {
+  chooses?: "yes" | "no";
+  renewing?: boolean;
   keys?: string[];
   returns?: (page: string) => Record<string, string>;
 } = {}) {
@@ -36,8 +40,9 @@ function person({
           { address, returnTo: RETURN_TO },
           {
             prompt: (form) =>
-              Effect.suspend(() => {
+              Effect.suspend((): Effect.Effect<Record<string, string>> => {
                 forms.push(form);
+                if (form.fields[0].name === "sign_in") return Effect.succeed({ sign_in: chooses });
                 const key = keys.shift();
                 return key === undefined ? Effect.never : Effect.succeed({ key });
               }),
@@ -48,7 +53,7 @@ function person({
                 return returns(page);
               }),
           },
-          { step: (_label, wait) => wait },
+          { step: (_label, wait) => wait, renewing },
         ),
       ),
     );
@@ -135,6 +140,83 @@ describe("a server with a sign-in page", () => {
   });
 });
 
+describe("a server that works without a sign-in and offers one", () => {
+  const fieldsAsked = ({ forms }: ReturnType<typeof person>) =>
+    forms.map(({ fields }) => fields[0].name);
+
+  it("signs in on its page when the person chooses to", async () => {
+    await start({ signIn: "optional" });
+    const who = person();
+    const { credential, tools } = await signedIn(who);
+    expect([fieldsAsked(who), who.pages.length, tools.length]).toEqual([["sign_in"], 1, 2]);
+    expect(credential.material.accessToken).toBeTruthy();
+    expect(server.requests.at(-1)?.token).toBe(credential.material.accessToken);
+  });
+
+  it("is used without one when the person chooses that", async () => {
+    await start({ signIn: "optional" });
+    const who = person({ chooses: "no" });
+    expect(await signedIn(who)).toMatchObject({ credential: { material: {} } });
+    expect([fieldsAsked(who), who.pages]).toEqual([["sign_in"], []]);
+  });
+
+  it("goes to the page at once at a reconnect", async () => {
+    await start({ signIn: "optional" });
+    const who = person({ renewing: true });
+    expect((await signedIn(who)).credential.material.accessToken).toBeTruthy();
+    expect([who.forms, who.pages.length]).toEqual([[], 1]);
+  });
+
+  it("does not ask when Rome cannot register itself there", async () => {
+    await start({ signIn: "optional" });
+    server.registers = false;
+    for (const renewing of [false, true]) {
+      const who = person({ renewing });
+      expect(await signedIn(who)).toMatchObject({ credential: { material: {} } });
+      expect([who.forms, who.pages]).toEqual([[], []]);
+    }
+  });
+
+  it("does not ask when the sign-in is for another server on the host", async () => {
+    await start({ signIn: "optional" });
+    server.insteadOfSignIn = (path) =>
+      path === "/.well-known/oauth-protected-resource"
+        ? {
+            status: 200,
+            body: { resource: server.address, authorization_servers: [`http://${server.host}`] },
+          }
+        : undefined;
+    const who = person();
+    const other = server.address.replace(/mcp$/, "mcp-two");
+    expect(Result.isSuccess(await who.run(other))).toBe(true);
+    expect(who.forms).toEqual([]);
+  });
+
+  it.each([
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server",
+  ])("keeps a reconnect from losing the sign-in while %s is down", async (down) => {
+    await start({ signIn: "optional" });
+    server.insteadOfSignIn = (path) => (path === down ? { status: 503 } : undefined);
+    expect(await failureOf(person({ renewing: true }))).toBe(
+      `The sign-in at ${server.host} cannot be reached now. Try again later.`,
+    );
+    expect(await signedIn()).toMatchObject({ credential: { material: {} } });
+  });
+
+  it("asks for no key when it refuses to register Rome", async () => {
+    await start({ signIn: "optional" });
+    server.insteadOfSignIn = (path) => (path === "/register" ? { status: 403 } : undefined);
+    for (const renewing of [false, true]) {
+      const who = person({ renewing });
+      expect(await failureOf(who)).toBe(
+        `${server.host} did not let Rome sign in. Try again later.`,
+      );
+      expect(fieldsAsked(who)).toEqual(renewing ? [] : ["sign_in"]);
+    }
+  });
+});
+
 describe("a server with a key", () => {
   it("asks again until the server takes the key", async () => {
     await start({ signIn: "key" });
@@ -171,7 +253,8 @@ describe("a renewal", () => {
   it("says nothing about the credential when the server is out of order", async () => {
     await start({ signIn: "page" });
     const { credential } = await signedIn();
-    server.insteadOfToken = () => ({ status: 503, body: "down" });
+    server.insteadOfSignIn = (path) =>
+      path === "/token" ? { status: 503, body: "down" } : undefined;
     const result = await renewed(credential);
     expect(Result.isFailure(result) && result.failure).toBeInstanceOf(RenewalUnavailable);
   });
