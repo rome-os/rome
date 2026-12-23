@@ -147,6 +147,26 @@ export class RoutinesRepository {
     return renamed;
   }
 
+  /**
+   * @deprecated Rewrites each routine whose saved call `rewrite` changes, and
+   * answers their ids. Goes once no instance has a routine saved under an old call.
+   */
+  async deprecatedRewriteCalls(
+    rewrite: (
+      actionName: string,
+      args: Record<string, unknown>,
+    ) => { actionName: string; args: Record<string, unknown> } | null,
+  ): Promise<string[]> {
+    const changed: string[] = [];
+    for (const { id, actionName, args } of await this.db.select().from(routines)) {
+      const call = rewrite(actionName, (args ?? {}) as Record<string, unknown>);
+      if (!call) continue;
+      await this.db.update(routines).set(call).where(eq(routines.id, id));
+      changed.push(id);
+    }
+    return changed;
+  }
+
   async findAll() {
     const rows = await this.db.select().from(routines);
     return rows;

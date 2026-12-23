@@ -37,7 +37,7 @@ import {
   grantProfileFromBundle,
   importProviderBundle,
 } from "./providers-import.js";
-import { OAUTH_PROVIDER_GRANTS, makeOAuthProviderDescriptor } from "./oauth/descriptor.js";
+import { oauthKindOf } from "./oauth/descriptor.js";
 
 // A fresh drizzle-backed connections repository per test;
 // the ledger shares each test's db (distinct tables), closed after each test.

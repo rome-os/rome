@@ -1,4 +1,5 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
+import type { Connectors } from "../connections/connectors/connectors.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
@@ -120,6 +121,8 @@ export interface ApiConfig {
  * exception is `appsRoot`, a genuine config override rather than a service.
  */
 export interface ApiDeps {
+  /** Runs a connected account's tool for a route that reads its outcome. */
+  connectors?: Pick<Connectors, "callTool">;
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;

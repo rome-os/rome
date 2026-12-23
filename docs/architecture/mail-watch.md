@@ -53,6 +53,6 @@ The relay holds back the requests behind one that it has to send again. So the w
 
 ## One place holds a mailbox's watch
 
-`watch_state` has one row for each kind: the connection, the mailbox, the signing secret, the place, and what Outlook needs to renew its subscription. The access token stays in the connection's Actor.
+`watch_state` has one row for each kind: the connection, the mailbox, the signing secret, the place, and what Outlook needs to renew its subscription. The access token stays in the open account.
 
 A Rome whose Connector app watched the mailbox has the same facts in the settings `gmailWatches` and `outlookWatches` and in the app's own settings. Core copies them once at boot, so reading goes on from the same place. The old rows stay until the mailbox is disconnected. A Rome that goes back to an older version reads on from them, and Events drops what it already told. Events remembers for 8 days, so after a longer stay on the older version, delete the `google` and `microsoft` rows of `watch_state` before the upgrade: core then copies the newer position.
