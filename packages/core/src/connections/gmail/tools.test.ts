@@ -135,6 +135,14 @@ describe("Gmail tools", () => {
     expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
   });
 
+  it("says a send may have gone when a gateway answered in Gmail's place", async () => {
+    await connect();
+    fetch
+      .mockResolvedValueOnce(Response.json({ emailAddress: "guardian@example.com" }))
+      .mockResolvedValueOnce(new Response("<html>Bad gateway</html>", { status: 502 }));
+    expect(errorOf(await account.approved("send", message))).toContain("outcome is unknown");
+  });
+
   it("says which limit a message is over, and that nothing was sent", async () => {
     await connect();
     const to = Array(50).fill("a@example.org");

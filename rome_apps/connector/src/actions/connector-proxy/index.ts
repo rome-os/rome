@@ -255,7 +255,7 @@ export function createAction(
           service: "google",
           tool: "read",
           args: {
-            path: path.trim(),
+            path,
             method,
             ...(query ? { query } : {}),
             ...(body !== undefined ? { body } : {}),
