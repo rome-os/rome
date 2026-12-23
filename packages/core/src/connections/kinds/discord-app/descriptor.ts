@@ -172,6 +172,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     chatRules: { offers: [] },
     grant: "bot",
     address: DISCORD_WORKER_ORIGIN,
+    serviceId: "discord",
     service: discordAppService(
       {
         connect: makeDiscordAppSetup(deps),

@@ -356,6 +356,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // An official app offers no chat rules: every chat runs at the defaults.
     chatRules: { offers: [] },
     grant: "bot",
+    serviceId: "slack",
     service: slackService(deps),
     // Reached through the Worker, which holds the workspace's token.
     address: "https://slack.com/api",

@@ -59,6 +59,7 @@ function harness(
       avatarUrl: undefined,
     }),
     address: "https://docs.example",
+    serviceId: "fake-docs",
     service: {
       connect: () => Effect.never,
       renew: ({ credential }) => Effect.succeed(credential),

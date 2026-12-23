@@ -537,6 +537,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     link: "own_account",
     grant: "app",
     chatRules: FEISHU_CHAT_RULES,
+    serviceId: "feishu",
     service: feishuService(
       { connect, renew: ({ credential }) => guardianOnly(credential) },
       deps.requestAs,
