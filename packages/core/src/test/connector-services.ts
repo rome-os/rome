@@ -2,6 +2,7 @@
 // need to know of it. A service that moves here adds its own entry.
 
 import { GITHUB_CASES } from "../connections/github/test-case.js";
+import { feishuCase } from "../connections/kinds/feishu/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
 import type { Credential, ConnectionDescriptor, ProfileRecord } from "../connections/types.js";
 
@@ -43,4 +44,4 @@ export interface ServiceCase {
   isFrom(request: { url: URL; headers: Headers }, which: "first" | "second"): boolean;
 }
 
-export const SERVICE_CASES: readonly ServiceCase[] = [shopifyCase, ...GITHUB_CASES];
+export const SERVICE_CASES: readonly ServiceCase[] = [shopifyCase, feishuCase, ...GITHUB_CASES];

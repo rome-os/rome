@@ -81,6 +81,9 @@ struct ChatScreen: View {
         .composerDraft(workspace.drafts, chat: workspace.concierge.sessionId, text: $draft, attachments: attachments, transcript: workspace.concierge, onReply: { store.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[conciergeChatID] },
             set: { workspace.composerPrefills[conciergeChatID] = $0 }
+        ), share: Binding(
+            get: { workspace.composerShares[conciergeChatID] },
+            set: { workspace.composerShares[conciergeChatID] = $0 }
         )) { composerFocused = true }
         .toolbar(.hidden, for: .navigationBar)
         #if DEBUG
@@ -124,7 +127,7 @@ struct ChatScreen: View {
     }
 
     #if DEBUG
-    /// Snapshot runs only: sample photos in the composer.
+    /// Snapshot runs only: sample photos in the composer, and a file.
     private func debugPhotos(_ count: Int) async {
         _ = attachments.take()
         let colors: [UIColor] = [.systemOrange, .systemTeal, .systemIndigo, .systemPink]
@@ -135,6 +138,10 @@ struct ChatScreen: View {
             }
         }
         await attachments.add(images: images)
+        guard count > 0 else { return }
+        let file = FileManager.default.temporaryDirectory.appending(path: demoText("京都行程单.pdf", "Kyoto itinerary.pdf"))
+        try? Data("%PDF".utf8).write(to: file)
+        _ = await attachments.add(files: [file])
     }
     #endif
 
