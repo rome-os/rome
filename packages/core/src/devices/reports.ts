@@ -40,7 +40,7 @@ function abilityOf(row: DeviceConnection): ReportedAbility {
     id: row.capability,
     title: row.title,
     ...(row.summary ? { summary: row.summary } : {}),
-    on: row.state === "working",
+    on: row.on,
     labels: row.labels,
     ...(row.icon ? { icon: row.icon } : {}),
     ...(row.feeds ? { syncs: row.feeds } : {}),
