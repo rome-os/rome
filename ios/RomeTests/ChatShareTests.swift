@@ -245,6 +245,18 @@ private let twoTurns = [
         #expect(backend.shareRequests.first?.files == ["f1"])
     }
 
+    @Test func filesOfOneNameAreToldApartByFolderOrPlace() {
+        let files = [
+            ChatShareFile(id: "f1", name: "a.pdf", link: "/projects/kitchen/plans/a.pdf", size: 10),
+            ChatShareFile(id: "f2", name: "a.pdf", link: "/api/assets/0.pdf", size: 10),
+            ChatShareFile(id: "f3", name: "a.pdf", size: 10),
+            ChatShareFile(id: "f4", name: "b.pdf", link: "/projects/kitchen/b.pdf", size: 10),
+        ]
+        #expect(files.map(files.sameNameHint) == [
+            "kitchen/plans", String(localized: "No. \(2)"), String(localized: "No. \(3)"), nil,
+        ])
+    }
+
     @Test func anInstanceWithoutFilesStillShares() async {
         let backend = FakeBackend()
         let store = await chat(backend, twoTurns)

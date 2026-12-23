@@ -4991,6 +4991,16 @@
         }
       }
     },
+    "No. %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 个"
+          }
+        }
+      }
+    },
     "No projects match “%@”." : {
       "localizations" : {
         "zh-Hans" : {

@@ -1258,6 +1258,9 @@ struct ChatShareFile: Codable, Identifiable, Hashable, Sendable {
     /// Names the file when the link is made.
     let id: String
     var name: String
+    /// The path the messages link it by, which tells files of one name apart.
+    /// Nil from servers before it was added.
+    var link: String? = nil
     var fileKind: String? = nil
     /// In bytes; nil for a file that cannot go with a link.
     var size: Int64? = nil

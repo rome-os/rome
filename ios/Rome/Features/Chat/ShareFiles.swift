@@ -95,7 +95,9 @@ struct ShareFilesSheet: View {
                         if file.id != ordered.first?.id {
                             Divider().padding(.leading, 50)
                         }
-                        ShareFileRow(file: file, included: share.isIncluded(file)) { share.toggle(file) }
+                        ShareFileRow(file: file, hint: share.files.sameNameHint(file), included: share.isIncluded(file)) {
+                            share.toggle(file)
+                        }
                     }
                 }
                 .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -110,8 +112,23 @@ struct ShareFilesSheet: View {
     }
 }
 
+extension [ChatShareFile] {
+    /// What tells `file` from others of its name, as on the web: a project
+    /// file's folder, else its place among them. Nil when its name is its own.
+    func sameNameHint(_ file: ChatShareFile) -> String? {
+        let same = filter { $0.name == file.name }
+        guard same.count > 1, let place = same.firstIndex(where: { $0.id == file.id }) else { return nil }
+        let parts = (file.link ?? "").split(separator: "/")
+        if parts.count > 2, parts[0] == "projects" {
+            return parts[1..<(parts.count - 1)].joined(separator: "/")
+        }
+        return String(localized: "No. \(place + 1)")
+    }
+}
+
 private struct ShareFileRow: View {
     let file: ChatShareFile
+    let hint: String?
     let included: Bool
     let toggle: () -> Void
 
@@ -142,7 +159,8 @@ private struct ShareFileRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let detail {
-                    detail.romeFont(13).foregroundStyle(Palette.sub)
+                    (hint.map { Text(verbatim: "\($0) · ") + detail } ?? detail)
+                        .romeFont(13).foregroundStyle(Palette.sub)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
