@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
+import { OUTLOOK_ADDRESS } from "./api.js";
 import { outlook } from "./service.js";
 
 /** Microsoft's grant profile: OIDC identity from the ID token. Like Google,
@@ -35,7 +36,7 @@ export const outlookKind: OAuthKind = {
     avatarUrl: undefined,
   })),
   service: outlook,
-  address: "https://graph.microsoft.com",
+  address: OUTLOOK_ADDRESS,
   oldCalls: {
     "core:outlook_read": to("read"),
     "core:outlook_send": to("send"),

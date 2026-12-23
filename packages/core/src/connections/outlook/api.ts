@@ -32,6 +32,8 @@ export const OUTLOOK_QUERY_KEYS = [
   "changeType",
 ] as const;
 
+export const OUTLOOK_ADDRESS = "https://graph.microsoft.com";
+
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export interface OutlookResponse {
