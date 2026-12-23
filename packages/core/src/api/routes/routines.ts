@@ -14,6 +14,7 @@ import { resolveGuardianTimezone } from "../../instance/timezone.js";
 import type { ApiDeps } from "../deps.js";
 import { CHAT_ROUTINE_KEY_PREFIX } from "../../routines/chat-routine-key.js";
 import type { Trigger } from "../../routines/types.js";
+import { serviceOfAction } from "../../connections/connector-actions.js";
 import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
 import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
@@ -24,6 +25,7 @@ interface CreateRoutineBody {
   name?: string;
   trigger?: Trigger;
   actionName?: string;
+  account?: string;
   args?: Record<string, unknown>;
   enabled?: boolean;
   /** Optional caller-assigned identity (the unique `routines.key`). A chat
@@ -75,10 +77,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
         // Each person sees only their own briefs. A routine kept with no
         // creator is the guardian's.
         if (system && routineOwnerKey(row) !== viewer) return [];
-        const service = deps.connectors?.serviceOf(
-          row.actionName,
-          (row.args ?? {}) as Record<string, unknown>,
-        );
+        const service = deps.connectors && serviceOfAction(deps.connectors, row.actionName);
         return [
           {
             ...publicRoutineRow(row),
@@ -143,6 +142,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
           ...(body.key !== undefined ? { key: body.key } : {}),
           trigger: body.trigger,
           actionName: body.actionName,
+          ...(body.account !== undefined ? { account: body.account } : {}),
           ...(body.args !== undefined ? { args: body.args } : {}),
           enabled: body.enabled ?? true,
         },

@@ -682,6 +682,10 @@ interface KindDeclaration {
    *  kind was assumed, each with the call it is now. Routines saved under them
    *  are rewritten at boot (connectors/old-calls.ts). */
   oldCalls?: OldCalls;
+  /** The account as a call names it, for a service whose shown names can repeat,
+   *  such as two bots of one name. Unique within the service. Absent, it is the
+   *  name the profile shows. */
+  accountText?(record: ProfileRecord): string | undefined;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;

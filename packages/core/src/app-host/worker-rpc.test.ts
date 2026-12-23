@@ -746,7 +746,7 @@ describe("WorkerRpcServer param validation", () => {
     expect(invalid.error).toBeUndefined();
     expect(invalid.result).toEqual({ error: "prompt is required" });
     expect(valid.result).toEqual({ error: null });
-    expect(validateActionArgs).toHaveBeenCalledWith("coding_task", {});
+    expect(validateActionArgs).toHaveBeenCalledWith("coding_task", {}, undefined);
   });
 
   it("rejects actions.validateArgs without an args object", async () => {

@@ -223,6 +223,7 @@ export function createRomeAppContext(
     name: string,
     args: Record<string, unknown>,
     actionEventObserver?: ActionInvocationObserver,
+    account?: string,
   ): Promise<ActionResult> => {
     own?.onRunAction?.(name);
     const wireArgs = toWireShape(args ?? {}, name, "args");
@@ -233,6 +234,7 @@ export function createRomeAppContext(
       // the work to it. The direct event observer is bound only to this hop.
       result = store?.engine
         ? await callAction(name, wireArgs, {
+            account,
             callerAppId: app.appId,
             actionEventObserver,
           })
@@ -241,6 +243,7 @@ export function createRomeAppContext(
             wireArgs,
             {
               initiator: `app:${app.appId}`,
+              account,
               callerAppId: app.appId,
               whenWorkersBusy: services.whenWorkersBusy ?? "fail",
             },
@@ -290,7 +293,8 @@ export function createRomeAppContext(
     args: Record<string, unknown>,
     options: RunActionOptions | DetachedRunActionOptions = {},
   ): Promise<ActionResult | ActionDispatchReceipt> {
-    if (!options.detached) return await invokeActionResult(name, args);
+    const { account } = options;
+    if (!options.detached) return await invokeActionResult(name, args, undefined, account);
 
     own?.onRunAction?.(name);
     const wireArgs = toWireShape(args ?? {}, name, "args");
@@ -298,6 +302,7 @@ export function createRomeAppContext(
       const store = actionExecutionContext.getStore();
       const engine = store?.engine ?? services.actionEngine;
       const receipt = await engine.dispatch(name, wireArgs, {
+        account,
         initiator: store?.initiator ?? `app:${app.appId}`,
         actor: store?.actor,
         callerAppId: app.appId,
