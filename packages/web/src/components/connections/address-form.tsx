@@ -84,14 +84,14 @@ export function AddressForm({
           onChange={(event) => setAddress(event.target.value)}
         />
         <FieldDescription id={`${id}-help`}>{t("connections.addByUrl.help")}</FieldDescription>
-        <FieldDescription id={`${id}-trust`}>{t("connections.addByUrl.trust")}</FieldDescription>
       </Field>
       {error ? (
         <p role="alert" className="text-aux text-destructive-fg wrap-anywhere">
           {error}
         </p>
       ) : null}
-      <div className="flex justify-end gap-2 pt-2">
+      <FieldDescription id={`${id}-trust`}>{t("connections.addByUrl.trust")}</FieldDescription>
+      <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
           {t("common.cancel")}
         </Button>
