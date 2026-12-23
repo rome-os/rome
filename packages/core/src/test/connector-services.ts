@@ -55,4 +55,5 @@ export const SERVICE_CASES: readonly ServiceCase[] = [
   feishuCase,
   notionCase,
   slackCase,
+  ...GITHUB_CASES,
 ];
