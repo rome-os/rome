@@ -353,6 +353,18 @@
         "cancelled": "已取消"
       },
       "forms": {
+        "added_service_sign_in": {
+          "instructions": "这个服务不登录也能用。想用到你自己账号里的内容，请登录。",
+          "fields": {
+            "sign_in": {
+              "label": "登录方式",
+              "options": {
+                "yes": "登录",
+                "no": "不登录，直接使用"
+              }
+            }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {

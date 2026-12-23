@@ -353,6 +353,18 @@
         "cancelled": "Cancelled"
       },
       "forms": {
+        "added_service_sign_in": {
+          "instructions": "This service also works without a sign-in. Sign in to use what is in your own account there.",
+          "fields": {
+            "sign_in": {
+              "label": "Sign-in",
+              "options": {
+                "yes": "Sign in",
+                "no": "Use without a sign-in"
+              }
+            }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {

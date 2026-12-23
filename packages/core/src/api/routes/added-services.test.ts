@@ -356,3 +356,37 @@ it("signs in on a remote MCP server's page, and calls it with what that gave", a
     await server.close();
   }
 });
+
+it("signs in at a reconnect when a server without a sign-in refuses the calls", async () => {
+  const server = await standInMcpServer({ signIn: "optional" });
+  server.callsNeedSignIn = true;
+  try {
+    const w = world({
+      signIn: (address, interact, ctx) =>
+        signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
+      serviceOf: remoteMcp,
+    });
+    const rome = await w.start();
+    const { cid } = (await rome.add(server.address)).body;
+    expect((await rome.ended(cid)).form.fields).toMatchObject([{ name: "sign_in" }]);
+    await rome.input(cid, { sign_in: "no" });
+    expect((await rome.ended(cid)).form.fields).toMatchObject([{ name: "name" }]);
+    await rome.input(cid, { name: "Docs" });
+    expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+    const [{ id }] = w.rows();
+    await expect(call(rome, id, "Docs")).rejects.toThrow("refused its sign-in");
+    await expect.poll(() => rome.connectors.list()).toMatchObject([{ state: "needs_sign_in" }]);
+
+    const connection = rome.registry.all()[0].id;
+    const again = (await rome.send("POST", `/connections/${connection}/start`)).body;
+    const { status, url } = await rome.ended(again.cid);
+    expect(status).toBe("awaiting-redirect");
+    await rome.send("POST", "/setups/return", server.consent(url));
+    expect(await rome.ended(again.cid)).toMatchObject({ status: "done" });
+    expect(await call(rome, id, "Docs")).toMatchObject({
+      content: [{ type: "text", text: "search ran" }],
+    });
+  } finally {
+    await server.close();
+  }
+});
