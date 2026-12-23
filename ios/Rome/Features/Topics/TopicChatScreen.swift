@@ -455,8 +455,6 @@ private struct TopicChatHeader: View {
             },
             // A blank chat has nothing to set, pin, archive or delete yet.
             onSettings: menu.has(.settings) ? onSettings : nil,
-            // A chat on a connection has no composer to hold it.
-            model: chat?.connection == nil ? nil : chatId.map { ChatModel(options: workspace.modelOptions, store: workspace.topicStore($0)) },
             pinned: menu.has(.pin) && (chatId.map(workspace.topics.isPinned) ?? false),
             onPin: menu.has(.pin) ? onPin : nil,
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,

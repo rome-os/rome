@@ -11010,16 +11010,6 @@
           }
         }
       }
-    },
-    "Auto (%@)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动 (%@)"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

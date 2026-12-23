@@ -261,7 +261,7 @@ The iOS app has no quick bar. A Concierge chat's composer names the model the ch
 - A tap on the name opens Auto, as "Auto (GPT-6.3 Astra)" with the model it runs in smaller type, the common models and the chat's own, then the rest under More models, with the keyboard still up. A model no signed-in account runs is left out, unless the chat is on it. The list is read again each time it opens.
 - Picking Auto takes the chat back to the default ([pinned chat](agents.md#pinned-chat)), and asks nothing first. An instance too old to list its models offers only Auto.
 - A voice conversation or voice input in the chat takes the name away while it lasts.
-- A [chat on a connection](#chat-on-a-connection) has no composer, so Model is in its header's ⋯ menu. A topic chat before its first message and a [task chat](#task-chat) name none.
+- A [chat on a connection](#chat-on-a-connection) has no composer and shows no model, nor that it is pinned: the dashboard shows and changes it. A topic chat before its first message and a [task chat](#task-chat) name none.
 
 ## Working folder
 

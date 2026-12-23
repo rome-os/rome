@@ -1,7 +1,7 @@
 import XCTest
 
-/// A Concierge chat's model in the open composer, and in the header's "…"
-/// for a chat on a connection, on the demo data.
+/// A Concierge chat's model in the open composer, and none in a chat on a
+/// connection, on the demo data.
 final class ChatModelMenuTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -62,20 +62,8 @@ final class ChatModelMenuTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
     }
 
-    /// Opens the header's "…" and answers its Model row.
     @MainActor
-    private func openHeaderMenu(_ app: XCUIApplication) -> XCUIElement {
-        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model,'")).firstMatch
-        for _ in 0..<3 {
-            onScreen("More", in: app).tap()
-            if model.waitForExistence(timeout: 10) { break }
-        }
-        XCTAssertTrue(model.exists, "the menu never showed Model:\n\(app.debugDescription)")
-        return model
-    }
-
-    @MainActor
-    func testAChatOnAConnectionPicksItsModelInItsHeader() {
+    func testAChatOnAConnectionShowsNoModel() {
         let app = launch()
         // Channels are under the topic chats, folded. An iPad shows them already.
         let list = app.buttons["topic-chats-header"].firstMatch
@@ -87,18 +75,20 @@ final class ChatModelMenuTests: XCTestCase {
             low.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)))
         }
         XCTAssertTrue(app.waitToTap(channels), "no Channels:\n\(app.debugDescription)")
-        channels.tap()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'plans' AND NOT label CONTAINS 'Weekend'")).firstMatch
+        // The device remembers whether the group is open.
+        if !row.waitForExistence(timeout: 2) { channels.tap() }
         XCTAssertTrue(app.waitToTap(row), "no chat on a connection:\n\(app.debugDescription)")
         row.tap()
-        openHeaderMenu(app).tap()
-        pick("Opus 5.6", in: app)
-        let model = openHeaderMenu(app)
-        XCTAssertTrue(model.label.contains("Opus 5.6"), model.label)
-        keep("picked")
-        model.tap()
-        pick("Auto", in: app)
-        XCTAssertTrue(openHeaderMenu(app).label.contains("GPT-6.3 Astra"))
+        let settings = app.buttons["Settings"].firstMatch
+        for _ in 0..<3 {
+            onScreen("More", in: app).tap()
+            if settings.waitForExistence(timeout: 10) { break }
+        }
+        XCTAssertTrue(settings.exists, "the menu never opened:\n\(app.debugDescription)")
+        keep("channel-menu")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'Model' OR label BEGINSWITH 'Model,'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["Back to default"].exists)
     }
 
     @MainActor

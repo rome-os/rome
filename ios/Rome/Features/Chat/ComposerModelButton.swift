@@ -1,5 +1,35 @@
 import SwiftUI
 
+/// A Concierge chat's model and the ones to pick, for its composer.
+@MainActor
+struct ChatModel {
+    let options: ModelOptionsStore
+    let store: TranscriptStore
+
+    /// Nil until the chat is read: it would name the wrong model.
+    var choice: ChatModelChoice? {
+        store.chatSession.map { ChatModelChoice.of($0, picking: store.pickingModel, options: options.options) }
+    }
+
+    /// The model's rows after Auto. Nil on an instance that lists none, where
+    /// Auto alone still undoes a pin.
+    func rows(_ choice: ChatModelChoice) -> (first: [ModelOptions.Option], more: [ModelOptions.Option])? {
+        options.options.map(choice.rows)
+    }
+
+    /// Read each time the list opens: a login changes which models run, and
+    /// another device may have picked one for this chat.
+    func refresh() async {
+        async let models: Void = options.refresh()
+        async let chat: Void = store.readChatSession()
+        _ = await (models, chat)
+    }
+
+    /// The marked row is sent too: another device may have changed the model
+    /// since the mark was read.
+    func pick(_ id: String) { store.pickModel(id) }
+}
+
 /// The chat's model in the composer's row of controls, while the field is
 /// open: the model that runs, picked or Auto's. It opens `ComposerModelPanel`.
 /// Short of room, its name is cut: the other controls keep theirs.

@@ -488,8 +488,6 @@ struct ChatHeader: View {
     /// topic chat, the rest in a topic chat only.
     /// Settings: the chat's working folders and instructions, and a topic chat's name.
     var onSettings: (() -> Void)? = nil
-    /// The chat's model, in the "…" menu of a chat with no composer.
-    var model: ChatModel? = nil
     /// Whether the topic chat is pinned, for Pin or Unpin.
     var pinned = false
     /// Pin (true) or unpin (false) a topic chat.
@@ -541,7 +539,7 @@ struct ChatHeader: View {
                 // As wide as the capsule, so the identity stays in the middle.
                 Color.clear.frame(width: ChatHeaderButtons.width, height: 44)
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, model: model, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -820,7 +818,6 @@ struct ChatHeaderButtons: View {
     let onAgent: (AgentTab?) -> Void
     /// The chat's Settings: its working folders, and a topic chat's name.
     var onSettings: (() -> Void)? = nil
-    var model: ChatModel? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil
     var onArchive: (() -> Void)? = nil
@@ -857,7 +854,6 @@ struct ChatHeaderButtons: View {
                     if let onSettings {
                         Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
                     }
-                    if let model { ChatModelMenu(model: model) }
                     if let onPin {
                         TopicPinButton(pinned: pinned) { onPin(!pinned) }
                     }
@@ -883,7 +879,6 @@ struct ChatHeaderButtons: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ModelMenuButtonStyle(model: model))
             .accessibilityLabel("More")
         }
         .glassSurface(Capsule(), interactive: true)
