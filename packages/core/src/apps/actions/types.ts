@@ -30,6 +30,9 @@ export function decidesApprovalPerCall(action: Action): boolean {
 export interface AccountAction extends Action {
   /** Kept with the call, wherever it is recorded, approved or run again. */
   readonly account?: string;
+  /** The account as the call wrote it, if it did. A replay knows the call by
+   *  this, because `account` changes when another account is connected. */
+  readonly asked?: string;
   /** Why it reaches no account. It then answers this and does nothing. */
   readonly refused?: string;
 }

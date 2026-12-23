@@ -652,10 +652,9 @@ export class ActionEngine {
 
   private async actionNamed(name: string, account?: string): Promise<AccountAction> {
     const own = this.registry.get(name);
-    if (own) return onAccount(own, account);
-    const action = await this.findAction?.(name, account);
+    const action = own ? onAccount(own, account) : await this.findAction?.(name, account);
     if (!action) throw new ActionNotFoundError(name);
-    return action;
+    return account === undefined ? action : { ...action, asked: account };
   }
 
   async dispatch(
@@ -925,7 +924,7 @@ export class ActionEngine {
         `Action "${store.rootActionName}" runs in the main process as a coordination action and may not call other actions (it called "${action.config.name}")`,
       );
     }
-    const argsHash = hashCall(args, action.account);
+    const argsHash = hashCall(args, action.asked);
     const run = { action, args, store, context, observer, actionEventObserver };
     if (freshCallContext.getStore() === store) return this.runUnjournaledCall(run);
 
@@ -1175,7 +1174,7 @@ export class ActionEngine {
       store.journal.push({
         sequence: store.nextSequence++,
         actionName: action.config.name,
-        argsHash: hashCall(args, action.account),
+        argsHash: hashCall(args, action.asked),
         args: withoutSecrets(action, args),
         result,
         status: "completed",
@@ -2329,7 +2328,7 @@ export class ActionEngine {
       store.journal.push({
         sequence: seq,
         actionName,
-        argsHash: hashCall(args, action.account),
+        argsHash: hashCall(args, action.asked),
         args: withoutSecrets(action, args),
         result: null,
         status: "pending_approval",

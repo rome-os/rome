@@ -77,7 +77,7 @@ export function hashArgs(args: Record<string, unknown>): string {
   return createHash("sha256").update(stableStringify(args)).digest("base64url");
 }
 
-/** The hash of a call's arguments, and of the account it is on when it has one. */
+/** The hash of a call's arguments, and of the account the caller named, if any. */
 export function hashCall(args: Record<string, unknown>, account?: string): string {
   return hashArgs(account === undefined ? args : { account, args });
 }
