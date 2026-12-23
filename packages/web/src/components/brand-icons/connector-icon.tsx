@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from "react";
+import { Link2 } from "lucide-react";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 
 import { cn } from "@/lib/utils";
@@ -56,6 +57,21 @@ export function ServiceMark({
       {image(iconUrl, "dark:hidden")}
       {image(iconDarkUrl, "hidden dark:block")}
     </>
+  );
+}
+
+/** The mark of a service added by its address, which has no logo Rome knows. */
+export function LinkMark({ className }: { className?: string }) {
+  return (
+    <div
+      className={cn(
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-8 border border-border bg-surface text-muted-foreground",
+        className,
+      )}
+      aria-hidden
+    >
+      <Link2 className="size-4" />
+    </div>
   );
 }
 

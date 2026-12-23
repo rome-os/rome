@@ -159,6 +159,13 @@
         "all": "沒有符合「{{query}}」的服務。"
       }
     },
+    "addByUrl": {
+      "title": "用網址新增",
+      "connect": "用網址連線",
+      "label": "網址",
+      "help": "服務的幫助文件裡給出的 MCP 伺服器網址。",
+      "signInAs": "登入時請選原來的帳號：{{account}}"
+    },
     "composioServices": {
       "more": "更多服務",
       "fewer": "收起"
