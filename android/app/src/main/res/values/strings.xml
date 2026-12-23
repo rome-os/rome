@@ -446,6 +446,9 @@
     <string name="ai_quota_used_up_until">Quota used up until %1$s</string>
     <string name="ai_used_5h">%1$d%% of 5h used</string>
     <string name="ai_used_7d">%1$d%% of 7d used</string>
+    <string name="ai_window_5h">5-hour window</string>
+    <string name="ai_window_7d">7-day window</string>
+    <string name="ai_resets_in">Resets in %1$s</string>
     <string name="ai_loading">Loading…</string>
     <string name="ai_api_key_needs_update">API key needs update</string>
     <string name="ai_api_key">API key</string>
