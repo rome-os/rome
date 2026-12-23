@@ -502,7 +502,10 @@ private struct ShareModeHost: View {
             @MainActor func lastRow() -> CGRect? { log.frames.first { $0.key.hasPrefix("a23") }?.value }
             let before = try #require(lastRow())
             store.share.begin(turn: "t23")
-            try await Task.sleep(for: .milliseconds(1200))
+            // A busy machine lays the bar out late.
+            for _ in 0..<100 where before.maxY - (lastRow()?.maxY ?? before.maxY) <= 55 {
+                try await Task.sleep(for: .milliseconds(100))
+            }
             let after = try #require(lastRow())
             // The button (54), the space (8) and a row of two lines (over 50) against a 52 pt composer.
             #expect(before.maxY - after.maxY > 55, "moved \(before.maxY - after.maxY)")
