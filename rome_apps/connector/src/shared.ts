@@ -296,7 +296,7 @@ export function connectionRequiredError(
  * A Rome-managed toolkit's not-connected error, `code` first: Rome's own
  * card connects it, or for Rome's Slack app, Settings.
  */
-export function romeManagedNotConnected(toolkit: string, code: string): string {
+function romeManagedNotConnected(toolkit: string, code: string): string {
   const slug = toolkit.toLowerCase();
   return connectionRequiredError(
     code,

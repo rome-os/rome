@@ -7,6 +7,7 @@
 // through the descriptor's reviveProfile hook — raw profile records never cross
 // to this generic surface.
 
+import { slackCase } from "../../connections/kinds/slack-app/test-case.js";
 import { Hono } from "hono";
 import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
 import { KIND_GATES } from "../kinds-on-trial.js";
@@ -79,25 +80,23 @@ function makePasteTalkWithProfile() {
 }
 
 describe("GET /connections", () => {
-  it("reports act by the grant for a talker agents act through, connected or not", async () => {
+  it("reports act for a talker whose accounts have tools, connected or not", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
-    telegram.descriptor.actsWithGrant = true;
-    registry.register(telegram.descriptor);
+    const { descriptor, account } = slackCase;
+    const slack = descriptor();
+    registry.register(slack);
+    const read = async () => {
+      const { connections } = await (await makeApp(registry).request("/connections")).json();
+      return connections[0].capabilities;
+    };
 
-    const before = await (await makeApp(registry).request("/connections")).json();
-    const placeholder = before.connections.find(
-      (c: { connectionKind: string }) => c.connectionKind === "fake-telegram",
-    );
-    expect(placeholder.capabilities.act).toEqual(placeholder.capabilities.chat);
+    const before = await read();
+    expect(before.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+    expect(before.chat).toEqual(before.act);
 
-    const tg = await registry.connect("fake-telegram", "Telegram");
-    await registry.giveGrant(tg.connectionKind, tg.id, "bot", telegram.validCredential(), {
-      name: "Rome Bot",
-    });
-    const { connections } = await (await makeApp(registry).request("/connections")).json();
-    expect(connections[0].capabilities.chat).toEqual({ state: "unlocked" });
-    expect(connections[0].capabilities.act).toEqual({ state: "unlocked" });
+    const { credential, profile } = account("first");
+    await registry.giveGrant(slack.connectionKind, undefined, slack.grant, credential, profile);
+    expect(await read()).toMatchObject({ chat: { state: "unlocked" }, act: { state: "unlocked" } });
   });
 
   it("lists every connection with grants, capabilities, and revived display", async () => {

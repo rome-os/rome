@@ -4,6 +4,7 @@
 import { GITHUB_CASES } from "../connections/github/test-case.js";
 import { discordAppCase } from "../connections/kinds/discord-app/test-case.js";
 import { feishuCase } from "../connections/kinds/feishu/test-case.js";
+import { slackCase } from "../connections/kinds/slack-app/test-case.js";
 import { notionCase } from "../connections/notion/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
 import type { Credential, ConnectionDescriptor, ProfileRecord } from "../connections/types.js";
@@ -51,5 +52,5 @@ export const SERVICE_CASES: readonly ServiceCase[] = [
   discordAppCase,
   feishuCase,
   notionCase,
-  ...GITHUB_CASES,
+  slackCase,
 ];
