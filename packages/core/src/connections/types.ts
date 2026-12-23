@@ -27,7 +27,7 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
-import type { AccountRecord, Service, ToolResult } from "./service.js";
+import type { Service, ToolResult } from "./service.js";
 import type { OldCalls } from "./connectors/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
@@ -332,8 +332,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
-  /** The account it reaches, with the profile its grant came with. Kept while broken. */
-  readonly account: AccountRecord;
+  /** What its grant says of the account it reaches. Kept while broken. */
+  readonly profile: ProfileRecord;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -553,6 +553,8 @@ export type ConnectionDescriptor = KindDeclaration &
         /** The outside service the kind connects, for a kind whose accounts have
          *  tools. It says how to connect and renew, so the kind has no `auth`. */
         service: Service;
+        /** Where that service is reached, or how the stored profile says it. */
+        address: string | ((profile: ProfileRecord) => string);
         auth?: undefined;
       }
     | {
@@ -560,6 +562,7 @@ export type ConnectionDescriptor = KindDeclaration &
          *  (docs/design/connections.md). Read it through `signInOf`. */
         auth: AuthScheme;
         service?: undefined;
+        address?: undefined;
       }
   );
 

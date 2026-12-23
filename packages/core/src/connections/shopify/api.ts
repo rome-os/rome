@@ -94,10 +94,10 @@ export const shopify = (signIn: Pick<Service, "connect" | "renew">): Service => 
   ...signIn,
   tools: () => tools,
   events: [],
-  open: ({ profile }, { material }) => ({
+  open: ({ address, credential }) => ({
     callTool: callerOf(tools, {
-      domain: String(profile.login ?? ""),
-      token: material.accessToken?.trim() ?? "",
+      domain: address.replace("https://", ""),
+      token: credential.material.accessToken?.trim() ?? "",
     }),
     close: Effect.void,
   }),

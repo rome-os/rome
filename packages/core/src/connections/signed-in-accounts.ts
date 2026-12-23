@@ -50,14 +50,14 @@ export function signedInAccounts(
       registry.all().flatMap((connection) => {
         const descriptor = registry.getDescriptor(connection.connectionKind);
         if (!descriptor?.service || connection.state() === null) return [];
-        const { profile } = connection.account;
+        const { profile } = connection;
         return [
           {
             connectionId: connection.id,
             kind: connection.connectionKind,
             ...identityOf(descriptor, profile),
             scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
-            tools: descriptor.service.tools(connection.account),
+            tools: descriptor.service.tools(),
             callTool: connection.act?.callTool,
           },
         ];

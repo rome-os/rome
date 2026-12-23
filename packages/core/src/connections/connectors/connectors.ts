@@ -362,11 +362,6 @@ export class Connectors implements ActionSource {
     };
   }
 
-  /** The platform whose account action `name` is a tool of, connected or not. */
-  platformOf(name: string): string | undefined {
-    return this.deps.names.platformOf(name.split(":")[0]);
-  }
-
   /** Runs a tool of one account for Rome's own code, which reads the outcome
    *  itself. Rejects with {@link CallRefused}, `CredentialRejected` or `NoAnswer`,
    *  or with the reason of the `signal` that stopped it. The service decides what

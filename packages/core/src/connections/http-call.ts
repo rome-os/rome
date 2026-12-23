@@ -73,7 +73,6 @@ const NEVER_SENT = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_INVALID_ARG",
   "UND_ERR_NOT_SUPPORTED",
-  "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH",
   "ERR_TLS_CERT_ALTNAME_INVALID",
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
@@ -142,7 +141,7 @@ export function exchange(
     return yield* Effect.tryPromise({
       try: (interrupted) => progress.run(reached, () => answerTo(request, options, interrupted)),
       catch: (cause) => {
-        const why = reached.made && !reached.sent ? reasonOf(cause) : neverSent(cause);
+        const why = reached.sent ? null : reached.made ? reasonOf(cause) : neverSent(cause);
         return why
           ? new NotSent({ message: `could not reach ${url.host}: ${why}`, cause })
           : new NoAnswer({ cause });
@@ -175,6 +174,9 @@ function requestOf(target: URL, call: HttpCall, { defaults, fixed }: SendOptions
     }
   }
   for (const [name, value] of Object.entries(call.headers ?? {})) headers.set(name, value);
+  // Counted from the body that is sent. A wrong count from the caller would
+  // leave the request unsent or hanging.
+  headers.delete("Content-Length");
   for (const [name, value] of Object.entries(fixed ?? {})) {
     if (value === null) headers.delete(name);
     else headers.set(name, value);

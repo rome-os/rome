@@ -9,8 +9,8 @@ import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
-import { signInOf } from "./sign-in.js";
-import type { AccountRecord, AccountSession, SessionHost } from "./service.js";
+import { linkOf, signInOf } from "./sign-in.js";
+import type { Session } from "./service.js";
 import { runTalker, type Settled, settled } from "./actor/talker.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
@@ -158,7 +158,7 @@ interface Epoch {
   /** The kit it was built with, which a backoff rebuild gets again. */
   readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: Talker | Actor | AccountSession;
+  instance: Talker | Actor | Session;
   /** Stops the running talker; absent for an actor. */
   stopTalker?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
@@ -882,10 +882,7 @@ class ConnectionImpl implements Connection {
   private cred: Credential | undefined;
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
-  /** The account that grant reaches. */
-  account: AccountRecord;
-  /** What tells that account from another, or undefined when nothing does. */
-  private reached: GrantAccount | undefined;
+  profile: ProfileRecord = {};
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -909,7 +906,6 @@ class ConnectionImpl implements Connection {
     private readonly registry: ConnectionRegistry,
   ) {
     this.id = record.id;
-    this.account = { connectionId: record.id, profile: {} };
     this.connectionKind = record.connectionKind;
     this.label = record.label;
     this.createdAt = record.createdAt;
@@ -958,8 +954,7 @@ class ConnectionImpl implements Connection {
    *  capability and fire onUnlocked, as the table's boot says. Runs at
    *  connect() (no grant held) and at load(). */
   hydrate(rec: GrantValue): void {
-    this.account = { connectionId: this.id, profile: rec.profile ?? {} };
-    this.reached = reachedAccount(this.descriptor, rec);
+    this.profile = rec.profile ?? {};
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
@@ -1060,8 +1055,7 @@ class ConnectionImpl implements Connection {
           save();
           this.cred = credential;
           this.grantEpoch = grant.grantEpoch ?? null;
-          this.account = { connectionId: this.id, profile: grant.profile ?? {} };
-          this.reached = reachedAccount(this.descriptor, grant);
+          this.profile = grant.profile ?? {};
         },
       },
     );
@@ -1122,7 +1116,7 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.flatMap(
           renewal(
-            () => signIn.renew(cred),
+            () => signIn.renew(cred, this.profile),
             this.registry.getBackoff().baseMs,
             () => this.machine.renewal === ticket,
           ),
@@ -1244,8 +1238,7 @@ class ConnectionImpl implements Connection {
     const takeBack = Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.store.grantOf(this.id));
       if (!held?.credential) return;
-      const account = { connectionId: this.id, profile: held.profile ?? {} };
-      yield* signIn.disconnect!(account, fromPersisted(held.credential));
+      yield* signIn.disconnect!(fromPersisted(held.credential), held.profile ?? {});
     });
     return Effect.andThen(
       drained,
@@ -1380,8 +1373,7 @@ class ConnectionImpl implements Connection {
       return;
     }
     const kit = this.makeKit(this.grantEpoch);
-    let ended = () => false;
-    const instance = this.build(slot, cred, kit, () => ended());
+    const instance = this.build(slot, cred, kit);
     const epoch: Epoch = {
       token: ticket,
       credential: cred,
@@ -1391,7 +1383,6 @@ class ConnectionImpl implements Connection {
       backoffGen: 0,
       disconnectStreak: 0,
     };
-    ended = () => epoch.dead;
     slot.epoch = epoch;
     slot.messageHandlers = [];
     // Fire onUnlocked BEFORE starting the instance so handlers registered
@@ -1403,40 +1394,12 @@ class ConnectionImpl implements Connection {
   }
 
   /** The capability of `slot`, on `credential`. A kind with a service acts
-   *  through the account that service opens. */
-  private build(
-    { kind }: CapabilitySlot,
-    credential: Credential,
-    kit: RuntimeKit,
-    ended: () => boolean,
-  ) {
-    const { service, capabilities } = this.descriptor;
-    const host: SessionHost = {
-      saveProfile: (profile) => {
-        if (!ended()) this.saveProfile(profile);
-      },
-    };
-    return kind === "actor" && service
-      ? service.open(this.account, credential, host)
-      : capabilities[kind]!.build(credential, kit);
-  }
-
-  /** What an open session says of its account, kept with the grant it was opened
-   *  for. The session goes on: this is no new sign-in. */
-  private saveProfile(profile: ProfileRecord): void {
-    const said = accountOf(this.descriptor, profile);
-    if (this.reached && !(said && sameAccount(this.reached, said)))
-      throw new Error("A session may not save the profile of another account.");
-    this.account = { connectionId: this.id, profile };
-    const { grantEpoch } = this;
-    this.replaceGrant((current) =>
-      (current.grantEpoch ?? null) === grantEpoch ? { ...current, profile } : current,
-    ).catch((error: unknown) =>
-      this.log.error("an account's profile was not saved", {
-        connectionId: this.id,
-        error: errMsg(error),
-      }),
-    );
+   *  through the session that service opens. */
+  private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
+    const { descriptor } = this;
+    return kind === "actor" && descriptor.service
+      ? descriptor.service.open(linkOf(descriptor, this.profile, credential))
+      : descriptor.capabilities[kind]!.build(credential, kit);
   }
 
   /** Hands `msg` to every handler of the chat slot. Settles once every
@@ -1686,7 +1649,7 @@ class ConnectionImpl implements Connection {
     if (epoch.dead || epoch.backoffGen !== gen) return; // superseded/relocked
     if (this.registry.isStopping()) return;
     try {
-      const instance = this.build(slot, epoch.credential, epoch.kit, () => epoch.dead);
+      const instance = this.build(slot, epoch.credential, epoch.kit);
       epoch.instance = instance;
       this.startInstance(slot, epoch);
     } catch (err) {
