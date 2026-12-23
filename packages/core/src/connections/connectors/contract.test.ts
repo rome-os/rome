@@ -290,6 +290,15 @@ describe.each(
     await expect(direct()).rejects.toMatchObject({ reason: "not_connected" });
   });
 
+  it("Rome's own code reaches the account of the connection it names", async () => {
+    const { connect, connectors } = rome();
+    const ids = { first: await connect("first"), second: await connect("second") };
+    for (const which of ["second", "first"] as const) {
+      await connectors.callTool(ids[which], call.tool, call.args);
+      expect(service.isFrom(asked.at(-1)!, which)).toBe(true);
+    }
+  });
+
   it("a broken account keeps its name when Rome starts again", async () => {
     const connected = rome();
     const name = await prefix(connected);
