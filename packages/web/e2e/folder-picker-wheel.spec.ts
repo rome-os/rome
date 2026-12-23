@@ -2,15 +2,16 @@ import { expect, type Page, test } from "@playwright/test";
 
 /**
  * The folder picker's lists scroll with the mouse wheel wherever the picker
- * opens. Its popover is portalled to the body, so inside a dialog the
- * dialog's scroll lock sees a wheel over the list as outside the dialog and
- * cancels it unless the popover is modal.
+ * opens. Its popover is portalled to the body, so inside another layer with a
+ * scroll lock a wheel over the list counts as outside that layer and is
+ * cancelled unless the popover is modal.
  *
  * Real wheel events, not scrollTop writes: the lock only acts on the event.
  */
 
 const DESKTOP = { width: 1440, height: 900 };
-const PICKER = "[data-slot=popover-content]";
+const PICKER = "[data-slot=popover-content]:not([data-quick-layer])";
+const INFO = "[data-quick-layer]";
 
 async function openAgentTab(page: Page) {
   await page.goto("/chat");
@@ -36,14 +37,12 @@ const entries: { name: string; open: (page: Page) => Promise<void> }[] = [
     },
   },
   {
-    name: "topic settings dialog",
+    name: "quick bar's Info layer",
     open: async (page) => {
       await openAgentTab(page);
-      const topic = page.locator("[data-concierge-topic]").first();
-      await topic.hover();
-      await topic.getByRole("button", { name: /^Actions for / }).click();
-      await page.getByRole("menuitem", { name: "Settings" }).click();
-      await page.getByRole("dialog").getByRole("button", { name: "Add folder" }).click();
+      await page.locator('[data-concierge-topic="mock-topic-travel"] a').click();
+      await page.getByRole("button", { name: "Chat info" }).click();
+      await page.locator(INFO).getByRole("button", { name: "Add folder" }).click();
     },
   },
 ];
@@ -68,37 +67,23 @@ for (const entry of entries) {
   });
 }
 
-test("the settings dialog stays open while its folder picker closes", async ({ page }) => {
+test("the Info layer stays open while its folder picker closes", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
-  await entries.find((entry) => entry.name === "topic settings dialog")!.open(page);
+  await entries.find((entry) => entry.name === "quick bar's Info layer")!.open(page);
   const picker = page.locator(PICKER);
-  const dialog = page.getByRole("dialog", { name: "Topic settings" });
+  const info = page.locator(INFO);
   await expect(picker).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
-  await expect(dialog).toBeVisible();
+  await expect(info).toBeVisible();
 
-  // A modal popover takes the first click outside it to close. It also hides
-  // the dialog from the accessibility tree while open, so click by position:
-  // the dialog's right edge, clear of the popover, which opens at its left.
-  const frame = (await dialog.boundingBox())!;
-  await dialog.getByRole("button", { name: "Add folder" }).click();
-  await expect(picker).toBeVisible();
-  // Radix starts listening for an outside click a tick after the popover
-  // opens, so a click that lands first is not seen. Click again until it is.
-  await expect(async () => {
-    await page.mouse.click(frame.x + frame.width - 24, frame.y + frame.height / 2);
-    await expect(picker).toBeHidden({ timeout: 1000 });
-  }).toPass();
-  await expect(dialog).toBeVisible();
-
-  const rows = dialog.locator("li");
+  const rows = info.locator("li");
   const before = await rows.count();
-  await dialog.getByRole("button", { name: "Add folder" }).click();
+  await info.getByRole("button", { name: "Add folder" }).click();
   await picker.getByRole("option", { name: /MacBook Pro/ }).click();
   await picker.getByRole("button", { name: "Use this folder" }).click();
   await expect(picker).toBeHidden();
-  await expect(dialog).toBeVisible();
+  await expect(info).toBeVisible();
   await expect(rows).toHaveCount(before + 1);
 });

@@ -1482,7 +1482,7 @@ const chatSessions: ChatSession[] = [
   },
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
   session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
-  // Kept on ChatGPT by a card's switch: it shows the pinned hint.
+  // Kept on ChatGPT by a card's switch: its quick bar marks its model.
   {
     ...session(PROVIDER_CARDS_CHAT_ID, "Provider failure cards", "default", CONCIERGE_AGENT_ID),
     followsDefault: false,

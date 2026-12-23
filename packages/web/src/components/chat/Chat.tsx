@@ -41,7 +41,6 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Settings2,
   Share2,
   Trash2,
 } from "lucide-react";
@@ -65,7 +64,7 @@ import { TraceDrawer, type TraceDrawerTarget } from "@/components/agent-trace/Tr
 import { modelDisplayName } from "@/lib/model-display";
 import { senderFromIdentity } from "@/components/chat/SenderAvatar";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
-import { PinnedModelHint } from "@/components/chat/PinnedModelHint";
+import { PinnedModelHint, pinnedHintText } from "@/components/chat/PinnedModelHint";
 import { useSessionIdentity } from "@/components/chat/use-session-identity";
 import { TaskChatContext } from "@/components/chat/task-chat";
 import { TaskLinksScope } from "@/components/chat/task-link/task-links";
@@ -201,7 +200,6 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
 import { foldersStored } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
@@ -701,7 +699,6 @@ export function Chat({
   // The header's Rename asks for the new name in a dialog.
   const [renameOpen, setRenameOpen] = useState(false);
   // A topic chat's Settings edit its name and working folders.
-  const [settingsOpen, setSettingsOpen] = useState(false);
   // Reactions live events changed since the messages loaded. A
   // reconnect reloads the messages, which then say how each stands.
   const [liveReactions, setLiveReactions] = useState<LiveReactions>(new Map());
@@ -987,8 +984,9 @@ export function Chat({
   const activeSessionId = mainSessionId ?? "";
   // A fork chat promoted to a chat still runs on its branch (#1384), whose
   // model the picker does not hold. Until the chat's first read settles, it
-  // is not known to be one, so the picker waits.
-  const chatModelPickable = !!mainSessionId && !sessionLoading && !isForkChat;
+  // is not known to be one, so the picker waits. A platform thread's chat has
+  // its channel's as its parent and is no fork.
+  const chatModelPickable = !!mainSessionId && !sessionLoading && (!isForkChat || onConnection);
 
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {
@@ -2794,10 +2792,13 @@ export function Chat({
   const showPinnedTab = Boolean(
     pinnedMessages && pinnedMessages.pins.length > 0 && !chain.focus && !blankPage && !shareMode,
   );
-  // A pinned chat always says so in its last row, with one way back, an empty one too.
+  // The row under a Concierge chat's composer, once the chat exists and can be
+  // changed. Share mode puts it away with the composer.
+  const hasQuickBar = concierge && Boolean(mainSessionId) && !isArchived;
+  // A pinned chat with no quick bar, whose model entry says so, says it in its
+  // last row, with one way back, an empty one too.
   const pinnedHint =
-    // A chat on a connection changes its model in its Settings, by its owner.
-    mainSessionId && shownPin && !onConnection ? (
+    mainSessionId && shownPin && !hasQuickBar ? (
       <PinnedModelHint
         sessionId={mainSessionId}
         pinnedModel={shownPin}
@@ -3116,8 +3117,8 @@ export function Chat({
   };
   // The header's ⋯ menu, in three parts: what opens in the side pane (Outputs,
   // the chosen project), what is done to the
-  // chat (the main chat only has its settings and is shared), and the model
-  // that answered last.
+  // chat (the main chat is only shared), and the model its next turn runs,
+  // where no quick bar names it.
   // Its Tasks have a button of their own beside it.
   const opens: HeaderMenuItem[] = [
     {
@@ -3139,12 +3140,6 @@ export function Chat({
         ]
       : []),
   ];
-  const settingsItem: HeaderMenuItem = {
-    key: "settings",
-    icon: <Settings2 />,
-    label: t("recentChats.topicSettings", { ns: "common" }),
-    run: () => setSettingsOpen(true),
-  };
   const pinItem: HeaderMenuItem = {
     key: "pin",
     icon: pinnedAt ? <PinOff /> : <Pin />,
@@ -3153,29 +3148,23 @@ export function Chat({
       : t("recentChats.pin", { ns: "common" }),
     run: () => void togglePin(),
   };
-  // A chat on a connection has its settings, and its pin for the owner who
-  // keeps them, and nothing else: its platform shares and keeps it.
-  const connectionActions: HeaderMenuItem[] = [
-    settingsItem,
-    ...(canChangeSettings && mainSessionId ? [pinItem] : []),
-  ];
+  // A chat on a connection has its pin, for the owner who keeps it, and
+  // nothing else: its platform shares and keeps it.
+  const connectionActions: HeaderMenuItem[] = canChangeSettings && mainSessionId ? [pinItem] : [];
   const actions: HeaderMenuItem[] = connection
     ? connectionActions
     : [
-        // A Concierge chat's settings, the main chat's or a topic chat's, hold a
-        // topic chat's name, and change once an archived one is unarchived.
-        ...(isTopicChat && isArchived
+        // A Concierge chat is renamed in its quick bar and the chat list.
+        ...(concierge
           ? []
-          : isMainChat || isTopicChat
-            ? [settingsItem]
-            : [
-                {
-                  key: "rename",
-                  icon: <Pencil />,
-                  label: t("recentChats.rename", { ns: "common" }),
-                  run: () => setRenameOpen(true),
-                },
-              ]),
+          : [
+              {
+                key: "rename",
+                icon: <Pencil />,
+                label: t("recentChats.rename", { ns: "common" }),
+                run: () => setRenameOpen(true),
+              },
+            ]),
         // Only a topic chat is pinned, and an archived one shows no pin.
         ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
         {
@@ -3212,16 +3201,17 @@ export function Chat({
       ];
   const headerMenu: HeaderMenu = {
     sections: [opens, actions],
-    // The model the chat's next turn runs, as the model menu's Auto names it.
-    caption: nextModel ? (
-      <span
-        className="flex min-w-0 items-center gap-2"
-        title={t("chatHeader.nextModel", { model: modelDisplayName(nextModel) })}
-      >
-        <Cpu aria-hidden />
-        <span className="truncate">{modelDisplayName(nextModel)}</span>
-      </span>
-    ) : undefined,
+    // As the model menu's Auto names it.
+    caption:
+      nextModel && !hasQuickBar ? (
+        <span
+          className="flex min-w-0 items-center gap-2"
+          title={t("chatHeader.nextModel", { model: modelDisplayName(nextModel) })}
+        >
+          <Cpu aria-hidden />
+          <span className="truncate">{modelDisplayName(nextModel)}</span>
+        </span>
+      ) : undefined,
   };
   const headerBadge = concierge ? (
     // One header for a blank Concierge chat and the chat its first send makes, so
@@ -3278,10 +3268,10 @@ export function Chat({
     />
   );
 
-  // The row under a Concierge chat's composer, once the chat exists and can be written in.
+  // A chat on a connection has no Tasks and Outputs in it: its header opens both.
   const openTaskBeside = toolTasksHost?.openTask;
   const quickBar =
-    concierge && mainSessionId && !isArchived && !connection && !shareMode ? (
+    hasQuickBar && mainSessionId && !shareMode ? (
       <ConciergeQuickBar
         key={mainSessionId}
         chatId={mainSessionId}
@@ -3294,15 +3284,24 @@ export function Chat({
         }
         model={
           chatModelPickable
-            ? { value: chatModelValue, onChange: pickChatModel, autoModel }
+            ? {
+                value: chatModelValue,
+                onChange: pickChatModel,
+                autoModel,
+                // A pick not answered yet, such as Auto, already replaces it.
+                keptOn:
+                  shownPin?.by === "kept" && pickedModel?.sessionId !== mainSessionId
+                    ? pinnedHintText(shownPin, t)
+                    : undefined,
+              }
             : undefined
         }
         tasksNeedYou={tasksNeedYou}
-        onOpenTasks={taskList.open}
+        onOpenTasks={connection ? undefined : taskList.open}
         onOpenTask={
           openTaskBeside ? (id, name) => openTaskBeside(mainSessionId, id, name) : undefined
         }
-        onOpenOutputs={outputsPane.open}
+        onOpenOutputs={connection ? undefined : outputsPane.open}
       />
     ) : null;
 
@@ -3770,15 +3769,6 @@ export function Chat({
                         streamError={streamError}
                         // An open topic chat names itself in its box.
                         chatName={isMainChat ? null : sessionName?.trim() || null}
-                        modelSelection={
-                          chatModelPickable
-                            ? {
-                                value: chatModelValue,
-                                onChange: pickChatModel,
-                                autoModel,
-                              }
-                            : undefined
-                        }
                       />
                     ) : (
                       <ChatComposer
@@ -3904,16 +3894,6 @@ export function Chat({
                   .catch(() => undefined)
                   .then(emitSessionsChanged);
               }}
-            />
-          ) : null}
-          {(isMainChat || isTopicChat) && mainSessionId ? (
-            <ChatSettingsDialog
-              open={settingsOpen}
-              main={isMainChat}
-              {...(appMainChat ? { appName: appChatName } : {})}
-              {...(connection ? { connectionPlatform: connection.platform } : {})}
-              chatId={mainSessionId}
-              onClose={() => setSettingsOpen(false)}
             />
           ) : null}
           {/* A topic chat asks, as the sidebar does, what becomes of its

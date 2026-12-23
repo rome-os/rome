@@ -10,10 +10,9 @@ import { ThemeProvider } from "@/hooks/use-theme";
 import i18n from "@/i18n";
 import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
 import { modelOptionLabel } from "@/lib/model-options";
-import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-api";
+import { ChatApiError, createProject, getChatSettings, updateChatSettings } from "@/lib/chat-api";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as taskListModule from "../TaskList" with { rstest: "importActual" };
-import { ChatSettingsDialog } from "../ChatSettingsDialog";
 import { isReloadHeld } from "@/lib/reload-holds";
 import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
 import { joinMemory, splitMemory } from "./memory-text";
@@ -21,6 +20,7 @@ import { quickTasks } from "./quick-tasks";
 
 rs.mock("@/lib/chat-api", () => ({
   ...chatApiModule,
+  createProject: rs.fn(),
   getChatSettings: rs.fn(),
   updateChatSettings: rs.fn(),
 }));
@@ -344,6 +344,37 @@ describe("ConciergeQuickBar", () => {
     });
   });
 
+  it("marks a chat off the default, and goes back to it by picking Auto", async () => {
+    const dot = () => document.querySelector("[data-quick-model-dot]");
+    show();
+    expect(dot()).toBeNull();
+    cleanup();
+    show({ model: { value: "anthropic/claude-sonnet-5-5", onChange: rs.fn() } });
+    expect(dot()).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Model: Sonnet 5.5, not your default$/ }),
+    ).toBeTruthy();
+    cleanup();
+    // Kept on a provider with no model stored: its pick reads Auto.
+    const user = userEvent.setup();
+    const onChange = rs.fn();
+    show({ model: { value: "auto", onChange, autoModel: null, keptOn: "On ChatGPT" } });
+    expect(dot()).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Model: On ChatGPT, not your default" }));
+    await user.click(await screen.findByRole("option", { name: /^Auto/ }));
+    expect(onChange).toHaveBeenCalledWith("auto");
+  });
+
+  it("has no Tasks and Outputs in a chat on a connection", () => {
+    show({ onOpenTasks: undefined, onOpenOutputs: undefined });
+    const bar = screen.getByRole("toolbar");
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Chat info", "Model: Auto · Opus 5.6", "Memory"]);
+  });
+
   it("picks a model by keyboard with no search field, from the whole list too", async () => {
     const user = userEvent.setup();
     const props = show();
@@ -483,36 +514,41 @@ describe("ConciergeQuickBar", () => {
     expect(screen.queryByText("Saved")).toBeNull();
   });
 
-  it("holds the Settings dialog's read until its saves are stored", async () => {
-    const server = serve([]);
+  it("adds a project made meanwhile to the folders as they are then", async () => {
+    const server = serve(["rome"]);
+    const user = userEvent.setup();
+    let made = (_project: Awaited<ReturnType<typeof createProject>>) => {};
+    rs.mocked(createProject).mockReturnValue(new Promise((resolve) => (made = resolve)));
+    show();
+    await openChat(user);
+    await user.click(await screen.findByRole("button", { name: "Add folder" }));
+    await user.click(await screen.findByText("Create project"));
+    await user.type(await screen.findByPlaceholderText(/name/i), "garden{Enter}");
+    await waitFor(() => expect(createProject).toHaveBeenCalledWith("garden"));
+    server.paths = ["rome", "docs"];
+    made({ name: "garden", path: "/projects/garden" } as never);
+    await waitFor(() => expect(server.paths).toEqual(["rome", "docs", "garden"]));
+  });
+
+  it("names a device folder by its last segment and device, with the whole path as its title", async () => {
+    rs.mocked(getChatSettings).mockResolvedValue(
+      settings({
+        workingFolders: [
+          {
+            kind: "device",
+            deviceId: "mac-1",
+            deviceName: "Mac",
+            platform: "macos",
+            path: "/Users/ray/code/rome",
+          },
+        ],
+      }),
+    );
     const user = userEvent.setup();
     show();
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const patch = rs.mocked(updateChatSettings).getMockImplementation()!;
-    rs.mocked(updateChatSettings).mockImplementationOnce(async (id, update) => {
-      const answer = await patch(id, update);
-      await held;
-      return answer;
-    });
-    const name = await openChat(user);
-    await user.clear(name);
-    await user.type(name, "Paris{Enter}");
-    await user.clear(name);
-    await user.type(name, "Lisbon{Enter}");
-    cleanup();
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    const field = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
-    expect(field.disabled).toBe(true);
-    release();
-    await waitFor(() => expect(field.value).toBe("Lisbon"));
-    expect(server.name).toBe("Lisbon");
+    await openChat(user);
+    const cell = await screen.findByText("rome · Mac");
+    expect(cell.getAttribute("title")).toBe("/Users/ray/code/rome on Mac");
   });
 
   it("puts a folder back when its removal fails, and says why", async () => {

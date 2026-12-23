@@ -79,7 +79,7 @@
     "messageDetails": "消息详情",
     "draftFolders": "话题工作目录",
     "addWorkingFolder": "添加工作目录",
-    "composerMenu": "添加文件或切换模型",
+    "composerMenu": "添加文件",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "activity": {
@@ -234,6 +234,7 @@
       "cancel": "取消",
       "memoryLoadFailed": "无法加载记忆",
       "modelNow": "模型：{{model}}",
+      "modelNotDefault": "模型：{{model}}，不是默认",
       "openTasks": "全部任务",
       "openOutputs": "全部产出",
       "noTasks": "没有等你、进行中或稍后继续的任务。",
@@ -1105,7 +1106,6 @@
     }
   },
   "chatSettings": {
-    "title": "话题设置",
     "name": "名称",
     "folders": "工作目录",
     "noFolders": "还没有工作目录。",
@@ -1113,18 +1113,11 @@
     "remove": "移除 {{folder}}",
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{device}} 上的 {{path}}",
-    "save": "保存",
-    "cancel": "取消",
-    "changedMeanwhile": "设置在你编辑时被改过了。请检查后再保存。",
     "loadFailed": "无法加载设置。",
-    "nameRequired": "请输入名称。",
-    "mainTitle": "设置",
     "memory": "记忆",
-    "openMemory": "在记忆中打开",
     "noMemory": "这个对话还没有记下内容。在对话里告诉 Rome 要记住什么。",
     "readOnly": "这里不能修改这些设置。",
-    "ownerName": "所有者：{{owner}}",
-    "model": "模型"
+    "ownerName": "所有者：{{owner}}"
   },
   "connectionChat": {
     "platform": "原平台",

@@ -18,15 +18,21 @@ export interface ConciergeQuickBarProps {
   /** The name of a chat that keeps it: the main chat or an app main chat. */
   keptName?: string;
   /** The chat's model pick, or undefined while it cannot be changed. */
-  model?: { value: string; onChange: (next: string) => void; autoModel?: string | null };
+  model?: {
+    value: string;
+    onChange: (next: string) => void;
+    autoModel?: string | null;
+    /** Where a chat kept off the default provider runs, such as "On ChatGPT". */
+    keptOn?: string;
+  };
   /** Whether a task chat needs its owner. */
-  tasksNeedYou: boolean;
-  /** Opens the whole task list. */
-  onOpenTasks: () => void;
+  tasksNeedYou?: boolean;
+  /** Opens the whole task list. Absent leaves Tasks out, as in a chat on a connection. */
+  onOpenTasks?: () => void;
   /** Opens a task chat beside this one. Absent where it opens as its page. */
   onOpenTask?: (taskChatId: string, name: string) => void;
-  /** Opens the whole Outputs list, or one output in it. */
-  onOpenOutputs: (outputId?: string) => void;
+  /** Opens the whole Outputs list, or one output in it. Absent leaves Outputs out. */
+  onOpenOutputs?: (outputId?: string) => void;
 }
 
 const MODELS_SHOWN = 5;
@@ -34,16 +40,17 @@ const MODELS_SHOWN = 5;
 type LayerKey = "chat" | "model" | "memory" | "tasks" | "outputs";
 
 /**
- * The row under a Concierge chat's composer: the chat itself, its model and its
- * memory at the start, its tasks and its outputs at the end. Each opens a small
- * layer in place, one at a time. On a narrow composer only the model keeps its
- * text, and a long model name is cut. docs/domains/chats.md#quick-bar
+ * The row under a Concierge chat's composer: the chat itself and its model at
+ * the start, its tasks, its outputs and its memory at the end. Each opens a
+ * small layer in place, one at a time. Memory shows only its icon. On a narrow
+ * composer only the model keeps its text, and a long model name is cut.
+ * docs/domains/chats.md#quick-bar
  */
 export function ConciergeQuickBar({
   chatId,
   keptName,
   model,
-  tasksNeedYou,
+  tasksNeedYou = false,
   onOpenTasks,
   onOpenTask,
   onOpenOutputs,
@@ -79,89 +86,90 @@ export function ConciergeQuickBar({
           {() => <ChatInfoLayer chatId={chatId} keptName={keptName} />}
         </QuickLayer>
         {model ? <ModelChip {...layer("model")} model={model} /> : null}
-        <QuickLayer
-          {...layer("memory")}
-          icon={<Brain aria-hidden />}
-          text={t("chatSettings.memory")}
-          label={t("chatSettings.memory")}
-          align="start"
-          iconOnlyWhenNarrow
-          className="shrink-0"
-        >
-          {(close) => <ChatMemoryLayer chatId={chatId} onLeave={close} />}
-        </QuickLayer>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <QuickLayer
-            {...layer("tasks")}
-            icon={
-              <span className="relative flex">
-                <ListChecks aria-hidden />
-                {tasksNeedYou ? (
-                  <span
-                    aria-hidden
-                    data-quick-tasks-dot
-                    className="absolute -top-1 -right-1 size-2 rounded-full bg-warning ring-2 ring-chat-canvas"
+          {onOpenTasks ? (
+            <QuickLayer
+              {...layer("tasks")}
+              icon={
+                <span className="relative flex">
+                  <ListChecks aria-hidden />
+                  {tasksNeedYou ? (
+                    <span
+                      aria-hidden
+                      data-quick-tasks-dot
+                      className="absolute -top-1 -right-1 size-2 rounded-full bg-warning ring-2 ring-chat-canvas"
+                    />
+                  ) : null}
+                </span>
+              }
+              text={tasks}
+              label={tasksNeedYou ? `${tasks}, ${t("concierge.menu.needsYouDot")}` : tasks}
+              align="end"
+              iconOnlyWhenNarrow
+            >
+              {(close) => (
+                <>
+                  <QuickTaskList
+                    chatId={chatId}
+                    onOpenTask={
+                      onOpenTask
+                        ? (id, taskName) => {
+                            close();
+                            onOpenTask(id, taskName);
+                          }
+                        : undefined
+                    }
+                    onNavigate={close}
                   />
-                ) : null}
-              </span>
-            }
-            text={tasks}
-            label={tasksNeedYou ? `${tasks}, ${t("concierge.menu.needsYouDot")}` : tasks}
-            align="end"
-            iconOnlyWhenNarrow
-          >
-            {(close) => (
-              <>
-                <QuickTaskList
-                  chatId={chatId}
-                  onOpenTask={
-                    onOpenTask
-                      ? (id, taskName) => {
-                          close();
-                          onOpenTask(id, taskName);
-                        }
-                      : undefined
-                  }
-                  onNavigate={close}
-                />
-                <LayerFooter
-                  onClick={() => {
-                    close();
-                    onOpenTasks();
-                  }}
-                >
-                  {t("concierge.quickBar.openTasks")}
-                </LayerFooter>
-              </>
-            )}
-          </QuickLayer>
+                  <LayerFooter
+                    onClick={() => {
+                      close();
+                      onOpenTasks();
+                    }}
+                  >
+                    {t("concierge.quickBar.openTasks")}
+                  </LayerFooter>
+                </>
+              )}
+            </QuickLayer>
+          ) : null}
+          {onOpenOutputs ? (
+            <QuickLayer
+              {...layer("outputs")}
+              icon={<FileOutput aria-hidden />}
+              text={outputs}
+              label={outputs}
+              align="end"
+              iconOnlyWhenNarrow
+            >
+              {(close) => (
+                <>
+                  <QuickOutputList
+                    chatId={chatId}
+                    onOpen={(id) => {
+                      close();
+                      onOpenOutputs(id);
+                    }}
+                  />
+                  <LayerFooter
+                    onClick={() => {
+                      close();
+                      onOpenOutputs();
+                    }}
+                  >
+                    {t("concierge.quickBar.openOutputs")}
+                  </LayerFooter>
+                </>
+              )}
+            </QuickLayer>
+          ) : null}
           <QuickLayer
-            {...layer("outputs")}
-            icon={<FileOutput aria-hidden />}
-            text={outputs}
-            label={outputs}
+            {...layer("memory")}
+            icon={<Brain aria-hidden />}
+            label={t("chatSettings.memory")}
             align="end"
-            iconOnlyWhenNarrow
           >
-            {(close) => (
-              <>
-                <QuickOutputList
-                  chatId={chatId}
-                  onOpen={(id) => {
-                    close();
-                    onOpenOutputs(id);
-                  }}
-                />
-                <LayerFooter
-                  onClick={() => {
-                    close();
-                    onOpenOutputs();
-                  }}
-                >
-                  {t("concierge.quickBar.openOutputs")}
-                </LayerFooter>
-              </>
-            )}
+            {(close) => <ChatMemoryLayer chatId={chatId} onLeave={close} />}
           </QuickLayer>
         </div>
       </div>
@@ -174,14 +182,18 @@ function QuickChip({
   icon,
   text,
   label,
+  mark,
   chevron = false,
   iconOnlyWhenNarrow = false,
   className,
   ...props
 }: {
   icon: ReactNode;
-  text: ReactNode;
+  /** Absent for an entry that is only its icon. */
+  text?: ReactNode;
   label: string;
+  /** Drawn after the text, and never cut with it. */
+  mark?: ReactNode;
   chevron?: boolean;
   iconOnlyWhenNarrow?: boolean;
 } & Omit<ComponentProps<"button">, "children">) {
@@ -197,9 +209,12 @@ function QuickChip({
       {...props}
     >
       {icon}
-      <span className={cn("min-w-0 truncate", iconOnlyWhenNarrow && "hidden @md:inline")}>
-        {text}
-      </span>
+      {text ? (
+        <span className={cn("min-w-0 truncate", iconOnlyWhenNarrow && "hidden @md:inline")}>
+          {text}
+        </span>
+      ) : null}
+      {mark}
       {chevron ? <ChevronDown aria-hidden className="hidden opacity-60 @md:block" /> : null}
     </button>
   );
@@ -266,14 +281,18 @@ function ModelChip({
   const autoModelName = useAutoModelName(model);
   const option = LARGE_MODEL_OPTIONS.find((candidate) => candidate.id === model.value);
   const auto = model.value === DEFAULT_LARGE_MODEL_SELECTION;
+  // Kept on a provider with no model of its own, the chat stores no pick, so no
+  // row is checked, and Auto takes it back to the default as from any pick.
+  const kept = auto ? model.keptOn : undefined;
+  const offDefault = !auto || kept !== undefined;
   const picked = option ? modelOptionLabel(option, t("modelSelector.options.auto")) : model.value;
   // On Auto the chip names the model that runs, and says it is Auto's choice where there is room.
-  const running = auto && autoModelName ? autoModelName : null;
+  const running = auto && !kept && autoModelName ? autoModelName : null;
   return (
     <ModelSelectorMenu
       open={open}
       onOpenChange={onOpenChange}
-      value={model.value}
+      value={kept ? "" : model.value}
       onChange={model.onChange}
       disabled={false}
       signedIn={signedIn}
@@ -290,12 +309,22 @@ function ModelChip({
                 {running}
               </>
             ) : (
-              picked
+              (kept ?? picked)
             )
           }
-          label={t("concierge.quickBar.modelNow", {
-            model: running ? `${picked} · ${running}` : picked,
-          })}
+          label={t(
+            offDefault ? "concierge.quickBar.modelNotDefault" : "concierge.quickBar.modelNow",
+            { model: running ? `${picked} · ${running}` : (kept ?? picked) },
+          )}
+          mark={
+            offDefault ? (
+              <span
+                aria-hidden
+                data-quick-model-dot
+                className="size-1 shrink-0 rounded-full bg-subtle-foreground"
+              />
+            ) : null
+          }
           chevron
           className="min-w-0"
         />

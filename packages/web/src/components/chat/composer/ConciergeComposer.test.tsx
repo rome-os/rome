@@ -227,12 +227,12 @@ describe("ConciergeComposer", () => {
     expect(box.getAttribute("rows")).toBe("1");
     // Only the + sits by the empty text: no toolbar row, and no Send yet.
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files or change the model",
+      "Add files",
     ]);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     await userEvent.type(box, "hi");
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files or change the model",
+      "Add files",
       "Send",
     ]);
     await userEvent.type(box, "{Enter}");
@@ -241,98 +241,13 @@ describe("ConciergeComposer", () => {
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("opens the model submenu", async () => {
-    const onChange = rs.fn();
-    renderComposer({ modelSelection: { value: "anthropic/claude-sonnet-5-5", onChange } });
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files or change the model" }).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
-    const model = await screen.findByRole("menuitem", { name: /Model/ });
-    // The submenu trigger names the chat's current model.
-    expect(model.textContent).toContain("Sonnet");
-    model.focus();
-    await userEvent.keyboard("{ArrowRight}");
-    // Short list first: the common models plus the chat's own pick.
-    const names = async () =>
-      (await screen.findAllByRole("menuitemradio")).map((item) => item.textContent);
-    expect(await names()).toEqual([
-      "Auto (default provider)",
-      "Opus 5.6",
-      "Sonnet 5.5",
-      "GPT-6.3 Astra",
-    ]);
-    expect(screen.queryByRole("menuitemradio", { name: "GPT-6 Luna" })).toBeNull();
-    // "Show all" expands the list in place and keeps the menu open.
-    await userEvent.click(screen.getByRole("menuitem", { name: /Show all \d+ models/ }));
-    expect((await names()).length).toBeGreaterThan(4);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "GPT-6 Luna" }));
-    expect(onChange).toHaveBeenCalledWith("openai/gpt-6-luna");
-  });
-
-  it("offers no Show all when the short list already holds every model", async () => {
-    // Signed in to no provider: Auto is the only model to offer.
-    renderComposer(
-      { modelSelection: { value: "auto", onChange: rs.fn() } },
-      undefined,
-      undefined,
-      undefined,
-      {
-        "/api/ai-tools/default": () =>
-          Response.json({
-            defaultProvider: {
-              provider: null,
-              signedIn: { anthropic: false, openai: false, rome_credits: false },
-            },
-          }),
-      },
-    );
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files or change the model" }).focus();
-    await userEvent.keyboard("{Enter}");
-    (await screen.findByRole("menuitem", { name: /Model/ })).focus();
-    await userEvent.keyboard("{ArrowRight}");
-    await waitFor(async () =>
-      expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent)).toEqual(
-        ["Auto (default provider)"],
-      ),
-    );
-    expect(screen.queryByRole("menuitem", { name: /Show all/ })).toBeNull();
-  });
-
-  it.each([
-    // Not read yet: a new chat's model.
-    ["auto", undefined, "Auto (Opus 5.5)"],
-    // On Auto the chat runs Sonnet, as core says.
-    ["auto", "claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
-    // Core cannot name it.
-    ["auto", null, "Auto (default provider)"],
-    // The owner picked Luna: the row names what Auto would run instead.
-    ["openai/gpt-6-luna", "claude-opus-5-6[1m]", "Auto (Opus 5.6)"],
-    ["openai/gpt-6-luna", null, "Auto (default provider)"],
-  ])("names the model Auto runs: picked %s, on Auto %s", async (value, onAuto, row) => {
-    autoModel = "claude-opus-5-5[1m]";
-    renderComposer({
-      modelSelection: { value, onChange: rs.fn(), autoModel: onAuto },
-    });
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files or change the model" }).focus();
-    await userEvent.keyboard("{Enter}");
-    const model = await screen.findByRole("menuitem", { name: /Model/ });
-    model.focus();
-    await userEvent.keyboard("{ArrowRight}");
-    await waitFor(async () =>
-      expect((await screen.findAllByRole("menuitemradio"))[0].textContent).toBe(row),
-    );
-  });
-
-  it("holds only file upload when the chat cannot change its model", async () => {
+  it("holds only file upload: the quick bar has the model", async () => {
     renderComposer();
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files or change the model" }).focus();
+    screen.getByRole("button", { name: "Add files" }).focus();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
-    // No folder: a topic chat's working folders are set in its Settings.
+    // No folder: a topic chat's working folders are in the quick bar's Info.
     expect(screen.getAllByRole("menuitem")).toHaveLength(1);
   });
 });
