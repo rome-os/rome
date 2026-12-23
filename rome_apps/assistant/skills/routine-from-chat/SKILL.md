@@ -311,11 +311,11 @@ trigger to search or subscribe. For "tell me when I get an important email from
 my landlord", have the Concierge follow Gmail (`core:concierge_following_list`
 names it as the `google` service, labelled Gmail) with the guardian's wish as
 the follow's preference: it reads each new message and tells the guardian what
-matters. Its raw event is `provider:event:google.gmail_new_message`, which names
+matters. Its raw event is `provider:event:gmail.new_message`, which names
 only the message (`emailAddress`, `messageId`, `threadId`); a `defer` can wait
 on it, and the routine that runs on it reads the message with
-`connector:connector_proxy` (toolkit `gmail`). Rome receives it only while it
-watches the mailbox, which a follow of Gmail or a `defer` on that event starts.
+`connector:connector_proxy` (toolkit `gmail`). Rome receives it for as long as
+Gmail is connected, with nothing to subscribe.
 
 ## Example — schedule
 

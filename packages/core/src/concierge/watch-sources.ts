@@ -1,6 +1,5 @@
-// The mailboxes the Concierge can follow, as their watches answer
-// (connections/mail-watch.ts), read and kept for a short while. A watch
-// announces new mail whether or not anyone follows it.
+// The mailboxes the Concierge can follow, read and kept for a short while. New mail is
+// announced whether or not anyone follows it (new-mail.ts).
 
 import type { MailWatch } from "../connections/mail-watch.js";
 import { createLogger } from "../logger.js";
@@ -10,8 +9,8 @@ const log = createLogger("watch-sources");
 /** Sources change with connections, so their list is reused for at most this long. */
 const SOURCES_TTL_MS = 30_000;
 
-/** What following asks of a mailbox's watch. */
-export type MailSource = Pick<MailWatch, "kind" | "label" | "status" | "ensure">;
+/** What following and event waits ask of a mailbox. */
+export type MailSource = Pick<MailWatch, "kind" | "label" | "topic" | "status" | "ensure">;
 
 /** A mailbox that can be followed, as last read. */
 export interface WatchSource extends Pick<MailSource, "label" | "ensure"> {
@@ -24,7 +23,12 @@ export interface WatchSource extends Pick<MailSource, "label" | "ensure"> {
   account?: string;
 }
 
-async function sourceOf({ kind, label, status, ensure }: MailSource): Promise<WatchSource> {
+async function sourceOf({
+  kind,
+  label,
+  status,
+  ensure,
+}: Omit<MailSource, "topic">): Promise<WatchSource> {
   const now = await status();
   return {
     source: kind,
@@ -37,7 +41,7 @@ async function sourceOf({ kind, label, status, ensure }: MailSource): Promise<Wa
 
 export type WatchSources = ReturnType<typeof createWatchSources>;
 
-export function createWatchSources(mailboxes: readonly MailSource[]) {
+export function createWatchSources(mailboxes: readonly Omit<MailSource, "topic">[]) {
   const listeners: ((before: WatchSource[] | null, after: WatchSource[]) => void)[] = [];
   let last: { at: number; sources: WatchSource[] } | null = null;
   /** Every mailbox. A read is reused for a short while unless `fresh`. */

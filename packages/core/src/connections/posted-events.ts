@@ -20,7 +20,7 @@ const AGAIN_MS = 60_000;
 /** A timer cannot wait for more than 24 days. */
 const LONGEST_SLEEP_MS = 24 * 60 * 60_000;
 
-const NO_RELAY =
+export const NO_RELAY =
   "This Rome has no relay mailbox, so outside events cannot reach it. Connect it to Rome Cloud, or fix Relay health in Settings.";
 
 /** What a service keeps of its events, as JSON, such as a signing secret and how far it

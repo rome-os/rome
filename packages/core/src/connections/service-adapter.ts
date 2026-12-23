@@ -25,7 +25,7 @@ export interface ServiceAdapter {
   revokeAccess?(address: string, credential: Credential): Effect.Effect<void, NotTakenBack>;
   /** What a connection can do, known also while it needs a new sign-in. */
   tools(): readonly ServiceTool[];
-  /** Whether Rome may read the mail for its own copy, known also while it needs
+  /** Whether Rome may read the mail, known also while it needs
    *  a new sign-in. Goes with `ServiceClient.pull`. */
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
   /** What can happen at the service. */
@@ -42,10 +42,10 @@ export interface ServiceClient {
     name: string,
     args: Record<string, unknown>,
   ): Effect.Effect<ToolResult, CredentialRejected | NoAnswer>;
-  /** Reads the mail for Rome's own copy. Only Gmail and Outlook have it, and
-   *  milestone 3 replaces it with events. */
+  /** Reads mail that is there already, such as for a search or Dream. Only Gmail and
+   *  Outlook have it. */
   readonly pull?: Puller;
-  /** Has the service announce new mail, and reads what is new. Goes with `pull`. */
+  /** Has the service announce new mail, and reads what is new. Only Outlook has it. */
   readonly watch?: MailWatcher;
   /** Reads what the connection can do now. Only a service that changes its
    *  tools by itself has it: `ServiceAdapter.tools()` then answers the list last read. */

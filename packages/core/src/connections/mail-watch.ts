@@ -22,7 +22,7 @@ export type MailKind = "google" | "microsoft";
 
 /** The topic each kind's new mail is published on. */
 export const MAIL_TOPICS: Record<MailKind, string> = {
-  google: "provider:event:google.gmail_new_message",
+  google: "provider:event:gmail.new_message",
   microsoft: "provider:event:microsoft.outlook_new_message",
 };
 

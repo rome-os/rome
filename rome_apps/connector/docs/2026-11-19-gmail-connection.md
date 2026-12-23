@@ -6,7 +6,7 @@ is removed, so there is no fallback mailbox, and no Gmail drafts, labels,
 attachments, Composio tools or Composio event triggers. A grant without Gmail
 read permission, or a broken one, answers `connection_required` with what to do;
 neither switches accounts. New inbox mail reaches
-the bus as `provider:event:google.gmail_new_message`, which core publishes
+the bus as `provider:event:gmail.new_message`, which core publishes
 ([mail watch](../../../docs/architecture/mail-watch.md)).
 
 Core keeps the Google credential inside the open account, not a shared token
