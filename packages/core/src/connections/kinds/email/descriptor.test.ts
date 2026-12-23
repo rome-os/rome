@@ -161,7 +161,7 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 describe("email descriptor shape", () => {
   it("renew() always refuses", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    await expect(Effect.runPromise(signInOf(desc).renew(validCred()))).rejects.toBeInstanceOf(
+    await expect(Effect.runPromise(signInOf(desc).renew(validCred(), {}))).rejects.toBeInstanceOf(
       CredentialRejected,
     );
   });

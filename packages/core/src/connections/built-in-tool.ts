@@ -3,9 +3,9 @@
 
 import { Effect } from "effect";
 import { z } from "zod";
-import type { AccountSession, ServiceTool, ToolResult } from "./service.js";
+import type { Session, ServiceTool, ToolResult } from "./service.js";
 
-type Answer = ReturnType<AccountSession["callTool"]>;
+type Answer = ReturnType<Session["callTool"]>;
 
 /** Why a tool failed, for code that calls it. */
 export interface ToolFailure {
@@ -60,7 +60,7 @@ export function defineTool<Session, Input>({
 
 /** The `callTool` of an open account whose tools run on `session`. */
 export const callerOf =
-  <Session>(tools: readonly BuiltInTool<Session>[], session: Session): AccountSession["callTool"] =>
+  <Open>(tools: readonly BuiltInTool<Open>[], session: Open): Session["callTool"] =>
   (name, args) =>
     tools.find((tool) => tool.name === name)?.run(session, args) ??
     Effect.succeed(toolError(`There is no tool "${name}".`));

@@ -8,7 +8,6 @@
 // asked each time. `SignedInAccounts` is all this layer knows of a connection
 // or a service.
 
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { SecretArgsConfig } from "../../apps/actions/engine.js";
 import { hashArgs } from "../../apps/actions/replay.js";
@@ -459,7 +458,6 @@ export class Connectors implements ActionSource {
     if (permission && !permission.granted(scopes))
       throw required("permission_missing", "missing_scope", permission.detail);
     if (approval) {
-      const shown = card();
       // The service words what is wrong with a call. One that waits for approval
       // is checked here, before the approval is spent.
       const invalid = validateActionArgs(name, args, tool.inputSchema);
@@ -469,19 +467,13 @@ export class Connectors implements ActionSource {
       const claimed =
         approvalId !== undefined &&
         (await this.deps
-          .claimApproval(approvalId, name, hashArgs(given), shown)
+          .claimApproval(approvalId, name, hashArgs(given), card())
           .catch((error: unknown) => {
             log.error("could not check an approval", { action: name, error });
             throw refused("needs_approval", "Rome could not check the approval.");
           }));
       if (!claimed)
         throw refused("needs_approval", "This exact call has no unused guardian approval.");
-      // The account's address may have been corrected while the approval was claimed.
-      if (!isDeepStrictEqual(reach().card(), shown))
-        throw refused(
-          "needs_approval",
-          "The account changed while this call started, so its approval no longer covers it. Ask again.",
-        );
     }
     // Read again: a renewal while the approval was claimed replaces the handle.
     return reach().callTool(tool.name, args, signal);
