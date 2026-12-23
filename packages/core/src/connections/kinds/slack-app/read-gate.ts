@@ -35,6 +35,11 @@ export class SlackReadGate {
 
   constructor(private readonly options: SlackReadGateOptions) {}
 
+  /** Whether no read waits here and the next may ask at once, at `now`. */
+  idleAt(now: number): boolean {
+    return this.#queued === 0 && this.#nextAt <= now;
+  }
+
   /** Runs `call` in its turn, and once more when Slack asks it to wait. A
    *  read whose turn or wait is further off than `maxWaitMs` is refused. */
   run<A, E, R>(call: Effect.Effect<A, E, R>): Effect.Effect<A, E | SlackAppCannot, R> {
@@ -78,7 +83,67 @@ export class SlackReadGate {
           return ask;
         }),
       );
-      return yield* gate.#turn.withPermits(1)(read).pipe(Effect.ensuring(leave));
+      return yield* gate.#turn
+        .withPermits(1)(read)
+        .pipe(
+          Effect.catch((error) =>
+            isTooSoon(error) ? tooSoon(error.retryAfterMs) : Effect.fail(error),
+          ),
+          Effect.ensuring(leave),
+        );
     });
+  }
+}
+
+/** Slack's allowance for conversations.history: one request a minute in a
+ *  workspace, of at most 15 messages. */
+const HISTORY_INTERVAL_MS = 60 * 1000;
+/** The longest a read holds its turn waiting for Slack's next request. */
+const HISTORY_MAX_WAIT_MS = 60 * 1000;
+
+/** How reads of one workspace take turns. Slack allows conversations.replies
+ *  its own request a minute, apart from conversations.history. */
+export interface SlackReadGates {
+  history: Pick<SlackReadGate, "run">;
+  replies: Pick<SlackReadGate, "run">;
+}
+
+const gateAtAllowance = () =>
+  new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
+
+/** Gates at Slack's allowance. */
+export const slackReadGates = (): SlackReadGates => ({
+  history: gateAtAllowance(),
+  replies: gateAtAllowance(),
+});
+
+/** The gates of every workspace, at Slack's allowance. Slack counts the reads of
+ *  a whole workspace, so whoever reads one takes turns at the same gates, and
+ *  another workspace's reads wait at none of them. */
+export class SlackWorkspaceGates {
+  /** By workspace and method. A gate is found again at each read, so one that
+   *  went idle can be let go. */
+  readonly #gates = new Map<string, SlackReadGate>();
+
+  of(teamId: string): SlackReadGates {
+    const turns = (method: keyof SlackReadGates): Pick<SlackReadGate, "run"> => ({
+      run: (call) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          this.#gateAt(`${teamId} ${method}`, now).run(call),
+        ),
+    });
+    return { history: turns("history"), replies: turns("replies") };
+  }
+
+  /** How many gates are kept. */
+  get size(): number {
+    return this.#gates.size;
+  }
+
+  #gateAt(key: string, now: number): SlackReadGate {
+    for (const [each, gate] of this.#gates) if (gate.idleAt(now)) this.#gates.delete(each);
+    const gate = this.#gates.get(key) ?? gateAtAllowance();
+    this.#gates.set(key, gate);
+    return gate;
   }
 }

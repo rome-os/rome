@@ -5,20 +5,14 @@ import {
   type Action,
   type ActionConfig,
   type AppActionRuntimeDeps,
-  type ChannelsService,
 } from "@rome-os/app-runtime";
 
 import { Composio, type ProxiedResponse } from "../../api/composio.js";
-import {
-  SLACK_APP_NOT_READY,
-  slackAppConnection,
-  slackAppProxyCall,
-} from "../../api/slack-app-proxy.js";
+import { slackToolCall } from "../../api/slack-app-proxy.js";
 import {
   buildProxyEndpoint,
   composioActionError,
   isRomeManagedToolkit,
-  romeManagedNotConnected,
   validateProxyEndpoint,
 } from "../../shared.js";
 
@@ -126,10 +120,7 @@ const inputSchema = z.object({
     .describe("Extra request headers as { name: value }, e.g. { 'Notion-Version': '2022-06-28' }."),
 });
 
-export function createAction(
-  config: ActionConfig,
-  deps: AppActionRuntimeDeps<{ channelsService?: ChannelsService }>,
-): Action {
+export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {
   return defineAction({
     config,
     schema: inputSchema,
@@ -191,30 +182,23 @@ export function createAction(
         return mapProxyResponse(toolkit, method, endpoint, result.data as ProxiedResponse);
       }
 
-      // Slack goes through Rome's own Slack app connection, which keeps its
-      // token to itself, so this app hands it the call. The endpoint has
-      // already cleared the host allowlist above.
+      // Slack goes to the tools of Rome's own Slack app, whose credential stays
+      // in core.
       if (toolkit.toLowerCase() === SLACK_TOOLKIT) {
-        const channels = deps.channelsService;
-        const app = channels ? await slackAppConnection(channels) : null;
-        if (!channels || !app) {
-          return {
-            status: "error",
-            error: romeManagedNotConnected(toolkit, "slack_not_connected"),
-          };
-        }
-        if (!app.account) return { status: "error", error: SLACK_APP_NOT_READY };
         // A parameter can come in the path's query string as well as in
         // `query`; `query` wins a clash.
         const url = new URL(endpoint);
-        return slackAppProxyCall({
-          channels,
-          account: app.account,
+        const call = slackToolCall({
           method,
           path: url.pathname,
           body,
           query: { ...Object.fromEntries(url.searchParams), ...query },
         });
+        if ("refused" in call) return { status: "error", error: call.refused };
+        const result = await deps.appContext.runAction(`${SLACK_TOOLKIT}:${call.tool}`, call.args);
+        if (result.status !== "ok") return result;
+        const data = { ok: true, ...(result.data as Record<string, unknown>) };
+        return { status: "ok", data: { status: 200, data, headers: {} } };
       }
 
       // Notion runs only on Rome's own connection, held by core, which says how

@@ -70,7 +70,7 @@ export function readTimeline<E, R>(
     // none Rome reads says where to read on instead.
     if (found.length === 0 && page.messages.length === 0 && page.hasMore && page.oldest) {
       return yield* cannot(
-        `Slack's page of chat ${channelId} held only messages Rome does not read, such as joins or edits, and Slack holds older ones. Read on with olderThan=${page.oldest}.`,
+        `Slack's page of chat ${channelId} held only messages Rome does not read, such as joins or edits, and Slack holds older ones. Read on with olderThan=${page.oldest}, which read_channel and conversations.history take as latest.`,
       );
     }
     return found;

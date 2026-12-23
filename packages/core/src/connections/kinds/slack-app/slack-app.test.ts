@@ -204,7 +204,9 @@ function adapter(
         faults.push(kind);
         if (options.stopOnFault) stop();
       },
-      ...(options.readGate ? { readGate: options.readGate } : {}),
+      ...(options.readGate
+        ? { gates: { history: options.readGate, replies: options.readGate } }
+        : {}),
       ...(options.clock ? { clock: options.clock } : {}),
       ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
     }),
@@ -1804,7 +1806,7 @@ describe("Slack app reads Slack refused as too soon", () => {
     await onTestClock(
       Effect.gen(function* () {
         const refused = yield* after(13_000, yield* Effect.forkChild(Effect.flip(gate.run(busy))));
-        expect(refused).toBeInstanceOf(SlackTooSoon);
+        expect(refused.message).toMatch(/Try again in 60 seconds/);
         expect(yield* after(60_000, yield* Effect.forkChild(gate.run(busy)))).toBe("page");
       }),
     );
@@ -2090,8 +2092,7 @@ describe("Slack app in the channels it is a member of", () => {
         depositKey: DEPOSIT_KEY,
         api,
         cloud: fakeCloud(),
-        readGate: pace(),
-        repliesGate: pace(),
+        gates: { history: pace(), replies: pace() },
       }),
     );
     await a.start();
@@ -2150,7 +2151,7 @@ describe("Slack app in the channels it is a member of", () => {
     await expect(a.readHistory("C_NEWS" as never, { limit: 5 })).rejects.toThrow(
       "approve the app again from Slack in Settings › Connections",
     );
-    await expect(a.channels()).rejects.toThrow("approve the app again");
+    await expect(a.channels({ limit: 10 })).rejects.toThrow("approve the app again");
   });
 
   it("refuses a read of a channel it is not a member of, saying how to add it", async () => {
