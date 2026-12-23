@@ -113,6 +113,10 @@ const named = (
 const actionNameOf = ({ prefix }: Connector, { name }: Pick<ServiceTool, "name">) =>
   `${prefix}:${name.replaceAll(":", "_")}`;
 
+/** The tools that are actions. One that only apps call is no action: agents and
+ *  routines never see it, and the App SDK reaches it through `callTool`. */
+const actedOn = ({ tools }: Connector) => tools.filter((tool) => !tool.rome?.appAccess);
+
 /** What the service and the account of a connection are called. */
 function identityOf(descriptor: ConnectionDescriptor, profile: ProfileRecord) {
   const service = descriptor.label ?? descriptor.connectionKind;
@@ -220,7 +224,7 @@ export class Connectors implements ActionSource {
   /** The connector of a connection with tools an agent may call. */
   ofAgents(connectionId: string): Connector | undefined {
     const connector = this.of(connectionId);
-    return connector?.tools.some((tool) => !tool.rome?.appAccess) ? connector : undefined;
+    return connector && actedOn(connector).length > 0 ? connector : undefined;
   }
 
   /** The accounts of a platform a caller may mean: the one with `accountId`, or
@@ -238,7 +242,7 @@ export class Connectors implements ActionSource {
 
   list(): Action[] {
     return this.accounts().flatMap((connector) =>
-      connector.tools.map((tool) => this.#actionOf(connector, tool)),
+      actedOn(connector).map((tool) => this.#actionOf(connector, tool)),
     );
   }
 
@@ -259,7 +263,7 @@ export class Connectors implements ActionSource {
 
   #find(name: string) {
     for (const connector of this.accounts()) {
-      const tool = connector.tools.find((each) => actionNameOf(connector, each) === name);
+      const tool = actedOn(connector).find((each) => actionNameOf(connector, each) === name);
       if (tool) return { connector, tool };
     }
     return undefined;
@@ -292,7 +296,7 @@ export class Connectors implements ActionSource {
           .join(", ")}.`,
       );
     const [connector] = meant;
-    const tool = connector.tools.find((each) => each.name === name);
+    const tool = actedOn(connector).find((each) => each.name === name);
     if (!tool) return failure(`${label} has no tool "${name}".`);
     // Its approval names the action the guardian saw, which is the account's own.
     if (tool.rome?.approval)
@@ -319,7 +323,7 @@ export class Connectors implements ActionSource {
   }
 
   #actionOf(connector: Connector, tool: ServiceTool): Action {
-    const { approval, secretArgs, appAccess } = tool.rome ?? {};
+    const { approval, secretArgs } = tool.rome ?? {};
     const config: ActionConfig & SecretArgsConfig = {
       name: actionNameOf(connector, tool),
       type: "system",
@@ -329,8 +333,6 @@ export class Connectors implements ActionSource {
       speed: "moderate",
       reliability: "high",
       sideEffects: tool.annotations?.readOnlyHint ? "read-only" : "write",
-      // Only apps call it, through the App SDK.
-      ...(appAccess ? { visibility: "explicit" as const } : {}),
       ...(approval ? { requiresApproval: true } : {}),
       ...(secretArgs ? { secretArgs } : {}),
     };
