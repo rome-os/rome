@@ -1,8 +1,9 @@
 // Checks that no text an agent reads names the `rome-node` command. Agents reach
 // a device through its `device:` actions, which name the device, run for the
 // guardian only and tell a true outcome. It reads the strings of
-// packages/core/src and of the descriptions of a computer's tools, and the whole
-// of the prompt files: agents, skills and the Charter. A string counts when it
+// packages/core/src, of the apps and of the descriptions of a computer's tools, and
+// the whole of the prompt files: agents, skills, app and action manifests, and the
+// Charter. A string counts when it
 // has a space, so paths and names of parts do not. Comments may name the command.
 
 import { globSync, readFileSync } from "node:fs";
@@ -12,10 +13,17 @@ import ts from "typescript";
 
 const COMMAND = /\brome-node\b/i;
 
-const CODE = ["packages/core/src/**/*.ts", "packages/rome-node-core/src/computer-abilities.ts"];
+const CODE = [
+  "packages/core/src/**/*.ts",
+  "packages/rome-node-core/src/computer-abilities.ts",
+  "rome_apps/*/src/**/*.ts",
+];
 const PROMPTS = [
   "packages/core/CHARTER.md",
   "packages/core/agents/*.yaml",
+  "packages/app-template/*/src/agents/*.yaml",
+  "rome_apps/*/app.yaml",
+  "rome_apps/*/src/**/action.yaml",
   "rome_apps/*/{,src/}agents/*.yaml",
   "rome_apps/*/{,src/}skills/**/*.md",
 ];

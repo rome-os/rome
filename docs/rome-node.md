@@ -359,7 +359,7 @@ a deferred continuation reads it from its chat, so their later turns keep it.
 Limits:
 
 - The agent reaches the folder only through `device:` actions, which run for the
-  guardian's own turns and for work that no person started. A program has about 60
+  guardian alone ([Devices in Rome](#devices-in-rome)). A program has about 60
   seconds to answer, and a timeout does not cancel it. Output is not streamed.
 - The folder is the default `cwd` for the agent's commands, not a sandbox. `exec`
   runs as the device's OS user.
@@ -1259,6 +1259,9 @@ peer that opened it. Host frames from an earlier connection never go out on a
 replacement connection.
 
 ## Screen control on macOS
+
+An agent in Rome calls the `device:computer.*` actions, whose descriptions say how
+to use them. This section is for callers of the `rome-node` command.
 
 The Rome Mac app registers the `computer.*` actions for window control. A
 `rome-node connect` host offers no window control and answers them with

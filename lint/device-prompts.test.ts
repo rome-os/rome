@@ -32,6 +32,9 @@ describe("the rome-node command in text for agents", () => {
     ["packages/core/agents/main.yaml", "name: main\nprompt: use rome-node", 2],
     ["rome_apps/coding/src/agents/coding.yaml", "prompt: use rome-node", 1],
     ["rome_apps/assistant/agents/assistant.yaml", "prompt: use rome-node", 1],
+    ["rome_apps/coding/app.yaml", "description: runs rome-node", 1],
+    ["rome_apps/coding/src/actions/run/action.yaml", "description: runs rome-node", 1],
+    ["rome_apps/coding/src/actions/run/index.ts", 'export const d = "Run rome-node help.";', 1],
     ["rome_apps/system/src/skills/health/SKILL.md", "Run rome-node audit.", 1],
   ])("is refused in %s", (path, text, line) => {
     write(path, text);
