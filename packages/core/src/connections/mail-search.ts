@@ -5,7 +5,13 @@
 import { z } from "zod";
 import type { ActionRegistry, ActionResult } from "../apps/actions/types.js";
 import { connectionRequiredError } from "./connection-required.js";
-import { CALL_MS, type Connections, type PullSource, pullOf, sourcesOf } from "./pull-actions.js";
+import {
+  CALL_MS,
+  type PullConnections,
+  type PullSource,
+  pullOf,
+  sourcesOf,
+} from "./pull-actions.js";
 import { PullFailed, PullOverLimit, type Item } from "./pull.js";
 
 export const MAIL_SEARCH_ACTION = "core:mail_search";
@@ -101,7 +107,7 @@ interface MailboxAnswer {
 }
 
 async function searchMailbox(
-  connections: Connections,
+  connections: PullConnections,
   source: PullSource,
   ask: Ask,
   limit: number,
@@ -147,7 +153,7 @@ async function searchMailbox(
 }
 
 async function search(
-  connections: Connections,
+  connections: PullConnections,
   { limit, cursor: held, ...given }: Search,
 ): Promise<ActionResult> {
   const [ask, cursor] = held ? (parsed(cursorSchema, held) ?? []) : [given];
@@ -170,7 +176,7 @@ async function search(
     : failure(`Nothing was searched. ${mailboxes.map(({ error }) => error).join(" ")}`);
 }
 
-async function read(connections: Connections, key: string): Promise<ActionResult> {
+async function read(connections: PullConnections, key: string): Promise<ActionResult> {
   const named = parsed(keySchema, key);
   if (!named)
     return failure("key must be the key of a mail in core:mail_search, or an event's record_key.");
@@ -206,14 +212,14 @@ async function read(connections: Connections, key: string): Promise<ActionResult
 /** In main, answers from the connections. In a worker, `forward` hands the call to main. */
 export function registerMailActions(
   actions: Pick<ActionRegistry, "register">,
-  connections: Connections | undefined,
+  connections: PullConnections | undefined,
   forward?: (name: string, args: Record<string, unknown>) => Promise<ActionResult>,
 ): void {
   const register = <Input>(
     name: string,
     description: string,
     schema: z.ZodType<Input>,
-    execute: (connections: Connections, input: Input) => Promise<ActionResult>,
+    execute: (connections: PullConnections, input: Input) => Promise<ActionResult>,
   ) =>
     actions.register({
       config: {

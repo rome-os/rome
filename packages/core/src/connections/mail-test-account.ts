@@ -4,17 +4,17 @@
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
-import { ConnectorActions } from "./connector-actions.js";
-import { type ConnectorsDeps, RomeConnectors } from "./connectors/connectors.js";
+import { ConnectionActions } from "./connection-actions.js";
+import { type ConnectionsDeps, RomeConnections } from "./connection-layer/connections.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
-import { signedInAccounts } from "./signed-in-accounts.js";
+import { heldConnections } from "./held-connections.js";
 
 export async function mailAccount(
   kind: "google" | "microsoft",
   scopes: string[],
-  claimApproval: ConnectorsDeps["claimApproval"] = async () => true,
+  claimApproval: ConnectionsDeps["claimApproval"] = async () => true,
 ) {
   const test = createTestDb();
   const registry = new ConnectionRegistry({
@@ -28,19 +28,23 @@ export async function mailAccount(
     { material: { accessToken: "test-token" }, expiresAt: "never" },
     { subject: "me", email: "guardian@example.com", scopes },
   );
-  const accounts = signedInAccounts(registry);
-  const connectors = new RomeConnectors({ accounts, claimApproval, offersCard: () => true });
-  const connectorActions = new ConnectorActions(connectors);
+  const accounts = heldConnections(registry);
+  const connections = new RomeConnections({
+    held: accounts,
+    claimApproval,
+    offersCard: () => true,
+  });
+  const connectionActions = new ConnectionActions(connections);
   const actions = new ActionRegistryImpl();
-  actions.provide(connectorActions);
-  const [{ service }] = connectors.list();
+  actions.provide(connectionActions);
+  const [{ service }] = connections.list();
   const action = (tool: string) => actions.get(`${service}:${tool}`)!;
   return {
     registry,
     accounts,
     connection,
-    connectors,
-    connectorActions,
+    connections,
+    connectionActions,
     actions,
     action,
     call: (tool: string, args: Record<string, unknown>) => action(tool).execute(args, {} as never),

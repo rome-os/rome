@@ -1,12 +1,12 @@
 import { Effect } from "effect";
 import { toolData } from "./built-in-tool.js";
-import { RomeConnectors } from "./connectors/connectors.js";
-import { signedInAccounts } from "./signed-in-accounts.js";
+import { RomeConnections } from "./connection-layer/connections.js";
+import { heldConnections } from "./held-connections.js";
 import { describe, expect, it, rs } from "@rstest/core";
 import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
-import { NoAnswer, type ServiceTool } from "./service.js";
+import { NoAnswer, type ServiceTool } from "./service-adapter.js";
 import type { ConnectionDescriptor } from "./types.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./app-connections.js";
 
@@ -60,12 +60,12 @@ function harness(
     }),
     address: "https://docs.example",
     serviceId: "fake-docs",
-    service: {
-      connect: () => Effect.never,
-      renew: ({ credential }) => Effect.succeed(credential),
+    adapter: {
+      requestAccess: () => Effect.never,
+      renewAccess: (_address, credential) => Effect.succeed(credential),
       tools: () => options.operations ?? operations,
       events: [],
-      open({ credential }) {
+      createClient(_address, credential) {
         const { token } = credential.material;
         if (token === "broken-token") throw new Error("the service failed to open");
         return {
@@ -89,12 +89,12 @@ function harness(
     repository: new DrizzleConnectionsRepository(db),
   });
   registry.register(descriptor);
-  const connectors = new RomeConnectors({
-    accounts: signedInAccounts(registry),
+  const connections = new RomeConnections({
+    held: heldConnections(registry),
     claimApproval: async () => false,
     offersCard: () => false,
   });
-  const broker = new AppConnectionBroker(registry, { ...options, connectors });
+  const broker = new AppConnectionBroker(registry, { ...options, connections });
   return { db, close, registry, broker, invocations };
 }
 

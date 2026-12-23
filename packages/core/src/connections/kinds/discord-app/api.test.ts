@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { setInstanceTokenInMemory } from "../../../instance/instance-identity.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer } from "../../service.js";
+import { NoAnswer } from "../../service-adapter.js";
 import { discordAppCase } from "./test-case.js";
 
 let sent: Array<{ url: string; method: string; headers: Headers; body: unknown }> = [];
@@ -27,8 +27,8 @@ afterEach(() => {
 
 const call = (args: Record<string, unknown>) => {
   const { credential } = discordAppCase.account("first");
-  const { service } = discordAppCase.descriptor();
-  return service!.open({ address: "https://discord.romeos.io", credential }).callTool("call", args);
+  const { adapter } = discordAppCase.descriptor();
+  return adapter!.createClient("https://discord.romeos.io", credential).callTool("call", args);
 };
 const MESSAGES = "/channels/444444444444444444/messages";
 

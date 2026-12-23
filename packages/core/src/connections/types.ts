@@ -27,8 +27,8 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
-import type { Service, ServiceTool, ToolResult } from "./service.js";
-import type { OldCalls } from "./connectors/old-calls.js";
+import type { ServiceAdapter, ServiceTool, ToolResult } from "./service-adapter.js";
+import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
 import type { LiveMailWatcher, MailWatcher } from "./mail-watch.js";
@@ -224,13 +224,13 @@ export interface OperationDescriptor {
 /** Caller-facing Act handle. Outbound-only and synchronous. */
 export interface Act {
   invoke(call: OperationCall): Promise<OperationResult>;
-  /** Runs one of the tools its service names (service.ts). */
+  /** Runs one of the tools its adapter names (service-adapter.ts). */
   readonly callTool?: (
     name: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => Promise<ToolResult>;
-  /** Reads the tools the service has now (`Session.listTools`). */
+  /** Reads the tools the service has now (`ServiceClient.listTools`). */
   readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
@@ -495,7 +495,7 @@ export interface Talker extends TalkFeatures {
 /** A talker as `Connection.withTalker` shows it: running it is the registry's. */
 export type LiveTalker = Omit<Talker, "run">;
 
-/** Builder-side Act implementation of a kind that has no `service` yet. */
+/** Builder-side Act implementation of a kind that has no `adapter` yet. */
 export interface Actor {
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
@@ -534,7 +534,7 @@ export type ConnectionDescriptor = KindDeclaration &
     | {
         /** The outside service the kind connects, for a kind whose accounts have
          *  tools. It says how to connect and renew, so the kind has no `auth`. */
-        service: Service;
+        adapter: ServiceAdapter;
         /** The service's id, which leads the name of each of its tools: `gmail`.
          *  Never changes, as routines store it. Two kinds that reach one service
          *  have the same one, as GitHub's do. */
@@ -545,9 +545,9 @@ export type ConnectionDescriptor = KindDeclaration &
       }
     | {
         /** How the guardian gives access. A connection holds one grant
-         *  (docs/design/connections.md). Read it through `signInOf`. */
+         *  (docs/design/connections.md). Read it through `accessOf`. */
         auth: AuthScheme;
-        service?: undefined;
+        adapter?: undefined;
         serviceId?: undefined;
         address?: undefined;
       }
@@ -672,7 +672,7 @@ interface KindDeclaration {
   autoFollow?: AutoFollow;
   /** @deprecated The names the service's tools had while one connection of a
    *  kind was assumed, each with the call it is now. Routines saved under them
-   *  are rewritten at boot (connectors/old-calls.ts). */
+   *  are rewritten at boot (connection-layer/old-calls.ts). */
   oldCalls?: OldCalls;
   /** The account as a call names it, for a service whose shown names can repeat,
    *  such as two bots of one name. Unique within the service. Absent, it is the

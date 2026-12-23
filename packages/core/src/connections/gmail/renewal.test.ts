@@ -3,9 +3,9 @@ import { createTestDb } from "../../test/db.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
-import { signedInAccounts } from "../signed-in-accounts.js";
-import { ConnectorActions } from "../connector-actions.js";
-import { RomeConnectors } from "../connectors/connectors.js";
+import { heldConnections } from "../held-connections.js";
+import { ConnectionActions } from "../connection-actions.js";
+import { RomeConnections } from "../connection-layer/connections.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),
@@ -65,12 +65,12 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       .mockResolvedValueOnce(Response.json({}, { status: 401 }))
       .mockResolvedValue(Response.json({ emailAddress: "guardian@example.com" }));
     rs.stubGlobal("fetch", fetch);
-    const connectors = new RomeConnectors({
-      accounts: signedInAccounts(registry),
+    const connections = new RomeConnections({
+      held: heldConnections(registry),
       claimApproval: async () => false,
       offersCard: () => true,
     });
-    const read = new ConnectorActions(connectors).get("gmail:read")!;
+    const read = new ConnectionActions(connections).get("gmail:read")!;
     expect(await read.execute({ path: "/gmail/v1/users/me/profile" }, {} as never)).toMatchObject({
       status: "error",
     });

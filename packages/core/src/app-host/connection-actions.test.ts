@@ -10,9 +10,12 @@ import { RoutinesRepository } from "../db/repositories/routines.js";
 import { createRoutine } from "../routines/create.js";
 import { createTestDb } from "../test/db.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
-import { ConnectorActions, serviceOfAction } from "../connections/connector-actions.js";
-import { RomeConnectors, type SignedInAccount } from "../connections/connectors/connectors.js";
-import { NoAnswer, type ServiceTool } from "../connections/service.js";
+import { ConnectionActions, serviceOfAction } from "../connections/connection-actions.js";
+import {
+  RomeConnections,
+  type HeldConnection,
+} from "../connections/connection-layer/connections.js";
+import { NoAnswer, type ServiceTool } from "../connections/service-adapter.js";
 
 let rome: TestRome;
 afterEach(() => rome?.cleanup());
@@ -41,7 +44,7 @@ const forApps = tool("raw", [], { rome: { appAccess: { sideEffects: "write" } } 
 
 async function bank() {
   const calls: { on: string; name: string; args: unknown }[] = [];
-  const account = (name: string, tools: ServiceTool[]): SignedInAccount => ({
+  const account = (name: string, tools: ServiceTool[]): HeldConnection => ({
     connectionId: `c-${name}`,
     kind: "bank",
     service: "bank",
@@ -60,8 +63,8 @@ async function bank() {
     account("bob", [send, tool("read", ["id", "page"])]),
   ];
   rome = await createTestRome();
-  const connectors = new RomeConnectors({
-    accounts: {
+  const connections = new RomeConnections({
+    held: {
       all: () => accounts,
       services: () => [{ id: "bank", label: "Bank", kind: "bank" }],
     },
@@ -72,7 +75,7 @@ async function bank() {
       }),
     offersCard: () => true,
   });
-  const actions = new ConnectorActions(connectors);
+  const actions = new ConnectionActions(connections);
   rome.actionRegistry.provide(actions);
   const run = (
     name: string,
@@ -90,7 +93,7 @@ async function bank() {
     await rome.approvalHandler.onApproved(approvalId);
     return { approvalId, payload: payload as { account: string; preview: PreviewPayload } };
   };
-  return { accounts, actions, connectors, calls, run, approve };
+  return { accounts, actions, connections, calls, run, approve };
 }
 
 it("offers one action for each tool of a service, whatever else calls it", async () => {
@@ -260,13 +263,19 @@ it("an approved call that left its account out does not run on the account that 
 });
 
 it("an approval given for one account does not run on another", async () => {
-  const { calls, connectors, approve } = await bank();
+  const { calls, connections, approve } = await bank();
   const args = { account: "77" };
   const { approvalId } = await approve(args, "ann");
   const on = (account: string) =>
     Effect.runPromise(
       Effect.flip(
-        connectors.callTool({ service: "bank", account, tool: "send", args, approval: approvalId }),
+        connections.callTool({
+          service: "bank",
+          account,
+          tool: "send",
+          args,
+          approval: approvalId,
+        }),
       ),
     );
   expect(await on("bob")).toMatchObject({ reason: "needs_approval" });
@@ -308,7 +317,7 @@ it("a routine is saved with the account it means, or not at all", async () => {
 });
 
 it("a call to a service that is not connected says what to connect", async () => {
-  const { accounts, run, connectors } = await bank();
+  const { accounts, run, connections } = await bank();
   accounts.length = 0;
   expect(await run("bank:read", { id: "1" }, "ann")).toMatchObject({
     status: "error",
@@ -317,6 +326,6 @@ it("a call to a service that is not connected says what to connect", async () =>
   expect(rome.actionRegistry.getForAgent(["*", "bank:read"])).not.toContainEqual(
     expect.objectContaining({ config: expect.objectContaining({ name: "bank:read" }) }),
   );
-  expect(serviceOfAction(connectors, "bank:read")).toBe("bank");
-  expect(serviceOfAction(connectors, "system:read")).toBeUndefined();
+  expect(serviceOfAction(connections, "bank:read")).toBe("bank");
+  expect(serviceOfAction(connections, "system:read")).toBeUndefined();
 });

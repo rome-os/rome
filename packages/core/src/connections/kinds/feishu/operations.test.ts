@@ -2,7 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import { Deferred, Effect } from "effect";
 import { settled } from "../../actor/talker.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer, type ToolResult } from "../../service.js";
+import { NoAnswer, type ToolResult } from "../../service-adapter.js";
 import { openFeishu } from "./test-fakes.js";
 import type { Endpoint } from "./transport.js";
 

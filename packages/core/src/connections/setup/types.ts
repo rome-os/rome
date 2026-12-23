@@ -16,7 +16,7 @@
 
 import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
-import type { ServiceTool } from "../service.js";
+import type { ServiceTool } from "../service-adapter.js";
 import type { Credential, ProfileRecord } from "../types.js";
 
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */

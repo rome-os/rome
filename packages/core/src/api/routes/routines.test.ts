@@ -156,13 +156,13 @@ describe("Routines API", () => {
     const meant = rs
       .spyOn(deps.actionRegistry, "accountFor")
       .mockImplementation((_name, account) => ({ account: account ?? "only.example" }));
-    const connectors = {
+    const connections = {
       services: () => [{ id: "shopify", label: "Shopify" }],
       callTool: () => Effect.die("not called"),
     };
     const routes = new Hono()
       .use("*", entryStep([]))
-      .route("/", routinesRoutes({ ...deps, routineEngine, connectors }));
+      .route("/", routinesRoutes({ ...deps, routineEngine, connections }));
     await deps.webchatRepo.createSession("chat-a", "Topic A");
     const card = (routineKey: string, draft: object) =>
       deps.webchatRepo.addMessage(
@@ -280,7 +280,7 @@ describe("Routines API", () => {
       "/",
       routinesRoutes({
         ...deps,
-        connectors: {
+        connections: {
           callTool: () => Effect.die("not called"),
           services: () => [{ id: "shopify", label: "Shopify" }],
         },
@@ -2435,7 +2435,7 @@ describe("Routines run trace", () => {
       "/",
       routinesRoutes({
         ...deps,
-        connectors: {
+        connections: {
           services: () => [{ id: "shopify", label: "Shopify" }],
           callTool: () => Effect.die("not called"),
         },

@@ -4,14 +4,14 @@ import { actOf } from "../actor/act.js";
 import { toolData } from "../built-in-tool.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { NoAnswer } from "../service.js";
+import { NoAnswer } from "../service-adapter.js";
 import { githubAppInstall } from "./install.js";
 
 const GATEWAY = "https://github.gateway.test";
 const INSTALL_URL = "https://github.com/apps/rome-os-dev/installations/new";
 
 /** The one connection, on the grant `epoch` names. */
-const connectionsOf = (epoch: () => string | null) =>
+const registryOf = (epoch: () => string | null) =>
   ({
     find: () => (epoch() ? [{ id: "c1", state: () => "working" }] : []),
     grantOf: async () => ({ grantEpoch: epoch() }),
@@ -45,8 +45,8 @@ function setup(
   const read = githubAppInstall({
     gatewayUrl: GATEWAY,
     fetchImpl: fetchImpl as unknown as typeof fetch,
-    connections: connectionsOf(() => (options.connected === false ? null : `grant-${signIn}`)),
-    connectors: {
+    registry: registryOf(() => (options.connected === false ? null : `grant-${signIn}`)),
+    connections: {
       callTool: ({ service, account, tool, args }) => {
         expect([service, account, tool, args.method]).toEqual(["github", undefined, "call", "GET"]);
         return Effect.promise(async () => {
@@ -164,17 +164,17 @@ describe("githubAppInstall", () => {
     try {
       // The account's real tool, so that the limit has to reach the request.
       const { callTool } = actOf(
-        oauthDescriptor("github_app").service!.open({
-          address: "https://api.github.com",
-          credential: { material: { accessToken: "ghu_x" }, expiresAt: "never" },
+        oauthDescriptor("github_app").adapter!.createClient("https://api.github.com", {
+          material: { accessToken: "ghu_x" },
+          expiresAt: "never",
         }),
         (call) => call(),
       );
       const read = githubAppInstall({
         gatewayUrl: GATEWAY,
         fetchImpl: async () => Response.json({ installUrl: INSTALL_URL }),
-        connections: connectionsOf(() => "grant-1"),
-        connectors: {
+        registry: registryOf(() => "grant-1"),
+        connections: {
           callTool: ({ tool, args }) =>
             Effect.tryPromise({
               try: (interrupted) => callTool!(tool, args, interrupted),

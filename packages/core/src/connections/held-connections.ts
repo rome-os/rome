@@ -1,14 +1,14 @@
-// What the connector layer (connectors/) may know of a connection. This file
-// alone reads connections and their kinds for it, so nothing else of either
-// reaches a connector.
+// What the connection layer (connection-layer/) may know of how a connection is
+// kept. This file alone reads the registry and the kinds for it, so nothing else
+// of either reaches that layer.
 
 import { createLogger } from "../logger.js";
 import { hostOfAddedServiceId } from "./added-service-id.js";
-import type { SignedInAccounts } from "./connectors/connectors.js";
+import type { HeldConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ConnectionDescriptor, ProfileRecord } from "./types.js";
 
-const log = createLogger("connectors");
+const log = createLogger("connections");
 
 const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descriptor.connectionKind;
 
@@ -31,16 +31,16 @@ function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): st
   return labelOf(descriptor);
 }
 
-/** The accounts of `registry` whose kinds have a service, read each time. */
-export function signedInAccounts(
+/** The connections of `registry` whose kinds have an adapter, read each time. */
+export function heldConnections(
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">,
-): SignedInAccounts {
+): HeldConnections {
   return {
     addedAt: hostOfAddedServiceId,
     all: () =>
       registry.all().flatMap((connection) => {
         const descriptor = registry.getDescriptor(connection.connectionKind);
-        if (!descriptor?.service || connection.state() === null) return [];
+        if (!descriptor?.adapter || connection.state() === null) return [];
         const { profile } = connection;
         return [
           {
@@ -50,7 +50,7 @@ export function signedInAccounts(
             label: labelOf(descriptor),
             account: accountOf(descriptor, profile),
             scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
-            tools: descriptor.service.tools(),
+            tools: descriptor.adapter.tools(),
             callTool: connection.act?.callTool,
           },
         ];
@@ -58,7 +58,7 @@ export function signedInAccounts(
     services: () =>
       registry.registeredKinds().flatMap((kind) => {
         const descriptor = registry.getDescriptor(kind);
-        if (!descriptor?.service) return [];
+        if (!descriptor?.adapter) return [];
         // One being connected for the first time is no service of Rome's yet.
         if (descriptor.added && !registry.all().some((each) => each.connectionKind === kind))
           return [];

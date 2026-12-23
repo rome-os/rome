@@ -3,7 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import type { ActionResult } from "../../apps/actions/types.js";
 import { toolData, toolError } from "../built-in-tool.js";
-import { NotRun } from "../connectors/connectors.js";
+import { NotRun } from "../connection-layer/connections.js";
 import type { HttpCall } from "../http-call.js";
 import { fakeGithub } from "./fake-github.js";
 import { createGithubWatch, type OwedGithubEvent } from "./watch.js";
@@ -59,7 +59,7 @@ function setup(
       stop: answer("stop"),
       renew: async () => {},
     },
-    connectors: {
+    connections: {
       callTool: ({ args }) =>
         options.connected === false
           ? Effect.fail(

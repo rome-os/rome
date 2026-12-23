@@ -1,6 +1,6 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { AddedServices } from "../connections/added-services.js";
-import type { Connectors } from "../connections/connectors/connectors.js";
+import type { Connections } from "../connections/connection-layer/connections.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
@@ -11,6 +11,7 @@ import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
+import type { Devices } from "../devices/devices.js";
 import type { DeviceConnectionsRepository } from "../devices/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
@@ -122,7 +123,7 @@ export interface ApiConfig {
  */
 export interface ApiDeps {
   /** The connected accounts and their tools. */
-  connectors?: Pick<Connectors, "services" | "callTool">;
+  connections?: Pick<Connections, "services" | "callTool">;
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;
@@ -190,6 +191,9 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
+  /** The guardian's phones and computers. The device routes still read
+   *  `deviceConnections` and `nodeDevices` (rome-os/rome#4082). */
+  devices: Devices;
   /** What each of the guardian's devices lets Agents reach live. */
   deviceConnections: DeviceConnectionsRepository;
   /** AppCatalog — sole read surface for app artifacts. */

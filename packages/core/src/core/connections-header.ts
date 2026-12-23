@@ -119,7 +119,7 @@ export interface HeaderRegistry {
  */
 export async function registryServices(
   registry: HeaderRegistry,
-  connectorOf: (connectionId: string) => { service: string; account: string } | undefined = () =>
+  heldAs: (connectionId: string) => { service: string; account: string } | undefined = () =>
     undefined,
 ): Promise<ListedService[]> {
   const listed = await Promise.all(
@@ -141,14 +141,13 @@ export async function registryServices(
       } catch {
         display = undefined;
       }
-      const connector = connectorOf(connection.id);
+      const held = heldAs(connection.id);
       return {
         kind: connection.connectionKind,
         label: descriptor?.label ?? connection.connectionKind,
         state,
-        account:
-          connector?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
-        ...(connector ? { service: connector.service } : {}),
+        account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
+        ...(held ? { service: held.service } : {}),
       };
     }),
   );

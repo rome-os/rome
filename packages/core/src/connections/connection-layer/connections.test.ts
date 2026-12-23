@@ -1,10 +1,10 @@
-// The rules of the connector layer itself, on a made-up service whose accounts
+// The rules of the connection layer itself, on a made-up service whose accounts
 // differ in their tools. Every real service runs contract.test.ts.
 
 import { expect, it } from "@rstest/core";
 import { Effect } from "effect";
-import type { ServiceTool } from "../service.js";
-import { type NotRun, RomeConnectors, type SignedInAccount, type ToolCall } from "./connectors.js";
+import type { ServiceTool } from "../service-adapter.js";
+import { type NotRun, RomeConnections, type HeldConnection, type ToolCall } from "./connections.js";
 
 /** A tool with an argument of its own that is called `account`. */
 const move = (properties: string[]): ServiceTool => ({
@@ -37,8 +37,8 @@ function bank() {
   const account = (
     name: string,
     tools: ServiceTool[],
-    over: Partial<SignedInAccount> = {},
-  ): SignedInAccount => ({
+    over: Partial<HeldConnection> = {},
+  ): HeldConnection => ({
     connectionId: `c-${name}`,
     kind: "bank",
     service: "bank",
@@ -56,8 +56,8 @@ function bank() {
     account("ann@x.com", [move(["account"]), read]),
     account("bob@x.com", [move(["account", "note"])]),
   ];
-  const connectors = new RomeConnectors({
-    accounts: {
+  const connections = new RomeConnections({
+    held: {
       all: () => accounts,
       services: () => [{ id: "bank", label: "Bank", kind: "bank" }],
     },
@@ -68,16 +68,16 @@ function bank() {
     offersCard: () => true,
   });
   const run = (call: Omit<ToolCall, "service">) =>
-    Effect.runPromise(connectors.callTool({ service: "bank", ...call }));
+    Effect.runPromise(connections.callTool({ service: "bank", ...call }));
   const refused = (call: Omit<ToolCall, "service">) =>
     Effect.runPromise(
-      Effect.flip(connectors.callTool({ service: "bank", ...call })),
+      Effect.flip(connections.callTool({ service: "bank", ...call })),
     ) as Promise<NotRun>;
-  return { accounts, account, calls, claimed, connectors, run, refused };
+  return { accounts, account, calls, claimed, connections, run, refused };
 }
 
 it("lists each tool once, with the accounts that have it and the schema of each", () => {
-  const [moves, reads] = bank().connectors.tools();
+  const [moves, reads] = bank().connections.tools();
   expect(moves).toMatchObject({
     service: "bank",
     name: "move",
@@ -124,15 +124,15 @@ it("asks for approval last, on a card that names the account", async () => {
   expect(denied.reason).toBe("not_permitted");
   expect(denied.card).toBeUndefined();
   accounts[0].callTool = undefined;
-  expect(await refused({ ...call, approval: "good" })).toMatchObject({ reason: "needs_sign_in" });
+  expect(await refused({ ...call, approval: "good" })).toMatchObject({ reason: "needs_reconnect" });
   expect(claimed).toEqual([]);
   expect(calls).toEqual([]);
 });
 
 it("says which account a call means, by the rule a call follows", async () => {
-  const { connectors, accounts, account, refused } = bank();
+  const { connections, accounts, account, refused } = bank();
   const meant = (name?: string) =>
-    Effect.runPromise(connectors.accountFor({ service: "bank", account: name, tool: "read" }));
+    Effect.runPromise(connections.accountFor({ service: "bank", account: name, tool: "read" }));
   expect(await meant("ANN@x.com")).toBe("ann@x.com");
   await expect(meant()).rejects.toMatchObject({ reason: "which_account" });
   accounts.pop();

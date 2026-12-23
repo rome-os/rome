@@ -3,7 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import { signInOf } from "../../sign-in.js";
+import { accessOf } from "../../access.js";
 import { runSetup, driven, fakeKit } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import {
@@ -138,7 +138,7 @@ describe("Rome's Discord bot connection", () => {
     });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
     await Effect.runPromise(
-      signInOf(descriptor).disconnect!({ material: {}, expiresAt: "never" }, {}),
+      accessOf(descriptor).revokeAccess!({ material: {}, expiresAt: "never" }, {}),
     );
     expect(disconnect).toHaveBeenCalled();
   });

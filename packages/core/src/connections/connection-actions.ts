@@ -1,7 +1,7 @@
-// The tools of the connector layer as actions, for agents, routines and apps.
+// The tools of the connection layer as actions, for agents, routines and apps.
 // An action is named `service:tool`, whatever accounts the service has, and the
 // account goes beside its arguments. Nothing is decided here: each answer comes
-// from the connector layer.
+// from the connection layer.
 
 import { Effect, Result } from "effect";
 import type { SecretArgsConfig } from "../apps/actions/engine.js";
@@ -19,10 +19,10 @@ import {
 import { createLogger } from "../logger.js";
 import { hostOfAddedServiceId } from "./added-service-id.js";
 import { approvedSendId } from "./approved-send.js";
-import { type Connectors, NotRun, type Tool } from "./connectors/connectors.js";
-import type { ToolResult } from "./service.js";
+import { type Connections, NotRun, type Tool } from "./connection-layer/connections.js";
+import type { ToolResult } from "./service-adapter.js";
 
-const log = createLogger("connectors");
+const log = createLogger("connections");
 
 /** How long a call may take when its tool does not say. A tool may read before
  *  it writes: two 30-second requests. */
@@ -39,11 +39,11 @@ function partsOf(actionName: string): { service: string; tool: string } {
 
 /** The service whose tool an action is, connected or not. */
 export function serviceOfAction(
-  connectors: Pick<Connectors, "services">,
+  connections: Pick<Connections, "services">,
   actionName: string,
 ): string | undefined {
   const { service } = partsOf(actionName);
-  return connectors.services().some(({ id }) => id === service) ? service : undefined;
+  return connections.services().some(({ id }) => id === service) ? service : undefined;
 }
 
 const failure = (error: string): ActionResult => ({ status: "error", error });
@@ -64,11 +64,11 @@ function ownArgs(args: Record<string, unknown>): Record<string, unknown> {
   return own;
 }
 
-export class ConnectorActions implements ActionSource {
-  constructor(private readonly connectors: Connectors) {}
+export class ConnectionActions implements ActionSource {
+  constructor(private readonly connections: Connections) {}
 
   list(): Action[] {
-    return this.connectors.tools().map((tool) => this.#actionOf(tool));
+    return this.connections.tools().map((tool) => this.#actionOf(tool));
   }
 
   /** Also stands for the tools of a service with no account connected, which a
@@ -76,11 +76,11 @@ export class ConnectorActions implements ActionSource {
    *  tool that an added service does not list, or whose service was removed. No
    *  agent is offered such an action, as it has no `inputSchema`. */
   get(name: string): Action | undefined {
-    const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
+    const tool = this.connections.tools().find((each) => actionNameOf(each) === name);
     if (tool) return this.#actionOf(tool);
     const { service } = partsOf(name);
     const label = this.#labelOf(service);
-    const connected = this.connectors.list().some((each) => each.service === service);
+    const connected = this.connections.list().some((each) => each.service === service);
     const host = hostOfAddedServiceId(service);
     if (host === undefined && (!label || connected)) return undefined;
     const config: ActionConfig & SecretArgsConfig = {
@@ -101,8 +101,8 @@ export class ConnectorActions implements ActionSource {
   }
 
   /** The service whose tool action `name` is, with the accounts that have it. */
-  connectorOf(name: string) {
-    const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
+  connectedServiceOf(name: string) {
+    const tool = this.connections.tools().find((each) => actionNameOf(each) === name);
     if (!tool) return undefined;
     const { service, accounts } = tool;
     return { service, label: this.#labelOf(service) ?? service, accounts };
@@ -110,12 +110,12 @@ export class ConnectorActions implements ActionSource {
 
   /** How long a caller waits for action `name`. */
   callMs(name: string): number {
-    const tool = this.connectors.tools().find((each) => actionNameOf(each) === name);
+    const tool = this.connections.tools().find((each) => actionNameOf(each) === name);
     return tool?.timeoutMs ?? CALL_TIMEOUT_MS;
   }
 
   #labelOf(service: string): string | undefined {
-    return this.connectors.services().find(({ id }) => id === service)?.label;
+    return this.connections.services().find(({ id }) => id === service)?.label;
   }
 
   #actionOf(tool: Tool): Action {
@@ -144,7 +144,7 @@ export class ConnectorActions implements ActionSource {
   #on(config: ActionConfig, tool: Tool | undefined, asked: string | undefined): AccountAction {
     const { service, tool: name } = partsOf(config.name);
     const meant = Effect.runSync(
-      Effect.result(this.connectors.accountFor({ service, account: asked, tool: name })),
+      Effect.result(this.connections.accountFor({ service, account: asked, tool: name })),
     );
     if (Result.isFailure(meant)) {
       const { message } = meant.failure;
@@ -158,7 +158,7 @@ export class ConnectorActions implements ActionSource {
     }
     const account = meant.success;
     const call = (args: Record<string, unknown>, approval?: string) =>
-      this.connectors.callTool({ service, account, tool: name, args: ownArgs(args), approval });
+      this.connections.callTool({ service, account, tool: name, args: ownArgs(args), approval });
     const action: AccountAction = {
       config,
       account,
@@ -188,7 +188,7 @@ export class ConnectorActions implements ActionSource {
   async #answer(
     name: string,
     tool: Tool | undefined,
-    call: ReturnType<Connectors["callTool"]>,
+    call: ReturnType<Connections["callTool"]>,
   ): Promise<ActionResult> {
     try {
       const answer = await Effect.runPromise(Effect.result(call));

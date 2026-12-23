@@ -14,7 +14,7 @@ import { resolveGuardianTimezone } from "../../instance/timezone.js";
 import type { ApiDeps } from "../deps.js";
 import { CHAT_ROUTINE_KEY_PREFIX } from "../../routines/chat-routine-key.js";
 import type { Trigger } from "../../routines/types.js";
-import { serviceOfAction } from "../../connections/connector-actions.js";
+import { serviceOfAction } from "../../connections/connection-actions.js";
 import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
 import { type ActionTraceNode, listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
@@ -76,7 +76,7 @@ function draftAccount(
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
   const serviceOf = (actionName: string) =>
-    deps.connectors && serviceOfAction(deps.connectors, actionName);
+    deps.connections && serviceOfAction(deps.connections, actionName);
 
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line

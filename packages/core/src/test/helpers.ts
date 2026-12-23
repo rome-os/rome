@@ -462,9 +462,6 @@ export interface TestDeps extends ApiDeps {
   executionJournalRepo: ExecutionJournalRepository;
   /** The platform end of each channel `connections` backs, by channel name. */
   transports: Map<string, FakeTransport>;
-  /** The Connections behind `channels` and `channelsService`. A test that
-   *  fakes a talker builds its own with `createTestConnections`. */
-  connections: TestConnections;
 }
 
 export interface BuildTestDepsOptions {
@@ -772,7 +769,6 @@ export async function buildTestDeps(
   });
 
   return {
-    connections,
     channelsService,
     chatSettings: emptyChatSettings,
     actionEngine,
@@ -820,6 +816,13 @@ export async function buildTestDeps(
     routinesRepo,
     routineRunsRepo,
     personalData: new PersonalDataRepository(db, PERSONAL_DATA_SOURCES),
+    // Of a Rome that is not set up to reach devices.
+    devices: createDevices({
+      db,
+      turnOffSyncedData: () => {},
+      createClient: () =>
+        createNodeClient(createNodeConfig({ directory: join(appDomainRoot, "rome-node") })),
+    }),
     deviceConnections: new DeviceConnectionsRepository(db),
     routineEngine,
     eventCatalog: new EventCatalog(),
@@ -992,7 +995,9 @@ import {
   type TelemetryBridge,
 } from "@rome-os/app-runtime";
 import { testChannelSurface } from "./channel-surface.js";
+import { createDevices } from "../devices/index.js";
 import { DeviceConnectionsRepository } from "../devices/repository.js";
+import { createNodeClient, createNodeConfig } from "@rome-os/node-core/client";
 import { PersonalDataRepository } from "../personal-data/repository.js";
 import { PERSONAL_DATA_SOURCES } from "../personal-data/sources/index.js";
 export interface SpanHarness {
