@@ -29,6 +29,8 @@ export interface SignedIn {
   tools: readonly ServiceTool[];
   /** The server's name for itself. Nobody checks it, so it only fills in a form. */
   reportedName?: string;
+  /** The person signed in on the server's page, so with an account they know of. */
+  onPage?: boolean;
 }
 
 export interface SignInTarget {
@@ -212,7 +214,7 @@ export const signIn = (
       client,
       resource,
     });
-    return { credential, ...contents };
+    return { credential, ...contents, onPage: true };
   });
 
   const byKey = askUntil(

@@ -365,6 +365,16 @@
             }
           }
         },
+        "added_service_name": {
+          "fields": {
+            "name": {
+              "label": "名稱"
+            },
+            "account": {
+              "label": "你登入的是哪個帳號？"
+            }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {
