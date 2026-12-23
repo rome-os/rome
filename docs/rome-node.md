@@ -60,7 +60,8 @@ the other. `pnpm lint:imports` checks both.
   of Rome, the devices that have reported stand in for it. A device id is
   never given to another device, and a new sign-in gives the device a new one. The
   app install keeps its own id, by which synced data is kept and by which Rome
-  knows the ids that the same phone had before. A call does not take a former id.
+  knows the ids that the same phone had before. A call does not take a former id,
+  and Rome moves the saved routines to the new one once the phone has reported.
   After a removal through Rome the phone is a new device.
 - **Each tool of a device is an action, `device:<tool>`,** for agents, routines and
   apps, whatever number of devices have it. A tool of an ability that is off is not

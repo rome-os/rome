@@ -1,0 +1,151 @@
+// Routines on a phone that signs in again, from the phone's report to the call
+// that a fire makes, on a Rome Node whose devices are the test's.
+
+import { afterEach, beforeEach, expect, it } from "@rstest/core";
+import { Effect } from "effect";
+import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
+import { RoutinesRepository } from "../db/repositories/routines.js";
+import type { Devices } from "../devices/devices.js";
+import { createDevices } from "../devices/index.js";
+import { systemClock } from "../lib/clock.js";
+import { RoutineEngine } from "../routines/engine.js";
+import { createTestDb, type TestDb } from "../test/db.js";
+import { createTestRome, type TestRome } from "../test/kit/index.js";
+import { startRomeNode, type TestDevice, type TestRomeNode } from "../test/rome-node.js";
+import { DeviceActions } from "./device-actions.js";
+import { moveSavedDeviceCalls } from "./moved-device-calls.js";
+
+let node: TestRomeNode;
+let testDb: TestDb;
+let rome: TestRome;
+let devices: Devices;
+let routines: RoutinesRepository;
+let engine: RoutineEngine;
+/** What each active routine's trigger sets off. */
+let triggers: Map<string, () => Promise<void>>;
+
+/** Also what a restart of Rome does. */
+async function start() {
+  await rome?.cleanup();
+  rome = await createTestRome();
+  devices = createDevices({
+    db: testDb.db,
+    turnOffSyncedData: () => {},
+    createClient: node.createClient,
+  });
+  rome.actionRegistry.provide(new DeviceActions(devices, async () => true));
+  triggers = new Map();
+  engine = new RoutineEngine(
+    routines,
+    new RoutineRunsRepository(testDb.db),
+    rome.actionEngine,
+    0,
+    systemClock,
+  );
+  engine.registerProvider("manual", {
+    type: "manual",
+    activate: async ({ id }, fire) => void triggers.set(id, () => fire({})),
+    deactivate: (id) => void triggers.delete(id),
+    stop: () => triggers.clear(),
+  });
+  await engine.start();
+}
+beforeEach(async () => {
+  node = await startRomeNode();
+  testDb = createTestDb();
+  routines = new RoutinesRepository(testDb.db);
+  await start();
+});
+afterEach(async () => {
+  engine.stop();
+  await rome.cleanup();
+  await node.close();
+  testDb.close();
+});
+
+const report = (device: TestDevice, installId: string, signedIn = true) =>
+  Effect.runSync(
+    devices.receiveReport({
+      device: device.id,
+      installId,
+      abilities: signedIn
+        ? [
+            {
+              id: "sketchpad",
+              title: "Sketchpad",
+              on: true,
+              tools: [{ name: "sketch.draw", description: "", readOnly: false, inputSchema: {} }],
+            },
+          ]
+        : [],
+    }),
+  );
+async function save(device: TestDevice) {
+  const id = await routines.create({
+    name: "Morning sketch",
+    trigger: { type: "manual" },
+    actionName: "device:sketch.draw",
+    account: device.id,
+    args: { length: 3 },
+  });
+  return id;
+}
+const move = async () =>
+  moveSavedDeviceCalls({ routines, engine }, await Effect.runPromise(devices.list()));
+const deviceOf = async (id: string) => (await routines.findById(id))!.account;
+
+it("runs unedited after a sign-out and a new sign-in", async () => {
+  const before = node.signIn();
+  report(before, "phone");
+  const id = await save(before);
+  await start();
+  report(before, "phone", false);
+  node.devices.delete(before.id);
+  await move();
+  expect(await deviceOf(id)).toBe(before.id);
+
+  const now = node.signIn();
+  report(now, "phone");
+  await move();
+  await triggers.get(id)!();
+  expect(now.received).toEqual([{ tool: "sketch.draw", args: { length: 3 } }]);
+});
+
+it("follows a phone whose old id is still listed, and a paused one stays paused", async () => {
+  const before = node.signIn();
+  report(before, "phone");
+  const id = await save(before);
+  await routines.update(id, { enabled: false });
+  await start();
+  const now = node.signIn();
+  report(now, "phone");
+  await move();
+  expect(await deviceOf(id)).toBe(now.id);
+  expect(triggers.has(id)).toBe(false);
+});
+
+it("moves what a stop of Rome left behind, over more than one sign-in", async () => {
+  const [first, second, third] = [node.signIn(), node.signIn(), node.signIn()];
+  report(first, "phone");
+  const id = await save(first);
+  report(second, "phone");
+  const later = await save(second);
+  report(third, "phone");
+  await start();
+  await move();
+  expect([await deviceOf(id), await deviceOf(later)]).toEqual([third.id, third.id]);
+});
+
+it("does not follow a removed phone, or swap two phones", async () => {
+  const [removed, other] = [node.signIn(), node.signIn()];
+  report(removed, "phone");
+  report(other, "tablet");
+  const [ofRemoved, ofOther] = [await save(removed), await save(other)];
+  await Effect.runPromise(devices.remove(removed.id));
+  const [again, otherAgain] = [node.signIn(), node.signIn()];
+  report(again, "phone");
+  report(otherAgain, "tablet");
+  await move();
+  expect(await deviceOf(ofRemoved)).toBe(removed.id);
+  expect(await deviceOf(ofOther)).toBe(otherAgain.id);
+});
