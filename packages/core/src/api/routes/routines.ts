@@ -57,6 +57,22 @@ function routineOwnerKey(row: { args?: unknown; createdBy?: unknown }): string |
   return row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : "guardian";
 }
 
+/** The account in the draft of a chat's card, by the card's key. */
+function draftAccount(
+  messages: readonly { content: string }[],
+  routineKey: string,
+): string | undefined {
+  for (const { content } of messages) {
+    if (!content.startsWith("[{") || !content.includes(routineKey)) continue;
+    const card = JSON.parse(content).find(
+      (part: { type?: string; routineKey?: string }) =>
+        part.type === "routine_draft_card" && part.routineKey === routineKey,
+    );
+    if (card) return card.draft?.account;
+  }
+  return undefined;
+}
+
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
   const serviceOf = (actionName: string) =>
@@ -133,6 +149,14 @@ export function routinesRoutes(deps: ApiDeps): Hono {
       madeIn = body.chatId;
     }
 
+    // A phone app from before calls named their account turns a card on without
+    // the account its draft has.
+    const account =
+      body.account ??
+      (madeIn && body.key && serviceOf(body.actionName)
+        ? draftAccount(await deps.webchatRepo.getMessages(madeIn), body.key)
+        : undefined);
+
     let result: Awaited<ReturnType<typeof createRoutine>>;
     try {
       // The one creation path, so the routine works for the right chat
@@ -144,7 +168,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
           ...(body.key !== undefined ? { key: body.key } : {}),
           trigger: body.trigger,
           actionName: body.actionName,
-          ...(body.account !== undefined ? { account: body.account } : {}),
+          ...(account !== undefined ? { account } : {}),
           ...(body.args !== undefined ? { args: body.args } : {}),
           enabled: body.enabled ?? true,
         },

@@ -347,7 +347,7 @@ describe("changing a routine", () => {
     });
   });
 
-  it("keeps the account when the edit names the same action again, and only then", async () => {
+  it("keeps the account when the edit stays with the service, and only then", async () => {
     const connected = "b.example";
     deps.actionRegistry.accountFor = (_name, account) => ({ account: account ?? connected });
     const saved = await routines.create({
@@ -364,6 +364,7 @@ describe("changing a routine", () => {
     };
     expect(await accountAfter({ actionName: "shopify:call", args: { id: "1" } })).toBe("a.example");
     expect(await accountAfter({ args: { id: "2" } })).toBe("a.example");
+    expect(await accountAfter({ actionName: "shopify:report" })).toBe("a.example");
     expect(await accountAfter({ actionName: "bank:read" })).toBe(connected);
   });
 
