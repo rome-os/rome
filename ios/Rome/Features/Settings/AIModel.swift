@@ -92,7 +92,7 @@ struct AIUsageBar: Equatable, Identifiable {
     /// The bars of an account: one for each window it reports, so a plan with
     /// only a weekly limit has one. None for an API key, or a login that ended.
     static func of(_ provider: AIToolsStatus.Provider?, showsUsage: Bool, now: Date = .now) -> [AIUsageBar] {
-        guard showsUsage, let provider, provider.loggedIn == true, provider.needsReauth != true, !provider.usesAPIKey,
+        guard showsUsage, let provider, provider.loggedIn == true, provider.needsReauth != true, provider.hasWindows,
               let usage = provider.usage, usage.error == nil else { return [] }
         return [(Window.fiveHour, usage.fiveHour), (.sevenDay, usage.sevenDay)].compactMap { window, read in
             guard let read, let used = read.usedPercent else { return nil }
@@ -154,7 +154,7 @@ enum AIModelSummary: Equatable {
         if account.needsReauth == true { return .needsLogin(provider, expired: true) }
         if account.loggedIn == false { return .needsLogin(provider, expired: false) }
         if account.quotaExhausted == true { return .paused(provider, until: account.quotaExhaustedUntil) }
-        let usage = showsUsage && !account.usesAPIKey ? AIUsageText.used(account.usage) : nil
+        let usage = showsUsage && account.hasWindows ? AIUsageText.used(account.usage) : nil
         return .ready(provider, usage: usage)
     }
 

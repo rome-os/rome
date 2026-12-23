@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import cc.romeos.mobile.R
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ROME_CREDITS
+import cc.romeos.mobile.net.instantOf
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -254,7 +255,7 @@ object FailureCopy {
         else -> ProviderFailurePart.Kind.Account
     }
 
-    fun instant(text: String?): Instant? = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    fun instant(text: String?): Instant? = instantOf(text)
 
     /** When a limit ends: today, tomorrow or a later date. */
     enum class Day { Today, Tomorrow, Date }

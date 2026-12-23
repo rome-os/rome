@@ -904,8 +904,12 @@ struct AIToolsStatus: Codable, Sendable {
         /// How Claude is let in: `stored-compatible` and `environment` are API
         /// keys, which have no usage windows and no logout here.
         var authMethod: String?
+        /// How ChatGPT is let in: `chatgpt`, or `apikey`, which has no usage windows.
+        var authMode: String?
 
         var usesAPIKey: Bool { authMethod == "stored-compatible" || authMethod == "environment" }
+        /// The login is a subscription, whose windows `usage` tells.
+        var hasWindows: Bool { !usesAPIKey && authMode != "apikey" }
     }
 
     /// A ChatGPT device-code login in progress (`codexDeviceLogin`).

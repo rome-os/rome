@@ -310,6 +310,13 @@ fun millisOf(value: kotlinx.serialization.json.JsonElement?): Long? {
     return runCatching { java.time.Instant.parse(p.content).toEpochMilli() }.getOrNull()
 }
 
+/**
+ * An ISO 8601 time, with `Z` or an offset; null for none. Claude's reset times end in `+00:00`,
+ * which `Instant.parse` refuses before Android 14.
+ */
+fun instantOf(text: String?): java.time.Instant? =
+    text?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+
 @Serializable
 data class TaskChatRef(val id: String, val name: String = "")
 
@@ -695,8 +702,13 @@ data class AiToolsStatus(
         val quotaExhaustedUntil: String? = null,
         /** How Claude is let in: `stored-compatible` and `environment` are API keys, with no usage or logout here. */
         val authMethod: String? = null,
+        /** How ChatGPT is let in: `chatgpt`, or `apikey`, which has no usage windows. */
+        val authMode: String? = null,
     ) {
         val usesApiKey: Boolean get() = authMethod == "stored-compatible" || authMethod == "environment"
+
+        /** The login is a subscription, whose windows [usage] tells. */
+        val hasWindows: Boolean get() = !usesApiKey && authMode != "apikey"
     }
 
     /** A ChatGPT device-code login in progress. */
