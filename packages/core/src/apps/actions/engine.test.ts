@@ -1727,7 +1727,7 @@ describe("ActionEngine", () => {
         {},
         {
           // A turn the guardian sent from a phone carries its device id
-          // (connections/device/live-route.ts); the engine passes the field on as it is.
+          // (asking-device.ts); the engine passes the field on as it is.
           channelContext: {
             channel: "webchat",
             threadId: "t-1",

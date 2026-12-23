@@ -4,7 +4,8 @@
 import { GUARDIAN_OWN_REFUSED, type GuardianOwnGate } from "../apps/actions/agent-tool.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { ActionRegistry } from "../apps/actions/types.js";
-import { askingDeviceOf, type LiveTurn } from "../connections/device/live-route.js";
+import { type LiveTurn } from "../connections/device/live-route.js";
+import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { queryInputSchema } from "./domain/query.js";
 import { queryPersonalData } from "./read.js";
 import type { PersonalDataRepository } from "./repository.js";

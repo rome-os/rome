@@ -9,8 +9,8 @@ import { readCappedBody } from "../../lib/read-capped-body.js";
 import { createLogger } from "../../logger.js";
 import type { ConnectionIntros } from "../../concierge/connection-intros.js";
 import { DEVICE_INTROS } from "../../connections/device/intros.js";
-import { deviceReportSchema, MAX_REPORT_BYTES } from "../../connections/device/report.js";
-import type { DeviceConnectionsRepository } from "../../connections/device/repository.js";
+import { deviceReportSchema, MAX_REPORT_BYTES } from "../../devices/report.js";
+import type { DeviceConnectionsRepository } from "../../devices/repository.js";
 
 const log = createLogger("device-connections");
 

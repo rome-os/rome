@@ -16,8 +16,9 @@ import {
   NOT_THIS_TIME_ANSWER,
 } from "../../commit-credit/card.js";
 import type { SetupStartOutcome } from "../../connections/index.js";
-import { ASKING_DEVICE_HEADER, createLiveRoutes } from "../../connections/device/live-route.js";
-import type { DeviceConnection } from "../../connections/device/repository.js";
+import { createLiveRoutes } from "../../connections/device/live-route.js";
+import { ASKING_DEVICE_HEADER } from "../../apps/actions/asking-device.js";
+import type { DeviceConnection } from "../../devices/repository.js";
 import { DECLINED_LOCATION, sharedLocationAnswer } from "../../webchat/location-card.js";
 import {
   DECLINE_LOCATION_EVENT,

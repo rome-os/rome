@@ -2,8 +2,8 @@
 // docs/design/connections.md.
 
 import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
-import type { DrizzleDb } from "../../db/index.js";
-import { deviceConnections } from "../../db/schema/system.js";
+import type { DrizzleDb } from "../db/index.js";
+import { deviceConnections } from "../db/schema/devices.js";
 import {
   type DeviceConnectionState,
   type DeviceLabel,

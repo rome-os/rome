@@ -9,8 +9,8 @@ import {
 } from "./oauth/oauth-providers.js";
 import { createRomeCloudOAuthStartUrl } from "./oauth/rome-cloud-oauth.js";
 import type { LivePointer, LiveTurn } from "./device/live-route.js";
-import type { DeviceLabel } from "./device/report.js";
-import type { DeviceConnection } from "./device/repository.js";
+import type { DeviceLabel } from "../devices/report.js";
+import type { DeviceConnection } from "../devices/repository.js";
 
 /** A device connection kind the card connects: a capability a device reported. */
 export interface DeviceKind {

@@ -32,7 +32,7 @@ import { STICKY_HEADERS } from "../../core/sticky-headers.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { AgentInputQueue, type AgentInputReceipt, type SubmitOptions } from "../../agent/index.js";
 import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
-import { askingDeviceOf } from "../../connections/device/live-route.js";
+import { askingDeviceOf } from "../../apps/actions/asking-device.js";
 import { webchatChannel, webchatCaller } from "../../webchat/dashboard-account.js";
 import {
   buildAgent,

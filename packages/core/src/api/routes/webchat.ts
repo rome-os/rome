@@ -232,7 +232,7 @@ import {
   commitCreditCardUi,
 } from "../../commit-credit/card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
-import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
+import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../apps/actions/asking-device.js";
 import {
   locationAnswerPrompt,
   locationCardUiFromProps,

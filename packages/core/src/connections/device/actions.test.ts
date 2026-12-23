@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { ActionEngine } from "../../apps/actions/engine.js";
 import { guardianOwnGate } from "../../apps/actions/agent-tool-contract.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
-import type { DeviceRunResult } from "../../desktops/node-devices.js";
+import type { DeviceRunResult } from "../../devices/node-devices.js";
 import { createActionEngineRepos, createTestDb, type TestDb } from "../../test/db.js";
 import { DEVICE_DESCRIBE_ACTION, DEVICE_RUN_ACTION, registerDeviceActions } from "./actions.js";
-import { STALE_AFTER_MS, withAskingDevice } from "./live-route.js";
-import { type DeviceReport, deviceReportSchema } from "./report.js";
-import { DeviceConnectionsRepository } from "./repository.js";
+import { STALE_AFTER_MS } from "./live-route.js";
+import { withAskingDevice } from "../../apps/actions/asking-device.js";
+import { type DeviceReport, deviceReportSchema } from "../../devices/report.js";
+import { DeviceConnectionsRepository } from "../../devices/repository.js";
 
 const NOW = Date.parse("2026-11-14T09:00:00Z");
 

@@ -4,7 +4,7 @@ import { homedir } from "os";
 import { defineConfig } from "drizzle-kit";
 
 export default defineConfig({
-  schema: "./src/db/schema/system.ts",
+  schema: ["./src/db/schema/system.ts", "./src/db/schema/devices.ts"],
   out: "./drizzle/system",
   dialect: "sqlite",
   migrations: { table: "__drizzle_migrations_system" },

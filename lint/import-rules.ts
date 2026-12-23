@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { connectorRules } from "./rules/connectors.js";
 import { contextCrossings, contextEntryRules, contextRules } from "./rules/contexts.js";
+import { deviceCrossings, deviceRules } from "./rules/devices.js";
 import { featureCrossings, featureRules } from "./rules/features.js";
 import { followingRules } from "./rules/following.js";
 import { kindCrossings, kindRules } from "./rules/kinds.js";
@@ -258,6 +259,7 @@ export function runCli(): number {
     ...connectorRules,
     ...contextRules,
     ...contextEntryRules,
+    ...deviceRules,
     ...libraryRules,
     ...wiringRules,
   ];
@@ -266,6 +268,7 @@ export function runCli(): number {
     ...featureCrossings,
     ...kindCrossings,
     ...contextCrossings,
+    ...deviceCrossings,
     ...wiringCrossings,
   ];
   const violations = checkImports(join(core, "src"), join(core, "tsconfig.json"), rules, crossings);

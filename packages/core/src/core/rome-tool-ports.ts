@@ -37,7 +37,8 @@ import {
   deviceConnect,
 } from "./connect-service-tool.js";
 import type { DeviceKind, DeviceKindState } from "../connections/connect-card.js";
-import { askingDeviceOf, type LiveTurn } from "../connections/device/live-route.js";
+import type { LiveTurn } from "../connections/device/live-route.js";
+import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { shareLocationTools } from "./share-location-tool.js";
 import { showCardTools } from "./show-card-tool.js";
 import { isPerson, withoutSessionActor, type SessionActor } from "../access/session-actor.js";

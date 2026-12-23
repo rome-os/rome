@@ -992,7 +992,7 @@ import {
   type TelemetryBridge,
 } from "@rome-os/app-runtime";
 import { testChannelSurface } from "./channel-surface.js";
-import { DeviceConnectionsRepository } from "../connections/device/repository.js";
+import { DeviceConnectionsRepository } from "../devices/repository.js";
 import { PersonalDataRepository } from "../personal-data/repository.js";
 import { PERSONAL_DATA_SOURCES } from "../personal-data/sources/index.js";
 export interface SpanHarness {

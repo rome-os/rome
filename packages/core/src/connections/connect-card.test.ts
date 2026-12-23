@@ -10,7 +10,7 @@ import {
   deviceKinds,
   parseConnectServiceInput,
 } from "./connect-card.js";
-import type { DeviceConnection } from "./device/repository.js";
+import type { DeviceConnection } from "../devices/repository.js";
 
 /** What `connect_service` hands back for `kind`, where a card shows or not. */
 async function toolOutput(

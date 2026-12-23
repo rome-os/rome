@@ -13,11 +13,10 @@ import {
   type ToolTurn,
 } from "../../apps/actions/agent-tool.js";
 import type { ActionRegistry } from "../../apps/actions/types.js";
-import type { DeviceRunResult } from "../../desktops/node-devices.js";
+import type { DeviceRunResult } from "../../devices/node-devices.js";
 import { createLogger } from "../../logger.js";
 import { connectStep } from "./connect-step.js";
 import {
-  askingDeviceOf,
   createLiveRoutes,
   DEVICE_DESCRIBE_ACTION,
   DEVICE_RUN_ACTION,
@@ -26,7 +25,8 @@ import {
   READ_DEVICES_TOOL,
   RUN_ON_DEVICE_TOOL,
 } from "./live-route.js";
-import type { DeviceConnection, DeviceConnectionsRepository } from "./repository.js";
+import { askingDeviceOf } from "../../apps/actions/asking-device.js";
+import type { DeviceConnection, DeviceConnectionsRepository } from "../../devices/repository.js";
 
 const log = createLogger("device-actions");
 

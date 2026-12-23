@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
-import type { DeviceManageResult } from "../../desktops/node-devices.js";
-import { createTestDb, type TestDb } from "../../test/db.js";
+import type { DeviceManageResult } from "./node-devices.js";
+import { createTestDb, type TestDb } from "../test/db.js";
 import { withDeviceLifecycle } from "./lifecycle.js";
 import type { DeviceReport } from "./report.js";
 import { DeviceConnectionsRepository } from "./repository.js";
