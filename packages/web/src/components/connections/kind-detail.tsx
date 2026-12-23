@@ -192,7 +192,8 @@ function AccountRow({
   });
   return (
     <ListRow className="flex-wrap">
-      <ListRowContent>
+      {/* Narrow, the buttons go below the name rather than cutting it off. */}
+      <ListRowContent className="min-w-32">
         <ListRowTitle className="truncate">{title}</ListRowTitle>
         {account.name && account.handle ? (
           <ListRowDescription className="truncate">{account.handle}</ListRowDescription>
