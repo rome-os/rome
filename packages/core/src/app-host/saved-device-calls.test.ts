@@ -82,7 +82,7 @@ it("keeps the device a saved call names, under both older names", async () => {
     deviceId: "phone-1",
   });
   const action = await save("core:device_run", {
-    operation: "sketch.draw",
+    operation: "device:sketch.draw",
     args: { length: 4 },
     device: "phone-1",
   });

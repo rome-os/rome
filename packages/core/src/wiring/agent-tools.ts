@@ -8,7 +8,7 @@ import type { AgentTool } from "../apps/actions/agent-tool.js";
 import type { ActionRegistry } from "../apps/actions/types.js";
 import { connectionTools } from "../connections/agent-tools.js";
 import { routineTools } from "../routines/agent-tools.js";
-import { deviceTools } from "../connections/device/agent-tools.js";
+import { deviceTools } from "../app-host/device-agent-tools.js";
 import { telemetryTools } from "../local-telemetry/agent-tools.js";
 
 const PAGES = {

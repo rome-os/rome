@@ -113,7 +113,7 @@ export class DeviceActions implements ActionSource {
       account: device,
       inputSchema: accountsOf(tool).find(({ account }) => account === device)?.inputSchema,
       refused: refusalOf(tool, device),
-      execute: (args) => this.#call(toolName, device, args),
+      execute: (args) => this.call(toolName, device, args),
     });
     return {
       ...withAccounts({ config, execute: (args) => on().execute(args) }, on),
@@ -121,7 +121,8 @@ export class DeviceActions implements ActionSource {
     };
   }
 
-  async #call(
+  /** Runs a tool for the running turn, or says why not. */
+  async call(
     tool: string,
     device: string | undefined,
     args: Record<string, unknown>,

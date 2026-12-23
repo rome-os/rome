@@ -233,7 +233,7 @@ describe("the prompts and device connections", () => {
     };
 
   // How a device capability is used comes from the device's report, through
-  // system:read_devices and system:run_on_device, so a new capability changes no prompt.
+  // the device: actions, so a new capability changes no prompt.
   it("hold no device- or Health-specific text", () => {
     for (const name of ["main", "concierge"]) {
       const { systemPromptPrefix, actions, policy } = definition(name);
@@ -261,9 +261,7 @@ describe("the prompts and device connections", () => {
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
-    expect(prompt).toContain(
-      "goes through `system:read_devices` and `system:run_on_device`, never `rome-node`",
-    );
+    expect(prompt).toContain("goes through the `device:` actions, never `rome-node`");
     expect(prompt).toContain(
       "`rome-node` runs programs and reads files on the guardian's computers",
     );

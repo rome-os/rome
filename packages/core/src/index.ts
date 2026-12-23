@@ -346,8 +346,6 @@ import { createLinkPreviews } from "./link-previews/index.js";
 import { COMPOSIO_SERVICES, ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
-import { registerDeviceActions } from "./connections/device/actions.js";
-import { withDeviceLifecycle } from "./devices/lifecycle.js";
 import { connectableKinds } from "./connections/connect-card.js";
 import { describedDevices } from "./device-abilities/described-devices.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
@@ -433,6 +431,7 @@ import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { DeviceActions } from "./app-host/device-actions.js";
+import { registerOlderDeviceActions } from "./app-host/device-agent-tools.js";
 import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
 import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
@@ -723,18 +722,7 @@ async function main() {
     for (const spec of PERSONAL_DATA_SOURCES)
       personalDataRepo.setState(spec.source, originId, "off");
   };
-  // A device removed from the account through this Rome loses its connection
-  // rows; an origin the removal leaves with no install is turned off.
-  const nodeDevices = withDeviceLifecycle(createNodeDevicesService(), {
-    connections: () => ({
-      removeDevice: (id) => {
-        const removed = deviceConnectionsRepo.removeDevice(id);
-        described.readAgain();
-        return removed;
-      },
-    }),
-    turnOriginOff,
-  });
+  const nodeDevices = createNodeDevicesService();
   const deviceModule = createDevices({ db, turnOffSyncedData: turnOriginOff });
   const described = describedDevices(deviceModule, (error) =>
     log.warn("Could not read the devices for connect_service", { error: String(error) }),
@@ -2361,11 +2349,8 @@ async function main() {
     devices,
     guardianOwn,
   });
-  registerDeviceActions(actionRegistry, {
-    connections: deviceConnectionsRepo,
-    run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
-    guardianOwn,
-  });
+  const deviceToolDeps = { devices, actions: deviceActions, guardianOwn };
+  registerOlderDeviceActions(actionRegistry, deviceToolDeps);
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
     // The Routines page's records, and the rules a changed routine meets as a new one does.
@@ -2381,13 +2366,7 @@ async function main() {
       hasTriggerType: (type) => routineEngine.hasProvider(type),
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
-    // The service the Devices page calls, and what each device reported.
-    devices: {
-      devices: nodeDevices,
-      connections: deviceConnectionsRepo,
-      run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
-      guardianOwn,
-    },
+    devices: deviceToolDeps,
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {
       connections: () =>

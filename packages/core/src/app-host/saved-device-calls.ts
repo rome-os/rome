@@ -99,7 +99,7 @@ function callOf(actionName: string, saved: Record<string, unknown>): DeviceCall 
   const { operation } = saved;
   if (typeof operation !== "string" || !operation) return undefined;
   return {
-    tool: operation,
+    tool: operation.replace(/^device:/, ""),
     ...(typeof device === "string" && device ? { device } : {}),
     args: (args ?? {}) as Record<string, unknown>,
   };
