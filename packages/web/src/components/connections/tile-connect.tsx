@@ -1,16 +1,17 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { AddressForm } from "@/components/connections/address-form";
+import { AddressForm, type GivenService } from "@/components/connections/address-form";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
 import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
+import { hostOfAddress } from "@/lib/service-address";
 import {
   cancelSetup,
   getSetupState,
@@ -28,21 +29,24 @@ import {
  * a new tab, and the tile shows a spinner and Cancel until the setup ends. A
  * setup that needs nothing from the guardian (email, agents) shows the same
  * spinner. A setup that asks the guardian something here, a form or a QR code,
- * opens a dialog. With `byAddress` the dialog comes first and asks which
- * service to connect, or with `again` where the service is now, and a setup
- * that fails goes back to that question. When the setup connects, a toast says
- * so and the refreshed list moves the tile to Connected.
+ * opens a dialog. With `inDialog` the dialog stays open for all of it. With `adds`
+ * it first asks for a service's name and URL, or with `moves` where the service is
+ * now, and a setup that fails goes back to that question. When the
+ * setup connects, a toast says so and the refreshed list moves the tile to
+ * Connected.
  */
 export function TileConnect({
   service,
   name,
   start,
   again = false,
-  byAddress = false,
+  moves = false,
+  adds,
+  inDialog = moves || adds !== undefined,
   host,
-  change = false,
   mark,
   label,
+  buttonRef,
   prominent = false,
   pageArrow = true,
   resume,
@@ -61,18 +65,22 @@ export function TileConnect({
   /** Gives a connected account's access again: Reconnect, in place of
    *  Connect. */
   again?: boolean;
-  /** `start` takes a service's address, which the dialog asks for first. A
-   *  service being added goes by its host from then on, in place of `name`. */
-  byAddress?: boolean;
-  /** The host of the service that `again` reconnects by its address. */
+  /** Connects the service again at a new address, which the dialog asks for
+   *  first: Change URL, in place of Reconnect. */
+  moves?: boolean;
+  /** Connects a service Rome does not list: Add, in place of Connect. It holds what
+   *  the dialog's fields start from, and the service goes by the name given there. */
+  adds?: GivenService;
+  /** Keeps the dialog open from the click until the setup ends, so the wait for
+   *  a sign-in page says what to do and opens the page again. */
+  inDialog?: boolean;
+  /** The host of the service that connects again. */
   host?: string;
-  /** With `again` and `host`: moves a service that still works to a new
-   *  address, in place of Reconnect. */
-  change?: boolean;
   /** The dialog's mark, in place of the brand of `service`. */
   mark?: ReactNode;
   /** The button's words, in place of Connect or Reconnect. */
   label?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
   /** Draws Connect as the page's main action. */
   prominent?: boolean;
   /** Marks Connect with an arrow when a page opens once connecting is done.
@@ -92,7 +100,7 @@ export function TileConnect({
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const againLabel = t(change ? "connections.addByUrl.changeOf" : "connections.reconnectService", {
+  const againLabel = t(moves ? "connections.addByUrl.changeOf" : "connections.reconnectService", {
     name,
   });
   const after = PAGE_AFTER_CONNECT[service];
@@ -112,11 +120,14 @@ export function TileConnect({
   const live = resume !== undefined && !closed.current.has(resume) ? resume : undefined;
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  // The address the guardian last sent, and why connecting it failed.
-  const [address, setAddress] = useState<string | null>(null);
+  // Whether the dialog asks for the address before the setup starts.
+  const asksFirst = moves || adds !== undefined;
+  // What the guardian last sent, and why connecting it failed.
+  const [given, setGiven] = useState<GivenService | null>(null);
+  const firstInput = useRef<HTMLInputElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const shownName = (!again && address !== null && hostOf(address)) || name;
-  // A start can answer "done" to a callback from before the address was set.
+  const shownName = (adds && given?.name) || name;
+  // A start can answer "done" to a callback from before the name was set.
   const latestName = useRef(shownName);
   latestName.current = shownName;
 
@@ -205,8 +216,8 @@ export function TileConnect({
   // when the browser would not open it. The setup keeps running.
   useEffect(() => {
     if (asks) setDialog(true);
-    else if (platformPage) setDialog(false);
-  }, [asks, platformPage]);
+    else if (platformPage && !inDialog) setDialog(false);
+  }, [asks, platformPage, inDialog]);
 
   // A setup that failed or was cancelled puts the tile back to Connect.
   const ended = state?.status === "failed" || state?.status === "cancelled";
@@ -229,11 +240,11 @@ export function TileConnect({
     if (!ended) return;
     close();
     if (!failure) return;
-    if (byAddress) {
+    if (asksFirst) {
       setRefusal(failure);
       setDialog(true);
     } else onFlash(failure);
-  }, [ended, failure, byAddress, onFlash, close]);
+  }, [ended, failure, asksFirst, onFlash, close]);
   // The tile goes back to Connect, and the page reads its list again, as it
   // learns of the connection only from there.
   useEffect(() => {
@@ -257,15 +268,15 @@ export function TileConnect({
   }, [setup.error, started, dialog, onFlash, close]);
 
   const connect = () => {
-    if (byAddress) {
-      setAddress(null);
+    if (asksFirst) {
+      setGiven(null);
       setRefusal(null);
       setDialog(true);
       return;
     }
     begin();
   };
-  const begin = (to?: string) => {
+  const begin = (to?: GivenService) => {
     // The page after connecting is for a first connect only (Discord's add to
     // a server); Reconnect skips it, as the detail page does.
     if (after && !again) pageAfter.current = after.reserve();
@@ -273,6 +284,7 @@ export function TileConnect({
     clicked.current = true;
     setBlockedPage(null);
     setStarted(true);
+    if (inDialog) setDialog(true);
     setup.start(again, to);
   };
   // Closes the tile at once, even when the setup is already gone. The cancel
@@ -301,7 +313,7 @@ export function TileConnect({
   };
   const stop = () => void cancel();
 
-  const asksAddress = byAddress && (state === null || ended);
+  const asksAddress = asksFirst && (state === null || ended);
   const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
   // A setup taken up again offers no start until its first state lands, so a
   // click cannot start a second one beside it.
@@ -335,39 +347,50 @@ export function TileConnect({
         </span>
       ) : (
         <Button
+          ref={buttonRef}
           type="button"
-          size={prominent ? "md" : "sm"}
+          size={prominent || adds ? "md" : "sm"}
           variant={prominent ? "default" : "outline"}
           className="shrink-0"
           onClick={connect}
           disabled={cancelling || resuming}
           aria-label={
             label ??
-            (again
-              ? againLabel
-              : byAddress
-                ? t("connections.addByUrl.connect")
+            (adds
+              ? t("connections.addByUrl.title")
+              : again
+                ? againLabel
                 : t("connections.connectService", { name }))
           }
+          title={adds ? t("connections.addByUrl.title") : undefined}
         >
           {label ??
-            (change
-              ? t("connections.addByUrl.change")
-              : again
-                ? t("channels.reconnect")
-                : t("common.connect"))}
+            (adds
+              ? t("connections.addByUrl.add")
+              : moves
+                ? t("connections.addByUrl.change")
+                : again
+                  ? t("channels.reconnect")
+                  : t("common.connect"))}
           {pageArrow && after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
-      <Dialog open={dialog} onClose={stop} size="sm">
+      <Dialog
+        open={dialog}
+        onClose={stop}
+        size="sm"
+        // It takes the focus itself while its content changes under it.
+        className="outline-none"
+        initialFocusRef={asksAddress ? firstInput : undefined}
+      >
         <DialogHeader onClose={stop} closeLabel={t("common.close")}>
           <div className="flex items-center gap-3">
             {mark ?? <ConnectionBrandBadge connection={service} />}
             <DialogTitle>
               {again
                 ? againLabel
-                : asksAddress
-                  ? name
+                : adds && asksAddress
+                  ? t("connections.addByUrl.title")
                   : t("connections.connectService", { name: shownName })}
             </DialogTitle>
           </div>
@@ -375,16 +398,25 @@ export function TileConnect({
         <DialogBody>
           {asksAddress ? (
             <AddressForm
-              initial={address ?? ""}
-              host={again ? host : undefined}
-              change={change}
+              inputRef={firstInput}
+              adds={adds !== undefined}
+              initial={given ?? adds}
+              host={host}
               busy={setup.busy}
               error={setup.error ?? refusal}
               onSubmit={(to) => {
-                setAddress(to);
+                setGiven(to);
                 setRefusal(null);
-                begin(to || undefined);
+                begin(to);
               }}
+              onCancel={stop}
+            />
+          ) : inDialog && !asks ? (
+            <ConnectWait
+              host={(given && hostOfAddress(given.address)) ?? host ?? name}
+              page={platformPage}
+              blocked={blockedPage !== null}
+              error={setup.error}
               onCancel={stop}
             />
           ) : setup.state && setup.state.status !== "done" ? (
@@ -410,9 +442,52 @@ export function TileConnect({
   );
 }
 
-/** The part of an address that may be shown, as the rest can hold a key. */
-function hostOf(address: string): string | null {
-  return URL.canParse(address) ? new URL(address).host : null;
+/** The wait inside the dialog: for the service to answer, or for the guardian to
+ *  sign in on its page, which they can open again. */
+function ConnectWait({
+  host,
+  page,
+  blocked,
+  error,
+  onCancel,
+}: {
+  host: string;
+  /** The sign-in page, while the setup waits for it. */
+  page: string | null;
+  /** The browser did not open the page. */
+  blocked: boolean;
+  error: string | null;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="space-y-3" role="status">
+      {error && !page ? null : (
+        <p className="flex items-start gap-2 text-ui text-foreground wrap-anywhere">
+          {blocked ? null : <Spinner size="sm" className="mt-1 shrink-0" />}
+          {page
+            ? t(
+                blocked ? "connections.addByUrl.signInBlocked" : "connections.addByUrl.signInOpen",
+                { host },
+              )
+            : t("connections.addByUrl.waiting", { host })}
+        </p>
+      )}
+      {error ? <p className="text-aux text-destructive-fg">{error}</p> : null}
+      <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <Button type="button" variant="outline" onClick={onCancel}>
+          {t("common.cancel")}
+        </Button>
+        {page ? (
+          <Button asChild variant={blocked ? "default" : "outline"}>
+            <a href={page} target="_blank" rel="noreferrer">
+              {t(blocked ? "connections.addByUrl.openPage" : "connections.addByUrl.openPageAgain")}
+            </a>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 /** The platform page a setup sends the guardian to: a sign-in page, or the

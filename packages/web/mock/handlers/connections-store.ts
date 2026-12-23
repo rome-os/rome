@@ -62,8 +62,8 @@ function chatRuleFields(
 /** A connection as the fixtures write it; core names its kind (`kindLabel`). */
 type LedgerEntry = Omit<ApiConnection, "kindLabel"> & { kindLabel?: string };
 
-/** A service added by its address, signed in as `account`. */
-function addedService(host: string, kindLabel: string, account: string): ApiConnection {
+/** A service added by its address, whose account goes by its name. */
+function addedService(host: string, kindLabel: string): ApiConnection {
   const id = `${host}_3f9a2c`;
   return {
     id,
@@ -75,7 +75,7 @@ function addedService(host: string, kindLabel: string, account: string): ApiConn
     state: "working",
     status: { state: "working" },
     grants: { user: "authorized" },
-    display: { user: { displayName: account, handle: null, email: null, avatarUrl: null } },
+    display: { user: { displayName: kindLabel, handle: null, email: null, avatarUrl: null } },
     capabilities: {
       chat: { state: "unsupported" },
       act: { state: "unlocked" },
@@ -92,7 +92,7 @@ function addedService(host: string, kindLabel: string, account: string): ApiConn
 }
 
 const ledger: LedgerEntry[] = [
-  addedService("mcp.example.com", "Company docs", "Acme"),
+  addedService("mcp.example.com", "Company docs"),
   {
     // Signed in to Rome's GitHub App, installed on no repository yet: the
     // account needs setting up.
@@ -562,12 +562,12 @@ export const connectionKindHandlers = [
   ),
   // Core reads the service's own name and account; here it goes by its host.
   http.post("/api/connections/added", async ({ request }) => {
-    const { address } = (await request.json()) as AddServiceRequest;
+    const { address, name } = (await request.json()) as AddServiceRequest;
     if (!URL.canParse(address)) {
       return HttpResponse.json({ error: "This is not a URL." }, { status: 400 });
     }
     const { host } = new URL(address);
-    const added = addedService(host, host, host);
+    const added = addedService(host, name);
     connections.connections.push(added);
     return connectedSetup(added.id!);
   }),

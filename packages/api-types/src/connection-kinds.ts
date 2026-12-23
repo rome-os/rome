@@ -67,6 +67,8 @@ export type ConnectStart = { start: string } | { unavailable: string };
 export interface AddServiceRequest {
   /** The service's full URL, as the guardian gave it. It can hold a key. */
   address: string;
+  /** What the guardian calls it. Rome names its one account so too. */
+  name: string;
   /** The dashboard's origin, where a sign-in brings the guardian back to. */
   returnOrigin?: string;
   /** The chat that asked for the service, told once it connects. */

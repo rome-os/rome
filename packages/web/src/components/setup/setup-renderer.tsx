@@ -211,11 +211,19 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const note = form.note && !plain ? translateFormText("note", form.note) : undefined;
 
   return (
-    <div className="space-y-3" data-testid="setup-input">
+    <form
+      noValidate
+      className="space-y-3"
+      data-testid="setup-input"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (complete && !props.busy) submit();
+      }}
+    >
       {instructions && <p className="text-aux text-muted-foreground">{instructions}</p>}
       {plain && !form.stepsNeeded ? null : <StepList steps={form.steps} />}
       <LinkList links={form.links} />
-      {fields.map((field) => {
+      {fields.map((field, index) => {
         const fieldLabel = translateFormText(`fields.${field.name}.label`, field.label);
         const fieldDescription =
           field.description && !plain
@@ -260,6 +268,7 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
               <Input
                 id={`${uid}-${field.name}`}
                 type={field.secret ? "password" : "text"}
+                autoFocus={plain && index === 0}
                 value={values[field.name] ?? ""}
                 onChange={(e) => setField(field.name, e.target.value)}
               />
@@ -273,20 +282,20 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
       {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
       {plain ? (
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>
+          <Button type="button" variant="outline" onClick={props.onCancel} disabled={props.busy}>
             {labels.cancel}
           </Button>
-          <Button onClick={submit} disabled={props.busy || !complete}>
+          <Button type="submit" disabled={props.busy || !complete}>
             {props.busy && <Spinner data-icon="inline-start" label={labels.submit} />}
             {labels.submit}
           </Button>
         </div>
       ) : (
-        <Button size="sm" onClick={submit} disabled={props.busy || !complete}>
+        <Button type="submit" size="sm" disabled={props.busy || !complete}>
           {labels.submit}
         </Button>
       )}
-    </div>
+    </form>
   );
 }
 

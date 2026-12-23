@@ -610,7 +610,11 @@ interface KindDeclaration {
   /** Present for a service the person added by its address, with the one part
    *  of the address that may be shown. Rome offers it nowhere, so nothing lists
    *  it while it has no connection. */
-  added?: { readonly host: string };
+  added?: {
+    readonly host: string;
+    /** What it lets the agent do, a line for each of its tools. */
+    readonly lets: readonly string[];
+  };
   /** True when the Connections list (`GET /connections`'s `kinds`) leaves
    *  this kind out, with any account of it, while a connection already made
    *  keeps working. Clients draw the list as core answers it and filter

@@ -156,20 +156,30 @@
       "placeholder": "搜尋連線",
       "clear": "清除搜尋",
       "noMatch": {
-        "all": "沒有符合「{{query}}」的服務。"
+        "all": "沒有符合「{{query}}」的服務。",
+        "add": "用網址新增"
       }
     },
     "addByUrl": {
-      "title": "用網址新增",
-      "connect": "用網址連線",
-      "label": "網址",
-      "help": "服務的幫助文件裡給出的 MCP 伺服器網址。",
-      "newLabel": "新網址（可選）",
+      "add": "新增",
+      "title": "用網址新增服務",
+      "nameLabel": "名稱",
+      "urlLabel": "網址",
+      "help": "在這個服務的幫助頁裡找“MCP server URL”。",
+      "trust": "只連線你信任的服務。惡意的服務可能騙 Rome 洩露或改動你的資料。",
       "changeLabel": "新網址",
       "change": "更換網址",
       "changeOf": "更換{{name}}的網址",
-      "keep": "留空則繼續使用 {{host}} 上的現有網址。",
-      "signInAs": "登入時請選原來的帳號：{{account}}"
+      "waiting": "正在連線 {{host}}…",
+      "signInOpen": "請在開啟的分頁裡登入 {{host}}，然後回到這裡。",
+      "signInBlocked": "請先登入 {{host}}。瀏覽器沒有自動開啟登入頁。",
+      "openPage": "開啟登入頁",
+      "openPageAgain": "重新開啟登入頁",
+      "broken": "{{name}} 不再接受 Rome 的存取。重新連線後才能繼續使用。",
+      "askInChat": "在聊天裡直接讓 Rome 做這些事。",
+      "showAll": "顯示全部 {{count}} 項",
+      "nothing": "這個服務沒有告訴 Rome 它能做什麼。",
+      "disconnectBody": "Rome 將無法再使用它，也會忘記它的網址。重新連線時需要再次填寫網址。"
     },
     "loadFailedFallback": "載入連線失敗。",
     "accounts": {
@@ -360,16 +370,6 @@
                 "yes": "登入",
                 "no": "不登入，直接使用"
               }
-            }
-          }
-        },
-        "added_service_name": {
-          "fields": {
-            "name": {
-              "label": "名稱"
-            },
-            "account": {
-              "label": "你登入的是哪個帳號？"
             }
           }
         },
