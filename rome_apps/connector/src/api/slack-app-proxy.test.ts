@@ -40,7 +40,7 @@ describe("the tool a Slack Web API call is", () => {
       return "args" in call ? call.args.oldest : call;
     };
     expect(oldestOf("1700000000.000400")).toBe("1700000000.000400");
-    expect(oldestOf("1700000000.1234567")).toBe("1700000000.123457");
+    expect(oldestOf("1700000000.1234567")).toBe("1700000000.123456");
     expect(oldestOf("yesterday")).toBeUndefined();
   });
 

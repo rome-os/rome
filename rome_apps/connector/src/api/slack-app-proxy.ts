@@ -38,7 +38,8 @@ function oldestArg(args: Args): string | undefined {
   const seconds = Number(stringArg(args, "oldest") ?? NaN);
   if (!(seconds >= 0 && Number.isFinite(seconds))) return undefined;
   const given = stringArg(args, "oldest") as string;
-  return /^\d+(\.\d{1,6})?$/.test(given) ? given : seconds.toFixed(6);
+  // Cut to the microsecond, since rounding up would leave out a newer message.
+  return /^\d+(\.\d+)?$/.test(given) ? given.replace(/(\.\d{6})\d+$/, "$1") : seconds.toFixed(6);
 }
 
 interface SlackMethod {

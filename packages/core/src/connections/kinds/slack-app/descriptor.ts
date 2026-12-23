@@ -33,7 +33,7 @@ import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import { SlackChats } from "./chats.js";
-import { slackTools } from "./tools.js";
+import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
 import type { Service } from "../../service.js";
@@ -305,26 +305,25 @@ function slackService(deps: SlackAppDescriptorDeps): Service {
       const { teamId, botUserId } = material;
       const scope = Scope.makeUnsafe();
       const closed = Deferred.makeUnsafe<void>();
-      let signInRefused = false;
-      return {
-        callTool: callerOf(slackTools, {
-          chats: new SlackChats({
-            channel: SLACK_APP_KIND,
-            teamId,
-            botUserId,
-            gates: deps.api.readGates(teamId),
-            assumeOwnWorkspace: true,
-            refused: () => {
-              signInRefused = true;
-            },
-          }),
-          readBack: deps.readBack,
-          signInRefused: () => signInRefused,
-          closed: Deferred.await(closed),
-          services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
-            Context.add(Scope.Scope, scope),
-          ),
+      const slack: OpenSlack = {
+        chats: new SlackChats({
+          channel: SLACK_APP_KIND,
+          teamId,
+          botUserId,
+          gates: deps.api.readGates(teamId),
+          assumeOwnWorkspace: true,
+          refused: (error) => {
+            slack.signInRefused = error;
+          },
         }),
+        readBack: deps.readBack,
+        closed: Deferred.await(closed),
+        services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
+          Context.add(Scope.Scope, scope),
+        ),
+      };
+      return {
+        callTool: callerOf(slackTools, slack),
         // Ends the reads and the name lookups they left running. A message
         // already sent still finishes.
         close: Effect.andThen(Deferred.succeed(closed, undefined), Scope.close(scope, Exit.void)),

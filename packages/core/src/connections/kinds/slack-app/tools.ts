@@ -9,7 +9,7 @@ import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
 import type { TalkHistoryRead } from "../../types.js";
 import type { SlackChats } from "./chats.js";
-import { cannot, mayHaveRun } from "./errors.js";
+import { cannot, mayHaveRun, type SlackCredentialRefused } from "./errors.js";
 import type { SlackWorkspace } from "./web-api.js";
 
 /** A read waits up to a minute for its turn, then for Slack's answer. */
@@ -18,13 +18,13 @@ const DEFAULT_LIMIT = 100;
 const MAX_LISTED = 200;
 
 /** The app's account while it is open. */
-interface OpenSlack {
+export interface OpenSlack {
   chats: SlackChats;
   /** Runs on every page read, before anyone is handed it. */
   readBack(page: readonly ChannelMessage[]): Promise<void>;
-  /** Whether Slack refused the sign-in while it was asked who an author is,
-   *  which fails no read. */
-  signInRefused(): boolean;
+  /** Slack's refusal of the sign-in in a call that still had something to
+   *  answer. The next call fails with it. */
+  signInRefused?: SlackCredentialRefused;
   /** Ends when the session closes. */
   closed: Effect.Effect<void>;
   services: Context.Context<SlackWorkspace | Scope.Scope>;
@@ -71,7 +71,18 @@ const answer = <A, E extends SlackFailure>(
   slack: OpenSlack,
   call: Effect.Effect<A, E, SlackWorkspace | Scope.Scope>,
 ) =>
-  call.pipe(Effect.map(toolData), Effect.catch(outcomeOf), Effect.provideContext(slack.services));
+  Effect.suspend(
+    (): Effect.Effect<A, E | SlackCredentialRefused, SlackWorkspace | Scope.Scope> =>
+      slack.signInRefused ? Effect.fail(slack.signInRefused) : call,
+  ).pipe(
+    Effect.map(toolData),
+    Effect.catch((error) => {
+      if ("_tag" in error && error._tag === "SlackCutShort")
+        if (error.cause._tag === "SlackCredentialRefused") slack.signInRefused = error.cause;
+      return outcomeOf(error);
+    }),
+    Effect.provideContext(slack.services),
+  );
 
 /** A read that ends when the account's session does, so that it leaves the line
  *  and nothing is sent on its answer. */
@@ -99,7 +110,7 @@ const pageOf = (slack: OpenSlack, chat: string, read: TalkHistoryRead) =>
 
 /** What a page says when Slack stopped taking the sign-in after answering it. */
 const namesMissing = (slack: OpenSlack) =>
-  slack.signInRefused()
+  slack.signInRefused
     ? {
         warning:
           "Some authors' names were not looked up, because Slack no longer accepts Rome's sign-in. The guardian connects Slack again in Settings.",
@@ -268,7 +279,7 @@ const listChannels = defineTool({
   run: (slack: OpenSlack, { limit, ...input }) =>
     answer(
       slack,
-      slack.chats.channels({ ...input, limit: Math.min(limit, MAX_LISTED) }).pipe(
+      whileOpen(slack, slack.chats.channels({ ...input, limit: Math.min(limit, MAX_LISTED) })).pipe(
         Effect.map(({ items, nextCursor }) => ({
           channels: items.map(({ id, name }) => ({ id, name, is_member: true })),
           response_metadata: { next_cursor: nextCursor ?? "" },

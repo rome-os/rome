@@ -101,6 +101,7 @@ describe("send_message", () => {
       () => Response.json({ ok: false, error: "slack_unreachable" }, { status: 502 }),
       () => Response.json({ ok: false, error: "internal_error" }),
       () => new Response('{"ok":tr', { status: 200 }),
+      () => Response.json({}),
     ]) {
       const slack = open(answer);
       const error = await failure(slack, "send_message", { channel: "C1", text: "hi" });
@@ -140,6 +141,8 @@ describe("send_message", () => {
 
     expect(textOf(result)).toMatch(/took the first 1 of this message's \d+ parts/);
     expect(textOf(result)).toContain("connects Slack again in Settings");
+    expect(await failure(slack, "list_channels", {})).toBeInstanceOf(CredentialRejected);
+    expect(slack.asked).toHaveLength(2);
   });
 
   it("sends nothing when the account's session closes while the channel is looked up", async () => {
@@ -249,20 +252,21 @@ describe("read_channel", () => {
   });
 
   it("hands on a page Slack answered before it refused the sign-in, and says names are missing", async () => {
-    const slack = open(
-      () => page([said(1)]),
-      MATERIAL,
-      () => Response.json({ ok: false, error: "token_revoked" }),
-    );
     for (const [tool, args] of [
       ["read_channel", { channel: "C1" }],
       ["read_thread", { channel: "C1", ts: ts(1) }],
     ] as const) {
+      const slack = open(
+        () => page([said(1)]),
+        MATERIAL,
+        () => Response.json({ ok: false, error: "token_revoked" }),
+      );
       const result = await call(slack, tool, args);
       expect(result.structuredContent).toMatchObject({
         messages: [{ text: "message 1" }],
         warning: expect.stringContaining("connects Slack again in Settings"),
       });
+      expect(await failure(slack, "list_channels", {})).toBeInstanceOf(CredentialRejected);
     }
   });
 
@@ -340,6 +344,20 @@ describe("list_channels", () => {
     const result = await call(slack, "list_channels", { cursor });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("A directory lists at most");
+  });
+
+  it("asks for no further page once the account's session closes", async () => {
+    const slack = open(() => {
+      Effect.runSync(slack.session.close);
+      return Response.json({
+        ok: true,
+        channels: [{ id: "C_NEWS", name: "news", is_member: true }],
+        response_metadata: { next_cursor: "more" },
+      });
+    });
+    const result = await call(slack, "list_channels", {});
+    expect(result.isError).toBe(true);
+    expect(slack.asked).toHaveLength(1);
   });
 
   it("fails with Slack's reason rather than answer no channels", async () => {

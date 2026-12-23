@@ -237,7 +237,8 @@ export function createSlackAppWebApi(
       if (status >= 500) return yield* workerRefusal(status, undefined);
       return yield* workerRefusal(status, typeof body?.error === "string" ? body.error : undefined);
     }
-    if (!body) return yield* slackRefusal("unreadable_answer", "Slack's answer could not be read.");
+    if (typeof body?.ok !== "boolean")
+      return yield* slackRefusal("unreadable_answer", "Slack's answer could not be read.");
     if (!body.ok) return yield* slackRefusal(body.error ?? "unknown_error");
     return body;
   });
