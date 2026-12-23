@@ -10,6 +10,7 @@ import {
 } from "../agent/index.js";
 import { isValidTimeZone } from "../lib/timezone.js";
 import { type CreateRoutineInput, newTriggerError } from "./create.js";
+import { olderDeviceCall } from "./older-device-calls.js";
 
 /** What `propose_routine` checks before it creates a routine without the
  * guardian's click. */
@@ -185,6 +186,7 @@ export function normalizeRoutineDraftForCard(
   const triggerError = newTriggerError(triggerResult.trigger as CreateRoutineInput["trigger"]);
   if (triggerError) return { ok: false, error: `propose_routine: ${triggerError}` };
 
+  const args = o.args as Record<string, unknown>;
   return {
     ok: true,
     draft: {
@@ -197,7 +199,9 @@ export function normalizeRoutineDraftForCard(
       trigger: triggerResult.trigger,
       actionName: actionName!,
       account: str("account") ?? undefined,
-      args: o.args as Record<string, unknown>,
+      args,
+      // As the routine is saved.
+      ...olderDeviceCall(actionName!, args),
     },
   };
 }

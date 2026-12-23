@@ -8,9 +8,12 @@ import { RoutinesRepository } from "../db/repositories/routines.js";
 import type { Devices } from "../devices/devices.js";
 import { createDevices } from "../devices/index.js";
 import { systemClock } from "../lib/clock.js";
+import { createRoutine } from "../routines/create.js";
 import { RoutineEngine } from "../routines/engine.js";
+import { changeRoutine } from "../routines/update.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
+import { proposeRoutine } from "../test/propose-routine.js";
 import { startRomeNode, type TestDevice, type TestRomeNode } from "../test/rome-node.js";
 import { DeviceActions } from "./device-actions.js";
 import { moveSavedDeviceCalls } from "./moved-device-calls.js";
@@ -109,6 +112,51 @@ it("runs unedited after a sign-out and a new sign-in", async () => {
   await move();
   await triggers.get(id)!();
   expect(now.received).toEqual([{ tool: "sketch.draw", args: { length: 3 } }]);
+});
+
+it.each([
+  ["core:device_run", "args", "device"],
+  ["system:run_on_device", "arguments", "deviceId"],
+])("runs unedited when it was saved or changed under the older name %s", async (name, args, device) => {
+  const before = node.signIn();
+  report(before, "phone");
+  const older = { operation: "sketch.draw", [args]: { length: 3 }, [device]: before.id };
+  const deps = {
+    routinesRepo: routines,
+    routines,
+    routineEngine: engine as never,
+    engine,
+    actionRegistry: rome.actionRegistry,
+    resolveOneOffDate: async <T>(trigger: T) => trigger,
+  };
+  const save = (saved: Record<string, unknown>) =>
+    createRoutine(
+      { name: "Sketch", trigger: { type: "manual" }, actionName: name, args: saved },
+      deps,
+      { kind: "person" },
+    );
+  const made = await save(older);
+  if (made.status !== "ok") throw new Error(made.error);
+  const changed = await save({ ...older, [args]: { length: 1 } });
+  if (changed.status !== "ok") throw new Error(changed.error);
+  await changeRoutine(deps, changed.data.routineId, { actionName: name, args: older });
+
+  const now = node.signIn();
+  report(now, "phone");
+  await move();
+  for (const { routineId } of [made.data, changed.data]) await triggers.get(routineId)!();
+  const drawn = { tool: "sketch.draw", args: { length: 3 } };
+  expect(now.received).toEqual([drawn, drawn]);
+
+  // It is refused at once, where each of its runs would be.
+  const { [device]: _, ...unnamed } = older;
+  expect(await save(unnamed)).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("names no device"),
+  });
+  expect((await proposeRoutine(rome, name, undefined, unnamed)).refused).toBe(true);
+  expect((await proposeRoutine(rome, name, undefined, older)).refused).toBe(false);
+  expect(await save({ ...older, [args]: "length 3" })).toMatchObject({ status: "error" });
 });
 
 it("follows a phone whose old id is still listed, and a paused one stays paused", async () => {
