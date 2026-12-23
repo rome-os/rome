@@ -1,8 +1,12 @@
-import { describe, expect, it } from "@rstest/core";
+import { getRequestListener } from "@hono/node-server";
+import { beforeAll, describe, expect, it } from "@rstest/core";
 import type { SetupStartOutcome } from "../../connections/setup/start.js";
-import { type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
+import { refusal, type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
 import { connectCardUi } from "../../connections/connect-card.js";
 import { commitCreditCardUi, type CommitCreditCardPort } from "../../commit-credit/card.js";
+
+// Rome's web server replaces the global `Response`, and does so here too.
+beforeAll(() => void getRequestListener(() => new Response()));
 
 const button = (id: string, name: string, context?: unknown) => ({
   id,
@@ -1080,7 +1084,7 @@ describe("a visitor's event on a card of their visitor chat", () => {
     admitVisitor: async (appId) =>
       appId === "notes"
         ? { chatId: "app-visitor-1" }
-        : Response.json({ error: "Forbidden" }, { status: 403 }),
+        : refusal({ error: "Forbidden" }, { status: 403 }),
     forward: async (request) => {
       forwarded.push({ url: new URL(request.url).pathname, body: await request.json() });
       return Response.json({ ok: true });
