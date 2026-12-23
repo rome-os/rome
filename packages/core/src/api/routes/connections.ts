@@ -56,7 +56,7 @@ import type {
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
-import { kindOffered } from "../kinds-on-trial.js";
+import { addByUrlOffered, kindOffered } from "../kinds-on-trial.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -582,7 +582,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     // What each kind does is written here, in the reader's language, so no
     // client keeps its own copy of the words.
     const language = await readerLanguage(c.req.header("accept-language"), deps.settingsRepo);
-    return c.json({ kinds: withAbout(kinds, language), connections });
+    return c.json({
+      kinds: withAbout(kinds, language),
+      connections,
+      ...(deps.addedServices && (await addByUrlOffered())
+        ? { addByUrl: { start: "/api/connections/added" } }
+        : {}),
+    });
   });
 
   app.get("/connections/:id", async (c) => {

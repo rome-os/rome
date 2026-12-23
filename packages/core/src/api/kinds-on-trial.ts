@@ -18,3 +18,11 @@ export async function kindOffered(kind: string): Promise<boolean> {
   if (!gate) return true;
   return checkGate(gate, resolveInstanceSlug() ?? "");
 }
+
+/** Feature gate of adding a service by its address. */
+export const ADD_BY_URL_GATE = "add_by_url";
+
+/** Whether Rome offers to add a service by its address on this instance. One
+ *  already added keeps working, and can be reconnected, when this turns off. */
+export const addByUrlOffered = (): Promise<boolean> =>
+  checkGate(ADD_BY_URL_GATE, resolveInstanceSlug() ?? "");

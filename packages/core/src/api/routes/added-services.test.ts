@@ -1,8 +1,9 @@
 // Services added by their address, through the routes a page calls. The ledger,
-// the registry, the setups and the connector layer run for real, and only the
-// access to the service is a fake.
+// the registry, the setups and the connector layer run for real. The access to
+// the service is a fake, except where a test names a stand-in MCP server.
 
-import { afterEach, expect, it } from "@rstest/core";
+import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
+import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { Hono } from "hono";
@@ -11,8 +12,12 @@ import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
 import { addedServices } from "../../db/schema/system.js";
 import { createTestDb } from "../../test/db.js";
+import { ADD_BY_URL_GATE } from "../kinds-on-trial.js";
 import { type AddedServiceAccess, RomeAddedServices } from "../../connections/added-services.js";
 import { RomeConnectors } from "../../connections/connectors/connectors.js";
+import { remoteMcp } from "../../connections/mcp/service.js";
+import { signIn } from "../../connections/mcp/sign-in.js";
+import { standInMcpServer } from "../../connections/mcp/stand-in-server.js";
 import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
@@ -23,15 +28,19 @@ const DOCS = "https://mcp.example.com/docs?key=s3cret";
 const WIKI = "https://mcp.example.com/wiki?key=s3cret";
 
 let test: ReturnType<typeof createTestDb>;
-afterEach(() => test.close());
+beforeEach(() => setGateOverride(ADD_BY_URL_GATE, true));
+afterEach(() => {
+  resetFeatureGates();
+  test.close();
+});
 
-function world() {
+function world(real?: AddedServiceAccess) {
   test = createTestDb();
   const { db } = test;
   let toolName = "search";
   const called: string[] = [];
   const answers: string[] = [];
-  const access: AddedServiceAccess = {
+  const access: AddedServiceAccess = real ?? {
     signIn: (address, interact) =>
       Effect.gen(function* () {
         const { key } = yield* interact.prompt({
@@ -303,4 +312,47 @@ it("saves no credential when the record cannot be saved, and never says the addr
   await rome.send("GET", `/connections/${rome.registry.all()[0].id}`);
   await rome.add(DOCS);
   expect(w.answers.join("\n")).not.toContain("s3cret");
+});
+
+it("offers to add one only where its feature gate is on, and keeps those there are", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const offered = async () => (await rome.send("GET", "/connections")).body.addByUrl;
+  expect(await offered()).toEqual({ start: "/api/connections/added" });
+
+  setGateOverride(ADD_BY_URL_GATE, false);
+  expect(await offered()).toBeUndefined();
+  expect((await rome.add(WIKI)).status).toBe(404);
+  const connection = rome.registry.all()[0].id;
+  const { cid } = (await rome.send("POST", `/connections/${connection}/start`)).body;
+  await rome.input(cid, { key: "k2" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  await call(rome, w.rows()[0].id, "Docs");
+  expect(w.called).toEqual([`search ${DOCS} k2`]);
+});
+
+it("signs in on a remote MCP server's page, and calls it with what that gave", async () => {
+  const server = await standInMcpServer({ signIn: "page" });
+  try {
+    const w = world({
+      signIn: (address, interact, ctx) =>
+        signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
+      serviceOf: remoteMcp,
+    });
+    const rome = await w.start();
+    const { cid } = (await rome.add(server.address)).body;
+    const { status, url } = await rome.ended(cid);
+    expect(status).toBe("awaiting-redirect");
+    const back = await rome.send("POST", "/setups/return", server.consent(url));
+    expect(back.body).toMatchObject({ matched: true, accepted: true });
+    expect(await rome.ended(cid)).toMatchObject({ status: "awaiting-input" });
+    await rome.input(cid, { name: "Docs" });
+    expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+    expect(await call(rome, w.rows()[0].id, "Docs")).toMatchObject({
+      content: [{ type: "text", text: "search ran" }],
+    });
+  } finally {
+    await server.close();
+  }
 });

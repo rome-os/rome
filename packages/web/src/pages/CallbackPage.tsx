@@ -146,8 +146,9 @@ function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<R
     // delivery carries no service to address.
     if (returned.ambiguous) return { redirect: connectionPath(returned.connectionKind) };
 
-    // Definitive no-match — the sign-in / lost-session fallback.
-    if (!leg.handoff) return { error: fallbackError };
+    // Definitive no-match. Only a handoff can be a sign-in to Rome, so any
+    // other leg belongs to a connect that Rome no longer has, as after a restart.
+    if (!leg.handoff) return { connectionFailed: fallbackError };
     const payload = await redeemOAuthHandoff(leg.handoff, leg.state, fallbackError);
     // The server names "/" for a plain sign-in; the page the guardian was
     // sent to /login from wins over it. /onboard and connection pages stand.

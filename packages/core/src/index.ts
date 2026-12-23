@@ -69,7 +69,11 @@ import { systemClock } from "./lib/clock.js";
 import { provisionRelayMailboxAtBoot } from "./relay/mailbox.js";
 import { createRomeCloudAgentsClient } from "./connections/kinds/agents/rome-cloud-agents.js";
 import { createNodeCallerProvisioner } from "./desktops/rome-node-provisioning.js";
-import { getConfiguredInstanceOrigin, getRomeCloudOrigin } from "./instance/rome-cloud-origin.js";
+import {
+  getConfiguredInstanceOrigin,
+  getInstanceOrigin,
+  getRomeCloudOrigin,
+} from "./instance/rome-cloud-origin.js";
 import { resolveInstanceSlug } from "./instance/runtime.js";
 import {
   applyInstanceSlug,
@@ -302,7 +306,10 @@ import {
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
 import { ConnectorActions } from "./connections/connector-actions.js";
+import { RomeAddedServices } from "./connections/added-services.js";
 import { RomeConnectors } from "./connections/connectors/connectors.js";
+import { remoteMcp } from "./connections/mcp/service.js";
+import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { signedInAccounts } from "./connections/signed-in-accounts.js";
 import { currentCallOf } from "./connections/connectors/old-calls.js";
@@ -919,9 +926,23 @@ async function main() {
           // on, so it goes with the connection.
           channelRecords.vacate(tx, connection.id);
           connectedAccounts.forgetUnplaced(tx, connection.id);
+          addedServices.remove(tx, connection.connectionKind);
           return;
         }
       }
+    },
+  });
+  const addedServices = new RomeAddedServices({
+    db,
+    registry: connectionRegistry,
+    access: {
+      signIn: (address, interact, ctx) =>
+        signInToMcp(
+          { address, returnTo: new URL("/callback", getInstanceOrigin()).href },
+          interact,
+          ctx,
+        ),
+      serviceOf: remoteMcp,
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
@@ -1011,6 +1032,7 @@ async function main() {
   const setupManager = new SetupManager({
     registry: connectionRegistry,
     participant: ownAccountConnected(),
+    addedServices,
   });
   // Descriptors are registered LATER (before registry.load(), just above the
   // Talk runtime) so their factories can be threaded the runtime
@@ -3023,6 +3045,7 @@ async function main() {
   for (const kind of connectionKinds) {
     if (kind.descriptor) connectionRegistry.register(kind.descriptor);
   }
+  addedServices.registerAll();
   // A delivery settles once Chats has the message on record (Talker.start).
   // The recorder is built from the channels below, so the ports reach it
   // through this late binding; before it exists, nothing is recorded, and a
@@ -3669,6 +3692,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
+      addedServices,
       githubAppInstall: readGithubAppInstall,
       githubWatch,
       // The pages shared with Notion, on its card in Settings only.
