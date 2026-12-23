@@ -378,6 +378,25 @@ describe("Notion tools", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("sends no change once the account is closed while its check is out", async () => {
+    const sent: string[] = [];
+    const session = service.open(account, {
+      material: { accessToken: "ntn_test" },
+      expiresAt: "never",
+    });
+    rs.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+      sent.push(String(init.method));
+      await settled(session.close);
+      return Response.json({ type: "paragraph", paragraph: { rich_text: [] } });
+    });
+    const result = await settled(
+      session.callTool("write", { operation: "trash", blockId: ID, text: "" }),
+    );
+    expect(sent).toEqual(["GET"]);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Nothing was changed.");
+  });
+
   it("comments only on the page whose title matches, as plain text", async () => {
     const page = {
       object: "page",

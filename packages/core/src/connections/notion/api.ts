@@ -21,7 +21,10 @@ export const notionId = z.string().regex(new RegExp(`^${ID}$`));
 
 /** An open workspace. */
 export interface Workspace {
-  token: string;
+  readonly token: string;
+  /** Disconnected, or replaced by a renewed sign-in. A write checks what it
+   *  changes first, and must not follow once this is set. */
+  closed: boolean;
 }
 
 /** Why a call ended with nothing changed at Notion. */
@@ -38,9 +41,13 @@ export interface NotionResponse {
 
 /** Sends one request. Any status but 401 is an answer. */
 export const request = Effect.fnUntraced(function* (
-  { token }: Workspace,
+  { token, closed }: Workspace,
   { version, ...call }: Pick<HttpCall, "method" | "path" | "query" | "body"> & { version?: string },
 ) {
+  if (closed)
+    return yield* new Stopped({
+      message: "Notion was disconnected or its sign-in was renewed during this call.",
+    });
   if (!token)
     return yield* new Stopped({ message: "The Notion connection has no token. Reconnect Notion." });
   const { status, data } = yield* exchange(new URL(`${NOTION_ORIGIN}${call.path}`), call, {

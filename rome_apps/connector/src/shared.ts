@@ -118,7 +118,7 @@ export const TOOLKIT_API_HOSTS: Record<string, string[]> = {
   googlecalendar: ["googleapis.com"],
   github: ["github.com"],
   slack: ["slack.com"],
-  notion: ["notion.com"],
+  notion: ["api.notion.com"],
   googledrive: ["googleapis.com"],
   googlesheets: ["googleapis.com"],
   googledocs: ["googleapis.com"],

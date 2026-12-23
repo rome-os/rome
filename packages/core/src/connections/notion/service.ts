@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { callerOf } from "../built-in-tool.js";
 import type { Service } from "../service.js";
+import type { Workspace } from "./api.js";
 import { call } from "./call.js";
 import { write } from "./write.js";
 
@@ -12,8 +13,13 @@ export const notion = (signIn: Pick<Service, "connect" | "renew">): Service => (
   ...signIn,
   tools: () => tools,
   events: [],
-  open: (_account, { material }) => ({
-    callTool: callerOf(tools, { token: material.accessToken?.trim() ?? "" }),
-    close: Effect.void,
-  }),
+  open: (_account, { material }) => {
+    const workspace: Workspace = { token: material.accessToken?.trim() ?? "", closed: false };
+    return {
+      callTool: callerOf(tools, workspace),
+      close: Effect.sync(() => {
+        workspace.closed = true;
+      }),
+    };
+  },
 });
