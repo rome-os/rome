@@ -50,6 +50,7 @@ import {
   CONCIERGE_SESSION_QUERY_KEY,
   unreadLabel,
   useConciergeChats,
+  useConciergeChatsQuery,
   useConciergeUnread,
   useRefreshTopicChats,
   useTopicChats,
@@ -295,10 +296,15 @@ export function ConciergeChats({
   const topics = useTopicChats(statusFilter, scope);
   const mainChat = useConciergeChats().find((chat) => chat.main);
   const { data: viewer } = useDashboardIdentity();
-  // Only All chats says whose each chat is: under My chats they are all the viewer's.
+  // Only All chats says whose each chat is, and only once someone else has one:
+  // until then they are all the viewer's, as under My chats. The active chats
+  // count under every status filter, so picking Archived hides no avatar.
+  const activeChats = useConciergeChatsQuery(scope).data?.chats;
+  const showOwners =
+    scope === "all" && [...topics, ...(activeChats ?? [])].some((chat) => chat.owner);
   const owners = useMemo(
-    () => new Map(scope === "all" ? topics.map((chat) => [chat.id, chatOwner(chat, viewer)]) : []),
-    [scope, topics, viewer],
+    () => new Map(showOwners ? topics.map((chat) => [chat.id, chatOwner(chat, viewer)]) : []),
+    [showOwners, topics, viewer],
   );
   // Only the people whose initial shows take a hue.
   const hues = useMemo(
