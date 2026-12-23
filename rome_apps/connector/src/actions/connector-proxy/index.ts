@@ -200,7 +200,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         });
         if ("refused" in call) return { status: "error", error: call.refused };
         const result = await deps.appContext.runAction("system:call_account_tool", {
-          service: "slack_app",
+          service: SLACK_TOOLKIT,
           ...call,
         });
         if (result.status !== "ok") return result;

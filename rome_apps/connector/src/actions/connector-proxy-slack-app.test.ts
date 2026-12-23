@@ -39,7 +39,7 @@ describe("connector_proxy for Slack", () => {
     });
 
     expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
-      service: "slack_app",
+      service: "slack",
       tool: "send_message",
       args: { channel: "D1", text: "hi" },
     });
@@ -69,7 +69,7 @@ describe("connector_proxy for Slack", () => {
   });
 
   it("answers a failed call in the tool's own words", async () => {
-    const failed = { status: "error", error: "slack_app_not_connected" } as const;
+    const failed = { status: "error", error: "slack_not_connected" } as const;
     const { run } = proxy(failed);
     expect(await run({ path: "/api/conversations.list", method: "GET" })).toEqual(failed);
   });
