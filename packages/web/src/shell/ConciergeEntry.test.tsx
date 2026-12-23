@@ -7,6 +7,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ownerHues } from "./chat-owner";
 import { ConciergeChats } from "./ConciergeEntry";
 
 // The topic chats as the server lists them, in its order.
@@ -27,6 +29,11 @@ rs.mock("@/hooks/use-apps", () => ({
       },
       { id: "notes", displayName: "Notes", iconUrl: null, hasFrontend: true, href: "/apps/notes" },
     ],
+  }),
+}));
+rs.mock("@/hooks/use-dashboard-identity", () => ({
+  useDashboardIdentity: () => ({
+    data: { kind: "guardian", userId: "g", displayName: "Eric", avatarUrl: null },
   }),
 }));
 rs.mock("@/hooks/use-concierge", () => ({
@@ -63,13 +70,24 @@ function topic(id: string, extra: Partial<ConciergeChatDto> = {}): void {
   state.chats.push({ id, name: id, main: false, unread: 0, pinnedAt: null, ...extra });
 }
 
-function mount(active: string | null = null, status: "all" | "active" | "archived" = "active") {
+function mount(
+  active: string | null = null,
+  status: "all" | "active" | "archived" = "active",
+  scope: "mine" | "all" = "mine",
+) {
   const queryClient = new QueryClient();
   let open = active;
   const tree = () => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ConciergeChats mainChatId="main" activeSessionId={open} statusFilter={status} />
+        <TooltipProvider>
+          <ConciergeChats
+            mainChatId="main"
+            activeSessionId={open}
+            statusFilter={status}
+            scope={scope}
+          />
+        </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -463,13 +481,59 @@ describe("App chats", () => {
   });
 });
 
-it("labels another owner's topic and offers no Pin in its menu", async () => {
-  topic("Release notes", { owner: "ada@example.com" });
-  mount();
-  expect(screen.getByRole("link", { name: "Release notes · ada@example.com" })).toBeTruthy();
-  await userEvent.setup().click(screen.getByRole("button", { name: /Release notes/ }));
-  expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
-  expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+describe("Whose chat a row is", () => {
+  const connection = { platform: "slack", reachable: true } as ConciergeChatDto["connection"];
+  const avatar = (id: string) =>
+    document.querySelector(`[data-concierge-topic="${id}"] [data-chat-owner]`);
+
+  it("shows an avatar on every topic chat under All chats, the viewer's own too", () => {
+    topic("Mine");
+    topic("Release notes", { owner: "ada@example.com" });
+    topic("Direct message", { owner: "ada@example.com", connection });
+    mount(null, "active", "all");
+    expect(avatar("Mine")?.textContent).toBe("E");
+    expect(avatar("Release notes")?.textContent).toBe("A");
+    // Nobody started a chat on a connection here, and the main chat is always the viewer's.
+    expect(avatar("Direct message")).toBeNull();
+    expect(document.querySelectorAll("[data-chat-owner]")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Release notes" })).toBeTruthy();
+    expect(screen.queryByText(/ada@example.com/)).toBeNull();
+  });
+
+  it("shows none under My chats", () => {
+    topic("Mine");
+    mount();
+    expect(document.querySelector("[data-chat-owner]")).toBeNull();
+  });
+
+  it.each([
+    ["Mine", {}, "Started by you"],
+    ["Notes", { owner: "ada@example.com" }, "Started by ada@example.com"],
+    ["Ana", { owner: "ada@example.com", connection }, "Owner: ada@example.com"],
+  ])("says it in the tooltip of %s", async (id, extra, line) => {
+    topic(id, extra);
+    mount(null, "active", "all");
+    await userEvent.setup().hover(screen.getByRole("link", { name: id }));
+    expect((await screen.findByRole("tooltip")).textContent).toContain(`${id}${line}`);
+  });
+
+  it("gives people different tints, the same ones in any order", () => {
+    const names = ["zoe", "zack", "zed", "zara", "zia", "zane", "zuri", "zev"];
+    const hues = ownerHues(names);
+    expect(new Set(hues.values()).size).toBe(8);
+    expect(ownerHues([...names].reverse())).toEqual(hues);
+    expect(ownerHues([...names, "a ninth"]).size).toBe(9);
+  });
+
+  it("offers no Pin on another owner's topic", async () => {
+    topic("Release notes", { owner: "ada@example.com" });
+    mount(null, "active", "all");
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Actions for Release notes" }));
+    expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+  });
 });
 
 describe("A topic chat's row menu", () => {

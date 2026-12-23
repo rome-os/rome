@@ -1645,8 +1645,13 @@ async function main() {
     owners: createConciergeOwners({
       settingsRepo,
       visitorProfiles: new VisitorProfilesRepository(db),
-      guardianEmail: async () =>
-        (await db.select({ email: guardianAuth.email }).from(guardianAuth).limit(1))[0]?.email,
+      guardianSeat: async () =>
+        (
+          await db
+            .select({ email: guardianAuth.email, avatarUrl: guardianAuth.avatarUrl })
+            .from(guardianAuth)
+            .limit(1)
+        )[0],
     }),
     webchatRepo,
     sessionRepository,
