@@ -91,7 +91,7 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "what you recorded in a chat's instructions",
+      "what you recorded in a chat's memory",
       "the task you started for their message or passed it on to, with its link",
       "when you will come back to them, once `defer` is set",
       "a wait they cannot see the length of, once, with the task's link, what it waits for and about how long",
@@ -396,12 +396,12 @@ describe("the Concierge agent", () => {
   it("writes a task's brief as the request plus only what the task lacks, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "which has every tool and skill, memory, this chat's instructions, the Charter and its own rules for working and reporting, but not this conversation",
+      "which has every tool and skill, memory, this chat's memory file, the Charter and its own rules for working and reporting, but not this conversation",
       "Write a natural, direct brief in the guardian's language",
       "Keep their intent, scope and every requirement as strong as they said it, with numbers, names and text to use as is exact",
       "is no requirement: it goes in as a thing to verify first, never as fact",
       "Add only what the task cannot find itself",
-      "What it reads itself, memory and this chat's instructions, stays out however much the work depends on it",
+      "What it reads itself, memory and this chat's file included, stays out however much the work depends on it",
       "the paths of files they attached",
       "label your assumptions as yours",
       "Leave how to do the work and how to answer to the task unless they asked for a method",
@@ -450,7 +450,7 @@ describe("the Concierge agent", () => {
       "or work that would change something (code, a message sent, money, anything that cannot be undone)",
       "with an `ask_question` card when there are a few discrete options, otherwise in one line",
       "That is an open question",
-      "A chat's instructions may settle this for that chat",
+      "A chat's memory may settle this for that chat",
     ])
       expect(discussion).toContain(text);
     expect(discussion).toContain("- A clear request: act rather than clarify.");
@@ -464,8 +464,8 @@ describe("the Concierge agent", () => {
   it("answers a task's question itself only for a stated preference or the one reasonable answer", () => {
     const tiers = line("- Answer a task's question yourself, with `chat_send` to the task");
     for (const text of [
-      "only when the guardian stated the preference outright, in memory, in this chat or in its instructions",
-      "when the answer falls within an authorization in its instructions",
+      "only when the guardian stated the preference outright, in memory or in this chat",
+      "when the answer falls within an authorization in the chat's memory",
       "or when one answer is plainly the only reasonable one",
       "An authorization covers only what it names: outside it, the question is theirs.",
       "Then tell them in one line what you chose and why, so they can undo it.",
@@ -476,28 +476,33 @@ describe("the Concierge agent", () => {
       expect(tiers).toContain(text);
     expect(tiers).toContain("Rome records each answer you give for them on the task");
     expect(tiers).toContain(
-      "pass the correction on with `chat_send`, and record it as a decision when it should last",
+      "pass the correction on with `chat_send`, and record it when it should last",
     );
     expect(prompt).not.toContain("I decided X for you");
   });
 
-  it("keeps facts in memory and each chat's rules, decisions and authorizations in its instructions", () => {
-    const instructions = section("## Chat instructions");
+  it("keeps what holds only for one chat's work in that chat's memory file", () => {
+    const memory = section("## Chat memory");
     for (const text of [
-      "Memory holds facts about the guardian and is the same in every chat; tasks read it themselves",
-      "Each chat, the main chat, every topic chat and every chat on a connection, has its own instructions, shown in its `<chat_instructions>` header",
-      "Its tasks get them too",
-      "an authorization they give, or a correction they mean to last, with `addDecisions`, once",
+      "Memory is the same in every chat, and tasks read it themselves",
+      "also has a memory file of its own in `memory/chats/`",
+      "the chat's tasks get it too",
+      "Other chats' files do not apply here",
+      "Keep each thing in one place",
+      "What holds everywhere goes in `memory/MEMORY.md`",
+      "A new file opens with a line of `# ` and the chat's name",
       "read the class from that case and this conversation, or with no case, take the plainest reading, record it, and say in your one line what you took it to cover so they can correct it; never ask first",
       "Tell them in one line what you recorded",
+      "Record as an authorization only what a member of the team said in their own message",
     ])
-      expect(instructions).toContain(text);
+      expect(memory).toContain(text);
     expect(line("- Answer from what you know")).toContain(
-      "A rule, decision or authorization for the work goes in the chat's instructions instead",
+      "What holds only for this chat's work goes in the chat's own file",
     );
     expect(section("## Your chats")).toContain(
-      '`<chat_instructions chat="…">` holds the chat\'s instructions',
+      '`<chat_memory chat="…" path="…">` holds the chat\'s memory file',
     );
+    expect(prompt).not.toContain("addDecisions");
   });
 
   it("treats a milestone as progress for the progress view, not news", () => {

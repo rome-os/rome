@@ -4,6 +4,7 @@ import {
   RECURRING_PREFIX,
   recurringOf,
   TASK_ANSWER_INSTRUCTION,
+  TASK_CHAT_MEMORY_INSTRUCTION,
   taskChatInstructions,
 } from "./conclusion.js";
 
@@ -121,20 +122,12 @@ describe("taskChatInstructions", () => {
   const webchat = (threadId: string) => ({ channel: "webchat", threadId });
 
   it("answers the instruction for a task chat only", async () => {
-    expect(await instructions(webchat("task-1") as never)).toBe(TASK_ANSWER_INSTRUCTION);
+    const section = await instructions(webchat("task-1") as never);
+    expect(section).toBe(`${TASK_ANSWER_INSTRUCTION}\n\n${TASK_CHAT_MEMORY_INSTRUCTION}`);
+    expect(section).toContain("`<chat_memory>` holds the memory file");
     expect(await instructions(webchat("plain-1") as never)).toBeNull();
     expect(await instructions(webchat("missing") as never)).toBeNull();
     expect(await instructions({ channel: "telegram", threadId: "task-1" } as never)).toBeNull();
     expect(await instructions(undefined)).toBeNull();
-  });
-
-  it("adds the instructions of the chat the task came from", async () => {
-    const withSource = taskChatInstructions({
-      webchatRepo: { getSession: async (id: string) => chats.get(id) ?? null },
-      sourceInstructions: async () => "## Chat instructions\n\nDiscuss first.",
-    } as never);
-    expect(await withSource(webchat("task-1") as never)).toBe(
-      `${TASK_ANSWER_INSTRUCTION}\n\n## Chat instructions\n\nDiscuss first.`,
-    );
   });
 });

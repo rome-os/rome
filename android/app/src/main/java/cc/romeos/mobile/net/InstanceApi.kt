@@ -498,7 +498,7 @@ class InstanceApi(
         }
     }
 
-    /** A Concierge chat's settings: its name, working folders and instructions. */
+    /** A Concierge chat's settings: its name, working folders and memory. */
     suspend fun chatSettings(chatId: String): ChatSettings =
         RomeJson.decodeFromString(call("/concierge/chats/${seg(chatId)}/settings"))
 

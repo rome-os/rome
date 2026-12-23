@@ -160,7 +160,7 @@ final class DrawerSwipeTests: XCTestCase {
         let field = app.textFields["Name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         waitFor("value == %@", field, topic)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Your instructions")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Memory")).firstMatch.waitForExistence(timeout: 5))
         keep("settings-sheet")
         field.tap()
         field.typeText(" 2")

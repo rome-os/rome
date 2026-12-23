@@ -216,41 +216,6 @@ export type WorkingFolderInput =
 export const WORKING_FOLDERS_MAX = 20;
 
 /**
- * A decision kept in a Concierge chat's instructions: an authorization or a
- * lasting correction the guardian gave, which the Concierge and the tasks
- * started from that chat follow.
- * docs/domains/chats.md#chat-instructions
- */
-export interface ChatDecision {
-  id: string;
-  /** What was decided, in one line. */
-  text: string;
-  /** The guardian's words it rests on, briefly. */
-  source: string;
-  /** What kind of decision it is, such as "authorization"; absent for a plain one. */
-  scope?: string;
-  /** The task it came up in, when one. */
-  taskId?: string;
-  /** When it was recorded, as an ISO 8601 time. */
-  at: string;
-}
-
-/**
- * A Concierge chat's instructions, the main chat's or a topic chat's: the
- * rules, decisions and authorizations for the work started in that chat.
- * Facts about the guardian stay in memory.
- * docs/domains/chats.md#chat-instructions
- */
-export interface ChatInstructions {
-  /** The guardian's own words, such as "discuss first" or "tell me less". Empty for none. */
-  notes: string;
-  decisions: ChatDecision[];
-}
-
-/** The most decisions one chat's instructions keep. */
-export const CHAT_DECISIONS_MAX = 20;
-
-/**
  * `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a Concierge chat's
  * settings, the main chat's or a topic chat's. The main chat's name is
  * always "Main chat".
@@ -258,22 +223,25 @@ export const CHAT_DECISIONS_MAX = 20;
 export interface ConciergeChatSettings {
   name: string;
   workingFolders: WorkingFolder[];
-  /** The chat's instructions' notes. Absent from servers before them. */
+  /**
+   * The chat's memory file, to read: agents and the Memory page change it
+   * (docs/domains/chats.md#chat-memory). `path` is as the Memory page names
+   * it, and `content` is empty when there is no file. Absent from older
+   * servers.
+   */
+  memory?: { path: string; content: string };
+  /** @deprecated Read `memory`; this carries its first 2,000 characters for older app builds. */
   notes?: string;
-  /** The chat's instructions' decisions. Absent from servers before them. */
-  decisions?: ChatDecision[];
+  /** @deprecated Always empty: kept for older app builds. */
+  decisions?: never[];
   /**
    * Whether the caller edits these settings, every one of them alike: name,
-   * model, working folders and instructions. Everyone on the team does
+   * model and working folders. Everyone on the team does
    * (docs/domains/chats.md#chat-settings). Absent from older servers, which
    * send only `canChangeInstructions`.
    */
   canEdit?: boolean;
-  /**
-   * @deprecated Read `canEdit`; this carries the same for app builds from
-   * before it. An older server answers it alone, false to anyone but the
-   * chat's own person, and then refuses only notes and decisions.
-   */
+  /** @deprecated Always false: older app builds then show the notes read-only. */
   canChangeInstructions?: boolean;
   /**
    * The owner's name or email, as All chats labels their chats, when the
@@ -304,15 +272,6 @@ export interface ConciergeChatSettingsUpdate {
    * and the server answers 409 with `code: "conflict"`.
    */
   expectedWorkingFolders?: WorkingFolderInput[];
-  /** Replaces the chat's instructions' notes; empty clears them. */
-  notes?: string;
-  /**
-   * The notes as the client last read them. When the stored notes differ,
-   * nothing is written and the server answers 409 with `code: "conflict"`.
-   */
-  expectedNotes?: string;
-  /** Takes these decisions out of the chat's instructions, by id. */
-  removeDecisions?: string[];
 }
 
 /** A topic chat's settings change, as {@link ConciergeChatSettingsUpdate} was called before the main chat had settings. */

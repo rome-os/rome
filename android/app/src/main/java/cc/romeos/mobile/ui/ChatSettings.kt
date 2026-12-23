@@ -3,14 +3,13 @@ package cc.romeos.mobile.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,30 +26,21 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
-import cc.romeos.mobile.chat.ChatSettingsChanges
 import cc.romeos.mobile.chat.ChatSettingsSession
 import cc.romeos.mobile.chat.Workspace
-import cc.romeos.mobile.net.ChatDecision
 import cc.romeos.mobile.net.WorkingFolder
-import java.text.NumberFormat
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /**
  * A Concierge chat's Settings, as iOS's `ChatSettingsSheet`: its name, its working folders,
- * and its instructions, the guardian's own notes and the decisions the Concierge recorded
- * (docs/domains/chats.md#chat-instructions). The main Chat keeps its name. Changes wait for
- * Save, which sends only what changed; when the folders or the notes changed elsewhere
- * meanwhile, they are read again and the guardian is told. The instructions are read-only when
- * the instance says the caller may not change them, which an older instance says to anyone but
- * the chat's own person. What it shows and the edits live in [session],
- * which the workspace keeps, so turning the phone keeps them.
+ * and its memory file, to read: asking Rome or the dashboard's Memory page changes it
+ * (docs/domains/chats.md#chat-memory). The main Chat keeps its name. Changes wait for Save,
+ * which sends only what changed; when the folders changed elsewhere meanwhile, they are read
+ * again and the guardian is told. What it shows and the edits live in [session], which the
+ * workspace keeps, so turning the phone keeps them.
  */
 @Composable
 fun ChatSettingsSheet(workspace: Workspace, session: ChatSettingsSession?) {
@@ -71,10 +61,7 @@ private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession,
     val loadFailed = state.loadFailed
     val name = state.name
     val folders = state.folders
-    val notes = state.notes
     val saving = state.saving
-    // The caller changes the instructions, as the instance says.
-    val canChange = settings?.canChangeInstructions != false
     val canSave = session.canSave(state)
     val notice = when (val n = state.notice) {
         null -> null
@@ -134,12 +121,7 @@ private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession,
                             }
                         }
                         FoldersSection(folders, onRemove = session::removeFolder, onAdd = { session.setPicking(true) })
-                        NotesSection(notes, onChange = session::setNotes, canChange = canChange)
-                        DecisionsSection(
-                            shown = ChatSettingsChanges.shown(settings.decisions.orEmpty(), state.removed),
-                            canChange = canChange,
-                            onRemove = { session.removeDecision(it.id) },
-                        )
+                        MemorySection(settings.memoryText)
                         notice?.let {
                             FormSection {
                                 FormText(it, color = MaterialTheme.colorScheme.error)
@@ -193,83 +175,19 @@ private fun FoldersSection(folders: List<WorkingFolder>, onRemove: (WorkingFolde
     }
 }
 
+/** What the chat's memory file holds, read only. */
 @Composable
-private fun NotesSection(notes: String, onChange: (String) -> Unit, canChange: Boolean) {
-    val length = ChatSettingsChanges.length(notes)
-    // The Instructions group, as on iOS and the web: the guardian's own notes here, and what the chat saved in
-    // the section below. Instructions takes the same header as Name and Working folders; its two parts sit
-    // under it a size smaller.
-    SectionHeader(stringResource(R.string.instructions))
+private fun MemorySection(text: String) {
     FormSection(
-        header = stringResource(R.string.your_instructions),
-        part = true,
-        footer = {
-            when {
-                !canChange -> FormFooter(stringResource(R.string.instructions_owner_only))
-                length > ChatSettingsChanges.COUNT_FROM -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    if (length > ChatSettingsChanges.NOTES_MAX) {
-                        Text(stringResource(R.string.instructions_too_long), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    val format = NumberFormat.getIntegerInstance(LocalConfiguration.current.locales[0])
-                    Text(
-                        "${format.format(length)} / ${format.format(ChatSettingsChanges.NOTES_MAX)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
+        header = stringResource(R.string.chat_memory),
+        footer = { FormFooter(stringResource(R.string.chat_memory_footer)) },
     ) {
-        FormField(
-            value = notes,
-            onValueChange = onChange,
-            placeholder = stringResource(R.string.instructions_placeholder),
-            minLines = 4,
-            enabled = canChange,
-        )
-    }
-}
-
-@Composable
-private fun DecisionsSection(shown: List<ChatDecision>, canChange: Boolean, onRemove: (ChatDecision) -> Unit) {
-    FormSection(
-        header = stringResource(R.string.saved_from_chat),
-        part = true,
-        // With none, the section is only its header and this footer: no empty card that reads as a decision.
-        empty = shown.isEmpty(),
-        footer = {
-            when {
-                shown.isEmpty() -> FormFooter(stringResource(R.string.decisions_none))
-                shown.size >= ChatSettingsChanges.DECISIONS_MAX -> FormFooter(stringResource(R.string.decisions_full))
-            }
-        },
-    ) {
-        shown.forEachIndexed { index, decision ->
-            if (index > 0) FormDivider()
-            FormRow(top = true) {
-                Column(Modifier.weight(1f)) {
-                    Text(decision.text, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "“${decision.source}” · ${decisionDate(decision.at)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (canChange) RemoveButton(stringResource(R.string.remove_quoted, decision.text)) { onRemove(decision) }
-            }
+        if (text.isEmpty()) {
+            FormText(stringResource(R.string.chat_memory_none), muted = true)
+        } else {
+            SelectionContainer { FormText(text) }
         }
     }
-}
-
-/** When a decision was recorded: "Dec 3" this year, "Dec 3, 2025" before, in the app's language. */
-@Composable
-private fun decisionDate(at: String): String {
-    val locale = LocalConfiguration.current.locales[0]
-    val day = runCatching { Instant.parse(at).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull() ?: return ""
-    val sameYear = day.year == java.time.LocalDate.now().year
-    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (sameYear) "MMMd" else "yMMMd")
-    return DateTimeFormatter.ofPattern(pattern, locale).format(day)
 }
 
 @Composable

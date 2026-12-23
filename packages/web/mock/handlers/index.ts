@@ -28,7 +28,6 @@ import {
   type ConciergeChatStartRequest,
   type ConciergePinMoveRequest,
   type ConciergeChatWorkResponse,
-  type ChatInstructions,
   type ConciergeChatSettings,
   type ConciergeChatSettingsUpdate,
   type WorkingFolder,
@@ -109,7 +108,7 @@ const WAITLIST_QUESTIONS: Question[] = [
 ];
 
 import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser";
-import { memoryFileHandlers } from "./memory-files";
+import { chatMemories, memoryFileHandlers } from "./memory-files";
 import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
 import { linkPreviewHandlers } from "./link-preview";
@@ -1571,28 +1570,6 @@ const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
 
-/** Each Concierge chat's instructions, kept in memory: the travel topic has two decisions. */
-const chatInstructions: Record<string, ChatInstructions> = {
-  "mock-topic-travel": {
-    notes: "Check with me before booking anything.",
-    decisions: [
-      {
-        id: "d-metric",
-        text: "Use metric units",
-        source: "以后都用公制",
-        at: "2025-11-28T09:00:00.000Z",
-      },
-      {
-        id: "d-hotels",
-        text: "May book hotels under $200 a night",
-        source: "200 以下的酒店直接订",
-        scope: "authorization",
-        at: "2026-12-03T09:00:00.000Z",
-      },
-    ],
-  },
-};
-
 /** A Concierge chat's settings as the server answers them; the main chat is always "Main chat". */
 /** The chat on a connection, as `GET /api/chat/sessions/:id` reads it. */
 const mockConnectionChat: ChatSession = {
@@ -1668,14 +1645,11 @@ const mockConnectionChats: ChatSession[] = [
 ];
 
 function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
-  const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
   return {
     name: chat.id === CONCIERGE_CHAT_ID ? "Main chat" : chat.name,
     workingFolders: topicWorkingFolders[chat.id] ?? [],
-    notes: instructions.notes,
-    decisions: instructions.decisions,
+    memory: { path: `memory/chats/${chat.id}.md`, content: chatMemories[chat.id] ?? "" },
     canEdit: true,
-    canChangeInstructions: true,
     // Ada's topic chat, listed under All chats, names her.
     ...(chat.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
     // The main chat and a chat on a connection keep their names.
@@ -2216,7 +2190,7 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 });
   }),
   // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
-  // working folders and instructions, kept in memory.
+  // working folders and memory file.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
     const chat = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
@@ -2232,22 +2206,9 @@ export const handlers = [
         { status: 400 },
       );
     }
-    const instructions = (chatInstructions[chat.id] ??= { notes: "", decisions: [] });
-    if (body.expectedNotes !== undefined && body.expectedNotes !== instructions.notes) {
-      return HttpResponse.json(
-        { error: "The instructions changed since they were read.", code: "conflict" },
-        { status: 409 },
-      );
-    }
     if (body.name) chat.name = body.name;
     if (body.workingFolders) {
       topicWorkingFolders[chat.id] = storedFolders(body.workingFolders);
-    }
-    if (body.notes !== undefined) instructions.notes = body.notes.trim();
-    if (body.removeDecisions) {
-      instructions.decisions = instructions.decisions.filter(
-        (decision) => !body.removeDecisions?.includes(decision.id),
-      );
     }
     return HttpResponse.json(mockChatSettings(chat));
   }),

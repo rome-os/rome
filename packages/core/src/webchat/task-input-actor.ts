@@ -82,8 +82,7 @@ export function claimTaskInputActor(
     target !== claim.target ||
     target === claim.source.chatId ||
     body.text !== claim.body.text ||
-    body.skillName !== claim.body.skillName ||
-    body.agentNote !== claim.body.agentNote
+    body.skillName !== claim.body.skillName
   )
     throw new Error("Task input attribution is unavailable");
   states.get(claim)!.used = true;
