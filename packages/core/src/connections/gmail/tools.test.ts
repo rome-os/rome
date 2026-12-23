@@ -156,7 +156,7 @@ describe("Gmail tools", () => {
         ...message,
       });
     expect(saved("Guardian@Example.com")).toEqual({
-      actionName: account.action("send").name,
+      actionName: "gmail:send",
       args: message,
     });
     expect(saved("other@example.com")).toMatchObject({
