@@ -27,8 +27,11 @@ export interface StoredReport {
     capability: string;
     title: string;
     prefix: string;
-    personal: boolean;
+    /** Absent when the device does not say. */
+    personal?: boolean;
     operations: DeviceOperation[];
+    /** With `live` false, it says why: `denied` for the device's system, `granted`
+     *  or `not_needed` for the switch, and `unknown` when the device did not say. */
     permission: Permission;
     live: boolean;
     feeds?: string;

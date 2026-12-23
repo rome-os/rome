@@ -22,7 +22,7 @@ import type { HeldConnection, HeldConnections } from "./connections.js";
 const log = createLogger("connection-events");
 
 /** Who publishes the events. Routines can match on it, so it is the same for every service. */
-const PUBLISHER = "connector";
+export const EVENT_PUBLISHER = "connector";
 /** How long `subscribe` waits for the service, its turn included. */
 const ANSWER_LIMIT_MS = 30_000;
 /** How long a `followEvents` that ended waits for a change before it runs again. */
@@ -311,7 +311,7 @@ export class Following {
         for (const { name, id, data } of events) {
           this.deps.publish({
             name: `provider:event:${service}.${name}`,
-            source: PUBLISHER,
+            source: EVENT_PUBLISHER,
             id: `${service}:${account}:${id}`,
             payload: { ...data, account },
           });

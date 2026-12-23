@@ -118,6 +118,7 @@
   "deviceConnect": {
     "title": "Connect {{title}}",
     "onDevice": "On {{device}}, open Rome and let it use {{title}}. Then go back to the chat and say it's done.",
+    "notAllowed": "The system on {{device}} doesn't let Rome use {{title}}. Allow it in that device's settings. Then go back to the chat and say it's done.",
     "connected": "{{title}} is connected on {{device}}. Go back to the chat and say it's done.",
     "yourDevice": "your device",
     "retry": "Try again",
@@ -156,20 +157,30 @@
       "placeholder": "Search connections",
       "clear": "Clear search",
       "noMatch": {
-        "all": "No service matches “{{query}}”."
+        "all": "No service matches “{{query}}”.",
+        "add": "Add by URL"
       }
     },
     "addByUrl": {
-      "title": "Add by URL",
-      "connect": "Connect by URL",
-      "label": "URL",
-      "help": "The MCP server URL from the service's help pages.",
-      "newLabel": "New URL (optional)",
+      "add": "Add",
+      "title": "Add a service by URL",
+      "nameLabel": "Name",
+      "urlLabel": "URL",
+      "help": "Look for “MCP server URL” in the service's help pages.",
+      "trust": "Connect only services you trust. A harmful one can trick Rome into sharing or changing your data.",
       "changeLabel": "New URL",
       "change": "Change URL",
       "changeOf": "Change URL of {{name}}",
-      "keep": "Leave empty to keep the current URL on {{host}}.",
-      "signInAs": "Sign in to the same account as before: {{account}}"
+      "waiting": "Connecting to {{host}}…",
+      "signInOpen": "Sign in to {{host}} in the tab that opened, then come back here.",
+      "signInBlocked": "Sign in to {{host}} to go on. Your browser did not open the page by itself.",
+      "openPage": "Open sign-in page",
+      "openPageAgain": "Open sign-in page again",
+      "broken": "{{name}} stopped accepting Rome's access. Connect it again to keep using it.",
+      "askInChat": "Ask for any of this in a chat.",
+      "showAll": "Show all {{count}}",
+      "nothing": "This service has not told Rome what it can do.",
+      "disconnectBody": "Rome can no longer use it and forgets its URL. To connect it again, you need the URL."
     },
     "loadFailedFallback": "Failed to load connections.",
     "accounts": {
@@ -360,16 +371,6 @@
                 "yes": "Sign in",
                 "no": "Use without a sign-in"
               }
-            }
-          }
-        },
-        "added_service_name": {
-          "fields": {
-            "name": {
-              "label": "Name"
-            },
-            "account": {
-              "label": "Which account did you sign in to?"
             }
           }
         },

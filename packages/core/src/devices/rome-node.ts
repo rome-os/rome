@@ -10,10 +10,10 @@ import {
   createNodeClient,
   DaemonVersionError,
   DeviceActionError,
+  type DevicesStatus,
   nodeConfigFromEnvironment,
 } from "@rome-os/node-core/client";
 import type { ComputerBytes } from "@rome-os/node-core";
-import type { DevicesStatus } from "@rome/api-types/devices";
 import { Clock, Data, Effect } from "effect";
 import type { DeviceCall, ToolResult } from "./devices.js";
 import { fileBlock, inNewFolder, nameOf, sendable } from "./files.js";
@@ -23,6 +23,7 @@ import {
   NotRunError,
   notRun,
   resultOf,
+  SERVICE,
   unavailable,
 } from "./outcomes.js";
 
@@ -42,8 +43,9 @@ export class NotListed extends Data.TaggedError("NotListed")<{ cause?: unknown }
 
 /** A check of who is online, no older than this, is not made again. */
 const FRESH_MS = 10_000;
-/** How long to wait for a newer check. Devices that hang make one slow. */
-const CHECK_WAIT = "3 seconds";
+/** How long to wait for a newer check. Rome Node gives a device three seconds to
+ *  answer, and this waits longer, so that one that hangs hides no other. */
+const CHECK_WAIT = "4 seconds";
 /** An older check says nothing about now. */
 const TOO_OLD_MS = 60_000;
 
@@ -80,6 +82,17 @@ export class RomeNode {
     Effect.map((status) => status !== null),
     Effect.catch(() => Effect.succeed(false)),
   );
+
+  /** Fails with why Rome Node did not take a request, for an error that a client
+   *  threw before it sent one. `otherwise` is for when Rome Node runs. */
+  unusable(error: unknown, otherwise = reasonOf(error)): Effect.Effect<never, NotRunError> {
+    const setup = setupFault(error);
+    if (setup) return Effect.fail(unavailable(setup));
+    if (error instanceof DeviceActionError) return Effect.fail(unavailable(otherwise));
+    return Effect.flatMap(this.running, (running) =>
+      Effect.fail(unavailable(running ? otherwise : SERVICE.notRunning)),
+    );
+  }
 
   /** Rome Cloud's list of the account's devices, read now. Starts Rome Node. */
   readonly devices: Effect.Effect<readonly ListedDevice[], NotListed> = Effect.tryPromise({
@@ -139,8 +152,9 @@ export class RomeNode {
       try: () => this.client.run(call.device, call.tool, call.args),
       // Once a call is out, the client answers with a code. It throws only
       // when it could not reach or start Rome Node to begin with.
-      catch: (error) => unavailable(reasonOf(error)),
+      catch: (error) => error,
     }).pipe(
+      Effect.catch((error) => this.unusable(error)),
       Effect.flatMap((response) =>
         response.ok
           ? Effect.succeed(resultOf(response.result))
@@ -153,8 +167,9 @@ export class RomeNode {
   #runWithFile(call: DeviceCall, name: string, type: string) {
     return Effect.tryPromise({
       try: () => this.client.runBinary(call.device, call.tool, call.args),
-      catch: (error) => unavailable(reasonOf(error)),
+      catch: (error) => error,
     }).pipe(
+      Effect.catch((error) => this.unusable(error)),
       Effect.flatMap(({ response, body }) => {
         if (!response.ok) return failed(response.error, { device: name, tool: call.tool });
         const result = resultOf(response.result);
@@ -209,7 +224,7 @@ export class RomeNode {
         Effect.map(({ bytes, sha256 }) => answer({ bytes, sha256 })),
         Effect.catch((error) =>
           !(error instanceof DeviceActionError)
-            ? Effect.fail(unavailable(reasonOf(error)))
+            ? this.unusable(error)
             : error.code === ownFault
               ? Effect.fail(
                   notRun(
@@ -266,8 +281,8 @@ export class RomeNode {
     return Effect.tryPromise({
       try: request,
       catch: (error) => {
-        if (error instanceof CallerConfigurationError || error instanceof DaemonVersionError)
-          return unavailable(reasonOf(error));
+        const setup = setupFault(error);
+        if (setup) return unavailable(setup);
         if (error instanceof DeviceActionError) {
           if (error.code === "device_not_found")
             return notRun("no_such_device", `There is no device with the id "${device}".`);
@@ -304,5 +319,12 @@ function copyErrorOf({ code, message }: DeviceActionError) {
   if (code === "unsupported_device") return { code: "unsupported_action", message };
   return { code, message };
 }
+
+const setupFault = (error: unknown): string | undefined => {
+  if (error instanceof DaemonVersionError) return SERVICE.otherVersion;
+  return error instanceof CallerConfigurationError && error.code === "not_configured"
+    ? SERVICE.notSetUp
+    : undefined;
+};
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

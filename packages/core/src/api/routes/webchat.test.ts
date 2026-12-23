@@ -2072,7 +2072,7 @@ describe("Webchat API", () => {
       try {
         deps.devices = { ...deps.devices, list: () => Effect.never };
         const pending = createWebchatRuntime(deps).routes.request("/chat/locations");
-        await rs.advanceTimersByTimeAsync(5_000);
+        await rs.advanceTimersByTimeAsync(6_000);
         const res = await pending;
         expect(res.status).toBe(200);
         expect(await res.json()).toMatchObject({ devices: null });

@@ -172,6 +172,7 @@ export function makeOAuthProviderDescriptor(
   provider: OAuthProvider,
   setupDeps: OAuthProviderSetupDeps,
   posted: PostedEvents,
+  gatewayUrl?: string,
 ): ConnectionDescriptor {
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
@@ -197,6 +198,7 @@ export function makeOAuthProviderDescriptor(
     adapter: kind.adapter(
       { requestAccess: setup, renewAccess: (_address, credential) => renew(credential) },
       posted,
+      gatewayUrl,
     ),
     address: kind.address,
     capabilities: {},

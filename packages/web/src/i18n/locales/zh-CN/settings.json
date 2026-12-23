@@ -118,6 +118,7 @@
   "deviceConnect": {
     "title": "连接 {{title}}",
     "onDevice": "请在{{device}}上打开 Rome，允许它使用 {{title}}。然后回到聊天，告诉 Agent 已连接。",
+    "notAllowed": "{{device}}的系统没有允许 Rome 使用 {{title}}。请在该设备的系统设置里允许，然后回到聊天，告诉 Agent 已允许。",
     "connected": "{{title}} 已在{{device}}上连接。回到聊天，告诉 Agent 已连接。",
     "yourDevice": "你的设备",
     "retry": "重试",
@@ -156,20 +157,30 @@
       "placeholder": "搜索连接",
       "clear": "清除搜索",
       "noMatch": {
-        "all": "没有与“{{query}}”匹配的服务。"
+        "all": "没有与“{{query}}”匹配的服务。",
+        "add": "用网址添加"
       }
     },
     "addByUrl": {
-      "title": "用网址添加",
-      "connect": "用网址连接",
-      "label": "网址",
-      "help": "服务的帮助文档里给出的 MCP 服务器网址。",
-      "newLabel": "新网址（可选）",
+      "add": "添加",
+      "title": "用网址添加服务",
+      "nameLabel": "名称",
+      "urlLabel": "网址",
+      "help": "在这个服务的帮助页里找“MCP server URL”。",
+      "trust": "只连接你信任的服务。恶意的服务可能骗 Rome 泄露或改动你的数据。",
       "changeLabel": "新网址",
       "change": "更换网址",
       "changeOf": "更换{{name}}的网址",
-      "keep": "留空则继续使用 {{host}} 上的现有网址。",
-      "signInAs": "登录时请选原来的账号：{{account}}"
+      "waiting": "正在连接 {{host}}…",
+      "signInOpen": "请在打开的标签页里登录 {{host}}，然后回到这里。",
+      "signInBlocked": "请先登录 {{host}}。浏览器没有自动打开登录页。",
+      "openPage": "打开登录页",
+      "openPageAgain": "重新打开登录页",
+      "broken": "{{name}} 不再接受 Rome 的访问。重新连接后才能继续使用。",
+      "askInChat": "在聊天里直接让 Rome 做这些事。",
+      "showAll": "显示全部 {{count}} 项",
+      "nothing": "这个服务没有告诉 Rome 它能做什么。",
+      "disconnectBody": "Rome 将无法再使用它，也会忘记它的网址。重新连接时需要再次填写网址。"
     },
     "loadFailedFallback": "加载连接失败。",
     "accounts": {
@@ -360,16 +371,6 @@
                 "yes": "登录",
                 "no": "不登录，直接使用"
               }
-            }
-          }
-        },
-        "added_service_name": {
-          "fields": {
-            "name": {
-              "label": "名称"
-            },
-            "account": {
-              "label": "你登录的是哪个账号？"
             }
           }
         },

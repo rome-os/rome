@@ -298,7 +298,18 @@ export const COMPUTER_ABILITIES: readonly ComputerAbility[] = [commandsAndFiles,
 export interface DescribedAbility extends Omit<ComputerAbility, "sessionApi"> {
   /** It is switched on, and the computer's system allows it. */
   on: boolean;
+  /** Why it is off, where the computer can tell: `not_allowed` when its system
+   *  refuses it, so that no switch in the Rome app helps. */
+  offBecause?: "switched_off" | "not_allowed";
+  /** Its tools read the person's own data. Absent when the computer does not say. */
+  personal?: boolean;
 }
+
+/** By the state of the capability that stands for the ability. */
+const OFF_BECAUSE: Record<string, DescribedAbility["offBecause"]> = {
+  not_set_up: "switched_off",
+  needs_permission: "not_allowed",
+};
 
 /** The abilities of a computer whose `system.info` says this, each with those of
  *  its tools that it has. */
@@ -310,7 +321,7 @@ export function abilitiesOf({
   actions: readonly string[];
   /** Absent for a computer without file transfers. */
   transferVersion?: number;
-  capabilities: readonly { id: string; state: string; sessionApi?: number }[];
+  capabilities: readonly { id: string; state: string; sessionApi?: number; personal?: boolean }[];
 }): DescribedAbility[] {
   return COMPUTER_ABILITIES.flatMap(({ tools, sessionApi, ...ability }) => {
     const capability = capabilities.find(({ id }) => id === ability.id);
@@ -319,6 +330,15 @@ export function abilitiesOf({
       bytes?.by === "copy" ? transferVersion === TRANSFER_VERSION : actions.includes(name),
     );
     if (having.length === 0) return [];
-    return [{ ...ability, on: !capability || capability.state === "on", tools: having }];
+    const offBecause = capability && OFF_BECAUSE[capability.state];
+    return [
+      {
+        ...ability,
+        on: !capability || capability.state === "on",
+        ...(offBecause ? { offBecause } : {}),
+        ...(capability?.personal === undefined ? {} : { personal: capability.personal }),
+        tools: having,
+      },
+    ];
   });
 }

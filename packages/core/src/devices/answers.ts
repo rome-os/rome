@@ -38,6 +38,8 @@ const described = z
       id: z.string().min(1),
       ...words,
       on: z.boolean(),
+      personal: z.boolean().optional().catch(undefined),
+      offBecause: z.enum(["switched_off", "not_allowed"]).optional().catch(undefined),
       labels: z.record(z.string(), z.object(words)).optional(),
       icon: z.string().optional(),
       syncs: z.string().optional(),
@@ -59,13 +61,21 @@ const answerSchema = z.object({
   transferVersion: z.number().optional().catch(undefined),
   /** What needs more than the computer's switch, such as a permission of its system. */
   capabilities: z
-    .array(z.object({ id: z.string(), state: z.string(), sessionApi: z.number().optional() }))
+    .array(
+      z.object({
+        id: z.string(),
+        state: z.string(),
+        sessionApi: z.number().optional(),
+        personal: z.boolean().optional(),
+      }),
+    )
     .catch([]),
 });
 
 /** The report that `info`, a device's answer to `system.info`, stands for, or
  *  undefined for one that names nothing a computer runs. An ability that is in
- *  `before` alone stays, turned off: a computer whose switch is off names none. */
+ *  `before` alone stays, turned off: a computer whose switch is off names none.
+ *  One that names others does not say why this one is gone. */
 export function reportOfAnswer(
   device: string,
   info: unknown,
@@ -79,7 +89,11 @@ export function reportOfAnswer(
     answer.data.abilities !== undefined || COMPUTER_ABILITIES.some((ability) => ability.id === id);
   const off = before
     .filter((known) => isOfComputer(known) && !now.some(({ id }) => id === known.id))
-    .map((known) => ({ ...known, on: false }));
+    .map(({ offBecause: _, ...known }) => ({
+      ...known,
+      on: false,
+      ...(now.length === 0 ? { offBecause: "switched_off" as const } : {}),
+    }));
   const abilities = [...now, ...off];
   return abilities.length > 0 ? { device, abilities } : undefined;
 }

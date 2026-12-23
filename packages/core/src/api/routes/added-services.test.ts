@@ -66,7 +66,7 @@ function world(real?: AddedServiceAccess) {
   };
   const answers: string[] = [];
   const access: AddedServiceAccess = real ?? {
-    signIn: (address, interact) =>
+    signIn: (_address, interact) =>
       Effect.gen(function* () {
         const { key } = yield* interact.prompt({
           fields: [{ name: "key", label: "Key", secret: true }],
@@ -75,7 +75,6 @@ function world(real?: AddedServiceAccess) {
         return {
           credential: { material: { key }, expiresAt: "never" as const },
           tools: [has(toolName)],
-          reportedName: address === DOCS ? "Docs" : undefined,
         };
       }),
     adapterOf: (its) => ({
@@ -128,7 +127,8 @@ function world(real?: AddedServiceAccess) {
       answers.push(text);
       return { status: response.status, body: JSON.parse(text) };
     };
-    const add = (address: string) => send("POST", "/connections/added", { address });
+    const add = (address: string, name = "Added") =>
+      send("POST", "/connections/added", { address, name });
     const input = (cid: string, given: Record<string, string>) =>
       send("POST", `/setups/${cid}/input`, { answers: given });
     const ended = async (cid: string) => {
@@ -140,9 +140,8 @@ function world(real?: AddedServiceAccess) {
       return state;
     };
     const connect = async (address: string, name: string) => {
-      const { cid } = (await add(address)).body;
+      const { cid } = (await add(address, name)).body;
       await input(cid, { key: "k1" });
-      await input(cid, { name });
       return ended(cid);
     };
     const connections = new RomeConnections({
@@ -242,16 +241,15 @@ it("shows nothing of a try and keeps nothing of one that ends without a connecti
   expect(rome.registry.all()).toEqual([]);
 });
 
-it("keeps a try running when another at the same address is started over", async () => {
+it("keeps a try running when one before it at the same address is cancelled", async () => {
   const w = world();
   const rome = await w.start();
   const first = (await rome.add(DOCS)).body;
-  const [kind] = rome.kinds();
-  const second = (await rome.send("POST", `/connections/${kind}/start`, { force: true })).body;
+  const cancelling = rome.send("POST", `/setups/${first.cid}/cancel`);
+  const second = (await rome.add(DOCS, "Docs")).body;
+  await cancelling;
   expect(second.cid).not.toBe(first.cid);
-  expect(await rome.ended(first.cid)).toEqual({ status: "cancelled" });
   await rome.input(second.cid, { key: "k1" });
-  await rome.input(second.cid, { name: "Docs" });
   expect(await rome.ended(second.cid)).toMatchObject({ status: "done" });
   expect(rome.connections.list()).toMatchObject([{ account: "Docs", state: "working" }]);
 });
@@ -286,7 +284,7 @@ it("gives another id when a service at another address holds the first", async (
 
 it.each([
   "",
-  "mcp.example.com",
+  "docs",
   "http://mcp.example.com/s3cret",
   "ftp://localhost/s3cret",
   "https://me:s3cret@mcp.example.com/",
@@ -300,6 +298,14 @@ it.each([
 });
 
 it.each([
+  "mcp.example.com/mcp",
+  "mcp.example.com:8443/mcp",
+])("takes %s without its https://", async (address) => {
+  const rome = await world().start();
+  expect((await rome.add(address)).status).toBe(200);
+});
+
+it.each([
   "http://localhost:8080/mcp",
   "http://127.0.0.1/mcp",
   "http://[::1]/mcp",
@@ -308,29 +314,29 @@ it.each([
   expect((await rome.add(address)).status).toBe(200);
 });
 
-it("asks for a name until it is one that no other service has", async () => {
-  const w = world();
-  const rome = await w.start();
+it("refuses a name that is none or that another service has, before it reaches the service", async () => {
+  const rome = await world().start();
   await rome.connect(WIKI, "Wiki");
-  const { cid } = (await rome.add(DOCS)).body;
-  const asked = await rome.input(cid, { key: "k1" });
-  expect(asked.body.state.form.fields).toMatchObject([{ name: "name", value: "Docs" }]);
   for (const name of ["", "  ", "x".repeat(41), "a\nb", "a\u200bb", "wIKI", "notion"]) {
-    const { state } = (await rome.input(cid, { name })).body;
-    expect([name, state.status, typeof state.error]).toEqual([name, "awaiting-input", "string"]);
+    const { status, body } = await rome.add(DOCS, name);
+    expect([name, status, typeof body.error]).toEqual([name, 400, "string"]);
   }
-  await rome.input(cid, { name: "文".repeat(40) });
-  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(rome.kinds()).toHaveLength(1);
+  expect(await rome.connect(DOCS, ` ${"文".repeat(40)} `)).toMatchObject({ status: "done" });
+  expect(rome.connections.list()).toMatchObject([{}, { account: "文".repeat(40) }]);
 });
 
-it("starts the name from the host when the service gives none", async () => {
+it("connects under the name given last, unless another service took it meanwhile", async () => {
   const rome = await world().start();
-  const { cid } = (await rome.add(WIKI)).body;
-  const asked = await rome.input(cid, { key: "k1" });
-  const { fields } = asked.body.state.form;
-  expect(fields).toMatchObject([{ value: "mcp.example.com" }]);
-  // Without a sign-in page there is no account to ask for.
-  expect(fields).toHaveLength(1);
+  const first = (await rome.add(DOCS, "Dosc")).body;
+  const again = (await rome.add(DOCS, "Docs")).body;
+  expect(again).toMatchObject({ cid: first.cid, reattached: true });
+  await rome.connect(WIKI, "docs");
+  await rome.input(first.cid, { key: "k1" });
+  expect(await rome.ended(first.cid)).toMatchObject({
+    status: "failed",
+    reason: "Another service is already named Docs. Choose another name.",
+  });
 });
 
 it("keeps the name and the account at a reconnect, and takes the new tools", async () => {
@@ -410,7 +416,8 @@ it("refuses a move to an address that is none or that another service has", asyn
   const { cid } = (await rome.send("POST", start, { address: WIKI })).body;
   await rome.connect(WIKI, "Wiki");
   await rome.input(cid, { key: "k2" });
-  const taken = "This address is already connected as Wiki.";
+  const taken =
+    "This URL is already connected as Wiki. Open Wiki in the list to change or reconnect it.";
   expect(await rome.ended(cid)).toEqual({ status: "failed", reason: taken });
   expect(await rome.send("POST", start, { address: WIKI })).toMatchObject({
     status: 409,
@@ -474,7 +481,7 @@ it("offers to add one only where its feature gate is on, and keeps those there a
   expect(w.called).toEqual([`search ${DOCS} k2`]);
 });
 
-it("asks for the account after a sign-in on the server's page, and keeps it at a reconnect", async () => {
+it("asks nothing after a sign-in on the server's page, and keeps the account at a reconnect", async () => {
   const server = await standInMcpServer({ signIn: "page" });
   try {
     const w = world({
@@ -483,7 +490,6 @@ it("asks for the account after a sign-in on the server's page, and keeps it at a
       adapterOf: remoteMcp,
     });
     const rome = await w.start();
-    const { cid } = (await rome.add(server.address)).body;
     const signInOnPage = async (setup: string) => {
       const { status, url } = await rome.ended(setup);
       expect(status).toBe("awaiting-redirect");
@@ -491,31 +497,12 @@ it("asks for the account after a sign-in on the server's page, and keeps it at a
       expect(back.body).toMatchObject({ matched: true, accepted: true });
       return rome.ended(setup);
     };
-    const { form } = await signInOnPage(cid);
-    const [name, account] = form.fields;
-    expect([name.name, account.name]).toEqual(["name", "account"]);
-    expect(account.value).toBe(name.value);
-
-    // A refused name keeps the account given with it.
-    const refused = (await rome.input(cid, { name: "notion", account: "yu@acme.example" })).body;
-    expect(refused.state.form.fields).toMatchObject([
-      { value: "notion" },
-      { value: "yu@acme.example" },
-    ]);
-    for (const wrong of ["", " ", "a\nb", "x".repeat(101)]) {
-      const { state } = (await rome.input(cid, { name: "Docs", account: wrong })).body;
-      expect([wrong, state.status, state.error]).toEqual([
-        wrong,
-        "awaiting-input",
-        expect.stringContaining("account"),
-      ]);
-    }
-    await rome.input(cid, { name: "Docs", account: " yu@acme.example " });
-    expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+    const { cid } = (await rome.add(server.address, "Docs")).body;
+    expect(await signInOnPage(cid)).toMatchObject({ status: "done" });
     const [{ id }] = w.rows();
-    const accounts = [{ service: id, account: "yu@acme.example", state: "working" }];
+    const accounts = [{ service: id, account: "Docs", state: "working" }];
     expect(rome.connections.list()).toEqual(accounts);
-    expect(await call(rome, id, "yu@acme.example")).toMatchObject({
+    expect(await call(rome, id, "Docs")).toMatchObject({
       content: [{ type: "text", text: "search ran" }],
     });
 
@@ -677,11 +664,9 @@ it("asks about a sign-in again while the service works, and signs in once it ref
       adapterOf: remoteMcp,
     });
     const rome = await w.start();
-    const { cid } = (await rome.add(server.address)).body;
+    const { cid } = (await rome.add(server.address, "Docs")).body;
     expect((await rome.ended(cid)).form.fields).toMatchObject([{ name: "sign_in" }]);
     await rome.input(cid, { sign_in: "no" });
-    expect((await rome.ended(cid)).form.fields).toMatchObject([{ name: "name" }]);
-    await rome.input(cid, { name: "Docs" });
     expect(await rome.ended(cid)).toMatchObject({ status: "done" });
     const [{ id }] = w.rows();
     const start = `/connections/${rome.registry.all()[0].id}/start`;
@@ -714,21 +699,30 @@ it("asks about a sign-in again while the service works, and signs in once it ref
   }
 });
 
-it("names the account as the service when the offered account is left as it is", async () => {
+it("says what the tools of a service do", async () => {
   const w = world({
     signIn: () =>
       Effect.succeed({
         credential: { material: {}, expiresAt: "never" as const },
-        tools: [],
-        reportedName: "Docs MCP",
-        onPage: true,
+        tools: [
+          {
+            name: "search",
+            description: "Search the docs (e.g. by title). Returns ids.",
+            inputSchema: {},
+          },
+          { name: "list_openIssues", inputSchema: {} },
+          { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
+        ],
       }),
     adapterOf: remoteMcp,
   });
   const rome = await w.start();
   const { cid } = (await rome.add(DOCS)).body;
-  await rome.ended(cid);
-  await rome.input(cid, { name: "公司文档", account: "Docs MCP" });
   expect(await rome.ended(cid)).toMatchObject({ status: "done" });
-  expect(rome.connections.list()).toMatchObject([{ account: "公司文档" }]);
+  const { kinds } = (await rome.send("GET", "/connections")).body;
+  expect(kinds.find((kind: { host?: string }) => kind.host).about.lines).toEqual([
+    "Search the docs (e.g. by title)",
+    "List open Issues",
+    "Archive",
+  ]);
 });

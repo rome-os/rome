@@ -1292,8 +1292,8 @@ const ENQUEUE_DRAIN_TIMEOUT_MS = 60_000;
 const TURN_STREAM_KEEPALIVE_INTERVAL_MS = 15_000;
 // The chat locations wait this long for Cloud's device list. Past it they
 // answer without devices, so a slow Cloud never holds back the projects.
-// `Devices.list()` waits 3 seconds for a device that hangs, once it has read Cloud's list.
-const LOCATIONS_DEVICE_LIST_BUDGET_MS = 5_000;
+// `Devices.list()` waits up to 4 seconds for a device that hangs, once it has read Cloud's list.
+const LOCATIONS_DEVICE_LIST_BUDGET_MS = 6_000;
 
 /** `promise`'s value, or null when it takes longer than `ms` or rejects. */
 function withinBudget<T>(promise: Promise<T>, ms: number): Promise<T | null> {

@@ -44,7 +44,6 @@ function renderDevices(load: () => unknown, start?: () => Response | Promise<Res
 it("lists devices independently of the settings request", async () => {
   renderDevices(() => ({
     connection: "online",
-    checkedAt: new Date().toISOString(),
     devices: [
       { id: "one", name: "MacBook", platform: "macos", status: "connected" },
       { id: "two", name: "Desktop", platform: "linux", status: "not_connected" },
@@ -59,7 +58,6 @@ it("lists devices independently of the settings request", async () => {
 it("shows a device that could not be checked as unknown", async () => {
   renderDevices(() => ({
     connection: "online",
-    checkedAt: new Date().toISOString(),
     devices: [
       { id: "one", name: "MacBook", platform: "macos", status: "connected" },
       { id: "two", name: "Desktop", platform: "linux", status: "unknown" },
@@ -72,10 +70,9 @@ it("drops the device list when a later read cannot reach the service", async () 
   let failed = false;
   const { poll } = renderDevices(() =>
     failed
-      ? { connection: "unavailable", checkedAt: new Date().toISOString(), devices: [] }
+      ? { connection: "unavailable", devices: [] }
       : {
           connection: "online",
-          checkedAt: new Date().toISOString(),
           devices: [{ id: "mac", name: "Mac", platform: "macos", status: "connected" }],
         },
   );
@@ -102,7 +99,6 @@ it("keeps the listed devices when a later read fails", async () => {
     if (failed) throw new Error("offline");
     return {
       connection: "online",
-      checkedAt: new Date().toISOString(),
       devices: [{ id: "mac", name: "Mac", platform: "macos", status: "connected" }],
     };
   });
@@ -119,7 +115,6 @@ it("keeps the listed devices when a later read fails", async () => {
 it("explains missing authorization instead of reporting zero devices", async () => {
   renderDevices(() => ({
     connection: "not_configured",
-    checkedAt: new Date().toISOString(),
     devices: [],
   }));
   expect(await screen.findByText("Not configured")).toBeTruthy();
@@ -131,10 +126,9 @@ it("drops the device list when the service stops and does not start it on its ow
     running
       ? {
           connection: "online",
-          checkedAt: new Date().toISOString(),
           devices: [{ id: "mac", name: "Mac", platform: "macos", status: "connected" }],
         }
-      : { connection: "not_running", checkedAt: new Date().toISOString(), devices: [] },
+      : { connection: "not_running", devices: [] },
   );
   expect(await screen.findByText("Mac")).toBeTruthy();
   running = false;
@@ -156,7 +150,6 @@ const ROME_NODE_DOCS_URL = "https://romeos.cc/docs/rome/rome-node";
 it("lists the platforms to link in the empty list, with the ones Rome lacks as coming soon", async () => {
   renderDevices(() => ({
     connection: "stopped",
-    checkedAt: new Date().toISOString(),
     devices: [],
   }));
   const setup = within(await screen.findByRole("region", { name: "Connect a device" }));
@@ -182,7 +175,6 @@ it("lists the platforms to link in the empty list, with the ones Rome lacks as c
 it("opens the platforms from Link device without asking the backend", async () => {
   renderDevices(() => ({
     connection: "online",
-    checkedAt: new Date().toISOString(),
     devices: [{ id: "mac", name: "MacBook", platform: "macos", status: "connected" }],
   }));
   const user = userEvent.setup();
@@ -224,7 +216,6 @@ it("starts only on explicit click and refreshes server truth after success", asy
   renderDevices(
     () => ({
       connection: running ? "stopped" : "not_running",
-      checkedAt: new Date().toISOString(),
       devices: [],
     }),
     start,
@@ -259,7 +250,6 @@ it.each([
   renderDevices(
     () => ({
       connection: "not_running",
-      checkedAt: new Date().toISOString(),
       devices: [],
     }),
     start,
@@ -274,7 +264,6 @@ it("localizes the service recovery and device setup in Chinese", async () => {
   try {
     renderDevices(() => ({
       connection: "not_running",
-      checkedAt: new Date().toISOString(),
       devices: [],
     }));
     const connection = within(await screen.findByRole("region", { name: "Rome 连接" }));
@@ -296,7 +285,6 @@ it("opens a device's page with the selected command from the URL", async () => {
       ? new Response(
           JSON.stringify({
             connection: "online",
-            checkedAt: new Date().toISOString(),
             devices: [{ id: "one", name: "MacBook", platform: "macos", status: "connected" }],
           }),
           { headers: { "Content-Type": "application/json" } },
@@ -322,7 +310,6 @@ it("steps back to the devices list on Escape, leaving Settings open", async () =
       ? new Response(
           JSON.stringify({
             connection: "online",
-            checkedAt: new Date().toISOString(),
             devices: [{ id: "one", name: "MacBook", platform: "macos", status: "connected" }],
           }),
           { headers: { "Content-Type": "application/json" } },
@@ -361,7 +348,6 @@ describe("managing a device from its page", () => {
         return new Response(
           JSON.stringify({
             connection: "online",
-            checkedAt: new Date().toISOString(),
             devices: [{ id: "one", name: "MacBook", platform: "macos", ...device }],
           }),
           { headers: { "Content-Type": "application/json" } },
@@ -439,7 +425,6 @@ describe("managing a device from its page", () => {
 describe("this device in the Mac app", () => {
   const online = () => ({
     connection: "online",
-    checkedAt: new Date().toISOString(),
     devices: [{ id: "this-mac", name: "RayBook", platform: "macos", status: "connected" }],
   });
 

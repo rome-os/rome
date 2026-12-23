@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { abilitiesOf } from "@rome-os/node-core";
+import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Result } from "effect";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -20,6 +21,7 @@ import {
 } from "../test/rome-node.js";
 import type { DeviceReport, Devices } from "./devices.js";
 import { createDevices } from "./index.js";
+import { failureOf } from "./outcomes.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 
 let node: TestRomeNode;
@@ -172,6 +174,88 @@ describe("a device of any kind", () => {
   });
 });
 
+describe("when Rome Node cannot be used", () => {
+  const broken = (error: Error) => {
+    const fail = () => Promise.reject(error);
+    return createDevices({
+      db: testDb.db,
+      turnOffSyncedData: () => {},
+      createClient: () => ({
+        ...node.createClient(),
+        run: fail,
+        runBinary: fail,
+        copy: fail,
+        listDevices: fail,
+        renameDevice: fail,
+        getConnectionStatus: async () => null,
+      }),
+    });
+  };
+
+  it.each([
+    [new CallerConfigurationError("not_configured", "private path"), "not linked to Rome Cloud"],
+    [new DaemonVersionError(), "has to be restarted"],
+    [new Error("private path"), "can start it in Settings › Devices"],
+  ])("a call says why, and the step that helps (%s)", async (error, words) => {
+    const phone = node.signIn();
+    report(phone);
+    devices = broken(error);
+    const unavailable = { reason: "unavailable", message: expect.stringContaining(words) };
+    for (const device of [phone.id, "not-listed"])
+      expect(await call(device)).toMatchObject({ _tag: "NotRun", ...unavailable });
+    expect(phone.received).toEqual([]);
+  });
+
+  it("does not blame Rome Node when Rome Cloud is out of reach", async () => {
+    node.cloud = "down";
+    expect(await call("not-listed")).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("the list of devices from Rome Cloud"),
+    });
+  });
+
+  it("says so for an app window too, whose errors the client answers", () => {
+    const at = { device: "Mac", tool: "computer.act" };
+    const words = (code: string, details: Record<string, unknown>) =>
+      failureOf({ code, message: "", kind: "unavailable", details }, at);
+    expect(words("not_configured", { code: "not_configured" })).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("not linked to Rome Cloud"),
+    });
+    expect(words("gateway_unavailable", { code: "daemon_version_mismatch" })).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("has to be restarted"),
+    });
+  });
+});
+
+describe("why an ability is off", () => {
+  const whyOf = async () => (await list())[0].abilities[0].offBecause;
+
+  it("stays as the device said it, after a restart too", async () => {
+    const phone = node.signIn();
+    for (const offBecause of ["not_allowed", "switched_off", undefined] as const) {
+      report(phone, [{ ...sketchpad, on: false, ...(offBecause ? { offBecause } : {}) }]);
+      start();
+      expect(await whyOf()).toBe(offBecause);
+      expect(await call(phone.id)).toMatchObject({ _tag: "NotRun", reason: "off" });
+    }
+    report(phone);
+    expect(await whyOf()).toBeUndefined();
+  });
+});
+
+describe("whether an ability reads the person's own data", () => {
+  it("is what the device last said, and absent when it does not say", async () => {
+    const phone = node.signIn();
+    for (const personal of [true, false, undefined]) {
+      report(phone, [{ ...sketchpad, ...(personal === undefined ? {} : { personal }) }]);
+      start();
+      expect((await list())[0].abilities[0].personal).toBe(personal);
+    }
+  });
+});
+
 describe("a call", () => {
   let phone: TestDevice;
   let other: TestDevice;
@@ -228,7 +312,13 @@ describe("a call", () => {
       reason: "off",
       message: "Sketchpad is off on this phone.",
     });
-    expect(phone.received).toHaveLength(2);
+    // Refused by its system after its last report.
+    phone.answer = () => new DeviceError("not_connected", "Turn it on in the Rome app.");
+    expect(await call(phone.id)).toMatchObject({
+      reason: "off",
+      message: expect.stringContaining("allows it in that device's own settings"),
+    });
+    expect(phone.received).toHaveLength(3);
   });
 
   it("says so when the device was removed from another place", async () => {
@@ -278,7 +368,9 @@ describe("a computer, which is asked", () => {
     const server = computer();
     await list();
     server.info = switchedOff;
-    expect(await list()).toMatchObject([{ abilities: [{ id: "commands_and_files", on: false }] }]);
+    expect(await list()).toMatchObject([
+      { abilities: [{ id: "commands_and_files", on: false, offBecause: "switched_off" }] },
+    ]);
     expect(tools()).toEqual([]);
     expect(await call(server.id, ls, "exec")).toMatchObject({ _tag: "NotRun", reason: "off" });
     expect(server.received).toEqual([]);
@@ -293,14 +385,22 @@ describe("a computer, which is asked", () => {
 
   it("offers app windows only where the system allows them", async () => {
     const actions = ["system.info", "exec", "computer.getApps", "computer.act"];
-    const window = (state: string, sessionApi = 8) => ({ id: "computer_use", state, sessionApi });
+    const window = (state: string, sessionApi = 8) => ({
+      id: "computer_use",
+      state,
+      sessionApi,
+      personal: true,
+    });
     const mac = computer({
       info: linux({ actions, capabilities: [window("needs_permission")] }),
     });
-    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
-      ["commands_and_files", true],
-      ["computer_use", false],
+    const why = async () => (await list())[0].abilities.map((each) => [each.id, each.offBecause]);
+    expect(await why()).toEqual([
+      ["commands_and_files", undefined],
+      ["computer_use", "not_allowed"],
     ]);
+    // It says so of its windows alone.
+    expect((await list())[0].abilities.map(({ personal }) => personal)).toEqual([undefined, true]);
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
     mac.info = linux({ actions, capabilities: [window("on")] });
     await list();
@@ -309,9 +409,11 @@ describe("a computer, which is asked", () => {
     expect(await call(mac.id, { session: "s", windowId: 1 }, "computer.act")).toMatchObject({
       _tag: "NoAnswer",
     });
+    mac.info = linux({ actions, capabilities: [window("not_set_up")] });
+    expect((await why())[1]).toEqual(["computer_use", "switched_off"]);
     // An older Mac app gives the same names other arguments.
     mac.info = linux({ actions, capabilities: [window("on", 5)] });
-    await list();
+    expect((await why())[1]).toEqual(["computer_use", undefined]);
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
   });
 
@@ -614,6 +716,13 @@ describe("the list", () => {
     const late = node.signIn();
     report(late);
     expect((await list()).map(({ id }) => id)).toEqual([phone.id, late.id]);
+  });
+
+  it("says who is online while another device does not answer", async () => {
+    node.signIn();
+    node.signIn({ silent: true });
+    const listed = await Effect.runPromise(devices.list());
+    expect(listed.map(({ online }) => online)).toEqual([true, undefined]);
   });
 
   it("says who is offline, and why an online device runs nothing", async () => {

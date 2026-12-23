@@ -3,7 +3,7 @@
 // Keeps no copy of it. Contract: docs/architecture/mail-collection.md.
 
 import type { Following } from "./following.js";
-import { MAIL_TOPICS } from "../connections/mail-watch.js";
+import { MAILBOXES } from "./new-mail.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { mailKey } from "../connections/mail-search.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
@@ -30,7 +30,8 @@ export async function collectMail(
   { connections, following }: MailCollectorDeps,
   event: Event,
 ): Promise<DeliveryAnswer> {
-  const kind = event.topic === MAIL_TOPICS.google ? "google" : "microsoft";
+  const kind = MAILBOXES.find(({ topic }) => topic === event.topic)?.kind;
+  if (!kind) return "rejected";
   const { messageId, emailAddress } = event.data;
   if (typeof messageId !== "string" || typeof emailAddress !== "string" || !emailAddress.trim())
     return "rejected";

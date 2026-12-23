@@ -13,7 +13,10 @@ function harness(answer: ActionResult) {
 
 describe("the Connector's GitHub actions", () => {
   it("pass a subscribe on to core and answer what it says", async () => {
-    const answer: ActionResult = { status: "ok", data: { target: "acme/widgets", hookId: 7 } };
+    const answer: ActionResult = {
+      status: "ok",
+      data: { target: "acme/widgets", events: ["push"] },
+    };
     const { runAction, subscribe } = harness(answer);
     const input = { repo: "acme/widgets", events: ["push"] };
     expect(await subscribe.execute(input)).toEqual(answer);

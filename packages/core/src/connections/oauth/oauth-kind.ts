@@ -26,6 +26,8 @@ export interface OAuthKind {
     access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
     /** For a service that posts its events to Rome. */
     posted: PostedEvents,
+    /** Rome Cloud's gateway for the provider, where it has one. */
+    gatewayUrl?: string,
   ): ServiceAdapter;
   /** Where it is reached (`ConnectionDescriptor.address`). */
   address: NonNullable<ConnectionDescriptor["address"]>;

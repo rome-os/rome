@@ -37,7 +37,12 @@ beforeEach(async () => {
   });
   const guardianOwn: DeviceToolDeps["guardianOwn"] = (turn) =>
     reachesGuardianOwn(turn, async () => null);
-  deps = { devices, actions: new DeviceActions(devices, guardianOwn), guardianOwn };
+  deps = {
+    devices,
+    romeNode: { state: async () => "online" },
+    actions: new DeviceActions(devices, guardianOwn, () => "Pad"),
+    guardianOwn,
+  };
   for (const tool of deviceTools) rome.actionRegistry.register(tool.action(deps));
   registerOlderDeviceActions(rome.actionRegistry, deps);
 });
@@ -93,6 +98,7 @@ describe.each(["system:read_devices", "core:device_describe"])("%s", (name) => {
     expect(answer).toEqual({
       status: "ok",
       data: {
+        deviceService: "online",
         askingDevice: { id: phone.id, connected: true },
         devices: [
           {
@@ -107,6 +113,7 @@ describe.each(["system:read_devices", "core:device_describe"])("%s", (name) => {
                 kind: "sketchpad",
                 title: "Sketchpad",
                 state: "working",
+                personal: "unknown",
                 operations: [
                   {
                     action: "device:sketch.draw",
@@ -154,6 +161,23 @@ it("says what to look at when Rome cannot tell which devices there are or are on
   });
 });
 
+it.each([
+  ["not_configured", "not linked to Rome Cloud"],
+  ["not_running", "Settings › Devices can start it"],
+  ["incompatible", "has to be restarted"],
+] as const)("says when Rome's device service is %s, beside the last known devices", async (state, words) => {
+  const phone = node.signIn();
+  report(phone);
+  deps.romeNode.state = async () => state;
+  expect(await call("system:read_devices")).toMatchObject({
+    data: {
+      deviceService: state,
+      note: expect.stringContaining(words),
+      devices: [{ deviceId: phone.id }],
+    },
+  });
+});
+
 describe.each([
   ["system:run_on_device", "arguments", "deviceId"],
   ["core:device_run", "args", "device"],
@@ -167,11 +191,11 @@ describe.each([
     for (const operation of ["sketch.draw", "device:sketch.draw"])
       expect(await call(name, { operation, [args]: { length: 3 }, [device]: pad.id })).toEqual({
         status: "ok",
-        data: { device: { id: pad.id }, result: { drawn: true } },
+        data: { device: { id: pad.id, name: "Pad" }, result: { drawn: true } },
       });
     pad.online = false;
-    expect(await errorOf(call(name, { operation: "sketch.draw", [device]: pad.id }))).toContain(
-      "offline",
+    expect(await errorOf(call(name, { operation: "sketch.draw", [device]: pad.id }))).toMatch(
+      /^offline: /,
     );
 
     expect(pad.received).toHaveLength(2);

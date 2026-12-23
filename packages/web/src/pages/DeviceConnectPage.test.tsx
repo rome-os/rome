@@ -69,6 +69,12 @@ describe("DeviceConnectPage", () => {
     ).toBe("/settings/devices");
   });
 
+  it("names the device's settings alone when its system refuses the capability", async () => {
+    renderAt("device", listing([{ ...phoneDevice, offBecause: "not_allowed" }]));
+    expect(await screen.findByText(/Allow it in that device's settings\./)).toBeTruthy();
+    expect(screen.queryByText(/open Rome/)).toBeNull();
+  });
+
   it("uses the device's words in the guardian's language", async () => {
     await i18n.changeLanguage("zh-CN");
     renderAt("device", listing([phoneDevice]));

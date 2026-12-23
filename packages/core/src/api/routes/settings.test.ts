@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as memory from "../../profile-memory.js";
 import { registerAgentNameAction } from "../../app-host/agent-name-action.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
-import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/mail-watches.js";
+import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/old-mail-watches.js";
 import { COMMIT_CREDIT_KEY } from "../../commit-credit/choices.js";
 import { Hono } from "hono";
 import { settingsRoutes } from "./settings.js";

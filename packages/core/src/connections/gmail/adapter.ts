@@ -1,28 +1,28 @@
 import { callerOf } from "../built-in-tool.js";
-import { followNothing, type ServiceAdapter } from "../service-adapter.js";
+import { NEW_MESSAGE, newMail } from "../mail-events.js";
+import type { PostedEvents } from "../posted-events.js";
+import type { ServiceAdapter } from "../service-adapter.js";
 import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
+import { gmailMail } from "./events.js";
 import { gmailPull } from "./pull.js";
 import { gmailTools } from "./tools.js";
-import { startGmailWatch } from "./watch.js";
 
 /** The token stays in Core: no app gets it, so no mail goes out unapproved. */
 export const gmail = (
   access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
+  posted: PostedEvents,
+  gatewayUrl?: string,
 ): ServiceAdapter => ({
   ...access,
   tools: () => gmailTools,
-  events: () => [],
+  events: () => [NEW_MESSAGE],
   pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
-  createClient(address, credential) {
+  createClient(address, credential, connectionId) {
     const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
     return {
       callTool: callerOf(gmailTools, mailbox),
       pull: gmailPull(mailbox),
-      watch: {
-        start: (ask) => startGmailWatch(mailbox, ask),
-        read: (path, query) => mailbox.read(path, query),
-      },
-      followEvents: followNothing,
+      followEvents: posted.follow("gmail", connectionId, newMail(gmailMail(mailbox, gatewayUrl))),
       close: mailbox.close,
     };
   },

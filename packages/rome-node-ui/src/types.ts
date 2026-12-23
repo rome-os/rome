@@ -7,10 +7,11 @@ export interface NodeDevice {
   /** `linux`, `darwin`, `win32`, or another platform name. Picks the icon. */
   platform?: string | null;
   status?: NodeDeviceStatus;
-  /** When the device last reached Rome Cloud, as an ISO time. Shown while it is not connected. */
-  lastUsedAt?: string | null;
-  /** The device's audit log. While unavailable, the device refuses remote actions. */
-  audit?: { state: "ok" | "unavailable"; message?: string };
+  /** When the device was last active, as an ISO time. Shown while it is not connected. */
+  lastSeenAt?: string;
+  /** Why the device runs nothing now, though it is connected. The one reason there is
+   * today is an audit log it cannot write, so the card says that in the page's language. */
+  problem?: string;
 }
 
 /**

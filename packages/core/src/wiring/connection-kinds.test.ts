@@ -43,6 +43,7 @@ import { chatRules, chatSettingsWake, type WakeMessage } from "../participation/
 function registerEveryKind(registry: ConnectionRegistry): void {
   registerBuiltinConnections(registry, {
     listAgents: () => [],
+    gatewayUrls: {},
     slackApp: {
       api: {},
       cloud: {},
@@ -117,6 +118,7 @@ describe("registerBuiltinConnections", () => {
     } as unknown as ConnectionRegistry;
     registerBuiltinConnections(registry, {
       listAgents: () => [],
+      gatewayUrls: {},
     } as unknown as BuiltinConnectionDeps);
 
     const expired = {

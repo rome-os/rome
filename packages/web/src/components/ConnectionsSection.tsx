@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
 import { StatusDot, StatusIndicator } from "@/lib/connection-status";
+import { isAddress } from "@/lib/service-address";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
 
@@ -44,7 +45,8 @@ const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
  * Search matches names, and also what a kind with no account does, which its
  * detail states.
  *
- * Add by URL closes the list where core offers it.
+ * Where core offers it, Add beside the search connects a service that is not
+ * listed, by its URL. A search that finds nothing offers it too.
  */
 export function ConnectionsSection({
   kinds,
@@ -82,7 +84,8 @@ export function ConnectionsSection({
   const selected = selectedRoute !== null ? resolveRoute(kinds, connections, selectedRoute) : null;
 
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLocaleLowerCase();
+  const searched = query.trim();
+  const needle = searched.toLocaleLowerCase();
   // What a kind does, as its detail lists it. The tile's tooltip shows the
   // first line; search reads every line.
   const bulletsOf = (kind: Kind): string[] => kind.about?.lines ?? [];
@@ -112,6 +115,10 @@ export function ConnectionsSection({
   const shown = kinds
     .filter((kind) => matches(kind, kind.accounts.length === 0))
     .sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
+  const addButton = useRef<HTMLButtonElement>(null);
+  // Add starts from what a search did not find.
+  const missed = shown.length === 0 ? searched : "";
+  const adds = isAddress(missed) ? { name: "", address: missed } : { name: missed, address: "" };
 
   // The tile the open pane belongs to: its kind's, for an account too.
   const paneTile = selected ? selected.kind.kind : null;
@@ -207,7 +214,7 @@ export function ConnectionsSection({
         >
           {kind.name}
         </span>
-        {kind.host ? (
+        {kind.host && !needsAttention(kind) ? (
           <span className="truncate text-aux text-muted-foreground">{kind.host}</span>
         ) : null}
         {needsAttention(kind) ? (
@@ -221,35 +228,6 @@ export function ConnectionsSection({
     );
   };
 
-  // Shown during a search too: a service no tile matches can be added here,
-  // and an attempt under way keeps its tile.
-  const addByUrlTile = (start: string) =>
-    tileSlot(
-      "add-by-url",
-      <div className={ACTION_TILE}>
-        <span className="flex min-w-0 flex-1 items-center gap-3">
-          <LinkMark />
-          <span className="truncate text-ui text-foreground">
-            {t("connections.addByUrl.title")}
-          </span>
-        </span>
-        <span className={TILE_ACTIONS}>
-          <TileConnect
-            service="add-by-url"
-            name={t("connections.addByUrl.title")}
-            start={start}
-            byAddress
-            // No list names a service before it connects, so nothing could
-            // finish an attempt this tile left behind.
-            cancelOnLeave
-            mark={<LinkMark />}
-            onRefresh={refreshInBackground}
-            onFlash={onFlash}
-          />
-        </span>
-      </div>,
-    );
-
   // A freshly added account is not listed until the lists refetch, so
   // refetch first and point the pane at it only once it is listed.
   // Otherwise the pane would close, then reopen by itself when a later poll
@@ -261,6 +239,17 @@ export function ConnectionsSection({
     const view = fresh && resolveRoute(fresh.kinds, fresh.connections, connectionId);
     if (!view) throw new Error(`Account ${connectionId} is not listed yet.`);
     if (from !== null && selectedRouteRef.current === from) select(viewRoute(view));
+  };
+
+  // A service just added opens at its page, which says what it lets the agent do.
+  const openAdded = async (connectionId: string | null) => {
+    const fresh = await onRefresh(true);
+    const view =
+      fresh && connectionId && resolveRoute(fresh.kinds, fresh.connections, connectionId);
+    if (!view || selectedRouteRef.current !== null) return;
+    // The search has served, and the whole list should be there to go back to.
+    setQuery("");
+    select(viewRoute(view));
   };
 
   return (
@@ -297,54 +286,87 @@ export function ConnectionsSection({
           <div ref={grids} hidden={paneTile !== null}>
             {/* The list runs past the dialog, so its search stays in reach. */}
             <div className="sticky top-0 z-20 bg-app-canvas pt-1 pb-4">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
-                  aria-hidden
-                />
-                <Input
-                  type="text"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    // Escape clears, but not mid-IME-composition, where it cancels
-                    // the candidate buffer instead.
-                    if (event.key === "Escape" && !isImeCompositionEvent(event)) setQuery("");
-                  }}
-                  placeholder={t("connections.search.placeholder")}
-                  aria-label={t("connections.search.placeholder")}
-                  className="pl-8 pr-8"
-                />
-                {query ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => setQuery("")}
-                    aria-label={t("connections.search.clear")}
-                    title={t("connections.search.clear")}
-                    className="absolute inset-y-0 right-2 my-auto text-subtle-foreground hover:bg-surface-muted hover:text-foreground dark:hover:bg-surface-muted"
-                  >
-                    <X className="size-3.5" aria-hidden />
-                  </Button>
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
+                    aria-hidden
+                  />
+                  <Input
+                    type="text"
+                    // A URL pasted here can hold a key, so the browser is asked not to
+                    // remember it.
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      // Escape clears, but not mid-IME-composition, where it cancels
+                      // the candidate buffer instead.
+                      if (event.key === "Escape" && !isImeCompositionEvent(event)) setQuery("");
+                    }}
+                    placeholder={t("connections.search.placeholder")}
+                    aria-label={t("connections.search.placeholder")}
+                    className="pl-8 pr-8"
+                  />
+                  {query ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() => setQuery("")}
+                      aria-label={t("connections.search.clear")}
+                      title={t("connections.search.clear")}
+                      className="absolute inset-y-0 right-2 my-auto text-subtle-foreground hover:bg-surface-muted hover:text-foreground dark:hover:bg-surface-muted"
+                    >
+                      <X className="size-3.5" aria-hidden />
+                    </Button>
+                  ) : null}
+                </div>
+                {addByUrl ? (
+                  <TileConnect
+                    service="add-by-url"
+                    name={t("connections.addByUrl.title")}
+                    start={addByUrl.start}
+                    adds={adds}
+                    buttonRef={addButton}
+                    // No list names a service before it connects, so nothing could
+                    // finish an attempt this button left behind.
+                    cancelOnLeave
+                    mark={<LinkMark />}
+                    onConnected={(id) => void openAdded(id)}
+                    onRefresh={refreshInBackground}
+                    onFlash={onFlash}
+                  />
                 ) : null}
               </div>
             </div>
-            {shown.length === 0 ? (
-              <p className="rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui text-muted-foreground">
-                {t("connections.search.noMatch.all", { query: query.trim() })}
-              </p>
-            ) : null}
-            {shown.length > 0 || addByUrl ? (
+            {shown.length > 0 ? (
               <ListCollection
                 role="region"
                 aria-label={t("tabs.Connections")}
                 className={TILE_GRID}
               >
                 {shown.map(renderTile)}
-                {addByUrl ? addByUrlTile(addByUrl.start) : null}
               </ListCollection>
-            ) : null}
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 text-ui text-foreground">
+                <p className="wrap-anywhere">
+                  {t("connections.search.noMatch.all", { query: searched })}
+                </p>
+                {addByUrl ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => addButton.current?.click()}
+                  >
+                    {t("connections.search.noMatch.add")}
+                  </Button>
+                ) : null}
+              </div>
+            )}
           </div>
         )}
 

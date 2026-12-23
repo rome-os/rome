@@ -10,7 +10,7 @@ import { disconnectAccount } from "@/lib/connections-api";
 
 /** What a guardian loses when an account is disconnected, which the confirm
  *  states before it disconnects. */
-export type DisconnectCost = "chats" | "mail" | "access";
+export type DisconnectCost = "chats" | "mail" | "access" | "address";
 
 /** Kinds whose account is a mailbox. */
 const MAIL_KINDS = new Set(["google", "microsoft"]);
@@ -31,6 +31,7 @@ const COST_KEYS: Record<DisconnectCost, string> = {
   chats: "channels.disconnectConfirmBody",
   mail: "channels.disconnectConfirmBodyMail",
   access: "channels.disconnectConfirmBodyAccess",
+  address: "connections.addByUrl.disconnectBody",
 };
 
 /**

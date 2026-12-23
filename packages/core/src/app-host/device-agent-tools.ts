@@ -5,7 +5,7 @@
 // (`connect_service`). How a tool is declared:
 // docs/concepts/actions.md#core-agent-tools.
 
-import { deviceRenameSchema } from "@rome/api-types/devices";
+import { type DeviceServiceState, deviceRenameSchema } from "@rome/api-types/devices";
 import { Effect, Result } from "effect";
 import { z } from "zod";
 import {
@@ -24,8 +24,10 @@ import type { DeviceActions } from "./device-actions.js";
 
 export interface DeviceToolDeps {
   devices: Pick<Devices, "list" | "tools" | "rename" | "remove">;
+  /** Rome Node itself, which is about no device. */
+  romeNode: { state(): Promise<DeviceServiceState> };
   /** Runs a device's tool, for the older names of it. */
-  actions: Pick<DeviceActions, "call">;
+  actions: Pick<DeviceActions, "call" | "called">;
   /** Whether a turn may reach the guardian's devices. */
   guardianOwn: GuardianOwnGate;
 }
@@ -44,18 +46,22 @@ const deviceId = z.string().describe("The device's id, from system:read_devices.
 export const readDevices = agentTool({
   name: READ_DEVICES,
   guardianOnly: (deps) => deps.guardianOwn,
-  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
+  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them, and whether they read the person's own data. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
   sideEffects: "read-only",
   input: z.object({}),
-  run: (_input, { deps, turn }) => describeDevices(deps.devices, turn),
+  run: (_input, { deps, turn }) => describeDevices(deps, turn),
 });
 
-async function describeDevices(devices: Pick<Devices, "list" | "tools">, turn: ToolTurn) {
-  const listed = await Effect.runPromise(devices.list());
+async function describeDevices({ devices, romeNode }: DeviceToolDeps, turn: ToolTurn) {
+  const [listed, service] = await Promise.all([
+    Effect.runPromise(devices.list()),
+    romeNode.state(),
+  ]);
   const tools = Effect.runSync(devices.tools());
   const asking = askingDeviceOf(turn.channelContext);
-  const note = noteOn(listed);
+  const note = noteOn(listed, service);
   return {
+    deviceService: service,
     ...(note ? { note } : {}),
     // Named even when it reports nothing, so that the agent does not reach for
     // another device in its place.
@@ -81,16 +87,18 @@ async function describeDevices(devices: Pick<Devices, "list" | "tools">, turn: T
 }
 
 function capabilityOf(
-  { id: kind, title, on }: Ability,
+  { id: kind, title, on, offBecause, personal }: Ability,
   device: { id: string; name: string },
   tools: readonly DeviceTool[],
 ) {
   const state = on ? "working" : "off";
-  const next = connectStep({ kind, title, device, state });
+  const next = connectStep({ kind, title, device, state, offBecause });
   return {
     kind,
     title,
     state,
+    ...(offBecause ? { offBecause } : {}),
+    personal: personal ?? "unknown",
     ...(next ? { next } : {}),
     operations: tools.flatMap((tool) => {
       const here = tool.devices.find((each) => each.device === device.id);
@@ -108,8 +116,32 @@ function capabilityOf(
   };
 }
 
+/** Why the list may be old and no device can be reached, by the state of Rome
+ *  Node, with the step that helps. */
+const SERVICE_NOTES: Partial<Record<DeviceServiceState, string>> = {
+  not_configured:
+    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud, so Rome reaches no device. The guardian links it with Reconnect in Settings › Advanced › Diagnosis.",
+  not_running:
+    "Rome's device service is not running, so Rome cannot tell which devices are online. Settings › Devices can start it.",
+  incompatible:
+    "Another version of Rome's device service is still running, so Rome reaches no device. It has to be restarted: Settings › Devices says how.",
+  revoked:
+    "This Rome was removed from the Rome Cloud account, so it reaches no device. The guardian links it again with Reconnect in Settings › Advanced › Diagnosis.",
+  superseded:
+    "Another Rome took over this one's connection to Rome Cloud, so it reaches no device. Settings › Devices shows the state.",
+  retrying:
+    "Rome's device service has lost its connection to Rome Cloud and connects again by itself. Until then Rome reaches no device.",
+  unavailable:
+    "Rome's device service runs but cannot read the account's devices from Rome Cloud now. It tries again by itself.",
+};
+
 /** What to tell the guardian when the list does not speak for itself. */
-function noteOn(listed: readonly { online?: boolean }[]): string | undefined {
+function noteOn(
+  listed: readonly { online?: boolean }[],
+  service: DeviceServiceState,
+): string | undefined {
+  const broken = SERVICE_NOTES[service];
+  if (broken) return broken;
   if (listed.length === 0)
     return "No device is known. Either none is signed in to the account, or Rome could not read the list now: Settings › Devices says which.";
   if (listed.every(({ online }) => online === undefined))
@@ -154,10 +186,11 @@ async function runOlder(
   actions: DeviceToolDeps["actions"],
   older: { name: string; slot: string },
   { tool, device, args }: { tool: string; device?: string; args: Record<string, unknown> },
-): Promise<{ device: { id: string }; result: unknown } | { error: string }> {
+): Promise<{ device: { id: string; name?: string }; result: unknown } | { error: string }> {
   const name = tool.replace(/^device:/, "");
   const answer = await actions.call(name, device || undefined, args);
-  if (answer.status === "ok" && device) return { device: { id: device }, result: answer.data };
+  if (answer.status === "ok" && device)
+    return { device: actions.called(device), result: answer.data };
   const error = answer.status === "error" ? answer.error : `${name} did not run.`;
   return {
     error: device
@@ -248,7 +281,7 @@ export function registerOlderDeviceActions(
     execute: async () => {
       const turn = runningTurn();
       if (!(await deps.guardianOwn(turn))) return { status: "error", error: GUARDIAN_OWN_REFUSED };
-      return { status: "ok", data: await describeDevices(deps.devices, turn) };
+      return { status: "ok", data: await describeDevices(deps, turn) };
     },
   });
   registry.register({
