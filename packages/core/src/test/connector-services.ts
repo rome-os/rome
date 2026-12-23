@@ -2,6 +2,7 @@
 // need to know of it. A service that moves here adds its own entry.
 
 import { GITHUB_CASES } from "../connections/github/test-case.js";
+import { discordAppCase } from "../connections/kinds/discord-app/test-case.js";
 import { feishuCase } from "../connections/kinds/feishu/test-case.js";
 import { notionCase } from "../connections/notion/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
@@ -47,6 +48,7 @@ export interface ServiceCase {
 
 export const SERVICE_CASES: readonly ServiceCase[] = [
   shopifyCase,
+  discordAppCase,
   feishuCase,
   notionCase,
   ...GITHUB_CASES,
