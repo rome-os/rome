@@ -106,6 +106,7 @@ const CALLER_GATED_CALLS = new Set([
   "channels.query",
   "channels.chats",
   "channels.send",
+  "connectionTool.execute",
   "notify.send",
   "session.continue",
   "routines.create",

@@ -100,7 +100,7 @@ export function actionTools(
     {
       name: "execute_action",
       description:
-        "Execute one available action with object arguments in json_args. For a connected service's action, account says which account it runs on.",
+        "Execute one available action with object arguments in json_args. For the action of a connected service or a device, account says which account or device it runs on.",
       inputSchema: {
         type: "object",
         properties: {
@@ -113,7 +113,7 @@ export function actionTools(
           account: {
             type: "string",
             description:
-              "Only for the action of a connected service: the account to run it on, as the action's description lists it. May be left out while the service has one account. Never put it in json_args, which go to the service as they are.",
+              "Only for the action of a connected service or a device: the account to run it on, as the action's description lists it, or the device's id for a `device:` action. May be left out while a service has one account, never for a device. Never put it in json_args, which go to the service or device as they are.",
           },
         },
         required: ["action_name", "json_args"],

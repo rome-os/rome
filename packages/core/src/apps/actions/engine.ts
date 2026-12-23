@@ -198,7 +198,8 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
 
 export interface ActionRunContext {
   initiator?: string;
-  /** The account a connected service's tool runs on, beside its arguments. For
+  /** The account a connected service's tool runs on, or the id of the device a
+   *  device's tool runs on, beside its arguments. For
    *  the call that names it alone, and never inherited by nested calls. */
   account?: string;
   /** The authenticated session identity accountable for this chain. Root calls

@@ -77,6 +77,18 @@ describe("listActions", () => {
       "Shopify, account: acme.myshopify.com | b.myshopify.com. 2 actions. search_actions with ^shop: lists them.",
     );
   });
+
+  it("says what the turn should know of the accounts, in the list and on the action", () => {
+    const connectedService = {
+      service: "device",
+      label: "Devices",
+      accounts: [{ account: "dev-1", inputSchema: {} }],
+      note: "The guardian writes from the device dev-1.",
+    };
+    const tool = action({ name: "device:draw", description: "Draws.", connectedService });
+    expect(listActions([tool])[0].description).toMatch(/lists them\. The guardian writes from/);
+    expect(describeAction(tool).description).toBe(`Draws. ${connectedService.note}`);
+  });
 });
 
 describe("searchActions", () => {

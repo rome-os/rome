@@ -53,8 +53,11 @@ import {
 export interface RomeToolPortsDeps {
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
-  /** The connected service whose tool action `name` is. */
-  connectedServiceOf?: (name: string) => AgentAction["connectedService"];
+  /** The connected service whose tool action `name` is, as the turn in `thread` reads it. */
+  connectedServiceOf?: (
+    name: string,
+    thread: ThreadContext | undefined,
+  ) => AgentAction["connectedService"];
   /** App-declared event sources: an event `defer` subscribes through them.
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
@@ -149,7 +152,10 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   const actions: AgentActions = {
     list: (turn) =>
       permittedActions(turn).map((action) => {
-        const connectedService = deps.connectedServiceOf?.(action.config.name);
+        const connectedService = deps.connectedServiceOf?.(
+          action.config.name,
+          turn.threadContext(),
+        );
         return { ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) };
       }),
     find: (turn, name) => {
