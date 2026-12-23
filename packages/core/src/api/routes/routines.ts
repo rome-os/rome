@@ -153,7 +153,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     // the account its draft has.
     const account =
       body.account ??
-      (madeIn && body.key && body.actionName && serviceOf(body.actionName)
+      (madeIn && body.key
         ? draftAccount(await deps.webchatRepo.getMessages(madeIn), body.key)
         : undefined);
 
