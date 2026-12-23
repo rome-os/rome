@@ -132,7 +132,7 @@ export function registerBuiltinConnections(
           if (!credential) {
             throw new Error("OAuth redemption produced no usable credential for the grant ledger.");
           }
-          const profile = grantProfileFromBundle(
+          const profile = await grantProfileFromBundle(
             redeemed.provider,
             redeemed.tokens,
             redeemed.profile ?? {},

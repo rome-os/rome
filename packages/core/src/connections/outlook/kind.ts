@@ -1,6 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import { OUTLOOK_ADDRESS } from "./api.js";
+import { Mailbox, OUTLOOK_ADDRESS, outlookSenderAddress } from "./api.js";
 import { outlook } from "./service.js";
 
 /** Microsoft's grant profile: OIDC identity from the ID token. Like Google,
@@ -14,6 +15,23 @@ const schema = z
     scopes: scopesField,
   })
   .strict();
+
+/** Microsoft's sign-in gives some work accounts no email, and two of them could
+ *  then show the same name. A call names its account by what it shows, so the
+ *  mailbox's own address is asked for. */
+const withAddress = Effect.fnUntraced(function* (raw: unknown, accessToken: string) {
+  const account = raw as { email?: unknown } | null;
+  if (account?.email) return raw;
+  const me = yield* new Mailbox(OUTLOOK_ADDRESS, accessToken)
+    .read("/v1.0/me")
+    .pipe(Effect.orElseSucceed(() => null));
+  const email = me?.status === 200 ? outlookSenderAddress(me.data) : null;
+  if (!email)
+    return yield* Effect.fail(
+      new Error("Microsoft did not say which address this mailbox has. Connect Outlook again."),
+    );
+  return { ...account, email };
+});
 
 /** An old call that depended on the mailbox named its connection, which only ever
  *  reaches one account, whichever of its addresses `from` gave. Without one the
@@ -35,6 +53,7 @@ export const outlookKind: OAuthKind = {
     email: profile.email,
     avatarUrl: undefined,
   })),
+  complete: withAddress,
   service: outlook,
   address: OUTLOOK_ADDRESS,
   oldCalls: {

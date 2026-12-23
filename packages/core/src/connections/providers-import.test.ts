@@ -90,8 +90,8 @@ describe("credentialFromBundle", () => {
 });
 
 describe("grantProfileFromBundle", () => {
-  it("github: identity fields + scopes", () => {
-    const profile = grantProfileFromBundle(
+  it("github: identity fields + scopes", async () => {
+    const profile = await grantProfileFromBundle(
       "github",
       { accessToken: "gho", scope: ["repo", "read:user"] },
       {
@@ -112,7 +112,7 @@ describe("grantProfileFromBundle", () => {
     });
   });
 
-  it("shopify: the store's identity lands on the profile; the refresh token stays material", () => {
+  it("shopify: the store's identity lands on the profile; the refresh token stays material", async () => {
     const bundle: OAuthTokenBundle = {
       accessToken: "shpat_live",
       refreshToken: "shprt_live",
@@ -120,7 +120,7 @@ describe("grantProfileFromBundle", () => {
       scope: ["read_products"],
       raw: { shop: "acme.myshopify.com" },
     };
-    const profile = grantProfileFromBundle("shopify", bundle, {
+    const profile = await grantProfileFromBundle("shopify", bundle, {
       subject: "acme.myshopify.com",
       login: "acme.myshopify.com",
       displayName: "Acme Goods",
@@ -144,25 +144,25 @@ describe("grantProfileFromBundle", () => {
     });
   });
 
-  it("shopify: fails the grant when Rome Cloud doesn't name the store's domain", () => {
+  it("shopify: fails the grant when Rome Cloud doesn't name the store's domain", async () => {
     const bundle: OAuthTokenBundle = { accessToken: "shpat_live", raw: {} };
-    expect(() => grantProfileFromBundle("shopify", bundle, { displayName: "Acme" })).toThrow(
-      /myshopify\.com/,
-    );
-    expect(() => grantProfileFromBundle("shopify", bundle, { login: "acme.example.com" })).toThrow(
-      /myshopify\.com/,
-    );
+    await expect(
+      grantProfileFromBundle("shopify", bundle, { displayName: "Acme" }),
+    ).rejects.toThrow(/myshopify\.com/);
+    await expect(
+      grantProfileFromBundle("shopify", bundle, { login: "acme.example.com" }),
+    ).rejects.toThrow(/myshopify\.com/);
   });
 
-  it("omits empty identity fields and empty scopes — sparse but typed", () => {
-    expect(grantProfileFromBundle("github", { accessToken: "gho" }, {})).toEqual({});
+  it("omits empty identity fields and empty scopes — sparse but typed", async () => {
+    expect(await grantProfileFromBundle("github", { accessToken: "gho" }, {})).toEqual({});
     expect(
-      grantProfileFromBundle("github", { accessToken: "gho" }, { login: "", email: null }),
+      await grantProfileFromBundle("github", { accessToken: "gho" }, { login: "", email: null }),
     ).toEqual({});
   });
 
-  it("carries only the OAuth profile keys — no handoff metadata bag reaches the ledger", () => {
-    const profile = grantProfileFromBundle(
+  it("carries only the OAuth profile keys — no handoff metadata bag reaches the ledger", async () => {
+    const profile = await grantProfileFromBundle(
       "google",
       { accessToken: "ya29", scope: ["email"] },
       { email: "u@g.com" },
@@ -170,11 +170,13 @@ describe("grantProfileFromBundle", () => {
     expect(Object.keys(profile).sort()).toEqual(["email", "scopes"]);
   });
 
-  it("rejects a raw payload whose values fail the service schema — nothing is coerced", () => {
-    expect(() => grantProfileFromBundle("github", { accessToken: "gho" }, { login: 42 })).toThrow();
-    expect(() =>
+  it("rejects a raw payload whose values fail the service schema — nothing is coerced", async () => {
+    await expect(
+      grantProfileFromBundle("github", { accessToken: "gho" }, { login: 42 }),
+    ).rejects.toThrow();
+    await expect(
       grantProfileFromBundle("google", { accessToken: "ya29" }, { displayName: ["a"] }),
-    ).toThrow();
+    ).rejects.toThrow();
   });
 });
 
