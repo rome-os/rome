@@ -229,7 +229,8 @@ describe.each(
     const args = { ...call.args, __triggerPayload: { at: "now" } };
     const action = connected.actions.get(`${name}:${call.tool}`)!;
     expect(await action.execute(args, {} as never)).toMatchObject({ status: "ok" });
-    const byService = { service: platform, ...call, __triggerPayload: { at: "now" } };
+    const { tool, args: own } = call;
+    const byService = { service: platform, tool, args: own, __triggerPayload: { at: "now" } };
     expect(
       await connected.actions.get(ACCOUNT_TOOL_ACTION)!.execute(byService, {} as never),
     ).toMatchObject({ status: "ok" });

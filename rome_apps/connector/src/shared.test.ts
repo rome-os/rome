@@ -389,7 +389,7 @@ describe("romeManagedToolExecuteHint", () => {
       "send it with the connected account's own send tool, such as gmail:send",
     );
     expect(romeManagedToolExecuteHint("gmail")).toContain('{"kind":"google"}');
-    expect(romeManagedToolExecuteHint("outlook")).toContain("send it with core:outlook_send");
+    expect(romeManagedToolExecuteHint("outlook")).toContain("such as outlook:send");
     expect(romeManagedToolExecuteHint("github")).not.toContain("send it with");
   });
 });

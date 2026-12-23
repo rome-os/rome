@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import { hasScope } from "./actions.js";
-import { createOutlookActor } from "./api.js";
+import { outlook } from "./service.js";
 
 /** Microsoft's grant profile: OIDC identity from the ID token. Like Google,
  *  no handle; Microsoft serves no avatar URL. */
@@ -15,6 +14,15 @@ const schema = z
   })
   .strict();
 
+/** The old calls named a connection, said again in `from` whose it was, and might
+ *  name Graph's own host. */
+const to =
+  (tool: string) =>
+  ({ connectionId: _connection, from: _from, host: _host, ...args }: Record<string, unknown>) => ({
+    tool,
+    args,
+  });
+
 export const outlookKind: OAuthKind = {
   grant: "user",
   profile: accountProfile(schema, (profile) => ({
@@ -23,8 +31,9 @@ export const outlookKind: OAuthKind = {
     email: profile.email,
     avatarUrl: undefined,
   })),
-  actor: {
-    build: createOutlookActor,
-    pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
+  service: outlook,
+  oldCalls: {
+    "core:outlook_read": to("read"),
+    "core:outlook_send": to("send"),
   },
 };

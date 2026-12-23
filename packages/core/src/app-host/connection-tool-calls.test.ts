@@ -11,11 +11,7 @@ import {
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
 import type { ActionResult } from "../apps/actions/types.js";
 import { callAction } from "../apps/actions/call-action.js";
-import {
-  OUTLOOK_READ_ACTION,
-  OUTLOOK_SEND_ACTION,
-  OUTLOOK_TOOLS,
-} from "../connections/outlook/actions.js";
+import { mailAccount } from "../connections/mail-test-account.js";
 import {
   NOTION_CALL_ACTION,
   NOTION_TOOLS,
@@ -88,19 +84,6 @@ async function setup() {
   const mainActions = new ActionRegistryImpl();
   registerConnectionTools(
     mainActions,
-    OUTLOOK_TOOLS,
-    {
-      find: () =>
-        connected ? [{ id: "microsoft-1", state: () => "working", act: { invoke } }] : [],
-      grantOf: async () => ({ profile: { scopes: ["User.Read", "Mail.Read", "Mail.Send"] } }),
-    } as unknown as ConnectionRegistry,
-    {
-      claimApproval: (id, action, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
-    },
-  );
-  registerConnectionTools(
-    mainActions,
     NOTION_TOOLS,
     {
       find: () => (connected ? [{ id: "notion-1", state: () => "working", act: { invoke } }] : []),
@@ -110,16 +93,33 @@ async function setup() {
         rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
     },
   );
+  const mail = await mailAccount(
+    "microsoft",
+    ["User.Read", "Mail.Read", "Mail.Send"],
+    (id, action, argsHash) => rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
+  );
+  cleanup.push(mail.close, () => rs.unstubAllGlobals());
+  const sent: string[] = [];
+  rs.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (!url.pathname.endsWith("/sendMail")) return Response.json({ mail: "guardian@example.com" });
+    sent.push(JSON.parse(String(init.body)).message.subject);
+    return new Response(null, { status: 202 });
+  });
   const worker = peers(
-    new WorkerRpcServer({} as WorkerRpcServices, connectionToolWorkerCalls(mainActions)),
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(mainActions, mail.connectors),
+    ),
   );
-  rome = await createTestRome();
-  registerConnectionToolProxies(rome.actionRegistry, (method, params) =>
-    worker.call<unknown, ActionResult>(method, params),
-  );
+  const call = (method: string, params: unknown) =>
+    worker.call<unknown, ActionResult>(method, params);
+  rome = await createTestRome({ engine: { findAction: (name) => findConnectorTool(name, call) } });
+  registerConnectionToolProxies(rome.actionRegistry, call);
 
   return {
     invoke,
+    /** The subjects of the mails that went out. */
+    sent,
     worker,
     setConnected: (value: boolean) => {
       connected = value;
@@ -127,9 +127,8 @@ async function setup() {
   };
 }
 
+const SEND = "outlook:send";
 const approvedMessage = {
-  connectionId: "microsoft-1",
-  from: "guardian@example.com",
   to: ["friend@example.com"],
   subject: "Approved",
   body: "Exact approved body",
@@ -145,14 +144,14 @@ const workflowConfig = {
 };
 
 it("approving only B never sends rejected A from the same replay snapshot", async () => {
-  const { invoke } = await setup();
+  const { sent } = await setup();
   const first = { ...approvedMessage, subject: "Rejected A", to: ["unapproved@example.com"] };
   const second = { ...approvedMessage, subject: "Approved B" };
   rome.actionRegistry.register({
     config: workflowConfig,
     execute: async () => {
-      await callAction(OUTLOOK_SEND_ACTION, first);
-      return callAction(OUTLOOK_SEND_ACTION, second);
+      await callAction(SEND, first);
+      return callAction(SEND, second);
     },
   });
   expect(await rome.actionEngine.run(workflowConfig.name, {})).toMatchObject({
@@ -170,8 +169,7 @@ it("approving only B never sends rejected A from the same replay snapshot", asyn
   await rome.approvalHandler.onApproved(b.id);
   // B's card authorizes B's exact effect independently. The rejected A entry
   // is refused, never sent, and does not consume or duplicate B's approval.
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "send", input: second });
+  expect(sent).toEqual(["Approved B"]);
   expect(
     (await rome.repos.approvals.list("pending")).find(
       (row) => (row.payload as { args: typeof second }).args.subject === second.subject,
@@ -180,14 +178,14 @@ it("approving only B never sends rejected A from the same replay snapshot", asyn
 });
 
 it("one approval sends once when two identical nested calls replay concurrently", async () => {
-  const { invoke } = await setup();
+  const { sent } = await setup();
   rome.actionRegistry.register({
     config: workflowConfig,
     execute: async () => ({
       status: "ok",
       data: await Promise.all([
-        callAction(OUTLOOK_SEND_ACTION, approvedMessage),
-        callAction(OUTLOOK_SEND_ACTION, approvedMessage),
+        callAction(SEND, approvedMessage),
+        callAction(SEND, approvedMessage),
       ]),
     }),
   });
@@ -198,26 +196,26 @@ it("one approval sends once when two identical nested calls replay concurrently"
   expect(pending).toHaveLength(2);
   await rome.repos.approvals.resolvePending(pending[0].id, "approve", "guardian");
   await rome.approvalHandler.onApproved(pending[0].id);
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(1);
 });
 
 it("forging the native IPC caller does not replace an exact, resolved, unused main-side approval", async () => {
-  const { invoke, worker } = await setup();
+  const { sent, worker } = await setup();
   const id = await rome.repos.approvals.create({
     type: "action_execution",
     requestedBy: "test",
     description: "fake approval",
-    payload: { actionName: OUTLOOK_SEND_ACTION, args: approvedMessage },
+    payload: { actionName: SEND, args: approvedMessage },
   });
   const forged = (approvalId: string, args: Record<string, unknown>) =>
     actionExecutionContext.run(
       {
-        actionName: OUTLOOK_SEND_ACTION,
+        actionName: SEND,
         executionId: "forged",
         rootExecutionId: "forged",
         initiator: `approval:${approvalId}`,
       },
-      () => worker.call("connectionTool.execute", { name: OUTLOOK_SEND_ACTION, args, approvalId }),
+      () => worker.call("connectionTool.execute", { name: SEND, args, approvalId }),
     );
   expect(await forged("missing", approvedMessage)).toMatchObject({ status: "error" });
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
@@ -234,24 +232,22 @@ it("forging the native IPC caller does not replace an exact, resolved, unused ma
   expect(await forged(id, { ...approvedMessage, body: "Unapproved replacement" })).toMatchObject({
     status: "error",
   });
-  expect(invoke).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "ok" });
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(1);
 });
 
 it("carries Outlook reads and approved sends over the same IPC boundary", async () => {
-  const { invoke, worker } = await setup();
-  expect(rome.actionRegistry.get(OUTLOOK_SEND_ACTION)!.config.requiresApproval).toBe(true);
-  expect(await rome.actionEngine.run(OUTLOOK_READ_ACTION, { path: "/v1.0/me" })).toMatchObject({
+  const { sent, worker } = await setup();
+  expect(await rome.actionEngine.run("outlook:read", { path: "/v1.0/me" })).toMatchObject({
     status: "ok",
-    data: { connectionId: "microsoft-1" },
+    data: { status: 200 },
   });
-  invoke.mockClear();
   const message = approvedMessage;
   rome.actionRegistry.register({
     config: workflowConfig,
-    execute: () => callAction(OUTLOOK_SEND_ACTION, message),
+    execute: () => callAction(SEND, message),
   });
   const pending = await rome.actionEngine.run(
     workflowConfig.name,
@@ -259,16 +255,15 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
     { initiator: "routine:test" },
   );
   if (pending.status !== "pending_approval") throw new Error("Expected approval");
-  expect(invoke).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
   await rome.repos.approvals.resolvePending(pending.approval.approvalId, "approve", "guardian");
   await rome.approvalHandler.onApproved(pending.approval.approvalId);
   await rome.approvalHandler.onApproved(pending.approval.approvalId);
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "send", input: message });
-  expect(
-    await worker.call("connectionTool.execute", { name: OUTLOOK_SEND_ACTION, args: message }),
-  ).toMatchObject({ status: "error" });
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(1);
+  expect(await worker.call("connectionTool.execute", { name: SEND, args: message })).toMatchObject({
+    status: "error",
+  });
+  expect(sent).toHaveLength(1);
 });
 
 const PAGE_ID = "0123456789abcdef0123456789abcdef";

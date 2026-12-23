@@ -170,9 +170,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:pull_sources",
   "core:pull_list",
   "core:pull_read",
-  // Outlook's actions (connections/outlook). Only main holds its credential.
-  "core:outlook_read",
-  "core:outlook_send",
   // Subscribing to GitHub's events (connections/github/watch-actions.ts). Main
   // holds the GitHub connection, the signing secret and the turns.
   "core:github_subscribe",

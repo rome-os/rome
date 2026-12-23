@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { parseConnectionRequired } from "../connection-required.js";
+import { mailAccount } from "../mail-test-account.js";
+
+const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
+const message = { to: ["friend@example.com"], subject: "Hello", body: "Exact body" };
+const ME = { path: "/v1.0/me" };
+const errorOf = (result: unknown) => (result as { error: string }).error;
+
+const accounts: Awaited<ReturnType<typeof mailAccount>>[] = [];
+const fetch = rs.fn();
+async function connect(scopes = SCOPES) {
+  const account = await mailAccount("microsoft", scopes);
+  accounts.push(account);
+  return account;
+}
+
+beforeEach(() => {
+  fetch.mockImplementation(async () => Response.json({ mail: "Guardian@Example.com" }));
+  rs.stubGlobal("fetch", fetch);
+});
+afterEach(() => {
+  rs.unstubAllGlobals();
+  fetch.mockReset();
+  for (const account of accounts.splice(0)) account.close();
+});
+
+describe("Outlook tools", () => {
+  it("previews the exact message from the account", async () => {
+    const send = (await connect()).action("send");
+    expect(await send.preview!(message)).toMatchObject({
+      kind: "generic",
+      fields: [
+        { label: "From", value: "guardian@example.com" },
+        { label: "To", value: message.to[0] },
+        { label: "Subject", value: message.subject },
+        { label: "Body", value: message.body },
+      ],
+    });
+    const hidden = { ...message, bcc: ["hidden@example.com"] };
+    expect(await send.preview!(hidden)).toMatchObject({
+      summary: expect.stringMatching(/^Invalid.*nothing will/),
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("names Graph's own error code when a call is refused", async () => {
+    const account = await connect();
+    for (const [body, status, said] of [
+      [{ error: { code: "syncStateNotFound" } }, 400, "HTTP 400 (syncStateNotFound)."],
+      [{}, 503, "HTTP 503."],
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json(body, { status }));
+      expect(errorOf(await account.call("read", ME))).toBe(`Microsoft Graph returned ${said}`);
+    }
+  });
+
+  it("accepts Graph scopes with or without the resource prefix", async () => {
+    const account = await connect(SCOPES.map((scope) => `https://graph.microsoft.com/${scope}`));
+    expect(await account.call("read", ME)).toMatchObject({ status: "ok" });
+    expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
+  });
+
+  it("says which permission is missing, and calls nothing", async () => {
+    for (const [scopes, tool] of [
+      [["openid", "email"], "read"],
+      [["User.Read", "Mail.Read"], "send"],
+      [["Mail.Send"], "send"],
+    ] as const) {
+      const account = await connect([...scopes]);
+      const error = errorOf(await account.approved(tool, tool === "read" ? ME : message));
+      expect(parseConnectionRequired(error)).toMatchObject({
+        kind: "microsoft",
+        state: "missing_scope",
+      });
+      expect(error.includes("Nothing was sent.")).toBe(tool === "send");
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("names the argument of a read it refuses, and what to do instead", async () => {
+    const account = await connect();
+    for (const [args, reason] of [
+      [{ path: "/v1.0/me/events" }, "must be /v1.0/me"],
+      [{ ...ME, method: "POST" }, "Send with this account's send tool"],
+      [{ ...ME, host: "evil.example.com" }, '"host"'],
+    ] as const)
+      expect(errorOf(await account.call("read", args))).toContain(reason);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("says whether a send with no answer may have gone, and never repeats it", async () => {
+    const account = await connect();
+    const timedOut = new DOMException("timed out", "TimeoutError");
+    fetch.mockRejectedValueOnce(timedOut);
+    const before = errorOf(await account.approved("send", message));
+    expect(before).toContain("Nothing was sent.");
+    expect(before).not.toContain("unknown");
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fetch.mockResolvedValueOnce(Response.json({ mail: "guardian@example.com" }));
+    fetch.mockRejectedValueOnce(timedOut);
+    expect(errorOf(await account.approved("send", message))).toContain("outcome is unknown");
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});
