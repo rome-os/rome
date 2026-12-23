@@ -240,18 +240,6 @@ export class Connectors implements ActionSource {
     return this.#call(connector, tool, args);
   }
 
-  /** Runs a tool of one connection for Rome's own code that reads the outcome
-   *  itself. Fails with `CredentialRejected` or `NoAnswer`. */
-  async callTool(
-    connectionId: string,
-    name: string,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const callTool = this.deps.registry.all().find(({ id }) => id === connectionId)?.act?.callTool;
-    if (!callTool) throw new Error(`Connection ${connectionId} can't be called now.`);
-    return callTool(name, args);
-  }
-
   #actionOf(connector: Connector, tool: ServiceTool): Action {
     const { approval, secretArgs } = tool.rome ?? {};
     const config: ActionConfig & SecretArgsConfig = {
