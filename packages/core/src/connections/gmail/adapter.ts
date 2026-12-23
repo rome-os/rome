@@ -1,5 +1,5 @@
 import { callerOf } from "../built-in-tool.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import { followNothing, type ServiceAdapter } from "../service-adapter.js";
 import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
 import { gmailPull } from "./pull.js";
 import { gmailTools } from "./tools.js";
@@ -11,7 +11,7 @@ export const gmail = (
 ): ServiceAdapter => ({
   ...access,
   tools: () => gmailTools,
-  events: [],
+  events: () => [],
   pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
   createClient(address, credential) {
     const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
@@ -22,6 +22,7 @@ export const gmail = (
         start: (ask) => startGmailWatch(mailbox, ask),
         read: (path, query) => mailbox.read(path, query),
       },
+      followEvents: followNothing,
       close: mailbox.close,
     };
   },

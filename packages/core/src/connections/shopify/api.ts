@@ -3,7 +3,7 @@ import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { exchange, httpCallSchema } from "../http-call.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import { followNothing, type ServiceAdapter } from "../service-adapter.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -95,12 +95,13 @@ export const shopify = (
 ): ServiceAdapter => ({
   ...access,
   tools: () => tools,
-  events: [],
+  events: () => [],
   createClient: (address, credential) => ({
     callTool: callerOf(tools, {
       domain: address.replace("https://", ""),
       token: credential.material.accessToken?.trim() ?? "",
     }),
+    followEvents: followNothing,
     close: Effect.void,
   }),
 });

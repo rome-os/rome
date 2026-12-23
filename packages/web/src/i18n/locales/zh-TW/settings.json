@@ -171,10 +171,6 @@
       "keep": "留空則繼續使用 {{host}} 上的現有網址。",
       "signInAs": "登入時請選原來的帳號：{{account}}"
     },
-    "composioServices": {
-      "more": "更多服務",
-      "fewer": "收起"
-    },
     "loadFailedFallback": "載入連線失敗。",
     "accounts": {
       "add": "新增另一個帳號",
@@ -193,6 +189,8 @@
       "disconnectedUnnamed": "已斷開這個帳號。"
     },
     "tile": {
+      "connected": "已連線",
+      "attention": "需要處理",
       "fix": "處理",
       "fixOf": "處理 {{name}}"
     },
@@ -342,11 +340,6 @@
     "reconnectService": "重新連線 {{name}}",
     "openPlatform": "前往 {{name}} 繼續",
     "cancelFailed": "沒能取消，它可能仍會連上。",
-    "sections": {
-      "attention": "需要處理",
-      "connected": "已連線 · {{count}}",
-      "add": "新增連線"
-    },
     "setup": {
       "actions": {
         "submit": "繼續",

@@ -36,7 +36,7 @@ import { SlackChats } from "./chats.js";
 import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
-import type { ServiceAdapter } from "../../service-adapter.js";
+import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   ConnectionDescriptor,
@@ -305,10 +305,15 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
       );
     }),
     tools: () => slackTools,
-    events: [],
+    events: () => [],
     createClient(_address, credential) {
       const material = materialOf(credential.material);
-      if (!material) return { callTool: () => Effect.fail(needsApproval()), close: Effect.void };
+      if (!material)
+        return {
+          callTool: () => Effect.fail(needsApproval()),
+          followEvents: followNothing,
+          close: Effect.void,
+        };
       const { teamId, botUserId } = material;
       const scope = Scope.makeUnsafe();
       const closed = Deferred.makeUnsafe<void>();
@@ -331,6 +336,7 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
       };
       return {
         callTool: callerOf(slackTools, slack),
+        followEvents: followNothing,
         // Ends the reads and the name lookups they left running. A message
         // already sent still finishes.
         close: Effect.andThen(Deferred.succeed(closed, undefined), Scope.close(scope, Exit.void)),

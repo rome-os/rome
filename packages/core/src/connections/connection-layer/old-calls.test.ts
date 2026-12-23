@@ -13,7 +13,7 @@ const current = (
   name = "core:mail_send",
 ) =>
   currentCallOf(
-    { all: () => all, services: () => [{ id: "mail", label: "Mail", kind: "google" }] },
+    { all: () => all, services: () => [{ id: "mail", label: "Mail", kind: "google", events: [] }] },
     () => ({
       "core:mail_send": ({ from, connectionId, ...args }) => ({
         tool: "send",

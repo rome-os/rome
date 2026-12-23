@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { exchange, type HttpCall, type HttpResponse, httpCallSchema } from "../http-call.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import { followNothing, type ServiceAdapter } from "../service-adapter.js";
 import type { Credential } from "../types.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
@@ -117,9 +117,10 @@ export const github = (
       ? confirm(address, credential)
       : access.renewAccess(address, credential),
   tools: () => tools,
-  events: [],
+  events: () => [],
   createClient: (address, credential) => ({
     callTool: callerOf(tools, apiOf(address, credential)),
+    followEvents: followNothing,
     close: Effect.void,
   }),
 });
