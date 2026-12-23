@@ -70,6 +70,27 @@ describe("Outlook tools", () => {
     expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
   });
 
+  it("sends neither of two sends at once whose cards showed another address", async () => {
+    const account = await connect();
+    fetch.mockImplementation(async () => Response.json({ mail: "real@example.com" }));
+    const both = [account.approved("send", message), account.approved("send", message)];
+    for (const result of await Promise.all(both))
+      expect(errorOf(result)).toContain("Nothing was sent.");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a saved send that names only an address with that address", async () => {
+    const account = await connect();
+    const { accounts, connectors } = account;
+    const saved = (from: string) =>
+      currentCallOf(accounts, connectors, "core:outlook_send", { from, ...message })!;
+    expect(saved("Guardian@Example.com")).toEqual({ actionName: "outlook:send", args: message });
+    const other = saved("other@example.com");
+    expect(other.actionName).toBe(ACCOUNT_TOOL_ACTION);
+    expect(errorOf(await connectors.callOf(other.args as never))).toContain("other@example.com");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     const account = await connect();
     const { accounts, connectors, connection } = account;

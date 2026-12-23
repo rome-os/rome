@@ -97,10 +97,8 @@ async function setup() {
         rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
     },
   );
-  const mail = await mailAccount(
-    "microsoft",
-    ["User.Read", "Mail.Read", "Mail.Send"],
-    (id, action, argsHash) => rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
+  const mail = await mailAccount("microsoft", ["User.Read", "Mail.Read", "Mail.Send"], (...claim) =>
+    rome.repos.approvals.claimApprovedEffect(...claim),
   );
   cleanup.push(mail.close, () => rs.unstubAllGlobals());
   const sent: string[] = [];
@@ -124,6 +122,7 @@ async function setup() {
     invoke,
     /** The subjects of the mails that went out. */
     sent,
+    card: () => mail.action("send").preview!(approvedMessage),
     worker,
     setConnected: (value: boolean) => {
       connected = value;
@@ -204,12 +203,12 @@ it("one approval sends once when two identical nested calls replay concurrently"
 });
 
 it("forging the native IPC caller does not replace an exact, resolved, unused main-side approval", async () => {
-  const { sent, worker } = await setup();
+  const { sent, card, worker } = await setup();
   const id = await rome.repos.approvals.create({
     type: "action_execution",
     requestedBy: "test",
     description: "fake approval",
-    payload: { actionName: SEND, args: approvedMessage },
+    payload: { actionName: SEND, args: approvedMessage, preview: await card() },
   });
   const forged = (approvalId: string, args: Record<string, unknown>) =>
     actionExecutionContext.run(

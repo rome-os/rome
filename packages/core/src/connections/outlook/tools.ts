@@ -103,6 +103,8 @@ const sendMessage = Effect.fnUntraced(function* (
   mailbox: Mailbox,
   { to, subject, body }: OutlookMessage,
 ) {
+  // Read first: another send may correct the address while this one waits.
+  const recorded = mailbox.address;
   // No answer here leaves nothing unknown: the message has not gone yet.
   const profile = yield* mailbox
     .read("/v1.0/me")
@@ -119,8 +121,7 @@ const sendMessage = Effect.fnUntraced(function* (
       `Outlook did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
   // The card showed the address Rome has, and Microsoft's sign-in may give another one.
-  if (sender !== mailbox.address?.toLowerCase()) {
-    const recorded = mailbox.address;
+  if (sender !== recorded?.toLowerCase()) {
     mailbox.correct(sender);
     return toolError(
       `Outlook sends from ${sender}, and the approval card ${recorded ? `said ${recorded}` : "did not say so"}. ${NOTHING_SENT} Rome has corrected the address. Call this tool again: it asks for a new approval, with the right sender.`,
