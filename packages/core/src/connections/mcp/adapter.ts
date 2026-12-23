@@ -74,8 +74,8 @@ function makeClient(
   );
   const drop = RcRef.invalidate(server);
 
-  /** Runs `ask` on the client. A read ends when the caller stops waiting or the
-   *  session closes. Anything else may change something, so once sent it goes on
+  /** Runs `ask` on the client. A read ends when the caller stops waiting or this
+   *  `ServiceClient` closes. Anything else may change something, so once sent it goes on
    *  to its end, on a fiber of its own that holds the client open. */
   const request = <A>(
     ask: (server: OpenServer, signal: AbortSignal) => Promise<A>,
@@ -86,7 +86,7 @@ function makeClient(
         if (isClosed()) return yield* Effect.fail(ended(false));
         const holding = Scope.makeUnsafe();
         const letGo = Scope.close(holding, Exit.void).pipe(
-          // A session closed while the client was still opening had none to drop.
+          // A `ServiceClient` closed while the client was still opening had none to drop.
           Effect.andThen(Effect.suspend(() => (isClosed() ? drop : Effect.void))),
         );
         const open = yield* restore(RcRef.get(server)).pipe(

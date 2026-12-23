@@ -33,7 +33,7 @@ export interface GmailPost {
 type GmailFailure = CredentialRejected | NoAnswer | NotSent;
 
 export class Mailbox {
-  /** How much of the mailbox's limit this session used. */
+  /** How much of the mailbox's limit this client used. */
   readonly usage = new GmailUsage();
   readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 

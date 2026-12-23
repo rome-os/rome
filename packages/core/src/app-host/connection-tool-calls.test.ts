@@ -24,7 +24,7 @@ import { RomeConnections } from "../connections/connection-layer/connections.js"
 import { toolData } from "../connections/built-in-tool.js";
 import {
   connectionToolWorkerCalls,
-  findConnectorTool,
+  findConnectionTool,
   registerConnectionToolProxies,
 } from "./connection-tool-calls.js";
 
@@ -101,7 +101,7 @@ async function setup() {
   const call = (method: string, params: unknown) =>
     worker.call<unknown, ActionResult>(method, params);
   rome = await createTestRome({
-    engine: { findAction: (name, account) => findConnectorTool(name, account, call) },
+    engine: { findAction: (name, account) => findConnectionTool(name, account, call) },
   });
   registerConnectionToolProxies(rome.actionRegistry, call);
 
@@ -259,8 +259,8 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
 });
 
 it("answers a lost reply instead of throwing, which a routine would run again", async () => {
-  const found = await findConnectorTool("shopify:call", undefined, async (method) => {
-    if (method !== "connectorTool.find") throw new IpcRpcTimeoutError(method, 65_000);
+  const found = await findConnectionTool("shopify:call", undefined, async (method) => {
+    if (method !== "connectionTool.find") throw new IpcRpcTimeoutError(method, 65_000);
     return { config: { name: "shopify:call" }, timeoutMs: 65_000 };
   });
   expect(await found!.execute({}, {} as never)).toMatchObject({
@@ -315,7 +315,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
   };
   rome = await createTestRome({
     engine: {
-      findAction: (name, account) => findConnectorTool(name, account, call),
+      findAction: (name, account) => findConnectionTool(name, account, call),
       processRole: "worker",
       actionSubprocessRunner: { dispatch } as unknown as ActionSubprocessRunner,
     },
@@ -335,7 +335,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
   expect(callTool).toHaveBeenCalledWith("call", args, expect.anything());
 
   const sendApproved = async (id?: string) => {
-    const action = (await findConnectorTool("shopify:send", undefined, call))!;
+    const action = (await findConnectionTool("shopify:send", undefined, call))!;
     expect(action.config.requiresApproval).toBe(true);
     expect(await action.preview!(args)).toMatchObject({ title: "Send" });
     return withForwardedApprovalId(id, () =>

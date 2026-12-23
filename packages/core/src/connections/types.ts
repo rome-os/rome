@@ -224,7 +224,7 @@ export interface OperationDescriptor {
 /** Caller-facing Act handle. Outbound-only and synchronous. */
 export interface Act {
   invoke(call: OperationCall): Promise<OperationResult>;
-  /** Runs one of the tools its service names (service.ts). */
+  /** Runs one of the tools its adapter names (service-adapter.ts). */
   readonly callTool?: (
     name: string,
     args: Record<string, unknown>,

@@ -1,4 +1,4 @@
-// How a service Rome builds in writes its tools (service.ts): `defineTool` keeps
+// How a service Rome builds in writes its tools (service-adapter.ts): `defineTool` keeps
 // a tool's name, arguments and code in one place.
 
 import { Effect } from "effect";

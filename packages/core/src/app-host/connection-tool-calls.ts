@@ -17,8 +17,8 @@ import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
 
 const METHOD = "connectionTool.execute";
-const FIND = "connectorTool.find";
-const PREVIEW = "connectorTool.preview";
+const FIND = "connectionTool.find";
+const PREVIEW = "connectionTool.preview";
 const STATIC_ACTIONS: ReadonlySet<string> = new Set([...MAIL_ACTIONS, ...PULL_ACTIONS]);
 const paramsSchema = z
   .object({
@@ -86,7 +86,7 @@ export function registerConnectionToolProxies(
 
 /** Finds a connected service's tool for a worker, on the account a call means.
  *  Accounts come and go while a worker lives, so it asks main each time. */
-export async function findConnectorTool(
+export async function findConnectionTool(
   name: string,
   asked?: string,
   call: Call = callMain,
@@ -118,21 +118,21 @@ export function connectionToolWorkerCalls(
   actions: Pick<ActionRegistry, "get">,
   connections?: Pick<ConnectionActions, "get" | "callMs">,
 ): Record<string, WorkerRpcHandler> {
-  const connectorAction = (name: string, account?: string) => {
+  const connectionAction = (name: string, account?: string) => {
     const action = connections?.get(name);
     return action && onAccount(action, account);
   };
   return {
     [FIND]: async (params): Promise<FoundTool | null> => {
       const { name, account: asked } = parseWorkerCallParams(FIND, findSchema, params);
-      const action = connectorAction(name, asked);
+      const action = connectionAction(name, asked);
       if (!action || !connections) return null;
       const { config, inputSchema, account, refused } = action;
       return { config, inputSchema, account, refused, timeoutMs: connections.callMs(name) };
     },
     [PREVIEW]: async (params) => {
       const { name, args, account } = parseWorkerCallParams(PREVIEW, previewSchema, params);
-      return connectorAction(name, account)?.preview?.(args);
+      return connectionAction(name, account)?.preview?.(args);
     },
     [METHOD]: async (params, caller) => {
       const { name, args, account, approvalId } = parseWorkerCallParams(
@@ -145,7 +145,7 @@ export function connectionToolWorkerCalls(
       if (caller?.callerActionName !== name) {
         return { status: "error", error: `${name} can only be called from its own action.` };
       }
-      const action = STATIC_ACTIONS.has(name) ? actions.get(name) : connectorAction(name, account);
+      const action = STATIC_ACTIONS.has(name) ? actions.get(name) : connectionAction(name, account);
       if (!action) return { status: "error", error: `${name} is unavailable.` };
       return withForwardedApprovalId(approvalId, () => action.execute(args));
     },
