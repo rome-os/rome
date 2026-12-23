@@ -205,11 +205,14 @@ describe("Gmail tools", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("takes a page that is no answer of Gmail's for no answer, not for an empty mailbox", async () => {
+  it("takes a page that is no answer of Gmail's for no answer, not for mail that is not there", async () => {
     await connect();
-    fetch.mockImplementation(async () => new Response("<html>Sign in to the network</html>"));
-    const error = errorOf(await account.call("read", { path: "/gmail/v1/users/me/messages" }));
-    expect(error).toContain("did not answer");
+    for (const status of [200, 404]) {
+      const page = new Response("<html>Sign in to the network</html>", { status });
+      fetch.mockResolvedValueOnce(page);
+      const error = errorOf(await account.call("read", { path: "/gmail/v1/users/me/messages" }));
+      expect(error).toContain("did not answer");
+    }
   });
 
   it("reports Gmail's own refusal", async () => {
