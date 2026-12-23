@@ -100,11 +100,7 @@ export class Mailbox {
         );
       // Text here is no answer of Gmail's. A list would read it as no mail and a 404
       // as mail that is gone, and behind a failed gateway a send may have gone out.
-      // A read refused with an empty body is one: its status says it all.
-      if (
-        ((!post && data !== "") || status === 200 || status >= 500) &&
-        (data === null || typeof data !== "object")
-      )
+      if ((!post || status === 200 || status >= 500) && (data === null || typeof data !== "object"))
         return yield* Effect.fail(new NoAnswer({ cause: new Error("The answer is not JSON.") }));
       return { status, data, headers: { "content-type": "application/json" } };
     });

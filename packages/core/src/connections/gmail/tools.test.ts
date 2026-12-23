@@ -200,18 +200,15 @@ describe("Gmail tools", () => {
 
   it("takes a page that is no answer of Gmail's for no answer, not for mail that is not there", async () => {
     await connect();
-    for (const status of [200, 404]) {
-      const page = new Response("<html>Sign in to the network</html>", { status });
-      fetch.mockResolvedValueOnce(page);
+    for (const [body, status] of [
+      ["<html>Sign in to the network</html>", 200],
+      ["<html>Sign in to the network</html>", 404],
+      ["", 404],
+    ] as const) {
+      fetch.mockResolvedValueOnce(new Response(body, { status }));
       const error = errorOf(await account.call("read", { path: "/gmail/v1/users/me/messages" }));
       expect(error).toContain("did not answer");
     }
-  });
-
-  it("reports a refusal with an empty body by its status", async () => {
-    await connect();
-    fetch.mockResolvedValue(new Response("", { status: 404 }));
-    expect(errorOf(await account.call("read", PROFILE))).toContain("404");
   });
 
   it("reports Gmail's own refusal", async () => {
