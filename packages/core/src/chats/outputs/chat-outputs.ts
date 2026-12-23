@@ -7,7 +7,12 @@ import { describeFile } from "@rome/api-types/file-kinds";
 import { MAX_ASSET_BYTES, openRegularFile, resolveShowablePath } from "../../assets/store.js";
 import { differsFromCopy, sha256OfFile } from "../../lib/file-hash.js";
 import { createLogger } from "../../logger.js";
-import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../../paths.js";
+import {
+  CHAT_MEMORY_DIR,
+  getAssetsDir,
+  getProfileMemoryDir,
+  getProjectsRoot,
+} from "../../paths.js";
 import type { BackfillMessage, ChatOutputRow, ChatOutputsRepository } from "./repository.js";
 import { THUMBNAIL_IMAGE_TYPES } from "../../assets/thumbnails.js";
 
@@ -186,6 +191,7 @@ export class ChatOutputs {
       entry.row.kind === "shown" && !entry.row.sourcePath
         ? (copiedFrom.get(entry.row.path) ?? entry.identity)
         : entry.identity;
+    const realMemory = await this.realMemoryDir();
     // Rows come newest first, so the first one per file wins. A row a call
     // recorded wins over one read from a message's link, which only stands in
     // when nothing else recorded the file: a Concierge reply passing on a task
@@ -195,6 +201,7 @@ export class ChatOutputs {
       located.forEach((entry, index) => {
         if (isInferred(entry.row) !== inferredPass) return;
         const identity = identityOf(entry);
+        if (this.isChatMemory(identity, realMemory)) return;
         if (!chosen.has(identity)) chosen.set(identity, index);
       });
     }
@@ -211,7 +218,6 @@ export class ChatOutputs {
       for (const link of this.linksOf(entry)) links.add(link);
     }
 
-    const realMemory = await this.realMemoryDir();
     const shareKeys = newest.flatMap((entry) => {
       const key = this.shareKeyOf(entry, realMemory);
       return key ? [key] : [];
@@ -311,6 +317,17 @@ export class ChatOutputs {
   /** The memory folder's real path, or its path when it has none. */
   private realMemoryDir(): Promise<string> {
     return realpath(this.memoryDir).catch(() => this.memoryDir);
+  }
+
+  /**
+   * Whether `file` is a chat's memory file, which is no output. Checked when
+   * the list is read, so one recorded earlier is left out too.
+   * docs/domains/chats.md#chat-memory
+   */
+  private isChatMemory(file: string, realMemory: string): boolean {
+    return [this.memoryDir, realMemory].some(
+      (dir) => routeLink("/memory/chats", join(dir, CHAT_MEMORY_DIR), file) !== null,
+    );
   }
 
   /** Whether real path `path` is inside the memory folder, as its own real path names it. */

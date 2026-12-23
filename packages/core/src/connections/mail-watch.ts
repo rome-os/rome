@@ -202,8 +202,11 @@ class Refused extends Error {
 export const NO_RELAY =
   "This Rome has no relay mailbox, so outside events cannot reach it. Connect it to Rome Cloud, or fix Relay health in Settings.";
 
-const messageOf = (error: unknown) =>
-  error instanceof NoAnswer ? "no answer" : error instanceof Error ? error.message : String(error);
+/** A `NoAnswer` has no words of its own: its cause says what went wrong. */
+const messageOf = (error: unknown): string => {
+  if (error instanceof NoAnswer) return error.cause ? messageOf(error.cause) : "no answer";
+  return error instanceof Error ? error.message : String(error);
+};
 
 function signedWith(secret: string, body: Uint8Array, signature: string | undefined): boolean {
   if (!signature || !/^[0-9a-f]{64}$/.test(signature)) return false;

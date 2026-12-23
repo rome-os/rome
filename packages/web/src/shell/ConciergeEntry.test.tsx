@@ -7,7 +7,10 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ownerHues } from "./chat-owner";
 import { ConciergeChats } from "./ConciergeEntry";
+import { queueSave } from "@/components/concierge/chat-settings-saves";
 
 // The topic chats as the server lists them, in its order.
 const state = rs.hoisted(() => ({
@@ -27,6 +30,11 @@ rs.mock("@/hooks/use-apps", () => ({
       },
       { id: "notes", displayName: "Notes", iconUrl: null, hasFrontend: true, href: "/apps/notes" },
     ],
+  }),
+}));
+rs.mock("@/hooks/use-dashboard-identity", () => ({
+  useDashboardIdentity: () => ({
+    data: { kind: "guardian", userId: "g", displayName: "Eric", avatarUrl: null },
   }),
 }));
 rs.mock("@/hooks/use-concierge", () => ({
@@ -63,13 +71,24 @@ function topic(id: string, extra: Partial<ConciergeChatDto> = {}): void {
   state.chats.push({ id, name: id, main: false, unread: 0, pinnedAt: null, ...extra });
 }
 
-function mount(active: string | null = null, status: "all" | "active" | "archived" = "active") {
+function mount(
+  active: string | null = null,
+  status: "all" | "active" | "archived" = "active",
+  scope: "mine" | "all" = "mine",
+) {
   const queryClient = new QueryClient();
   let open = active;
   const tree = () => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ConciergeChats mainChatId="main" activeSessionId={open} statusFilter={status} />
+        <TooltipProvider>
+          <ConciergeChats
+            mainChatId="main"
+            activeSessionId={open}
+            statusFilter={status}
+            scope={scope}
+          />
+        </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -254,15 +273,34 @@ describe("Older topic chats", () => {
     // 130 rows take seconds to draw on a busy machine.
   }, 15_000);
 
-  it("lists archived chats after the Older group under all", async () => {
+  it("puts archived chats under all in a collapsed Archived group after Older, remembered apart from it", async () => {
     const user = userEvent.setup();
     topic("recent");
     topic("old", { older: true });
     topic("archived", { archived: true });
+    const first = mount(null, "all");
+    expect(ids()).toEqual(["recent"]);
+    const older = screen.getByRole("button", { name: "Older · 1" });
+    const toggle = screen.getByRole("button", { name: "Archived · 1" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(older.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(toggle);
+    expect(ids()).toEqual(["recent", "archived"]);
+    first.unmount();
     mount(null, "all");
     expect(ids()).toEqual(["recent", "archived"]);
-    await user.click(screen.getByRole("button", { name: "Older · 1" }));
-    expect(ids()).toEqual(["recent", "old", "archived"]);
+  });
+
+  it("opens the Archived group for an archived chat opened from a link, and keeps the chat outside once it is unarchived", () => {
+    topic("recent");
+    topic("archived", { archived: true });
+    const list = mount("archived", "all");
+    const toggle = screen.getByRole("button", { name: "Archived · 1" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    state.chats[1] = { ...state.chats[1]!, archived: undefined, older: true };
+    list.update();
+    expect(screen.queryByRole("button", { name: /Archived|Older/ })).toBeNull();
+    expect(ids()).toEqual(["recent", "archived"]);
   });
 
   it("shows archived chats with no main chat and no pin", async () => {
@@ -270,7 +308,7 @@ describe("Older topic chats", () => {
     topic("archived", { archived: true });
     mount(null, "archived");
     expect(screen.queryByRole("link", { name: "Main chat" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Older|Archived ·/ })).toBeNull();
     expect(ids()).toEqual(["archived"]);
     await user.click(screen.getByRole("button", { name: "Actions for archived" }));
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Pin" })).toBeNull();
@@ -463,13 +501,81 @@ describe("App chats", () => {
   });
 });
 
-it("labels another owner's topic and offers no Pin in its menu", async () => {
-  topic("Release notes", { owner: "ada@example.com" });
-  mount();
-  expect(screen.getByRole("link", { name: "Release notes · ada@example.com" })).toBeTruthy();
-  await userEvent.setup().click(screen.getByRole("button", { name: /Release notes/ }));
-  expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
-  expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+describe("Whose chat a row is", () => {
+  const connection = { platform: "slack", reachable: true } as ConciergeChatDto["connection"];
+  const avatar = (id: string) =>
+    document.querySelector(`[data-concierge-topic="${id}"] [data-chat-owner]`);
+
+  it("shows an avatar on every topic chat under All chats, the viewer's own too", () => {
+    topic("Mine");
+    topic("Release notes", { owner: "ada@example.com" });
+    topic("Direct message", { owner: "ada@example.com", connection });
+    mount(null, "active", "all");
+    expect(avatar("Mine")?.textContent).toBe("E");
+    expect(avatar("Release notes")?.textContent).toBe("A");
+    // Nobody started a chat on a connection here, and the main chat is always the viewer's.
+    expect(avatar("Direct message")).toBeNull();
+    expect(document.querySelectorAll("[data-chat-owner]")).toHaveLength(2);
+    expect(screen.getByText("Release notes")).toBeTruthy();
+    expect(screen.queryByText(/ada@example.com/)).toBeNull();
+  });
+
+  it("tells a screen reader two people's chats of one name apart", () => {
+    topic("a", { name: "Notes", owner: "ada@example.com" });
+    topic("b", { name: "Notes", owner: "bo@example.com" });
+    mount(null, "active", "all");
+    for (const owner of ["ada@example.com", "bo@example.com"]) {
+      expect(screen.getByRole("link", { name: `Notes · ${owner}` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Actions for Notes · ${owner}` })).toBeTruthy();
+    }
+  });
+
+  it("spends no tint on an owner whose avatar does not show", () => {
+    for (let i = 0; i < 8; i++) topic(`chat-${i}`, { owner: `z${i + 1}@example.com` });
+    state.chats[0].connection = connection;
+    topic("chat-8", { owner: "z0@example.com" });
+    mount(null, "active", "all");
+    const hues = [...document.querySelectorAll<HTMLElement>("[data-chat-owner]")].map((el) =>
+      el.style.getPropertyValue("--owner-hue"),
+    );
+    expect(hues).toHaveLength(8);
+    expect(new Set(hues).size).toBe(8);
+  });
+
+  it("shows none under My chats", () => {
+    topic("Mine");
+    mount();
+    expect(document.querySelector("[data-chat-owner]")).toBeNull();
+  });
+
+  it.each([
+    ["Mine", {}, "Started by you"],
+    ["Notes", { owner: "ada@example.com" }, "Started by ada@example.com"],
+    ["Ana", { owner: "ada@example.com", connection }, "Owner: ada@example.com"],
+  ])("says it in the tooltip of %s", async (id, extra, line) => {
+    topic(id, extra);
+    mount(null, "active", "all");
+    await userEvent.setup().hover(screen.getByText(id));
+    expect((await screen.findByRole("tooltip")).textContent).toContain(`${id}${line}`);
+  });
+
+  it("gives people different tints, the same ones in any order", () => {
+    const names = ["zoe", "zack", "zed", "zara", "zia", "zane", "zuri", "zev"];
+    const hues = ownerHues(names);
+    expect(new Set(hues.values()).size).toBe(8);
+    expect(ownerHues([...names].reverse())).toEqual(hues);
+    expect(ownerHues([...names, "a ninth"]).size).toBe(9);
+  });
+
+  it("offers no Pin on another owner's topic", async () => {
+    topic("Release notes", { owner: "ada@example.com" });
+    mount(null, "active", "all");
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Actions for Release notes · ada@example.com" }));
+    expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+  });
 });
 
 describe("A topic chat's row menu", () => {
@@ -545,8 +651,32 @@ describe("A topic chat's row menu", () => {
     expect(document.activeElement).toBe(field);
     await user.clear(field);
     await user.type(field, "Holidays{Enter}");
-    expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Holidays"}']]);
+    await waitFor(() =>
+      expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Holidays"}']]),
+    );
     expect(screen.getByRole("link", { name: "Holidays" })).toBeTruthy();
+  });
+
+  it("renames only after a name the quick bar is still saving", async () => {
+    const sent = fetched();
+    topic("Trips");
+    mount();
+    let release = () => {};
+    queueSave(
+      "Trips",
+      "name",
+      () => new Promise<boolean>((resolve) => (release = () => resolve(true))),
+    );
+    const { user } = await openMenu("Trips");
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Chat name" });
+    await user.clear(field);
+    await user.type(field, "Porto{Enter}");
+    expect(sent()).toEqual([]);
+    release();
+    await waitFor(() =>
+      expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Porto"}']]),
+    );
   });
 
   it("goes back to the old name when the rename fails", async () => {
@@ -568,6 +698,7 @@ describe("A topic chat's row menu", () => {
     });
     mount(null, "all");
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Archived · 1" }));
     for (const id of ["Notes", "archived", "channel"]) {
       await openMenu(id);
       expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
