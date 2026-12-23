@@ -42,7 +42,7 @@ function connectionsOf(device: Device) {
     icon: ability.icon ?? null,
     feeds: ability.syncs ?? null,
     state: ability.on ? "working" : "off",
-    lastSeenAt: device.lastReportAt,
+    lastSeenAt: device.lastSeenAt,
   }));
 }
 

@@ -16,7 +16,7 @@ export type ConnectionPointer =
       /** The ability's id, the kind `connect_service` takes for it. */
       kind: string;
       title: string;
-      devices: Pick<Device, "id" | "name" | "online" | "lastReportAt">[];
+      devices: Pick<Device, "id" | "name" | "online" | "lastSeenAt">[];
     }
   | {
       state: "not_connected";
@@ -57,11 +57,11 @@ export function connectionPointer(
     state: first.ability.on ? "working" : "off",
     kind: first.ability.id,
     title: first.ability.title,
-    devices: named.map(({ device: { id, name, online, lastReportAt } }) => ({
+    devices: named.map(({ device: { id, name, online, lastSeenAt } }) => ({
       id,
       name,
       ...(online !== undefined ? { online } : {}),
-      ...(lastReportAt ? { lastReportAt } : {}),
+      ...(lastSeenAt ? { lastSeenAt } : {}),
     })),
   };
 }

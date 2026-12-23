@@ -3797,6 +3797,8 @@ async function main() {
         }
       },
       provisionNodeCaller,
+      // Rome Node may only run from here on, and the devices are asked through it.
+      async () => described.readAgain(),
       () => provisionRelayMailboxAtBoot({ settingsRepo, appCatalog, relayDrainer, mailboxClaims }),
       () => favorDispatchRunner.runOnce(),
       () => syncStoredVisitorAllowList(dashboardAccessStore, visitorAllowListSync),

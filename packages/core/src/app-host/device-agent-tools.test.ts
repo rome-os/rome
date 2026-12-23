@@ -100,7 +100,7 @@ describe.each(["system:read_devices", "core:device_describe"])("%s", (name) => {
             name: "Phone",
             platform: "ios",
             status: "connected",
-            lastReportAt: expect.any(String),
+            lastSeenAt: expect.any(String),
             asking: true,
             capabilities: [
               {
@@ -152,12 +152,6 @@ it("says what to look at when Rome cannot tell which devices there are or are on
   expect(await call("system:read_devices")).toMatchObject({
     data: { note: expect.stringContaining("Settings › Devices") },
   });
-});
-
-it("tells agents what the list does not cover", () => {
-  expect(readDevices.action(deps).config.description).toContain(
-    "not direct computer access exposed through rome-node",
-  );
 });
 
 describe.each([

@@ -1,15 +1,29 @@
 // The implementation of Devices. It joins two sources: Rome Cloud's list, which
 // says which devices there are, and the devices' own reports, which say what
-// each lets Rome do.
+// each lets Rome do. A device that does not report by itself is asked.
 
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { Clock, Effect, Result } from "effect";
+import { Clock, Effect, Fiber, Result } from "effect";
 import type { DrizzleDb } from "../db/index.js";
-import type { Device, DeviceCall, Devices, DeviceTool, ReportedTool } from "./devices.js";
+import { createLogger } from "../logger.js";
+import { reportOfAnswer } from "./answers.js";
+import type {
+  Device,
+  DeviceCall,
+  DeviceReport,
+  Devices,
+  DeviceTool,
+  ReportedTool,
+} from "./devices.js";
 import { notRun, unavailable } from "./outcomes.js";
 import { type Reported, reportsOf, storedReportOf, withoutTools } from "./reports.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 import { type ListedDevice, type RomeNode, withRomeNode } from "./rome-node.js";
+
+const log = createLogger("devices");
+
+/** How long `list()` waits for the devices it asks. */
+const ANSWERS_WAIT = "3 seconds";
 
 export interface DevicesDeps {
   db: DrizzleDb;
@@ -22,7 +36,8 @@ export interface DevicesDeps {
 
 /** `tools()` and `receiveReport()` never wait: they read and write only what
  *  Rome keeps, so `Effect.runSync` runs them. `list()` asks Rome Cloud, and
- *  waits up to three seconds more to learn who is online. */
+ *  waits up to three seconds more to learn who is online and what the devices
+ *  that do not report let Rome do. A later answer is still kept. */
 export function createDevices(deps: DevicesDeps): Devices {
   const store = new DeviceConnectionsRepository(deps.db);
   const withNode = <A, E>(use: (node: RomeNode) => Effect.Effect<A, E>) =>
@@ -64,6 +79,44 @@ export function createDevices(deps: DevicesDeps): Devices {
     return all.filter(({ id }) => !removed.has(id));
   };
 
+  const keep = (report: DeviceReport) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      // A row of a removed device would keep its install's synced data on.
+      if (removed.has(report.device)) return;
+      const listed = known?.devices.find(({ id }) => id === report.device);
+      store.report(storedReportOf(report, listed, store.list()), now);
+    });
+
+  /** Asks a device what it lets Rome do, and keeps the answer as its report. */
+  const ask = (node: RomeNode, { id, name }: ListedDevice) =>
+    Effect.gen(function* () {
+      const info = yield* node.info(id, name);
+      // It may have been removed, or have reported by itself, meanwhile.
+      const device = current().find((each) => each.id === id);
+      if (!device || reportsItself(device)) return;
+      const report = reportOfAnswer(id, info, device.report?.abilities ?? []);
+      if (report) yield* keep(report);
+    });
+
+  /** Asks every device that has to be asked, with a client of its own, so that
+   *  it may go on after whoever waits for it. */
+  const askAll = withNode((node) =>
+    Effect.forEach(
+      current().filter((device) => !reportsItself(device)),
+      (device) => Effect.result(ask(node, device)),
+      { concurrency: "unbounded", discard: true },
+    ),
+  ).pipe(
+    Effect.catchCause((cause) =>
+      Effect.sync(() => log.warn("could not keep what the devices answered", { cause })),
+    ),
+  );
+
+  const answered = Effect.gen(function* () {
+    const asking = yield* Effect.forkDetach(askAll);
+    yield* Effect.timeoutOption(Fiber.await(asking), ANSWERS_WAIT);
+  });
+
   const noSuchDevice = (id: string) =>
     notRun(
       "no_such_device",
@@ -92,20 +145,24 @@ export function createDevices(deps: DevicesDeps): Devices {
           device = find();
         }
         if (!device) return yield* noSuchDevice(call.device);
-        const { name, report } = device;
-
-        const abilities = report?.abilities ?? [];
-        const has = ({ tools }: { tools: readonly ReportedTool[] }) =>
-          tools.some((tool) => tool.name === call.tool);
-        const ability = abilities.find((each) => each.on && has(each)) ?? abilities.find(has);
-        const tool = ability?.tools.find((each) => each.name === call.tool);
-        if (!ability || !tool) {
-          const names = abilities.flatMap(({ on, tools }) => (on ? tools : [])).map((t) => t.name);
+        const { name } = device;
+        let found = toolOf(device.report, call.tool);
+        // What it said last may be out of date.
+        if (!found?.ability.on && !reportsItself(device)) {
+          yield* ask(node, device);
+          device = find() ?? device;
+          found = toolOf(device.report, call.tool);
+        }
+        if (!found) {
+          const names = (device.report?.abilities ?? [])
+            .flatMap(({ on, tools }) => (on ? tools : []))
+            .map((each) => each.name);
           return yield* notRun(
             "unknown_tool",
             `${name} has no tool ${call.tool}. It has ${names.join(", ") || "none"}.`,
           );
         }
+        const { ability, tool } = found;
         if (!ability.on)
           return yield* notRun(
             "off",
@@ -170,13 +227,15 @@ export function createDevices(deps: DevicesDeps): Devices {
         Effect.gen(function* () {
           // Rome Node that someone stopped stays stopped.
           const status = (yield* node.running)
-            ? (yield* Effect.all([Effect.result(refresh(node)), node.status], {
-                concurrency: "unbounded",
-              }))[1]
+            ? (yield* Effect.all(
+                [Effect.andThen(Effect.result(refresh(node)), answered), node.status],
+                { concurrency: "unbounded" },
+              ))[1]
             : undefined;
           const checks = new Map(status?.devices.map((device) => [device.id, device]));
           const presentIds = [...store.presentIds()];
-          return current().map(({ report, ...device }): Device => {
+          return current().map(({ report, lastUsedAt, ...device }): Device => {
+            const lastSeenAt = Math.max(report?.at ?? 0, lastUsedAt ?? 0);
             const formerIds = presentIds.flatMap(([former, id]) =>
               id === device.id ? [former] : [],
             );
@@ -189,7 +248,7 @@ export function createDevices(deps: DevicesDeps): Devices {
               ...(check?.audit?.state === "unavailable"
                 ? { problem: "It cannot write its log of what Rome asks, so it runs nothing." }
                 : {}),
-              ...(report ? { lastReportAt: new Date(report.at).toISOString() } : {}),
+              ...(lastSeenAt ? { lastSeenAt: new Date(lastSeenAt).toISOString() } : {}),
               ...(report?.installId ? { installId: report.installId } : {}),
               ...(formerIds.length > 0 ? { formerIds } : {}),
               abilities: report?.abilities.map(withoutTools) ?? [],
@@ -212,14 +271,21 @@ export function createDevices(deps: DevicesDeps): Devices {
         },
       ),
     remove,
-    receiveReport: (report) =>
-      Effect.map(Clock.currentTimeMillis, (now) => {
-        // A row of a removed device would keep its install's synced data on.
-        if (removed.has(report.device)) return;
-        const listed = known?.devices.find(({ id }) => id === report.device);
-        store.report(storedReportOf(report, listed, store.list()), now);
-      }),
+    receiveReport: keep,
   };
+}
+
+/** Whether the device tells Rome by itself what it lets Rome do: its app says
+ *  which install it is. An older app that does not is asked in vain. */
+const reportsItself = ({ report }: { report?: Reported }) => report?.installId !== undefined;
+
+/** The tool a call names, with its ability: one that is on, if any is. */
+function toolOf(report: Reported | undefined, name: string) {
+  const having = (report?.abilities ?? []).flatMap((ability) => {
+    const tool = ability.tools.find((each) => each.name === name);
+    return tool ? [{ ability, tool }] : [];
+  });
+  return having.find(({ ability }) => ability.on) ?? having[0];
 }
 
 /** Each tool of an ability that is on, once. Devices with different versions of

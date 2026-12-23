@@ -91,7 +91,7 @@ describe("a device of any kind", () => {
         name: "Slate",
         platform: "slate-os",
         online: true,
-        lastReportAt: expect.any(String),
+        lastSeenAt: expect.any(String),
         abilities: [
           {
             id: "sketchpad",
@@ -232,7 +232,127 @@ describe("a call", () => {
   });
 });
 
+describe("a computer, which is asked", () => {
+  /** What the installed version answers to `system.info`. */
+  const linux = (more: Record<string, unknown> = {}) => ({
+    name: "Build server",
+    platform: "linux",
+    actions: ["system.info", "exec", "fs.list", "fs.mkdir"],
+    frameVersion: 1,
+    transferVersion: 1,
+    capabilities: [{ id: "computer_use", state: "off", sessionApi: 8 }],
+    audit: { state: "ok" },
+    ...more,
+  });
+  const switchedOff = { name: "Build server", platform: "linux", actions: [], computerUse: false };
+  const computer = (more: Partial<TestDevice> = {}) =>
+    node.signIn({ name: "Build server", platform: "linux", info: linux(), ...more });
+  const names = () => tools().map(({ name }) => name);
+  const ls = { command: "ls" };
+
+  it("has the tools it names, once the list was read, also after a restart", async () => {
+    const server = computer();
+    expect(await list()).toMatchObject([
+      { online: true, abilities: [{ id: "commands_and_files", on: true }] },
+    ]);
+    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
+    start();
+    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
+    server.answer = () => ({ exitCode: 1, signal: null, stdout: "", stderr: "no" });
+    expect(await call(server.id, ls, "exec")).toMatchObject({
+      structuredContent: { exitCode: 1, stderr: "no" },
+    });
+    expect(await call(server.id, {}, "exec")).toMatchObject({ reason: "bad_arguments" });
+    expect(server.received).toEqual([{ tool: "exec", args: ls }]);
+  });
+
+  it("keeps an ability whose switch is off, without its tools", async () => {
+    const server = computer();
+    await list();
+    server.info = switchedOff;
+    expect(await list()).toMatchObject([{ abilities: [{ id: "commands_and_files", on: false }] }]);
+    expect(tools()).toEqual([]);
+    expect(await call(server.id, ls, "exec")).toMatchObject({ _tag: "NotRun", reason: "off" });
+    expect(server.received).toEqual([]);
+
+    // Turned on again: a call finds out, without a new list.
+    server.info = linux();
+    expect(await call(server.id, ls, "exec")).toMatchObject({ content: expect.any(Array) });
+    // Turned off after its last answer.
+    server.answer = () => new DeviceError("computer_use_off", "It is off.");
+    expect(await call(server.id, ls, "exec")).toMatchObject({ reason: "off" });
+  });
+
+  it("offers app windows only where the system allows them", async () => {
+    const actions = ["system.info", "exec", "computer.getApps", "computer.act"];
+    const window = (state: string, sessionApi = 8) => ({ id: "computer_use", state, sessionApi });
+    const mac = computer({
+      info: linux({ actions, capabilities: [window("needs_permission")] }),
+    });
+    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
+      ["commands_and_files", true],
+      ["computer_use", false],
+    ]);
+    expect(names()).toEqual(["exec"]);
+    mac.info = linux({ actions, capabilities: [window("on")] });
+    await list();
+    expect(names()).toEqual(["exec", "computer.getApps", "computer.act"]);
+    mac.answer = () => new DeviceError("request_timeout", "Input may have run.", "interrupted");
+    expect(await call(mac.id, { session: "s", windowId: 1 }, "computer.act")).toMatchObject({
+      _tag: "NoAnswer",
+    });
+    // An older Mac app gives the same names other arguments.
+    mac.info = linux({ actions, capabilities: [window("on", 5)] });
+    await list();
+    expect(names()).toEqual(["exec"]);
+  });
+
+  it("has no answer for a command whose answer was lost, which is sent once", async () => {
+    const server = computer();
+    await list();
+    server.answer = () => CUT_LINE;
+    expect(await call(server.id, ls, "exec")).toMatchObject({ _tag: "NoAnswer" });
+    server.answer = () => ({});
+    while ((await list()).some(({ online }) => !online))
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.received).toHaveLength(1);
+  });
+
+  it("is asked by the first call to it, and is offline when it cannot be", async () => {
+    const server = computer();
+    expect(await call(server.id, ls, "exec")).toMatchObject({ content: expect.any(Array) });
+    const away = computer({ online: false });
+    expect(await call(away.id, ls, "exec")).toMatchObject({ _tag: "NotRun", reason: "offline" });
+    expect(away.received).toEqual([]);
+  });
+
+  it("leaves what a phone reported as it is", async () => {
+    const phone = node.signIn({ info: { actions: ["system.info", "exec"] } });
+    report(phone, [sketchpad], "install-1");
+    const older = node.signIn({ info: { actions: ["system.info", "sketch.draw"] } });
+    report(older);
+    await list();
+    expect(tools().map(({ name, devices }) => [name, devices.length])).toEqual([
+      ["sketch.draw", 2],
+    ]);
+  });
+});
+
 describe("the list", () => {
+  it("says when each device last reached Rome or Rome Cloud, whichever is later", async () => {
+    const [cloudLater, never] = [
+      node.signIn({ lastUsedAt: "2126-01-02T03:04:05.000Z" }),
+      node.signIn(),
+    ];
+    report(cloudLater);
+    const reported = node.signIn({ lastUsedAt: "2020-01-02T03:04:05.000Z" });
+    report(reported);
+    const seen = new Map((await list()).map(({ id, lastSeenAt }) => [id, lastSeenAt]));
+    expect(seen.get(cloudLater.id)).toBe("2126-01-02T03:04:05.000Z");
+    expect(seen.get(never.id)).toBeUndefined();
+    expect(Date.parse(seen.get(reported.id)!)).toBeGreaterThan(Date.now() - 60_000);
+  });
+
   it("is Rome Cloud's, and the last one it gave while it is out of reach", async () => {
     const phone = node.signIn();
     const gone = node.signIn();

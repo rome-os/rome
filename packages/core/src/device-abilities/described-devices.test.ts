@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { connectServiceTools } from "../core/connect-service-tool.js";
 import type { Device, Devices } from "../devices/devices.js";
@@ -95,6 +95,24 @@ describe("when the devices are read", () => {
     expect(await described.current()).toEqual(phone("first"));
     reads[1]!(phone("second"));
     await expect.poll(() => described.current()).toEqual(phone("second"));
+  });
+
+  it("reads again behind a turn that finds the last read five minutes old", async () => {
+    const { list, reads } = slowList();
+    const now = rs.spyOn(Date, "now");
+    try {
+      const start = Date.now();
+      now.mockReturnValue(start);
+      const described = describedDevices({ list }, fail);
+      reads[0]!(phone("first"));
+      await described.current();
+      now.mockReturnValue(start + 5 * 60_000 + 1);
+      expect(await described.current()).toEqual(phone("first"));
+      await described.current();
+      expect(reads).toHaveLength(2);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("keeps the later read when an earlier one ends after it", async () => {
