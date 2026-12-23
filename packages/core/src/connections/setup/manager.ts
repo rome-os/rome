@@ -125,6 +125,8 @@ interface Managed {
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
+  /** The new address the setup connects an added service to. */
+  address?: string;
   /** The dashboard origin the latest start came from. The OAuth return leg
    *  lands on the instance's public origin; when that is another origin, the
    *  callback sends the guardian back here. */
@@ -147,6 +149,8 @@ interface Managed {
 export interface SetupStartOptions {
   force?: boolean;
   startedBy?: string;
+  /** The new address of an added service, when a reconnect changes it. */
+  address?: string;
   returnOrigin?: string;
   origin?: ConnectOrigin;
 }
@@ -186,8 +190,9 @@ export class SetupManager {
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  A start by someone other than the live setup's `startedBy`
    *  starts a fresh setup, as `force` does, because what the live one showed,
-   *  such as a link only its starter may finish, is not theirs. Answers once
-   *  the setup has reached its first state, such as a form or a link. */
+   *  such as a link only its starter may finish, is not theirs. So does a
+   *  start to another address than the live setup's. Answers once the setup has
+   *  reached its first state, such as a form or a link. */
   async start(
     target: SetupTarget,
     grant: string,
@@ -232,7 +237,11 @@ export class SetupManager {
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
-      if (opts.force || existing.startedBy !== opts.startedBy) {
+      if (
+        opts.force ||
+        existing.startedBy !== opts.startedBy ||
+        existing.address !== opts.address
+      ) {
         // Ended now, and left reachable by cid for a final poll.
         void this.#cancelManaged(existing);
       } else {
@@ -250,6 +259,7 @@ export class SetupManager {
       commit: (given, signal) => this.#commit(managed, given, signal),
       renewing: target.connectionId !== undefined,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+      ...(opts.address ? { address: opts.address } : {}),
     });
     const managed: Managed = {
       cid,
@@ -257,6 +267,7 @@ export class SetupManager {
       grant,
       session,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+      ...(opts.address ? { address: opts.address } : {}),
       ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
     };

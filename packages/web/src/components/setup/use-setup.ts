@@ -45,7 +45,8 @@ export interface SetupRunner {
   state: SetupState | null;
   busy: boolean;
   error: string | null;
-  /** `address` names the service, where `startAt` adds one by its address. */
+  /** `address` names the service `startAt` adds, or the new address of the one
+   *  it reconnects. */
   start: (force?: boolean, address?: string) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;

@@ -63,6 +63,8 @@ export interface SetupSessionDeps {
   renewing?: boolean;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
+  /** The new address the setup connects an added service to. */
+  address?: string;
 }
 
 type PendingKind = "input" | "redirect";
@@ -240,6 +242,7 @@ export class SetupSession {
       step: (_label, wait) => this.#step(wait),
       renewing: this.#deps.renewing === true,
       ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
+      ...(this.#deps.address ? { address: this.#deps.address } : {}),
     };
     // In a later turn: a setup that asks nothing may commit before its maker
     // holds the session.

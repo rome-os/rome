@@ -340,6 +340,95 @@ it("keeps the name and the account at a reconnect, and takes the new tools", asy
   expect(w.rows()).toMatchObject([{ id, name: "公司文档", address: DOCS }]);
 });
 
+it("moves a service to a new address at a reconnect, and its saved calls with it", async () => {
+  const w = world();
+  let rome = await w.start();
+  await rome.connect(DOCS, "公司文档");
+  const [{ id }] = w.rows();
+  const [listed] = (await rome.send("GET", "/connections")).body.kinds;
+  const start = listed.accounts[0].changeAddress.start.replace("/api", "");
+  const moved = "https://mcp.example.org/docs?key=s3cret";
+  w.changeTool("find");
+
+  const { cid } = (await rome.send("POST", start, { address: ` ${moved}#part ` })).body;
+  await call(rome, id, "公司文档");
+  expect(w.called).toEqual([`search ${DOCS} k1`]);
+  await rome.input(cid, { key: "k2" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(w.rows()).toMatchObject([{ id, name: "公司文档", address: moved }]);
+
+  for (const again of [false, true]) {
+    if (again) rome = await w.start();
+    w.called.length = 0;
+    await call(rome, id, "公司文档", "find");
+    expect(w.called).toEqual([`find ${moved} k2`]);
+    const { kinds } = (await rome.send("GET", "/connections")).body;
+    expect(kinds).toMatchObject([{ kind: id, name: "公司文档", host: "mcp.example.org" }]);
+  }
+  expect(w.answers.join("\n")).not.toContain("s3cret");
+});
+
+it("keeps the old address and its credential when a move does not finish", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const [{ id }] = w.rows();
+  const start = `/connections/${rome.registry.all()[0].id}/start`;
+
+  const failed = (await rome.send("POST", start, { address: WIKI })).body;
+  await rome.input(failed.cid, { key: "wrong" });
+  expect(await rome.ended(failed.cid)).toMatchObject({ status: "failed" });
+  const cancelled = (await rome.send("POST", start, { address: WIKI })).body;
+  await rome.send("POST", `/setups/${cancelled.cid}/cancel`);
+
+  await call(rome, id, "Docs");
+  expect(w.called).toEqual([`search ${DOCS} k1`]);
+  expect(w.rows()).toMatchObject([{ id, address: DOCS }]);
+});
+
+it("refuses a move to an address that is none or that another service has", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const start = `/connections/${rome.registry.all()[0].id}/start`;
+  expect(
+    (await rome.send("POST", start, { address: "http://mcp.example.com/s3cret" })).status,
+  ).toBe(400);
+  expect((await rome.send("POST", "/connections/notion/start", { address: WIKI })).status).toBe(
+    400,
+  );
+
+  // Both try the same address, and the other connects first.
+  const { cid } = (await rome.send("POST", start, { address: WIKI })).body;
+  await rome.connect(WIKI, "Wiki");
+  await rome.input(cid, { key: "k2" });
+  const taken = "This address is already connected as Wiki.";
+  expect(await rome.ended(cid)).toEqual({ status: "failed", reason: taken });
+  expect(await rome.send("POST", start, { address: WIKI })).toMatchObject({
+    status: 409,
+    body: { error: taken },
+  });
+  expect(w.rows()).toMatchObject([{ address: DOCS }, { address: WIKI }]);
+  await call(rome, w.rows()[0].id, "Docs");
+  expect(w.called).toEqual([`search ${DOCS} k1`]);
+  expect(w.answers.join("\n")).not.toContain("s3cret");
+});
+
+it("starts a reconnect over when it is asked for another address", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const start = `/connections/${rome.registry.all()[0].id}/start`;
+  const first = (await rome.send("POST", start)).body;
+  const second = (await rome.send("POST", start, { address: WIKI })).body;
+  expect(second).toMatchObject({ reattached: false });
+  expect(await rome.ended(first.cid)).toEqual({ status: "cancelled" });
+  expect((await rome.send("POST", start, { address: WIKI })).body).toMatchObject({
+    cid: second.cid,
+    reattached: true,
+  });
+});
+
 it("saves no credential when the record cannot be saved, and never says the address", async () => {
   const w = world();
   const rome = await w.start();

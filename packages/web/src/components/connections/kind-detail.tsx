@@ -95,6 +95,8 @@ export function AccountFix({
       name={kind.name}
       start={account.reconnect.start}
       again
+      byAddress={kind.host !== undefined}
+      host={kind.host}
       mark={<KindBadge kind={kind} />}
       onRefresh={onRefresh}
       onFlash={onFlash}
@@ -190,7 +192,8 @@ function AccountRow({
   });
   return (
     <ListRow className="flex-wrap">
-      <ListRowContent>
+      {/* Narrow, the buttons go below the name rather than cutting it off. */}
+      <ListRowContent className="min-w-32">
         {namedAsKind ? null : <ListRowTitle className="truncate">{title}</ListRowTitle>}
         {account.name && account.handle ? (
           <ListRowDescription className="truncate">{account.handle}</ListRowDescription>
@@ -216,6 +219,20 @@ function AccountRow({
               onRefresh={onRefresh}
               onFlash={onFlash}
             />
+            {account.changeAddress && "start" in account.changeAddress ? (
+              <TileConnect
+                service={kind.kind}
+                name={kind.name}
+                start={account.changeAddress.start}
+                again
+                byAddress
+                host={kind.host}
+                change
+                mark={<KindBadge kind={kind} />}
+                onRefresh={onRefresh}
+                onFlash={onFlash}
+              />
+            ) : null}
             {onOpen ? (
               <Button
                 type="button"

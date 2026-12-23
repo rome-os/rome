@@ -362,7 +362,7 @@ export interface ApiDeps {
    *  registry is. */
   setupManager?: SetupManager;
   /** Services the person adds by their address. Absent, none can be added. */
-  addedServices?: Pick<AddedServices, "prepare">;
+  addedServices?: Pick<AddedServices, "prepare" | "newAddress">;
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
