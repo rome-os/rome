@@ -22,12 +22,14 @@ import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
 import type { DrizzleTx } from "../../db/index.js";
 import { createLogger } from "../../logger.js";
 import { approvedSendId } from "../approved-send.js";
+import { accountOf } from "../connection.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
+import { domainOf, platformOf } from "../platform.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { ServiceTool, ToolResult } from "../service.js";
 import type { Connection, ConnectionDescriptor, ProfileRecord } from "../types.js";
-import { type ConnectorNames, kindsOfService } from "./names.js";
+import { type ConnectorNames, serviceSlug } from "./names.js";
 
 const log = createLogger("connectors");
 
@@ -44,6 +46,8 @@ export const ACCOUNT_TOOL_ACTION = "system:call_account_tool";
 export interface Connector {
   connectionId: string;
   kind: string;
+  /** Where the account lives. Several kinds may reach accounts of one platform. */
+  platform: string;
   /** Leads the name of each of its tools. */
   prefix: string;
   /** The service's name as Settings shows it. */
@@ -57,7 +61,7 @@ export interface Connector {
 
 /** A call that names a service in place of an account's own tool. */
 export const accountToolCallSchema = z.strictObject({
-  /** The connection kind. */
+  /** The platform, such as `github`, whichever kind of connection reaches it. */
   service: z.string().min(1),
   /** The platform's own id for the account the caller means. Absent, the one
    *  account that is connected. */
@@ -68,7 +72,7 @@ export const accountToolCallSchema = z.strictObject({
 type AccountToolCall = z.infer<typeof accountToolCallSchema>;
 
 export interface ConnectorsDeps {
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor">;
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">;
   names: Pick<ConnectorNames, "all">;
   /** Spends an approval on one exact call. False when it covers no such call or is spent. */
   claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
@@ -93,6 +97,10 @@ export class CallRefused extends Error {
     this.name = "CallRefused";
   }
 }
+
+/** The code an error starts with, such as `gmail_not_connected`. */
+const codeOf = (label: string, what: string) =>
+  `${serviceSlug(label).replaceAll("-", "_")}_${what}`;
 
 /** The account with its service, said once when the service names no account. */
 const named = (
@@ -121,7 +129,13 @@ function identityOf(descriptor: ConnectionDescriptor, profile: ProfileRecord) {
     // One account's record must not cost the others their tools.
     log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
   }
-  return { service, account, accountId: descriptor.accountIdOf?.(profile) ?? null };
+  const reached = accountOf(descriptor, profile);
+  return {
+    service,
+    account,
+    platform: reached?.platform ?? platformOf(descriptor.connectionKind, domainOf(profile)),
+    accountId: reached?.accountId ?? null,
+  };
 }
 
 /** Gives a connection whose kind has a service the prefix of its account, in the
@@ -135,7 +149,7 @@ export function nameConnector(
 ): void {
   const descriptor = registry.getDescriptor(connectionKind);
   if (!descriptor?.service) return;
-  names.claim(tx, id, { kind: connectionKind, ...identityOf(descriptor, profile) });
+  names.claim(tx, id, identityOf(descriptor, profile));
 }
 
 const failure = (error: string): ActionResult => ({ status: "error", error });
@@ -209,13 +223,12 @@ export class Connectors implements ActionSource {
     return connector?.tools.some((tool) => !tool.rome?.appAccess) ? connector : undefined;
   }
 
-  /** The accounts of a service a caller may mean: the one with `accountId`, or
+  /** The accounts of a platform a caller may mean: the one with `accountId`, or
    *  every one. */
-  meant(service: string, accountId?: string): Connector[] {
-    const kinds = kindsOfService(service);
+  meant(platform: string, accountId?: string): Connector[] {
     return this.accounts().filter(
       (each) =>
-        kinds.includes(each.kind) && (accountId === undefined || each.accountId === accountId),
+        each.platform === platform && (accountId === undefined || each.accountId === accountId),
     );
   }
 
@@ -256,14 +269,15 @@ export class Connectors implements ActionSource {
    *  service it needs and not the account's prefix. */
   async callOf({ service, account, tool: name, args }: AccountToolCall): Promise<ActionResult> {
     const connected = this.meant(service);
-    const label = this.deps.registry.getDescriptor(service)?.label ?? service;
+    const kind = this.#kindOf(service);
+    const label = this.deps.registry.getDescriptor(kind)?.label ?? service;
     if (connected.length === 0)
       return failure(
-        connectionRequiredError(`${service}_not_connected`, {
-          kind: service,
+        connectionRequiredError(codeOf(label, "not_connected"), {
+          kind,
           service: label,
           state: "not_connected",
-          connect: this.#connects(service),
+          connect: this.#connects(kind),
         }),
       );
     const meant = this.meant(service, account);
@@ -286,6 +300,17 @@ export class Connectors implements ActionSource {
         `${name} needs the guardian's approval. Call ${actionNameOf(connector, tool)}.`,
       );
     return this.#call(connector, tool, args);
+  }
+
+  /** The kind to connect for tools on `platform`. */
+  #kindOf(platform: string): string {
+    const { registry } = this.deps;
+    const kinds = registry.registeredKinds();
+    return (
+      kinds.find(
+        (kind) => platformOf(kind) === platform && registry.getDescriptor(kind)?.service,
+      ) ?? platform
+    );
   }
 
   /** What connects a kind that is not connected. */
@@ -353,7 +378,7 @@ export class Connectors implements ActionSource {
       if (error instanceof CredentialRejected)
         return failure(
           [
-            `${service} refused its sign-in, so ${name} did not run. Rome is renewing it: call it once more.`,
+            `${service} refused its sign-in, so ${name} did not run. Call it once more: Rome renews the sign-in when it can, and otherwise the next error says how to reconnect.`,
             untouched,
           ]
             .filter(Boolean)
@@ -388,7 +413,7 @@ export class Connectors implements ActionSource {
     ) =>
       refused(
         state,
-        connectionRequiredError(`${kind}_${code}`, {
+        connectionRequiredError(codeOf(service, code), {
           kind,
           service: named(connector, (what, account) => `${what} (${account})`),
           state,
@@ -437,7 +462,7 @@ export function registerAccountToolCall(
     name: ACCOUNT_TOOL_ACTION,
     type: "system",
     description:
-      "Call a tool of the one connected account of a service, for code that knows the service and not the account. service is its connection kind, and account the platform's own id for the account, when you know it. A tool that needs approval is refused: call the account's own action.",
+      "Call a tool of the one connected account of a service, for code that knows the service and not the account. service is its platform, such as github, and account the platform's own id for the account, when you know it. A tool that needs approval is refused: call the account's own action.",
     complexity: "simple",
     speed: "moderate",
     reliability: "high",

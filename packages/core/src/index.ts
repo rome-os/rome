@@ -872,6 +872,7 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
+  let connectorNamed = () => {};
   const connectorNames = new ConnectorNames(
     db,
     (prefix) => prefix === "core" || isResolvedApp(appCatalog.get(prefix)),
@@ -881,8 +882,11 @@ async function main() {
     repository: connectionsRepository,
     onEvent: (tx, event) => {
       const { connection } = event;
-      if (event.kind === "connected" || event.kind === "fixed")
+      if (event.kind === "connected" || event.kind === "fixed") {
         nameConnector(connectorNames, connectionRegistry, tx, connection, event.profile);
+        // Once the grant is in use.
+        setImmediate(() => connectorNamed());
+      }
       if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
         if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
           queueMicrotask(() => mailCollectionChanged());
@@ -3256,12 +3260,24 @@ async function main() {
     for (const connection of connectionRegistry.all())
       nameConnector(connectorNames, connectionRegistry, tx, connection, connection.account.profile);
   });
-  const rewrittenRoutines = await routinesRepo.deprecatedRewriteCalls((name, args) =>
-    currentCallOf(connectionRegistry, connectors, name, args),
-  );
-  if (rewrittenRoutines > 0) {
-    log.info("old tool names on routines rewritten", { routines: rewrittenRoutines });
-  }
+  /** Moves routines saved under a tool's old name to the account's own tool.
+   *  Answers their ids. */
+  const renameRoutineCalls = async () => {
+    const renamed = await routinesRepo.deprecatedRewriteCalls((name, args) =>
+      currentCallOf(connectionRegistry, connectors, name, args),
+    );
+    if (renamed.length > 0) log.info("old tool names on routines rewritten", { renamed });
+    return renamed;
+  };
+  await renameRoutineCalls();
+  connectorNamed = () => {
+    void (async () => {
+      for (const id of await renameRoutineCalls()) {
+        const row = await routinesRepo.findById(id);
+        if (row?.enabled) await routineEngine.activate(toRoutine(row));
+      }
+    })().catch((error: unknown) => log.warn("old tool names not rewritten", { error }));
+  };
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.
