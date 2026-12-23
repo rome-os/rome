@@ -21,6 +21,9 @@ const idOf = (label: string): string =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^[^a-z]+|-+$/g, "");
 
+/** The id of the service that connections of a kind reach. */
+export const serviceIdOf = (descriptor: ConnectionDescriptor): string => idOf(labelOf(descriptor));
+
 /** The account as a person reads it, or its service where it has no name. */
 function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): string {
   try {
