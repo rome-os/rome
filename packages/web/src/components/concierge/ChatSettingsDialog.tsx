@@ -34,6 +34,7 @@ import { autoRowModel, shownSelection } from "@/components/chat/use-session-iden
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { folderInput, isSettingsConflict, WorkingFoldersField } from "./ChatSettingsFields";
+import { savesDone } from "./chat-settings-saves";
 
 /** The settings as last read, which a save compares against. */
 interface Read {
@@ -128,7 +129,8 @@ export function ChatSettingsDialog({
         setReadModel({ autoModel: autoRowModel(session) });
       })
       .catch(() => {});
-    getChatSettings(chatId)
+    savesDone(chatId)
+      .then(() => getChatSettings(chatId))
       .then((settings) => {
         if (cancelled) return;
         readRef.current = {
