@@ -3,13 +3,11 @@
 
 import { GMAIL_TOOLS } from "./gmail/actions.js";
 import { GITHUB_TOOLS } from "./github/actions.js";
-import { NOTION_TOOLS } from "./notion/actions.js";
 import { OUTLOOK_TOOLS } from "./outlook/actions.js";
 import type { ConnectionTool } from "./tool.js";
 
 export const SERVICE_TOOLS: readonly ConnectionTool[] = [
   ...GMAIL_TOOLS,
   ...OUTLOOK_TOOLS,
-  ...NOTION_TOOLS,
   ...GITHUB_TOOLS,
 ];
