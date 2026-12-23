@@ -39,9 +39,10 @@ const entries: { name: string; open: (page: Page) => Promise<void> }[] = [
   {
     name: "quick bar's Info layer",
     open: async (page) => {
-      await openAgentTab(page);
-      await page.locator('[data-concierge-topic="mock-topic-travel"] a').click();
-      await page.getByRole("button", { name: "Chat info" }).click();
+      // Straight to the topic: opening it from the sidebar closes a layer that
+      // the previous chat's bar opened while the page was still changing.
+      await page.goto("/chat/mock-topic-travel");
+      await page.getByRole("button", { name: "Chat info" }).click({ timeout: 30_000 });
       await page.locator(INFO).getByRole("button", { name: "Add folder" }).click();
     },
   },
