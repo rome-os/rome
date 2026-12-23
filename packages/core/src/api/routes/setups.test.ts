@@ -1000,6 +1000,32 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
   });
 });
 
+describe("return leg of a server Rome signs in to directly", () => {
+  it("hands the waiting setup the code and issuer the browser came back with", async () => {
+    const { app, registry } = harness();
+    let returned: Record<string, string> | undefined;
+    const kind = makePasteTalk().descriptor;
+    kind.connectionKind = "fake-direct";
+    kind.auth.setup = (interact) =>
+      Effect.gen(function* () {
+        returned = yield* interact.redirect("https://auth.example.com/authorize?state=st-direct");
+        return yield* Effect.fail(new Error("Stops once it has the leg."));
+      });
+    registry.register(kind);
+    expect((await start(app, "fake-direct")).json.state.status).toBe("awaiting-redirect");
+
+    const leg = { state: "st-direct", code: "c+1", iss: "https://auth.example.com" };
+    const res = await app.request("/setups/return", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: JSON.stringify(leg),
+    });
+
+    expect(await res.json()).toMatchObject({ matched: true, accepted: true });
+    expect(returned).toEqual(leg);
+  });
+});
+
 describe("POST /connections/:idOrKind/start", () => {
   async function startAt(app: Hono, idOrKind: string) {
     const res = await app.request(`/connections/${encodeURIComponent(idOrKind)}/start`, {

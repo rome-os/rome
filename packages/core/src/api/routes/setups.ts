@@ -211,16 +211,18 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     if (blocked) return blocked;
     const manager = requireSetupManager(deps);
     const body = await c.req
-      .json<{ state?: unknown; handoff?: unknown; error?: unknown }>()
-      .catch(() => ({}) as { state?: unknown; handoff?: unknown; error?: unknown });
+      .json<Record<string, unknown>>()
+      .catch((): Record<string, unknown> => ({}));
     const state = typeof body.state === "string" ? body.state.trim() : "";
     if (!state) return c.json({ matched: false, error: "state is required." }, 400);
     // The return-leg payload the suspended coroutine resolves with. `state` rides
     // along so the coroutine can redeem the broker handoff (the redeem is keyed
     // by the same state that minted the PKCE attempt).
     const payload: Record<string, string> = { state };
-    if (typeof body.handoff === "string") payload.handoff = body.handoff;
-    if (typeof body.error === "string") payload.error = body.error;
+    for (const key of ["handoff", "code", "iss", "error"]) {
+      const value = body[key];
+      if (typeof value === "string") payload[key] = value;
+    }
     const resumed = manager.provideReturnByState(state, payload);
     c.header("Cache-Control", "no-store");
     if (!resumed) return c.json({ matched: false }, 404);
