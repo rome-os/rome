@@ -27,8 +27,11 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
+import type { Service, ToolResult } from "./service.js";
+import type { OldCalls } from "./connectors/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
+import type { LiveMailWatcher, MailWatcher } from "./mail-watch.js";
 import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
@@ -237,8 +240,16 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Runs one of the tools its service names (service.ts). */
+  readonly callTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
+  /** Present when the kind's new mail can be watched. */
+  readonly watch?: LiveMailWatcher;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -321,6 +332,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
+  /** What its grant says of the account it reaches. Kept while broken. */
+  readonly profile: ProfileRecord;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -496,16 +509,18 @@ export interface Talker extends TalkFeatures {
 /** A talker as `Connection.withTalker` shows it: running it is the registry's. */
 export type LiveTalker = Omit<Talker, "run">;
 
-/** Builder-side Act implementation. */
+/** Builder-side Act implementation of a kind that has no `service` yet. */
 export interface Actor {
-  operations(): readonly OperationDescriptor[];
+  /** The operations `invoke` runs. */
+  operations?(): readonly OperationDescriptor[];
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
-  invoke(call: OperationCall): Effect.Effect<OperationResult, Error>;
+  invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
   readonly pull?: Puller;
+  readonly watch?: MailWatcher;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
-  readonly stop?: Effect.Effect<void>;
+  readonly close?: Effect.Effect<void>;
 }
 
 export type StreamFault = CredentialRejected | Disconnected;
@@ -532,7 +547,26 @@ export type ChatSettingsPort = ChatSettingsControl & {
 };
 
 /** A connection kind declaration. */
-export interface ConnectionDescriptor {
+export type ConnectionDescriptor = KindDeclaration &
+  (
+    | {
+        /** The outside service the kind connects, for a kind whose accounts have
+         *  tools. It says how to connect and renew, so the kind has no `auth`. */
+        service: Service;
+        /** Where that service is reached, or how the stored profile says it. */
+        address: string | ((profile: ProfileRecord) => string);
+        auth?: undefined;
+      }
+    | {
+        /** How the guardian gives access. A connection holds one grant
+         *  (docs/design/connections.md). Read it through `signInOf`. */
+        auth: AuthScheme;
+        service?: undefined;
+        address?: undefined;
+      }
+  );
+
+interface KindDeclaration {
   connectionKind: string;
   /** The kind's display name, as a person reads it ("GitHub"). A connection's
    *  own `label` is the kind id until someone renames it, so surfaces that name
@@ -544,9 +578,6 @@ export interface ConnectionDescriptor {
   appAccessGuidance?(
     profile?: ProfileRecord,
   ): import("@rome/api-types/app-connection-access").AppAccessProviderGuidance;
-  /** How the guardian gives access. A connection holds one grant
-   *  (docs/design/connections.md). */
-  auth: AuthScheme;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
    *  function. Fail-closed — a record that no longer matches the schema throws
@@ -652,6 +683,10 @@ export interface ConnectionDescriptor {
   /** What Rome follows for the person by itself once they connect a new
    *  account of the kind, such as Gmail's new mail. */
   autoFollow?: AutoFollow;
+  /** @deprecated The names the service's tools had while one connection of a
+   *  kind was assumed, each with the call it is now. Routines saved under them
+   *  are rewritten at boot (connectors/old-calls.ts). */
+  oldCalls?: OldCalls;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;

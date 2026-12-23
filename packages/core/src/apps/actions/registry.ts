@@ -1,4 +1,4 @@
-import type { Action, ActionRegistry } from "./types.js";
+import type { Action, ActionRegistry, ActionSource } from "./types.js";
 import type { ArtifactMetadata } from "../types.js";
 import { validateActionArgs } from "./validate-action-args.js";
 import {
@@ -7,9 +7,19 @@ import {
   type ArtifactIdentityContext,
 } from "../artifact-id.js";
 
+const coreAction = (publicName: string): ArtifactMetadata => ({
+  kind: "action",
+  ownerType: "core",
+  ownerId: "core",
+  publicName,
+  aliases: [],
+  sourcePath: "",
+});
+
 export class ActionRegistryImpl implements ActionRegistry {
   private actions = new Map<string, Action>();
   private metadata = new Map<string, ArtifactMetadata>();
+  private readonly sources: ActionSource[] = [];
 
   constructor(private readonly identity?: ArtifactIdentityContext) {}
 
@@ -23,17 +33,21 @@ export class ActionRegistryImpl implements ActionRegistry {
         ? action
         : { ...action, config: { ...action.config, name: artifactId } };
     this.actions.set(artifactId, registeredAction);
-    this.metadata.set(
-      artifactId,
-      metadata ?? {
-        kind: "action",
-        ownerType: "core",
-        ownerId: "core",
-        publicName: action.config.name,
-        aliases: [],
-        sourcePath: "",
-      },
-    );
+    this.metadata.set(artifactId, metadata ?? coreAction(action.config.name));
+  }
+
+  /** Offers the actions of `source` as core's own. A registered action of the same
+   *  name comes first, so an app keeps its actions whatever is connected later. */
+  provide(source: ActionSource): void {
+    this.sources.push(source);
+  }
+
+  private provided(name: string): Action | undefined {
+    for (const source of this.sources) {
+      const action = source.get(name);
+      if (action) return action;
+    }
+    return undefined;
   }
 
   unregister(name: string): boolean {
@@ -61,11 +75,11 @@ export class ActionRegistryImpl implements ActionRegistry {
   }
 
   get(name: string): Action | undefined {
-    return this.actions.get(this.resolveName(name));
+    return this.actions.get(this.resolveName(name)) ?? this.provided(name);
   }
 
   has(name: string): boolean {
-    return this.actions.has(this.resolveName(name));
+    return this.get(name) !== undefined;
   }
 
   isExplicit(name: string): boolean {
@@ -86,11 +100,19 @@ export class ActionRegistryImpl implements ActionRegistry {
   }
 
   list(): string[] {
-    return Array.from(this.actions.keys());
+    return [
+      ...new Set([
+        ...this.actions.keys(),
+        ...this.sources.flatMap((source) => source.list().map(({ config }) => config.name)),
+      ]),
+    ];
   }
 
   getMetadata(name: string): ArtifactMetadata | undefined {
-    return this.metadata.get(this.resolveName(name));
+    return (
+      this.metadata.get(this.resolveName(name)) ??
+      (this.provided(name) ? coreAction(name) : undefined)
+    );
   }
 
   listMetadata(): ArtifactMetadata[] {
@@ -110,8 +132,13 @@ export class ActionRegistryImpl implements ActionRegistry {
     const included = new Set<string>();
 
     if (names.includes("*")) {
-      for (const action of this.actions.values()) {
-        if (action.inputSchema && action.config.visibility !== "explicit") {
+      const provided = this.sources.flatMap((source) => source.list());
+      for (const action of [...this.actions.values(), ...provided]) {
+        if (
+          action.inputSchema &&
+          action.config.visibility !== "explicit" &&
+          !included.has(action.config.name)
+        ) {
           result.push(action);
           included.add(action.config.name);
         }

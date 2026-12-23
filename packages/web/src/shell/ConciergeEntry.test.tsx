@@ -10,6 +10,7 @@ import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importA
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ownerHues } from "./chat-owner";
 import { ConciergeChats } from "./ConciergeEntry";
+import { queueSave } from "@/components/concierge/chat-settings-saves";
 
 // The topic chats as the server lists them, in its order.
 const state = rs.hoisted(() => ({
@@ -650,8 +651,32 @@ describe("A topic chat's row menu", () => {
     expect(document.activeElement).toBe(field);
     await user.clear(field);
     await user.type(field, "Holidays{Enter}");
-    expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Holidays"}']]);
+    await waitFor(() =>
+      expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Holidays"}']]),
+    );
     expect(screen.getByRole("link", { name: "Holidays" })).toBeTruthy();
+  });
+
+  it("renames only after a name the quick bar is still saving", async () => {
+    const sent = fetched();
+    topic("Trips");
+    mount();
+    let release = () => {};
+    queueSave(
+      "Trips",
+      "name",
+      () => new Promise<boolean>((resolve) => (release = () => resolve(true))),
+    );
+    const { user } = await openMenu("Trips");
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Chat name" });
+    await user.clear(field);
+    await user.type(field, "Porto{Enter}");
+    expect(sent()).toEqual([]);
+    release();
+    await waitFor(() =>
+      expect(sent()).toEqual([["/api/concierge/chats/Trips/settings", '{"name":"Porto"}']]),
+    );
   });
 
   it("goes back to the old name when the rename fails", async () => {

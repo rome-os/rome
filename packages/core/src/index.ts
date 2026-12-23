@@ -308,6 +308,10 @@ import {
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { callConnectionTool, registerConnectionTools } from "./connections/tool.js";
+import { Connectors, registerAccountToolCall } from "./connections/connectors/connectors.js";
+import { ConnectorNames } from "./connections/connectors/names.js";
+import { nameConnector, signedInAccounts } from "./connections/signed-in-accounts.js";
+import { currentCallOf } from "./connections/connectors/old-calls.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
   createMailWatch,
@@ -342,7 +346,7 @@ import { composioSource } from "./api/routes/composio-connections.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
-import { deviceKinds, deviceKindState } from "./connections/connect-card.js";
+import { connectableKinds, deviceKinds, deviceKindState } from "./connections/connect-card.js";
 import { APPLE_CALENDAR } from "./personal-data/sources/apple-calendar.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";
@@ -866,11 +870,21 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
+  let connectorNamed = () => {};
+  const connectorNames = new ConnectorNames(
+    db,
+    (prefix) => prefix === "core" || isResolvedApp(appCatalog.get(prefix)),
+  );
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
     onEvent: (tx, event) => {
       const { connection } = event;
+      if (event.kind === "connected" || event.kind === "fixed") {
+        nameConnector(connectorNames, connectionRegistry, tx, connection, event.profile);
+        // Once the grant is in use.
+        setImmediate(() => connectorNamed());
+      }
       if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
         if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
           queueMicrotask(() => mailCollectionChanged());
@@ -1237,6 +1251,16 @@ async function main() {
     source: config.actionWorkerMaxProcesses === undefined ? "memory" : "env",
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
+  const signedIn = signedInAccounts(connectionRegistry);
+  const connectors = new Connectors({
+    accounts: signedIn,
+    names: connectorNames,
+    claimApproval: (id, action, argsHash, card) =>
+      approvalsRepo.claimApprovedEffect(id, action, argsHash, card),
+    offersCard: (kind) => connectableKinds().some((each) => each === kind),
+  });
+  actionRegistry.provide(connectors);
+  registerAccountToolCall(actionRegistry, (input) => connectors.callOf(input));
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -1249,7 +1273,9 @@ async function main() {
       // Coordination roots run in main only when the lockfile marks their app
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
-      mainActions: agentToolNames,
+      mainActions: {
+        has: (name) => agentToolNames.has(name) || connectors.get(name) !== undefined,
+      },
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
@@ -1259,6 +1285,7 @@ async function main() {
       const view = appCatalog.get(appId);
       return isResolvedApp(view) && view.enabled;
     },
+    connectors,
   });
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
@@ -1840,6 +1867,7 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
+        connectorOf: (name) => connectors.ofAction(name),
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
@@ -1883,7 +1911,8 @@ async function main() {
             agentName === "concierge" ||
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
-                connections: () => registryServices(connectionRegistry),
+                connections: () =>
+                  registryServices(connectionRegistry, (id) => connectors.ofAgents(id)),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
                     ? concierge.following.connectedServices?.()
@@ -3231,6 +3260,29 @@ async function main() {
   // A grant from before grants named their account learns it now, so the next
   // connect of that account is refused.
   await recordGrantAccounts(connectionRegistry);
+  // Connections made before accounts had tools of their own get their names now.
+  db.transaction((tx) => {
+    for (const connection of connectionRegistry.all())
+      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.profile);
+  });
+  /** Moves routines saved under a tool's old name to the account's own tool.
+   *  Answers their ids. */
+  const renameRoutineCalls = async () => {
+    const renamed = await routinesRepo.deprecatedRewriteCalls((name, args) =>
+      currentCallOf(signedIn, connectors, name, args),
+    );
+    if (renamed.length > 0) log.info("old tool names on routines rewritten", { renamed });
+    return renamed;
+  };
+  await renameRoutineCalls();
+  connectorNamed = () => {
+    void (async () => {
+      for (const id of await renameRoutineCalls()) {
+        const row = await routinesRepo.findById(id);
+        if (row?.enabled) await routineEngine.activate(toRoutine(row));
+      }
+    })().catch((error: unknown) => log.warn("old tool names not rewritten", { error }));
+  };
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.
@@ -3373,7 +3425,7 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...connectionToolWorkerCalls(actionRegistry),
+      ...connectionToolWorkerCalls(actionRegistry, connectors),
       ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
@@ -3513,6 +3565,7 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
+      connectors,
       agentNameEvents,
       personalData: personalDataRepo,
       beforeIngest: (source, envelope, receivedAt) =>

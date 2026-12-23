@@ -500,6 +500,16 @@ export const watchState = sqliteTable(
   (t) => [primaryKey({ columns: [t.kind, t.key] })],
 );
 
+// The prefix each connector's tools are named by (connections/connectors/names.ts).
+// A row outlives its connection, so no other account ever takes its prefix.
+export const connectorNames = sqliteTable("connector_names", {
+  prefix: text("prefix").primaryKey(),
+  platform: text("platform").notNull(),
+  // The platform's own id for the account, or null when the service does not say.
+  accountId: text("account_id"),
+  connectionId: text("connection_id").unique(),
+});
+
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value", { mode: "json" }).notNull(),

@@ -238,7 +238,20 @@ What a [Concierge chat](#concierge-chat)'s **Settings** hold, the [main chat](#m
 - Opened on a chat that is not the caller's own, such as from All chats, Settings name its owner at the top, by the name All chats labels it with.
 - Rome sends the rule as the settings' `canEdit`, which the dashboard, the Mac app and iOS follow: to someone it says may not edit them, every setting shows greyed out, with no Save and no button that adds or removes anything, and one line says they cannot be changed from there. Today only Rome's loopback work gets it. Nothing else in Settings explains who may change what.
 - **Memory** in Settings shows the chat's [memory file](#chat-memory), read only. The dashboard links it to the Memory page, where it can be edited.
+- On the dashboard the [quick bar](#quick-bar)'s Info entry shows and edits the same name and working folders in place, by the same rule, and its Memory entry shows and edits the memory. The Info entry has no Save: each change is stored as it is made.
 - The Concierge changes the name and the working folders with `topic_update`.
+
+## Quick bar
+
+The row under a [Concierge chat](#concierge-chat)'s composer on the dashboard, "快捷入口" in Chinese. It has five entries, and each opens a small layer above itself, over the composer, never a dialog.
+
+- **Info** opens the chat's name and [working folders](#working-folder). The main chat and an [app main chat](#app-main-chat) keep their names.
+- **The model** shows the model the chat runs, and opens the model picker, with no search field and five models before Show all: Auto, the chat's own pick, the common ones, then the next in the list. On Auto it says so, and names the model Auto runs.
+- **Memory** opens the chat's [memory](#chat-memory), and edits it in place. Edit reads the file again first. Save stores what was typed over whatever the file holds by then, with no check for a change made meanwhile and no warning. A layer closed with unsaved text opens on that text again, until it is saved or cancelled, or the person reloads the page. A chat with no memory gets its first note there too. The file's title line is not shown, and stays as it is. A file with none gets the chat's name as one when it is saved. The layer also links to the file on the Memory page.
+- **Tasks** shows an orange dot while a task chat needs its owner, with no count. It opens the first six of the tasks that need the owner, those under way and those that check back later, in that order. Ended tasks, reminders, routines and scheduled tasks between runs are not in it. All tasks opens the whole [task list](#task-list).
+- **Outputs** opens the chat's five latest [outputs](#outputs) made for a person to open. It leaves out files in memory, files that are gone or cannot be opened, and working files, such as code, configuration and logs: a file of a type it does not know counts as one. Of one task chat's pictures, or the chat's own, it shows the latest two. With only what it leaves out, it says so. All outputs opens the Outputs tab, which lists everything.
+- On a narrow composer every entry but the model shows only its icon, and a long model name is cut. On a phone the bar hides while the keyboard is up for the message.
+- A chat with no composer has no quick bar: an archived chat and a [chat on a connection](#chat-on-a-connection). Neither has a topic chat before its first message.
 
 ## Working folder
 
@@ -261,7 +274,7 @@ One Markdown file in [memory](../concepts/data.md#memory) for what holds only in
 
 - The file is `memory/chats/<chat>.md`, named by the chat's id. An id with characters other than letters, digits, `.`, `_` and `-`, as a chat on a connection has, gets each written as `_`, and a short hash of the id after it, so no two chats share a file. So does an id over 100 characters, which is cut there. Its first line is the chat's name, so it can be told apart on the Memory page. A rename leaves that line as it is.
 - It holds how the work should go ("discuss with me before changing code"), what the team lets Rome decide ("you may merge my PRs once CI is green"), and lasting corrections for this chat's work. What holds everywhere goes in `MEMORY.md`, and a project's or a subject's facts go in `projects/` or `topics/`. Each thing is kept in one place.
-- Agents read and write it as they do the rest of memory, and tell the guardian in one line what they recorded. The Memory page edits it, and the chat's [Settings](#chat-settings) show it.
+- Agents read and write it as they do the rest of memory, and tell the guardian in one line what they recorded. The [quick bar](#quick-bar)'s Memory entry and the Memory page edit it, and the chat's [Settings](#chat-settings) show it.
 - Only what someone on the team said in their own message is recorded as an authorization. The agents' prompts say so, and no code enforces it.
 - The Concierge follows it in that chat, and decides a task's question within an authorization it gives. Outside it, the question stays the guardian's.
 - The chat's turns and its tasks' turns open with the file as it is then, and leave it out while it is unchanged. A change reaches the chat and a running task with the next message. A brief never copies it. It never changes the language the task answers in.

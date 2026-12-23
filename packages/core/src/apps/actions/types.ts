@@ -26,6 +26,13 @@ export function decidesApprovalPerCall(action: Action): boolean {
   return (action as { [APPROVAL_PER_CALL]?: boolean })[APPROVAL_PER_CALL] === true;
 }
 
+/** Actions that come and go with what they act on. The registry asks each time
+ *  and keeps no copy. */
+export interface ActionSource {
+  list(): readonly Action[];
+  get(name: string): Action | undefined;
+}
+
 export interface ActionRegistry {
   register(action: Action): void;
   get(name: string): Action | undefined;

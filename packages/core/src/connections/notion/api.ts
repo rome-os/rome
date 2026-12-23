@@ -490,7 +490,7 @@ export function createNotionActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(notionWriteSchema),
       },
     ],
-    stop: Effect.sync(() => lifetime.abort()),
+    close: Effect.sync(() => lifetime.abort()),
     invoke: ({ operation, input }) =>
       promised(async () => {
         if (operation === "call") {

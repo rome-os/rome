@@ -8,6 +8,7 @@
 //     re-import (idempotent no-op), no-ops when the descriptor isn't registered
 //     or the bundle carries no token
 
+import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 // The real OAuth descriptor's custody hook (added/5c) writes the tmpfs
@@ -36,7 +37,7 @@ import {
   grantProfileFromBundle,
   importProviderBundle,
 } from "./providers-import.js";
-import { OAUTH_PROVIDER_GRANTS, makeOAuthProviderDescriptor } from "./oauth/descriptor.js";
+import { oauthKindOf } from "./oauth/descriptor.js";
 
 // A fresh drizzle-backed connections repository per test;
 // the ledger shares each test's db (distinct tables), closed after each test.
@@ -56,7 +57,7 @@ function makeRegistry(
   providers: OAuthProvider[] = ["github", "google"],
 ): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  for (const provider of providers) registry.register(makeOAuthProviderDescriptor(provider));
+  for (const provider of providers) registry.register(oauthDescriptor(provider));
   return registry;
 }
 

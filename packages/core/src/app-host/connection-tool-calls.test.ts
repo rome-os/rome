@@ -1,5 +1,8 @@
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { afterEach, expect, it, rs } from "@rstest/core";
+import { withForwardedApprovalId } from "../connections/approved-send.js";
+import type { ActionSubprocessRunner } from "../apps/actions/action-subprocess.js";
+import type { ActionWorkerPayload } from "../apps/actions/worker-protocol.js";
 import { AsyncResource } from "node:async_hooks";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import {
@@ -28,9 +31,17 @@ import {
   NOTION_WRITE_ACTION,
 } from "../connections/notion/actions.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
+import { signedInAccounts } from "../connections/signed-in-accounts.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
 import {
+  ACCOUNT_TOOL_ACTION,
+  Connectors,
+  registerAccountToolCall,
+} from "../connections/connectors/connectors.js";
+import { toolData } from "../connections/built-in-tool.js";
+import {
   connectionToolWorkerCalls,
+  findConnectorTool,
   registerConnectionToolProxies,
 } from "./connection-tool-calls.js";
 import { registerConnectionTools } from "../connections/tool.js";
@@ -414,8 +425,111 @@ it("answers a lost reply instead of throwing, which a routine would run again", 
   registerConnectionToolProxies(actions, async (method) => {
     throw new IpcRpcTimeoutError(method, 65_000);
   });
-  expect(await actions.get("system:call_shopify")!.execute({})).toMatchObject({
+  expect(
+    await actions
+      .get("system:call_account_tool")!
+      .execute({ service: "shopify", tool: "call", args: {} }),
+  ).toMatchObject({
     status: "error",
     error: expect.stringContaining("outcome is unknown"),
+  });
+});
+
+it("a worker reaches an account's tool while the account is connected, by its name or its service", async () => {
+  const callTool = rs.fn().mockResolvedValue(toolData({ status: 200 }));
+  let connected = true;
+  const profile = { login: "acme.myshopify.com" };
+  const store = { id: "shopify-1", connectionKind: "shopify", profile, act: { callTool } };
+  const mainActions = new ActionRegistryImpl();
+  const tool = { name: "call", description: "Call the store.", inputSchema: { type: "object" } };
+  const send = {
+    ...tool,
+    name: "send",
+    rome: {
+      approval: { card: () => ({ title: "Send", summary: "One" }), untouched: "Nothing was sent." },
+    },
+  };
+  let claim = async () => true;
+  const connectors = new Connectors({
+    accounts: signedInAccounts({
+      all: () => (connected ? [{ ...store, state: () => "working" }] : []),
+      registeredKinds: () => ["shopify"],
+      getDescriptor: () => ({
+        label: "Shopify",
+        connectionKind: "shopify",
+        service: { tools: () => [tool, send] },
+      }),
+    } as unknown as ConnectionRegistry),
+    names: {
+      all: () => new Map([["shopify-1", "shopify"]]),
+      platformOf: (prefix) => (prefix === "shopify" ? "shopify" : undefined),
+    },
+    claimApproval: () => claim(),
+    offersCard: () => true,
+  });
+  registerAccountToolCall(mainActions, (input) => connectors.callOf(input));
+  mainActions.provide(connectors);
+  const worker = peers(
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(mainActions, connectors),
+    ),
+  );
+  const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
+  const detached: string[] = [];
+  const dispatch = async ({ actionName, context }: ActionWorkerPayload) => {
+    detached.push(actionName);
+    return { executionId: context.executionId! };
+  };
+  rome = await createTestRome({
+    engine: {
+      findAction: (name) => findConnectorTool(name, call),
+      processRole: "worker",
+      actionSubprocessRunner: { dispatch } as unknown as ActionSubprocessRunner,
+    },
+  });
+  registerConnectionToolProxies(rome.actionRegistry, call);
+
+  const args = { path: "/x" };
+  const byService = { service: "shopify", tool: "call", args };
+  const done = { status: "ok", data: { status: 200 } };
+  expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject(done);
+  expect(await rome.actionEngine.run(ACCOUNT_TOOL_ACTION, byService)).toMatchObject(done);
+  expect(callTool).toHaveBeenCalledTimes(2);
+  expect(callTool).toHaveBeenCalledWith("call", args, undefined);
+
+  const sendApproved = async (id?: string) => {
+    const action = (await findConnectorTool("shopify:send", call))!;
+    expect(action.config.requiresApproval).toBe(true);
+    expect(await action.preview!(args)).toMatchObject({ title: "Send" });
+    return withForwardedApprovalId(id, () =>
+      actionExecutionContext.run({ actionName: "shopify:send" } as never, () =>
+        action.execute(args, {} as never),
+      ),
+    );
+  };
+  const untouched = { status: "error", error: expect.stringContaining("Nothing was sent.") };
+  expect(await sendApproved()).toMatchObject(untouched);
+  expect(await sendApproved("approval-1")).toMatchObject(done);
+  claim = async () => false;
+  expect(await sendApproved("approval-1")).toMatchObject(untouched);
+  claim = async () => {
+    throw new Error("SQLITE_BUSY");
+  };
+  expect(await sendApproved("approval-1")).toMatchObject(untouched);
+  expect(callTool).toHaveBeenCalledTimes(3);
+
+  // Main runs a detached call.
+  await rome.actionEngine.dispatch("shopify:call", args);
+  expect(detached).toEqual(["shopify:call"]);
+
+  connected = false;
+  expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("shopify_not_connected"),
+  });
+  expect(await rome.actionEngine.run(ACCOUNT_TOOL_ACTION, byService)).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("shopify_not_connected"),
   });
 });

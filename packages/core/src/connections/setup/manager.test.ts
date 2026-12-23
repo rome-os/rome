@@ -76,7 +76,7 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
     return conn;
   });
   const descriptor = {
-    service: "discord",
+    connectionKind: "discord",
     grant: "bot",
     auth: {
       renew: guardianOnly,
