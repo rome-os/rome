@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let model = AppModel()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Copies of attached files that a kill left behind.
+        try? FileManager.default.removeItem(at: AttachedFile.folder)
         // Before launch ends, so the tap that launched the app is delivered.
         UNUserNotificationCenter.current().delegate = self
         observeForeground()

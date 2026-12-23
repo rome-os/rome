@@ -54,8 +54,8 @@ struct Composer: View {
     @State private var overflows = false
     @State private var voice = VoiceInputController()
     @State private var textHandle = ComposerTextHandle()
-    @State private var failedImport = false
     @State private var choosingPhotos = false
+    @State private var choosingFiles = false
     @State private var takingPhoto = false
     @State private var picked: [PhotosPickerItem] = []
     /// The text without what an input method is still composing (pinyin).
@@ -171,7 +171,7 @@ struct Composer: View {
                     .padding(.top, 10)
                     .padding(.horizontal, 18)
             }
-            if let attachments, !attachments.images.isEmpty || attachments.preparing > 0 {
+            if let attachments, !attachments.images.isEmpty || attachments.isPreparing {
                 ComposerThumbnails(attachments: attachments)
                     .padding(.top, 10)
                     .padding(.leading, 12)
@@ -312,14 +312,21 @@ struct Composer: View {
             // A draft may have taken some or all slots while the picker was open.
             let taken = attachments.reserve(items.count)
             Task {
-                if await !attachments.fill(reserved: taken, library: items) { failedImport = true }
+                if await !attachments.fill(reserved: taken, library: items) { attachments.failed = .library }
             }
         }
-        .alert("Couldn’t add all attachments", isPresented: $failedImport) {
+        // Any file but a package, which is a folder.
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            guard let urls = try? result.get(), !urls.isEmpty, let attachments else { return }
+            Task { await attachments.add(files: urls) }
+        }
+        .alert("Couldn’t add all attachments", isPresented: Binding(get: { attachments?.failed != nil }, set: { if !$0 { attachments?.failed = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            if attachments?.isFull == true {
-                Text("You can send up to four attachments at a time. Remove one to add another.")
+            if attachments?.failed == .files || attachments?.hasFiles == true {
+                Text("One message takes up to four photos or videos, and 90 MB in all. Each file can be up to 80 MB.")
+            } else if attachments?.isFull == true {
+                Text("You can send up to four photos or videos at a time. Remove one to add another.")
             } else {
                 Text("Try another photo or a shorter video. Each video must be 20 MB or less after compression.")
             }
@@ -536,7 +543,7 @@ struct Composer: View {
             } label: {
                 Label("Take photo", systemImage: "camera")
             }
-            .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+            .disabled(attachments.isFull || !UIImagePickerController.isSourceTypeAvailable(.camera))
             Button {
                 #if DEBUG
                 if let photo = Self.libraryStandIn {
@@ -548,16 +555,22 @@ struct Composer: View {
             } label: {
                 Label("Choose from library", systemImage: "photo.on.rectangle")
             }
+            .disabled(attachments.isFull)
+            Button {
+                choosingFiles = true
+            } label: {
+                Label("Choose files", systemImage: "folder")
+            }
         } label: {
             Image(systemName: "plus")
                 .romeFont(17, .medium)
-                .foregroundStyle(attachments.isFull ? Palette.sub.opacity(0.5) : Palette.sub)
+                .foregroundStyle(Palette.sub)
                 .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
         // The camera would cover the voice controls while they listen.
-        .disabled(attachments.isFull || voice.active || callHere)
-        .accessibilityLabel("Add photos or videos")
+        .disabled(voice.active || callHere)
+        .accessibilityLabel("Add photos or files")
     }
 
     #if DEBUG
@@ -610,6 +623,28 @@ struct VideoThumbnail: View {
     }
 }
 
+/// A file that is not a photo or a video, by its icon and name.
+struct FileNameLabel: View {
+    let name: String
+    let size: CGFloat
+    let lines: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: ChatOutputType(name: name, kind: FileKind(name: name)).symbol)
+                .romeFont(size + 4, .medium)
+                .foregroundStyle(Palette.sub)
+            Text(verbatim: name)
+                .romeFont(size, .medium)
+                .foregroundStyle(Palette.fg)
+                .lineLimit(lines)
+                .truncationMode(.middle)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+    }
+}
+
 /// The attachments waiting in the composer, each with an ×.
 private struct ComposerThumbnails: View {
     let attachments: ComposerAttachments
@@ -619,7 +654,12 @@ private struct ComposerThumbnails: View {
             HStack(spacing: 8) {
                 ForEach(attachments.images) { image in
                     ZStack(alignment: .topTrailing) {
-                        if image.isVideo {
+                        if let file = image.file {
+                            FileNameLabel(name: file.name, size: 13, lines: 2)
+                                .padding(.horizontal, 12)
+                                .frame(width: 180, height: 64, alignment: .leading)
+                                .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        } else if image.isVideo {
                             VideoThumbnail(frame: image.thumbnail, side: 64)
                         } else {
                             Group {
@@ -645,11 +685,11 @@ private struct ComposerThumbnails: View {
                                 .contentShape(Rectangle())
                         }
                         .offset(x: 8, y: -8)
-                        .accessibilityLabel(image.isVideo ? Text("Remove video") : Text("Remove photo"))
+                        .accessibilityLabel(image.file != nil ? Text("Remove file") : image.isVideo ? Text("Remove video") : Text("Remove photo"))
                     }
                     .transition(.scale.combined(with: .opacity))
                 }
-                ForEach(0..<attachments.preparing, id: \.self) { _ in
+                ForEach(0..<(attachments.preparing + attachments.copying), id: \.self) { _ in
                     Palette.fill
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

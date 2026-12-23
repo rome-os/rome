@@ -625,10 +625,10 @@ final class TranscriptStore {
     static func keepSentPhotos(_ photos: [ComposerImage], of message: ChatMessage) {
         let raw = message.parts.compactMap(\.textContent).first ?? ""
         let files = UploadLines.split(raw).uploads
-        let uploads = files.filter { $0.isImage || $0.isVideo }
-        guard uploads.count == photos.count else { return }
+        // The instance lists them in the order they were sent.
+        guard files.count == photos.count else { return }
         let width = files.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile
-        for (photo, upload) in zip(photos, uploads) {
+        for (photo, upload) in zip(photos, files) {
             if let thumbnail = photo.thumbnail {
                 StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail)
             }
@@ -1183,28 +1183,27 @@ final class TranscriptStore {
     // MARK: Sending
 
     @discardableResult
-    /// Sends the guardian's text with any photos (JPEG). Photos alone are a
-    /// message too. `fromComposer`: the composer's content, cleared as it goes.
+    /// Sends the guardian's text with any photos and files. They are a
+    /// message without text too. `fromComposer`: the composer's content, cleared as it goes.
     func send(_ text: String, images: [ComposerImage] = [], fromComposer: Bool = false, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) -> Bool {
         // A comment on text selected in an app goes as part of the text.
         let folded = AppQuote.fold(text: text, comments: comments)
-        return send(folded.text, images: images, files: [], fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: folded.comments) != nil
+        return send(folded.text, images: images, fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: folded.comments) != nil
     }
 
-    /// The send's `inputId`, or nil when there is nothing to send. `files`:
-    /// anything other than photos, which only a resend carries. A resend
+    /// The send's `inputId`, or nil when there is nothing to send. A resend
     /// keeps no draft: its original stays on the instance, and shows again
     /// with its Retry if the copy is lost.
-    private func send(_ text: String, images: [ComposerImage], files: [OutgoingFile], fromComposer: Bool = false, keepsDraft: Bool, reply: ReplyTarget?, comments: [CommentDraft] = []) -> String? {
+    private func send(_ text: String, images: [ComposerImage], fromComposer: Bool = false, keepsDraft: Bool, reply: ReplyTarget?, comments: [CommentDraft] = []) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A message of comments alone is a message too.
-        guard !trimmed.isEmpty || !images.isEmpty || !files.isEmpty || !comments.isEmpty else { return nil }
+        guard !trimmed.isEmpty || !images.isEmpty || !comments.isEmpty else { return nil }
         let inputId = UUID().uuidString.lowercased()
-        pending.append(PendingSend(id: inputId, text: trimmed, images: images, files: files, createdAt: .now, state: .sending, reply: reply, comments: comments, keepsDraft: keepsDraft))
+        pending.append(PendingSend(id: inputId, text: trimmed, images: images, createdAt: .now, state: .sending, reply: reply, comments: comments, keepsDraft: keepsDraft))
         if kind == .concierge {
             markRunning()
         }
-        deliver(inputId: inputId, text: trimmed, images: images, files: files, fromComposer: fromComposer, keepsDraft: keepsDraft, reply: reply, comments: comments)
+        deliver(inputId: inputId, text: trimmed, images: images, fromComposer: fromComposer, keepsDraft: keepsDraft, reply: reply, comments: comments)
         return inputId
     }
 
@@ -1257,7 +1256,7 @@ final class TranscriptStore {
     func retry(_ id: String) {
         if let index = pending.firstIndex(where: { $0.id == id }) {
             pending[index].state = .sending
-            deliver(inputId: id, text: pending[index].text, images: pending[index].images, files: pending[index].files, keepsDraft: pending[index].keepsDraft, reply: pending[index].reply, comments: pending[index].comments)
+            deliver(inputId: id, text: pending[index].text, images: pending[index].images, keepsDraft: pending[index].keepsDraft, reply: pending[index].reply, comments: pending[index].comments)
             return
         }
         // The instance keeps what it stored under its own `inputId` and drops a
@@ -1272,7 +1271,7 @@ final class TranscriptStore {
         guard !text.isEmpty || !uploads.isEmpty || !comments.isEmpty else { return }
         let target = Self.resendTarget(of: stored)
         guard !uploads.isEmpty else {
-            if let inputId = send(text, images: [], files: [], keepsDraft: false, reply: target, comments: comments) { recordResend(of: messageId, as: inputId) }
+            if let inputId = send(text, images: [], keepsDraft: false, reply: target, comments: comments) { recordResend(of: messageId, as: inputId) }
             return
         }
         // The instance takes files only as bytes, so its stored copies are
@@ -1280,11 +1279,11 @@ final class TranscriptStore {
         resending.insert(messageId)
         Task {
             defer { resending.remove(messageId) }
-            guard let (images, files) = await readBack(uploads) else {
+            guard let images = await readBack(uploads) else {
                 say(String(localized: "Couldn't send. Try again"))
                 return
             }
-            if let inputId = send(text, images: images, files: files, keepsDraft: false, reply: target, comments: comments) { recordResend(of: messageId, as: inputId) }
+            if let inputId = send(text, images: images, keepsDraft: false, reply: target, comments: comments) { recordResend(of: messageId, as: inputId) }
         }
     }
 
@@ -1300,36 +1299,32 @@ final class TranscriptStore {
         message.parts.lazy.compactMap(\.replyQuote).first.map { ReplyTarget(messageId: $0.messageId) }
     }
 
-    /// Keep photos and videos together: the text can refer to their file
-    /// numbers, which the instance assigns in multipart order.
-    private func readBack(_ uploads: [UploadLines.Upload]) async -> ([ComposerImage], [OutgoingFile])? {
+    /// In the order they were sent: the text can refer to their file numbers,
+    /// which the instance assigns in multipart order.
+    private func readBack(_ uploads: [UploadLines.Upload]) async -> [ComposerImage]? {
         var images: [ComposerImage] = []
-        var files: [OutgoingFile] = []
         let backend = backend
-        let mediaOnly = uploads.allSatisfy { $0.isImage || $0.isVideo }
         for upload in uploads {
+            guard upload.isImage else {
+                guard let (path, query) = ImageFetch.request(upload.source, width: nil),
+                      let download = try? await backend.downloadFile(path: path, query: query, limit: APIClient.outputLimit),
+                      let file = try? AttachedFile(download, name: upload.name, moving: true)
+                else { return nil }
+                images.append(ComposerImage(file: file))
+                continue
+            }
             guard let data = try? await ImageFetch.data(
                 upload.source,
                 assetLoader: { path, width in try await backend.asset(path: path, width: width) },
                 apiLoader: { path, query in try await backend.apiFile(path: path, query: query) }
             ) else { return nil }
-            if upload.isImage {
-                let photo = await Task.detached { ComposerImage.prepared(from: data) }.value
-                guard let photo else { return nil }
-                images.append(photo)
-            } else if mediaOnly && upload.isVideo {
-                let ext = (upload.name as NSString).pathExtension
-                var video = ComposerImage(data: data, fileExtension: ext)
-                video.originalName = upload.name
-                images.append(video)
-            } else {
-                files.append(OutgoingFile(name: upload.name, mimeType: OutgoingFile.mimeType(of: upload.name), data: data))
-            }
+            guard let photo = await Task.detached(operation: { ComposerImage.prepared(from: data) }).value else { return nil }
+            images.append(photo)
         }
-        return (images, files)
+        return images
     }
 
-    private func deliver(inputId: String, text: String, images: [ComposerImage], files: [OutgoingFile] = [], fromComposer: Bool = false, keepsDraft: Bool = true, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) {
+    private func deliver(inputId: String, text: String, images: [ComposerImage], fromComposer: Bool = false, keepsDraft: Bool = true, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) {
         // Kept as the chat's draft until the server takes it.
         // Kept with the reply it was for, so a lost send comes back there.
         if keepsDraft, let drafts { drafts.store.sending(chat: drafts.chat, inputId: inputId, text: text, photos: images, fromComposer: fromComposer, reply: reply, comments: comments) }
@@ -1338,7 +1333,7 @@ final class TranscriptStore {
                 let turn = try await backend.send(
                     sessionId: sessionId,
                     text: text,
-                    files: OutgoingFile.media(images) + files,
+                    files: OutgoingFile.media(images),
                     inputId: inputId,
                     priority: kind == .concierge ? .now : .next,
                     reply: reply,

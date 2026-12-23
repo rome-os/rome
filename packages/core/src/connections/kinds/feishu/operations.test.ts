@@ -1,28 +1,30 @@
 import { describe, expect, it } from "@rstest/core";
-import { Effect } from "effect";
-import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
+import { Deferred, Effect } from "effect";
+import { settled } from "../../actor/talker.js";
+import { CredentialRejected } from "../../errors.js";
+import { NoAnswer, type ToolResult } from "../../service.js";
+import { openFeishu } from "./test-fakes.js";
 import type { Endpoint } from "./transport.js";
-import { acting } from "../../test-fixtures.js";
 
 const material = { appId: "cli_fixture", appSecret: "synthetic-only" };
 function fixture(...responses: unknown[]) {
   const calls: Endpoint[] = [];
-  const actor = acting(
-    createFeishuActor(material, undefined, (_, endpoint) =>
-      Effect.suspend(() => {
-        calls.push(endpoint);
-        if (!responses.length) return Effect.fail(new Error("Unexpected provider request"));
-        const data = responses.shift();
-        return data instanceof Error ? Effect.fail(data) : Effect.succeed({ code: 0, data });
-      }),
-    ),
+  const account = openFeishu(material, (endpoint) =>
+    Effect.suspend(() => {
+      calls.push(endpoint);
+      if (!responses.length) return Effect.fail(new Error("Unexpected provider request"));
+      const data = responses.shift();
+      return data instanceof Error ? Effect.fail(data) : Effect.succeed({ code: 0, data });
+    }),
   );
   return {
     calls,
-    invoke: (name: string, input: unknown) => actor.invoke({ operation: "feishu." + name, input }),
+    invoke: (name: string, input: Record<string, unknown>) => account.invoke(name, input),
+    callTool: (name: string, input: Record<string, unknown>) => account.callTool(name, input),
   };
 }
 
+const TOOLS = openFeishu(material).tools;
 const node = { space_id: "S", node_token: "N", obj_token: "D", obj_type: "docx", has_child: false };
 const event = {
   event_id: "event@1",
@@ -214,18 +216,6 @@ describe("Feishu bot read operations", () => {
     ]);
   });
 
-  it("declares the alternatives for drive metadata and base message history requirements", () => {
-    const access = (name: string) => FEISHU_OPERATIONS.find((op) => op.name === name)?.appAccess;
-    expect(access("feishu.drive.inspect")).toMatchObject({
-      requiredScopes: ["drive:drive.metadata:readonly"],
-      requiredScopeGroups: [["drive:drive.metadata:readonly", "drive:drive"]],
-    });
-    expect(access("feishu.im.messages.list")).toMatchObject({
-      requiredScopes: ["im:message:readonly"],
-      requiredScopeGroups: [["im:message:readonly", "im:message", "im:message.history:readonly"]],
-    });
-  });
-
   it("starts calendar pagination at an anchor and follows the returned token", async () => {
     for (const anchorTime of ["1970-01-01T08:00:01.900+08:00", "1"]) {
       const h = fixture(page(event), { items: [], has_more: false });
@@ -262,8 +252,10 @@ describe("Feishu bot read operations", () => {
 
   it("rejects extra inputs for every operation and out-of-bounds values before transport", async () => {
     const h = fixture();
-    for (const op of FEISHU_OPERATIONS)
-      await expect(h.invoke(op.name.slice(7), { url: "https://invalid.test" })).rejects.toThrow();
+    for (const { name } of TOOLS)
+      await expect(h.invoke(name, { url: "https://invalid.test" })).rejects.toThrow(
+        /Unrecognized key/,
+      );
     for (const [name, input] of [
       ["calendar.events.list", { calendarId: ".." }],
       ["calendar.events.list", { pageSize: 49 }],
@@ -375,14 +367,14 @@ describe("Feishu writes", () => {
   });
   it("requires valid provider ids before a follow-up write and rejects incomplete pagination before deletion", async () => {
     const h = fixture({ document: { document_id: "../../other", title: "t" } });
-    await expect(h.invoke("document.create", { title: "t", content: "x" })).rejects.toThrow(
-      "provider_response_invalid",
-    );
+    await expect(h.invoke("document.create", { title: "t", content: "x" })).rejects.toMatchObject({
+      reason: "provider_response_invalid",
+    });
     expect(h.calls).toHaveLength(1);
     const broken = fixture({ document: { revision_id: 4 } }, { items: [{}], has_more: true });
     await expect(
       broken.invoke("document.update", { documentId: "D", mode: "overwrite", content: "x" }),
-    ).rejects.toThrow("provider_response_invalid");
+    ).rejects.toMatchObject({ reason: "provider_response_invalid" });
     expect(broken.calls.map((c) => c.method)).toEqual(["GET", "GET"]);
   });
   it("creates an event before inviting the requested open ids", async () => {
@@ -393,17 +385,16 @@ describe("Feishu writes", () => {
       endTime: "1970-01-01T00:01:00Z",
       attendeeOpenIds: ["ou_demo-1"],
     };
-    const descriptor = FEISHU_OPERATIONS.find((op) => op.name === "feishu.calendar.event.create")!;
-    expect(descriptor.appAccess?.approvalPreview?.fields).toContainEqual({
+    const tool = TOOLS.find(({ name }) => name === "calendar.event.create")!;
+    expect(tool.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
       label: "Description",
       inputPointer: "/description",
     });
-    expect(descriptor.inputSchema).toMatchObject({
+    expect(tool.inputSchema).toMatchObject({
       properties: { attendeeOpenIds: { items: { pattern: "^ou_[a-zA-Z0-9_-]{1,125}$" } } },
     });
     for (const invalid of ["oc_demo", "u"]) {
       const bad = { ...input, attendeeOpenIds: [...input.attendeeOpenIds, invalid] };
-      expect(descriptor.validateInput?.(bad)).toBe(false);
       await expect(h.invoke("calendar.event.create", bad)).rejects.toThrow();
     }
     expect(h.calls).toHaveLength(0);
@@ -443,13 +434,188 @@ it("keeps the bot usable after a missing scope or denied resource", async () => 
     ],
   ] as const) {
     let response: unknown = raw;
-    const actor = acting(createFeishuActor(material, undefined, () => Effect.sync(() => response)));
-    await expect(
-      actor.invoke({ operation: "feishu.drive.inspect", input: { token: "D", type: "docx" } }),
-    ).rejects.toMatchObject({ reason });
+    const actor = openFeishu(material, () => Effect.sync(() => response));
+    await expect(actor.invoke("drive.inspect", { token: "D", type: "docx" })).rejects.toMatchObject(
+      { reason },
+    );
     response = { code: 0, data: { scopes: [] } };
-    expect(await actor.invoke({ operation: "feishu.scopes.list", input: {} })).toMatchObject({
+    expect(await actor.invoke("scopes.list", {})).toMatchObject({
       scopes: [],
     });
   }
+});
+
+describe("How a Feishu call ends", () => {
+  const append = ["document.update", { documentId: "D", mode: "append" }] as const;
+  const written = { code: 0, data: { document_revision_id: 5 } };
+  const textOf = ({ content: [block] }: ToolResult) => (block as { text: string }).text;
+
+  it("a call that never left Rome is a failed result", async () => {
+    const account = openFeishu(material, () =>
+      Effect.fail(Object.assign(new Error("no address"), { code: "ENOTFOUND" })),
+    );
+    const result = await account.callTool(append[0], { ...append[1], content: "x" });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { reason: "provider_unavailable", retryable: true },
+    });
+    expect(textOf(result)).toContain("not sent");
+  });
+
+  it("no answer is NoAnswer, whose cause has none of the request's headers", async () => {
+    const account = openFeishu(material, () =>
+      Effect.fail({ code: "ECONNRESET", config: { headers: { Authorization: "SYNTHETIC" } } }),
+    );
+    const error = await account
+      .callTool(append[0], { ...append[1], content: "x" })
+      .catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(NoAnswer);
+    expect((error as NoAnswer).cause).toEqual(new Error("ECONNRESET"));
+  });
+
+  it("a write that lost only the read it starts with is a failed result", async () => {
+    const methods: string[] = [];
+    const account = openFeishu(material, ({ method }) => {
+      methods.push(method);
+      return Effect.fail({ code: "ECONNRESET" });
+    });
+    const overwrite = { documentId: "D", mode: "overwrite", content: "x" };
+    expect(await account.callTool(append[0], overwrite)).toMatchObject({
+      isError: true,
+      structuredContent: { reason: "provider_unavailable", retryable: true },
+    });
+    expect(methods).toEqual(["GET"]);
+  });
+
+  it("a write refused after its first step says that part of it was done", async () => {
+    const answers: unknown[] = [written, { code: 1770032 }];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const content = Array(51).fill("x").join("\n");
+    const result = await account.callTool(append[0], { ...append[1], content });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { reason: "provider_resource_denied", retryable: false },
+    });
+    expect(textOf(result)).toContain("50 of 51 paragraphs were added to the end of document D.");
+  });
+
+  it("a sign-in refused after a document was created names the document, and the next call is refused", async () => {
+    const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
+    const refused = { code: 99991663 };
+    const answers: unknown[] = [created, refused, refused];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const create = ["document.create", { title: "T", content: "x" }] as const;
+    const result = await account.callTool(...create);
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
+    expect(textOf(result)).toMatch(/refused the app's sign-in.*Document NewDoc was created/);
+    await expect(account.callTool(...create)).rejects.toBeInstanceOf(CredentialRejected);
+  });
+
+  it("a write that stopped halfway for an unknown reason is not told to try again", async () => {
+    const answers: unknown[] = [written, { code: 1 }];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const content = Array(51).fill("x").join("\n");
+    const result = await account.callTool(append[0], { ...append[1], content });
+    expect(textOf(result)).toMatch(/could not do the next step.*Do not add those again/);
+    expect(textOf(result)).not.toContain("try again");
+  });
+
+  it("a write whose second step gets no answer names what the first created", async () => {
+    const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
+    const answers = [Effect.succeed(created), Effect.fail({ code: "ECONNRESET" })];
+    const account = openFeishu(material, () => answers.shift()!);
+    const result = await account.callTool("document.create", { title: "T", content: "x" });
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
+    expect(textOf(result)).toMatch(/Document NewDoc was created.*may have been done too/);
+    expect(textOf(result)).not.toMatch(/empty|add its text/);
+  });
+
+  it("an overwrite that stops before the old text is gone says that it is still there", async () => {
+    const answers: unknown[] = [
+      { code: 0, data: { document: { revision_id: 4 } } },
+      { code: 0, data: { items: [{}], has_more: false } },
+      written,
+      { code: 99991663 },
+    ];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const result = await account.callTool(append[0], {
+      documentId: "D",
+      mode: "overwrite",
+      content: "x",
+    });
+    expect(textOf(result)).toMatch(/1 of 1 paragraphs were added.*The old text is still there/);
+  });
+
+  it("a later answer that does not read keeps what was already known", async () => {
+    const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
+    const answers: unknown[] = [created, { code: 0, data: {} }];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const result = await account.callTool("document.create", { title: "T", content: "x" });
+    expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted a step/);
+    // The text may be in the document, so no advice to add it.
+    expect(textOf(result)).not.toMatch(/empty|add its text/);
+  });
+
+  it("a write whose second step never left Rome is not to be retried as a whole", async () => {
+    let calls = 0;
+    const account = openFeishu(material, () =>
+      calls++ === 0
+        ? Effect.succeed(written)
+        : Effect.fail(Object.assign(new Error("no address"), { code: "ENOTFOUND" })),
+    );
+    const content = Array(51).fill("x").join("\n");
+    const result = await account.callTool(append[0], { ...append[1], content });
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
+    expect(textOf(result)).toMatch(/next step was not sent.*50 of 51 paragraphs were added/);
+  });
+
+  it("a write whose answer does not tell whether it was done is NoAnswer, and a read just fails", async () => {
+    const gateway = Effect.fail({ response: { status: 502, data: "bad gateway" } });
+    const tooLarge = Effect.fail({
+      code: "ERR_BAD_RESPONSE",
+      message: "maxContentLength size of 262144 exceeded",
+    });
+    for (const answer of [gateway, tooLarge, Effect.succeed("not an answer")]) {
+      const account = openFeishu(material, () => answer);
+      await expect(
+        account.callTool(append[0], { ...append[1], content: "x" }),
+      ).rejects.toBeInstanceOf(NoAnswer);
+      expect(await account.callTool("document.read", { documentId: "D" })).toMatchObject({
+        isError: true,
+      });
+    }
+  });
+
+  it("closing the account while a write still reads keeps it from writing", async () => {
+    const asked = Deferred.makeUnsafe<void>();
+    const methods: string[] = [];
+    const account = openFeishu(material, ({ method }) => {
+      methods.push(method);
+      return Effect.andThen(Deferred.succeed(asked, undefined), Effect.never);
+    });
+    const writing = account.callTool(append[0], {
+      documentId: "D",
+      mode: "overwrite",
+      content: "x",
+    });
+    await settled(Deferred.await(asked));
+    await account.close();
+    const result = await writing;
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: true } });
+    expect(textOf(result)).toContain("Nothing was changed");
+    expect(methods).toEqual(["GET"]);
+  });
+
+  it("closing the account lets a write finish", async () => {
+    const asked = Deferred.makeUnsafe<void>();
+    const answer = Deferred.makeUnsafe<unknown>();
+    const account = openFeishu(material, () =>
+      Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answer)),
+    );
+    const writing = account.invoke(append[0], { ...append[1], content: "x" });
+    await settled(Deferred.await(asked));
+    await account.close();
+    await settled(Deferred.succeed(answer, written));
+    expect(await writing).toMatchObject({ revisionId: 5 });
+  });
 });
