@@ -702,8 +702,8 @@ describe("Services added by URL", () => {
 
     fireEvent.click(tile);
     const page = screen.getByRole("dialog", { name: "Company docs" });
-    expect(within(page).getByText("mcp.example.com")).toBeTruthy();
-    expect(within(page).getByText("Acme")).toBeTruthy();
+    expect(within(page).getByText("mcp.example.com · Acme")).toBeTruthy();
+    expect(within(page).getAllByText("Working")).toHaveLength(1);
     expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
     // The account has no page of its own.
     expect(within(page).queryByRole("button", { name: /^Open/ })).toBeNull();
@@ -745,14 +745,27 @@ describe("Services added by URL", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
     fireEvent.click(screen.getByRole("button", { name: action }));
     const dialog = screen.getByRole("dialog", { name: action });
-    const field = within(dialog).getByRole<HTMLInputElement>("textbox");
-    fireEvent.change(field, { target: { value: "https://mcp.example.org/mcp" } });
-    fireEvent.submit(field.form!);
+    const field = within(dialog).queryByRole<HTMLInputElement>("textbox");
+    if (field) {
+      fireEvent.change(field, { target: { value: "https://mcp.example.org/mcp" } });
+      fireEvent.submit(field.form!);
+    }
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(cancelled).toEqual([]);
 
     answer(new Response(JSON.stringify({ cid: "c", state: { status: "presenting" } })));
     await waitFor(() => expect(cancelled).toEqual(["/api/setups/c/cancel"]));
+  });
+
+  it("lists what the service lets the agent do, the first ten until asked", () => {
+    const [kind] = kindsOf([added("authorized")]);
+    const lines = Array.from({ length: 12 }, (_, index) => `Do thing ${index + 1}`);
+    renderSection([added("authorized")], { kinds: [{ ...kind!, about: { lines } }] });
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    expect(screen.getByText("Do thing 10")).toBeTruthy();
+    expect(screen.queryByText("Do thing 11")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 12" }));
+    expect(screen.getByText("Do thing 12")).toBeTruthy();
   });
 
   it("leaves out an account named as the service", () => {
@@ -769,10 +782,7 @@ describe("Services added by URL", () => {
     expect(screen.getByText("Sign in to the same account as before: Acme")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect Company docs" }));
     const dialog = screen.getByRole("dialog", { name: "Reconnect Company docs" });
-    expect(
-      within(dialog).getByText("Leave empty to keep the current URL on mcp.example.com."),
-    ).toBeTruthy();
-    expect(within(dialog).getByLabelText<HTMLInputElement>("New URL (optional)").value).toBe("");
+    expect(within(dialog).getByText("Connecting to mcp.example.com…")).toBeTruthy();
     unmount();
 
     render(section([added("degraded", "Company docs")]));

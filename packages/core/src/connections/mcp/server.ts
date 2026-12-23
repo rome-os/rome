@@ -101,8 +101,9 @@ export async function toolsOf(client: Client, signal: AbortSignal): Promise<Serv
     timeout: OPEN_LIMIT_MS,
     signal,
   });
-  return tools.map(({ name, description, inputSchema, outputSchema, annotations }) => ({
+  return tools.map(({ name, title, description, inputSchema, outputSchema, annotations }) => ({
     name,
+    ...((title ?? annotations?.title) ? { title: title ?? annotations?.title } : {}),
     ...(description === undefined ? {} : { description }),
     inputSchema,
     ...(outputSchema ? { outputSchema } : {}),
@@ -146,6 +147,21 @@ export function rpcErrorOf(error: unknown): string | null {
   }
 }
 
+/** Why Rome cannot connect the service at `host`, and what the person who gave its
+ *  URL can do about it. */
+export function whyNotConnected(host: string, error: unknown): string {
+  if (neverSent(error))
+    return `Rome could not reach ${host}. Check the URL for a typo, or try again later.`;
+  const status = error instanceof SdkHttpError ? (error.status ?? 0) : 0;
+  if (status >= 500 || status === 429 || isTimeout(error))
+    return `${host} is not answering properly right now. Try again later.`;
+  return `${host} answered, but Rome found no service to connect at this URL. Copy the whole URL from the service's help page. It often ends in /mcp.`;
+}
+
+const isTimeout = (error: unknown) =>
+  error instanceof NotInTime ||
+  (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout);
+
 /** What went wrong with a server, as the end of a sentence. */
 export function whyUnusable(error: unknown): string {
   const unsent = neverSent(error);
@@ -153,10 +169,6 @@ export function whyUnusable(error: unknown): string {
   const said = rpcErrorOf(error);
   if (said) return `it answered "${said}"`;
   if (error instanceof SdkHttpError) return `it answered HTTP ${error.status}`;
-  if (
-    error instanceof NotInTime ||
-    (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout)
-  )
-    return "it did not answer in time";
+  if (isTimeout(error)) return "it did not answer in time";
   return "it did not answer as an MCP server does";
 }

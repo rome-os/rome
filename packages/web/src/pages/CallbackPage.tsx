@@ -40,9 +40,8 @@ type ReturnOutcome =
   | { delivered: true }
   | { cancelled: true }
   /** The leg belongs to a connect, not a sign-in, so the page offers no
-   *  "Return to login": a setup that failed in a browser with no dashboard
-   *  session (the desktop shell's system browser), or a `code` that no setup
-   *  waits for. An ambiguous return cannot tell the two apart and keeps the
+   *  "Return to login": a setup that failed, or a `code` that no setup waits
+   *  for. An ambiguous return cannot tell the two apart and keeps the
    *  generic error. */
   | { connectionFailed: string };
 
@@ -115,9 +114,7 @@ function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<R
       // after the guardian explicitly cancelled the connection in Rome.
       if (returned.state?.status === "cancelled") return { cancelled: true };
       if (returned.state?.status === "failed") {
-        const reason = returned.state.reason || fallbackError;
-        if (!(await hasDashboardSession())) return { connectionFailed: reason };
-        return { error: reason };
+        return { connectionFailed: returned.state.reason || fallbackError };
       }
       // Rome's GitHub App reaches only the repositories it is installed on. A
       // connect that reaches none goes on to install it from this tab.
@@ -127,7 +124,7 @@ function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<R
         if (next && "install" in next) return { install: next.install, redirect };
         // The card lists only setups still running, so a redeem that failed
         // while this page waited is shown here, like one that failed at once.
-        if (next && "failed" in next) return { error: next.failed || fallbackError };
+        if (next && "failed" in next) return { connectionFailed: next.failed || fallbackError };
       }
       // Every connect opens this page in a tab of its own, and the Rome tab
       // that started it shows the outcome, so this tab only says so.

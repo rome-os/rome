@@ -21,6 +21,8 @@ export interface SetupFormField {
   options?: SetupFormFieldOption[];
   /** The answer already picked when the form shows. */
   value?: string;
+  /** The guardian may leave it empty. */
+  optional?: boolean;
 }
 
 export interface SetupViewLink {

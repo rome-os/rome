@@ -92,13 +92,14 @@ describe("a server without a sign-in", () => {
   it("says so when the address is no MCP server, without the address", async () => {
     await start({});
     const why = await failureOf(person(), server.address.replace("/mcp", "/secret-key"));
-    expect(why).toBe(`${server.host} cannot be used as an MCP server: it answered HTTP 404`);
+    expect(why).toContain(`${server.host} answered, but Rome found no service to connect`);
+    expect(why).not.toContain("secret-key");
   });
 
   it("says so when nothing answers", async () => {
     await start({});
     await server.close();
-    expect(await failureOf(person())).toContain("ECONNREFUSED");
+    expect(await failureOf(person())).toContain("could not reach");
     await start({});
   });
 });
@@ -222,11 +223,11 @@ describe("a server that works without a sign-in and offers one", () => {
 describe("a server with a key", () => {
   it("asks again until the server takes the key", async () => {
     await start({ signIn: "key" });
-    const who = person({ keys: ["wrong", ` ${server.key} `] });
+    const who = person({ keys: ["wrong", ` Bearer ${server.key} `] });
     const { credential, tools } = await signedIn(who);
     expect(who.forms.map(({ error }) => error)).toEqual([
       undefined,
-      `${server.host} refused this key`,
+      `${server.host} refused this key. Copy the whole key and paste it again.`,
     ]);
     expect(tools).toHaveLength(2);
     expect(server.requests.at(-1)?.token).toBe(server.key);

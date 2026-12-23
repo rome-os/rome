@@ -8,6 +8,7 @@ import {
   disconnectCost,
   useDisconnect,
 } from "@/components/connections/account-actions";
+import { AddedService, accountOf } from "@/components/connections/added-service";
 import { AddAccount } from "@/components/connections/account-controls";
 import { AccountGuide } from "@/components/connections/account-guide";
 import {
@@ -95,10 +96,6 @@ export function AccountFix({
       name={kind.name}
       start={account.reconnect.start}
       again
-      byAddress={kind.host !== undefined}
-      cancelOnLeave={kind.host !== undefined}
-      host={kind.host}
-      mark={<KindBadge kind={kind} />}
       onRefresh={onRefresh}
       onFlash={onFlash}
     />
@@ -178,13 +175,6 @@ function AccountRow({
   const title = account.name ?? account.handle ?? kind.name;
   // Two accounts can share a name, so the confirm names the handle too.
   const name = account.name && account.handle ? `${title} (${account.handle})` : title;
-  // A service added by its address has its own name as its account, unless the
-  // guardian gave another after signing in.
-  const namedAsKind = kind.host !== undefined && account.name === kind.name;
-  // Rome cannot tell who signed in to such a service, so the guardian has to
-  // pick the same account again.
-  const signInAs =
-    kind.host && account.status.state === "broken" && !namedAsKind ? account.name : null;
   const { disconnect, disconnecting } = useDisconnect({
     connectionId: account.id,
     name,
@@ -195,16 +185,11 @@ function AccountRow({
     <ListRow className="flex-wrap">
       {/* Narrow, the buttons go below the name rather than cutting it off. */}
       <ListRowContent className="min-w-32">
-        {namedAsKind ? null : <ListRowTitle className="truncate">{title}</ListRowTitle>}
+        <ListRowTitle className="truncate">{title}</ListRowTitle>
         {account.name && account.handle ? (
           <ListRowDescription className="truncate">{account.handle}</ListRowDescription>
         ) : null}
         <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
-        {signInAs ? (
-          <ListRowDescription>
-            {t("connections.addByUrl.signInAs", { account: signInAs })}
-          </ListRowDescription>
-        ) : null}
       </ListRowContent>
       <AccountActions
         name={name}
@@ -220,21 +205,6 @@ function AccountRow({
               onRefresh={onRefresh}
               onFlash={onFlash}
             />
-            {account.changeAddress && "start" in account.changeAddress ? (
-              <TileConnect
-                service={kind.kind}
-                name={kind.name}
-                start={account.changeAddress.start}
-                again
-                byAddress
-                cancelOnLeave
-                host={kind.host}
-                change
-                mark={<KindBadge kind={kind} />}
-                onRefresh={onRefresh}
-                onFlash={onFlash}
-              />
-            ) : null}
             {onOpen ? (
               <Button
                 type="button"
@@ -257,8 +227,8 @@ function AccountRow({
  * A kind's detail, or one account's, as a pane in place of the Connections
  * grids or on its own page. A kind of at most one Rome account shows that
  * account's own detail, its other ways under Advanced. A kind of several
- * accounts, a Composio one, or a service added by its address lists them
- * (`KindAccounts`).
+ * accounts or a Composio one lists them (`KindAccounts`). A service added by its
+ * address has a page of its own (`AddedService`).
  */
 export function KindDetailPane({
   view,
@@ -291,6 +261,8 @@ export function KindDetailPane({
       : kindCard(kind, connections);
   const addStart = kind.connect && "start" in kind.connect ? kind.connect.start : null;
   const shown = account ?? (card && kind.accounts.length === 1 ? kind.accounts[0] : null);
+  const addedAccount = kind.host === undefined ? undefined : kind.accounts[0];
+  const signedInAs = accountOf(kind, addedAccount);
   return (
     <DetailPane
       label={card?.label ?? kind.name}
@@ -300,7 +272,9 @@ export function KindDetailPane({
       status={
         <>
           {kind.host ? (
-            <p className="mb-1 text-aux text-muted-foreground wrap-anywhere">{kind.host}</p>
+            <p className="mb-1 text-aux text-muted-foreground wrap-anywhere">
+              {signedInAs ? `${kind.host} · ${signedInAs}` : kind.host}
+            </p>
           ) : null}
           <ConnectionHeaderStatus
             status={account ? account.status : kind.status}
@@ -322,6 +296,8 @@ export function KindDetailPane({
           onFlash={onFlash}
           onOpenAccount={onOpenAccount}
         />
+      ) : addedAccount ? (
+        <AddedService kind={kind} account={addedAccount} onRefresh={onRefresh} onFlash={onFlash} />
       ) : (
         <KindAccounts
           kind={account ? { ...kind, accounts: [account], connect: null } : kind}

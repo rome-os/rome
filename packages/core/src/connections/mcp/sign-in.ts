@@ -21,7 +21,7 @@ import { askUntil } from "../setup/ask-until.js";
 import type { SetupContext, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { keyCredential, oauthCredential } from "./credential.js";
-import { fetchUntil, readServer, SignInAsked, whyUnusable } from "./server.js";
+import { fetchUntil, readServer, SignInAsked, whyNotConnected } from "./server.js";
 
 /** What signing in to a server gives. Knows no name, account or stored data. */
 export interface SignedIn {
@@ -97,8 +97,7 @@ export const signIn = (
   },
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
-  const unusable = (error: unknown) =>
-    new Error(`${host} cannot be used as an MCP server: ${whyUnusable(error)}`);
+  const unusable = (error: unknown) => new Error(whyNotConnected(host, error));
   const read = (token?: string) => ctx.step("mcp-read", readServer(address, token));
 
   /** One look at what the server or its authorization server says of a sign-in. */
@@ -223,17 +222,22 @@ export const signIn = (
   const byKey = askUntil(
     interact,
     {
-      instructions: `${host} asks for a key. Create one in your account there, then paste it here.`,
+      instructions: `${host} asks for a key, which it may call an API key or an access token. Look for it in the settings of your account there, or on the page that gave you the URL.`,
       instructionsNeeded: true,
       fields: [{ name: "key", label: "Key", secret: true }],
     },
-    ({ key = "" }) =>
-      read(key.trim()).pipe(
-        Effect.map((contents) => ({ credential: keyCredential(key.trim()), ...contents })),
+    (answers) => {
+      // Help pages show a key as the header it goes in.
+      const key = (answers.key ?? "").trim().replace(/^bearer\s+/i, "");
+      return read(key).pipe(
+        Effect.map((contents) => ({ credential: keyCredential(key), ...contents })),
         Effect.mapError((error) =>
-          error instanceof SignInAsked ? new Error(`${host} refused this key`) : unusable(error),
+          error instanceof SignInAsked
+            ? new Error(`${host} refused this key. Copy the whole key and paste it again.`)
+            : unusable(error),
         ),
-      ),
+      );
+    },
   );
 
   const wantsSignIn = interact

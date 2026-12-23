@@ -772,16 +772,21 @@ describe("TileConnect by address", () => {
     send(`  ${ADDRESS} `);
     await waitFor(() => expect(opened).toEqual(["https://signin"]));
     expect(server.bodies).toEqual([expect.objectContaining({ address: ADDRESS })]);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const dialog = screen.getByRole("dialog", { name: "Connect mcp.example.com" });
+    const again = within(dialog).getByRole("link", { name: "Open sign-in page again" });
+    expect(again.getAttribute("href")).toBe("https://signin");
 
     server.poll({
       status: "awaiting-input",
       step: 1,
-      form: { fields: [{ name: "name", label: "Name", secret: false, value: "Docs" }] },
+      form: {
+        id: "added_service_name",
+        fields: [{ name: "name", label: "Name", secret: false, value: "Docs" }],
+      },
     });
-    const dialog = await screen.findByRole("dialog", {}, POLL);
-    expect(within(dialog).getByText("Connect mcp.example.com")).toBeTruthy();
-    expect(within(dialog).getByLabelText<HTMLInputElement>("Name").value).toBe("Docs");
+    expect(await screen.findByText("Name this service", {}, POLL)).toBeTruthy();
+    const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
+    expect(name.value).toBe("Docs");
     expect(document.body.textContent).not.toContain("s3cret");
 
     rs.spyOn(globalThis, "fetch").mockImplementation(
@@ -793,9 +798,11 @@ describe("TileConnect by address", () => {
           }),
         ),
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
+    fireEvent.change(name, { target: { value: "Handbook" } });
+    fireEvent.submit(name.form!);
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
-    expect(toast.success).toHaveBeenCalledWith("Connected to mcp.example.com.", expect.anything());
+    expect(toast.success).toHaveBeenCalledWith("Connected to Handbook.", expect.anything());
   });
 
   it("keeps a refused address in the dialog to correct", async () => {
@@ -829,7 +836,7 @@ describe("TileConnect by address", () => {
     ]);
   });
 
-  it("reconnects at the address there is, or at a new one", async () => {
+  it("moves a service to a new address", async () => {
     const server = fakeAdding(
       { state: { status: "failed", reason: "No MCP server answers there." } },
       { state: { status: "done", grant: {} } },
@@ -849,18 +856,19 @@ describe("TileConnect by address", () => {
         />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Company docs" }));
-    const url = screen.getByLabelText<HTMLInputElement>("New URL (optional)");
-    fireEvent.submit(url.form!);
+    fireEvent.click(screen.getByRole("button", { name: "Change URL of Company docs" }));
+    const move = (address: string) => {
+      const url = screen.getByLabelText<HTMLInputElement>("New URL");
+      fireEvent.change(url, { target: { value: address } });
+      fireEvent.submit(url.form!);
+    };
+    move("https://mcp.example.org");
     expect(await screen.findByText("No MCP server answers there.")).toBeTruthy();
-
-    const next = screen.getByLabelText<HTMLInputElement>("New URL (optional)");
-    fireEvent.change(next, { target: { value: "https://mcp.example.org/mcp?key=s3cret" } });
-    fireEvent.submit(next.form!);
+    move("https://mcp.example.org/mcp?key=s3cret");
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(toast.success).toHaveBeenLastCalledWith("Connected to Company docs.", expect.anything());
     expect(server.bodies.map((body) => body.address)).toEqual([
-      undefined,
+      "https://mcp.example.org",
       "https://mcp.example.org/mcp?key=s3cret",
     ]);
   });

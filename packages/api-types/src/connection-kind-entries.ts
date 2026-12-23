@@ -13,6 +13,7 @@ import type {
   ConnectionStatus,
   ConnectStart,
   FinishesOn,
+  KindAbout,
   KindEntry,
   NeededSetting,
 } from "./connection-kinds.js";
@@ -25,6 +26,9 @@ export interface KindSource {
   kindLabel: string;
   /** The host of a service the guardian added by its address. */
   host?: string;
+  /** What that service lets the agent do. Rome's own words for a kind come later
+   *  (`withAbout`). */
+  about?: KindAbout;
   /** Null for a placeholder, and for a connection with no access. */
   status: ConnectionStatus | null;
   display: Record<
@@ -236,6 +240,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
       name: first.kindLabel,
       icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
       ...(first.host ? { host: first.host } : {}),
+      ...(first.about ? { about: first.about } : {}),
       origin: "rome",
       status: mostUrgent(accounts),
       connect: offered && addable ? startOf(first, kind) : null,

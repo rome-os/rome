@@ -62,6 +62,7 @@ export class NoAnswer extends Data.TaggedError("NoAnswer")<{
 /** MCP's `Tool`, and what only Rome reads. */
 export interface ServiceTool {
   name: string;
+  title?: string;
   description?: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;

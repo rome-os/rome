@@ -102,6 +102,7 @@ interface AddedService {
 const storedTools = z.array(
   z.object({
     name: z.string(),
+    title: z.string().optional(),
     description: z.string().optional(),
     inputSchema: z.record(z.string(), z.unknown()),
     outputSchema: z.record(z.string(), z.unknown()).optional(),
@@ -117,23 +118,26 @@ const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 /** The URL that `text` is, or why Rome does not connect to it. */
 function parseAddress(text: string): URL | string {
   let url: URL;
+  const given = text.trim();
   try {
-    url = new URL(text.trim());
+    // People copy an address without its start, as a browser shows it.
+    url = new URL(/^[^/:]+\.[^/:]+(\/|$)/.test(given) ? `https://${given}` : given);
   } catch {
-    return "Enter the full address, starting with https://.";
+    return "Enter the full URL, starting with https://.";
   }
   if (
     url.protocol !== "https:" &&
     !(url.protocol === "http:" && LOCAL_HOSTS.includes(url.hostname))
   )
-    return "The address must start with https://. Only a service on this computer can use http://.";
-  if (url.username || url.password) return "Remove the user name and password from the address.";
+    return "The URL must start with https://. Only a service on this computer can use http://.";
+  if (url.username || url.password) return "Remove the user name and password from the URL.";
   url.hash = "";
   return url;
 }
 
 /** Why Rome does not connect one address twice. */
-export const alreadyConnectedAs = (name: string) => `This address is already connected as ${name}.`;
+export const alreadyConnectedAs = (name: string) =>
+  `This URL is already connected as ${name}. Open ${name} in the list to change or reconnect it.`;
 
 const MAX_NAME = 40;
 /** Longer than a name's, as an account can be an email address. */
@@ -143,10 +147,22 @@ const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
 
 /** Why `text` cannot be `what`, a name or an account, or null. */
 function malformed(text: string, what: "name" | "account", max: number): string | null {
-  if (text === "") return what === "name" ? "Enter a name." : "Enter the account.";
+  if (text === "") return `Enter the ${what}.`;
   if ([...text].length > max) return `Use at most ${max} characters for the ${what}.`;
   if (UNSEEN.test(text)) return `Remove line breaks and invisible characters from the ${what}.`;
   return null;
+}
+
+const MAX_LINE = 110;
+
+/** What a tool does, for the guardian: the first sentence the service says of it,
+ *  or its name where that is too long for a line. */
+function whatItDoes({ name, title, description = "" }: ServiceTool): string {
+  const [sentence = ""] = description.trim().split(/(?<=[.!?])\s|\n|(?<=[。！？])/);
+  const line = sentence.trim().replace(/[.。]$/, "");
+  if (line && line.length <= MAX_LINE) return line;
+  const words = title?.trim() || name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-./]+/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export class RomeAddedServices implements AddedServices {
@@ -390,7 +406,7 @@ export class RomeAddedServices implements AddedServices {
 
   /** Asks what to call the service, starting from what it calls itself, and which
    *  account the guardian signed in to when they did so on a page. No service
-   *  says who signed in. Without a page the account is named as the service is. */
+   *  says who signed in. An account they leave out is named as the service is. */
   #askNames(
     interact: SetupInteraction,
     id: string,
@@ -399,28 +415,39 @@ export class RomeAddedServices implements AddedServices {
   ) {
     const refusal = (name: string) => this.#refusal(name, id, this.deps.db);
     const value = [reportedName.trim(), host].find((name) => refusal(name) === null);
-    const field = (name: string, label: string) => ({
-      name,
-      label,
-      secret: false,
-      ...(value ? { value } : {}),
-    });
     return askUntil(
       interact,
       {
-        id: "added_service_name",
+        ...(onPage
+          ? {
+              id: "added_service_name_and_account",
+              instructions:
+                "Rome can reach it. Choose what to call it here. Rome shows the account when you have to sign in again.",
+            }
+          : {
+              id: "added_service_name",
+              instructions: "Rome can reach it. Choose what to call it here.",
+            }),
+        instructionsNeeded: true,
         fields: [
-          field("name", "Name"),
-          ...(onPage ? [field("account", "Which account did you sign in to?")] : []),
+          { name: "name", label: "Name", secret: false, ...(value ? { value } : {}) },
+          ...(onPage
+            ? [
+                {
+                  name: "account",
+                  label: "Account you signed in with (optional)",
+                  secret: false,
+                  optional: true,
+                  value: "",
+                },
+              ]
+            : []),
         ],
       },
       (answers) => {
         const name = String(answers.name ?? "").trim();
-        const given = onPage ? String(answers.account ?? "").trim() : name;
-        // An account left as it was offered is no account the guardian named, so
-        // it follows the name they gave.
-        const account = given === value ? name : given;
-        const refused = refusal(name) ?? (onPage ? malformed(given, "account", MAX_ACCOUNT) : null);
+        const account = (onPage && String(answers.account ?? "").trim()) || name;
+        const refused = refusal(name) ?? malformed(account, "account", MAX_ACCOUNT);
         return refused ? Effect.fail(new Error(refused)) : Effect.succeed({ name, account });
       },
     );
@@ -464,6 +491,9 @@ export class RomeAddedServices implements AddedServices {
       added: {
         get host() {
           return new URL(addressOf()).host;
+        },
+        get lets() {
+          return (record()?.tools ?? []).map(whatItDoes);
         },
       },
       get label() {

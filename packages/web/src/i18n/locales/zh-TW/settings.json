@@ -163,13 +163,24 @@
       "title": "用網址新增",
       "connect": "用網址連線",
       "label": "網址",
-      "help": "服務的幫助文件裡給出的 MCP 伺服器網址。",
-      "newLabel": "新網址（可選）",
+      "help": "貼上別人給你的網址。幫助文件裡可能叫它 MCP 伺服器網址。",
       "changeLabel": "新網址",
       "change": "更換網址",
       "changeOf": "更換{{name}}的網址",
-      "keep": "留空則繼續使用 {{host}} 上的現有網址。",
-      "signInAs": "登入時請選原來的帳號：{{account}}"
+      "signInAs": "登入時請選原來的帳號：{{account}}",
+      "done": "完成",
+      "nameIt": "給這個服務起個名字",
+      "waiting": "正在連線 {{host}}…",
+      "signInOpen": "請在開啟的分頁裡登入 {{host}}，然後回到這裡。",
+      "signInBlocked": "請先登入 {{host}}。瀏覽器沒有自動開啟登入頁。",
+      "openPage": "開啟登入頁",
+      "openPageAgain": "重新開啟登入頁",
+      "broken": "{{name}} 不再接受 Rome 的存取。重新連線後才能繼續使用。",
+      "askInChat": "在聊天裡直接讓 Rome 做這些事。",
+      "showAll": "顯示全部 {{count}} 項",
+      "nothing": "這個服務沒有告訴 Rome 它能做什麼。",
+      "disconnectBody": "Rome 將無法再使用它，也會忘記它的網址。重新連線時需要再次填寫網址。",
+      "noMatch": "沒有匹配「{{query}}」的服務。如果你有它的網址，可以在下面用網址新增。"
     },
     "composioServices": {
       "more": "更多服務",
@@ -371,12 +382,10 @@
           }
         },
         "added_service_name": {
+          "instructions": "Rome 已經連上它了。給它起個你認得的名字。",
           "fields": {
             "name": {
               "label": "名稱"
-            },
-            "account": {
-              "label": "你登入的是哪個帳號？"
             }
           }
         },
@@ -421,6 +430,17 @@
               "appSecret": {
                 "label": "App Secret"
               }
+            }
+          }
+        },
+        "added_service_name_and_account": {
+          "instructions": "Rome 已經連上它了。給它起個你認得的名字。以後需要重新登入時，Rome 會提醒你用的是哪個帳號。",
+          "fields": {
+            "name": {
+              "label": "名稱"
+            },
+            "account": {
+              "label": "你登入的帳號（可不填）"
             }
           }
         }

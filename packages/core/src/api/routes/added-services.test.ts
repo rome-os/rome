@@ -278,7 +278,7 @@ it("gives another id when a service at another address holds the first", async (
 
 it.each([
   "",
-  "mcp.example.com",
+  "docs",
   "http://mcp.example.com/s3cret",
   "ftp://localhost/s3cret",
   "https://me:s3cret@mcp.example.com/",
@@ -289,6 +289,11 @@ it.each([
   expect(refused.status).toBe(400);
   expect(JSON.stringify(refused.body)).not.toContain("s3cret");
   expect(rome.kinds()).toEqual([]);
+});
+
+it("takes an address without its https://", async () => {
+  const rome = await world().start();
+  expect((await rome.add("mcp.example.com/mcp")).status).toBe(200);
 });
 
 it.each([
@@ -402,7 +407,8 @@ it("refuses a move to an address that is none or that another service has", asyn
   const { cid } = (await rome.send("POST", start, { address: WIKI })).body;
   await rome.connect(WIKI, "Wiki");
   await rome.input(cid, { key: "k2" });
-  const taken = "This address is already connected as Wiki.";
+  const taken =
+    "This URL is already connected as Wiki. Open Wiki in the list to change or reconnect it.";
   expect(await rome.ended(cid)).toEqual({ status: "failed", reason: taken });
   expect(await rome.send("POST", start, { address: WIKI })).toMatchObject({
     status: 409,
@@ -486,7 +492,7 @@ it("asks for the account after a sign-in on the server's page, and keeps it at a
     const { form } = await signInOnPage(cid);
     const [name, account] = form.fields;
     expect([name.name, account.name]).toEqual(["name", "account"]);
-    expect(account.value).toBe(name.value);
+    expect([name.value, account.value, account.optional]).toEqual(["stand-in", "", true]);
 
     // A refused name keeps the account given with it.
     const refused = (await rome.input(cid, { name: "notion", account: "yu@acme.example" })).body;
@@ -494,7 +500,7 @@ it("asks for the account after a sign-in on the server's page, and keeps it at a
       { value: "notion" },
       { value: "yu@acme.example" },
     ]);
-    for (const wrong of ["", " ", "a\nb", "x".repeat(101)]) {
+    for (const wrong of ["a\nb", "x".repeat(101)]) {
       const { state } = (await rome.input(cid, { name: "Docs", account: wrong })).body;
       expect([wrong, state.status, state.error]).toEqual([
         wrong,
@@ -706,12 +712,16 @@ it("asks about a sign-in again while the service works, and signs in once it ref
   }
 });
 
-it("names the account as the service when the offered account is left as it is", async () => {
+it("names the account as the service when the account is left empty, and says what its tools do", async () => {
   const w = world({
     signIn: () =>
       Effect.succeed({
         credential: { material: {}, expiresAt: "never" as const },
-        tools: [],
+        tools: [
+          { name: "search", description: "Search the docs. Returns ids.", inputSchema: {} },
+          { name: "list_openIssues", inputSchema: {} },
+          { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
+        ],
         reportedName: "Docs MCP",
         onPage: true,
       }),
@@ -720,7 +730,13 @@ it("names the account as the service when the offered account is left as it is",
   const rome = await w.start();
   const { cid } = (await rome.add(DOCS)).body;
   await rome.ended(cid);
-  await rome.input(cid, { name: "公司文档", account: "Docs MCP" });
+  await rome.input(cid, { name: "公司文档", account: " " });
   expect(await rome.ended(cid)).toMatchObject({ status: "done" });
   expect(rome.connectors.list()).toMatchObject([{ account: "公司文档" }]);
+  const { kinds } = (await rome.send("GET", "/connections")).body;
+  expect(kinds.find((kind: { host?: string }) => kind.host).about.lines).toEqual([
+    "Search the docs",
+    "List open Issues",
+    "Archive",
+  ]);
 });

@@ -237,14 +237,17 @@ export function ConnectionsSection({
     tileSlot(
       "add-by-url",
       <div className={ACTION_TILE}>
-        <span className="flex min-w-0 flex-1 items-center gap-3">
+        {/* It has no page to open, so a click on its name is one on its button. */}
+        <label htmlFor="add-by-url" className={TILE_NAME}>
           <LinkMark />
           <span className="truncate text-ui text-foreground">
             {t("connections.addByUrl.title")}
           </span>
-        </span>
+        </label>
         <span className={TILE_ACTIONS}>
           <TileConnect
+            id="add-by-url"
+            onConnected={(id) => void openAdded(id)}
             service="add-by-url"
             name={t("connections.addByUrl.title")}
             start={start}
@@ -271,6 +274,14 @@ export function ConnectionsSection({
     const view = fresh && resolveRoute(fresh.kinds, fresh.connections, connectionId);
     if (!view) throw new Error(`Account ${connectionId} is not listed yet.`);
     if (from !== null && selectedRouteRef.current === from) select(viewRoute(view));
+  };
+
+  // A service just added opens at its page, which says what it lets the agent do.
+  const openAdded = async (connectionId: string | null) => {
+    const fresh = await onRefresh(true);
+    const view =
+      fresh && connectionId && resolveRoute(fresh.kinds, fresh.connections, connectionId);
+    if (view && selectedRouteRef.current === null) select(viewRoute(view));
   };
 
   return (
@@ -339,7 +350,9 @@ export function ConnectionsSection({
             </div>
             {nothingMatches ? (
               <p className="rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui text-muted-foreground">
-                {t("connections.search.noMatch.all", { query: query.trim() })}
+                {t(addByUrl ? "connections.addByUrl.noMatch" : "connections.search.noMatch.all", {
+                  query: query.trim(),
+                })}
               </p>
             ) : null}
             {shownAttention.length > 0 ? (
