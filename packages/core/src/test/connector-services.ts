@@ -28,8 +28,6 @@ export interface ServiceCase {
     /** The same call with arguments its schema refuses. */
     invalid: Record<string, unknown>;
   };
-  /** Only apps call its tools (`rome.appAccess`). */
-  appOnly?: true;
   /** What an agent is told to use when it is not connected. */
   connectWith: "connect_service" | "settings";
   /** Calls a routine may have saved under the names from before accounts had
