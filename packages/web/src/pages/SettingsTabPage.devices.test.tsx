@@ -314,9 +314,6 @@ it("opens a device's page with the selected command from the URL", async () => {
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("heading", { name: "MacBook" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Devices" }).getAttribute("href")).toBe(
-    "/settings/devices",
-  );
 });
 
 it("steps back to the devices list on Escape, leaving Settings open", async () => {

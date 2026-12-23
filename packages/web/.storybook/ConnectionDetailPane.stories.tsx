@@ -66,7 +66,6 @@ const meta = {
   render: (args) => (
     <DetailPane
       label={args.card.label}
-      backLabel="Connections"
       onClose={() => undefined}
       mark={<ConnectionBrandBadge connection={args.card.service} />}
       status={<ConnectionHeaderStatus status={args.card.slots[0]?.status ?? null} />}

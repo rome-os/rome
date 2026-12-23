@@ -17,8 +17,6 @@ export interface NodeDeviceActivityProps {
   /** WebSocket URL of a backend that forwards the daemon's observation methods unchanged. */
   url: string;
   device: NodeDevice;
-  /** A back link to the devices overview, rendered above the device name. */
-  nav?: ReactNode;
   /** BCP 47 tag for text, dates, and numbers. Chinese for `zh*`, English otherwise. */
   locale?: string;
   /** The action shown in detail. The host keeps it in the URL. */
@@ -134,7 +132,6 @@ function CommandDetail({
 export function NodeDeviceActivity({
   url,
   device,
-  nav,
   locale,
   selected: selectedProp,
   onSelect,
@@ -191,7 +188,6 @@ export function NodeDeviceActivity({
   return (
     <NodeActivityView
       device={device}
-      nav={nav}
       locale={locale}
       now={now}
       actions={

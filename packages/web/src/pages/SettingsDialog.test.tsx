@@ -69,13 +69,7 @@ const location = () => read("location");
 
 function Pane({ onClose }: { onClose: () => void }) {
   return (
-    <DetailPane
-      label="Telegram"
-      backLabel="Connections"
-      onClose={onClose}
-      mark={null}
-      status={null}
-    >
+    <DetailPane label="Telegram" onClose={onClose} mark={null} status={null}>
       <p>Detail</p>
     </DetailPane>
   );
@@ -103,6 +97,27 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("link", { name: "Connections" }).getAttribute("aria-current")).toBe(
       "page",
     );
+  });
+
+  it("titles the section, and offers the way back in its place once drilled in", () => {
+    const back = rs.fn();
+    let showPane: (shown: boolean) => void = () => {};
+    function View() {
+      const [pane, setPane] = useState(false);
+      showPane = setPane;
+      return pane ? <Pane onClose={back} /> : <p>Grid</p>;
+    }
+    renderDialog("/settings/connections", <View />);
+    expect(screen.getByRole("heading", { name: "Connections" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Connections" })).toBeNull();
+
+    act(() => showPane(true));
+    expect(screen.queryByRole("heading", { name: "Connections" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
+    expect(back).toHaveBeenCalledTimes(1);
+
+    act(() => showPane(false));
+    expect(screen.getByRole("heading", { name: "Connections" })).toBeTruthy();
   });
 
   it("labels its close button", () => {
