@@ -1,3 +1,4 @@
+import type { Connectors } from "../connections/connectors/connectors.js";
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
@@ -356,6 +357,8 @@ export interface ApiDeps {
   /** Use-side registry. Present but with zero registered descriptors in
    *  this phase — later phases register real integrations and route through it. */
   connectionRegistry?: ConnectionRegistry;
+  /** Runs the tools of a connected account. */
+  connectors?: Pick<Connectors, "callTool">;
   /** Grant-setup sessions. In-memory, created alongside the
    *  registry; drives the generic setup routes. Present only when the
    *  registry is. */
