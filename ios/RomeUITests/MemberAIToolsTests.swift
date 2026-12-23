@@ -28,7 +28,7 @@ final class MemberAIToolsTests: XCTestCase {
         row.tap()
         XCTAssertTrue(setDefault.waitForExistence(timeout: 10), "AI Tools never opened")
 
-        let usage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "12% of 5h used")).firstMatch
+        let usage = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND value CONTAINS %@", "5-hour window", "12%")).firstMatch
         XCTAssertTrue(usage.waitForExistence(timeout: 10))
         setDefault.tap()
         app.alerts.buttons["Only new chats"].tap()

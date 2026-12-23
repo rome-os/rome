@@ -39,6 +39,16 @@
         }
       }
     },
+    "7-day window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 天窗口"
+          }
+        }
+      }
+    },
     "A file changed. Check the files and try again." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1539,6 +1549,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld+ 条新消息"
+          }
+        }
+      }
+    },
+    "5-hour window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 小时窗口"
           }
         }
       }
@@ -6327,6 +6347,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在重启你的 Rome…"
+          }
+        }
+      }
+    },
+    "Resets in %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@后重置"
           }
         }
       }

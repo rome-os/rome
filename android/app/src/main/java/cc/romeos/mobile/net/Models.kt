@@ -677,7 +677,12 @@ data class AiToolsStatus(
     data class Window(val usedPercent: Double? = null, val resetsAt: String? = null)
 
     @Serializable
-    data class Usage(val fiveHour: Window? = null, val sevenDay: Window? = null)
+    data class Usage(
+        val fiveHour: Window? = null,
+        val sevenDay: Window? = null,
+        /** The last read of the usage failed: its windows may be old. */
+        val error: String? = null,
+    )
 
     @Serializable
     data class Provider(

@@ -889,6 +889,8 @@ struct AIToolsStatus: Codable, Sendable {
     struct Usage: Codable, Sendable, Equatable {
         var fiveHour: Window?
         var sevenDay: Window?
+        /// The last read of the usage failed: its windows may be old.
+        var error: String?
     }
 
     struct Provider: Codable, Sendable, Equatable {
