@@ -21,13 +21,15 @@ import {
   type DiscordBrokerRequest,
 } from "@rome/api-types/discord-broker";
 import { CredentialRejected } from "../../connections/errors.js";
+import type { HttpResponse } from "../../connections/http-call.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
+import { NoAnswer } from "../../connections/service.js";
 import type { Connection } from "../../connections/types.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 
 const log = createLogger("discord-cli-broker");
 
-type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> & {
+type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager" | "connectors"> & {
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
 
@@ -114,15 +116,14 @@ async function execute(
   let discordStatus: number | undefined;
   try {
     const { bot, candidates, includeNewAccount } = discordBotFor(deps, channel);
-    const act = bot?.act;
-    if (!act || !act.operations().some((operation) => operation.name === "discord.api.request")) {
-      return unavailableDiscordAuth(deps, candidates, includeNewAccount);
-    }
-
-    const result = (await act.invoke({
-      operation: "discord.api.request",
-      input: request,
-    })) as ConnectionApiResult;
+    if (!bot?.act) return unavailableDiscordAuth(deps, candidates, includeNewAccount);
+    const result =
+      bot.connectionKind === DISCORD_APP_KIND
+        ? await callRomesBot(deps, bot, request)
+        : ((await bot.act.invoke({
+            operation: "discord.api.request",
+            input: request,
+          })) as ConnectionApiResult);
     if (result.error) return projectFailure(result);
 
     const responseEnvelope: DiscordBrokerEnvelope = {
@@ -167,6 +168,49 @@ async function execute(
       discordStatus,
       durationMs: Date.now() - startedAt,
     });
+  }
+}
+
+/** Runs `request` with the tool of Rome's own bot. A call that got no answer, or
+ *  was not sent, is a failure of the network to the CLI. */
+async function callRomesBot(
+  { connectors }: DiscordCliRouteDeps,
+  bot: Connection,
+  request: ConnectionApiRequest,
+): Promise<ConnectionApiResult> {
+  if (!connectors) throw new Error("The Discord CLI needs the connectors to reach Rome's bot.");
+  // A repeated parameter keeps each of its values.
+  const query = Object.fromEntries(
+    request.query.map(([name]) => [
+      name,
+      request.query.flatMap(([each, value]) => (each === name ? [value] : [])),
+    ]),
+  );
+  try {
+    const { structuredContent, content } = await connectors.callTool(bot.id, "call", {
+      ...request,
+      query,
+    });
+    // Discord's answer, also one that is an error.
+    if (structuredContent) {
+      const { status, headers, data } = structuredContent as HttpResponse;
+      return { response: { status, headers, body: data } };
+    }
+    const [reason] = content;
+    return {
+      error: {
+        type: "network",
+        message: reason?.type === "text" ? String(reason.text) : "The call was not sent.",
+      },
+    };
+  } catch (error) {
+    if (!(error instanceof NoAnswer)) throw error;
+    return {
+      error:
+        (error.cause as Error | undefined)?.name === "TimeoutError"
+          ? { type: "timeout", message: "Discord did not answer in time." }
+          : { type: "network", message: "Rome could not reach Discord's service." },
+    };
   }
 }
 

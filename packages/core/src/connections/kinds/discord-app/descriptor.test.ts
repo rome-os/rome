@@ -3,8 +3,9 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import { runSetup, acting, driven, fakeKit } from "../../test-fixtures.js";
-import type { RuntimeKit, SecretRecord } from "../../types.js";
+import { signInOf } from "../../sign-in.js";
+import { runSetup, driven, fakeKit } from "../../test-fixtures.js";
+import type { SecretRecord } from "../../types.js";
 import {
   ADD_TO_SERVER,
   createDiscordAppDescriptor,
@@ -33,7 +34,7 @@ function cloud(over: Partial<DiscordAppCloud> = {}): DiscordAppCloud {
     accountLinkUrl: () => Effect.succeed("https://discord.com/oauth2/authorize"),
     removeUser: () => Effect.succeed({ removed: true }),
     openDirect: () => Effect.succeed("8"),
-    api: () => Effect.succeed({ response: { status: 200, headers: {}, body: null } }),
+    api: () => Effect.succeed({ status: 200, headers: {}, data: null }),
     get: () => Effect.succeed(null),
     ...over,
   };
@@ -136,53 +137,13 @@ describe("Rome's Discord bot connection", () => {
       chatRules: { offers: [] },
     });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
-    await Effect.runPromise(descriptor.onDisconnect!({ material: {}, profile: {} }));
+    await Effect.runPromise(
+      signInOf(descriptor).disconnect!(
+        { connectionId: "c1", profile: {} },
+        { material: {}, expiresAt: "never" },
+      ),
+    );
     expect(disconnect).toHaveBeenCalled();
-  });
-
-  it("acts for the discord CLI through the Worker, and reads a refused Rome as a refused grant", async () => {
-    const api = rs.fn(() =>
-      Effect.succeed({
-        response: { status: 200, headers: {}, body: [{ id: "9", content: "hello" }] },
-      }),
-    );
-    const descriptor = createDiscordAppDescriptor({
-      cloud: cloud({ api }),
-      depositUrl: async () => null,
-      ...people,
-    });
-    const credential = {
-      material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
-      expiresAt: "never" as const,
-    };
-    const actor = acting(descriptor.capabilities.actor!.build(credential, {} as RuntimeKit));
-    expect(actor.operations().map((operation) => operation.name)).toEqual(["discord.api.request"]);
-    const input = {
-      method: "GET",
-      path: "/channels/4/messages",
-      query: [],
-      headers: {},
-      body: null,
-      timeoutMs: 5000,
-    };
-    expect(await actor.invoke({ operation: "discord.api.request", input })).toEqual({
-      response: { status: 200, headers: {}, body: [{ id: "9", content: "hello" }] },
-    });
-    expect(api).toHaveBeenCalledWith(input);
-    await expect(actor.invoke({ operation: "other" })).rejects.toThrow("Unknown Discord operation");
-
-    const refused = acting(
-      createDiscordAppDescriptor({
-        cloud: cloud({
-          api: () => Effect.fail(refusal("invalid_token", 401)),
-        }),
-        depositUrl: async () => null,
-        ...people,
-      }).capabilities.actor!.build(credential, {} as RuntimeKit),
-    );
-    await expect(
-      refused.invoke({ operation: "discord.api.request", input }),
-    ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("reads a chat's history through the Worker, and reads a refused Rome as a refused grant", async () => {

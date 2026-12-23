@@ -1,7 +1,9 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
+import { settled } from "../../connections/actor/talker.js";
+import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
 
@@ -241,8 +243,9 @@ describe("Discord CLI loopback broker routes", () => {
   });
 
   describe("with two Discord bots", () => {
-    const bot = (id: string, invoked: string[]) => ({
+    const bot = (id: string, invoked: string[], connectionKind = "discord") => ({
       id,
+      connectionKind,
       isUnlocked: () => true,
       act: {
         operations: () => [{ name: "discord.api.request" }],
@@ -286,15 +289,19 @@ describe("Discord CLI loopback broker routes", () => {
 
     it("acts as Rome's own bot when it is the only one, and for its own channels", async () => {
       const invoked: string[] = [];
+      const connectors = {
+        callTool: async (id: string) => {
+          invoked.push(id);
+          return { content: [], structuredContent: { status: 200, headers: {}, data: null } };
+        },
+      };
+      const app = bot("app-1", invoked, "discord_app");
       const routes = discordCliRoutes(
         {
+          connectors,
           connectionRegistry: {
             find: (kind: string) =>
-              kind === "discord_app"
-                ? [bot("app-1", invoked)]
-                : kind === "discord"
-                  ? [bot("conn-1", invoked)]
-                  : [],
+              kind === "discord_app" ? [app] : kind === "discord" ? [bot("conn-1", invoked)] : [],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
             byId: (id: string) =>
@@ -310,17 +317,17 @@ describe("Discord CLI loopback broker routes", () => {
       });
       expect(invoked).toEqual(["app-1"]);
 
-      const onlyOwn: string[] = [];
       const response = await discordCliRoutes(
         {
+          connectors,
           connectionRegistry: {
-            find: (kind: string) => (kind === "discord_app" ? [bot("app-1", onlyOwn)] : []),
+            find: (kind: string) => (kind === "discord_app" ? [app] : []),
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
         },
         "127.0.0.1",
       ).request("/_internal/discord/auth");
       expect(response.status).toBe(200);
-      expect(onlyOwn).toEqual(["app-1"]);
+      expect(invoked).toEqual(["app-1", "app-1"]);
     });
 
     it("never acts as another bot for a Discord channel whose bot is gone", async () => {
@@ -356,4 +363,93 @@ describe("Discord CLI loopback broker routes", () => {
       expect(invoked).toEqual([]);
     });
   });
+
+  // Through the bot's own tool to the Worker, which alone is a fake.
+  describe("as Rome's own bot", () => {
+    afterEach(() => {
+      rs.unstubAllGlobals();
+    });
+
+    async function ask(answer: () => Response, query: Array<[string, string]> = []) {
+      const urls: string[] = [];
+      rs.stubGlobal("fetch", async (url: URL) => {
+        urls.push(url.toString());
+        return answer();
+      });
+      const { credential, profile } = discordAppCase.account("first");
+      const { service } = discordAppCase.descriptor();
+      const session = service!.open({ connectionId: "app-1", profile }, credential);
+      const routes = discordCliRoutes(
+        {
+          connectors: { callTool: (_id, name, args) => settled(session.callTool(name, args)) },
+          connectionRegistry: {
+            find: (kind: string) =>
+              kind === "discord_app"
+                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true, act: {} }]
+                : [],
+          } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
+        },
+        "127.0.0.1",
+      );
+      const response = await routes.request("/_internal/discord/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: 1,
+          method: "GET",
+          endpoint: "/channels/4/messages",
+          query,
+          headers: {},
+          body: null,
+          timeoutMs: 5_000,
+        }),
+      });
+      return { urls, status: response.status, body: await response.json() };
+    }
+
+    it("passes the call on, with repeated parameters, and Discord's answer back", async () => {
+      const read = await ask(
+        () => Response.json([{ id: "9" }]),
+        [
+          ["tag", "a"],
+          ["tag", "b"],
+          ["limit", "5"],
+        ],
+      );
+      expect(read.urls).toEqual([
+        "https://discord.romeos.io/v1/discord/channels/4/messages?tag=a&tag=b&limit=5",
+      ]);
+      expect(read).toMatchObject({
+        status: 200,
+        body: { version: 1, status: 200, body: [{ id: "9" }] },
+      });
+    });
+
+    it("passes an error of Discord's back as Discord gave it", async () => {
+      const limited = await ask(() =>
+        Response.json({ retry_after: 2 }, { status: 429, headers: { "retry-after": "2" } }),
+      );
+      expect(limited).toMatchObject({
+        status: 200,
+        body: { status: 429, headers: { "retry-after": "2" }, body: { retry_after: 2 } },
+      });
+    });
+
+    it.each([
+      [
+        "credential_rejected",
+        401,
+        () => Response.json({ error: "invalid_token" }, { status: 401 }),
+      ],
+      ["timeout", 504, () => failing(new DOMException("timed out", "TimeoutError"))],
+      ["network", 502, () => failing(new TypeError("terminated"))],
+      ["network", 502, () => failing(new TypeError("failed", { cause: { code: "ENOTFOUND" } }))],
+    ])("says %s with status %s", async (type, status, answer) => {
+      expect(await ask(answer)).toMatchObject({ status, body: { version: 1, error: { type } } });
+    });
+  });
 });
+
+function failing(error: Error): never {
+  throw error;
+}
