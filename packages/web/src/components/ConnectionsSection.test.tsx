@@ -114,10 +114,12 @@ function section(
   connections: ApiConnection[],
   {
     kinds = kindsOf(connections),
+    addByUrl,
     onRefresh = rs.fn(async () => null),
     onFlash = rs.fn(),
   }: {
     kinds?: Kind[];
+    addByUrl?: { start: string };
     onRefresh?: Refresh;
     onFlash?: (message: string) => void;
   } = {},
@@ -129,6 +131,7 @@ function section(
         <ConnectionsSection
           kinds={kinds}
           connections={connections}
+          addByUrl={addByUrl}
           loading={false}
           error={null}
           onRefresh={onRefresh}
@@ -666,5 +669,56 @@ describe("ConnectionsSection — inside Settings", () => {
     expect(document.activeElement).toBe(
       within(connectedList()).getByRole("button", { name: "Open GitHub" }),
     );
+  });
+});
+
+describe("Services added by URL", () => {
+  function added(state: GrantState, account = "Acme"): ApiConnection {
+    return connection({
+      connectionKind: "mcp.example.com_3f9a2c",
+      id: "conn-docs",
+      kindLabel: "Company docs",
+      host: "mcp.example.com",
+      connectsThrough: "sign-in",
+      grants: { user: state },
+      display: { user: grantDisplay({ displayName: account }) },
+    });
+  }
+
+  it("offers Add by URL only where core does, and keeps it during a search", () => {
+    const { rerender } = render(section([oauth("google")]));
+    expect(screen.queryByText("Add by URL")).toBeNull();
+
+    rerender(section([oauth("google")], { addByUrl: { start: "/api/connections/added" } }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "linear" } });
+    expect(screen.queryByText("Gmail")).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect by URL" })).toBeTruthy();
+  });
+
+  it("names the host on the tile, and the account on the service's page", () => {
+    render(section([added("authorized")]));
+    const tile = screen.getByRole("button", { name: "Open Company docs" });
+    expect(tile.textContent).toContain("mcp.example.com");
+
+    fireEvent.click(tile);
+    const page = screen.getByRole("dialog", { name: "Company docs" });
+    expect(within(page).getByText("mcp.example.com")).toBeTruthy();
+    expect(within(page).getByText("Acme")).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    // The account has no page of its own.
+    expect(within(page).queryByRole("button", { name: /^Open/ })).toBeNull();
+    expect(within(page).queryByText(/Sign in to the same account/)).toBeNull();
+  });
+
+  it("says which account to sign in to again, unless the service has no sign-in", () => {
+    const { unmount } = render(section([added("degraded")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    expect(screen.getByText("Sign in to the same account as before: Acme")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reconnect Company docs" })).toBeTruthy();
+    unmount();
+
+    render(section([added("degraded", "Company docs")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    expect(screen.queryByText(/Sign in to the same account/)).toBeNull();
   });
 });

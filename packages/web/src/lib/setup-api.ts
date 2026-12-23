@@ -120,10 +120,12 @@ export async function startSetup(
  *  `reconnect.start`, as core names it. It answers as `startSetup` does. */
 export async function startSetupAt(
   start: string,
-  opts: { force?: boolean; chatId?: string } = {},
+  opts: { force?: boolean; chatId?: string; address?: string } = {},
 ): Promise<SetupStartResult> {
   return postSetupStart(start, {
     ...(opts.force ? { force: true } : {}),
+    // The service to connect, where `start` adds one by its address.
+    ...(opts.address !== undefined ? { address: opts.address } : {}),
     // The chat that asked, which Rome tells once the account connects.
     ...(opts.chatId ? { chatId: opts.chatId } : {}),
   });

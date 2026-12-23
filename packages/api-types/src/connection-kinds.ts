@@ -61,6 +61,18 @@ export type FinishesOn = "web" | "computer";
 /** How a client starts connecting: POST `start`, or why this Rome cannot. */
 export type ConnectStart = { start: string } | { unavailable: string };
 
+/** Asks Rome to connect a service by its address: the body a client POSTs to
+ *  `addByUrl.start` of `GET /api/connections`, which answers as every start
+ *  does. That answer has no `addByUrl` where this Rome adds none. */
+export interface AddServiceRequest {
+  /** The service's full URL, as the guardian gave it. It can hold a key. */
+  address: string;
+  /** The dashboard's origin, where a sign-in brings the guardian back to. */
+  returnOrigin?: string;
+  /** The chat that asked for the service, told once it connects. */
+  chatId?: string;
+}
+
 /** What a kind of connection lets the agent do, as its page says it, in the
  *  reader's language: the request's `Accept-Language`, else the guardian's
  *  language, else English. */
@@ -106,6 +118,9 @@ export interface KindEntry {
   kind: string;
   name: string;
   icon: { url: string | null; darkUrl?: string };
+  /** Only for a service the guardian added by its address: the address's host,
+   *  the one part of it a client may show, as the rest can hold a key. */
+  host?: string;
   /** Who holds the access the guardian gave: Rome, or Composio. */
   origin: "rome" | "composio";
   /** The state of the account that most needs the guardian; null with no account. */

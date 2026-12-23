@@ -45,7 +45,8 @@ export interface SetupRunner {
   state: SetupState | null;
   busy: boolean;
   error: string | null;
-  start: (force?: boolean) => void;
+  /** `address` names the service, where `startAt` adds one by its address. */
+  start: (force?: boolean, address?: string) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;
   /** Drop all local setup state (cid, state, busy, error). The card calls this
@@ -112,22 +113,22 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   }, [activeCid, cid]);
 
   const start = useCallback(
-    (force = false) => {
+    (force = false, address?: string) => {
       setBusy(true);
       setError(null);
       generationRef.current += 1;
       const generation = generationRef.current;
       void (async () => {
         const result = startAt
-          ? await startSetupAt(startAt, { force, chatId })
+          ? await startSetupAt(startAt, { force, chatId, address })
           : await startSetup(idOrKind, grant, { force });
-        if (unmountedRef.current) {
-          // The card that asked went away first, so nothing could finish this
-          // new account's setup.
+        const dropped = generation !== generationRef.current;
+        if (unmountedRef.current || dropped) {
+          // The card that asked went away, or was closed, first, so nothing
+          // could finish this new account's setup.
           if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }
-        if (generation !== generationRef.current) return;
         setBusy(false);
         if (!result.ok) {
           // The setup still on screen stays live and keeps being polled.
