@@ -40,6 +40,18 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     /// where `nextModel` is Auto's.
     var autoModel: String?
     var autoModelName: String?
+    /// The effort the chat stores and runs every turn at, as a task chat does
+    /// its depth's; nil when it stores none, or from an older server.
+    var savedReasoningEffort: String?
+
+    /// What a task chat's turns run on, "Opus 5.6 · medium", for reading only:
+    /// the task's depth decides both. Nil when Rome cannot name the model.
+    var runsAt: String? {
+        let kept = followsDefault == false ? pinnedModel : nil
+        let model = nextModel.map { ModelNames.display($0, sent: nextModelName) }
+            ?? kept?.modelLabel ?? kept.map { DefaultModelProvider(wire: $0.providerId).name }
+        return model.map { [$0, savedReasoningEffort].compactMap { $0 }.joined(separator: " · ") }
+    }
 
     /// What a chat that does not follow the default is pinned to, and who
     /// pinned it (docs/domains/agents.md#pinned-chat).

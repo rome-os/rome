@@ -597,10 +597,9 @@ final class FakeBackend: RomeBackend {
         failureCalls.append((messageId, change))
         return switchRefreshes
     }
-    /// What the chat reads answer, and the Back to default calls made.
+    /// What the chat reads answer.
     var chatSessionRead: ChatSession?
     var sessionReads = 0
-    var followDefaultCalls: [String] = []
     /// Set, the chat read waits here until the test lets it go.
     var sessionReadGate: (() async -> Void)?
     /// Set, a chat's own read answers its row in `sessionRows` with the
@@ -638,13 +637,6 @@ final class FakeBackend: RomeBackend {
         if setModelFails { throw APIError.server(status: 400, message: "Unknown model") }
         let pin = selection == "auto" ? nil : ChatSession.PinnedModel(by: "owner", providerId: "anthropic", selection: selection)
         return ChatSession(id: sessionId, name: "", followsDefault: pin == nil, pinnedModel: pin)
-    }
-    /// Set, Back to default fails.
-    var followDefaultFails = false
-    func followDefault(sessionId: String) async throws -> ChatSession {
-        followDefaultCalls.append(sessionId)
-        if followDefaultFails { throw APIError.network }
-        return ChatSession(id: sessionId, name: "", followsDefault: true)
     }
     /// The logouts and default changes sent, with their moveExisting.
     var logOutCalls: [(account: AIAccount, moveExisting: Bool)] = []

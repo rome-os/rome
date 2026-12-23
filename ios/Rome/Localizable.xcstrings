@@ -2103,16 +2103,6 @@
         }
       }
     },
-    "Back to the default?" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "改回默认？"
-          }
-        }
-      }
-    },
     "BMI" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2659,16 +2649,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未能继续"
-          }
-        }
-      }
-    },
-    "Could not go back to the default. Try again." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没能改回默认，请重试。"
           }
         }
       }
@@ -7851,42 +7831,12 @@
         }
       }
     },
-    "This chat follows your default from its next reply." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个聊天从下一次回复起改用你的默认。"
-          }
-        }
-      }
-    },
     "This chat is archived" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个聊天已归档"
-          }
-        }
-      }
-    },
-    "This chat moves from %@ to %@, your default, from its next reply." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个聊天从下一次回复起，从 %@ 改用你的默认 %@。"
-          }
-        }
-      }
-    },
-    "This chat stops using %@ and follows your default, %@, from its next reply." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个聊天从下一次回复起不再用 %@，改用你的默认 %@。"
           }
         }
       }
@@ -9359,16 +9309,6 @@
         }
       }
     },
-    "Back to default" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "改回默认"
-          }
-        }
-      }
-    },
     "by day" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9631,16 +9571,6 @@
         }
       }
     },
-    "On %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 %@ 上"
-          }
-        }
-      }
-    },
     "Only new chats" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9697,16 +9627,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这次回复用了 %@"
-          }
-        }
-      }
-    },
-    "You picked %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你选了 %@"
           }
         }
       }

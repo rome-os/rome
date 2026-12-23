@@ -31,8 +31,9 @@ struct ChatModel {
 }
 
 /// The chat's model in the composer's row of controls, while the field is
-/// open: the model that runs, picked or Auto's. It opens `ComposerModelPanel`.
-/// Short of room, its name is cut: the other controls keep theirs.
+/// open: on Auto only the logo of the provider that runs, else the model's
+/// name. It opens `ComposerModelPanel`. Short of room, the name is cut: the
+/// other controls keep theirs.
 struct ComposerModelButton: View {
     let model: ChatModel
     @Binding var open: Bool
@@ -43,15 +44,25 @@ struct ComposerModelButton: View {
                 if !open { Task { await model.refresh() } }
                 open.toggle()
             } label: {
-                HStack(spacing: 4) {
-                    Text(verbatim: choice.label).lineLimit(1).truncationMode(.tail)
-                        .contentTransition(.opacity)
-                    Image(systemName: "chevron.up").romeFont(9, .semibold).foregroundStyle(Palette.faint)
-                        .rotationEffect(.degrees(open ? 180 : 0))
+                Group {
+                    if choice.isAuto {
+                        AutoModelMark(provider: choice.autoProvider)
+                            .foregroundStyle(open ? Palette.fg : Palette.faint)
+                            .transition(.opacity)
+                    } else {
+                        HStack(spacing: 4) {
+                            Text(verbatim: choice.label).lineLimit(1).truncationMode(.tail)
+                                .contentTransition(.opacity)
+                            Image(systemName: "chevron.up").romeFont(9, .semibold).foregroundStyle(Palette.faint)
+                                .rotationEffect(.degrees(open ? 180 : 0))
+                        }
+                        .romeFont(13, .medium)
+                        .foregroundStyle(open ? Palette.fg : Palette.sub)
+                        .transition(.opacity)
+                    }
                 }
-                .romeFont(13, .medium)
-                .foregroundStyle(open ? Palette.fg : Palette.sub)
                 .padding(.horizontal, 10)
+                .frame(minWidth: 44)
                 .frame(height: 44)
                 .contentShape(Rectangle())
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -59,10 +70,29 @@ struct ComposerModelButton: View {
             }
             .buttonStyle(SoftPressStyle(shape: Capsule(), inset: 6))
             .accessibilityLabel("Model")
-            .accessibilityValue(Text(verbatim: choice.label))
+            .accessibilityValue(choice.isAuto ? choice.autoName.map { Text("Auto") + Text(verbatim: " (\($0))") } ?? Text("Auto") : Text(verbatim: choice.label))
             .accessibilityIdentifier("composer-model")
             .sensoryFeedback(.impact(weight: .light), trigger: open) { _, open in open }
         }
+    }
+}
+
+/// The logo of the provider Auto runs on, in the color around it. A plain
+/// sparkle stands in for a provider with no logo here.
+private struct AutoModelMark: View {
+    let provider: DefaultModelProvider?
+    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 16
+
+    var body: some View {
+        Group {
+            switch provider {
+            case .anthropic: Image("ClaudeMark").resizable()
+            case .openai: Image("ChatGPTMark").resizable()
+            default: Image(systemName: "sparkle").resizable()
+            }
+        }
+        .scaledToFit()
+        .frame(width: size, height: size)
     }
 }
 

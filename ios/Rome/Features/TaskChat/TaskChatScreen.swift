@@ -35,8 +35,8 @@ struct TaskChatScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .providerFailurePrompts(store, workspace: workspace)
-        // Whether the chat follows the default, read each time it opens.
-        // Read again each time it comes back into view.
+        // The model and effort it runs at, for the "…" menu, read each time
+        // it comes into view.
         .task(id: "\(chatId)|\(visibleChat == chatId)") { if visibleChat == chatId { await store.readChatSession() } }
         .floatingTopBar { header }
         .overlay(alignment: .top) {
@@ -119,9 +119,14 @@ struct TaskChatScreen: View {
             .frame(maxWidth: .infinity)
             .animation(.easeInOut(duration: 0.25), value: spinning)
             Menu {
-                Button(action: archive) { Label("Archive", systemImage: "archivebox") }
-                Button(role: .destructive) { confirmDelete = true } label: {
-                    Label("Delete", systemImage: "trash")
+                Section {
+                    Button(action: archive) { Label("Archive", systemImage: "archivebox") }
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                } header: {
+                    // For reading only: the task's depth decides both.
+                    if let runsAt = store.chatSession?.runsAt { Text(verbatim: runsAt) }
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -160,16 +165,9 @@ struct TaskChatScreen: View {
         .onTapGesture { composerFocused = false }
     }
 
-    /// After the last row: "Running…" while a turn runs, then the pinned
-    /// hint while the chat does not follow the default.
+    /// After the last row: "Running…" while a turn runs.
     private func footer(_ store: TranscriptStore) -> AnyView? {
-        let running = store.running && store.loaded
-        let hint = PinnedHintLine.footer(store)
-        guard running || hint != nil else { return nil }
-        return AnyView(VStack(spacing: 0) {
-            if running { runningLine(store) }
-            if let hint { hint }
-        })
+        store.running && store.loaded ? AnyView(runningLine(store)) : nil
     }
 
     private func runningLine(_ store: TranscriptStore) -> some View {

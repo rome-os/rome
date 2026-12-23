@@ -1056,13 +1056,7 @@ final class DemoBackend: RomeBackend {
 
     func chatSession(_ id: String) async throws -> ChatSession {
         let pin = pinned[id]
-        return ChatSession(id: id, name: "", followsDefault: pin == nil, pinnedModel: pin, nextModel: pin?.model ?? Self.autoModel, autoModel: pin == nil ? nil : Self.autoModel)
-    }
-
-    func followDefault(sessionId: String) async throws -> ChatSession {
-        try await pause(0.4)
-        pinned[sessionId] = nil
-        return try await chatSession(sessionId)
+        return ChatSession(id: id, name: "", followsDefault: pin == nil, pinnedModel: pin, nextModel: pin?.model ?? Self.autoModel, autoModel: pin == nil ? nil : Self.autoModel, savedReasoningEffort: chats[id]?.triggerKind == "concierge" ? "medium" : nil)
     }
 
     private static let autoModel = "gpt-6.3-astra"

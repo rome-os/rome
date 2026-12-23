@@ -1740,14 +1740,10 @@ final class TranscriptStore {
         }
     }
 
-    /// The chat as the server shows it, for whether it follows the default.
+    /// The chat as the server shows it, for the model it runs.
     private(set) var chatSession: ChatSession?
-    /// "Back to default" is on its way.
-    private(set) var followingDefault = false
-    /// The pinned hint's Back to default asks first; the chat's screen shows the confirm.
-    var confirmsFollowDefault = false
 
-    /// Reads whether the chat follows the default. A failed read keeps what shows.
+    /// Reads the chat's model. A failed read keeps what shows.
     /// While a pick waits it would read the model from before it, so it goes after.
     func readChatSession() async {
         guard pickingModel == nil else { return readsAfterPick = true }
@@ -1834,19 +1830,6 @@ final class TranscriptStore {
         guard readsAfterPick else { return }
         readsAfterPick = false
         Task { await readChatSession() }
-    }
-
-    /// "Back to default": the chat follows the default from its next turn.
-    func followDefault() async {
-        guard !followingDefault else { return }
-        followingDefault = true
-        defer { followingDefault = false }
-        do {
-            chatSession = try await backend.followDefault(sessionId: sessionId)
-        } catch {
-            // The hint stays, and the error bar says why.
-            say(String(localized: "Could not go back to the default. Try again."))
-        }
     }
 
     /// Cards whose answer is on its way, by tool-use id: each is sent once.
