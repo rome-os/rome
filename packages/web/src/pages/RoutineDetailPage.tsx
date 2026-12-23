@@ -70,7 +70,7 @@ export default function RoutineDetailPage() {
 
 function RoutineHeader({ routine, t }: { routine: Routine; t: TFunction }) {
   const triggerPhrase = describeTrigger(routine.trigger);
-  const outcomePhrase = describeOutcome(routine.actionName, routine.args);
+  const outcomePhrase = describeOutcome(routine);
   const hasName = hasOwnName(routine);
   const title = routineDisplayName(routine);
   const TriggerIcon = isScheduleTrigger(routine.trigger) ? Clock : Radio;

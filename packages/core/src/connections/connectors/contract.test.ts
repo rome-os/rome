@@ -36,8 +36,8 @@ const forApps: ServiceCase = {
   descriptor() {
     const descriptor = shopifyCase.descriptor();
     const service = descriptor.service!;
-    const tools: typeof service.tools = (account) =>
-      service.tools(account).map((tool) => ({
+    const tools: typeof service.tools = () =>
+      service.tools().map((tool) => ({
         ...tool,
         rome: { ...tool.rome, appAccess: { sideEffects: "write" } },
       }));
@@ -382,6 +382,12 @@ describe.each(
     await connect("second");
     expect(current()).toBeNull();
     expect(errorOf(await connectors.callOf(saved))).toContain("is no longer connected");
+    // The account the call names is only said, never looked for.
+    const naming = { ...saved, account: service.account("second").name };
+    expect(connectors.meant(naming)).toEqual([]);
+    expect(errorOf(await connectors.callOf(naming))).toContain(
+      `saved for, ${naming.account}, is no longer connected`,
+    );
     expect(asked).toEqual([]);
   });
 
