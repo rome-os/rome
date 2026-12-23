@@ -5,10 +5,13 @@
  *
  * The interactive first-run wizard may render first: a theme picker, then a
  * login-method picker. The watcher accepts those defaults when the terminal
- * shows "Dark mode" or "Claude account with subscription", then surfaces two
- * signals to the client: the OAuth `auth_url`, and a rejected-code `auth_error`
- * ("Invalid code …" — the CLI re-reads stdin for another code on its own, so a
- * rejected code needs no nudge).
+ * shows "Dark mode" or "Claude account with subscription". A CLI that finished
+ * its first run asks instead whether to trust the working folder, highlighting
+ * "No, exit"; the watcher moves to "Yes" and confirms only once "Yes" is the
+ * highlighted row. It then surfaces two signals to the client: the OAuth
+ * `auth_url`, and a rejected-code `auth_error` ("Invalid code …" — the CLI
+ * re-reads stdin for another code on its own, so a rejected code needs no
+ * nudge).
  *
  * The first-run wizard is an Ink TUI, so its output differs from the old plain
  * `claude auth login` text: it colourises, positions words with cursor escapes
@@ -86,16 +89,53 @@ const AUTH_ERROR = /(?:Invalid code|Request failed with status code \d+)[^\r\n]*
 const THEME_PROMPT = /(?:Choose the text style|Dark mode)/i;
 const LOGIN_PROMPT = /(?:Select login method|Claude account with subscription)/i;
 const PASTE_CODE_PROMPT = /Paste\s+code\s+here/i;
+
+// The folder-trust screen. CLI 2.1.354 opens it before `/login` runs once the
+// first-run wizard is done, which is the case for every login that expired.
+// Its default is "No, exit", so Enter alone would quit: the watcher presses
+// Down while "No" is highlighted and Enter only once "Yes" is. The terminal
+// server runs the login in a new empty folder, so trusting it lets no files
+// run code. "Trust this repository?", asked for a folder inside a git
+// repository, would trust the whole repository and stays unanswered.
+const TRUST_PROMPT = /Trust this folder\?/i;
+const TRUST_NO = /^No,\s*exit/i;
+const TRUST_YES = /^Yes,\s*I\s+trust\s+this\s+folder/i;
+// The row an Ink picker highlights follows its ❯ cursor.
+const HIGHLIGHTED_ROW = /❯\s*([^\r\n]*)/g;
+
+// A key sent while the trust screen is still drawing can land on a redrawn
+// "No, exit", which quits. The watcher answers it only after the output has
+// been quiet this long.
+const TRUST_SETTLE_MS = 300;
+
 const ENTER = "\r";
-const AUTO_ENTER_RETRY_MS = 1_500;
-const MAX_AUTO_ENTER_ATTEMPTS_PER_PROMPT = 8;
+const DOWN = "\x1b[B";
+const AUTO_KEY_RETRY_MS = 1_500;
+const MAX_AUTO_KEY_ATTEMPTS_PER_PROMPT = 8;
 
 // The login output is small; this cap only guards against an unbounded stream
 // that never matches. It comfortably exceeds one OAuth URL.
 const MAX_BUFFER = 256 * 1024;
 const PROMPT_TAIL_LENGTH = 8 * 1024;
 
-type AutoPrompt = "theme" | "login";
+// A screen the watcher answers, and the key it answers with.
+type AutoPrompt = "theme" | "login" | "trustNo" | "trustYes";
+const AUTO_PROMPT_KEY: Record<AutoPrompt, string> = {
+  theme: ENTER,
+  login: ENTER,
+  trustNo: DOWN,
+  trustYes: ENTER,
+};
+
+// The folder-trust row the latest render highlights, as the key to press: Down
+// off "No", Enter on "Yes". Any other highlighted row, such as the input box
+// after the screen closed, gets no key.
+function trustPrompt(tail: string): AutoPrompt | null {
+  const row = [...tail.matchAll(HIGHLIGHTED_ROW)].at(-1)?.[1].trim() ?? "";
+  if (TRUST_NO.test(row)) return "trustNo";
+  if (TRUST_YES.test(row)) return "trustYes";
+  return null;
+}
 
 function isUrlChar(ch: string): boolean {
   return URL_CHAR.test(ch);
@@ -224,7 +264,7 @@ export interface ClaudeLoginWatcher {
 /**
  * @param emit surface a parsed login event to the client
  * @param send write keystrokes back to the PTY to auto-advance the first-run
- *   wizard; omit (e.g. in parse-only tests) to disable auto-driving
+ *   wizard and the folder-trust screen; omit (e.g. in parse-only tests) to disable auto-driving
  */
 export function createClaudeLoginWatcher(
   emit: (event: ClaudeLoginEvent) => void,
@@ -240,8 +280,9 @@ export function createClaudeLoginWatcher(
   let latestText = "";
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryPrompt: AutoPrompt | null = null;
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  const attempts: Record<AutoPrompt, number> = { theme: 0, login: 0 };
+  const attempts: Record<AutoPrompt, number> = { theme: 0, login: 0, trustNo: 0, trustYes: 0 };
 
   function visiblePrompt(): AutoPrompt | null {
     if (urlEmitted) return null;
@@ -256,6 +297,7 @@ export function createClaudeLoginWatcher(
       return null;
     }
     if (LOGIN_PROMPT.test(tail)) return "login";
+    if (TRUST_PROMPT.test(tail)) return trustPrompt(tail);
     if (THEME_PROMPT.test(tail)) return "theme";
     return null;
   }
@@ -277,7 +319,31 @@ export function createClaudeLoginWatcher(
       retryTimer = null;
       retryPrompt = null;
       advanceVisiblePrompt();
-    }, AUTO_ENTER_RETRY_MS);
+    }, AUTO_KEY_RETRY_MS);
+  }
+
+  function clearSettleTimer(): void {
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+  }
+
+  // Answer the screen the output now shows: the trust screen once the output
+  // has settled, any other screen at once.
+  function answerScreen(): void {
+    const prompt = visiblePrompt();
+    if (prompt !== "trustNo" && prompt !== "trustYes") {
+      clearSettleTimer();
+      advanceVisiblePrompt();
+      return;
+    }
+    clearSettleTimer();
+    if (disposed) return;
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      advanceVisiblePrompt();
+    }, TRUST_SETTLE_MS);
   }
 
   function advanceVisiblePrompt(): void {
@@ -292,13 +358,13 @@ export function createClaudeLoginWatcher(
       return;
     }
 
-    if (attempts[prompt] >= MAX_AUTO_ENTER_ATTEMPTS_PER_PROMPT) {
+    if (attempts[prompt] >= MAX_AUTO_KEY_ATTEMPTS_PER_PROMPT) {
       clearRetryTimer();
       return;
     }
 
     attempts[prompt]++;
-    send(ENTER);
+    send(AUTO_PROMPT_KEY[prompt]);
     scheduleRetry(prompt);
   }
 
@@ -331,11 +397,10 @@ export function createClaudeLoginWatcher(
         );
       }
 
-      // Auto-advance the first-run wizard. Each screen pre-selects the option we
-      // want, so Enter is safe; if the Enter is dropped and the same picker stays
-      // visible, a scheduled retry nudges it again even if the TUI is otherwise
-      // idle.
-      advanceVisiblePrompt();
+      // Auto-advance the first-run wizard and the folder-trust screen. If a key
+      // is dropped and the same screen stays visible, a scheduled retry presses
+      // it again even if the TUI is otherwise idle.
+      answerScreen();
 
       // Each rejected code prints a fresh "Invalid code" line; emit only the
       // ones not seen yet so a re-paste after a typo isn't swallowed.
@@ -347,6 +412,7 @@ export function createClaudeLoginWatcher(
     dispose(): void {
       disposed = true;
       clearRetryTimer();
+      clearSettleTimer();
     },
   };
 }
