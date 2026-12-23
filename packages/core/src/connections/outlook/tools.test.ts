@@ -108,10 +108,14 @@ describe("Outlook tools", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("takes a page that is no answer of Graph's for no answer, not for an empty mailbox", async () => {
+  it("takes a page that is no answer of Graph's for no answer, not for mail that is not there", async () => {
     const account = await connect();
-    fetch.mockImplementation(async () => new Response("<html>Sign in to the network</html>"));
-    expect(errorOf(await account.call("read", ME))).toContain("did not answer");
+    for (const status of [200, 404]) {
+      const page = new Response("<html>Sign in to the network</html>", { status });
+      fetch.mockResolvedValueOnce(page);
+      const error = errorOf(await account.call("read", { path: "/v1.0/me/messages" }));
+      expect(error).toContain("did not answer");
+    }
   });
 
   it("accepts Graph scopes with or without the resource prefix", async () => {

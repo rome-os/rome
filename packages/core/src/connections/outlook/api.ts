@@ -151,9 +151,12 @@ export class Mailbox {
         return yield* Effect.fail(
           new CredentialRejected({ cause: new Error("Microsoft refused the access token.") }),
         );
-      // Text here is no answer of Graph's. A list would read it as no mail, and
-      // behind a failed gateway a send may have gone out.
-      if ((status === 200 || status >= 500) && (data === null || typeof data !== "object"))
+      // Text here is no answer of Graph's. A list would read it as no mail and a 404
+      // as mail that is gone, and behind a failed gateway a send may have gone out.
+      if (
+        (method === "GET" || status === 200 || status >= 500) &&
+        (data === null || typeof data !== "object")
+      )
         return yield* Effect.fail(new NoAnswer({ cause: new Error("The answer is not JSON.") }));
       // sendMail answers 202 with an empty body.
       return {
