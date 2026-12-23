@@ -13,7 +13,7 @@ import { setupsRoutes } from "./setups.js";
 import { isMissingTool } from "../../apps/actions/types.js";
 import { addedServices } from "../../db/schema/system.js";
 import { createTestDb } from "../../test/db.js";
-import { ADD_BY_URL_GATE } from "../kinds-on-trial.js";
+import { REMOTE_MCP_GATE } from "../kinds-on-trial.js";
 import { type AddedServiceAccess, RomeAddedServices } from "../../connections/added-services.js";
 import { ConnectorActions } from "../../connections/connector-actions.js";
 import { RomeConnectors } from "../../connections/connectors/connectors.js";
@@ -32,7 +32,7 @@ const DOCS = "https://mcp.example.com/docs?key=s3cret";
 const WIKI = "https://mcp.example.com/wiki?key=s3cret";
 
 let test: ReturnType<typeof createTestDb>;
-beforeEach(() => setGateOverride(ADD_BY_URL_GATE, true));
+beforeEach(() => setGateOverride(REMOTE_MCP_GATE, true));
 let running: RomeAddedServices[] = [];
 afterEach(async () => {
   rs.useRealTimers();
@@ -455,7 +455,7 @@ it("offers to add one only where its feature gate is on, and keeps those there a
   const offered = async () => (await rome.send("GET", "/connections")).body.addByUrl;
   expect(await offered()).toEqual({ start: "/api/connections/added" });
 
-  setGateOverride(ADD_BY_URL_GATE, false);
+  setGateOverride(REMOTE_MCP_GATE, false);
   expect(await offered()).toBeUndefined();
   expect((await rome.add(WIKI)).status).toBe(404);
   const connection = rome.registry.all()[0].id;

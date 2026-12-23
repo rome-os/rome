@@ -20,9 +20,9 @@ export async function kindOffered(kind: string): Promise<boolean> {
 }
 
 /** Feature gate of adding a service by its address. */
-export const ADD_BY_URL_GATE = "add_by_url";
+export const REMOTE_MCP_GATE = "rome_remote_mcp";
 
 /** Whether Rome offers to add a service by its address on this instance. One
  *  already added keeps working, and can be reconnected, when this turns off. */
-export const addByUrlOffered = (): Promise<boolean> =>
-  checkGate(ADD_BY_URL_GATE, resolveInstanceSlug() ?? "");
+export const remoteMcpOffered = (): Promise<boolean> =>
+  checkGate(REMOTE_MCP_GATE, resolveInstanceSlug() ?? "");
