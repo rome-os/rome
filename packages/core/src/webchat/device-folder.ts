@@ -94,7 +94,7 @@ export function deviceFolderErrorReason(code: string): string {
     case "offline":
       return "the device is offline";
     case "upgrade_required":
-      return "rome-node on the device is too old to list folders";
+      return "the Rome program on the device is too old to list folders";
     case "not_found":
       return "the folder does not exist on the device";
     case "not_a_directory":

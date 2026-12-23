@@ -241,10 +241,10 @@ export function buildDeviceFolderBlock(
   const rules = options.withRules ? rulesOf(folder) : null;
   return [
     "<device_folder>",
-    `Work in folder "${xmlEscape(folder.path)}" on Rome node device "${xmlEscape(folder.deviceName)}" (id ${xmlEscape(device)}).` +
+    `Work in folder "${xmlEscape(folder.path)}" on the device "${xmlEscape(folder.deviceName)}" (id ${xmlEscape(device)}).` +
       " Your local working directory is NOT this folder.",
-    `Run programs there with \`rome-node device run ${xmlEscape(folder.deviceId)} exec\` and cwd set to that folder.`,
-    `To show a file from there in chat, copy it under your projects folder with \`rome-node cp ${xmlEscape(folder.deviceId)}:<path> <local path>\`, then call \`core:show_file\` on the copy.`,
+    `Work there with the \`device:\` actions, with ${xmlEscape(folder.deviceId)} as account and full paths: \`device:exec\` runs a program, with cwd set to that folder, \`device:fs.read\` copies a file from there to Rome's disk, and \`device:fs.write\` copies one back.`,
+    "To show a file from there in chat, call `device:fs.read`, copy the file it names in `files` under your projects folder, then call `core:show_file` on that copy.",
     ...(rules
       ? [
           `The folder's ${xmlEscape(rules.file)} holds its rules for agents. Follow them as you would a local one. Before working in a subfolder, read that subfolder's AGENTS.md or CLAUDE.md on the device if it has one.`,

@@ -147,7 +147,7 @@ The input and the reply follow the iPhone's live `health.stats`, so an agent tha
 
 ## What is and is not enforced
 
-- A shell reaches a device through `rome-node device run`, which runs any capability in any chat.
+- A shell can reach a device through `rome-node device run`, which runs any capability in any chat. No prompt teaches it to an agent.
 - Any turn can send what it read elsewhere, with `send_message` or an email, including a Concierge turn woken by outside content, such as a mail it follows. Content that tells the agent to send Health data on can therefore reach it, and only the system prompt guards against that.
 - The store lives in Rome's database, which an agent's shell can read.
 - An installed app's page runs in the guardian's browser with their session, so it can call these routes as the guardian. No route returns a reading, but such a page can read the catalog and the ingest log, ingest, or delete an origin.

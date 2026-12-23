@@ -44,7 +44,7 @@ const deviceId = z.string().describe("The device's id, from system:read_devices.
 export const readDevices = agentTool({
   name: READ_DEVICES,
   guardianOnly: (deps) => deps.guardianOwn,
-  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service. To operate a window on a Mac, run \`rome-node device describe <deviceId>\` in a shell first: it returns how to use the \`computer.*\` actions.`,
+  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
   sideEffects: "read-only",
   input: z.object({}),
   run: (_input, { deps, turn }) => describeDevices(deps.devices, turn),
