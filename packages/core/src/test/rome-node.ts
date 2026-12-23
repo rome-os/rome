@@ -10,7 +10,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeClient, createNodeConfig } from "@rome-os/node-core/client";
 import { serveDaemon } from "@rome-os/node-core/daemon";
+import { connectHost } from "@rome-os/node-core/host";
 import { writePrivateJson } from "@rome-os/node-core/storage";
+import {
+  decodeMeta,
+  encodeFrame,
+  encodeMeta,
+  FRAME_TYPE,
+  type Frame,
+  parseFrame,
+} from "@rome-os/node-core";
 import { type WebSocket, WebSocketServer } from "ws";
 
 export interface TestDevice {
@@ -38,6 +47,14 @@ export class DeviceError {
   ) {}
 }
 
+/** An answer that comes with bytes, to a call sent as a binary frame. */
+export class WithBytes {
+  constructor(
+    readonly result: unknown,
+    readonly bytes: Uint8Array,
+  ) {}
+}
+
 /** The device got the call, and the line is cut before its answer. */
 export const CUT_LINE = Symbol("cut line");
 
@@ -48,6 +65,9 @@ export interface TestRomeNode {
   /** What Rome Cloud lists. */
   readonly devices: Map<string, TestDevice>;
   signIn(device?: Partial<TestDevice>): TestDevice;
+  /** Signs in this machine as a computer, with the real program that computers
+   *  run: calls to it run here. Resolves once it is connected. */
+  signInThisMachine(): Promise<TestDevice>;
   /** `down`: Rome Cloud answers no request for the list or a change to it.
    *  `lose answers`: it makes the change, and its answer is lost.
    *  `signed out`: it refuses this Rome's sign-in. */
@@ -100,29 +120,61 @@ export async function startRomeNode(): Promise<TestRomeNode> {
   });
   const cloudPort = await listen(cloudServer);
 
+  /** Who connects with which token, but for Rome itself. */
+  const tokens = new Map<string, string>();
+  const ROME_ID = randomUUID();
   const gateway = new WebSocketServer({ server: cloudServer });
-  gateway.on("connection", (socket: WebSocket) =>
-    socket.on("message", async (data) => {
+  // The connections of Rome and of the real computers, by id.
+  const sockets = new Map<string, WebSocket>();
+  /** Has a device of the test's answer a call. Undefined: the line was cut. */
+  const answerOf = async (
+    device: TestDevice,
+    { action, args }: { action: string; args: unknown },
+    socket: WebSocket,
+  ) => {
+    if (action !== "system.info") device.received.push({ tool: action, args });
+    const answered = action === "system.info" ? device.info : await device.answer(action, args);
+    if (answered === CUT_LINE) return void socket.terminate();
+    if (answered instanceof DeviceError)
+      return { payload: { type: "response", ok: false, error: { ...answered } } };
+    const { result, bytes } =
+      answered instanceof WithBytes ? answered : { result: answered, bytes: undefined };
+    return { payload: { type: "response", ok: true, result }, bytes };
+  };
+  const passFrame = async (from: string, socket: WebSocket, frame: Frame) => {
+    const back = (type: Frame["type"], meta: unknown, body: Uint8Array = new Uint8Array()) =>
+      socket.send(
+        encodeFrame({ type, id: frame.id, peer: frame.peer, meta: encodeMeta(meta), body }),
+      );
+    const target = sockets.get(frame.peer);
+    if (target) return target.send(encodeFrame({ ...frame, peer: from }));
+    const device = devices.get(frame.peer);
+    if (!device?.online) return back(FRAME_TYPE.routeError, { code: "target_unavailable" });
+    const request = decodeMeta(frame.meta) as { action: string; args: unknown };
+    const answered = await answerOf(device, request, socket);
+    if (answered) back(FRAME_TYPE.response, answered.payload, answered.bytes);
+  };
+  gateway.on("connection", (socket: WebSocket, request: IncomingMessage) => {
+    const from = tokens.get(request.headers.authorization ?? "") ?? ROME_ID;
+    sockets.set(from, socket);
+    socket.on("close", () => {
+      if (sockets.get(from) === socket) sockets.delete(from);
+    });
+    socket.on("message", async (data, isBinary) => {
+      if (isBinary) {
+        const frame = parseFrame(data as Buffer);
+        return frame ? passFrame(from, socket, frame) : undefined;
+      }
       const { id, to, payload } = JSON.parse(String(data));
       const send = (message: object) => socket.send(JSON.stringify({ id, ...message }));
+      const target = sockets.get(to);
+      if (target) return target.send(JSON.stringify({ id, from, payload }));
       const device = devices.get(to);
       if (!device?.online) return send({ type: "error", code: "target_unavailable" });
-      if (payload.action !== "system.info")
-        device.received.push({ tool: payload.action, args: payload.args });
-      const result =
-        payload.action === "system.info"
-          ? device.info
-          : await device.answer(payload.action, payload.args);
-      if (result === CUT_LINE) return socket.terminate();
-      send({
-        from: to,
-        payload:
-          result instanceof DeviceError
-            ? { type: "response", ok: false, error: { ...result } }
-            : { type: "response", ok: true, result },
-      });
-    }),
-  );
+      const answered = await answerOf(device, payload, socket);
+      if (answered) send({ from: to, payload: answered.payload });
+    });
+  });
 
   const directory = await mkdtemp(join(tmpdir(), "rome-test-node-"));
   const portFinder = createServer();
@@ -143,6 +195,9 @@ export async function startRomeNode(): Promise<TestRomeNode> {
     await Promise.race([new Promise((resolve) => setTimeout(resolve, 10)), served]);
   probe.disconnect();
 
+  const computers = new AbortController();
+  const connected: Promise<void>[] = [];
+
   const node: TestRomeNode = {
     createClient,
     env: { ROME_NODE_CONFIG_DIR: directory, ROME_NODE_DAEMON_PORT: String(port) },
@@ -161,10 +216,43 @@ export async function startRomeNode(): Promise<TestRomeNode> {
       devices.set(device.id, device);
       return device;
     },
+    signInThisMachine: async () => {
+      const device = node.signIn({ name: "This machine", platform: process.platform });
+      const token = `romedev_${randomUUID().replaceAll("-", "").padEnd(43, "0")}`;
+      tokens.set(`Bearer ${token}`, device.id);
+      const cloudUrl = `http://127.0.0.1:${cloudPort}`;
+      const credential = { cloudUrl, token, deviceId: device.id, name: device.name };
+      await new Promise<void>((resolve) => {
+        const host = connectHost({
+          cloudUrl,
+          name: device.name,
+          signal: computers.signal,
+          credentials: {
+            load: async () => credential,
+            save: async () => {},
+            clear: async () => {},
+          },
+          authorize: async () => credential,
+          audit: {
+            hint: "",
+            start: async () => 1,
+            end: () => {},
+            host: () => {},
+            status: async () => ({ state: "ok" }),
+          },
+          onEvent: (event) => {
+            if (event.type === "connection" && event.status === "online") resolve();
+          },
+        });
+        connected.push(host);
+      });
+      return device;
+    },
     cloud: "up",
     close: async () => {
       stop.abort();
-      await served;
+      computers.abort();
+      await Promise.all([served, ...connected]);
       for (const socket of gateway.clients) socket.terminate();
       cloudServer.closeAllConnections();
       await new Promise<void>((resolve) => cloudServer.close(() => resolve()));

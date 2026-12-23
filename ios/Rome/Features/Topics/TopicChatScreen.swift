@@ -124,11 +124,14 @@ struct TopicChatScreen: View {
         // Listened to only while on screen, not while another chat covers it.
         .holdsTaskLinks((chatId.map { visibleChat == $0 } ?? inFront) ? chatId.flatMap { workspace.taskLinks(forChat: $0) } : nil)
         .providerFailurePrompts(store, workspace: workspace)
-        // Whether the chat follows the default, read each time it opens.
+        // The chat's model and the ones to pick, read each time it opens.
         // Read again each time it comes back into view, as after Settings
         // changed the default with the topic still mounted beneath it.
         .task(id: "\(store?.sessionId ?? "")|\(chatId.map { visibleChat == $0 } ?? inFront)") {
-            if chatId.map({ visibleChat == $0 }) ?? inFront { await store?.readChatSession() }
+            guard chatId.map({ visibleChat == $0 }) ?? inFront else { return }
+            async let options: Void = workspace.modelOptions.refresh()
+            await store?.readChatSession()
+            await options
         }
         .composerDraft(workspace.drafts, chat: chatId ?? draftKey, text: $draft, attachments: attachments, transcript: store, onReply: { store?.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[chatId ?? draftKey] },
@@ -230,15 +233,12 @@ struct TopicChatScreen: View {
                 headline: app.map { BlankChatCopy.appMainHeadline($0.name) } ?? BlankChatCopy.topicHeadline,
                 name: workspace.accountLabel,
                 mark: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: 36)) }
-            ) {
-                // A pinned chat always says so, an empty one too.
-                if let hint = PinnedHintLine.footer(store) { hint }
-            }
+            )
                 .readableColumn()
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
         } else if let store, store.loaded {
-            TranscriptList(store: store, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: archived ? nil : PinnedHintLine.footer(store), latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
+            TranscriptList(store: store, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, latestRequest: workspace.topicLatest[store.sessionId] ?? 0) { row, previous in
                 ConciergeListRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
             }
                         .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
@@ -394,7 +394,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, model: store.map { ChatModel(options: workspace.modelOptions, store: $0) }, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 
@@ -485,8 +485,8 @@ private struct TopicChatHeader: View {
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
 /// once it is back; an app's main chat, which the server never archives or
 /// deletes, and a chat on a connection, which stays while its platform has
-/// it, only Settings and Pin. A row's menu also offers Rename, as on the web,
-/// for a chat whose name is its owner's to change.
+/// it, only Settings and Pin. A row's menu has Rename in place of Settings, for
+/// a chat whose name is its owner's to change.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
 
@@ -498,9 +498,9 @@ struct TopicHeaderMenu: Equatable {
         } else if archived {
             items = [.unarchive, .delete]
         } else if appMain || onConnection {
-            items = [.settings, .pin]
+            items = row ? [.pin] : [.settings, .pin]
         } else {
-            items = [.settings, .pin] + (row ? [.rename] : []) + [.archive, .delete]
+            items = (row ? [.pin, .rename] : [.settings, .pin]) + [.archive, .delete]
         }
     }
 
