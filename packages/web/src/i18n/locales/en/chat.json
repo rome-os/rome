@@ -850,7 +850,8 @@
     "then": "Then",
     "channel": "Channel",
     "sendMessage": "Send a message",
-    "action": "Action"
+    "action": "Action",
+    "account": "Account"
   },
   "voiceConversation": {
     "start": "Voice conversation",

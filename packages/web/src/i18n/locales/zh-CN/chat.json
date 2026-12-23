@@ -850,7 +850,8 @@
     "then": "然后",
     "channel": "渠道",
     "sendMessage": "发送消息",
-    "action": "动作"
+    "action": "动作",
+    "account": "账号"
   },
   "voiceConversation": {
     "start": "语音对话",

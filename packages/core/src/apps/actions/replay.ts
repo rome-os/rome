@@ -24,6 +24,8 @@ export interface ReplayStore {
   journalId: string;
   rootActionName: string;
   rootArgs: Record<string, unknown>;
+  /** The account the root call is on, when it is a tool of a connected service. */
+  rootAccount?: string;
   journal: JournalEntry[];
   nextSequence: number;
   replayIndex: number;
@@ -73,6 +75,23 @@ function stableStringify(value: unknown): string {
 /** Compute a stable hash for action args to detect replay divergence. */
 export function hashArgs(args: Record<string, unknown>): string {
   return createHash("sha256").update(stableStringify(args)).digest("base64url");
+}
+
+/** The hash of a call's arguments, and of the account it is on when it has one. */
+export function hashCall(args: Record<string, unknown>, account?: string): string {
+  return hashArgs(account === undefined ? args : { account, args });
+}
+
+/** Whether a journal row is of this call, whose {@link hashCall} is `hash`. A row
+ *  written before a call named its account has the hash of the arguments alone.
+ *  Without that match, an approval that waited through the upgrade would run
+ *  again the writes made before it was asked. */
+export function isSameCall(
+  row: Pick<JournalEntry, "argsHash">,
+  args: Record<string, unknown>,
+  hash: string,
+): boolean {
+  return row.argsHash === hash || row.argsHash === hashArgs(args);
 }
 
 /** The journal sequence an action-execution card owns. A payload written

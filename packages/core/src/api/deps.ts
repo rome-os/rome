@@ -121,9 +121,8 @@ export interface ApiConfig {
  * exception is `appsRoot`, a genuine config override rather than a service.
  */
 export interface ApiDeps {
-  /** The tools of the connected accounts: a route may run one and read its
-   *  outcome, or ask which service an action is of. */
-  connectors?: Pick<Connectors, "callTool" | "serviceOf">;
+  /** The connected accounts and their tools. */
+  connectors?: Pick<Connectors, "services" | "callTool">;
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;

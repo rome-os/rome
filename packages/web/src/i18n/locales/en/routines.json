@@ -278,7 +278,8 @@
     "traceError": "Couldn't load the execution trace.",
     "noTrace": "No execution was recorded for this run.",
     "whatItRuns": "What it runs",
-    "action": "Action"
+    "action": "Action",
+    "account": "Account"
   },
   "paused": {
     "hidden_one": "{{count}} paused routine hidden",

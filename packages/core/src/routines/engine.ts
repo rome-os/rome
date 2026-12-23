@@ -369,6 +369,7 @@ export class RoutineEngine {
         // A routine fire holds no action worker, so it can wait out a busy pool.
         const context: ActionRunContext = {
           initiator: `routine:${routine.name}`,
+          account: routine.account,
           ...(actor ? { actor } : {}),
           // The root row takes the run's id, so an approval of this fire finds
           // it (and the person it acted for) under its root execution id.
@@ -446,7 +447,10 @@ export class RoutineEngine {
             });
           }
         } catch (err) {
-          const errorMsg = err instanceof Error ? err.message : String(err);
+          const message = err instanceof Error ? err.message : String(err);
+          const errorMsg = isActionNotFound(err)
+            ? `${message}. It may have been renamed or removed. If this keeps happening, set the routine's action again.`
+            : message;
           const durationMs = this.clock.now().getTime() - startTime;
 
           // A guardian-requested stop kills the action's subprocess, which
@@ -514,6 +518,7 @@ export class RoutineEngine {
                       const retryResult = await runWithoutHookInvocationContext(() =>
                         this.actionEngine.run(routine.actionName, mergedArgs, {
                           initiator: `routine:${routine.name}`,
+                          account: routine.account,
                           ...(actor ? { actor } : {}),
                           whenWorkersBusy: "queue",
                           // A retry keeps the payload out of its record, as the first try did.

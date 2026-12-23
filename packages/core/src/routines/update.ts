@@ -38,6 +38,8 @@ export interface RoutineChanges {
   enabled?: boolean;
   trigger?: Trigger;
   actionName?: string;
+  /** Null for a call that takes none. */
+  account?: string | null;
   args?: Record<string, unknown>;
 }
 
@@ -58,7 +60,10 @@ export async function updateRoutine(
   if (refusal) return { status: "refused", error: refusal };
 
   if (changes.enabled === true) {
-    const error = cannotResume({ ...toRoutine(row), ...changes });
+    const error = cannotResume({
+      ...toRoutine(row),
+      ...(changes.trigger ? { trigger: changes.trigger } : {}),
+    });
     if (error) return { status: "refused", error };
   }
 
@@ -76,6 +81,7 @@ export async function updateRoutine(
 export interface RoutineChangeRequest {
   name?: string;
   actionName?: string;
+  account?: string;
   args?: Record<string, unknown>;
   trigger?: CreateRoutineInput["trigger"];
 }
@@ -99,7 +105,8 @@ export async function changeRoutine(
   const refusal = systemRoutineRefusal(row.key);
   if (refusal) return { status: "refused", error: refusal };
   const routine = toRoutine(row);
-  const changesWhat = request.actionName !== undefined || request.args !== undefined;
+  const changesWhat =
+    request.actionName !== undefined || request.account !== undefined || request.args !== undefined;
   if ((changesWhat || request.trigger) && routine.managedBy) {
     return {
       status: "refused",
@@ -122,10 +129,20 @@ export async function changeRoutine(
   }
   if (changesWhat) {
     const args = request.args ?? routine.args;
-    const action = await checkRoutineAction(deps, request.actionName ?? routine.actionName, args);
+    // Another action may be another service's, whose accounts are its own.
+    const serviceOf = (actionName: string) => actionName.trim().split(":")[0];
+    const sameService =
+      request.actionName === undefined ||
+      serviceOf(request.actionName) === serviceOf(routine.actionName);
+    const account = request.account ?? (sameService ? routine.account : undefined);
+    const action = await checkRoutineAction(deps, {
+      actionName: request.actionName ?? routine.actionName,
+      account,
+      args,
+    });
     if (!action.ok) return { status: "refused", error: action.error };
     // Who may read what its fires say follows the chat it works for.
-    const chat = chatNamedByArgs(action.value, args);
+    const chat = chatNamedByArgs(action.value.actionName, args);
     if (chat && chat !== row.chatId) {
       return {
         status: "refused",
@@ -137,13 +154,14 @@ export async function changeRoutine(
     // as `system:summon`, whose run could then send anywhere.
     if (
       !chat &&
-      action.value !== routine.actionName &&
+      action.value.actionName !== routine.actionName &&
       row.chatId &&
       (await deps.isTaskChat?.(row.chatId))
     ) {
       return { status: "refused", error: TASK_CHAT_ROUTINE_ACTION_REFUSAL };
     }
-    changes.actionName = action.value;
+    changes.actionName = action.value.actionName;
+    changes.account = action.value.account ?? null;
     changes.args = args;
   }
   if (request.trigger) {

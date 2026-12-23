@@ -8,10 +8,9 @@ export const shopifyCase: ServiceCase = {
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
     profile: { subject: domain(which), login: domain(which), email: "owner@example.com" },
-    accountId: domain(which),
     name: domain(which),
   }),
-  secondPrefix: "shopify-second-myshopify-com",
+  id: "shopify",
   call: {
     tool: "call",
     args: {
@@ -25,9 +24,13 @@ export const shopifyCase: ServiceCase = {
     {
       saved: {
         name: "system:call_shopify",
-        args: { host: domain("first"), path: "/x", method: "POST" },
+        args: { host: domain("first"), path: "/admin/api/2026-10/graphql.json", method: "POST" },
       },
-      now: { tool: "call", args: { path: "/x", method: "POST" } },
+      now: {
+        account: domain("first"),
+        tool: "call",
+        args: { path: "/admin/api/2026-10/graphql.json", method: "POST" },
+      },
     },
   ],
   answers: () => Response.json({ data: { shop: { name: "Acme" } } }),
