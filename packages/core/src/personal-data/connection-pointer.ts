@@ -81,7 +81,7 @@ export function withNextStep(
   if (pointer.state === "off")
     return {
       ...pointer,
-      next: connectStep({ ...pointer, device: { name: names }, orNotAllowed: true }, fresh),
+      next: connectStep({ ...pointer, device: { name: names } }, fresh),
     };
   // Working, and the store lags by minutes: a live read would cost more than
   // it adds.

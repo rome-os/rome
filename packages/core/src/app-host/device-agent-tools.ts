@@ -86,7 +86,7 @@ function capabilityOf(
   tools: readonly DeviceTool[],
 ) {
   const state = on ? "working" : "off";
-  const next = connectStep({ kind, title, device, state, orNotAllowed: true });
+  const next = connectStep({ kind, title, device, state });
   return {
     kind,
     title,
@@ -272,6 +272,8 @@ export function registerOlderDeviceActions(
       additionalProperties: false,
     },
     execute: async (input) => {
+      if (!(await deps.guardianOwn(runningTurn())))
+        return { status: "error", error: GUARDIAN_OWN_REFUSED };
       const parsed = olderRunInput.safeParse(input);
       if (!parsed.success)
         return { status: "error", error: `Invalid input: ${z.prettifyError(parsed.error)}` };
