@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { Devices } from "../devices/devices.js";
 import { createLogger } from "../logger.js";
+import { olderDeviceCall } from "../routines/older-device-calls.js";
 
 const log = createLogger("saved-device-calls");
 
@@ -22,12 +23,6 @@ interface Having {
 type DevicesByTool = ReadonlyMap<string, readonly Having[]>;
 const SILENT_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const NONE: DevicesByTool = new Map();
-
-interface DeviceCall {
-  tool: string;
-  device?: string;
-  args: Record<string, unknown>;
-}
 
 /**
  * @deprecated Rewrites every routine saved under an older name. One that names
@@ -48,8 +43,8 @@ export async function carrySavedDeviceCalls(deps: {
   ask: (routine: Row, tool: string, names: readonly string[]) => Promise<void>;
 }): Promise<void> {
   const undecided = (await deps.routines.findAll()).flatMap((row) => {
-    const call = callOf(row.actionName, (row.args ?? {}) as Record<string, unknown>);
-    return call && !call.device ? [{ row, tool: call.tool }] : [];
+    const call = olderDeviceCall(row.actionName, (row.args ?? {}) as Record<string, unknown>);
+    return call && !call.account ? [{ row, tool: toolOf(call.actionName) }] : [];
   });
   const having = undecided.length > 0 ? await devicesByTool(deps) : NONE;
 
@@ -69,47 +64,24 @@ export async function carrySavedDeviceCalls(deps: {
   }
 
   const carried = await deps.routines.deprecatedRewriteCalls((name, saved) => {
-    const call = callOf(name, saved);
-    if (!call || (!call.device && !having)) return undefined;
-    const device = call.device ?? onlyOne(having?.get(call.tool) ?? []);
-    return {
-      actionName: `device:${call.tool}`,
-      ...(device ? { account: device } : {}),
-      args: call.args,
-    };
+    const call = olderDeviceCall(name, saved);
+    if (!call || call.account) return call;
+    if (!having) return undefined;
+    const device = onlyOne(having.get(toolOf(call.actionName)) ?? []);
+    return { ...call, ...(device ? { account: device } : {}) };
   });
   if (!having)
     log.warn("could not list the devices, so routines without one wait for the next start");
   if (carried.length > 0) log.info("routines carried to the devices' own tools", { carried });
 }
 
+const toolOf = (actionName: string) => actionName.slice("device:".length);
+
 /** A lost or replaced phone never says goodbye, so a silent device does not
  *  count. The older tools never chose one either. */
 function onlyOne(devices: readonly Having[]): string | undefined {
   const heard = devices.filter(({ silent }) => !silent);
   return heard.length === 1 ? heard[0].id : undefined;
-}
-
-/** Where each older name has the tool's arguments and the device's id. */
-const SLOTS = new Map([
-  ["system:run_on_device", { args: "arguments", device: "deviceId" }],
-  ["core:device_run", { args: "args", device: "device" }],
-]);
-
-/** The call saved under an older name, or undefined for any other and for one
- *  that names no tool. */
-function callOf(actionName: string, saved: Record<string, unknown>): DeviceCall | undefined {
-  const slots = SLOTS.get(actionName);
-  if (!slots) return undefined;
-  const args = saved[slots.args];
-  const device = saved[slots.device];
-  const { operation } = saved;
-  if (typeof operation !== "string" || !operation) return undefined;
-  return {
-    tool: operation.replace(/^device:/, ""),
-    ...(typeof device === "string" && device ? { device } : {}),
-    args: (args ?? {}) as Record<string, unknown>,
-  };
 }
 
 /** The devices that have each tool on. Rome Cloud's list is read first, as a

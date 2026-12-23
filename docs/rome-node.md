@@ -83,8 +83,9 @@ checks that.
   turns off the synced data of an app install that no other device has.
 - **The older names still answer.** `system:run_on_device` and `core:device_run` run
   only on a device the call names, and `core:device_describe` answers as
-  `system:read_devices` does. At its start Rome moves saved routines from the first
-  two to `device:<tool>`. A routine without a device gets the only device that has
+  `system:read_devices` does. A routine on one of the first two is saved as one on
+  `device:<tool>`, and must name its device. At its start Rome moves the routines
+  saved before. Such a routine without a device gets the only device that has
   the tool and reported in the last 7 days. With none or several it does nothing,
   and for an enabled routine of the guardian Rome asks which device to use. When the
   list of devices does not come in time, such a routine waits for the next start.

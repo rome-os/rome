@@ -4,7 +4,12 @@ import type { TestRome } from "./kit/index.js";
 
 /** What an agent is told when it proposes a routine on `actionName`, and
  *  whether a card is refused. */
-export async function proposeRoutine(rome: TestRome, actionName: string, account?: string) {
+export async function proposeRoutine(
+  rome: TestRome,
+  actionName: string,
+  account?: string,
+  args = {},
+) {
   const { sessionTools } = romeToolPorts({
     actionRegistry: rome.actionRegistry,
     actionEngine: rome.actionEngine,
@@ -24,7 +29,7 @@ export async function proposeRoutine(rome: TestRome, actionName: string, account
       thenSummary: "t",
       kind: "manual",
       actionName,
-      args: {},
+      args,
       ...(account ? { account } : {}),
     });
   return { refused: isError === true, text: String(content[0]!.text) };

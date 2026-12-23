@@ -8,6 +8,7 @@ import type { SessionActor } from "../access/session-actor.js";
 import { z } from "zod";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { COMMUNITY_ROUTINE_REFUSAL, type RoutinesRepository } from "../db/repositories/routines.js";
+import { olderDeviceCall } from "./older-device-calls.js";
 import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.js";
 import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import { createLogger } from "../logger.js";
@@ -447,10 +448,9 @@ export async function createRoutine(
     return { status: "error", error: describeInputError(parsed.error) };
   }
   const input = parsed.data;
-  const args = input.args ?? {};
-  const action = await checkRoutineAction(deps, { ...input, args }, creator);
+  const action = await checkRoutineAction(deps, { ...input, args: input.args ?? {} }, creator);
   if (!action.ok) return { status: "error", error: action.error };
-  const { actionName, account } = action.value;
+  const { actionName, account, args } = action.value;
 
   const named = checkRoutineName(input.name);
   if (!named.ok) return { status: "error", error: named.error };
@@ -530,27 +530,33 @@ export async function createRoutine(
 export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Whether a routine may run a call on every fire, by the rules a new routine
- * meets. Answers the trimmed full action id, and the account the call means. */
+ * meets. Answers the call to save: the full action id, the account it means, and
+ * its args. */
 export async function checkRoutineAction(
   deps: Pick<CreateRoutineDeps, "actionRegistry" | "agentRunner" | "isTaskChat">,
   {
     actionName: rawActionName,
     account: askedAccount,
-    args,
+    args: rawArgs,
   }: { actionName: string; account?: string; args: Record<string, unknown> },
   creator: RoutineCreator = creatorOfRunningAction(),
-): Promise<Checked<{ actionName: string; account?: string }>> {
-  if (RESERVED_ARG_KEY in args) {
-    return { ok: false, error: `args may not contain reserved key "${RESERVED_ARG_KEY}"` };
-  }
-
+): Promise<Checked<{ actionName: string; account?: string; args: Record<string, unknown> }>> {
   // A blank/whitespace actionName fails the exact lookup in actionEngine.run on
   // every fire; reject and persist the trimmed full ID.
   const askedName = rawActionName.trim();
   if (!askedName) {
     return { ok: false, error: "actionName must be a non-empty action name" };
   }
-  const actionName = (await deps.actionRegistry.getCanonicalName?.(askedName)) ?? askedName;
+  const fullName = (await deps.actionRegistry.getCanonicalName?.(askedName)) ?? askedName;
+  const call = olderDeviceCall(fullName, rawArgs, askedAccount) ?? {
+    actionName: fullName,
+    account: askedAccount,
+    args: rawArgs,
+  };
+  const { actionName, args } = call;
+  if (RESERVED_ARG_KEY in args) {
+    return { ok: false, error: `args may not contain reserved key "${RESERVED_ARG_KEY}"` };
+  }
   // Fail closed: a routine bound to a non-existent action would persist and
   // error on every fire (actionEngine.run throws "Action not found"). Reject at
   // create time with a remedy the agent can act on.
@@ -586,7 +592,7 @@ export async function checkRoutineAction(
   }
   // Saved with the account it means now, so an account connected later never
   // leaves the routine with a choice to make.
-  const meant = (await deps.actionRegistry.accountFor?.(actionName, askedAccount)) ?? {};
+  const meant = (await deps.actionRegistry.accountFor?.(actionName, call.account)) ?? {};
   if (meant.error !== undefined) return { ok: false, error: meant.error };
   const { account } = meant;
   // Every fire passes these stored args to the action, so args its input
@@ -598,7 +604,7 @@ export async function checkRoutineAction(
   if (messageInto && (await deps.isTaskChat?.(messageInto))) {
     return { ok: false, error: TASK_CHAT_SEND_REFUSAL };
   }
-  return { ok: true, value: { actionName, account } };
+  return { ok: true, value: { actionName, account, args } };
 }
 
 /** The routine's display name, trimmed, so a whitespace-only " " is never
