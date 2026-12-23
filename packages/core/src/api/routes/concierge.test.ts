@@ -24,6 +24,11 @@ import type { ApiDeps } from "../deps.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { CONCIERGE_UNREAD_CAP, conciergeRoutes } from "./concierge.js";
 import { entryStep } from "../../test/entry-step.js";
+import { ChatRepository } from "../../chats/storage/chat-repository.js";
+import { MessageRepository } from "../../chats/storage/message-repository.js";
+import { directMessageKey } from "../../connections/chat-ids.js";
+import { directMessageNames } from "../../chats/accounts/direct-message-names.js";
+import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
 
 const guardian = { headers: { Cookie: `${COOKIE_NAME}=${createSession("guardian-1")}` } };
 const visitorCookie = (accountId: string, email: string) => ({
@@ -1054,6 +1059,71 @@ describe("chats on connections", () => {
     expect(
       (await list("?includeChannelChats=1&scope=all")).find((chat) => chat.id === annDm),
     ).toMatchObject({ owner: "visitor:acct-ann" });
+  });
+
+  it("names a direct message by the person it is with, everywhere the chat is named", async () => {
+    const chatsRepo = new ChatRepository(testDb.db);
+    const lines = new MessageRepository(testDb.db);
+    const open = async (
+      threadId: string,
+      other: string,
+      said: [account: string, name: string][],
+    ) => {
+      const { ref } = chatsRepo.start(directMessageKey("discord", "bot", other), "dm", null);
+      const { id } = await webchatRepo.ensureChannelChat({
+        channel: "discord_app",
+        threadId,
+        threadType: "private",
+        agentName: "main",
+        speaker: { chat: ref, accountId: "bot", at: new Date(1000) },
+      });
+      ranConcierge(id, `discord_app:${threadId}`);
+      said.forEach(([account, name], i) => {
+        lines.record({
+          direction: "toRome",
+          place: { chat: ref },
+          saidBy: { account: { platform: "discord", id: account }, name },
+          key: `${threadId}-${i}`,
+          body: { text: "hi" },
+          at: new Date(1000 * (i + 1)),
+        });
+      });
+      return id;
+    };
+    // The latest name they showed, not the first.
+    const ana = await open("201", "u-ana", [
+      ["u-ana", "Ana"],
+      ["u-ana", "Ana Reyes"],
+    ]);
+    // Rome wrote first and nobody answered: the profile names them.
+    const cy = await open("203", "u-cy", []);
+    await new AccountProfilesRepository(testDb.db).fromMessage(
+      { platform: "discord", id: "u-cy" },
+      { displayName: null, handle: "cy", avatarUrl: null },
+    );
+    // Known by an account id alone.
+    const nobody = await open("204", "u-9", [["u-9", "u-9"]]);
+
+    const concierge = service();
+    Object.assign(concierge.deps, {
+      directMessageNames: (ids: readonly string[]) => directMessageNames(testDb.db, ids),
+    });
+    const res = await mount(testDb, concierge, webchatRepo).request(
+      "/concierge/chats?includeChannelChats=1",
+      guardian,
+    );
+    const { chats } = (await res.json()) as { chats: { id: string; name: string }[] };
+    const names = Object.fromEntries(chats.map((chat) => [chat.id, chat.name]));
+    expect(names).toMatchObject({
+      [ana]: "Ana Reyes",
+      [cy]: "cy",
+      [nobody]: "Direct message",
+      [dm]: "Direct message",
+      [thread]: "plans",
+    });
+    // Its header and its Settings.
+    expect((await concierge.conciergeConnectionChat(ana))?.name).toBe("Ana Reyes");
+    expect((await concierge.chatSettings(ana, "guardian"))?.name).toBe("Ana Reyes");
   });
 
   it("puts every one in Channels unless it is pinned", async () => {

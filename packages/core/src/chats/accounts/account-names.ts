@@ -103,6 +103,21 @@ export function createAccountNames(deps: {
   );
 }
 
+/**
+ * What an account goes by in one chat: the name its platform holds, else the
+ * name its messages there showed, else its handle, else null. A Discord name
+ * may be a server's nickname, which the profile keeps for whichever server
+ * spoke last, so there the name the chat recorded comes first.
+ */
+export function nameOnPlatform(
+  platform: string,
+  inChat: string | null,
+  profile: { displayName: string | null; handle: string | null } | null,
+): string | null {
+  const held = profile?.displayName ?? null;
+  return (platform === "discord" ? (inChat ?? held) : (held ?? inChat)) ?? profile?.handle ?? null;
+}
+
 const key = (account: Account) => `${account.platform}\n${account.id}`;
 
 /** A name, or null where there is only blank space. A stored empty string is a
