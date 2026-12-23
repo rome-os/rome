@@ -41,6 +41,8 @@ export interface AddedServiceAccess {
       tools: readonly ServiceTool[];
       /** The service's name for itself. Nobody checks it, so it only fills in a form. */
       reportedName?: string;
+      /** The guardian signed in on a page, so with an account they know of. */
+      onPage?: boolean;
     },
     Error,
     Scope.Scope
@@ -121,8 +123,18 @@ function parseAddress(text: string): URL | string {
 }
 
 const MAX_NAME = 40;
+/** Longer than a name's, as an account can be an email address. */
+const MAX_ACCOUNT = 100;
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+
+/** Why `text` cannot be `what`, a name or an account, or null. */
+function malformed(text: string, what: "name" | "account", max: number): string | null {
+  if (text === "") return what === "name" ? "Enter a name." : "Enter the account.";
+  if ([...text].length > max) return `Use at most ${max} characters for the ${what}.`;
+  if (UNSEEN.test(text)) return `Remove line breaks and invisible characters from the ${what}.`;
+  return null;
+}
 
 export class RomeAddedServices implements AddedServices {
   /** Records as they are kept, null for none. A change drops its entry. */
@@ -328,10 +340,8 @@ export class RomeAddedServices implements AddedServices {
 
   /** Why `name` cannot be the name of the service `id`, or null. */
   #refusal(name: string, id: string, exec: DrizzleDb | DrizzleTx): string | null {
-    const length = [...name].length;
-    if (length === 0) return "Enter a name.";
-    if (length > MAX_NAME) return `Use at most ${MAX_NAME} characters.`;
-    if (UNSEEN.test(name)) return "Remove line breaks and invisible characters from the name.";
+    const refused = malformed(name, "name", MAX_NAME);
+    if (refused) return refused;
     const { registry } = this.deps;
     const builtIn = registry.registeredKinds().flatMap((kind) => {
       const descriptor = registry.getDescriptor(kind);
@@ -348,20 +358,40 @@ export class RomeAddedServices implements AddedServices {
       : null;
   }
 
-  /** Asks what to call the service, starting from what it calls itself. */
-  #askName(interact: SetupInteraction, id: string, host: string, reported = "") {
+  /** Asks what to call the service, starting from what it calls itself, and which
+   *  account the guardian signed in to when they did so on a page. No service
+   *  says who signed in. Without a page the account is named as the service is. */
+  #askNames(
+    interact: SetupInteraction,
+    id: string,
+    host: string,
+    { reportedName = "", onPage = false }: { reportedName?: string; onPage?: boolean },
+  ) {
     const refusal = (name: string) => this.#refusal(name, id, this.deps.db);
-    const value = [reported.trim(), host].find((name) => refusal(name) === null);
+    const value = [reportedName.trim(), host].find((name) => refusal(name) === null);
+    const field = (name: string, label: string) => ({
+      name,
+      label,
+      secret: false,
+      ...(value ? { value } : {}),
+    });
     return askUntil(
       interact,
       {
         id: "added_service_name",
-        fields: [{ name: "name", label: "Name", secret: false, ...(value ? { value } : {}) }],
+        fields: [
+          field("name", "Name"),
+          ...(onPage ? [field("account", "Which account did you sign in to?")] : []),
+        ],
       },
       (answers) => {
         const name = String(answers.name ?? "").trim();
-        const refused = refusal(name);
-        return refused ? Effect.fail(new Error(refused)) : Effect.succeed(name);
+        const given = onPage ? String(answers.account ?? "").trim() : name;
+        // An account left as it was offered is no account the guardian named, so
+        // it follows the name they gave.
+        const account = given === value ? name : given;
+        const refused = refusal(name) ?? (onPage ? malformed(given, "account", MAX_ACCOUNT) : null);
+        return refused ? Effect.fail(new Error(refused)) : Effect.succeed({ name, account });
       },
     );
   }
@@ -379,7 +409,8 @@ export class RomeAddedServices implements AddedServices {
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),
         );
-        const { credential, tools, reportedName } = yield* access.signIn(address, interact, ctx);
+        const signedIn = yield* access.signIn(address, interact, ctx);
+        const { credential, tools } = signedIn;
         const kept = record();
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
@@ -389,8 +420,9 @@ export class RomeAddedServices implements AddedServices {
         });
         const connected = registry.find(id)[0];
         if (kept && connected) return grant(profileSchema.parse(connected.profile).account);
-        const name = yield* this.#askName(interact, id, new URL(address).host, reportedName);
-        return grant(name, name);
+        const { host } = new URL(address);
+        const { name, account } = yield* this.#askNames(interact, id, host, signedIn);
+        return grant(account, name);
       },
     );
     return {
