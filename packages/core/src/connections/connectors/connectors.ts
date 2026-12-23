@@ -66,8 +66,8 @@ export const accountToolCallSchema = z.strictObject({
   /** The account the caller means: the platform's own id for it, or the address
    *  it is shown by. Absent, the one account that is connected. */
   account: z.string().optional(),
-  /** Rome's id for the connection the caller means, as a routine saved it before
-   *  tools had their account's name. A connection made later has another. */
+  /** Only for calls saved before tools had their account's name, and goes with
+   *  them: Rome's id for the connection. A connection made later has another. */
   connection: z.string().optional(),
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
@@ -396,11 +396,13 @@ export class Connectors implements ActionSource {
   }
 
   /** Runs a tool of one account for Rome's own code, which reads the outcome
-   *  itself. Rejects with {@link CallRefused}, `CredentialRejected` or `NoAnswer`. */
+   *  itself. Rejects with {@link CallRefused}, `CredentialRejected` or `NoAnswer`,
+   *  or with the reason of the `signal` that stopped it. A sent write goes on. */
   async callTool(
     connectionId: string,
     name: string,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<ToolResult> {
     const connector = this.of(connectionId);
     if (!connector) throw new CallRefused("not_connected", "This account is not connected.");
@@ -408,7 +410,7 @@ export class Connectors implements ActionSource {
     if (!tool) throw new CallRefused("unknown_tool", `${connector.service} has no tool "${name}".`);
     if (tool.rome?.approval)
       throw new CallRefused("needs_approval", `${name} needs the guardian's approval.`);
-    return this.#run(connector, tool, args);
+    return this.#run(connector, tool, args, signal);
   }
 
   /** {@link #run}, with its outcome as an agent reads it. */
@@ -450,6 +452,7 @@ export class Connectors implements ActionSource {
     connector: Connector,
     tool: ServiceTool,
     given: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<ToolResult> {
     const { kind, service, connectionId } = connector;
     const args = ownArgs(given);
@@ -496,7 +499,7 @@ export class Connectors implements ActionSource {
         throw refused("needs_approval", "This exact call has no unused guardian approval.");
     }
     // Read again: a renewal while the approval was claimed replaces the handle.
-    return reach().callTool(tool.name, args);
+    return reach().callTool(tool.name, args, signal);
   }
 }
 
