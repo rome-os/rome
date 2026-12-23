@@ -20,10 +20,8 @@ struct PendingSend: Identifiable, Hashable, Sendable {
 
     let id: String
     let text: String
-    /// Photos sent with it.
+    /// Photos and files sent with it.
     var images: [ComposerImage] = []
-    /// Other files: only a resend of a stored message has them.
-    var files: [OutgoingFile] = []
     let createdAt: Date
     var state: State
     /// The message it replies to: a retry replies to it too.
@@ -34,10 +32,19 @@ struct PendingSend: Identifiable, Hashable, Sendable {
     var keepsDraft = true
 }
 
-/// A photo in the guardian's bubble: the one being sent, or a stored upload.
+/// A photo or file in the guardian's bubble: the one being sent, or a stored upload.
 enum UserImage: Hashable, Sendable {
     case local(ComposerImage)
     case stored(UploadLines.Upload)
+
+    /// The name of a file that is neither a picture nor a video, which shows
+    /// as its name alone.
+    var fileName: String? {
+        switch self {
+        case .local(let item): return item.file.flatMap { FileKind(name: $0.name) == .video ? nil : $0.name }
+        case .stored(let upload): return upload.isImage || upload.isVideo ? nil : upload.name
+        }
+    }
 }
 
 /// Where a bubble sits in its run of the Concierge's bubbles that reply to the
@@ -323,9 +330,10 @@ enum TranscriptBuilder {
                         rows.append(.providerFailure(id: id, part: failure, messageId: message.id))
                     }
                 case .providerOutage(let outage):
-                    if let settled = outage.settled {
+                    if var settled = outage.settled {
                         // The notice's tasks ran again: whether each continued is theirs to say.
-                        rows.append(.notice(id: id, text: ProviderFailureCopy.resolved(.init(by: settled.by, provider: settled.provider, model: settled.model, continued: false))))
+                        settled.continued = false
+                        rows.append(.notice(id: id, text: ProviderFailureCopy.resolved(settled)))
                     } else {
                         rows.append(.providerOutage(id: id, part: outage))
                     }
@@ -345,7 +353,7 @@ enum TranscriptBuilder {
         for send in pending.sorted(by: { $0.createdAt < $1.createdAt }) where !storedIDs.contains(send.id) {
             entries.append(Entry(
                 id: send.id, date: send.createdAt, guardian: true,
-                rows: [.userText(id: send.id, text: send.text, images: send.images.map(UserImage.local) + Self.fileTiles(send), pending: send.state)],
+                rows: [.userText(id: send.id, text: send.text, images: send.images.map(UserImage.local), pending: send.state)],
                 bubbleIndexes: []
             ))
         }
@@ -460,13 +468,6 @@ enum TranscriptBuilder {
     /// name or its own.
     static func isAutomated(_ message: ChatMessage) -> Bool {
         message.isUser && message.sender?.kind == "automated"
-    }
-
-    /// A resend's documents, drawn as the tiles a stored message's files are.
-    static func fileTiles(_ send: PendingSend) -> [UserImage] {
-        send.files.enumerated().map { index, file in
-            .stored(UploadLines.Upload(name: file.name, linkPath: "pending:\(send.id):\(index)"))
-        }
     }
 
     /// Answers the guardian already gave, read from their `interaction_result` parts.

@@ -3,8 +3,8 @@
 import {
   actionToolOutput,
   describeAction,
+  listActions,
   searchActions,
-  toActionSummary,
   type AgentAction,
   type AgentActions,
 } from "../domain/agent-action.js";
@@ -18,8 +18,12 @@ import {
 import type { RomeTool } from "../domain/rome-tools.js";
 import type { RomeToolRunner } from "./rome-tool-runner.js";
 
-function requireAction(actions: AgentActions, turn: TurnFacts, actionName: string): AgentAction {
-  const action = actions.find(turn, actionName);
+async function requireAction(
+  actions: AgentActions,
+  turn: TurnFacts,
+  actionName: string,
+): Promise<AgentAction> {
+  const action = await actions.find(turn, actionName);
   if (!action) {
     throw new Error(`Unknown action: ${actionName}`);
   }
@@ -47,11 +51,7 @@ export function actionTools(
       description: "List the actions available to this agent.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: (input) =>
-        run("list_actions", input, async () =>
-          [...actions.list(turn)]
-            .sort((left, right) => left.name.localeCompare(right.name))
-            .map(toActionSummary),
-        ),
+        run("list_actions", input, async () => listActions(await actions.list(turn))),
     },
     {
       name: "read_action",
@@ -67,7 +67,7 @@ export function actionTools(
       },
       handler: (input) =>
         run("read_action", input, async (args) =>
-          describeAction(requireAction(actions, turn, String(args.action_name))),
+          describeAction(await requireAction(actions, turn, String(args.action_name))),
         ),
     },
     {
@@ -96,7 +96,7 @@ export function actionTools(
       handler: (input) =>
         run("search_actions", input, async (args) =>
           searchActions(
-            actions.list(turn),
+            await actions.list(turn),
             String(args.query ?? ""),
             typeof args.limit === "number" ? args.limit : undefined,
           ),
@@ -104,7 +104,8 @@ export function actionTools(
     },
     {
       name: "execute_action",
-      description: "Execute one available action with object arguments in json_args.",
+      description:
+        "Execute one available action with object arguments in json_args. For the action of a connected service or a device, account says which account or device it runs on.",
       inputSchema: {
         type: "object",
         properties: {
@@ -113,6 +114,11 @@ export function actionTools(
             type: "object",
             description: "Object arguments to pass to the action.",
             additionalProperties: true,
+          },
+          account: {
+            type: "string",
+            description:
+              "Only for the action of a connected service or a device: the account to run it on, as the action's description lists it, or the device's id for a `device:` action. May be left out while a service has one account, never for a device. Never put it in json_args, which go to the service or device as they are.",
           },
         },
         required: ["action_name", "json_args"],
@@ -127,7 +133,12 @@ export function actionTools(
             action: actionName,
           });
           return actionToolOutput(
-            await actions.run(turn, actionName, parsedArgs),
+            await actions.run(
+              turn,
+              actionName,
+              parsedArgs,
+              typeof args.account === "string" && args.account ? args.account : undefined,
+            ),
             widgetsShow,
             actions.appOf(actionName),
           );

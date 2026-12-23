@@ -1,4 +1,4 @@
-import { widgetEventRoutes } from "./routes/widget-events.js";
+import { refusal, widgetEventRoutes } from "./routes/widget-events.js";
 import { devicesRoutes } from "./routes/devices.js";
 import { personalDataRoutes } from "../personal-data/routes.js";
 import { deviceConnectionRoutes } from "./routes/device-connections.js";
@@ -33,6 +33,7 @@ import { needsNoEntry } from "./ways-in.js";
 import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
 import { aiToolsRoutes } from "./routes/ai-tools.js";
+import { modelsRoutes } from "./routes/models.js";
 import { actionsRoutes } from "./routes/actions.js";
 import { appsRoutes, subscribeCatalogChanges } from "./routes/apps.js";
 import { agentsRoutes } from "./routes/agents.js";
@@ -40,7 +41,7 @@ import { skillsRoutes } from "./routes/skills.js";
 import { discordCliRoutes } from "./routes/discord-cli.js";
 import { chatSettingsRoutes } from "./routes/chat-settings.js";
 import { connectionsRoutes } from "./routes/connections.js";
-import { requestRomeCloudAccount, setupsRoutes } from "./routes/setups.js";
+import { requestRomeCloudAccount, setupStartDeps, setupsRoutes } from "./routes/setups.js";
 import { approvalsRoutes } from "./routes/approvals.js";
 import { appApiDashboardRoutes, appApiPublicRoutes } from "./routes/app-api.js";
 import { webhookRoutes } from "./routes/webhooks.js";
@@ -98,8 +99,6 @@ import { accountLinkOf, connectionKindOf } from "../chats/connected-accounts/acc
 import { byChannel, readAccountAgent } from "../chats/connected-accounts/account-agents.js";
 import { SessionQueryService } from "../sessions/query-service.js";
 import type { ApiConfig, ApiDeps, ApiHandle } from "./deps.js";
-import { requireConnectionRegistry, requireSetupManager } from "./helpers.js";
-import { kindOffered } from "./kinds-on-trial.js";
 import { startConnectionSetup } from "../connections/index.js";
 
 const log = createLogger("api");
@@ -195,6 +194,7 @@ export function buildApp(
   api.route("/", trustedInstallationsRoutes(deps));
   api.route("/", accountCodesRoutes(deps));
   api.route("/", aiToolsRoutes(deps));
+  api.route("/", modelsRoutes(deps));
   api.route("/", actionsRoutes(deps));
   api.route("/", appsRoutes(deps));
   api.route("/", agentsRoutes(deps));
@@ -267,29 +267,23 @@ export function buildApp(
     "/",
     widgetEventRoutes({
       webchatRepo: deps.webchatRepo,
+      devices: deps.devices,
       forward: (request, env) => app.fetch(request, env),
       admitVisitor: async (appId) => {
         const admitted = await admitVisitorAt(deps, appId);
         return admitted.ok
           ? { chatId: admitted.chatId }
-          : Response.json({ error: admitted.error }, { status: admitted.status });
+          : refusal({ error: admitted.error }, { status: admitted.status });
       },
       // The setup `POST /connections/:id/grants/:name/setup` starts, so the
       // connect card's Connect is the Connections page's.
       startSetup: async (request) => {
         const startedBy = await requestRomeCloudAccount();
-        return startConnectionSetup(
-          {
-            registry: requireConnectionRegistry(deps),
-            manager: requireSetupManager(deps),
-            offered: kindOffered,
-          },
-          {
-            ...request,
-            ...(startedBy ? { startedBy } : {}),
-            owner: await currentChatOwner().catch(() => null),
-          },
-        );
+        return startConnectionSetup(setupStartDeps(deps), {
+          ...request,
+          ...(startedBy ? { startedBy } : {}),
+          owner: await currentChatOwner().catch(() => null),
+        });
       },
       language: async () => (deps.concierge ? deps.concierge.language() : null),
       ...(deps.commitCreditCard ? { commitCredit: deps.commitCreditCard.card } : {}),

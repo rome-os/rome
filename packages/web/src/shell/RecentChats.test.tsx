@@ -430,12 +430,6 @@ describe("RecentChats", () => {
         openTasks: { id: string; title: string }[];
       } | null,
     };
-    // What the settings route holds for topic-1, and whether the next save
-    // finds the list changed since the dialog read it.
-    const settings = {
-      folders: [] as Record<string, unknown>[],
-      changedMeanwhile: false,
-    };
     const mockTopics = () =>
       rs.spyOn(globalThis, "fetch").mockImplementation((async (
         input: RequestInfo | URL,
@@ -450,21 +444,6 @@ describe("RecentChats", () => {
           return work.answer
             ? Response.json(work.answer)
             : new Response("unavailable", { status: 500 });
-        }
-        if (url === "/api/concierge/chats/topic-1/settings") {
-          if (method === "GET") {
-            return Response.json({ name: "Calendar", workingFolders: settings.folders });
-          }
-          if (settings.changedMeanwhile) {
-            // The Concierge changed the list after the dialog read it.
-            settings.changedMeanwhile = false;
-            settings.folders = [...settings.folders, { kind: "project", path: "notes" }];
-            return Response.json(
-              { error: "The working folders changed since they were read.", code: "conflict" },
-              { status: 409 },
-            );
-          }
-          return Response.json(JSON.parse(String(init?.body)));
         }
         const body =
           url === "/api/concierge/chats" && method === "POST"
@@ -486,8 +465,6 @@ describe("RecentChats", () => {
     beforeEach(() => {
       requests.length = 0;
       work.answer = { follows: [], openTasks: [] };
-      settings.folders = [{ kind: "project", path: "rome" }];
-      settings.changedMeanwhile = false;
       concierge.chatId = "concierge";
       concierge.chats = [
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -560,66 +537,6 @@ describe("RecentChats", () => {
       // Like a new chat, nothing exists until the first send.
       expect(requests).toEqual([]);
       expect(screen.queryByRole("textbox")).toBeNull();
-    });
-
-    it("removes a topic chat's working folder in Settings from its menu", async () => {
-      mockTopics();
-      const user = userEvent.setup();
-      renderRecentChats("/chat/topic-1");
-      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
-      expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
-      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-      await user.click(await screen.findByRole("button", { name: "Remove rome" }));
-      expect(screen.getByText("No working folders yet.")).toBeTruthy();
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(requests).toContainEqual({
-          url: "/api/concierge/chats/topic-1/settings",
-          method: "PATCH",
-          // Only the list changed: it goes whole, with the list as read.
-          body: { workingFolders: [], expectedWorkingFolders: [{ kind: "project", path: "rome" }] },
-        }),
-      );
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    });
-
-    it("names a device folder by its last segment and device, with the whole path as its title", async () => {
-      mockTopics();
-      settings.folders = [
-        {
-          kind: "device",
-          deviceId: "mac-1",
-          deviceName: "Mac",
-          platform: "macos",
-          path: "/Users/ray/code/rome",
-        },
-      ];
-      const user = userEvent.setup();
-      renderRecentChats("/chat/topic-1");
-      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-      const cell = await screen.findByText("rome · Mac");
-      expect(cell.getAttribute("title")).toBe("/Users/ray/code/rome on Mac");
-      expect(screen.getByRole("button", { name: "Remove rome · Mac" })).toBeTruthy();
-    });
-
-    it("shows a list the Concierge changed meanwhile instead of overwriting it", async () => {
-      mockTopics();
-      settings.changedMeanwhile = true;
-      const user = userEvent.setup();
-      renderRecentChats("/chat/topic-1");
-      await user.click(await screen.findByRole("button", { name: "Actions for Calendar" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-      await user.click(await screen.findByRole("button", { name: "Remove rome" }));
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      expect(
-        await screen.findByText(
-          "These settings changed while this was open. Check them and save again.",
-        ),
-      ).toBeTruthy();
-      // The dialog stays open on the list as it is now.
-      expect(screen.getByRole("button", { name: "Remove rome" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Remove notes" })).toBeTruthy();
     });
 
     it("archives an open topic chat from its menu and returns to the main chat", async () => {
@@ -787,7 +704,10 @@ describe("RecentChats", () => {
 
     it("lists the follows and open tasks, moves them by default, and stops them only when asked", async () => {
       work.answer = {
-        follows: [{ source: "github", label: "GitHub", target: "rome-os/rome" }],
+        follows: [
+          { source: "github", label: "GitHub", target: "rome-os/rome" },
+          { source: "google", label: "Gmail", target: "" },
+        ],
         openTasks: [
           { id: "t-1", title: "Fix login redirect" },
           { id: "t-2", title: "Draft release notes" },
@@ -798,6 +718,7 @@ describe("RecentChats", () => {
       const dialog = await openDialog(user);
       await within(dialog).findByText("This chat is deleted permanently. It has:");
       expect(within(dialog).getByText("Following GitHub · rome-os/rome")).toBeTruthy();
+      expect(within(dialog).getByText("Following Gmail")).toBeTruthy();
       expect(within(dialog).getByText("Open task: Fix login redirect")).toBeTruthy();
       expect(within(dialog).getByText("Open task: Draft release notes")).toBeTruthy();
       const move = within(dialog).getByRole("radio", { name: /Move to the main chat/ });
@@ -2316,10 +2237,12 @@ describe("RecentChats", () => {
 
     it("shows the main chat and every topic chat under all", async () => {
       localStorage.setItem("rome-recent-chats-status-filter", "all");
+      const user = userEvent.setup();
       renderRecentChats();
-      await within(conciergeSection()).findByRole("link", { name: "Old topic" });
+      await within(conciergeSection()).findByRole("link", { name: "Live topic" });
       expect(within(conciergeSection()).getByRole("link", { name: "Main chat" })).toBeTruthy();
-      expect(within(conciergeSection()).getByRole("link", { name: "Live topic" })).toBeTruthy();
+      await user.click(within(conciergeSection()).getByRole("button", { name: "Archived · 1" }));
+      expect(within(conciergeSection()).getByRole("link", { name: "Old topic" })).toBeTruthy();
     });
   });
 

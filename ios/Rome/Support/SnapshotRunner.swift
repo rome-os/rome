@@ -504,8 +504,9 @@ enum SnapshotRunner {
                     model.debugCommand = .settings([.aiModel])
                 }
             }
-            // The page with no default, and with Rome credits as the default.
-            for (name, preview) in [("11l-ai-model-not-set-up", DemoBackend.AIModelPreview.notSetUp), ("11m-ai-model-credits", .credits)] {
+            // The page with the default at its quota, with no default, and with
+            // Rome credits as the default.
+            for (name, preview) in [("11r-ai-model-paused", DemoBackend.AIModelPreview.paused), ("11l-ai-model-not-set-up", .notSetUp), ("11m-ai-model-credits", .credits)] {
                 await capture(name, style: styleName, in: directory, wait: 1.5) {
                     DemoBackend.aiModelPreview = preview
                     model.debugCommand = .settings(nil)

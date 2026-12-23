@@ -12,7 +12,7 @@ import {
   readToldMail,
   unreadBriefMail,
 } from "./brief-mail.js";
-import { sourceRecordKey } from "../db/repositories/source-records.js";
+import { mailKey } from "../connections/mail-search.js";
 import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
@@ -153,7 +153,7 @@ export async function collectBriefSources(
     const policy = await deps.mailPolicy(mail.source, mail.address, context.owner, context.slot);
     add({
       id: `mail:${mail.eventId}`,
-      recordKey: sourceRecordKey(mail.connectionId, mail.id),
+      recordKey: mailKey(mail.connectionId, mail.id),
       source: "mail",
       evidenceOnly,
       at: mail.at,

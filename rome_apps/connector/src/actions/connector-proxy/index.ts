@@ -5,21 +5,14 @@ import {
   type Action,
   type ActionConfig,
   type AppActionRuntimeDeps,
-  type ChannelsService,
 } from "@rome-os/app-runtime";
 
 import { Composio, type ProxiedResponse } from "../../api/composio.js";
-import { GITHUB_CALL_ACTION } from "../../api/github-core.js";
-import {
-  SLACK_APP_NOT_READY,
-  slackAppConnection,
-  slackAppProxyCall,
-} from "../../api/slack-app-proxy.js";
+import { slackToolCall } from "../../api/slack-app-proxy.js";
 import {
   buildProxyEndpoint,
   composioActionError,
   isRomeManagedToolkit,
-  romeManagedNotConnected,
   validateProxyEndpoint,
 } from "../../shared.js";
 
@@ -29,9 +22,11 @@ const GITHUB_TOOLKIT = "github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";
+const GMAIL_HOSTS: ReadonlySet<string> = new Set(["gmail.googleapis.com", "www.googleapis.com"]);
+const OUTLOOK_HOST = "graph.microsoft.com";
 const NOTION_TOOLKIT = "notion";
 
-// The headers a Rome-managed Notion call may carry: only the API version, under
+// The headers a Notion call may carry: only the API version, under
 // the name core expects whatever its case. Content-Type is dropped, since core
 // always sends JSON; core refuses any other header.
 function notionHeaders(headers: Record<string, string> | undefined) {
@@ -126,28 +121,30 @@ const inputSchema = z.object({
     .describe("Extra request headers as { name: value }, e.g. { 'Notion-Version': '2022-06-28' }."),
 });
 
-export function createAction(
-  config: ActionConfig,
-  deps: AppActionRuntimeDeps<{ channelsService?: ChannelsService }>,
-): Action {
+export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {
   return defineAction({
     config,
     schema: inputSchema,
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
-      // Core holds the store's token, knows which store it opens, and checks the
-      // call. Its connectionId is no part of what this action returns.
+      // Core holds the store's token and checks the call. A host names the store meant.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
-        const result = await deps.appContext.runAction("system:call_shopify", {
-          path,
-          method,
-          ...(host !== undefined ? { host } : {}),
-          ...(query ? { query } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(headers ? { headers } : {}),
-        });
-        if (result.status !== "ok") return result;
-        const { status, data, headers: replied } = result.data as ProxiedResponse;
-        return { status: "ok", data: { status, data, headers: replied } };
+        return deps.appContext.runAction(
+          `${SHOPIFY_TOOLKIT}:call`,
+          {
+            path,
+            method,
+            ...(query ? { query } : {}),
+            ...(body !== undefined ? { body } : {}),
+            ...(headers ? { headers } : {}),
+          },
+          {
+            account: host
+              ?.trim()
+              .replace(/^https?:\/\//i, "")
+              .replace(/\/+$/, "")
+              .toLowerCase(),
+          },
+        );
       }
 
       // Assemble the absolute endpoint from the relative `path` + (optional)
@@ -173,7 +170,7 @@ export function createAction(
       // Core calls GitHub with its own connection.
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
         const url = new URL(endpoint);
-        const result = await deps.appContext.runAction(GITHUB_CALL_ACTION, {
+        const result = await deps.appContext.runAction(`${GITHUB_TOOLKIT}:call`, {
           path: `${url.pathname}${url.search}`,
           method,
           host: url.host,
@@ -181,64 +178,61 @@ export function createAction(
           ...(body !== undefined ? { body } : {}),
           ...(headers ? { headers } : {}),
         });
+        // An answer of GitHub's own, a refusal included, is no failed call.
         if (result.status !== "ok") return result;
         return mapProxyResponse(toolkit, method, endpoint, result.data as ProxiedResponse);
       }
 
-      // Slack goes through Rome's own Slack app connection, which keeps its
-      // token to itself, so this app hands it the call. The endpoint has
-      // already cleared the host allowlist above.
+      // Slack goes to the tools of Rome's own Slack app, whose credential stays
+      // in core.
       if (toolkit.toLowerCase() === SLACK_TOOLKIT) {
-        const channels = deps.channelsService;
-        const app = channels ? await slackAppConnection(channels) : null;
-        if (!channels || !app) {
-          return {
-            status: "error",
-            error: romeManagedNotConnected(toolkit, "slack_not_connected"),
-          };
-        }
-        if (!app.account) return { status: "error", error: SLACK_APP_NOT_READY };
         // A parameter can come in the path's query string as well as in
         // `query`; `query` wins a clash.
         const url = new URL(endpoint);
-        return slackAppProxyCall({
-          channels,
-          account: app.account,
+        const call = slackToolCall({
           method,
           path: url.pathname,
           body,
           query: { ...Object.fromEntries(url.searchParams), ...query },
         });
+        if ("refused" in call) return { status: "error", error: call.refused };
+        const result = await deps.appContext.runAction(`${SLACK_TOOLKIT}:${call.tool}`, call.args);
+        if (result.status !== "ok") return result;
+        const data = { ok: true, ...(result.data as Record<string, unknown>) };
+        return { status: "ok", data: { status: 200, data, headers: {} } };
       }
 
-      // Notion prefers the Rome-managed connection held by core. Only its absence
-      // falls back to Composio; a broken grant never switches workspaces. Core
-      // checks the path against its allowlist, so a parameter in the path's
-      // query string moves into `query` (which wins a clash).
+      // Notion runs only on Rome's own connection, held by core, which says how
+      // to connect it when it isn't. Core checks the path against its
+      // allowlist, so a parameter in the path's query string moves into `query`
+      // (which wins a clash).
       if (toolkit.toLowerCase() === NOTION_TOOLKIT) {
         const url = new URL(endpoint);
         const merged = { ...Object.fromEntries(url.searchParams), ...query };
         const notionCallHeaders = notionHeaders(headers);
-        const managed = await deps.appContext.runAction("core:notion_call", {
+        return await deps.appContext.runAction(`${NOTION_TOOLKIT}:call`, {
           path: url.pathname,
           method,
-          host: url.host,
           ...(Object.keys(merged).length > 0 ? { query: merged } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(notionCallHeaders ? { headers: notionCallHeaders } : {}),
         });
-        if (managed.status !== "error" || !managed.error.startsWith("notion_not_connected:")) {
-          return managed;
-        }
       }
 
       // Gmail runs only on Rome's Google connection, whose credential stays in
       // core: core reads it, and says how to connect Gmail when it isn't.
       if (toolkit.toLowerCase() === GMAIL_TOOLKIT) {
-        return await deps.appContext.runAction("core:gmail_read", {
+        const { host: called } = new URL(endpoint);
+        if (!GMAIL_HOSTS.has(called)) {
+          return {
+            status: "error",
+            error: `Refusing to proxy: Gmail is at ${[...GMAIL_HOSTS].join(" or ")}, not ${called}.`,
+          };
+        }
+        // The tool refuses what is no plain read, in its own words.
+        return await deps.appContext.runAction("gmail:read", {
           path,
           method,
-          host: new URL(endpoint).host,
           ...(query ? { query } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(headers !== undefined ? { headers } : {}),
@@ -254,11 +248,17 @@ export function createAction(
             error: `Rome's Outlook connection reads and sends mail only. ${method} ${endpoint} is outside it: calendar, contacts and the rest of Microsoft Graph are not available.`,
           };
         }
+        const { host: called } = new URL(endpoint);
+        if (called !== OUTLOOK_HOST) {
+          return {
+            status: "error",
+            error: `Refusing to proxy: Outlook is at ${OUTLOOK_HOST}, not ${called}.`,
+          };
+        }
         // Core answers every outcome, not connected included, in its own words.
-        return deps.appContext.runAction("core:outlook_read", {
+        return deps.appContext.runAction("outlook:read", {
           path,
           method,
-          host: new URL(endpoint).host,
           ...(query ? { query } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(headers !== undefined ? { headers } : {}),

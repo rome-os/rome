@@ -20,12 +20,11 @@ class ChatSettingsApiTest {
 
     private fun ok(body: String) = MockResponse.Builder().code(200).body(body).build()
 
-    @Test fun settingsReadTheirFoldersNotesAndDecisions() = runTest {
+    @Test fun settingsReadTheirFoldersAndMemory() = runTest {
         server.enqueue(
             ok(
                 """{"name":"Trip","workingFolders":[{"kind":"device","path":"/Users/r/trip","deviceId":"d1","deviceName":"Mac mini"}],
-                "notes":"Ask first","decisions":[{"id":"x1","text":"Book trains","source":"just book them","at":"2026-12-03T10:00:00Z"}],
-                "canChangeInstructions":true,"extra":1}""",
+                "memory":{"path":"memory/chats/c_1.md","content":"- Ask first"},"notes":"- Ask…","decisions":[],"extra":1}""",
             ),
         )
         val settings = api().chatSettings("c 1")
@@ -33,8 +32,7 @@ class ChatSettingsApiTest {
         val folder = settings.workingFolders.single()
         assertEquals("trip", folder.name)
         assertEquals("d:d1:/Users/r/trip", folder.id)
-        assertEquals("Book trains", settings.decisions!!.single().text)
-        assertEquals(true, settings.canChangeInstructions)
+        assertEquals("- Ask first", settings.memoryText)
     }
 
     @Test fun aSaveSendsOnlyWhatItHolds() = runTest {

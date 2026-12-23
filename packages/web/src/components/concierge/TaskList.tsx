@@ -307,7 +307,7 @@ type Pending =
 const UNTIL_ENDED: ReadonlySet<Pending> = new Set(["stopping", "finishing"]);
 
 /** What a task chat's line says: its status word, then the time that goes with it. */
-function taskState(
+export function taskState(
   item: TaskListTaskItem,
   t: Translate,
   now: number,
@@ -522,9 +522,8 @@ function CheckRow({
   );
 }
 
-/** "18:00": the time of day of `at`, as the locale writes it. */
-const clockOf = (at: number, locale: string) =>
-  new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
+/** A follow is named by what it follows, or by its service when that has no name. */
+const followTitle = (item: TaskListFollowItem) => item.target || item.label;
 
 function FollowRow({
   item,
@@ -535,32 +534,21 @@ function FollowRow({
   pending: Pending | undefined;
   onUnfollow: () => void;
 }) {
-  const { t, i18n } = useTranslation("chat");
-  const digest =
-    item.digestTimes.length > 0
-      ? t("concierge.taskList.follow.digest", {
-          times: new Intl.ListFormat(i18n.language, { style: "short", type: "unit" }).format(
-            item.digestTimes.map((time) => formatClock(time, i18n.language)),
-          ),
-        })
-      : null;
+  const { t } = useTranslation("chat");
   // Core says whether the follow's service delivers it now.
   const { state } = item;
   return (
     <Row
       glyph={<Radio className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
-      title={item.target}
+      title={followTitle(item)}
       state={
         pending
           ? t(`concierge.taskList.pending.${pending}`)
           : stateLine(
-              item.label,
+              item.target && item.label,
               state === "unavailable"
                 ? t("concierge.taskList.follow.unavailable")
                 : state === "off" && t("concierge.taskList.follow.off"),
-              digest,
-              item.nextAt != null &&
-                t("concierge.taskList.follow.next", { when: clockOf(item.nextAt, i18n.language) }),
             )
       }
       dimmed={state !== "active"}
@@ -700,7 +688,7 @@ function confirmWords(
   switch (asked?.kind) {
     case "unfollow":
       return {
-        title: t("concierge.taskList.unfollowConfirm.title", { target: asked.item.target }),
+        title: t("concierge.taskList.unfollowConfirm.title", { target: followTitle(asked.item) }),
         description: t("concierge.taskList.unfollowConfirm.description"),
         confirmLabel: t("concierge.taskList.actions.unfollow"),
       };

@@ -19,7 +19,7 @@ import {
 export const COMPOSIO_ACTION = "core:composio";
 
 /** The app this action serves. It enforces the rules for each service, such as
- *  refusing Composio's Notion tools while Rome's own Notion is connected, so an
+ *  refusing the services Rome connects itself, such as Notion, so an
  *  agent or another app calling this action directly would skip them. */
 const CONNECTOR_APP = "connector";
 
@@ -124,7 +124,7 @@ async function run(composio: ComposioConnections, call: ComposioCall): Promise<u
     case "connect":
     case "disconnect": {
       // Any service the Connector supports: the Connector decides which it
-      // offers, such as Notion while Rome's own Notion is not connected.
+      // offers, and disconnects an earlier account of one it no longer does.
       // Settings offers fewer (`offered`), and its route checks that.
       const service = composioServiceOf(composioId(call.toolkit));
       if (!service) throw new ComposioGatewayError(422, "toolkit_unsupported");

@@ -28,6 +28,11 @@ const ActionHasParams = z.object({ actionName: z.string().min(1) });
 const ActionValidateArgsParams = z.object({
   actionName: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
+  account: z.string().optional(),
+});
+const ActionAccountParams = z.object({
+  actionName: z.string().min(1),
+  account: z.string().optional(),
 });
 
 const AppsCreateParams = z.union([
@@ -126,7 +131,13 @@ export interface WorkerRpcServices {
   /** Checks args against the main registry's input schema for the action, the
    * one worker-local lazy stubs lack. Returns an error message, or null when
    * the args fit, the action declares no schema, or the action is unknown. */
-  validateActionArgs: (name: string, args: Record<string, unknown>) => string | null;
+  validateActionArgs: (
+    name: string,
+    args: Record<string, unknown>,
+    account?: string,
+  ) => string | null;
+  /** The account a call of the action means, or why it reaches none. */
+  actionAccount: (name: string, account?: string) => { account?: string; error?: string };
   /** Puts an approval's card in the conversation it came from, recorded in
    *  that chat (`approvals.sendCard`). */
   sendApprovalCard: (approval: ApprovalCard) => Promise<void>;
@@ -157,6 +168,14 @@ export class WorkerRpcServer {
         "actions.isExplicit": (params) => this.handleActionsIsExplicit(params),
         "actions.canonicalName": (params) => this.handleActionsCanonicalName(params),
         "actions.validateArgs": (params) => this.handleActionsValidateArgs(params),
+        "actions.accountFor": (params) => {
+          const { actionName, account } = parseWorkerCallParams(
+            "actions.accountFor",
+            ActionAccountParams,
+            params,
+          );
+          return this.services.actionAccount(actionName, account);
+        },
         "events.publish": (params) => this.handleEventsPublish(params),
         "events.searchCatalog": (params) => this.handleEventsSearchCatalog(params),
         "apps.create": (params) => this.handleAppsCreate(params),
@@ -278,12 +297,12 @@ export class WorkerRpcServer {
 
   /** Input-schema check for the worker-side create_routine args gate. */
   private handleActionsValidateArgs(params: unknown): { error: string | null } {
-    const { actionName, args } = parseWorkerCallParams(
+    const { actionName, args, account } = parseWorkerCallParams(
       "actions.validateArgs",
       ActionValidateArgsParams,
       params,
     );
-    return { error: this.services.validateActionArgs(actionName, args) };
+    return { error: this.services.validateActionArgs(actionName, args, account) };
   }
 
   private async handleEventsPublish(params: unknown): Promise<{ accepted: true }> {

@@ -7,18 +7,7 @@ import {
 } from "./composio-webhook.js";
 import { CONNECT_CARD_PATH, type ConnectAnswer, toolkitName } from "../connect-widget.js";
 import { EventsRepo, EMITTED_EVENTS_RING_CAP } from "./events-repo.js";
-import {
-  GITHUB_DELIVERY_HEADER,
-  GITHUB_EVENT_HEADER,
-  GITHUB_PING_EVENT,
-  GITHUB_SIGNATURE_HEADER,
-  verifyGithubSignature,
-} from "./github-webhook.js";
-import {
-  processGithubWebhook,
-  processVerifiedWebhook,
-  publishPendingEvents,
-} from "./process-webhook.js";
+import { processVerifiedWebhook, publishPendingEvents } from "./process-webhook.js";
 import { isRelayService, resolveRelayDepositUrl } from "./relay-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 import { buildTopic } from "./topic.js";
@@ -387,12 +376,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
   private async handleWebhook(request: RomeAppApiRequest): Promise<Response> {
     // On a service's own path the path picks its check, whatever the headers
     // say; on the route alone, from before services had paths, the headers do.
-    switch (request.path[1]) {
-      case "github":
-        return await this.handleGithubWebhook(request);
-      case "composio":
-        return await this.handleComposioWebhook(request);
-    }
+    if (request.path[1] === "composio") return await this.handleComposioWebhook(request);
 
     // Rome Mail rides the same relay/webhook transport but is not a
     // Composio webhook. Rome Cloud stamps `x-rome-mail-source: agentmail` on the
@@ -404,12 +388,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
       return await this.handleMailInbound(request);
     }
 
-    // Rome's own GitHub webhook (no Composio): GitHub stamps `X-GitHub-Event` on
-    // every delivery. GitHub's own HMAC scheme is checked against the secret
-    // `connector:connector_github_subscribe` registered — never Composio's.
-    if (rawHeader(request.headers, GITHUB_EVENT_HEADER)) {
-      return await this.handleGithubWebhook(request);
-    }
     if (rawHeader(request.headers, COMPOSIO_DEPOSIT_HEADER) === "1") {
       return await this.handleComposioWebhook(request);
     }
@@ -451,54 +429,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
     }
     if (result.kind === "deduped") {
       this.ctx.log.info("webhook retry dedup", { eventId: result.event.eventId });
-    }
-    return Response.json({ ok: true, deduped: result.kind === "deduped" });
-  }
-
-  /**
-   * Ingest a verified GitHub webhook delivery — Rome's own GitHub event path,
-   * zero Composio. Verifies the `X-Hub-Signature-256` HMAC against the secret
-   * `connector:connector_github_subscribe` minted and registered on the hook, then emits
-   * `provider:event:github.<event>` onto the bus (deduped on GitHub's delivery
-   * GUID) so a routine's event-bus trigger fires. A `ping` (GitHub's creation
-   * test delivery) is acked without emitting.
-   */
-  private async handleGithubWebhook(request: RomeAppApiRequest): Promise<Response> {
-    const secret = await this.settings.get("githubWebhookSecret");
-    if (!secret) {
-      // No GitHub hook was registered through Rome, so there is no secret to
-      // verify against. Terminal 401: GitHub surfaces it as a failed delivery,
-      // the right signal that this instance isn't expecting GitHub webhooks.
-      this.ctx.log.warn("github webhook hit before subscribe", {});
-      return new Response(null, { status: 401 });
-    }
-
-    const rawString = new TextDecoder().decode(request.body ?? new Uint8Array(0));
-    const signature = rawHeader(request.headers, GITHUB_SIGNATURE_HEADER);
-    if (!(await verifyGithubSignature(rawString, signature, secret))) {
-      this.ctx.log.warn("github webhook hmac failed", {});
-      return new Response(null, { status: 401 });
-    }
-
-    const eventType = rawHeader(request.headers, GITHUB_EVENT_HEADER) ?? "";
-    if (eventType === GITHUB_PING_EVENT) {
-      return Response.json({ ok: true, ping: true });
-    }
-    const deliveryId = rawHeader(request.headers, GITHUB_DELIVERY_HEADER);
-    if (!eventType || !deliveryId) {
-      return new Response(null, { status: 400 });
-    }
-
-    const result = await processGithubWebhook(
-      this.events,
-      safeParseJson(rawString),
-      eventType,
-      deliveryId,
-      new Date(),
-    );
-    this.publishPendingInBackground();
-    if (result.kind === "deduped") {
-      this.ctx.log.info("github webhook retry dedup", { eventId: result.event.eventId });
     }
     return Response.json({ ok: true, deduped: result.kind === "deduped" });
   }
@@ -547,15 +477,6 @@ function safeParsePayload(raw: string): Record<string, unknown> {
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
   } catch {
     return {};
-  }
-}
-
-function safeParseJson(raw: string): unknown {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
   }
 }
 

@@ -13,6 +13,7 @@ import {
   describeOutcome,
   describeTrigger,
   hasOwnName,
+  isDeviceAction,
   isScheduleTrigger,
   lastRunFailed,
   relativeTime,
@@ -20,6 +21,7 @@ import {
   type Routine,
   type RoutineRun,
 } from "@/lib/routine-language";
+import { useDeviceName } from "@/hooks/use-device-name";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useRoutines, useRoutineRuns, useRoutineRunTrace } from "@/hooks/use-routines";
 import { PageShell, PageBody, PageHeader } from "@/shell/PageShell";
@@ -122,7 +124,7 @@ function RunHistorySkeleton({ label }: { label?: string }) {
 
 function RoutineHeader({ routine, t }: { routine: Routine; t: TFunction }) {
   const triggerPhrase = describeTrigger(routine.trigger);
-  const outcomePhrase = describeOutcome(routine.actionName, routine.args);
+  const outcomePhrase = describeOutcome(routine);
   const hasName = hasOwnName(routine);
   const title = routineDisplayName(routine);
   const TriggerIcon = isScheduleTrigger(routine.trigger) ? Clock : Radio;
@@ -167,6 +169,12 @@ function WhatItRuns({ routine, t }: { routine: Routine; t: TFunction }) {
       <h2 className="text-section text-foreground">{t("detail.whatItRuns")}</h2>
       <dl className="space-y-2 text-aux">
         <ArgRow label={t("detail.action")} value={routine.actionName} mono />
+        {routine.account &&
+          (isDeviceAction(routine.actionName) ? (
+            <DeviceRow deviceId={routine.account} t={t} />
+          ) : (
+            <ArgRow label={t("detail.account")} value={routine.account} />
+          ))}
         {Object.entries(routine.args).map(([key, value]) => (
           <ArgRow
             key={key}
@@ -178,6 +186,10 @@ function WhatItRuns({ routine, t }: { routine: Routine; t: TFunction }) {
       </dl>
     </section>
   );
+}
+
+function DeviceRow({ deviceId, t }: { deviceId: string; t: TFunction }) {
+  return <ArgRow label={t("detail.device")} value={useDeviceName(deviceId)} />;
 }
 
 // "agentName" -> "Agent name": readable without a per-action label table.

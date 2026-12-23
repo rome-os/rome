@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
-import { createGmailActor, GMAIL_READ_SCOPE } from "./gmail/api.js";
-import { gmailUsageOf } from "./gmail/usage.js";
+import { GMAIL_READ_SCOPE } from "./gmail/api.js";
+import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import {
   PULL_LIST_ACTION,
   PULL_READ_ACTION,
@@ -12,6 +12,7 @@ import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
 import { acting } from "./test-fixtures.js";
 
+const google = oauthDescriptor("google");
 let connectionId = "";
 let act: Act;
 let refuse: number | null;
@@ -21,10 +22,10 @@ let scopes: string[];
 beforeEach(() => {
   connectionId = crypto.randomUUID();
   act = acting(
-    createGmailActor(
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { connectionId },
-    ),
+    google.adapter!.createClient("https://gmail.googleapis.com", {
+      material: { accessToken: "test-token" },
+      expiresAt: "never",
+    }),
   );
   refuse = null;
   fetched = [];
@@ -55,17 +56,17 @@ function run(name: string, args: Record<string, unknown>, broken = false) {
       { id: "chat", connectionKind: "telegram", state: () => "working", act: null },
     ],
     getDescriptor: (kind: string) =>
-      kind === "google"
-        ? {
-            label: "Gmail",
-            capabilities: {
-              actor: { pulls: { granted: (held: string[]) => held.includes(GMAIL_READ_SCOPE) } },
-            },
-          }
-        : { label: "Telegram", capabilities: {} },
+      kind === "google" ? google : { label: "Telegram", capabilities: {} },
     grantOf: async () => ({ profile: { email: "Me@x.io", scopes } }),
   } as unknown as ConnectionRegistry);
   return actions.get(name)!.execute(args);
+}
+/** Uses up units of the mailbox's limit, as whoever reads threads does. */
+async function use(units: number) {
+  for (; units >= 120; units -= 120) await act.watch!.read("/gmail/v1/users/me/threads/t");
+  for (; units > 0; units -= 20)
+    await act.watch!.read("/gmail/v1/users/me/messages/m", { format: "metadata" });
+  fetched = [];
 }
 const ids = (count: number) => Array.from({ length: count }, (_, index) => `m${index}`);
 
@@ -94,22 +95,21 @@ describe("pull actions", () => {
   });
 
   it("holds a background read off near the limit while a new mail is read at once", async () => {
-    gmailUsageOf(connectionId).add(3_900);
+    await use(3_900);
     const held = await run(PULL_READ_ACTION, { connectionId, ids: ids(30) });
     expect(held).toMatchObject({ status: "ok", data: { items: [], left: ids(30) } });
     expect((held as { data: { waitMs: number } }).data.waitMs).toBeGreaterThan(50_000);
     expect(fetched).toEqual([]);
 
-    const arrived = await act.invoke({
-      operation: "read",
-      input: { path: "/gmail/v1/users/me/messages/new", query: { format: "metadata" } },
+    const arrived = await act.watch!.read("/gmail/v1/users/me/messages/new", {
+      format: "metadata",
     });
     expect(arrived).toMatchObject({ status: 200 });
     expect(fetched).toEqual(["new"]);
   });
 
   it("counts every Gmail call of the connection, and stops when they reach the line", async () => {
-    gmailUsageOf(connectionId).add(3_500);
+    await use(3_500);
     const answer = await run(PULL_READ_ACTION, { connectionId, ids: ids(50) });
     // 3,500 used leaves room for two groups of ten at 20 units each.
     expect(answer).toMatchObject({ data: { left: ids(50).slice(20) } });
@@ -117,7 +117,7 @@ describe("pull actions", () => {
   });
 
   it("lets several background reads at once go no further than one", async () => {
-    gmailUsageOf(connectionId).add(3_300);
+    await use(3_300);
     const all = await Promise.all(
       Array.from({ length: 5 }, () =>
         run(PULL_READ_ACTION, { connectionId, ids: ids(10), body: true }),

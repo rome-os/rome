@@ -11,7 +11,7 @@ import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createTestDbFile, createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
 import { retryDelayMs, type DeliveryAnswer } from "./deliveries.js";
-import { MailSubscriptions } from "../source-records/mail-subscriptions.js";
+import { MailSubscriptions } from "../concierge/mail-subscriptions.js";
 
 function deferred<T>() {
   let resolve!: (answer: T) => void;

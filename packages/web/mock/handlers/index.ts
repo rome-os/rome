@@ -1,5 +1,5 @@
 import { MODEL_CATALOG, readModelSelectionInput } from "@rome/api-types/models";
-import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -26,8 +26,8 @@ import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
   type ConciergeChatStartRequest,
+  type ConciergePinMoveRequest,
   type ConciergeChatWorkResponse,
-  type ChatInstructions,
   type ConciergeChatSettings,
   type ConciergeChatSettingsUpdate,
   type WorkingFolder,
@@ -108,7 +108,7 @@ const WAITLIST_QUESTIONS: Question[] = [
 ];
 
 import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser";
-import { memoryFileHandlers } from "./memory-files";
+import { memoryFileHandlers, mockChatMemory } from "./memory-files";
 import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
 import { linkPreviewHandlers } from "./link-preview";
@@ -1482,7 +1482,7 @@ const chatSessions: ChatSession[] = [
   },
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
   session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
-  // Kept on ChatGPT by a card's switch: it shows the pinned hint.
+  // Kept on ChatGPT by a card's switch: its quick bar marks its model.
   {
     ...session(PROVIDER_CARDS_CHAT_ID, "Provider failure cards", "default", CONCIERGE_AGENT_ID),
     followsDefault: false,
@@ -1570,28 +1570,6 @@ const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
 
-/** Each Concierge chat's instructions, kept in memory: the travel topic has two decisions. */
-const chatInstructions: Record<string, ChatInstructions> = {
-  "mock-topic-travel": {
-    notes: "Check with me before booking anything.",
-    decisions: [
-      {
-        id: "d-metric",
-        text: "Use metric units",
-        source: "以后都用公制",
-        at: "2025-11-28T09:00:00.000Z",
-      },
-      {
-        id: "d-hotels",
-        text: "May book hotels under $200 a night",
-        source: "200 以下的酒店直接订",
-        scope: "authorization",
-        at: "2026-12-03T09:00:00.000Z",
-      },
-    ],
-  },
-};
-
 /** A Concierge chat's settings as the server answers them; the main chat is always "Main chat". */
 /** The chat on a connection, as `GET /api/chat/sessions/:id` reads it. */
 const mockConnectionChat: ChatSession = {
@@ -1653,7 +1631,7 @@ const mockConnectionChats: ChatSession[] = [
     canChangeSettings: true,
   },
   {
-    ...session("channel:discord_app:77", "Direct message", "default", CONCIERGE_AGENT_ID),
+    ...session("channel:discord_app:77", "Ana Reyes", "default", CONCIERGE_AGENT_ID),
     activityAt: "2026-07-21T09:00:00.000Z",
     connection: {
       platform: "discord",
@@ -1667,14 +1645,11 @@ const mockConnectionChats: ChatSession[] = [
 ];
 
 function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
-  const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
   return {
     name: chat.id === CONCIERGE_CHAT_ID ? "Main chat" : chat.name,
     workingFolders: topicWorkingFolders[chat.id] ?? [],
-    notes: instructions.notes,
-    decisions: instructions.decisions,
+    memory: mockChatMemory(chat.id),
     canEdit: true,
-    canChangeInstructions: true,
     // Ada's topic chat, listed under All chats, names her.
     ...(chat.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
     // The main chat and a chat on a connection keep their names.
@@ -2196,8 +2171,26 @@ export const handlers = [
   http.get("/api/concierge/chats/:chatId/follows-and-tasks", () =>
     HttpResponse.json({ follows: [], openTasks: [] } satisfies ConciergeChatWorkResponse),
   ),
+  // Moves a pinned chat among the pinned ones, kept in memory like the pin.
+  http.post("/api/concierge/chats/:chatId/move-pin", async ({ params, request }) => {
+    const { direction } = (await request.json()) as ConciergePinMoveRequest;
+    const chats = [...chatSessions, ...mockConnectionChats];
+    const pins = chats
+      .flatMap((s) =>
+        s.pinnedAt && !s.archivedAt ? [{ id: s.id, pinnedAt: Date.parse(s.pinnedAt) }] : [],
+      )
+      .sort((a, b) => b.pinnedAt - a.pinnedAt);
+    if (!pins.some((pin) => pin.id === params.chatId)) {
+      return HttpResponse.json({ error: "No such pinned chat" }, { status: 404 });
+    }
+    for (const pin of movePinnedChat(pins, String(params.chatId), direction)) {
+      const moved = chats.find((s) => s.id === pin.id);
+      if (moved) moved.pinnedAt = new Date(pin.pinnedAt).toISOString();
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
   // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
-  // working folders and instructions, kept in memory.
+  // working folders and memory file.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
     const chat = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
@@ -2213,22 +2206,9 @@ export const handlers = [
         { status: 400 },
       );
     }
-    const instructions = (chatInstructions[chat.id] ??= { notes: "", decisions: [] });
-    if (body.expectedNotes !== undefined && body.expectedNotes !== instructions.notes) {
-      return HttpResponse.json(
-        { error: "The instructions changed since they were read.", code: "conflict" },
-        { status: 409 },
-      );
-    }
     if (body.name) chat.name = body.name;
     if (body.workingFolders) {
       topicWorkingFolders[chat.id] = storedFolders(body.workingFolders);
-    }
-    if (body.notes !== undefined) instructions.notes = body.notes.trim();
-    if (body.removeDecisions) {
-      instructions.decisions = instructions.decisions.filter(
-        (decision) => !body.removeDecisions?.includes(decision.id),
-      );
     }
     return HttpResponse.json(mockChatSettings(chat));
   }),

@@ -5,6 +5,7 @@ import { aboutLanguageFromHeader, withAbout } from "@rome/api-types/connection-a
 import { kindsOf } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
+import type { AddServiceRequest } from "@rome/api-types/connection-kinds";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import {
   asChatSettings,
@@ -59,9 +60,39 @@ function chatRuleFields(
 // the surfaces these fixtures feed: the WhatsApp contacts, and the configured
 // Discord and Telegram conversations below.
 /** A connection as the fixtures write it; core names its kind (`kindLabel`). */
-type LedgerEntry = Omit<ApiConnection, "kindLabel">;
+type LedgerEntry = Omit<ApiConnection, "kindLabel"> & { kindLabel?: string };
+
+/** A service added by its address, signed in as `account`. */
+function addedService(host: string, kindLabel: string, account: string): ApiConnection {
+  const id = `${host}_3f9a2c`;
+  return {
+    id,
+    connectionKind: id,
+    kindLabel,
+    host,
+    connectsThrough: "sign-in",
+    label: kindLabel,
+    state: "working",
+    status: { state: "working" },
+    grants: { user: "authorized" },
+    display: { user: { displayName: account, handle: null, email: null, avatarUrl: null } },
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unlocked" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: null,
+    agent: null,
+    link: null,
+    severalAccounts: false,
+    chatRules: [],
+  };
+}
 
 const ledger: LedgerEntry[] = [
+  addedService("mcp.example.com", "Company docs", "Acme"),
   {
     // Signed in to Rome's GitHub App, installed on no repository yet: the
     // account needs setting up.
@@ -384,7 +415,7 @@ const ledger: LedgerEntry[] = [
 export const connections: { connections: ApiConnection[] } = {
   connections: ledger.map((entry) => ({
     ...entry,
-    kindLabel: KIND_LABELS[entry.connectionKind] ?? entry.connectionKind,
+    kindLabel: entry.kindLabel ?? KIND_LABELS[entry.connectionKind] ?? entry.connectionKind,
   })),
 };
 
@@ -526,12 +557,32 @@ export const connectionKindHandlers = [
         aboutLanguageFromHeader(request.headers.get("accept-language")) ?? "en",
       ),
       connections: connections.connections,
+      addByUrl: { start: "/api/connections/added" },
     }),
   ),
+  // Core reads the service's own name and account; here it goes by its host.
+  http.post("/api/connections/added", async ({ request }) => {
+    const { address } = (await request.json()) as AddServiceRequest;
+    if (!URL.canParse(address)) {
+      return HttpResponse.json({ error: "This is not a URL." }, { status: 400 });
+    }
+    const { host } = new URL(address);
+    const added = addedService(host, host, host);
+    connections.connections.push(added);
+    return connectedSetup(added.id!);
+  }),
   // Core's one start route: an account's id gives its access again, a kind's
   // name adds an account of it.
-  http.post("/api/connections/:idOrKind/start", ({ params }) => {
+  http.post("/api/connections/:idOrKind/start", async ({ params, request }) => {
     const idOrKind = String(params.idOrKind);
+    const { address } = (await request.json().catch(() => ({}))) as { address?: string };
+    if (address !== undefined) {
+      if (!URL.canParse(address)) {
+        return HttpResponse.json({ error: "This is not a URL." }, { status: 400 });
+      }
+      const moved = connections.connections.find((entry) => entry.id === idOrKind);
+      if (moved?.host) moved.host = new URL(address).host;
+    }
     const isAccount = idOrKind.startsWith("composio:")
       ? composioAccounts.some((account) => `composio:${account.toolkitSlug}` === idOrKind)
       : connections.connections.some((entry) => entry.id === idOrKind);
@@ -551,7 +602,8 @@ export const connectionKindHandlers = [
     const others = connections.connections.filter(
       (entry) => entry !== connection && entry.connectionKind === connection.connectionKind,
     );
-    if (others.length > 0) {
+    // A service added by its address leaves no kind behind.
+    if (others.length > 0 || connection.host) {
       connections.connections.splice(connections.connections.indexOf(connection), 1);
     } else {
       // The kind's last account leaves its placeholder behind.

@@ -61,6 +61,7 @@ export function useSettingsConnections(enabled: boolean) {
   return {
     kinds: query.data?.kinds ?? [],
     connections: query.data?.connections ?? [],
+    addByUrl: query.data?.addByUrl,
     loading: query.isPending || reloading,
     error: query.error ? query.error.message || t("connections.loadFailedFallback") : null,
     refresh,

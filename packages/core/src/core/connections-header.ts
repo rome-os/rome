@@ -20,6 +20,9 @@ export interface ListedService {
   account?: string | null;
   /** A service the Connector app connects through Composio. */
   connector?: boolean;
+  /** Leads the name of each of its tools, as `gmail` in `gmail:send`. The account
+   *  goes beside a call's arguments. */
+  service?: string;
 }
 
 /** What the header reads its services from. */
@@ -55,7 +58,7 @@ export function connectionsBlock(
   const lines: string[] = [];
   for (const service of ordered) {
     const account = service.account ? clean(service.account) : "";
-    // Rome's own connection and a connector toolkit may share a kind (Notion).
+    // Rome's own connection and a connector toolkit may share a kind (LinkedIn).
     const key = `${service.kind}\u0000${service.state}\u0000${account}\u0000${service.connector === true}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -66,6 +69,7 @@ export function connectionsBlock(
         service.state,
         ...(account ? [account] : []),
         ...(service.connector ? ["via connector"] : []),
+        ...(service.service ? [`actions ${service.service}:*`] : []),
       ].join(" · "),
     );
   }
@@ -113,7 +117,11 @@ export interface HeaderRegistry {
  * Settings names it. A connection a disconnect kept with no access, and a kind
  * Settings does not list, are left out.
  */
-export async function registryServices(registry: HeaderRegistry): Promise<ListedService[]> {
+export async function registryServices(
+  registry: HeaderRegistry,
+  heldAs: (connectionId: string) => { service: string; account: string } | undefined = () =>
+    undefined,
+): Promise<ListedService[]> {
   const listed = await Promise.all(
     registry.all().map(async (connection): Promise<ListedService | null> => {
       const state = connection.state();
@@ -133,11 +141,13 @@ export async function registryServices(registry: HeaderRegistry): Promise<Listed
       } catch {
         display = undefined;
       }
+      const held = heldAs(connection.id);
       return {
         kind: connection.connectionKind,
         label: descriptor?.label ?? connection.connectionKind,
         state,
-        account: display?.email ?? display?.handle ?? display?.displayName ?? null,
+        account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
+        ...(held ? { service: held.service } : {}),
       };
     }),
   );

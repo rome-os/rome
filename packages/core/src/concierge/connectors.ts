@@ -1,9 +1,8 @@
 // The Concierge's list of services: Rome's connections as `GET /connections`
-// projects them, the services watch providers connect themselves (the
-// connector's Composio toolkits), and each one's watch capability as its
-// provider fills it. `GET /concierge/connectors` and the following_list action
-// both read it through `ConciergeFollowing.list()`; the action answers the
-// agent's view of it (`agentViewOf`).
+// projects them, with what the Concierge follows at a mailbox, then the
+// services Composio connects. `GET /concierge/connectors` and the
+// following_list action both read it through `ConciergeFollowing.list()`; the
+// action answers the agent's view of it (`agentViewOf`).
 
 import type {
   ConciergeCapabilityStatus,
@@ -12,49 +11,37 @@ import type {
   ConciergeConnectorsResponse,
   ConciergeFollowDto,
   ConciergeFollowKindDto,
-  ConciergeFollowOptionDto,
   ConciergeWatchCapability,
 } from "@rome/api-types/concierge";
 import { startPath } from "@rome/api-types/connection-kind-entries";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { ConnectionView } from "../api/routes/connections.js";
+import type { WatchSource } from "./watch-sources.js";
 
-/** A service a watch provider connects itself, such as a Composio toolkit. */
+/** A service Composio connects, such as Linear. */
 export interface ProviderService {
   service: string;
   label: string;
-  /** The provider's id for the service's mark, such as a Composio catalog glyph. */
-  glyph?: string;
+  /** The service's mark, as `glyph:<id>` names it to `serviceIconUrls`. */
+  glyph: string;
   state: "working" | "broken" | null;
   connect: Extract<ConciergeConnectEntry, { kind: "composio" }> | null;
 }
 
-/** The watch section a provider gives for one service, before follows are added. */
-export interface ProviderWatchSection {
-  service: string;
-  label: string;
-  status: "ready" | "not_connected" | "no_relay" | "error";
-  statusReason?: string;
-  /** The kinds whose events are not arriving because their subscription at the source is missing, with what to do. */
-  undelivered?: { kinds: string[]; reason: string };
-  account?: string;
-  target: { format: string; example: string } | null;
-  kinds: ConciergeFollowKindDto[];
-  options: ConciergeFollowOptionDto[];
-  /**
-   * Sources this one took over, such as a service that moved to another
-   * connection. Their follows move here (`moveReplacedFollows`).
-   */
-  replaces?: string[];
-}
+/** The one kind of event a mailbox has. */
+export const NEW_MAIL: ConciergeFollowKindDto = {
+  kind: "new_mail",
+  label: "New mail",
+  default: true,
+};
 
 /**
- * A provider's watch status in the connection model's words. Not connected
- * needs access; connected but unable to receive events (no relay mailbox, the
+ * A mailbox's status in the connection model's words. Not connected needs
+ * access; connected but unable to receive events (no relay mailbox, the
  * account unreadable) is unlocked and degraded, with the reason.
  */
-export function watchCapabilityStatus(section: ProviderWatchSection): ConciergeCapabilityStatus {
-  switch (section.status) {
+export function watchCapabilityStatus(source: WatchSource): ConciergeCapabilityStatus {
+  switch (source.status) {
     case "ready":
       return { state: "unlocked" };
     case "not_connected":
@@ -62,23 +49,21 @@ export function watchCapabilityStatus(section: ProviderWatchSection): ConciergeC
     default:
       return {
         state: "unlocked",
-        degradation: { reason: section.statusReason ?? section.status },
+        degradation: { reason: source.statusReason ?? source.status },
       };
   }
 }
 
 function watchCapability(
-  base: ConciergeCapabilityStatus,
-  section: ProviderWatchSection | undefined,
+  source: WatchSource,
   follows: ConciergeFollowDto[],
 ): ConciergeWatchCapability {
-  if (!section) return base;
   return {
-    ...watchCapabilityStatus(section),
-    ...(section.account ? { account: section.account } : {}),
-    target: section.target,
-    kinds: section.kinds,
-    options: section.options,
+    ...watchCapabilityStatus(source),
+    ...(source.account ? { account: source.account } : {}),
+    target: null,
+    kinds: [NEW_MAIL],
+    options: [],
     follows,
   };
 }
@@ -107,23 +92,18 @@ const isWatchable = (entry: ConciergeConnectorDto) =>
   entry.capabilities.watch.state !== "unsupported";
 
 /**
- * Every service, unfiltered: each connection and placeholder, then each
- * provider service, with the watch capability overlaid where a provider
- * watches it. Watchable services come first.
+ * Every service, unfiltered: each connection and placeholder, with the watch
+ * capability of a mailbox that can be followed, then each Composio service.
+ * Watchable services come first.
  */
 export function mergeConnectors(input: {
   connections: ConnectionView[];
   services: ProviderService[];
-  watch: ProviderWatchSection[];
-  followsOf(service: string): ConciergeFollowDto[];
+  sources: WatchSource[];
+  followsOf(source: WatchSource): ConciergeFollowDto[];
 }): ConciergeConnectorDto[] {
-  const sectionOf = (service: string) => input.watch.find((s) => s.service === service);
-  const watchOf = (view: ConnectionView) => ({
-    section: sectionOf(view.connectionKind),
-    follows: input.followsOf(view.connectionKind),
-  });
   const fromConnections: ConciergeConnectorDto[] = input.connections.map((view) => {
-    const { section, follows } = watchOf(view);
+    const source = input.sources.find((s) => s.source === view.connectionKind);
     return {
       service: view.connectionKind,
       label: view.kindLabel,
@@ -137,39 +117,34 @@ export function mergeConnectors(input: {
       capabilities: {
         chat: view.capabilities.chat,
         act: view.capabilities.act,
-        watch: watchCapability(view.capabilities.watch, section, follows),
+        watch: source ? watchCapability(source, input.followsOf(source)) : view.capabilities.watch,
       },
     };
   });
-  // A Composio toolkit may share a name with a different Rome connection
+  // A Composio service may share a name with a different Rome connection
   // (Discord the toolkit, Discord the chat channel): both are listed, told
   // apart by `origin`.
-  const fromProviders: ConciergeConnectorDto[] = input.services.map((service) => {
-    const section = sectionOf(service.service);
-    // Composio's access is all or nothing: connected, it lets a task chat act.
-    const act: ConciergeCapabilityStatus =
-      service.state === "working"
-        ? { state: "unlocked" }
-        : { state: "needs-auth", missingGrants: [] };
-    const icon = service.glyph ? `glyph:${service.glyph}` : null;
-    return {
-      service: service.service,
-      label: service.label,
-      icon,
-      ...serviceIconUrls(icon),
-      origin: "composio",
-      connectionId: null,
-      state: service.state,
-      account: section?.account ?? null,
-      connect: service.connect,
-      capabilities: {
-        chat: { state: "unsupported" },
-        act,
-        watch: watchCapability({ state: "unsupported" }, section, input.followsOf(service.service)),
-      },
-    };
-  });
-  const all = [...fromConnections, ...fromProviders];
+  const fromComposio: ConciergeConnectorDto[] = input.services.map((service) => ({
+    service: service.service,
+    label: service.label,
+    icon: `glyph:${service.glyph}`,
+    ...serviceIconUrls(`glyph:${service.glyph}`),
+    origin: "composio",
+    connectionId: null,
+    state: service.state,
+    account: null,
+    connect: service.connect,
+    capabilities: {
+      chat: { state: "unsupported" },
+      // Composio's access is all or nothing: connected, it lets a task chat act.
+      act:
+        service.state === "working"
+          ? { state: "unlocked" }
+          : { state: "needs-auth", missingGrants: [] },
+      watch: { state: "unsupported" },
+    },
+  }));
+  const all = [...fromConnections, ...fromComposio];
   return [...all.filter(isWatchable), ...all.filter((entry) => !isWatchable(entry))];
 }
 

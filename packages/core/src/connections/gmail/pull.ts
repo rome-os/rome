@@ -1,6 +1,7 @@
 // Gmail's mail as Items. A list gives only ids, so each message is read by
 // itself. Contract: docs/architecture/pull.md.
 
+import { Effect } from "effect";
 import { gmailBody } from "../mail-body.js";
 import {
   addressedTo,
@@ -17,15 +18,15 @@ import {
   PullFailed,
   PullOverLimit,
   type Item,
-  type Pull,
-  type PullAsk,
+  type Puller,
+  type PullerAsk,
   type PullPage,
   type PullRead,
   type PullRef,
   type PullSearch,
 } from "../pull.js";
-import type { GmailResponse } from "./api.js";
-import { FULL_MESSAGE_UNITS, MESSAGE_UNITS, type GmailUsage } from "./usage.js";
+import type { GmailResponse, Mailbox } from "./api.js";
+import { FULL_MESSAGE_UNITS, MESSAGE_UNITS } from "./usage.js";
 
 const BASE = "/gmail/v1/users/me";
 /** As many as Gmail lists at once. */
@@ -118,33 +119,25 @@ function overLimit({ status, data }: GmailResponse): boolean {
   );
 }
 
-export function gmailPull(
-  request: (
+export function gmailPull(mailbox: Pick<Mailbox, "read" | "usage">): Puller {
+  const { usage } = mailbox;
+  const get = <T>(
     path: string,
-    query: Record<string, string | number> | undefined,
-    signal: AbortSignal,
+    query?: Record<string, string | number>,
     /** Its units are in `usage` already. */
     counted?: boolean,
-  ) => Promise<GmailResponse>,
-  usage: GmailUsage,
-): Pull {
-  const get = async <T>(
-    path: string,
-    query: Record<string, string | number> | undefined,
-    signal: AbortSignal,
-    counted?: boolean,
-  ): Promise<T | null> => {
-    const response = await request(BASE + path, query, signal, counted);
-    if (response.status === 404) return null;
-    if (overLimit(response)) throw new PullOverLimit("Gmail");
-    if (response.status !== 200) throw new PullFailed("Gmail", response.status);
-    return response.data as T;
-  };
+  ): Effect.Effect<T | null, Error> =>
+    Effect.flatMap(mailbox.read(BASE + path, query, counted), (response) => {
+      if (response.status === 404) return Effect.succeed(null);
+      if (overLimit(response)) return Effect.fail(new PullOverLimit("Gmail"));
+      if (response.status !== 200) return Effect.fail(new PullFailed("Gmail", response.status));
+      return Effect.succeed(response.data as T);
+    });
   let address: string | undefined;
-  const me = async (signal: AbortSignal) =>
-    (address ??= (
-      await get<{ emailAddress: string }>("/profile", undefined, signal)
-    )?.emailAddress.toLowerCase());
+  const me = Effect.gen(function* () {
+    address ??= (yield* get<{ emailAddress: string }>("/profile"))?.emailAddress.toLowerCase();
+    return address;
+  });
   /** A match with its content and where it is, or nothing when nobody kept it. */
   const matchOf = (message: Message, mine: string, find: PullSearch): PullRef[] => {
     const { id = "", labelIds = [], internalDate } = message;
@@ -153,16 +146,15 @@ export function gmailPull(
     return [{ id, version: "1", state: stateOf(labelIds), item: itemOf(id, message, mine, false) }];
   };
 
-  const search = async (
+  const search = Effect.fnUntraced(function* (
     find: PullSearch,
-    { limit = SEARCH_PAGE, cursor, signal }: PullAsk,
-  ): Promise<PullPage> => {
-    const mine = (await me(signal)) ?? "";
+    { limit = SEARCH_PAGE, cursor }: PullerAsk,
+  ): Effect.fn.Return<PullPage, Error> {
+    const mine = (yield* me) ?? "";
     if (find.thread) {
-      const thread = await get<{ messages?: Message[] }>(
+      const thread = yield* get<{ messages?: Message[] }>(
         `/threads/${encodeURIComponent(find.thread)}`,
         { format: "metadata" },
-        signal,
       );
       const mails = (thread?.messages ?? [])
         .flatMap((message) => matchOf(message, mine, find))
@@ -185,44 +177,37 @@ export function gmailPull(
     ]
       .filter(Boolean)
       .join(" ");
-    const page = await get<{ messages?: { id: string }[]; nextPageToken?: string }>(
-      "/messages",
-      {
-        q,
-        maxResults: Math.min(limit, SEARCH_PAGE),
-        ...(cursor ? { pageToken: cursor } : {}),
-      },
-      signal,
+    const page = yield* get<{ messages?: { id: string }[]; nextPageToken?: string }>("/messages", {
+      q,
+      maxResults: Math.min(limit, SEARCH_PAGE),
+      ...(cursor ? { pageToken: cursor } : {}),
+    });
+    if (!page) return yield* Effect.fail(new PullFailed("Gmail", 404));
+    // The first that fails ends the others.
+    const messages = yield* Effect.forEach(
+      page.messages ?? [],
+      ({ id }) => get<Message>(`/messages/${encodeURIComponent(id)}`, { format: "metadata" }),
+      { concurrency: AT_ONCE },
     );
-    if (!page) throw new PullFailed("Gmail", 404);
-    const ids = (page.messages ?? []).map(({ id }) => id);
-    const refs: PullRef[] = [];
-    for (let start = 0; start < ids.length; start += AT_ONCE) {
-      const read = ids
-        .slice(start, start + AT_ONCE)
-        .map((id) =>
-          get<Message>(`/messages/${encodeURIComponent(id)}`, { format: "metadata" }, signal),
-        );
-      for (const message of await Promise.all(read))
-        if (message) refs.push(...matchOf(message, mine, find));
-    }
-    return { refs, ...(page.nextPageToken ? { next: page.nextPageToken } : {}) };
-  };
+    return {
+      refs: messages.flatMap((message) => (message ? matchOf(message, mine, find) : [])),
+      ...(page.nextPageToken ? { next: page.nextPageToken } : {}),
+    };
+  });
 
   return {
-    async address(signal) {
-      const mine = await me(signal);
-      if (!mine) throw new PullFailed("Gmail", 404);
-      return mine;
-    },
+    address: () =>
+      Effect.flatMap(me, (mine) =>
+        mine ? Effect.succeed(mine) : Effect.fail(new PullFailed("Gmail", 404)),
+      ),
 
-    async list(ask) {
-      const { limit = PAGE, cursor, signal } = ask;
-      if (ask.find) return search(ask.find, ask);
+    list: Effect.fnUntraced(function* (ask): Effect.fn.Return<PullPage, Error> {
+      const { limit = PAGE, cursor } = ask;
+      if (ask.find) return yield* search(ask.find, ask);
       const { since, until } = ask;
       const [, name = "inbox", pageToken] = /^(inbox|elsewhere):(.*)$/.exec(cursor ?? "") ?? [];
       const place = PLACES[name as keyof typeof PLACES];
-      const page = await get<{ messages?: { id: string }[]; nextPageToken?: string }>(
+      const page = yield* get<{ messages?: { id: string }[]; nextPageToken?: string }>(
         "/messages",
         {
           // Gmail leaves out the second `after` names.
@@ -230,9 +215,8 @@ export function gmailPull(
           maxResults: Math.min(limit, PAGE),
           ...(pageToken ? { pageToken } : {}),
         },
-        signal,
       );
-      if (!page) throw new PullFailed("Gmail", 404);
+      if (!page) return yield* Effect.fail(new PullFailed("Gmail", 404));
       const next = page.nextPageToken
         ? `${name}:${page.nextPageToken}`
         : name === "inbox"
@@ -246,18 +230,20 @@ export function gmailPull(
         })),
         ...(next ? { next } : {}),
       };
-    },
+    }),
 
-    async read(ids, signal, { body = false } = {}) {
+    read: Effect.fnUntraced(function* (
+      ids,
+      { body = false } = {},
+    ): Effect.fn.Return<PullRead[], Error> {
       // All at once, so that another background read sees the whole of this one.
       usage.add(ids.length * (body ? FULL_MESSAGE_UNITS : MESSAGE_UNITS));
-      const mine = (await me(signal)) ?? "";
+      const mine = (yield* me) ?? "";
       const found: PullRead[] = [];
       for (const id of ids) {
-        const message = await get<Message>(
+        const message = yield* get<Message>(
           `/messages/${encodeURIComponent(id)}`,
           { format: body ? "full" : "metadata" },
-          signal,
           true,
         );
         if (!message) continue;
@@ -265,7 +251,7 @@ export function gmailPull(
         found.push({ id, version: "1", state, item: itemOf(id, message, mine, body) });
       }
       return found;
-    },
+    }),
 
     backgroundWaitMs: (count, { body = false } = {}) =>
       usage.waitMs(count * (body ? FULL_MESSAGE_UNITS : MESSAGE_UNITS)),

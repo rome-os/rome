@@ -35,8 +35,8 @@ const PUBLIC_API_PATHS = [
   // passkey second factor cannot complete there), and that browser carries no
   // guardian cookie. Exact path, not a prefix: the rest of /api/setups/* stays
   // private. `state` only correlates the leg back to a setup still parked at
-  // `awaiting-redirect` — the credential exchange itself needs the handoff, the
-  // PKCE verifier and the instance token, none of which cross this boundary.
+  // `awaiting-redirect` — the credential exchange itself needs the PKCE
+  // verifier, which never crosses this boundary.
   "/api/setups/return",
   // Share Chat — login-free public read of a frozen chat snapshot. The
   // token in the path is the credential; management stays under /api/chat/*.
@@ -45,6 +45,10 @@ const PUBLIC_API_PATHS = [
   // visitor, not on the team, of a shared app whose chat is on
   // (api/routes/visitor-chat.ts).
   "/api/visitor-chat/*",
+  // GitHub's webhooks from before Rome had a relay mailbox. The route checks
+  // GitHub's signature, and passes any other post on to the app, whose dispatch
+  // refuses it when the app is off (api/routes/app-api.ts).
+  "/api/app-api/connector/webhook",
 ];
 
 /**

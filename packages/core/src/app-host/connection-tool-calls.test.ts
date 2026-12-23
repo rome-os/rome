@@ -1,5 +1,9 @@
+import { Effect } from "effect";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { afterEach, expect, it, rs } from "@rstest/core";
+import { withForwardedApprovalId } from "../connections/approved-send.js";
+import type { ActionSubprocessRunner } from "../apps/actions/action-subprocess.js";
+import type { ActionWorkerPayload } from "../apps/actions/worker-protocol.js";
 import { AsyncResource } from "node:async_hooks";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import {
@@ -9,31 +13,23 @@ import {
   type IpcTransport,
 } from "../apps/actions/ipc.js";
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
-import type { ActionResult } from "../apps/actions/types.js";
+import { type ActionResult, onAccount } from "../apps/actions/types.js";
+import { hashArgs } from "../apps/actions/replay.js";
 import { callAction } from "../apps/actions/call-action.js";
-import {
-  GMAIL_DOWNLOAD_ACTION,
-  GMAIL_READ_ACTION,
-  GMAIL_SEND_ACTION,
-  GMAIL_TOOLS,
-} from "../connections/gmail/actions.js";
-import {
-  OUTLOOK_READ_ACTION,
-  OUTLOOK_SEND_ACTION,
-  OUTLOOK_TOOLS,
-} from "../connections/outlook/actions.js";
-import {
-  NOTION_CALL_ACTION,
-  NOTION_TOOLS,
-  NOTION_WRITE_ACTION,
-} from "../connections/notion/actions.js";
+import { mailAccount } from "../connections/mail-test-account.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
+import { heldConnections } from "../connections/held-connections.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
+import { ConnectionActions } from "../connections/connection-actions.js";
+import { DeviceActions } from "./device-actions.js";
+import { reachesGuardianOwn } from "./caller-notify.js";
+import { RomeConnections } from "../connections/connection-layer/connections.js";
+import { toolData } from "../connections/built-in-tool.js";
 import {
   connectionToolWorkerCalls,
+  findConnectionTool,
   registerConnectionToolProxies,
 } from "./connection-tool-calls.js";
-import { registerConnectionTools } from "../connections/tool.js";
 
 let rome: TestRome;
 const cleanup: (() => void)[] = [];
@@ -82,125 +78,46 @@ function peers(server: WorkerRpcServer) {
 }
 
 async function setup() {
-  const invoke = rs.fn().mockResolvedValue({ status: 200, data: { id: "message-1" }, headers: {} });
-  let connected = true;
   const mainActions = new ActionRegistryImpl();
-  registerConnectionTools(
-    mainActions,
-    GMAIL_TOOLS,
-    {
-      find: () => (connected ? [{ id: "google-1", state: () => "working", act: { invoke } }] : []),
-      grantOf: async () => ({
-        profile: {
-          scopes: [
-            "https://www.googleapis.com/auth/gmail.readonly",
-            "https://www.googleapis.com/auth/gmail.send",
-          ],
-        },
+  const mail = await mailAccount(
+    "microsoft",
+    ["User.Read", "Mail.Read", "Mail.Send"],
+    (id, { service, account, tool, args }, card) =>
+      rome.repos.approvals.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {
+        account,
+        card: { kind: "generic", ...card },
       }),
-    } as unknown as ConnectionRegistry,
-    {
-      claimApproval: (id, action, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
-    },
   );
-  registerConnectionTools(
-    mainActions,
-    OUTLOOK_TOOLS,
-    {
-      find: () =>
-        connected ? [{ id: "microsoft-1", state: () => "working", act: { invoke } }] : [],
-      grantOf: async () => ({ profile: { scopes: ["User.Read", "Mail.Read", "Mail.Send"] } }),
-    } as unknown as ConnectionRegistry,
-    {
-      claimApproval: (id, action, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
-    },
-  );
-  registerConnectionTools(
-    mainActions,
-    NOTION_TOOLS,
-    {
-      find: () => (connected ? [{ id: "notion-1", state: () => "working", act: { invoke } }] : []),
-    } as unknown as ConnectionRegistry,
-    {
-      claimApproval: (id, action, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
-    },
-  );
+  cleanup.push(mail.close, () => rs.unstubAllGlobals());
+  const sent: string[] = [];
+  rs.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (!url.pathname.endsWith("/sendMail")) return Response.json({ mail: "guardian@example.com" });
+    sent.push(JSON.parse(String(init.body)).message.subject);
+    return new Response(null, { status: 202 });
+  });
   const worker = peers(
-    new WorkerRpcServer({} as WorkerRpcServices, connectionToolWorkerCalls(mainActions)),
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(mainActions, mail.connectionActions),
+    ),
   );
-  rome = await createTestRome();
-  registerConnectionToolProxies(rome.actionRegistry, (method, params) =>
-    worker.call<unknown, ActionResult>(method, params),
-  );
+  const call = (method: string, params: unknown) =>
+    worker.call<unknown, ActionResult>(method, params);
+  rome = await createTestRome({
+    engine: { findAction: (name, account) => findConnectionTool(name, account, call) },
+  });
+  registerConnectionToolProxies(rome.actionRegistry, call);
 
   return {
-    invoke,
+    /** The subjects of the mails that went out. */
+    sent,
+    card: () => onAccount(mail.action("send")).preview!(approvedMessage),
     worker,
-    setConnected: (value: boolean) => {
-      connected = value;
-    },
   };
 }
 
-it("uses worker registrations and the real IPC boundary for Gmail reads and approved nested sends", async () => {
-  const { invoke, worker, setConnected } = await setup();
-  expect(rome.actionRegistry.get(GMAIL_SEND_ACTION)!.config.requiresApproval).toBe(true);
-  const read = { path: "/gmail/v1/users/me/profile" };
-  expect(await rome.actionEngine.run(GMAIL_READ_ACTION, read)).toMatchObject({
-    status: "ok",
-    data: { connectionId: "google-1" },
-  });
-  const part = { connectionId: "google-1", messageId: "m1", partId: "1" };
-  expect(await rome.actionEngine.run(GMAIL_DOWNLOAD_ACTION, part)).toMatchObject({ status: "ok" });
-  expect(invoke).toHaveBeenCalledWith({ operation: "download", input: part });
-  setConnected(false);
-  expect(await rome.actionEngine.run(GMAIL_READ_ACTION, read)).toMatchObject({
-    status: "error",
-    error: expect.stringContaining("gmail_not_connected:"),
-  });
-  setConnected(true);
-  invoke.mockClear();
-  const message = {
-    connectionId: "google-1",
-    from: "guardian@example.com",
-    to: ["friend@example.com"],
-    subject: "Approved subject",
-    body: "Approved body",
-  };
-  rome.actionRegistry.register({
-    config: {
-      name: "test:workflow",
-      type: "custom",
-      description: "test",
-      complexity: "simple",
-      speed: "fast",
-      reliability: "high",
-      sideEffects: "write",
-    },
-    execute: () => callAction(GMAIL_SEND_ACTION, message),
-  });
-  const pending = await rome.actionEngine.run("test:workflow", {}, { initiator: "routine:test" });
-  expect(pending.status).toBe("pending_approval");
-  expect(invoke).not.toHaveBeenCalled();
-  if (pending.status !== "pending_approval") throw new Error("Expected approval");
-  await rome.repos.approvals.resolvePending(pending.approval.approvalId, "approve", "guardian");
-  await rome.approvalHandler.onApproved(pending.approval.approvalId);
-  await rome.approvalHandler.onApproved(pending.approval.approvalId);
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "send", input: message });
-
-  // A bare worker RPC is not a native action body, and cannot send mail.
-  expect(
-    await worker.call("connectionTool.execute", { name: GMAIL_SEND_ACTION, args: message }),
-  ).toMatchObject({ status: "error" });
-  expect(invoke).toHaveBeenCalledTimes(1);
-});
-
+const SEND = "outlook:send";
 const approvedMessage = {
-  connectionId: "google-1",
   from: "guardian@example.com",
   to: ["friend@example.com"],
   subject: "Approved",
@@ -217,14 +134,14 @@ const workflowConfig = {
 };
 
 it("approving only B never sends rejected A from the same replay snapshot", async () => {
-  const { invoke } = await setup();
+  const { sent } = await setup();
   const first = { ...approvedMessage, subject: "Rejected A", to: ["unapproved@example.com"] };
   const second = { ...approvedMessage, subject: "Approved B" };
   rome.actionRegistry.register({
     config: workflowConfig,
     execute: async () => {
-      await callAction(GMAIL_SEND_ACTION, first);
-      return callAction(GMAIL_SEND_ACTION, second);
+      await callAction(SEND, first);
+      return callAction(SEND, second);
     },
   });
   expect(await rome.actionEngine.run(workflowConfig.name, {})).toMatchObject({
@@ -242,8 +159,7 @@ it("approving only B never sends rejected A from the same replay snapshot", asyn
   await rome.approvalHandler.onApproved(b.id);
   // B's card authorizes B's exact effect independently. The rejected A entry
   // is refused, never sent, and does not consume or duplicate B's approval.
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "send", input: second });
+  expect(sent).toEqual(["Approved B"]);
   expect(
     (await rome.repos.approvals.list("pending")).find(
       (row) => (row.payload as { args: typeof second }).args.subject === second.subject,
@@ -252,14 +168,14 @@ it("approving only B never sends rejected A from the same replay snapshot", asyn
 });
 
 it("one approval sends once when two identical nested calls replay concurrently", async () => {
-  const { invoke } = await setup();
+  const { sent } = await setup();
   rome.actionRegistry.register({
     config: workflowConfig,
     execute: async () => ({
       status: "ok",
       data: await Promise.all([
-        callAction(GMAIL_SEND_ACTION, approvedMessage),
-        callAction(GMAIL_SEND_ACTION, approvedMessage),
+        callAction(SEND, approvedMessage),
+        callAction(SEND, approvedMessage),
       ]),
     }),
   });
@@ -270,26 +186,31 @@ it("one approval sends once when two identical nested calls replay concurrently"
   expect(pending).toHaveLength(2);
   await rome.repos.approvals.resolvePending(pending[0].id, "approve", "guardian");
   await rome.approvalHandler.onApproved(pending[0].id);
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(1);
 });
 
 it("forging the native IPC caller does not replace an exact, resolved, unused main-side approval", async () => {
-  const { invoke, worker } = await setup();
+  const { sent, card, worker } = await setup();
   const id = await rome.repos.approvals.create({
     type: "action_execution",
     requestedBy: "test",
     description: "fake approval",
-    payload: { actionName: GMAIL_SEND_ACTION, args: approvedMessage },
+    payload: {
+      actionName: SEND,
+      account: approvedMessage.from,
+      args: approvedMessage,
+      preview: await card(),
+    },
   });
   const forged = (approvalId: string, args: Record<string, unknown>) =>
     actionExecutionContext.run(
       {
-        actionName: GMAIL_SEND_ACTION,
+        actionName: SEND,
         executionId: "forged",
         rootExecutionId: "forged",
         initiator: `approval:${approvalId}`,
       },
-      () => worker.call("connectionTool.execute", { name: GMAIL_SEND_ACTION, args, approvalId }),
+      () => worker.call("connectionTool.execute", { name: SEND, args, approvalId }),
     );
   expect(await forged("missing", approvedMessage)).toMatchObject({ status: "error" });
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
@@ -299,31 +220,29 @@ it("forging the native IPC caller does not replace an exact, resolved, unused ma
   for (const extra of [
     { cc: ["added@example.org"] },
     { bcc: ["added@example.org"] },
-    { attachments: [{ path: "/projects/a", filename: "a", size: 1, sha256: "0".repeat(64) }] },
+    { to: ["added@example.org"] },
   ]) {
     expect(await forged(id, { ...approvedMessage, ...extra })).toMatchObject({ status: "error" });
   }
   expect(await forged(id, { ...approvedMessage, body: "Unapproved replacement" })).toMatchObject({
     status: "error",
   });
-  expect(invoke).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "ok" });
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(1);
 });
 
 it("carries Outlook reads and approved sends over the same IPC boundary", async () => {
-  const { invoke, worker } = await setup();
-  expect(rome.actionRegistry.get(OUTLOOK_SEND_ACTION)!.config.requiresApproval).toBe(true);
-  expect(await rome.actionEngine.run(OUTLOOK_READ_ACTION, { path: "/v1.0/me" })).toMatchObject({
+  const { sent, worker } = await setup();
+  expect(await rome.actionEngine.run("outlook:read", { path: "/v1.0/me" })).toMatchObject({
     status: "ok",
-    data: { connectionId: "microsoft-1" },
+    data: { status: 200 },
   });
-  invoke.mockClear();
-  const message = { ...approvedMessage, connectionId: "microsoft-1" };
+  const message = approvedMessage;
   rome.actionRegistry.register({
     config: workflowConfig,
-    execute: () => callAction(OUTLOOK_SEND_ACTION, message),
+    execute: () => callAction(SEND, message),
   });
   const pending = await rome.actionEngine.run(
     workflowConfig.name,
@@ -331,91 +250,169 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
     { initiator: "routine:test" },
   );
   if (pending.status !== "pending_approval") throw new Error("Expected approval");
-  expect(invoke).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
   await rome.repos.approvals.resolvePending(pending.approval.approvalId, "approve", "guardian");
   await rome.approvalHandler.onApproved(pending.approval.approvalId);
   await rome.approvalHandler.onApproved(pending.approval.approvalId);
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "send", input: message });
-  expect(
-    await worker.call("connectionTool.execute", { name: OUTLOOK_SEND_ACTION, args: message }),
-  ).toMatchObject({ status: "error" });
-  expect(invoke).toHaveBeenCalledTimes(1);
-});
-
-it("allows the profile read and upload to finish before the Gmail worker times out", async () => {
-  const actions = new ActionRegistryImpl();
-  const call = rs.fn().mockResolvedValue({ status: "ok" });
-  registerConnectionToolProxies(actions, call);
-  const send = actions.get(GMAIL_SEND_ACTION)!;
-  await send.execute(approvedMessage);
-  await send.execute({ ...approvedMessage, attachments: [{ filename: "a.pdf" }] });
-  expect(call.mock.calls.map(([, , options]) => options.timeoutMs)).toEqual([65_000, 195_000]);
-});
-
-const PAGE_ID = "0123456789abcdef0123456789abcdef";
-
-it("reads and edits across the real IPC boundary, and trashes only once per approval", async () => {
-  const { invoke, worker, setConnected } = await setup();
-  expect(rome.actionRegistry.get(NOTION_WRITE_ACTION)!.config.requiresApproval).toBe(true);
-  const read = { path: `/v1/pages/${PAGE_ID}`, method: "GET" };
-  expect(await rome.actionEngine.run(NOTION_CALL_ACTION, read)).toMatchObject({
-    status: "ok",
-    data: { connectionId: "notion-1" },
-  });
-  // An ordinary edit needs no approval.
-  const edit = { path: `/v1/blocks/${PAGE_ID}/children`, method: "PATCH", body: { children: [] } };
-  expect(await rome.actionEngine.run(NOTION_CALL_ACTION, edit)).toMatchObject({ status: "ok" });
-  setConnected(false);
-  expect(await rome.actionEngine.run(NOTION_CALL_ACTION, read)).toMatchObject({
+  expect(sent).toHaveLength(1);
+  expect(await worker.call("connectionTool.execute", { name: SEND, args: message })).toMatchObject({
     status: "error",
-    error: expect.stringContaining("notion_not_connected:"),
   });
-  setConnected(true);
-  invoke.mockClear();
-
-  const trash = {
-    operation: "trash",
-    connectionId: "notion-1",
-    blockId: PAGE_ID,
-    text: "Old plan",
-  };
-  rome.actionRegistry.register({
-    config: {
-      name: "test:workflow",
-      type: "custom",
-      description: "test",
-      complexity: "simple",
-      speed: "fast",
-      reliability: "high",
-      sideEffects: "write",
-    },
-    execute: () => callAction(NOTION_WRITE_ACTION, trash),
-  });
-  const pending = await rome.actionEngine.run("test:workflow", {}, { initiator: "routine:test" });
-  expect(pending.status).toBe("pending_approval");
-  expect(invoke).not.toHaveBeenCalled();
-  if (pending.status !== "pending_approval") throw new Error("Expected approval");
-  await rome.repos.approvals.resolvePending(pending.approval.approvalId, "approve", "guardian");
-  await rome.approvalHandler.onApproved(pending.approval.approvalId);
-  await rome.approvalHandler.onApproved(pending.approval.approvalId);
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith({ operation: "write", input: trash });
-
-  // A bare worker RPC is not a native action body, and cannot change Notion.
-  expect(
-    await worker.call("connectionTool.execute", { name: NOTION_WRITE_ACTION, args: trash }),
-  ).toMatchObject({ status: "error" });
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(1);
 });
 
 it("answers a lost reply instead of throwing, which a routine would run again", async () => {
-  const actions = new ActionRegistryImpl();
-  registerConnectionToolProxies(actions, async (method) => {
-    throw new IpcRpcTimeoutError(method, 65_000);
+  const found = await findConnectionTool("shopify:call", undefined, async (method) => {
+    if (method !== "connectionTool.find") throw new IpcRpcTimeoutError(method, 65_000);
+    return { config: { name: "shopify:call" }, timeoutMs: 65_000 };
   });
-  expect(await actions.get("system:call_shopify")!.execute({})).toMatchObject({
+  expect(await found!.execute({}, {} as never)).toMatchObject({
     status: "error",
     error: expect.stringContaining("outcome is unknown"),
   });
+});
+
+it("a worker reaches a service's tool on the account it names, while that is connected", async () => {
+  const callTool = rs.fn().mockResolvedValue(toolData({ status: 200 }));
+  let connected = true;
+  const profile = { login: "acme.myshopify.com" };
+  const store = { id: "shopify-1", connectionKind: "shopify", profile, act: { callTool } };
+  const mainActions = new ActionRegistryImpl();
+  const tool = { name: "call", description: "Call the store.", inputSchema: { type: "object" } };
+  const send = {
+    ...tool,
+    name: "send",
+    rome: {
+      approval: { card: () => ({ title: "Send", summary: "One" }), untouched: "Nothing was sent." },
+    },
+  };
+  let claim = async () => true;
+  const connections = new RomeConnections({
+    held: heldConnections({
+      all: () => (connected ? [{ ...store, state: () => "working" }] : []),
+      registeredKinds: () => ["shopify"],
+      getDescriptor: () => ({
+        label: "Shopify",
+        connectionKind: "shopify",
+        reviveProfile: ({ login }: typeof profile) => ({ handle: login }),
+        serviceId: "shopify",
+        adapter: { tools: () => [tool, send] },
+      }),
+    } as unknown as ConnectionRegistry),
+    claimApproval: () => claim(),
+    offersCard: () => true,
+  });
+  const connectionActions = new ConnectionActions(connections);
+  mainActions.provide(connectionActions);
+  const worker = peers(
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(mainActions, connectionActions),
+    ),
+  );
+  const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
+  const detached: string[] = [];
+  const dispatch = async ({ actionName, context }: ActionWorkerPayload) => {
+    detached.push(`${actionName} on ${context.account}`);
+    return { executionId: context.executionId! };
+  };
+  rome = await createTestRome({
+    engine: {
+      findAction: (name, account) => findConnectionTool(name, account, call),
+      processRole: "worker",
+      actionSubprocessRunner: { dispatch } as unknown as ActionSubprocessRunner,
+    },
+  });
+  registerConnectionToolProxies(rome.actionRegistry, call);
+
+  const args = { path: "/x" };
+  const on = (account: string) =>
+    rome.actionEngine.run("shopify:call", args, { initiator: "test", account });
+  const done = { status: "ok", data: { status: 200 } };
+  expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject(done);
+  expect(await on("acme.myshopify.com")).toMatchObject(done);
+  expect(await on("other.myshopify.com")).toMatchObject({
+    error: expect.stringContaining("other.myshopify.com"),
+  });
+  expect(callTool).toHaveBeenCalledTimes(2);
+  expect(callTool).toHaveBeenCalledWith("call", args, expect.anything());
+
+  const sendApproved = async (id?: string) => {
+    const action = (await findConnectionTool("shopify:send", undefined, call))!;
+    expect(action.config.requiresApproval).toBe(true);
+    expect(await action.preview!(args)).toMatchObject({ title: "Send" });
+    return withForwardedApprovalId(id, () =>
+      actionExecutionContext.run({ actionName: "shopify:send" } as never, () =>
+        action.execute(args, {} as never),
+      ),
+    );
+  };
+  const untouched = { status: "error", error: expect.stringContaining("Nothing was sent.") };
+  expect(await sendApproved()).toMatchObject(untouched);
+  expect(await sendApproved("approval-1")).toMatchObject(done);
+  claim = async () => false;
+  expect(await sendApproved("approval-1")).toMatchObject(untouched);
+  claim = async () => {
+    throw new Error("SQLITE_BUSY");
+  };
+  expect(await sendApproved("approval-1")).toMatchObject(untouched);
+  expect(callTool).toHaveBeenCalledTimes(3);
+
+  // Main runs a detached call.
+  await rome.actionEngine.dispatch("shopify:call", args);
+  expect(detached).toEqual(["shopify:call on acme.myshopify.com"]);
+
+  connected = false;
+  expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("shopify_not_connected"),
+  });
+});
+
+it("an app in a worker reaches a device only on a turn of the guardian's", async () => {
+  const ran: string[] = [];
+  const deviceActions = new DeviceActions(
+    {
+      list: () => Effect.succeed([]),
+      tools: () =>
+        Effect.succeed([
+          {
+            name: "sketch.look",
+            description: "",
+            readOnly: true,
+            ability: "sketchpad",
+            devices: [{ device: "dev-1", inputSchema: { type: "object" } }],
+          },
+        ]),
+      callTool: ({ device }) =>
+        Effect.sync(() => {
+          ran.push(device);
+          return { content: [{ type: "text", text: "a line" }] };
+        }),
+    },
+    (turn) => reachesGuardianOwn(turn, async () => null),
+  );
+  const worker = peers(
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(new ActionRegistryImpl(), deviceActions),
+    ),
+  );
+  const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
+  rome = await createTestRome({
+    engine: { findAction: (name, account) => findConnectionTool(name, account, call) },
+  });
+  rome.actionRegistry.register({
+    config: workflowConfig,
+    execute: () => callAction("device:sketch.look", {}, { account: "dev-1" }),
+  });
+  const as = (actor: { kind: string; accountId?: string }) =>
+    rome.actionEngine.run(workflowConfig.name, {}, { initiator: "test", actor: actor as never });
+  expect(await as({ kind: "visitor", accountId: "v" })).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("guardian_only"),
+  });
+  expect(ran).toEqual([]);
+  expect(await as({ kind: "guardian" })).toMatchObject({ status: "ok", data: "a line" });
+  expect(ran).toEqual(["dev-1"]);
 });

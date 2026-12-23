@@ -12,8 +12,15 @@ import {
   type SessionTools,
   type TurnFacts,
 } from "../agent/index.js";
+import type { ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
-import type { Action, ActionRegistry, ActionResult } from "../apps/actions/types.js";
+import {
+  type Action,
+  type ActionRegistry,
+  type ActionResult,
+  isMissingTool,
+  onAccount,
+} from "../apps/actions/types.js";
 import { validateActionArgs } from "../apps/actions/validate-action-args.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { EventSources } from "../events/event-sources.js";
@@ -30,8 +37,9 @@ import {
   connectServiceTools,
   deviceConnect,
 } from "./connect-service-tool.js";
-import type { DeviceKind, DeviceKindState } from "../connections/connect-card.js";
-import { askingDeviceOf, type LiveTurn } from "../connections/device/live-route.js";
+import { deviceKinds } from "../device-abilities/connect-card.js";
+import type { Device } from "../devices/devices.js";
+import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { shareLocationTools } from "./share-location-tool.js";
 import { showCardTools } from "./show-card-tool.js";
 import { isPerson, withoutSessionActor, type SessionActor } from "../access/session-actor.js";
@@ -46,6 +54,14 @@ import {
 export interface RomeToolPortsDeps {
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
+  /** Whether a turn is shown action `name`, one its agent may call. When absent,
+   *  it always is. */
+  offeredTo?: (name: string, turn: ToolTurn) => Promise<boolean>;
+  /** The connected service whose tool action `name` is, as the turn in `thread` reads it. */
+  connectedServiceOf?: (
+    name: string,
+    thread: ThreadContext | undefined,
+  ) => AgentAction["connectedService"];
   /** App-declared event sources: an event `defer` subscribes through them.
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
@@ -61,10 +77,13 @@ export interface RomeToolPortsDeps {
   /** The zone a repeating `defer` of owner `ownerKey` fires in, and whether it
    *  follows the owner's zone. When absent, UTC. */
   repeatZone?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
-  /** The device kinds `connect_service` connects. When absent, none. */
-  deviceKinds?: () => readonly DeviceKind[];
-  /** How a device kind stands for a turn, on its asking device alone when it has one. */
-  deviceState?: (kind: string, turn: LiveTurn) => DeviceKindState | undefined;
+  /** The guardian's devices, whose abilities `connect_service` connects. When absent, none. */
+  devices?: {
+    /** As its description names them, read on every turn. */
+    described: () => Promise<readonly Device[]>;
+    /** As they are now, which may take seconds, read by a call. */
+    now: () => Promise<readonly Device[]>;
+  };
   /** The guardian's language (`en`, `zh-CN`, `zh-TW`), which a device connect card's words follow. */
   guardianLanguage?: () => Promise<string | null>;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
@@ -125,23 +144,45 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   const findPermittedAction = (turn: TurnFacts, name: string): Action | undefined => {
     const requestedAction = actionRegistry.get(name);
     if (!requestedAction) throw new Error(`Unknown action: ${name}`);
-    return permittedActions(turn).find(
+    const permitted = permittedActions(turn).find(
       (action) => action.config.name === requestedAction.config.name,
     );
+    if (permitted || !isMissingTool(requestedAction)) return permitted;
+    // No list has it, so the turn's own rules decide who hears why.
+    const wouldPermit =
+      turn.app === undefined &&
+      !isLimitedTier(turn.tier()) &&
+      (turn.actions.includes("*") || turn.actions.includes(requestedAction.config.name));
+    return wouldPermit ? requestedAction : undefined;
   };
 
+  const canonicalOf = (name: string) => actionRegistry.getCanonicalName?.(name) ?? name;
+
   const actions: AgentActions = {
-    list: (turn) => permittedActions(turn).map(toAgentAction),
-    find: (turn, name) => {
-      const canonical = actionRegistry.getCanonicalName?.(name) ?? name;
-      return actions.list(turn).find((action) => action.name === canonical);
+    list: async (turn) => {
+      const thread = turn.threadContext();
+      const caller = { actor: turn.actor() as SessionActor | undefined, channelContext: thread };
+      const offered = await Promise.all(
+        permittedActions(turn).map(async (action) => {
+          const { name } = action.config;
+          if (deps.offeredTo && !(await deps.offeredTo(name, caller))) return [];
+          const connectedService = deps.connectedServiceOf?.(name, thread);
+          return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
+        }),
+      );
+      return offered.flat();
+    },
+    find: async (turn, name) => {
+      const canonical = canonicalOf(name);
+      return (await actions.list(turn)).find((action) => action.name === canonical);
     },
     appOf: (name) => {
       const metadata = actionRegistry.getMetadata?.(name);
       return metadata?.ownerType === "app" ? metadata.ownerId : undefined;
     },
-    permits: (turn, name) => actions.find(turn, name) !== undefined,
-    run: (turn, name, input) =>
+    permits: (turn, name) =>
+      permittedActions(turn).some(({ config }) => config.name === canonicalOf(name)),
+    run: (turn, name, input, account) =>
       turn.inTurn(() =>
         asTurnActor(turn, async (actor) => {
           // Allow-list check is load-bearing for security: an agent yaml that
@@ -157,6 +198,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           }
           return actionEngine.run(action.config.name, input as Record<string, unknown>, {
             initiator: `agent:${turn.agentName}`,
+            account,
             ...(actor ? { actor } : {}),
             channelContext: turn.threadContext(),
             sharedContext: turn.sharedContext(),
@@ -238,9 +280,16 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       if (!actionRegistry.get(name)) return "unknown";
       return findPermittedAction(turn, name) ? "permitted" : "denied";
     },
-    validateArgs: (actionName, args) => {
+    validateArgs: (actionName, args, account) => {
       const action = actionRegistry.get(actionName);
-      return validateActionArgs(action?.config.name ?? actionName, args, action?.inputSchema);
+      if (!action) return null;
+      const { inputSchema, refused } = onAccount(action, account);
+      return refused ?? validateActionArgs(action.config.name, args, inputSchema);
+    },
+    accountToName: (actionName) => {
+      const action = actionRegistry.get(actionName);
+      const meant = action && onAccount(action);
+      return (meant?.unnamed && meant.refused) || null;
     },
     // The live turn's id is the one the webchat drain sees on its handle.
     routineKeyFor: (toolUseId) => {
@@ -253,13 +302,13 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     async forTurn(turn, hasSpeaker) {
       // What `connect_service` reads, the Concierge's own included.
       const connectSources: ConnectServiceSources = {
-        devices: deps.deviceKinds?.(),
-        deviceState: (kind) =>
-          deps.deviceState?.(kind, { askingDeviceId: askingDeviceOf(turn.threadContext()) }),
+        devices: deps.devices?.now,
+        askingDeviceId: () => askingDeviceOf(turn.threadContext()),
         language: deps.guardianLanguage,
         connected: deps.connected,
         kindState: deps.kindState,
       };
+      const describedKinds = deviceKinds((await deps.devices?.described()) ?? []);
       // A turn with no speaker is a fork's, which serves its source's session
       // tools and runs only its own `propose_routine` (`forkSessionTools`).
       const context: SessionToolContext | undefined = hasSpeaker
@@ -276,8 +325,8 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             getTurnReportedTask: turn.reportedTask,
             getTurnActor: () => turn.actor() as SessionActor | undefined,
             getTurnTier: turn.tier,
-            connectDevice: deviceConnect(connectSources, turn.widgets === "card"),
-            connectDeviceKinds: connectSources.devices ?? [],
+            connectDevice: deviceConnect(describedKinds, connectSources, turn.widgets === "card"),
+            connectDeviceKinds: describedKinds,
             captureTaskInput: () => {
               if (turn.live?.() === false) throw new Error("Task input source is not live");
               const thread = turn.threadContext();
@@ -346,7 +395,12 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
         // through `connectDevice`) keeps that one, so there is one tool.
         ...(provided.some((tool) => tool.name === CONNECT_SERVICE_TOOL)
           ? []
-          : connectServiceTools({ widgets: turn.widgets, hasSpeaker, ...connectSources })),
+          : connectServiceTools({
+              widgets: turn.widgets,
+              hasSpeaker,
+              describedKinds,
+              ...connectSources,
+            })),
         ...shareLocationTools({
           turn,
           widgets: turn.widgets,

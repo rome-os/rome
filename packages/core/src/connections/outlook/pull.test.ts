@@ -1,6 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { actOf } from "../actor/act.js";
 import { PullFailed, PullOverLimit } from "../pull.js";
-import { outlookSenderAddress } from "./api.js";
 import { outlookPull } from "./pull.js";
 
 const signal = new AbortController().signal;
@@ -26,7 +27,10 @@ function pullOf(messages: (query: Record<string, string>) => unknown, status = 2
     if (folder) return answer({ id: `id-${folder}` });
     return answer(messages(query), status);
   });
-  return { pull: outlookPull(request, outlookSenderAddress), request };
+  const pull = outlookPull({
+    read: (path, query) => Effect.promise(() => request(path, query as Record<string, string>)),
+  });
+  return { pull: actOf({ pull }, (call) => call()).pull!, request };
 }
 
 describe("Outlook pull", () => {

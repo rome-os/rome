@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { createTestDb, type TestDb } from "../../test/db.js";
+import { routineRuns } from "../schema.js";
 import { RoutineRunsRepository } from "./routine-runs.js";
 import { RoutinesRepository } from "./routines.js";
 
@@ -30,6 +31,58 @@ describe("RoutineRunsRepository", () => {
       )
       .all("root");
     expect(plan.map((row) => row.detail).join("\n")).toContain("idx_routine_runs_execution_id");
+  });
+
+  // The runs of a routine only grow, and each carries its payload.
+  it("seeks each routine's latest run in the index alone", async () => {
+    const routines = new RoutinesRepository(testDb.db);
+    const runs = new RoutineRunsRepository(testDb.db);
+    const routine = await routines.create({
+      name: "Digest",
+      trigger: { type: "event-bus", eventName: "message:received" },
+      actionName: "noop",
+      args: {},
+    });
+    const firedAt = new Date("2030-03-05T12:00:00.000Z");
+    for (const [id, status, at] of [
+      ["c-older", "error", new Date(firedAt.getTime() - 60_000)],
+      ["a-same-second", "error", firedAt],
+      ["b-latest", "success", firedAt],
+    ] as const) {
+      testDb.db
+        .insert(routineRuns)
+        .values({ id, routineId: routine, executionId: id, status, firedAt: at })
+        .run();
+    }
+    const client = (
+      testDb.db as unknown as {
+        $client: {
+          prepare(sql: string): { all(...values: unknown[]): Array<{ detail: string }> };
+        };
+      }
+    ).$client;
+    const prepare = client.prepare.bind(client);
+    const statements: string[] = [];
+    client.prepare = (text: string) => {
+      statements.push(text);
+      return prepare(text);
+    };
+    try {
+      const latest = await runs.findLatestByRoutineIds([routine, "no-runs"]);
+      expect([...latest]).toEqual([[routine, { status: "success", firedAt }]]);
+    } finally {
+      client.prepare = prepare;
+    }
+
+    expect(statements).toHaveLength(1);
+    const plan = prepare(`EXPLAIN QUERY PLAN ${statements[0]}`).all("[]");
+    const details = plan.map((row) => row.detail);
+    expect(details).toContain(
+      "SEARCH run USING COVERING INDEX idx_routine_runs_latest (routine_id=? AND fired_at=? AND id=?)",
+    );
+    expect(details).toContain(
+      "SEARCH routine_runs USING COVERING INDEX idx_routine_runs_latest (routine_id=?)",
+    );
   });
 
   // Runs recorded before `fired_by` existed still name their routine.

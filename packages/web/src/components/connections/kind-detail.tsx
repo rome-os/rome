@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AccountLink } from "@rome/api-types/account-agents";
-import { ServiceMark } from "@/components/brand-icons/connector-icon";
+import { LinkMark, ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import {
   AccountActions,
@@ -25,6 +25,7 @@ import {
   ListRowTitle,
 } from "@/components/ui/list-row";
 import {
+  accountsHavePages,
   kindCard,
   listedAccountCard,
   listsAccounts,
@@ -40,6 +41,7 @@ export function KindBadge({ kind, className }: { kind: Kind; className?: string 
       iconUrl={kind.icon.url}
       iconDarkUrl={kind.icon.darkUrl}
       label={kind.name}
+      fallback={kind.host ? <LinkMark className={className} /> : undefined}
       className={className}
     />
   );
@@ -93,6 +95,10 @@ export function AccountFix({
       name={kind.name}
       start={account.reconnect.start}
       again
+      byAddress={kind.host !== undefined}
+      cancelOnLeave={kind.host !== undefined}
+      host={kind.host}
+      mark={<KindBadge kind={kind} />}
       onRefresh={onRefresh}
       onFlash={onFlash}
     />
@@ -101,8 +107,8 @@ export function AccountFix({
 
 /**
  * A kind's accounts, each with its status, its fix and Disconnect, then "Add
- * another account" where core says one can be added. Rome's own accounts open
- * their own detail (agent, chat rules) from their row.
+ * another account" where core says one can be added. An account with a detail
+ * of its own (agent, chat rules) opens it from its row.
  */
 function KindAccounts({
   kind,
@@ -130,7 +136,7 @@ function KindAccounts({
               kind={kind}
               account={account}
               link={connections.find((c) => c.id === account.id)?.link ?? null}
-              onOpen={kind.origin === "rome" ? () => onOpen(account.id) : undefined}
+              onOpen={accountsHavePages(kind) ? () => onOpen(account.id) : undefined}
               onRefresh={onRefresh}
               onFlash={onFlash}
             />
@@ -172,6 +178,13 @@ function AccountRow({
   const title = account.name ?? account.handle ?? kind.name;
   // Two accounts can share a name, so the confirm names the handle too.
   const name = account.name && account.handle ? `${title} (${account.handle})` : title;
+  // A service added by its address has its own name as its account, unless the
+  // guardian gave another after signing in.
+  const namedAsKind = kind.host !== undefined && account.name === kind.name;
+  // Rome cannot tell who signed in to such a service, so the guardian has to
+  // pick the same account again.
+  const signInAs =
+    kind.host && account.status.state === "broken" && !namedAsKind ? account.name : null;
   const { disconnect, disconnecting } = useDisconnect({
     connectionId: account.id,
     name,
@@ -180,12 +193,18 @@ function AccountRow({
   });
   return (
     <ListRow className="flex-wrap">
-      <ListRowContent>
-        <ListRowTitle className="truncate">{title}</ListRowTitle>
+      {/* Narrow, the buttons go below the name rather than cutting it off. */}
+      <ListRowContent className="min-w-32">
+        {namedAsKind ? null : <ListRowTitle className="truncate">{title}</ListRowTitle>}
         {account.name && account.handle ? (
           <ListRowDescription className="truncate">{account.handle}</ListRowDescription>
         ) : null}
         <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
+        {signInAs ? (
+          <ListRowDescription>
+            {t("connections.addByUrl.signInAs", { account: signInAs })}
+          </ListRowDescription>
+        ) : null}
       </ListRowContent>
       <AccountActions
         name={name}
@@ -201,6 +220,21 @@ function AccountRow({
               onRefresh={onRefresh}
               onFlash={onFlash}
             />
+            {account.changeAddress && "start" in account.changeAddress ? (
+              <TileConnect
+                service={kind.kind}
+                name={kind.name}
+                start={account.changeAddress.start}
+                again
+                byAddress
+                cancelOnLeave
+                host={kind.host}
+                change
+                mark={<KindBadge kind={kind} />}
+                onRefresh={onRefresh}
+                onFlash={onFlash}
+              />
+            ) : null}
             {onOpen ? (
               <Button
                 type="button"
@@ -223,8 +257,8 @@ function AccountRow({
  * A kind's detail, or one account's, as a pane in place of the Connections
  * grids or on its own page. A kind of at most one Rome account shows that
  * account's own detail, its other ways under Advanced. A kind of several
- * accounts, or a Composio one, lists them (`KindAccounts`); each Rome account
- * there opens its own detail.
+ * accounts, a Composio one, or a service added by its address lists them
+ * (`KindAccounts`).
  */
 export function KindDetailPane({
   view,
@@ -264,12 +298,17 @@ export function KindDetailPane({
       onClose={onClose}
       mark={<KindBadge kind={kind} />}
       status={
-        <ConnectionHeaderStatus
-          status={account ? account.status : kind.status}
-          connect={kind.connect}
-          install={card?.install}
-          notionPages={card?.notionPages}
-        />
+        <>
+          {kind.host ? (
+            <p className="mb-1 text-aux text-muted-foreground wrap-anywhere">{kind.host}</p>
+          ) : null}
+          <ConnectionHeaderStatus
+            status={account ? account.status : kind.status}
+            connect={kind.connect}
+            install={card?.install}
+            notionPages={card?.notionPages}
+          />
+        </>
       }
     >
       {notice}

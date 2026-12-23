@@ -714,3 +714,185 @@ describe("TileConnect", () => {
     });
   });
 });
+
+describe("TileConnect by address", () => {
+  const ADDRESS = "https://mcp.example.com/mcp?key=s3cret";
+
+  /** Answers each start with the next of `starts`, and a poll with `polled`. */
+  function fakeAdding(...starts: ({ state: SetupState } | { error: string })[]) {
+    const bodies: Record<string, unknown>[] = [];
+    let polled: SetupState | null = null;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+      if (init?.method !== "POST") return json({ state: polled });
+      bodies.push(JSON.parse(String(init?.body)));
+      const start = starts.shift()!;
+      if ("error" in start) return json(start, 400);
+      polled = start.state;
+      return json({ cid: `cid-${bodies.length}`, state: start.state, reattached: false });
+    });
+    return {
+      bodies,
+      poll: (state: SetupState) => {
+        polled = state;
+      },
+    };
+  }
+
+  function renderAdd() {
+    const onRefresh = rs.fn();
+    render(
+      <MemoryRouter>
+        <TileConnect
+          service="add-by-url"
+          name="Add by URL"
+          start="/api/connections/added"
+          byAddress
+          cancelOnLeave
+          onRefresh={onRefresh}
+          onFlash={rs.fn()}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Connect by URL" }));
+    return { onRefresh };
+  }
+
+  const field = () => screen.getByLabelText<HTMLInputElement>("URL");
+  function send(address: string) {
+    fireEvent.change(field(), { target: { value: address } });
+    fireEvent.submit(field().form!);
+  }
+
+  it("asks for the address, opens the sign-in, asks what is left, and connects", async () => {
+    const server = fakeAdding({ state: { status: "awaiting-redirect", url: "https://signin" } });
+    const { onRefresh } = renderAdd();
+    expect(server.bodies).toEqual([]);
+
+    send(`  ${ADDRESS} `);
+    await waitFor(() => expect(opened).toEqual(["https://signin"]));
+    expect(server.bodies).toEqual([expect.objectContaining({ address: ADDRESS })]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    server.poll({
+      status: "awaiting-input",
+      step: 1,
+      form: { fields: [{ name: "name", label: "Name", secret: false, value: "Docs" }] },
+    });
+    const dialog = await screen.findByRole("dialog", {}, POLL);
+    expect(within(dialog).getByText("Connect mcp.example.com")).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Name").value).toBe("Docs");
+    expect(document.body.textContent).not.toContain("s3cret");
+
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            accepted: true,
+            state: { status: "done", grant: { connectionId: "x" } },
+          }),
+        ),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenCalledWith("Connected to mcp.example.com.", expect.anything());
+  });
+
+  it("keeps a refused address in the dialog to correct", async () => {
+    const server = fakeAdding(
+      { error: "This is not a URL." },
+      { state: { status: "failed", reason: "No MCP server answers there." } },
+      { state: { status: "done", grant: {} } },
+    );
+    const { onRefresh } = renderAdd();
+
+    send("mcp.example");
+    expect(await screen.findByText("This is not a URL.")).toBeTruthy();
+    expect(field().value).toBe("mcp.example");
+
+    send("https://example.com");
+    expect(await screen.findByText("No MCP server answers there.")).toBeTruthy();
+    expect(screen.queryByText("This is not a URL.")).toBeNull();
+    expect(field().value).toBe("https://example.com");
+
+    send(ADDRESS);
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenLastCalledWith(
+      "Connected to mcp.example.com.",
+      expect.anything(),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.bodies.map((body) => body.address)).toEqual([
+      "mcp.example",
+      "https://example.com",
+      ADDRESS,
+    ]);
+  });
+
+  it("reconnects at the address there is, or at a new one", async () => {
+    const server = fakeAdding(
+      { state: { status: "failed", reason: "No MCP server answers there." } },
+      { state: { status: "done", grant: {} } },
+    );
+    const onRefresh = rs.fn();
+    render(
+      <MemoryRouter>
+        <TileConnect
+          service="mcp.example.com_3f9a2c"
+          name="Company docs"
+          start="/api/connections/conn-docs/start"
+          again
+          byAddress
+          host="mcp.example.com"
+          onRefresh={onRefresh}
+          onFlash={rs.fn()}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Company docs" }));
+    const url = screen.getByLabelText<HTMLInputElement>("New URL (optional)");
+    fireEvent.submit(url.form!);
+    expect(await screen.findByText("No MCP server answers there.")).toBeTruthy();
+
+    const next = screen.getByLabelText<HTMLInputElement>("New URL (optional)");
+    fireEvent.change(next, { target: { value: "https://mcp.example.org/mcp?key=s3cret" } });
+    fireEvent.submit(next.form!);
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenLastCalledWith("Connected to Company docs.", expect.anything());
+    expect(server.bodies.map((body) => body.address)).toEqual([
+      undefined,
+      "https://mcp.example.org/mcp?key=s3cret",
+    ]);
+  });
+
+  it("cancels an attempt closed before Rome answered", async () => {
+    const requests: string[] = [];
+    let answer = (_: Response) => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      requests.push(String(input));
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    renderAdd();
+    send(ADDRESS);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const state = { status: "awaiting-redirect", url: "https://signin" };
+    answer(new Response(JSON.stringify({ cid: "cid-late", state, reattached: false })));
+    await waitFor(() => expect(requests).toContain("/api/setups/cid-late/cancel"));
+    expect(opened).toEqual([]);
+  });
+
+  it("goes back to the address when a sign-in fails", async () => {
+    const server = fakeAdding({ state: { status: "awaiting-redirect", url: "https://signin" } });
+    renderAdd();
+    send(ADDRESS);
+    await waitFor(() => expect(opened).toEqual(["https://signin"]));
+
+    server.poll({ status: "failed", reason: "Sign-in did not finish" });
+    expect(await screen.findByText("Sign-in did not finish", {}, POLL)).toBeTruthy();
+    expect(field().value).toBe(ADDRESS);
+  });
+});

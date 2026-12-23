@@ -107,7 +107,10 @@ export function useTopicChatWorkItems(
   return [
     ...follows.map((follow) => ({
       key: `follow:${follow.source}:${follow.target}`,
-      text: t("recentChats.topicChatDeleteFollow", { source: follow.label, target: follow.target }),
+      text: t("recentChats.topicChatDeleteFollow", {
+        // With no target, its service alone names it.
+        name: [follow.label, follow.target].filter(Boolean).join(" · "),
+      }),
     })),
     ...openTasks.map((task) => ({
       key: `task:${task.id}`,

@@ -31,7 +31,7 @@ class ChatSettingsSessionTest {
     private val patches = ConcurrentLinkedQueue<MockResponse>()
     private val sent = ConcurrentLinkedQueue<String>()
 
-    private val first = """{"name":"Trip","workingFolders":[{"kind":"project","path":"site"}],"notes":"Ask first","decisions":[{"id":"x1","text":"Book trains","source":"just book","at":"2026-12-03T10:00:00Z"}],"canChangeInstructions":true}"""
+    private val first = """{"name":"Trip","workingFolders":[{"kind":"project","path":"site"}],"memory":{"path":"memory/chats/c1.md","content":"- Ask first"}}"""
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -64,20 +64,16 @@ class ChatSettingsSessionTest {
         workspace.openChatSettings(request)
         val session = workspace.chatSettings.value!!
         waitFor { session.state.value.loaded != null }
-        session.setNotes("Ask twice")
         session.addFolder(WorkingFolder.project("photos"))
-        session.removeDecision("x1")
         session.setPicking(true)
         // A recreated Activity reads the same session back, edits and all; asking again keeps it.
         workspace.openChatSettings(request)
         val again = workspace.chatSettings.value!!
         assertSame(session, again)
         with(again.state.value) {
-            assertEquals("Ask twice", notes)
             assertEquals(listOf("site", "photos"), folders.map { it.path })
-            assertEquals(listOf("x1"), removed)
             assertTrue(picking)
-            assertEquals("Ask first", loaded!!.notes)
+            assertEquals("- Ask first", loaded!!.memoryText)
         }
         workspace.closeChatSettings()
         assertNull(workspace.chatSettings.value)
@@ -89,8 +85,8 @@ class ChatSettingsSessionTest {
         val session = workspace.chatSettings.value!!
         waitFor { session.state.value.loaded != null }
         assertFalse(session.edited())
-        session.setNotes("Ask twice")
-        // A name cleared to retype it: Save waits, but the sheet must not drop the notes on a drag.
+        session.addFolder(WorkingFolder.project("photos"))
+        // A name cleared to retype it: Save waits, but the sheet must not drop the folder on a drag.
         session.setName("")
         assertFalse(session.canSave())
         assertTrue(session.edited())
@@ -108,17 +104,17 @@ class ChatSettingsSessionTest {
     }
 
     @Test fun aChatOnAConnectionKeepsItsPlatformsName() {
-        reads.add("""{"name":"plans","workingFolders":[],"notes":"","canChangeInstructions":true,"fixedName":true}""")
+        reads.add("""{"name":"plans","workingFolders":[],"fixedName":true}""")
         val workspace = workspace()
         workspace.openChatSettings(ChatSettingsRequest("c1"))
         val session = workspace.chatSettings.value!!
         waitFor { session.state.value.loaded != null }
         assertTrue(session.keepsName())
         session.setName("renamed")
-        session.setNotes("Ask first")
+        session.addFolder(WorkingFolder.project("photos"))
         session.save()
         waitFor { workspace.chatSettings.value == null }
-        assertFalse(sent.single().contains("name"))
+        assertFalse(sent.single().contains("renamed"))
     }
 
     @Test fun aConflictKeepsThePageWithWhatChangedElsewhere() {
@@ -127,17 +123,15 @@ class ChatSettingsSessionTest {
         workspace.openChatSettings(request)
         val session = workspace.chatSettings.value!!
         waitFor { session.state.value.loaded != null }
-        session.setNotes("Mine")
         session.addFolder(WorkingFolder.project("photos"))
         patches.add(MockResponse.Builder().code(409).body("""{"error":"conflict","code":"conflict"}""").build())
-        reads.add(first.replace("Ask first", "Reply in Chinese"))
+        reads.add(first.replace("\"site\"", "\"garden\""))
         session.save()
         waitFor { session.state.value.notice != null }
         assertSame(session, workspace.chatSettings.value)
         with(session.state.value) {
             assertEquals(ChatSettingsSession.Notice.ChangedMeanwhile, notice)
-            assertEquals("Reply in Chinese", notes)
-            assertEquals(listOf("site", "photos"), folders.map { it.path })
+            assertEquals(listOf("garden"), folders.map { it.path })
         }
     }
 }

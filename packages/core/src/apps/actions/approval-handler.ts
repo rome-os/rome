@@ -1,6 +1,6 @@
 import type { ApprovalsRepository } from "../repositories/approvals.js";
 import type { ExecutionJournalRepository } from "../repositories/execution-journal.js";
-import type { ActionEngine, ActionRunContext } from "./engine.js";
+import { type ActionEngine, ActionNotFoundError, type ActionRunContext } from "./engine.js";
 import type { ActionResult } from "./types.js";
 import type { AgentRunnerInterface, ThreadContext } from "../../core/types.js";
 import type { AgentEvent } from "../../types.js";
@@ -14,10 +14,13 @@ const log = createLogger("approval-handler");
 interface ApprovalPayload {
   actionName: string;
   args: Record<string, unknown>;
+  /** The account the call is on, when it is a tool of a connected service. */
+  account?: string;
   /** The journal entry this card owns; older payloads derive it from the snapshot. */
   journalSequence?: number;
   rootActionName: string;
   rootArgs: Record<string, unknown>;
+  rootAccount?: string;
   rootExecutionId: string;
   replayJournal: JournalEntry[];
   channelContext?: ThreadContext;
@@ -35,6 +38,16 @@ export function executionRequester(executions: {
 }): (rootExecutionId: string) => Promise<SessionActor | undefined> {
   return async (rootExecutionId) =>
     ((await executions.findById(rootExecutionId))?.actor as SessionActor | null) ?? undefined;
+}
+
+/** What an approval comes to when its action went away while it waited, as with an
+ *  update of Rome or an app that was removed: the agent asks again, with the action that is there now. */
+function replacedResult(error: unknown): ActionResult {
+  if (!(error instanceof ActionNotFoundError)) throw error;
+  return {
+    status: "error",
+    error: `${error.message}. Rome no longer has it, so nothing ran. Find the action that does this now and call it. It asks for approval again.`,
+  };
 }
 
 /** What the agent reads when an approved action finally runs. */
@@ -222,6 +235,7 @@ export class ApprovalHandler {
     // SDK-issued `toolu_*` ids and makes it queryable back to the approval row.
     const traceId = `approval:${approvalId}`;
 
+    let replaced: unknown;
     try {
       emit?.({
         type: "tool_use",
@@ -250,6 +264,7 @@ export class ApprovalHandler {
           replayJournal: live.length >= payload.replayJournal.length ? live : payload.replayJournal,
           replayRootExecutionId: payload.rootExecutionId,
           approvedSequence,
+          account: payload.rootAccount,
           channelContext: payload.channelContext,
           sharedContext: payload.sharedContext,
           sessionId: payload.sessionId,
@@ -257,12 +272,21 @@ export class ApprovalHandler {
           channelThreadKey: payload.channelThreadKey,
           ...(payload.turnId ? { turnId: payload.turnId } : {}),
         };
-        return this.actionEngine.run(payload.rootActionName, payload.rootArgs, runContext);
+        return this.actionEngine
+          .run(payload.rootActionName, payload.rootArgs, runContext)
+          .catch((error) => {
+            const result = replacedResult(error);
+            replaced = error;
+            return result;
+          });
       });
       // The replay can end before it reaches the approved row, as when the
       // root returns early after a refused sibling. Nothing ran for this card.
       const journal = await this.journalRepo.loadJournal(payload.rootExecutionId);
-      if (journal.some((e) => e.sequence === approvedSequence && e.status === "pending_approval")) {
+      if (
+        !replaced &&
+        journal.some((e) => e.sequence === approvedSequence && e.status === "pending_approval")
+      ) {
         throw new Error("the replay did not reach the approved call");
       }
 
@@ -331,10 +355,16 @@ export class ApprovalHandler {
         }
       }
 
+      if (replaced) {
+        await this.approvalsRepo.markExecutionFailed(approvalId, (replaced as Error).message);
+        return;
+      }
       await this.approvalsRepo.markExecuted(approvalId);
       log.info("approval executed successfully", { approvalId });
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      // An agent that could not be told does not hide why nothing ran.
+      const cause = replaced ?? err;
+      const errorMsg = cause instanceof Error ? cause.message : String(cause);
       log.error("approval execution failed", { approvalId, error: errorMsg });
       // Don't leak internal stack traces / DB errors / file paths to the
       // chat surface — keep the detailed error in server logs and emit a

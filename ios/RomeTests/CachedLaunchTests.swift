@@ -5,33 +5,36 @@ import Testing
 /// Rome Cloud and the instance for these tests alone, by path; `offline`
 /// fails every request as a phone without a network does.
 final class LaunchProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var answers: [String: (Int, String)] = [:]
-    nonisolated(unsafe) static var offline = false
-    /// A token the instance refuses, as it refuses one past its time.
-    nonisolated(unsafe) static var refused: String?
-    /// Instance requests that came with the refused token.
-    nonisolated(unsafe) static var refusedPaths: [String] = []
-    /// Paths answered only after this long.
-    nonisolated(unsafe) static var slow: [String: Double] = [:]
+    struct State {
+        var answers: [String: (Int, String)] = [:]
+        var offline = false
+        /// A token the instance refuses, as it refuses one past its time.
+        var refused: String?
+        /// Instance requests that came with the refused token.
+        var refusedPaths: [String] = []
+        /// Paths answered only after this long.
+        var slow: [String: Double] = [:]
+    }
+    static let state = Guarded(State())
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        if let delay = Self.slow[request.url?.path() ?? ""] { Thread.sleep(forTimeInterval: delay) }
-        if Self.offline {
+        if let delay = Self.state.slow[request.url?.path() ?? ""] { Thread.sleep(forTimeInterval: delay) }
+        if Self.state.offline {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
         let path = request.url?.path() ?? ""
-        if let refused = Self.refused, request.value(forHTTPHeaderField: "Cookie")?.hasSuffix("=\(refused)") == true {
-            Self.refusedPaths.append(path)
+        if let refused = Self.state.refused, request.value(forHTTPHeaderField: "Cookie")?.hasSuffix("=\(refused)") == true {
+            Self.state.withLock { $0.refusedPaths.append(path) }
             let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(#"{"error":"unauthorized"}"#.utf8))
             client?.urlProtocolDidFinishLoading(self)
             return
         }
-        let (status, body) = Self.answers[path] ?? (404, "{}")
+        let (status, body) = Self.state.answers[path] ?? (404, "{}")
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
@@ -76,23 +79,23 @@ extension LastInstanceDefaults {
         private var fresh: InstanceSession { InstanceSession(token: "kept", expiresAt: iso(3600), origin: "https://b.example") }
 
         private func list(_ status: String) {
-            LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"\#(status)"}]}"#)
+            LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"\#(status)"}]}"#)
         }
 
         private func clean(_ body: () async -> Void) async {
             let saved = Self.keys.map { UserDefaults.standard.object(forKey: $0) }
             for key in Self.keys { UserDefaults.standard.removeObject(forKey: key) }
-            LaunchProtocol.answers = [:]
-            LaunchProtocol.offline = false
-            LaunchProtocol.refused = nil
-            LaunchProtocol.refusedPaths = []
-            LaunchProtocol.slow = [:]
+            LaunchProtocol.state.answers = [:]
+            LaunchProtocol.state.offline = false
+            LaunchProtocol.state.refused = nil
+            LaunchProtocol.state.refusedPaths = []
+            LaunchProtocol.state.slow = [:]
             await body()
-            LaunchProtocol.slow = [:]
-            LaunchProtocol.answers = [:]
-            LaunchProtocol.offline = false
-            LaunchProtocol.refused = nil
-            LaunchProtocol.refusedPaths = []
+            LaunchProtocol.state.slow = [:]
+            LaunchProtocol.state.answers = [:]
+            LaunchProtocol.state.offline = false
+            LaunchProtocol.state.refused = nil
+            LaunchProtocol.state.refusedPaths = []
             for (key, value) in zip(Self.keys, saved) { UserDefaults.standard.set(value, forKey: key) }
         }
 
@@ -104,7 +107,7 @@ extension LastInstanceDefaults {
         /// Offline, the kept instance opens with its kept role, and stays.
         @Test func aCachedLaunchIsReadyWithoutANetwork() async {
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 KeptIdentity.save(KeptIdentity(guardian: false, name: "Ada", avatarURL: nil), for: "b")
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
@@ -124,12 +127,12 @@ extension LastInstanceDefaults {
         @Test func anExpiredSessionIsRenewedBeforeTheChatStarts() async {
             await clean {
                 list("running")
-                LaunchProtocol.refused = "old"
-                LaunchProtocol.answers["/api/concierge/session"] = (200, #"{"id":"main-1","unread":0}"#)
-                LaunchProtocol.answers["/api/chat/sessions/main-1/messages"] = (200, #"{"messages":[],"hasMore":false}"#)
-                LaunchProtocol.answers["/api/auth/cloud/native/start"] = (200, #"{"authorization_request":{"client_id":"rome-instance","state":"s"},"origin":"https://b.example"}"#)
-                LaunchProtocol.answers["/v1/instances/b/authorizations"] = (200, #"{"code":"c","state":"s","iss":"https://romeos.cc"}"#)
-                LaunchProtocol.answers["/api/auth/cloud/native/complete"] = (200, #"{"cookie_name":"rome_session","session_token":"renewed","expires_at":"\#(iso(7200))","origin":"https://b.example"}"#)
+                LaunchProtocol.state.refused = "old"
+                LaunchProtocol.state.answers["/api/concierge/session"] = (200, #"{"id":"main-1","unread":0}"#)
+                LaunchProtocol.state.answers["/api/chat/sessions/main-1/messages"] = (200, #"{"messages":[],"hasMore":false}"#)
+                LaunchProtocol.state.answers["/api/auth/cloud/native/start"] = (200, #"{"authorization_request":{"client_id":"rome-instance","state":"s"},"origin":"https://b.example"}"#)
+                LaunchProtocol.state.answers["/v1/instances/b/authorizations"] = (200, #"{"code":"c","state":"s","iss":"https://romeos.cc"}"#)
+                LaunchProtocol.state.answers["/api/auth/cloud/native/complete"] = (200, #"{"cookie_name":"rome_session","session_token":"renewed","expires_at":"\#(iso(7200))","origin":"https://b.example"}"#)
                 let (app, cloud) = model(session: InstanceSession(token: "old", expiresAt: iso(-60), origin: "https://b.example"))
                 await app.launch(skipSnapshot: true)
                 #expect(app.phase == .ready)
@@ -137,7 +140,7 @@ extension LastInstanceDefaults {
                 #expect(await eventually { app.workspace?.mainChatServerID == "main-1" })
                 #expect(app.workspace?.conciergeState == .ready)
                 #expect(app.phase == .ready)
-                #expect(LaunchProtocol.refusedPaths.isEmpty, "sent on the old token: \(LaunchProtocol.refusedPaths)")
+                #expect(LaunchProtocol.state.refusedPaths.isEmpty, "sent on the old token: \(LaunchProtocol.state.refusedPaths)")
             }
         }
 
@@ -145,9 +148,9 @@ extension LastInstanceDefaults {
         /// another running instance opens in its place.
         @Test func accessRevokedAtLaunchOpensAnotherInstance() async {
             await clean {
-                LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running","role":"visitor"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"running"}]}"#)
+                LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running","role":"visitor"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"running"}]}"#)
                 // The visitor sign-in says the dashboard no longer lets this account in.
-                LaunchProtocol.answers["/api/auth/visitor/native/start"] = (404, #"{"error":"dashboard_not_cloud_email_restricted"}"#)
+                LaunchProtocol.state.answers["/api/auth/visitor/native/start"] = (404, #"{"error":"dashboard_not_cloud_email_restricted"}"#)
                 var visitorB = Self.b
                 visitorB.role = "visitor"
                 let (app, _) = model(
@@ -180,7 +183,7 @@ extension LastInstanceDefaults {
         @Test func aSignOutDuringTheCatchUpIsNotUndone() async {
             await clean {
                 list("stopped")
-                LaunchProtocol.slow["/v1/instances"] = 0.3
+                LaunchProtocol.state.slow["/v1/instances"] = 0.3
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
                 await app.signOut()
@@ -193,8 +196,8 @@ extension LastInstanceDefaults {
         /// it opens on its new origin, not the sign-in page.
         @Test func aMovedInstanceOpensOnItsNewOrigin() async {
             await clean {
-                LaunchProtocol.answers["/api/auth/cloud/native/start"] = (404, "{}")
-                LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b2.example","status":"running"}]}"#)
+                LaunchProtocol.state.answers["/api/auth/cloud/native/start"] = (404, "{}")
+                LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b2.example","status":"running"}]}"#)
                 let (app, _) = model(
                     session: InstanceSession(token: "old", expiresAt: iso(-60), origin: "https://b.example"),
                     others: [InstanceSession(token: "b2", expiresAt: iso(3600), origin: "https://b2.example")]
@@ -210,12 +213,12 @@ extension LastInstanceDefaults {
         @Test func twoRefusedRequestsBothGoAgainWithTheNewToken() async {
             await clean {
                 list("running")
-                LaunchProtocol.refused = "old"
-                LaunchProtocol.answers["/api/auth/cloud/native/start"] = (200, #"{"authorization_request":{"client_id":"rome-instance","state":"s"},"origin":"https://b.example"}"#)
-                LaunchProtocol.answers["/v1/instances/b/authorizations"] = (200, #"{"code":"c","state":"s","iss":"https://romeos.cc"}"#)
-                LaunchProtocol.answers["/api/auth/cloud/native/complete"] = (200, #"{"cookie_name":"rome_session","session_token":"renewed","expires_at":"\#(iso(7200))","origin":"https://b.example"}"#)
-                LaunchProtocol.answers["/api/concierge/session"] = (200, #"{"id":"main-1","unread":0}"#)
-                LaunchProtocol.answers["/api/concierge/chats"] = (200, #"{"chats":[]}"#)
+                LaunchProtocol.state.refused = "old"
+                LaunchProtocol.state.answers["/api/auth/cloud/native/start"] = (200, #"{"authorization_request":{"client_id":"rome-instance","state":"s"},"origin":"https://b.example"}"#)
+                LaunchProtocol.state.answers["/v1/instances/b/authorizations"] = (200, #"{"code":"c","state":"s","iss":"https://romeos.cc"}"#)
+                LaunchProtocol.state.answers["/api/auth/cloud/native/complete"] = (200, #"{"cookie_name":"rome_session","session_token":"renewed","expires_at":"\#(iso(7200))","origin":"https://b.example"}"#)
+                LaunchProtocol.state.answers["/api/concierge/session"] = (200, #"{"id":"main-1","unread":0}"#)
+                LaunchProtocol.state.answers["/api/concierge/chats"] = (200, #"{"chats":[]}"#)
                 // Looks fresh here; the instance no longer takes it.
                 let (app, _) = model(session: InstanceSession(token: "old", expiresAt: iso(3600), origin: "https://b.example"))
                 await app.launch(skipSnapshot: true)
@@ -232,8 +235,8 @@ extension LastInstanceDefaults {
         /// the renewal: a send is never left failed by a session about to change.
         @Test func aRefusedRequestGoesAgainAfterRenewal() async {
             await clean {
-                LaunchProtocol.refused = "old"
-                LaunchProtocol.answers["/api/concierge/session"] = (200, #"{"id":"main-1","unread":0}"#)
+                LaunchProtocol.state.refused = "old"
+                LaunchProtocol.state.answers["/api/concierge/session"] = (200, #"{"id":"main-1","unread":0}"#)
                 let box = TokenBox()
                 box.token = "old"
                 let configuration = URLSessionConfiguration.ephemeral
@@ -244,15 +247,15 @@ extension LastInstanceDefaults {
                 })
                 let info: ConciergeSessionInfo? = try? await client.get("/concierge/session")
                 #expect(info?.id == "main-1")
-                #expect(LaunchProtocol.refusedPaths == ["/api/concierge/session"])
+                #expect(LaunchProtocol.state.refusedPaths == ["/api/concierge/session"])
             }
         }
 
         /// So does a call kept as built, such as an app's uninstall from its menu.
         @Test func aRefusedExchangeGoesAgainAfterRenewal() async {
             await clean {
-                LaunchProtocol.refused = "old"
-                LaunchProtocol.answers["/api/apps/habits"] = (200, "{}")
+                LaunchProtocol.state.refused = "old"
+                LaunchProtocol.state.answers["/api/apps/habits"] = (200, "{}")
                 let box = TokenBox()
                 box.token = "old"
                 let configuration = URLSessionConfiguration.ephemeral
@@ -263,14 +266,14 @@ extension LastInstanceDefaults {
                 })
                 let reply = try? await client.exchange(method: "DELETE", apiPath: "/api/apps/habits", json: .object(["purge": .bool(false)]))
                 #expect(reply?.ok == true)
-                #expect(LaunchProtocol.refusedPaths == ["/api/apps/habits"])
+                #expect(LaunchProtocol.state.refusedPaths == ["/api/apps/habits"])
             }
         }
 
         /// Rome Cloud renamed the kept instance: the name and the kept record follow.
         @Test func theKeptRecordCatchesUp() async {
             await clean {
-                LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"Team B","slug":"b","origin":"https://b.example","status":"running"}]}"#)
+                LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"Team B","slug":"b","origin":"https://b.example","status":"running"}]}"#)
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
                 #expect(await eventually { app.workspace?.instanceName == "Team B" })
@@ -294,7 +297,7 @@ extension LastInstanceDefaults {
         @Test func belowTheMinimumAfterLaunchCoversTheChat() async {
             await clean {
                 list("running")
-                LaunchProtocol.answers["/api/system/upgrade/check"] = (200, #"{"current":{"version":"1.0.1"},"latest":{"version":"9.9.9"},"upgradeAvailable":true}"#)
+                LaunchProtocol.state.answers["/api/system/upgrade/check"] = (200, #"{"current":{"version":"1.0.1"},"latest":{"version":"9.9.9"},"upgradeAvailable":true}"#)
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
                 #expect(app.phase == .ready)
@@ -305,7 +308,7 @@ extension LastInstanceDefaults {
         /// Rome Cloud no longer knows this phone: back to sign-in.
         @Test func aCloudSignOutAfterLaunchGoesToSignIn() async {
             await clean {
-                LaunchProtocol.answers["/v1/instances"] = (401, #"{"error":"unauthorized"}"#)
+                LaunchProtocol.state.answers["/v1/instances"] = (401, #"{"error":"unauthorized"}"#)
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
                 #expect(await eventually { app.phase == .signedOut })
@@ -316,7 +319,7 @@ extension LastInstanceDefaults {
         /// Nothing kept: the usual path, behind the loading screen.
         @Test func withNothingKeptTheLaunchWaitsForRomeCloud() async {
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 let (app, _) = model(session: nil, kept: false)
                 await app.launch(skipSnapshot: true)
                 // Offline with nothing kept: sign-in says what went wrong; no workspace opened.
@@ -328,7 +331,7 @@ extension LastInstanceDefaults {
         /// A push tap for the kept instance opens it at once, then its chat.
         @Test func aPushTapForTheKeptInstanceOpensItsChat() async {
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 let (app, _) = model(session: fresh)
                 await app.openFromPush(PushTarget(instanceId: "b", chatId: "concierge"))
                 await app.launch(skipSnapshot: true)
@@ -342,7 +345,7 @@ extension LastInstanceDefaults {
         /// the fix: the cached launch never routed it.
         @Test func aWidgetTapThatLaunchedTheAppIsFollowed() async {
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 let (app, _) = model(session: fresh)
                 await app.openFromWidget(.newApp)
                 await app.launch(skipSnapshot: true)
@@ -355,7 +358,7 @@ extension LastInstanceDefaults {
 
         @Test func aChatShortcutThatLaunchedTheAppIsFollowed() async {
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 let (app, _) = model(session: fresh)
                 await app.openFromWidget(.chat)
                 await app.launch(skipSnapshot: true)
@@ -365,12 +368,29 @@ extension LastInstanceDefaults {
             }
         }
 
+        /// So does a share that launched the app: the list of chats waits for
+        /// the shell, and its files with it.
+        @Test func aShareThatLaunchedTheAppIsKeptForTheShell() async throws {
+            let inbox = ShareInbox(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+            try inbox.finish(.init(text: "https://example.com", missed: false))
+            await clean {
+                LaunchProtocol.state.offline = true
+                let (app, _) = model(session: fresh)
+                await app.openFromWidget(.share, inbox: inbox)
+                await app.launch(skipSnapshot: true)
+                #expect(await eventually { app.widgetRequest != nil })
+                #expect(app.takeWidgetLink(for: "b") == .share)
+                #expect(app.takeShare()?.text == "https://example.com")
+                #expect(app.takeShare() == nil)
+            }
+        }
+
         /// On a stopped page, a widget tap opens its app's instance, then the
         /// app, as a push tap opens its chat. Fails before the fix: the link
         /// only waited, and nothing showed.
         @Test func aWidgetTapOnAStoppedPageOpensItsInstance() async {
             await clean {
-                LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"stopped"}]}"#)
+                LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"stopped"}]}"#)
                 let (app, _) = model(session: fresh)
                 await app.openFromPush(PushTarget(instanceId: "c", chatId: "concierge"))
                 await app.launch(skipSnapshot: true)
@@ -387,7 +407,7 @@ extension LastInstanceDefaults {
         /// fix: opening B switched to C again.
         @Test func aTapWhoseSwitchFailedDoesNotFollowTheNextInstance() async {
             await clean {
-                LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"running"}]}"#)
+                LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"running"}]}"#)
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
                 #expect(await eventually { app.instances.count == 2 })
@@ -404,7 +424,7 @@ extension LastInstanceDefaults {
 
         private var cSession: InstanceSession { InstanceSession(token: "c", expiresAt: iso(3600), origin: "https://c.example") }
         private func listBC() {
-            LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"running"}]}"#)
+            LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"running"}]}"#)
         }
 
         /// A tap for C that came while signed out is followed once sign-in has
@@ -426,7 +446,7 @@ extension LastInstanceDefaults {
         @Test func aTapQueuedWhileConnectingIsFollowedAfterTheOpen() async {
             await clean {
                 listBC()
-                LaunchProtocol.slow["/api/auth/me"] = 0.6
+                LaunchProtocol.state.slow["/api/auth/me"] = 0.6
                 let (app, _) = model(session: fresh, others: [cSession])
                 await app.launch(skipSnapshot: true)
                 #expect(await eventually { app.instances.count == 2 })
@@ -446,7 +466,7 @@ extension LastInstanceDefaults {
         /// Two quick taps: the later one is followed, and only once.
         @Test func twoQuickTapsFollowTheLater() async {
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 let (app, _) = model(session: fresh)
                 await app.launch(skipSnapshot: true)
                 await app.openFromWidget(.app(instanceId: "b", appId: "habits"))
@@ -459,7 +479,7 @@ extension LastInstanceDefaults {
         /// A push tap for another instance opens that one, not the kept one.
         @Test func aPushTapForAnotherInstanceOpensIt() async {
             await clean {
-                LaunchProtocol.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"stopped"}]}"#)
+                LaunchProtocol.state.answers["/v1/instances"] = (200, #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"running"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"stopped"}]}"#)
                 let (app, _) = model(session: fresh)
                 await app.openFromPush(PushTarget(instanceId: "c", chatId: "concierge"))
                 await app.launch(skipSnapshot: true)

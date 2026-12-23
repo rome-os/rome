@@ -10,6 +10,7 @@ import {
 } from "../agent/index.js";
 import { isValidTimeZone } from "../lib/timezone.js";
 import { type CreateRoutineInput, newTriggerError } from "./create.js";
+import { olderDeviceCall } from "./older-device-calls.js";
 
 /** What `propose_routine` checks before it creates a routine without the
  * guardian's click. */
@@ -20,9 +21,12 @@ export interface RoutineActivationGate {
    * already schedule by calling `system:create_routine` directly. */
   canCallAction(name: string): "permitted" | "denied" | "unknown";
   /** The target action's input-schema check on the routine's args — the same
-   * one `POST /api/routines` runs for the card's "Turn it on". Null when the
-   * args fit. */
-  validateArgs(actionName: string, args: Record<string, unknown>): string | null;
+   * one `POST /api/routines` runs for the card's "Turn it on", and whether the
+   * call reaches an account when it needs one. Null when the args fit. */
+  validateArgs(actionName: string, args: Record<string, unknown>, account?: string): string | null;
+  /** Why a routine on the action must name an account, or a device, and which it
+   * can name. Null when it may leave the account out. */
+  accountToName(actionName: string): string | null;
   /** The key to create this tool call's routine with — derived from the
    * current Rome turn, the same way the webchat drain derives the card's key.
    * Undefined when no turn is running. */
@@ -82,7 +86,7 @@ async function activateRoutineDraft(
   // create_routine runs the same args check. This copy runs in-process against
   // the session's registry, so a draft with bad args is rejected without
   // starting a create_routine execution that would only record a failure.
-  const argsError = gate.validateArgs(draft.actionName, draft.args);
+  const argsError = gate.validateArgs(draft.actionName, draft.args, draft.account);
   if (argsError) {
     return text(
       `The routine was NOT created and no card was shown: ${argsError}. Fix the args and call propose_routine again.`,
@@ -97,6 +101,7 @@ async function activateRoutineDraft(
       name: draft.name,
       trigger: draft.trigger,
       actionName: draft.actionName,
+      ...(draft.account ? { account: draft.account } : {}),
       args: draft.args,
     });
   } catch (err) {
@@ -181,6 +186,7 @@ export function normalizeRoutineDraftForCard(
   const triggerError = newTriggerError(triggerResult.trigger as CreateRoutineInput["trigger"]);
   if (triggerError) return { ok: false, error: `propose_routine: ${triggerError}` };
 
+  const args = o.args as Record<string, unknown>;
   return {
     ok: true,
     draft: {
@@ -192,7 +198,10 @@ export function normalizeRoutineDraftForCard(
       thenSummary: thenSummary!,
       trigger: triggerResult.trigger,
       actionName: actionName!,
-      args: o.args as Record<string, unknown>,
+      account: str("account") ?? undefined,
+      args,
+      // As the routine is saved.
+      ...olderDeviceCall(actionName!, args, str("account")),
     },
   };
 }
@@ -398,6 +407,11 @@ export function proposeRoutineTools(input: {
             type: "string",
             description: "The action the routine fires when it triggers, e.g. system:send_message.",
           },
+          account: {
+            type: "string",
+            description:
+              "Only when the action is a connected service's tool: the account to run it on, as the action's description lists it. May be left out while the service has one account. For a device's tool: the device's id, always.",
+          },
           args: {
             type: "object",
             description: "A single argument object for the action. Not an array.",
@@ -423,6 +437,19 @@ export function proposeRoutineTools(input: {
               {
                 type: "text",
                 text: "This turn runs detached from the interactive surface, so the routine card was NOT shown to the guardian. Continue without proposing a routine; describe it in prose instead if useful.",
+              },
+            ],
+            isError: true,
+          };
+        }
+        // Turning such a card on is always refused, and it has no field for the account.
+        const unnamed = result.draft.account ? null : gate.accountToName(result.draft.actionName);
+        if (unnamed) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `No card was shown and no routine was created: ${unnamed} Call propose_routine again with account set.`,
               },
             ],
             isError: true,

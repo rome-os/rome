@@ -46,37 +46,35 @@ description: |
   on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
   /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
   /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
-  or labels mail, and has no drafts. Download with core:gmail_download_attachment
-  and send files, Cc and Bcc with core:gmail_send. Read replies include
-  connectionId: send only via core:gmail_send with that connectionId and the
-  profile's emailAddress as From, and every exact message requires the
-  guardian's approval card. A read or send that answers connection_required
-  says how to connect or reconnect Gmail: follow it. After a
-  gmail_connection_changed send, read the profile again and
-  send with its connectionId. Other Google services stay on Composio.
+  or labels mail, and has no drafts. It has tools of its own: gmail:read,
+  gmail:download and gmail:send, which take the account beside the arguments.
+  Download attachments and send mail only with those: every exact message
+  requires the guardian's approval card. A read or send that answers
+  connection_required says how to connect or reconnect Gmail: follow it.
+  Other Google services stay on Composio.
 
   Outlook runs only on Rome's Outlook connection (no Composio). Mail is
   restricted to GETs for /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id},
   /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id} and
   /v1.0/me/mailFolders/{id}/messages, without custom headers/body. It never
   modifies, moves, deletes or flags mail, and attachments are not supported.
-  Read replies include connectionId: send only via core:outlook_send with that
-  connectionId and /v1.0/me's address as From, and every exact message
-  requires the guardian's approval card. Other Graph paths (calendar,
+  It has tools of its own: outlook:read and outlook:send, which take the account
+  beside the arguments. Send mail only with outlook:send: every exact message requires the guardian's approval card. Other Graph paths (calendar,
   contacts) are refused. A read or send that answers connection_required says
-  how to connect or reconnect Outlook: follow it. After an
-  outlook_connection_changed send, read
-  /v1.0/me again and follow what it answers.
+  how to connect or reconnect Outlook: follow it.
 
-  With a Rome-managed Notion connection, Notion calls go to core:notion_call:
+  Notion runs on Rome's own Notion connection, through notion:call:
   reads (search, pages, blocks, databases, data sources, comments, users) and
   ordinary edits (create a page, change a page's properties, append or change
-  blocks). Moving a page or block to the trash, erasing page content and
-  posting comments are refused there with notion_approval_required: use
-  core:notion_write, which needs the guardian's approval of that exact change.
-  Only the Notion-Version header may be set. Replies include connectionId. No
-  managed Notion connection means the existing Composio Notion path remains
-  available; a broken grant never silently switches to Composio.
+  blocks, create a database, add or rename its columns). Moving a page or block
+  to the trash, erasing page content, posting comments, and database changes
+  that can lose values (removing a column or its options, changing its type) are
+  refused there with notion_approval_required: use
+  notion:write, which needs the guardian's
+  approval of that exact change.
+  Only the Notion-Version header may be set. A
+  call that answers connection_required says how to connect or reconnect
+  Notion: follow it.
 
   Fails closed: Rome not linked to Rome Cloud, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never

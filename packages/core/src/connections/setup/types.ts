@@ -16,6 +16,7 @@
 
 import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
+import type { ServiceTool } from "../service-adapter.js";
 import type { Credential, ProfileRecord } from "../types.js";
 
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
@@ -130,6 +131,15 @@ export interface SetupGrant {
    *  guardian's only when its id equals `accountIdOf(profile)`, as for a
    *  connection signed in as the guardian's own account. */
   connectedBy?: ConnectedBy;
+  /** What Rome keeps of a service the person added, written in the same
+   *  transaction as the credential. */
+  added?: {
+    /** May hold a key, so no error, log or view carries it. */
+    address: string;
+    /** Left out by a reconnect, which keeps the name. */
+    name?: string;
+    tools: readonly ServiceTool[];
+  };
   /** The success view the standard "done" renderer presents. */
   summary?: SetupView;
 }
@@ -173,8 +183,9 @@ export interface SetupInteraction {
   show(view: SetupView): void;
   /**
    * Blocking: hand the guardian off to an external URL and answer the
-   * return-leg payload once they come back (the OAuth round-trip). Not used by
-   * the Discord pilot; part of the closed verb set for the OAuth cutover.
+   * return-leg payload once they come back (the OAuth round-trip): `state`,
+   * with `handoff` from Rome Cloud, or `code` and `iss` from a server Rome signs
+   * in to directly, or `error`. Only `state` has been checked.
    */
   redirect(url: string): Effect.Effect<Record<string, string>>;
 }
@@ -194,6 +205,9 @@ export interface SetupContext {
   /** The Rome Cloud account of the person who started the setup, when they
    *  signed in through Rome Cloud. Absent for a setup no such person started. */
   readonly startedBy?: string;
+  /** The new address of a service the person added, when a reconnect changes
+   *  it. May hold a key, so no error, log or view carries it. */
+  readonly address?: string;
 }
 
 /**

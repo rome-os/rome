@@ -10,7 +10,7 @@ import {
   ListTree,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { artifactLocalName } from "@/lib/artifact-name";
+import { actionLabel as actionLabelOf } from "@/lib/routine-language";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
 import { formatDuration } from "./CollapsedTraceSummary";
@@ -24,6 +24,8 @@ export type ActionStatus = "running" | "success" | "error" | "pending_approval" 
 export interface ActionNode {
   id: string;
   actionName: string;
+  /** The connected service whose tool it is. */
+  service?: string;
   status: ActionStatus;
   /** Wall-clock from `durationMs`. Null while still running. */
   durationMs: number | null;
@@ -155,7 +157,7 @@ function ActionTreeNode({
   const isOpen = expanded.has(node.id);
   const fullyExpanded = isFullyExpanded(node, expanded);
   const meta = STATUS_META[node.status];
-  const actionLabel = artifactLocalName(node.actionName);
+  const actionLabel = actionLabelOf(node);
 
   return (
     <li role="treeitem" aria-expanded={hasChildren ? isOpen : undefined}>

@@ -1,4 +1,5 @@
 import { isWidgetAppPath } from "@rome-os/app-runtime";
+import { Effect } from "effect";
 import { type Context, Hono } from "hono";
 import { currentChatOwner, currentSessionActor, memberEmail } from "../../access/session-actor.js";
 import { isRetiredSuggestionCard, retiredCardText } from "../../concierge/connection-intros.js";
@@ -7,16 +8,17 @@ import { privateOwnerOf } from "../../webchat/privacy.js";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
-import { deviceConnectPath } from "../../connections/connect-card.js";
+import { deviceConnectPath } from "../../device-abilities/connect-card.js";
 import {
   COMMIT_CREDIT_CARD_ID,
   type CommitCreditCardPort,
   LINKED_ANSWER,
+  NEVER_ANSWER,
   NOT_THIS_TIME_ANSWER,
 } from "../../commit-credit/card.js";
 import type { SetupStartOutcome } from "../../connections/index.js";
-import { ASKING_DEVICE_HEADER, createLiveRoutes } from "../../connections/device/live-route.js";
-import type { DeviceConnection } from "../../connections/device/repository.js";
+import { ASKING_DEVICE_HEADER } from "../../apps/actions/asking-device.js";
+import type { Devices } from "../../devices/devices.js";
 import { DECLINED_LOCATION, sharedLocationAnswer } from "../../webchat/location-card.js";
 import {
   DECLINE_LOCATION_EVENT,
@@ -29,12 +31,23 @@ import {
  *  widget open. A Response is sent as it is, such as a refusal. */
 type CoreReply = { answer: unknown } | { open: string } | { ok: true } | Response;
 
+/** A refusal as a Response. `Response.json()` cannot make it: Rome's web server
+ *  replaces the global `Response`, and what `Response.json()` returns then
+ *  fails `instanceof Response`, by which the callers here tell a refusal. */
+export function refusal(body: { error: string }, init: { status: number }): Response {
+  return new Response(JSON.stringify(body), {
+    ...init,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 /** What a core handler may read while it decides. */
 interface CoreIo {
   /** The connections, as `GET /api/connections` lists them to the caller. */
   connections(): Promise<ConnectionStatus[]>;
-  /** The device connections, as `GET /api/device-connections` lists them to the caller. */
-  deviceConnections(): Promise<DeviceConnection[]>;
+  /** Whether the ability is on: on the device the card was raised for, else on
+   *  any device. */
+  abilityIsOn(ability: string): boolean;
   /** The origin the caller reached Rome at, for turning a path into a link. */
   origin: string;
   /** The props core stored with the widget, which a client cannot change. */
@@ -52,7 +65,7 @@ interface CoreIo {
    *  origin, which the phone apps and the Mac app, whose links open in the
    *  system browser, never do. */
   fromBrowser: boolean;
-  /** What the card that asks before a member's first commit reads. */
+  /** What the card that asks before a member's commit reads. */
   commitCredit?: CommitCreditCardPort;
 }
 
@@ -82,29 +95,6 @@ interface ConnectionStatus {
 }
 
 /**
- * Whether a device connection of `kind` works, and its title, by the live
- * route's own choice (connections/device/live-route.ts) over the connections
- * `GET /api/device-connections` lists to the caller: a card raised for the
- * device the guardian asked from (`props.deviceId`) reads that device alone,
- * and one raised for no device skips devices silent for 7 days. So the card
- * and the read after it agree.
- */
-async function deviceKindState(kind: string, io: CoreIo) {
-  const deviceId = typeof io.props.deviceId === "string" ? io.props.deviceId : undefined;
-  const rows = await io.deviceConnections();
-  const pointer = createLiveRoutes({ list: () => rows }).forKind(kind, {
-    askingDeviceId: deviceId,
-  });
-  return {
-    working: pointer.state === "working",
-    label:
-      (pointer.state !== "not_connected" ? pointer.title : undefined) ??
-      rows.find((c) => c.capability === kind)?.title ??
-      kind,
-  };
-}
-
-/**
  * The setup the Connections page's button starts for a kind that does not
  * work: Reconnect on a broken connection, which starts afresh, else Connect on
  * the kind, or on the one connection it lists. Null when no listing names a grant.
@@ -129,7 +119,7 @@ function setupTarget(ofKind: readonly ConnectionStatus[]): SetupStartRequest | n
  * connection is working; its
  * Check answers once the connection is working; its Dismiss declines. For a
  * device kind, Connect opens the device's page, which the device's own app
- * turns into its flow, and Check reads the device connections. Core
+ * turns into its flow, and Check asks whether the ability is on. Core
  * turns the answer into what the agent reads when the turn starts.
  */
 const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
@@ -141,8 +131,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     connect: async (context, io) => {
       const kind = String(io.props.kind ?? context.kind ?? "");
       if (io.props.device === true) {
-        const device = await deviceKindState(kind, io);
-        if (device.working) return { answer: { kind, status: "connected" } };
+        if (io.abilityIsOn(kind)) return { answer: { kind, status: "connected" } };
         return { open: deviceConnectPath(kind) };
       }
       const ofKind = (await io.connections()).filter((c) => c.connectionKind === kind);
@@ -155,30 +144,27 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
         const reason =
           ofKind.find((c) => c.connect?.unavailableReason)?.connect?.unavailableReason ??
           `${kind} can't be connected from the chat on this instance.`;
-        return Response.json({ error: reason }, { status: 409 });
+        return refusal({ error: reason }, { status: 409 });
       }
       // Shopify asks which store on its own install page, which the
       // Connections page's Connect opens too.
       if (kind === "shopify") return { open: connect.url };
       if (!io.sameOrigin) {
-        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+        return refusal({ error: "Cross-site requests are not allowed." }, { status: 403 });
       }
       const target = setupTarget(ofKind);
       if (!target) {
-        return Response.json(
-          { error: `Connect ${kind} in Settings › Connections.` },
-          { status: 409 },
-        );
+        return refusal({ error: `Connect ${kind} in Settings › Connections.` }, { status: 409 });
       }
       const outcome = await io.startSetup(target);
       if (outcome.status === "refused") {
-        return Response.json({ error: outcome.error }, { status: outcome.code });
+        return refusal({ error: outcome.error }, { status: outcome.code });
       }
       const { state } = outcome.started;
       if (state.status === "awaiting-redirect") return { open: state.url };
       if (state.status === "done") return { answer: { kind, status: "connected" } };
       const label = ofKind[0]?.kindLabel ?? kind;
-      return Response.json(
+      return refusal(
         {
           error:
             state.status === "failed"
@@ -191,11 +177,11 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     check: async (context, io) => {
       const kind = String(io.props.kind ?? context.kind ?? "");
       if (io.props.device === true) {
-        const device = await deviceKindState(kind, io);
-        if (device.working) return { answer: { kind, status: "connected" } };
-        return Response.json(
+        if (io.abilityIsOn(kind)) return { answer: { kind, status: "connected" } };
+        const label = typeof io.props.label === "string" ? io.props.label : kind;
+        return refusal(
           {
-            error: `${device.label} isn't connected yet. Connect it on your device, then try again.`,
+            error: `${label} isn't connected yet. Connect it on your device, then try again.`,
           },
           { status: 409 },
         );
@@ -206,7 +192,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       }
       // Pressed before the authorization landed: say so, so the press shows.
       const label = connections[0]?.kindLabel ?? kind;
-      return Response.json(
+      return refusal(
         { error: `${label} isn't connected yet. Finish authorizing, then try again.` },
         { status: 409 },
       );
@@ -214,14 +200,17 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
     dismiss: async (context) => ({ answer: { kind: context.kind, dismissed: true } }),
   },
   // Link GitHub opens the page Settings → Team opens; the member's return
-  // from it sends `check` for them (commit-credit/wiring.ts).
+  // from it sends `check` for them (commit-credit/wiring.ts). Not this time
+  // and Never answer without a link; Never also records it.
   [COMMIT_CREDIT_CARD_ID]: {
     connect: async (_context, io) => {
       if (!io.sameOrigin) {
-        return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+        return refusal({ error: "Cross-site requests are not allowed." }, { status: 403 });
       }
       const asked = await askedMember(io);
       if (asked instanceof Response) return asked;
+      // Linked already, as on a press after a restart lost the wait.
+      if (await asked.port.linked(asked.personId)) return { answer: LINKED_ANSWER };
       // A phone app or the Mac app opens links in the system browser, where
       // GitHub's return would find no Rome session: Settings → Team there
       // signs them in, and the link they make there answers this card.
@@ -232,43 +221,43 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
       const started = await asked.port.start(asked.personId, io.widgetId);
       if ("url" in started) return { open: started.url };
       if ("linked" in started) return { answer: LINKED_ANSWER };
-      return Response.json({ error: started.error }, { status: started.status });
+      return refusal({ error: started.error }, { status: started.status });
     },
     check: async (_context, io) => {
       const asked = await askedMember(io);
       if (asked instanceof Response) return asked;
       if (await asked.port.linked(asked.personId)) return { answer: LINKED_ANSWER };
-      return Response.json(
+      return refusal(
         { error: "Your GitHub account isn't linked yet. Finish on GitHub, then try again." },
         { status: 409 },
       );
     },
     dismiss: async (_context, io) => {
-      const asked = await askedMember(io);
+      const asked = await unlinkedMember(io);
       if (asked instanceof Response) return asked;
-      // Git names a linked member whatever this card says.
-      if (await asked.port.linked(asked.personId)) {
-        return Response.json(
-          {
-            error:
-              "Your GitHub account is linked, so commits carry your name. Press I've linked it to go on, or change it in Settings → Team.",
-          },
-          { status: 409 },
-        );
-      }
       return { answer: NOT_THIS_TIME_ANSWER };
+    },
+    never: async (_context, io) => {
+      // Never is kept, as Settings → Team's switch is.
+      if (!io.sameOrigin) {
+        return refusal({ error: "Cross-site requests are not allowed." }, { status: 403 });
+      }
+      const asked = await unlinkedMember(io);
+      if (asked instanceof Response) return asked;
+      await asked.port.decline(asked.personId);
+      return { answer: NEVER_ANSWER };
     },
   },
   // Share carries the position the client read from the device; Not now declines.
   [LOCATION_CARD_ID]: {
     [SHARE_LOCATION_EVENT]: async (context, io) => {
       const shared = sharedLocationAnswer(context);
-      if (!shared) return Response.json({ error: "No location was sent." }, { status: 400 });
+      if (!shared) return refusal({ error: "No location was sent." }, { status: 400 });
       // Only a press shares. A client built when cards could share by
       // themselves may still send one; it records nothing, and the client
       // shows Share and Not now.
       if (context.auto === true) {
-        return Response.json({ error: "Only a press shares a location." }, { status: 409 });
+        return refusal({ error: "Only a press shares a location." }, { status: 409 });
       }
       // A share is the location of whoever pressed it.
       const email = await io.memberEmail();
@@ -285,15 +274,32 @@ async function askedMember(
 ): Promise<{ port: CommitCreditCardPort; personId: string } | Response> {
   const personId = typeof io.props.personId === "string" ? io.props.personId : "";
   if (!io.commitCredit) {
-    return Response.json({ error: "Link GitHub in Settings → Team." }, { status: 409 });
+    return refusal({ error: "Link GitHub in Settings → Team." }, { status: 409 });
   }
   if (!personId || (await io.commitCredit.presser()) !== personId) {
-    return Response.json(
-      { error: "Only the person this card asks can answer it." },
-      { status: 403 },
-    );
+    return refusal({ error: "Only the person this card asks can answer it." }, { status: 403 });
   }
   return { port: io.commitCredit, personId };
+}
+
+/** The member a commit-credit card asks, when they pressed it themselves and
+ *  have not linked their account: git names a linked member whatever the
+ *  card says. */
+async function unlinkedMember(
+  io: CoreIo,
+): Promise<{ port: CommitCreditCardPort; personId: string } | Response> {
+  const asked = await askedMember(io);
+  if (asked instanceof Response) return asked;
+  if (await asked.port.linked(asked.personId)) {
+    return refusal(
+      {
+        error:
+          "Your GitHub account is linked, so commits carry your name. Press Link GitHub to go on, or change it in Settings → Team.",
+      },
+      { status: 409 },
+    );
+  }
+  return asked;
 }
 
 /** Set on the env of a turn the widget route starts, which a client cannot
@@ -319,10 +325,12 @@ function vetLink(link: unknown, origin: string): string | undefined {
 /** The names a question card stored before its events were its own. */
 /**
  * Events a core card takes with no button for them: a device's connect card
- * gets `check` from the device's app once its flow ends.
+ * gets `check` from the device's app once its flow ends, and the commit-credit
+ * card gets it from Rome once the member is back from GitHub.
  */
 const CORE_UNSHOWN_EVENTS: Record<string, readonly string[]> = {
   "connect-card": ["check"],
+  [COMMIT_CREDIT_CARD_ID]: ["check"],
 };
 
 const STORED_EVENT_NAMES: Record<string, string> = {
@@ -358,6 +366,8 @@ export interface WidgetEventDeps {
   /** Starts a connection's setup: the operation behind the Connections page's
    *  Connect. Absent, the connect card's Connect starts none and says so. */
   startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
+  /** Which abilities are on, for a device's connect card. Absent, none is. */
+  devices?: Pick<Devices, "tools">;
   /** The guardian's language, which a refusal is written in. */
   language?: () => Promise<string | null>;
   /**
@@ -365,7 +375,7 @@ export interface WidgetEventDeps {
    * answering the chat, or the refusal to send. Absent, a visitor answers no card.
    */
   admitVisitor?: (appId: string) => Promise<{ chatId: string } | Response>;
-  /** What the card that asks before a member's first commit reads. Absent,
+  /** What the card that asks before a member's commit reads. Absent,
    *  its Link GitHub points to Settings → Team. */
   commitCredit?: CommitCreditCardPort;
 }
@@ -508,15 +518,14 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
           } | null;
           return res.ok ? (listed?.connections ?? []) : [];
         },
-        deviceConnections: async () => {
-          const res = await deps.forward(
-            new Request(new URL("/api/device-connections", c.req.url), { headers }),
-            c.env,
+        abilityIsOn: (ability) => {
+          const { deviceId } = widget.props;
+          return Effect.runSync(deps.devices?.tools() ?? Effect.succeed([])).some(
+            (tool) =>
+              tool.ability === ability &&
+              (typeof deviceId !== "string" ||
+                tool.devices.some(({ device }) => device === deviceId)),
           );
-          const listed = (await res.json().catch(() => null)) as {
-            connections?: DeviceConnection[];
-          } | null;
-          return res.ok ? (listed?.connections ?? []) : [];
         },
       });
       if (reply instanceof Response) return reply;
@@ -604,7 +613,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     // Two clients can press the same card at once: the first answer wins,
     // and the other is refused until the chat has stored the first.
     if (answering.has(widgetId)) {
-      return Response.json({ error: "This card was already answered" }, { status: 400 });
+      return refusal({ error: "This card was already answered" }, { status: 400 });
     }
     answering.add(widgetId);
     const turn = isObject(turnFields) ? turnFields : {};

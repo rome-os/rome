@@ -14,7 +14,7 @@ import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
-import { parseFollowRules, readFollowing, settingOfItem } from "./follow-settings.js";
+import { readFollowing, settingOfItem } from "./follow-settings.js";
 import { type BriefMailDeps, briefMailSettled } from "./brief-mail.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
@@ -40,6 +40,41 @@ export interface BriefInstallDeps {
   stoppedChats?: BriefSourceDeps["stoppedChats"];
 }
 
+/** The digest times an earlier build kept with the guardian's following rules, if any. */
+function storedDigestTimes(stored: unknown): string[] | undefined {
+  const times = (stored as { digestTimes?: unknown } | null)?.digestTimes;
+  return Array.isArray(times) &&
+    times.length > 0 &&
+    times.every((time) => typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+    ? times
+    : undefined;
+}
+
+/**
+ * What an owner reads once briefs replaced their digest: the times briefs run
+ * at, none while paused, and `changed`, the new times when the old did not fit.
+ */
+function briefsReplacedDigest(
+  language: string | null | undefined,
+  times: readonly string[],
+  changed: readonly string[] | null,
+): string {
+  if (language?.startsWith("zh")) {
+    const schedule = times.length
+      ? changed
+        ? `简报每天最多早上、晚上各一次，早上那次固定有，和你原来的汇总时间对不上，所以时间改成了每天 ${times.join("、")}。只说要紧的，无事不发。`
+        : `仍按你的设置在 ${times.join("、")} 运行，只说要紧的，无事不发。`
+      : `简报保持暂停。${changed ? `原来的汇总时间对不上，以后打开会在每天 ${changed.join("、")} 运行。` : ""}`;
+    return `邮件汇总已换成跨来源简报。${schedule}邮件的即时提醒和汇总偏好不变。${changed ? "想换时间或暂停简报，跟我说一声就行。" : "你可以随时说暂停简报。"}`;
+  }
+  const schedule = times.length
+    ? changed
+      ? `A brief comes at most once in the morning and once in the evening, and always in the morning. Your old digest times did not fit that, so briefs now run daily at ${times.join(" and ")}, with only what matters and silence when nothing is worth saying.`
+      : `Your schedule stays ${times.join(" and ")}, with only what matters and silence when nothing is worth saying.`
+    : `Your briefs remain paused.${changed ? ` Your old digest times did not fit, so once you turn briefs on they run daily at ${changed.join(" and ")}.` : ""}`;
+  return `Mail digests are now cross-source briefs. ${schedule} Your immediate-mail and summary preferences are unchanged. ${changed ? "Tell me to change the times or pause briefs." : "Say pause briefs to stop them."}`;
+}
+
 /** Installs only proactive briefs. Dream and a shared external-data layer are outside this feature. */
 export async function prepareConciergeBriefs(
   service: ConciergeService,
@@ -55,14 +90,13 @@ export async function prepareConciergeBriefs(
     timezone: deps.timezone,
   });
   // Everyone else, admins included, gets a routine when they turn briefs on.
-  // Owners of legacy digests are found by prepare itself.
+  // Owners of the digests that briefs replace are found by prepare itself.
   const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
   // A past question can be the only record of a pause. It is not a request to resume.
   const askedAboutPause = Boolean(await deps.settings.get("conciergeBriefPauseAsked:guardian"));
-  const { digestTimes } = parseFollowRules(await deps.settings.get("conciergeFollowing"));
   const migration = await schedules.prepare(
     [{ owner: "guardian", existing: migratedDigest || askedAboutPause }],
-    digestTimes,
+    storedDigestTimes(await deps.settings.get("conciergeFollowing")),
   );
   const canPublish = async (context: BriefContext): Promise<boolean> => {
     const quietUntil = await service.following.quietUntil(Date.now(), context.owner);
@@ -276,10 +310,9 @@ export async function prepareConciergeBriefs(
       await schedules.apply();
       const state = await schedules.state();
       if (!state) return;
+      await deps.mail.expireBriefItems(new Date(Date.now() - 14 * 86400000));
       for (const owner of Object.keys(state.owners)) {
         await sweepHeld(owner);
-        if (state.owners[owner]?.phase !== "legacy")
-          await deps.mail.expireBriefItems(owner, new Date(Date.now() - 14 * 86400000));
         await runtime.reconcile(
           localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
         );
@@ -293,9 +326,11 @@ export async function prepareConciergeBriefs(
         const times =
           row?.enabled && trigger ? (dailyClockTimes(trigger.rrule, trigger.localTime) ?? []) : [];
         const language = await service.language().catch(() => null);
-        const text = language?.startsWith("zh")
-          ? `邮件汇总已换成跨来源简报。${times.length ? `仍按你的设置在 ${times.join("、")} 运行，只说要紧的，无事不发。` : "简报保持暂停。"}邮件的即时提醒和汇总偏好不变。你可以随时说暂停简报。`
-          : `Mail digests are now cross-source briefs. ${times.length ? `Your schedule stays ${times.join(" and ")}, with only what matters and silence when nothing is worth saying.` : "Your briefs remain paused."} Your immediate-mail and summary preferences are unchanged. Say pause briefs to stop them.`;
+        const text = briefsReplacedDigest(
+          language,
+          times,
+          migration.timesChanged ? migration.times : null,
+        );
         await service.sayAsRome(
           await service.ensureChatId(owner),
           { type: "text", content: text },

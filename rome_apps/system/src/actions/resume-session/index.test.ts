@@ -152,6 +152,18 @@ describe("resume_session event wakeup prompt", () => {
     expect(prompt.endsWith("```")).toBe(true);
   });
 
+  it("says a wait on a retired event ended without the event", () => {
+    const prompt = buildResumePrompt({
+      text: "📨 Event arrived: Notion reply\n<defer_note>\nanswer Dana\n</defer_note>",
+      attachEvent: true,
+      __triggerPayload: { eventRetired: true, reason: "Rome no longer receives Notion events." },
+    });
+    expect(prompt.startsWith("🛑 Wait ended: Notion reply\n<defer_note>\nanswer Dana")).toBe(true);
+    expect(prompt).not.toContain("Event arrived");
+    expect(prompt).toContain("The event did not arrive");
+    expect(prompt).toContain("Rome no longer receives Notion events.");
+  });
+
   it("drops long text, deep nesting and extra entries from the summary", () => {
     const summary = summarizeEventPayload({
       body: "x".repeat(500),

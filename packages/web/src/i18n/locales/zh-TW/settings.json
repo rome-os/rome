@@ -159,6 +159,18 @@
         "all": "沒有符合「{{query}}」的服務。"
       }
     },
+    "addByUrl": {
+      "title": "用網址新增",
+      "connect": "用網址連線",
+      "label": "網址",
+      "help": "服務的幫助文件裡給出的 MCP 伺服器網址。",
+      "newLabel": "新網址（可選）",
+      "changeLabel": "新網址",
+      "change": "更換網址",
+      "changeOf": "更換{{name}}的網址",
+      "keep": "留空則繼續使用 {{host}} 上的現有網址。",
+      "signInAs": "登入時請選原來的帳號：{{account}}"
+    },
     "composioServices": {
       "more": "更多服務",
       "fewer": "收起"
@@ -346,6 +358,28 @@
         "cancelled": "已取消"
       },
       "forms": {
+        "added_service_sign_in": {
+          "instructions": "這個服務不登入也能用。想用到你自己帳號裡的內容，請登入。",
+          "fields": {
+            "sign_in": {
+              "label": "登入方式",
+              "options": {
+                "yes": "登入",
+                "no": "不登入，直接使用"
+              }
+            }
+          }
+        },
+        "added_service_name": {
+          "fields": {
+            "name": {
+              "label": "名稱"
+            },
+            "account": {
+              "label": "你登入的是哪個帳號？"
+            }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {
@@ -743,7 +777,7 @@
       "guardianLinked": "你的飛書帳號已繫結為守護者。"
     },
     "disconnectConfirmBodyAccess": "Rome 將無法再使用這個帳號。用到它的聊天、任務和關注都會停止，直到重新連線。",
-    "disconnectConfirmBodyMail": "Rome 將無法再讀取、傳送或關注這個電子郵件。Rome 從中收集的郵件會在這裡刪除，重新連線也不會恢復。郵件本身仍留在你的電子郵件裡。"
+    "disconnectConfirmBodyMail": "Rome 將無法再讀取、傳送或關注這個電子郵件。郵件本身仍留在你的電子郵件裡。"
   },
   "favors": {
     "payingApprovalRequest": "正在支付核准請求",
@@ -830,10 +864,10 @@
       "connect": "在提交上署我的 GitHub 名字",
       "notConnected": "Rome 替你做的提交目前署名為 Rome",
       "declined": "提交上不署你的名字",
-      "decline": "不署我的名字",
+      "never": "以後都不署我的名字",
       "disconnect": "不再在提交上署我的 GitHub 名字",
       "disconnectTitle": "不再在提交上署你的 GitHub 名字？",
-      "disconnectBody": "之後 Rome 替你做的提交將署名為 Rome，已經做好的提交仍保留你的名字。之後可以重新連線 GitHub。",
+      "disconnectBody": "之後 Rome 替你做的提交將署名為 Rome，下次提交前會再問你。已經做好的提交仍保留你的名字。",
       "connectFailed": "無法開啟 GitHub，請重試。",
       "declineFailed": "沒能儲存，請重試。",
       "linked": "Rome 替你做的提交現在會署你的 GitHub 名字。",

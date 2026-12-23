@@ -4,7 +4,11 @@ import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.
 import type { ScheduleTrigger } from "../routines/types.js";
 import type { RoutineEngine } from "../routines/engine.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
-import { BRIEF_KEY_PREFIX, HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
+import {
+  BRIEF_KEY_PREFIX,
+  HELD_BRIEF_KEY_PREFIX,
+  OLD_DIGEST_KEY_PREFIX,
+} from "../routines/synced-routine-key.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -15,10 +19,21 @@ const prefix = (owner: string) =>
   `${BRIEF_KEY_PREFIX}${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}`;
 export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening"): string =>
   `${prefix(owner)}daily`;
+/** An old digest routine. Its key alone proves nothing, since a caller may give any routine that prefix. */
+const isOldDigest = (row: { key?: string | null; actionName: string }): boolean =>
+  row.actionName === "core:concierge_digest" && !!row.key?.startsWith(OLD_DIGEST_KEY_PREFIX);
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
 function canResumeBriefTimes(times: readonly string[]): boolean {
   return times.filter((time) => time < "12:00").length === 1 && times.length <= 2;
+}
+
+/** The brief times nearest to `times`: the first of the morning, always one, and the last after noon. */
+function fitBriefTimes(times: readonly string[]): string[] {
+  const sorted = [...times].sort();
+  const morning = sorted.find((time) => time < "12:00") ?? DEFAULT_TIMES[0]!;
+  const evening = sorted.filter((time) => time >= "12:00").at(-1);
+  return evening ? [morning, evening] : [morning];
 }
 
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
@@ -33,10 +48,20 @@ function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
   }
 }
 
+/** Whether a rule fires every day: nothing in it but its clock times. */
+const everyDay = (rrule = ""): boolean =>
+  rrule
+    .toUpperCase()
+    .replace(/^RRULE:/, "")
+    .split(";")
+    .every((field) => /^(FREQ=DAILY|INTERVAL=1|(BYHOUR|BYMINUTE|BYSETPOS)=.*)$/.test(field));
+
 type OldRoutine = { id: string; key: string; enabled: boolean; trigger: unknown };
 interface OwnerMigration {
-  phase: "planned" | "active" | "legacy";
+  phase: "planned" | "active";
   times: string[];
+  /** The digest this replaced ran on a schedule that briefs do not have, so `times` differ from it. */
+  timesChanged?: true;
   enabled: boolean;
   ownerZone: string;
   pausedByOwner?: boolean;
@@ -67,8 +92,8 @@ export interface BriefScheduleDeps {
 }
 
 /**
- * Saves consent before Following can synchronize legacy digests. One routine owns both fires.
- * Only the guardian and the owners of legacy digests get a routine at boot; anyone else gets
+ * Turns the digest routines of earlier builds into daily briefs. One routine owns both fires.
+ * Only the guardian and the owners of such digests get a routine at boot; anyone else gets
  * one when they turn briefs on.
  */
 export class ConciergeBriefSchedules {
@@ -112,32 +137,43 @@ export class ConciergeBriefSchedules {
       old,
     };
     if (!rows.length) return base;
-    const triggers = rows.map((row) => row.trigger as ScheduleTrigger);
-    if (
-      triggers.some((t) => t.type !== "schedule" || t.date || t.rrule !== "FREQ=DAILY") ||
-      triggers.some((t) => t.tzid !== triggers[0]!.tzid || t.tzMode !== triggers[0]!.tzMode)
-    )
-      return { ...base, phase: "legacy" };
-    const enabled = rows.filter((row) => row.enabled);
-    // A previously disabled occurrence is not reopened by merging its pause switch.
-    const selected = enabled.length ? enabled : rows;
-    if (
-      rows.length > 2 ||
-      selected.length > 2 ||
-      new Set(selected.map((row) => (row.trigger as ScheduleTrigger).localTime < "12:00")).size !==
-        selected.length ||
-      (enabled.length &&
-        rows.some((row) => row.actionName !== BRIEF_ACTION) &&
-        selected.every((row) => (row.trigger as ScheduleTrigger).localTime >= "12:00"))
-    )
-      return { ...base, phase: "legacy" };
+    // A row that runs at no time of day says nothing about when briefs should run, so none start.
+    const scheduled = rows.filter((row) => (row.trigger as ScheduleTrigger).type === "schedule");
+    if (!scheduled.length) return { ...base, enabled: false };
+    // Only the enabled rows count, or all of them when every one is paused.
+    const enabled = scheduled.filter((row) => row.enabled);
+    const counted = enabled.length ? enabled : scheduled;
+    const before = [
+      ...new Set(
+        counted.flatMap(
+          (row) =>
+            briefRoutineTimes(row) ?? [(row.trigger as ScheduleTrigger).localTime.padStart(5, "0")],
+        ),
+      ),
+    ].sort();
+    const times = fitBriefTimes(before);
+    // Rows of one zone keep it; rows of several fall back to the owner's own.
+    const { tzid, tzMode } = counted[0]!.trigger as ScheduleTrigger;
+    const oneZone = counted.every((row) => {
+      const trigger = row.trigger as ScheduleTrigger;
+      return trigger.tzid === tzid && trigger.tzMode === tzMode;
+    });
+    const same =
+      oneZone &&
+      counted.every((row) => everyDay((row.trigger as ScheduleTrigger).rrule)) &&
+      times.join() === before.join();
     return {
       ...base,
-      times: [...new Set(selected.map((row) => (row.trigger as ScheduleTrigger).localTime))].sort(),
+      times,
+      ...(same ? {} : { timesChanged: true as const }),
       enabled: enabled.length > 0,
-      trigger: triggers[0],
-      pinned:
-        triggers[0]!.tzMode === "fixed" && (owner === "guardian" || triggers[0]!.tzid !== zone),
+      ...(oneZone
+        ? {
+            trigger: { type: "schedule" as const, tzid, tzMode, ...dailyRuleForTimes(times) },
+            // Rome set a visitor's zone itself, so one that differs is only out of date.
+            pinned: tzMode === "fixed" && owner === "guardian",
+          }
+        : {}),
     };
   }
   async prepare(
@@ -181,7 +217,7 @@ export class ConciergeBriefSchedules {
       }
       const grouped = new Map<string, RoutineRow[]>();
       for (const row of rows) {
-        if (!row.key?.startsWith("concierge-digest:")) continue;
+        if (!isOldDigest(row)) continue;
         const owner = await this.ownerOf(row);
         if (owner) grouped.set(owner, [...(grouped.get(owner) ?? []), row]);
       }
@@ -189,6 +225,12 @@ export class ConciergeBriefSchedules {
         state.unusedBriefsRemoved = await this.removeUnusedBriefs(state, rows);
       const known = new Map(owners.map((item) => [item.owner, item.existing]));
       for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
+      // Earlier builds left an owner on their digest when its times fit no brief. Plan them anew.
+      for (const [owner, { phase }] of Object.entries(state.owners)) {
+        if ((phase as string) !== "legacy") continue;
+        delete state.owners[owner];
+        if (owner === "guardian" || grouped.has(owner)) known.set(owner, true);
+      }
       for (const [owner, existing] of known) {
         if (state.owners[owner]) continue;
         const plan = await this.plan(owner, existing, grouped.get(owner) ?? []);
@@ -205,7 +247,7 @@ export class ConciergeBriefSchedules {
           guardianDigestTimes.join() !== DEFAULT_TIMES.join()
         ) {
           // Removing the last follow deletes its digest routines but keeps the chosen times.
-          plan.times = guardianDigestTimes;
+          plan.times = fitBriefTimes(guardianDigestTimes);
           plan.enabled = false;
         }
         state.owners[owner] = plan;
@@ -217,7 +259,7 @@ export class ConciergeBriefSchedules {
   /**
    * Boot once made a paused routine for every owner with a chat, and a follow
    * made one for its owner. Removes those that turning briefs on would make
-   * again as they are: paused, never run, no legacy digest behind them, the
+   * again as they are: paused, never run, no digest behind them, the
    * default times. Answers whether every one of them is gone.
    */
   private async removeUnusedBriefs(
@@ -251,7 +293,6 @@ export class ConciergeBriefSchedules {
   }
   private async applyState(state: BriefScheduleState): Promise<void> {
     for (const [owner, migration] of Object.entries(state.owners)) {
-      if (migration.phase === "legacy") continue;
       if (migration.phase === "planned") {
         const rule = dailyRuleForTimes(migration.times);
         const key = briefRoutineKey(owner);
@@ -298,6 +339,13 @@ export class ConciergeBriefSchedules {
       const state = await this.state();
       if (!state) throw new Error("Brief migration must be prepared first");
       await this.applyState(state);
+      // What is left has no owner Rome can find, or a run that outlived the last boot.
+      for (const row of await this.deps.routines.findAll()) {
+        if (!isOldDigest(row)) continue;
+        await this.deps.engine.deactivate(row.id);
+        await this.deps.routines.update(row.id, { enabled: false });
+        await this.deps.routines.deleteIfNoActiveRuns(row.id);
+      }
     });
   }
   async configure(
@@ -313,11 +361,7 @@ export class ConciergeBriefSchedules {
         );
     }
     // A pause or time change alone must not create a missing routine.
-    if (
-      enabled !== true &&
-      (await this.state())?.owners[owner]?.phase !== "legacy" &&
-      !(await this.deps.routines.findByKey(briefRoutineKey(owner)))
-    ) {
+    if (enabled !== true && !(await this.deps.routines.findByKey(briefRoutineKey(owner)))) {
       if (times)
         throw new Error(
           "Briefs are off for this person. To set their times, turn them on: pass enabled: true with the times.",
@@ -328,18 +372,6 @@ export class ConciergeBriefSchedules {
     return this.serial(async () => {
       const state = (await this.state())!;
       const migration = state.owners[owner]!;
-      if (migration.phase === "legacy") {
-        if (enabled !== false || times)
-          throw new Error("This legacy frequency or timezone needs an explicit migration choice");
-        for (const old of migration.old) {
-          await this.deps.engine.deactivate(old.id);
-          await this.deps.routines.update(old.id, { enabled: false });
-          old.enabled = false;
-        }
-        migration.pausedByOwner = true;
-        await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
-        return { enabled: false, times: [] };
-      }
       let row = await this.deps.routines.findByKey(briefRoutineKey(owner));
       if (!row) {
         migration.phase = "planned";
@@ -351,13 +383,15 @@ export class ConciergeBriefSchedules {
       if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
       const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
-      const nextTimes = times ?? dailyClockTimes(trigger.rrule!, trigger.localTime)!;
-      if (nextEnabled && !canResumeBriefTimes(nextTimes))
-        throw new Error("Choose one morning occurrence and at most one evening occurrence");
+      const savedTimes = dailyClockTimes(trigger.rrule!, trigger.localTime)!;
+      // An earlier build could leave a paused brief at times that no brief runs at.
+      const nextTimes = times ?? (nextEnabled ? fitBriefTimes(savedTimes) : savedTimes);
       await this.deps.engine.deactivate(row.id);
       await this.deps.routines.update(row.id, {
         enabled: nextEnabled,
-        ...(times ? { trigger: { ...trigger, ...dailyRuleForTimes(times) } } : {}),
+        ...(nextTimes.join() === savedTimes.join()
+          ? {}
+          : { trigger: { ...trigger, ...dailyRuleForTimes(nextTimes) } }),
       });
       const updated = (await this.deps.routines.findById(row.id))!;
       if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
@@ -393,7 +427,7 @@ export class ConciergeBriefSchedules {
           continue;
         const trigger = row.trigger as ScheduleTrigger;
         if (trigger.tzMode !== "fixed" || trigger.tzid !== migration.ownerZone) continue;
-        // Legacy explicitly pinned schedules never follow the owner's travelling timezone.
+        // An explicitly pinned schedule never follows the owner's travelling timezone.
         if (row.key === briefRoutineKey(owner) && migration.pinned) continue;
         const resumeAt = (row.args as { resumeAt?: number }).resumeAt;
         const clock = resumeAt ? wallClock(resumeAt, zone) : null;
@@ -416,29 +450,4 @@ export class ConciergeBriefSchedules {
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
     });
   }
-}
-
-/** Legacy synchronization cannot replace the saved consent snapshots. */
-export function managedBriefOwners(state: unknown): {
-  installed: boolean;
-  owners: Set<string>;
-  legacyOwners: Set<string>;
-  oldKeys: Set<string>;
-} {
-  const parsed = state as (Omit<BriefScheduleState, "version"> & { version: number }) | null;
-  const owners = new Set<string>();
-  const legacyOwners = new Set<string>();
-  const oldKeys = new Set<string>();
-  if (parsed?.version === 1 || parsed?.version === 2)
-    for (const [owner, migration] of Object.entries(parsed.owners)) {
-      if (migration.phase === "legacy") legacyOwners.add(owner);
-      else owners.add(owner);
-      for (const old of migration.old) oldKeys.add(old.key);
-    }
-  return {
-    installed: parsed?.version === 1 || parsed?.version === 2,
-    owners,
-    legacyOwners,
-    oldKeys,
-  };
 }

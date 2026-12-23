@@ -80,6 +80,26 @@ const routines: Routine[] = [
     lastRun: { status: "success", firedAt: fromNow(-2 * DAY) },
   },
   {
+    // Runs on one of the guardian's devices, so `account` is the device's id.
+    id: "routine-focus",
+    name: "Block focus time",
+    enabled: true,
+    trigger: {
+      type: "schedule",
+      tzid: "America/Los_Angeles",
+      tzMode: "floating",
+      localTime: "08:30",
+      rrule: "FREQ=WEEKLY;BYDAY=MO",
+    },
+    actionName: "device:calendar_create_event",
+    account: "iphone-a",
+    args: { title: "Focus time", durationMinutes: 90 },
+    createdAt: fromNow(-9 * DAY),
+    lastFiredAt: fromNow(-2 * DAY),
+    nextRunAt: fromNow(5 * DAY),
+    lastRun: { status: "success", firedAt: fromNow(-2 * DAY) },
+  },
+  {
     // A schedule pinned to a zone the browser is unlikely to be in, so the
     // sentence appends its tzid rather than showing a local-looking time that
     // is actually anchored elsewhere.

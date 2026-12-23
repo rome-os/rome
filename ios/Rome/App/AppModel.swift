@@ -190,6 +190,9 @@ final class Workspace {
     /// main Chat's is `conciergeChatID`); a chat takes its own once its draft
     /// is restored, and clears it.
     var composerPrefills: [String: String] = [:]
+    /// What another app shared, for the composer of the chat picked for it, by
+    /// the same keys; the chat takes it once its draft is restored.
+    var composerShares: [String: IncomingShare] = [:]
     /// Comments for chats' composers, by chat id, as Ask Rome in an app hands
     /// them to the app's app main chat; a chat takes its own once its draft
     /// is restored, and clears them.
@@ -476,6 +479,11 @@ final class Workspace {
             archivedTopics.rename(chatId, to: saved.name)
         }
         return saved
+    }
+
+    /// Renames a topic chat. Returns whether the server took it.
+    func renameTopic(_ chatId: String, to name: String) async -> Bool {
+        (try? await saveChatSettings(chatId, ChatSettingsUpdate(name: name))) != nil
     }
 
     /// Pins or unpins a topic chat atop the drawer's list. Returns whether the
@@ -985,6 +993,8 @@ final class AppModel {
     private(set) var widgetRequest: WidgetRequest?
     /// A widget link waiting for an instance to open.
     private var pendingLink: WidgetLink?
+    /// What another app shared, until the shell follows its link.
+    private var share: IncomingShare?
     /// The instance a waiting push or widget link is for, if any.
     private var pendingInstanceID: String? { pendingPush?.instanceId ?? pendingLink?.instanceId }
 
@@ -1701,6 +1711,7 @@ final class AppModel {
             leaveAccount()
             pendingPush = nil
             pendingLink = nil
+            share = nil
             widgetRequest = nil
             WidgetShelf.shared.clear()
             AppBadge.shared.clear()
@@ -2194,7 +2205,13 @@ final class AppModel {
     // MARK: Widget links
 
     /// A tap on the widget waits while no instance is open, as a push does.
-    func openFromWidget(_ link: WidgetLink) async {
+    /// So does a share: `inbox` holds what it brought.
+    func openFromWidget(_ link: WidgetLink, inbox: ShareInbox? = .shared) async {
+        if link == .share {
+            // Any app can open the link: with nothing shared it does nothing.
+            guard let share = inbox.flatMap(IncomingShare.init(from:)) else { return }
+            self.share = share
+        }
         // The tapped app shows, not the game over it.
         stackGame = nil
         pendingLink = link
@@ -2248,6 +2265,12 @@ final class AppModel {
         guard let request = widgetRequest, request.instanceId == instanceId else { return nil }
         widgetRequest = nil
         return request.link
+    }
+
+    /// The shell takes what was shared, once.
+    func takeShare() -> IncomingShare? {
+        defer { share = nil }
+        return share
     }
 
     /// The topic chat a push names, when this account has it; otherwise the

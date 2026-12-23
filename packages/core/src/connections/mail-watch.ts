@@ -6,12 +6,15 @@
 // in gmail/watch.ts and outlook/watch.ts. Contract: docs/architecture/mail-watch.md.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Effect } from "effect";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cloudBearer } from "../instance/instance-identity.js";
 import { createLogger } from "../logger.js";
 import { headerOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js";
+import type { CredentialRejected } from "./errors.js";
+import { exchange, type NotSent } from "./http-call.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Act } from "./types.js";
+import { NoAnswer } from "./service-adapter.js";
 
 const log = createLogger("mail-watch");
 
@@ -42,7 +45,7 @@ export interface MailWatchState<Position = unknown> {
   /** What the gateway signs its requests with. */
   secret: string;
   position: Position;
-  /** What the Actor needs to renew the watch at the service. */
+  /** What the account needs to renew the watch at the service. */
   subscription?: Record<string, string>;
 }
 
@@ -58,11 +61,80 @@ export interface MailChanges<Position> {
   position: Position;
 }
 
-/** One GET of the connection's Actor. */
+/** One GET of the account. */
 export type MailRead = (
   path: string,
   query?: Record<string, string | number>,
 ) => Promise<{ status: number; data: Record<string, unknown> }>;
+
+export interface MailWatchAsk {
+  gatewayUrl: string;
+  /** This instance's Rome Cloud token, which the gateway checks. */
+  instanceToken: string;
+  /** Where the gateway posts to, and what it signs its requests with. Absent,
+   *  the gateway only says whether it can watch the mailbox. */
+  deposit?: { url: string; secret: string };
+  /** What `renewal` kept of the watch before. */
+  kept?: Record<string, string>;
+}
+
+/** A refusal of the gateway or the service as it came, or what each says of the watch. */
+export type MailWatchStart =
+  | { ok: false; status: number; body: Record<string, unknown> | null }
+  | ({ ok: true; emailAddress: string } & Record<string, unknown>);
+
+/** What the watch needs of an open account. No tool: agents never see it. Only
+ *  Gmail and Outlook have one, until milestone 3 of rome-os/rome#4034 replaces
+ *  it with events. */
+export interface MailWatcher {
+  /** Has the service announce the account's new mail to the gateway. */
+  start(ask: MailWatchAsk): Effect.Effect<MailWatchStart, MailCallFailed>;
+  /** One GET of the account's mail, answered whatever its status. */
+  read(
+    path: string,
+    query?: Record<string, string | number>,
+  ): Effect.Effect<{ status: number; data: unknown }, MailCallFailed>;
+}
+export type MailCallFailed = CredentialRejected | NoAnswer | NotSent;
+
+/** A {@link MailWatcher} for callers outside Effect. */
+export type LiveMailWatcher = {
+  [Method in keyof MailWatcher]: (
+    ...args: Parameters<MailWatcher[Method]>
+  ) => Promise<Effect.Success<ReturnType<MailWatcher[Method]>>>;
+};
+
+/** Asks the gateway to watch the mailbox `userToken` opens. The token goes there
+ *  for one profile read and is never stored (rome-cloud docs/google-gateway.md
+ *  and docs/microsoft-gateway.md). It leaves Core nowhere else. */
+export const askMailGateway = (
+  { gatewayUrl, instanceToken, deposit }: MailWatchAsk,
+  userToken: string,
+): Effect.Effect<
+  { ok: boolean; status: number; body: Record<string, unknown> | null },
+  NoAnswer | NotSent
+> =>
+  exchange(
+    new URL("/v1/watch", gatewayUrl),
+    {
+      path: "/v1/watch",
+      method: "POST",
+      body: deposit
+        ? { depositUrl: deposit.url, depositSecret: deposit.secret, userToken }
+        : { userToken, dryRun: true },
+    },
+    {
+      defaults: { Authorization: `Bearer ${instanceToken}`, "Cache-Control": "no-store" },
+      timeoutMs: GATEWAY_TIMEOUT_MS,
+      redirect: "manual",
+    },
+  ).pipe(
+    Effect.map(({ status, data }) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      body: data !== null && typeof data === "object" ? (data as Record<string, unknown>) : null,
+    })),
+  );
 
 /** What a kind adds to the shared watch. */
 export interface MailWatchKind<Position> {
@@ -78,9 +150,9 @@ export interface MailWatchKind<Position> {
   granted(scopes: unknown): boolean;
   /** Where the mailbox's own address is read, and how. */
   profile: { path: string; address(data: unknown): string | null };
-  /** Where reading starts, from what the Act's `watch` answered. */
+  /** Where reading starts, from what `start` answered. */
   start(watched: Record<string, unknown>, now: number): Position;
-  /** What the Actor's next `watch` takes of this one. */
+  /** What the next `start` takes of this one. */
   renewal?(watched: Record<string, unknown>): Record<string, string>;
   /** What is new in the inbox since `position`, a page at a time. Throws when it cannot be read. */
   changes(read: MailRead, position: Position, now: number): AsyncIterable<MailChanges<Position>>;
@@ -130,7 +202,11 @@ class Refused extends Error {
 export const NO_RELAY =
   "This Rome has no relay mailbox, so outside events cannot reach it. Connect it to Rome Cloud, or fix Relay health in Settings.";
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** A `NoAnswer` has no words of its own: its cause says what went wrong. */
+const messageOf = (error: unknown): string => {
+  if (error instanceof NoAnswer) return error.cause ? messageOf(error.cause) : "no answer";
+  return error instanceof Error ? error.message : String(error);
+};
 
 function signedWith(secret: string, body: Uint8Array, signature: string | undefined): boolean {
   if (!signature || !/^[0-9a-f]{64}$/.test(signature)) return false;
@@ -204,36 +280,33 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
   };
 
   /** The connected mailbox. Throws a {@link Refused} when there is none to read. */
-  const connected = async (): Promise<{ connectionId: string; act: Act }> => {
+  const connected = async (): Promise<{ connectionId: string; mail: LiveMailWatcher }> => {
     const [connection, another] = deps.connections.find(kind).filter((c) => c.state() !== null);
     if (!connection) throw new Refused(`${code}_not_connected: ${label} is not connected.`, true);
-    const { id: connectionId, act } = connection;
-    if (another || connection.state() !== "working" || !act) throw broken();
+    const { id: connectionId } = connection;
+    const mail = connection.act?.watch;
+    if (another || connection.state() !== "working" || !mail) throw broken();
     if (!own.granted((await deps.connections.grantOf(connectionId))?.profile?.scopes))
       throw new Refused(
         `${code}_not_connected: ${label} is connected without read permission. Ask the guardian to reconnect ${label} to grant it.`,
       );
-    return { connectionId, act };
+    return { connectionId, mail };
   };
 
-  /** The Act's `watch`: the connection's token stays there. */
+  /** Starts the watch, or renews it, at the service and the gateway. */
   const callWatch = async (
-    act: Act,
-    input: Record<string, unknown>,
+    mail: LiveMailWatcher,
+    ask: Pick<MailWatchAsk, "deposit" | "kept">,
   ): Promise<Record<string, unknown> & { mailbox: string }> => {
     const instanceToken = await bearer();
     if (!instanceToken) throw unavailable("This Rome is not linked to Rome Cloud.");
-    const answer = (await act
-      .invoke({
-        operation: "watch",
-        input: { gatewayUrl: deps.gatewayUrl, instanceToken, ...input },
-      })
+    const watched = await mail
+      .start({ gatewayUrl: deps.gatewayUrl, instanceToken, ...ask })
       .catch((error: unknown) => {
         log.warn("mail watch failed", { kind, error: messageOf(error) });
         throw refusalOf(0, null);
-      })) as { ok: boolean; status?: number; body?: Record<string, unknown> | null };
-    if (!answer.ok) throw refusalOf(answer.status ?? 0, answer.body ?? null);
-    const watched = answer as Record<string, unknown>;
+      });
+    if (!watched.ok) throw refusalOf(watched.status, watched.body);
     return { ...watched, mailbox: String(watched[own.mailboxField]).toLowerCase() };
   };
 
@@ -262,13 +335,16 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
 
   /** Starts the watch, or renews it, with the address the relay mailbox has now. */
   const subscribe = async (): Promise<"created" | "existing"> => {
-    const { connectionId, act } = await connected();
+    const { connectionId, mail } = await connected();
     const depositUrl = await deps.endpointUrl();
     if (!depositUrl) throw new Refused(NO_RELAY);
     const before = stateOf();
     const depositSecret = before?.secret ?? randomBytes(32).toString("hex");
     const at = now();
-    const watched = await callWatch(act, { depositUrl, depositSecret, ...before?.subscription });
+    const watched = await callWatch(mail, {
+      deposit: { url: depositUrl, secret: depositSecret },
+      kept: before?.subscription,
+    });
     const { mailbox } = watched;
     if (before && before.mailbox !== mailbox) await stopAtGateway(before.mailbox);
     const same = before?.mailbox === mailbox && before.connectionId === connectionId;
@@ -286,15 +362,12 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
 
   /** Publishes what is new since the last read. Throws when it cannot be read. */
   const readNew = async (): Promise<void> => {
-    const { connectionId, act } = await connected();
+    const { connectionId, mail } = await connected();
     const state = stateOf();
     // A position means nothing to another connection, which may reach another mailbox.
     if (state?.connectionId !== connectionId) return;
     const read: MailRead = async (path, query) => {
-      const { status, data } = (await act.invoke({
-        operation: "read",
-        input: { path, ...(query ? { query } : {}) },
-      })) as { status: number; data: unknown };
+      const { status, data } = await mail.read(path, query);
       return { status, data: (data ?? {}) as Record<string, unknown> };
     };
     const { mailbox, emailAddress } = state;
@@ -339,14 +412,17 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     });
 
   let address: { connectionId: string; of: string } | undefined;
-  const accountOf = async ({ connectionId, act }: { connectionId: string; act: Act }) => {
+  const accountOf = async ({
+    connectionId,
+    mail,
+  }: {
+    connectionId: string;
+    mail: LiveMailWatcher;
+  }) => {
     const state = stateOf();
     if (state?.connectionId === connectionId) return state.emailAddress;
     if (address?.connectionId !== connectionId) {
-      const { data } = (await act.invoke({
-        operation: "read",
-        input: { path: own.profile.path },
-      })) as { data: unknown };
+      const { data } = await mail.read(own.profile.path);
       const of = own.profile.address(data);
       if (!of) throw new Error(`${label} did not say which mailbox is connected.`);
       address = { connectionId, of: of.toLowerCase() };
@@ -380,9 +456,9 @@ export function createMailWatch<Position>(own: MailWatchKind<Position>, deps: Ma
     async ensure(dryRun: boolean): Promise<MailWatchAnswer> {
       try {
         if (dryRun) {
-          const { act } = await connected();
+          const { mail } = await connected();
           if (!(await deps.endpointUrl())) throw new Refused(NO_RELAY);
-          const { mailbox } = await callWatch(act, { dryRun: true });
+          const { mailbox } = await callWatch(mail, {});
           return {
             ok: true,
             subscription: stateOf()?.mailbox === mailbox ? "active" : "inactive",

@@ -81,7 +81,6 @@ export {
   type MessageFields,
   messageElement,
   replyContextSection,
-  senderNote,
 } from "./domain/reply-context.js";
 export type {
   ReportedAgent,

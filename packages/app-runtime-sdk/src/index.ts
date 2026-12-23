@@ -190,12 +190,19 @@ export interface ActionInvocation<TEvent extends ActionEvent = ActionEvent, TOut
  * caller's root execution and cancellation lifetime. The returned promise
  * must be awaited; do not use `void runAction(...)` for nested work. */
 export interface RunActionOptions {
+  /** The account a connected service's tool runs on, as Rome shows it, such as
+   * `acme.myshopify.com` for `shopify:call`. May be left out while the service
+   * has one account. For a device's tool, such as `device:calendar.create`, it
+   * is the device's id, and always given. No other action takes it. */
+  account?: string;
   detached?: false;
 }
 
 /** Options for dispatching an action as a new root execution whose lifetime
  * is independent from the caller. */
 export interface DetachedRunActionOptions {
+  /** As in {@link RunActionOptions}. */
+  account?: string;
   detached: true;
 }
 
@@ -1738,6 +1745,9 @@ export interface RoutineDraftSpec {
   trigger: ScheduleTrigger | EventBusTrigger | ManualTrigger;
   /** Action the routine fires. */
   actionName: string;
+  /** The account it runs on, when the action is a connected service's tool, or
+   *  the device's id for a device's tool. */
+  account?: string;
   /** Single argument object for the action. */
   args: Record<string, unknown>;
   /** Ground-truth render of the bound `actionName(args)` call, produced by the
@@ -3245,6 +3255,9 @@ export interface Routine {
   enabled: boolean;
   trigger: Trigger;
   actionName: string;
+  /** The account it runs on, when the action is a connected service's tool, or
+   *  the device's id for a device's tool. */
+  account?: string;
   args: Record<string, unknown>;
   createdAt: Date;
   lastFiredAt?: Date;
@@ -3272,6 +3285,7 @@ export interface RoutinesRepository {
     managedBy?: string;
     trigger: Trigger;
     actionName: string;
+    account?: string;
     args: Record<string, unknown>;
     enabled?: boolean;
     nextRunAt?: Date;

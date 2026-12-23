@@ -19,7 +19,7 @@ type LoadState =
 // frozen chat + live app/projects widgets via PublicFreeGrid, or the shared
 // file, under Rome's header, and keeps search engines out while mounted.
 export default function SharePage() {
-  const { token } = useParams<{ token: string }>();
+  const { token, fileId } = useParams<{ token: string; fileId?: string }>();
   const { t } = useTranslation("chat");
   const [state, setState] = useState<LoadState>({ status: "loading" });
 
@@ -43,18 +43,26 @@ export default function SharePage() {
     };
   }, [token]);
 
-  const title = state.status === "ready" ? state.payload.title : null;
+  // A file the chat's link carries, on its own page.
+  const carried =
+    fileId && state.status === "ready" && state.payload.kind !== "file"
+      ? (state.payload.files?.find((file) => file.id === fileId) ?? null)
+      : null;
+  const title = carried?.name ?? (state.status === "ready" ? state.payload.title : null);
   useDocumentTitle(title);
   useNoIndex();
 
   const chat = useMemo(() => {
     if (state.status !== "ready" || state.payload.kind === "file") return null;
-    const { snapshot } = state.payload;
+    const { snapshot, title, createdAt } = state.payload;
     return {
+      title,
+      createdAt,
       messages: snapshot.messages,
       mainSessionId: snapshot.mainSessionId,
       agentName: snapshot.agentName,
       layout: state.payload.layout ?? [],
+      files: state.payload.files ?? [],
     };
   }, [state]);
 
@@ -70,7 +78,16 @@ export default function SharePage() {
     return <SharedFileView payload={state.payload} />;
   }
 
-  if (state.status === "missing" || state.status === "error" || !chat) {
+  if (carried && token && state.status === "ready") {
+    return (
+      <SharedFileView
+        payload={{ file: carried, contentUrl: carried.contentUrl }}
+        chat={{ page: `/share/${encodeURIComponent(token)}`, title: state.payload.title }}
+      />
+    );
+  }
+
+  if (state.status === "missing" || state.status === "error" || !chat || fileId) {
     return (
       <div className="flex min-h-dvh flex-col pt-safe">
         <ShareHeader />

@@ -41,6 +41,13 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
         var providerId: String
         var selection: String?
         var model: String?
+        /// The model's name; absent from an older server.
+        var modelName: String?
+
+        /// The model as people say it; nil when the server names none.
+        var modelLabel: String? {
+            model.map { ModelNames.display($0, sent: modelName) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
     }
 
     /// The agent that answers a Concierge chat, a topic chat's included.
@@ -514,6 +521,9 @@ struct ConciergeChatWork: Codable, Hashable, Sendable {
         /// The source's name, as the connectors list shows it.
         var label: String
         var target: String
+
+        /// "Gmail · me@example.com", or the source alone when it has no target.
+        var name: String { target.isEmpty ? label : "\(label) · \(target)" }
     }
 
     struct OpenTask: Codable, Hashable, Sendable {
@@ -879,6 +889,8 @@ struct AIToolsStatus: Codable, Sendable {
     struct Usage: Codable, Sendable, Equatable {
         var fiveHour: Window?
         var sevenDay: Window?
+        /// The last read of the usage failed: its windows may be old.
+        var error: String?
     }
 
     struct Provider: Codable, Sendable, Equatable {
@@ -892,8 +904,12 @@ struct AIToolsStatus: Codable, Sendable {
         /// How Claude is let in: `stored-compatible` and `environment` are API
         /// keys, which have no usage windows and no logout here.
         var authMethod: String?
+        /// How ChatGPT is let in: `chatgpt`, or `apikey`, which has no usage windows.
+        var authMode: String?
 
         var usesAPIKey: Bool { authMethod == "stored-compatible" || authMethod == "environment" }
+        /// The login is a subscription, whose windows `usage` tells.
+        var hasWindows: Bool { !usesAPIKey && authMode != "apikey" }
     }
 
     /// A ChatGPT device-code login in progress (`codexDeviceLogin`).
@@ -1242,6 +1258,29 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
     var known: Bool { kind == nil || kind == "chat" || kind == "file" }
 }
 
+/// One file the picked turns' messages link to
+/// (`POST /chat/sessions/:id/share/files`).
+struct ChatShareFile: Codable, Identifiable, Hashable, Sendable {
+    /// Names the file when the link is made.
+    let id: String
+    var name: String
+    /// The path the messages link it by, which tells files of one name apart.
+    /// Nil from servers before it was added.
+    var link: String? = nil
+    var fileKind: String? = nil
+    /// In bytes; nil for a file that cannot go with a link.
+    var size: Int64? = nil
+    /// Why it cannot go with a link; nil when it can.
+    var reason: String? = nil
+
+    /// What it previews as: the server's kind, else what its name says.
+    var previewKind: FileKind { fileKind.flatMap(FileKind.init(rawValue:)) ?? FileKind(name: name) }
+}
+
+struct ChatShareFiles: Codable, Sendable {
+    var files: [ChatShareFile]
+}
+
 // MARK: - Team
 
 /// `GET /dashboard-access`: the people of this Rome's team (its members), by
@@ -1363,17 +1402,16 @@ struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
 struct ChatSettings: Codable, Equatable, Sendable {
     var name: String
     var workingFolders: [WorkingFolder]
-    /// The guardian's own notes for the chat's work; empty for none.
+    /// The chat's memory file, to read (docs/domains/chats.md#chat-memory).
+    /// Absent from older instances, which keep `notes` and `decisions`.
+    var memory: ChatMemory? = nil
+    /// An older instance's notes for the chat's work.
     var notes: String? = nil
-    /// What the Concierge recorded in the chat, oldest first.
+    /// What an older instance recorded in the chat, oldest first.
     var decisions: [ChatDecision]? = nil
     /// Whether the caller edits these settings, every one of them alike
     /// (docs/domains/chats.md#chat-settings). Absent from older instances.
     var canEdit: Bool? = nil
-    /// The same as `canEdit`, which an older instance sends alone: false to
-    /// anyone but the chat's own person, and it then refuses only the
-    /// instructions.
-    var canChangeInstructions: Bool? = nil
     /// The owner's name, as All chats labels their chats, when the chat is
     /// not the caller's own. Absent from older instances.
     var owner: String? = nil
@@ -1381,25 +1419,28 @@ struct ChatSettings: Codable, Equatable, Sendable {
     /// platform's. Absent from older instances.
     var fixedName: Bool? = nil
 
-    /// The caller edits every setting: on an older instance, all but the
-    /// instructions, which `editsInstructions` says.
     var editsAll: Bool { canEdit ?? true }
-    /// The caller changes the notes and removes decisions.
-    var editsInstructions: Bool { canEdit ?? (canChangeInstructions != false) }
+    /// What the chat keeps for its work: the memory file, or an older
+    /// instance's notes and decisions, a line each.
+    var memoryText: String {
+        if let memory { return memory.content }
+        let lines = (decisions ?? []).map { "- \($0.text)" }.joined(separator: "\n")
+        return [notes ?? "", lines].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
 }
 
-/// A decision the Concierge recorded in a chat: an authorization or a
-/// lasting correction, with the guardian's words it rests on.
-struct ChatDecision: Codable, Equatable, Identifiable, Sendable {
-    var id: String
+/// A chat's memory file.
+struct ChatMemory: Codable, Equatable, Sendable {
+    /// From the memory folder's root, such as `memory/chats/concierge.md`.
+    var path: String
+    /// Empty when there is no file.
+    var content: String
+}
+
+/// A decision an older instance recorded in a chat.
+struct ChatDecision: Codable, Equatable, Sendable {
     /// What was decided, in one line.
     var text: String
-    /// The guardian's words it rests on.
-    var source: String
-    var scope: String? = nil
-    var taskId: String? = nil
-    /// When it was recorded, as an ISO 8601 time.
-    var at: String
 }
 
 /// What a settings save sends: a nil field stays as it is.
@@ -1409,10 +1450,6 @@ struct ChatSettingsUpdate: Equatable, Sendable {
     var workingFolders: [WorkingFolder]? = nil
     /// The folders as last read: the server answers 409 when they changed.
     var expectedWorkingFolders: [WorkingFolder]? = nil
-    var notes: String? = nil
-    /// The notes as last read: the server answers 409 when they changed.
-    var expectedNotes: String? = nil
-    var removeDecisions: [String]? = nil
 
     var isEmpty: Bool { self == ChatSettingsUpdate() }
 
@@ -1421,9 +1458,6 @@ struct ChatSettingsUpdate: Equatable, Sendable {
         if let name { body["name"] = .string(name) }
         if let workingFolders { body["workingFolders"] = .array(workingFolders.map(\.input)) }
         if let expectedWorkingFolders { body["expectedWorkingFolders"] = .array(expectedWorkingFolders.map(\.input)) }
-        if let notes { body["notes"] = .string(notes) }
-        if let expectedNotes { body["expectedNotes"] = .string(expectedNotes) }
-        if let removeDecisions { body["removeDecisions"] = .array(removeDecisions.map(JSONValue.string)) }
         return .object(body)
     }
 }

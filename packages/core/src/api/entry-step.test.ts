@@ -152,6 +152,7 @@ describe("the dashboard's entry step", () => {
       "GET /api/share/rest",
       "GET /api/share/some-token",
       "GET /api/share/some-token/file",
+      "GET /api/share/some-token/files/some-fileid",
       "GET /api/share/some-token/projects/asset",
       "GET /api/share/some-token/projects/asset/some-filename",
       "GET /api/share/some-token/projects/download",
@@ -164,6 +165,8 @@ describe("the dashboard's entry step", () => {
       "GET /api/visitor-chat/some-appid/events",
       "GET /api/visitor-chat/some-appid/messages",
       "GET /api/visitor-chat/some-appid/rest",
+      // GitHub signs it, and Rome checks that (connections/github/watch.ts).
+      "POST /api/app-api/connector/webhook",
       "POST /api/auth/cloud/native/complete",
       "POST /api/auth/cloud/native/start",
       "POST /api/auth/cloud/start",

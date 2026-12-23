@@ -23,6 +23,14 @@ describe("splitUploadLines", () => {
     expect(result.uploads[0]?.label).toBe("a[1].png");
   });
 
+  it("splits a list the server put after a command alone", () => {
+    const result = splitUploadLines(
+      `/summarize ${line(1, "report.pdf", `${ID}.pdf`)}\n${line(2, "a.png")}`,
+    );
+    expect(result.text).toBe("/summarize");
+    expect(result.uploads.map(({ label }) => label)).toEqual(["report.pdf", "a.png"]);
+  });
+
   it("does not split older /projects lines", () => {
     const text = "Look\n\n- File 1: [image.png](</projects/default/2026/11/11/image.png>)";
     expect(splitUploadLines(text)).toEqual({ text, uploads: [] });

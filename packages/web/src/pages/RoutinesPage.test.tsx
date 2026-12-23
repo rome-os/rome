@@ -826,6 +826,27 @@ describe("RoutinesPage", () => {
     expect(await screen.findByRole("heading", { name: "Sentinel review" })).toBeTruthy();
   });
 
+  it("says in Timeline and in search which service a connected account's tool is of", async () => {
+    mockBackend({
+      routines: [
+        scheduleRoutine({
+          id: "s1",
+          name: "Morning stock",
+          actionName: "shopify:call",
+          service: "shopify",
+          args: {},
+        }),
+      ],
+    });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage();
+    const search = await screen.findByPlaceholderText(/filter/i);
+    await user.type(search, "call shopify");
+    expect(await screen.findAllByText("Morning stock")).not.toHaveLength(0);
+    await user.click(await screen.findByRole("radio", { name: "Timeline" }));
+    expect(await screen.findByText("call shopify")).toBeTruthy();
+  });
+
   it("asks for the same confirmation before deleting from Timeline as from the list", async () => {
     const calls = mockBackend({ routines: [scheduleRoutine({ id: "s1", name: "Morning tidy" })] });
     const user = userEvent.setup({ pointerEventsCheck: 0 });

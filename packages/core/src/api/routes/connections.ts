@@ -32,7 +32,6 @@ import {
   disconnectConnection,
   type SetupManager,
 } from "../../connections/index.js";
-import { actStatusOf } from "../../connections/acts-with-grant.js";
 import {
   type GithubAppInstall,
   githubAppSettings,
@@ -57,7 +56,7 @@ import type {
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
-import { kindOffered } from "../kinds-on-trial.js";
+import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -73,17 +72,11 @@ import {
  *  nothing itself: the Concierge's list overlays what a provider watches. */
 export type WireCapabilities = Record<Capability | "watch", CapabilityStatus>;
 
-function wireCapabilities(
-  status: Record<Capability, CapabilityStatus>,
-  descriptor: ConnectionDescriptor | null | undefined,
-  grants: Record<GrantName, GrantState>,
-): WireCapabilities {
-  return {
-    ...status,
-    act: actStatusOf(descriptor, status.act, grants),
-    watch: { state: "unsupported" },
-  };
-}
+const wireCapabilities = (status: Record<Capability, CapabilityStatus>): WireCapabilities => ({
+  ...status,
+  watch: { state: "unsupported" },
+});
+
 /** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
 type SetupLookup = (idOrKind: string, grant: string) => string | null;
 
@@ -150,6 +143,8 @@ export interface ConnectionView
   /** The kind's display name ("GitHub"), where `label` is the kind id until
    *  someone renames the connection. */
   kindLabel: string;
+  /** The host of a service the guardian added by its address. */
+  host?: string;
   /** Working or broken. Null for a placeholder, and for a connection a
    *  disconnect kept with no access. */
   state: ConnectionState | null;
@@ -298,14 +293,11 @@ function buildConnectionView(
     connectionKind: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
+    ...(descriptor?.added ? { host: descriptor.added.host } : {}),
     state: conn.state(),
     grants,
     display,
-    capabilities: wireCapabilities(
-      conn.status(),
-      registry.getDescriptor(conn.connectionKind),
-      grants,
-    ),
+    capabilities: wireCapabilities(conn.status()),
     connect: connectHint(
       registry.getDescriptor(conn.connectionKind) ?? null,
       conn.connectionKind,
@@ -382,7 +374,8 @@ function placeholderView(
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
   const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
-    const cap = descriptor.capabilities[kind];
+    const cap =
+      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.adapter : undefined);
     if (!cap) return { state: "unsupported" };
     return { state: "needs-auth", missingGrants: [descriptor.grant] };
   };
@@ -395,14 +388,10 @@ function placeholderView(
     state: null,
     grants,
     display,
-    capabilities: wireCapabilities(
-      {
-        chat: capStatus("talker"),
-        act: capStatus("actor"),
-      },
-      descriptor,
-      grants,
-    ),
+    capabilities: wireCapabilities({
+      chat: capStatus("talker"),
+      act: capStatus("actor"),
+    }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
@@ -416,10 +405,11 @@ function placeholderView(
   };
 }
 
-/** Whether this Rome offers a kind for a new account: not deprecated, and not
- *  a provider turned off here. */
+/** Whether this Rome offers a kind for a new account: not deprecated, not
+ *  one the person added by its address, and not a provider turned off here. */
 function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
-  if (registry.getDescriptor(connectionKind)?.deprecated) return false;
+  const descriptor = registry.getDescriptor(connectionKind);
+  if (descriptor?.deprecated || descriptor?.added) return false;
   return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
 }
 
@@ -592,7 +582,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     // What each kind does is written here, in the reader's language, so no
     // client keeps its own copy of the words.
     const language = await readerLanguage(c.req.header("accept-language"), deps.settingsRepo);
-    return c.json({ kinds: withAbout(kinds, language), connections });
+    return c.json({
+      kinds: withAbout(kinds, language),
+      connections,
+      ...(deps.addedServices && (await remoteMcpOffered())
+        ? { addByUrl: { start: "/api/connections/added" } }
+        : {}),
+    });
   });
 
   app.get("/connections/:id", async (c) => {

@@ -4,7 +4,7 @@ import { homedir } from "os";
 import { defineConfig } from "drizzle-kit";
 
 export default defineConfig({
-  schema: "./src/db/schema/system.ts",
+  schema: ["./src/db/schema/system.ts", "./src/db/schema/devices.ts"],
   out: "./drizzle/system",
   dialect: "sqlite",
   migrations: { table: "__drizzle_migrations_system" },
@@ -41,11 +41,11 @@ export default defineConfig({
     "execution_journal",
     "connections",
     "connection_grants",
+    "added_services",
     "channels",
     "rome_sessions",
     "task_chats",
     "concierge_follow_items",
-    "source_records",
     "linkedin_threads",
     "linkedin_messages",
     "linkedin_participants",

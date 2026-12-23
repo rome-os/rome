@@ -67,7 +67,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - The dashboard's chat list has two modes, or only Concierge mode on a Rome whose layout is Agent only, the default for a new Rome. Chat mode lists the common chats and fork chats under Projects, and Concierge mode lists the main chat, its topic chats and the task chats. The home page opens the main chat. In Concierge mode the rail's Chat entry opens the Concierge chat last opened on the device, else the main chat. Only a common chat or a fork chat can be forked.
 - The guardian and every dashboard admin each have their own Concierge, with their own follows, tasks, brief schedules, quiet hours and time zone. Memory is shared.
 - Each Concierge chat's task list, labelled Tasks, lists its tasks, checks, follows and the routines that send into it, for every member. The owner's main chat also lists their daily briefs, for the owner alone. The dashboard has no checks strip.
-- Rome's own routines, which watch a follow's events or run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only and leaves a follow's routines out. A follow and the daily briefs show in Tasks. Mail is collected by core, not by a routine, for as long as its connection lasts.
+- Rome's own routines, which run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only. A follow and the daily briefs show in Tasks. A followed mailbox's mail is collected by core, not by a routine.
 - The grant names the account it reaches, by platform and the platform's own id.
 - At most one connection reaches an account across every kind of connection on its platform.
 - A fix that reaches another account is refused, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The guardian disconnects the connection first, then connects the other account.
@@ -108,4 +108,3 @@ Diffs still owed to the model, each a change of its own:
 - The channel record goes.
 - Email and WhatsApp accounts lose Rome's reach at disconnect like every other, and connecting again reaches the same connected account.
 - Messages, participants and apps name an account by platform and the platform's own id, never by a channel name.
-- A device connection is working, needs setup or broken, and enabled or disabled. Today it is working, off or broken.

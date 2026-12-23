@@ -2,11 +2,7 @@ import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
 import type { TranscriptPart } from "@rome/api-types/chat";
-import type {
-  ChatInstructions,
-  MessageReactionEvent,
-  WorkingFolder,
-} from "@rome/api-types/concierge";
+import type { MessageReactionEvent, WorkingFolder } from "@rome/api-types/concierge";
 import {
   CONCIERGE_AGENT_ID,
   PRIVATE_CHILD_TRIGGER_KIND,
@@ -55,7 +51,7 @@ import {
   type ModelSelectionBy,
 } from "../db/schema.js";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { removeSharedCopy } from "./shared-files.js";
+import { removeSharedCopies, sharedCopies } from "./shared-files.js";
 import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
@@ -208,29 +204,24 @@ interface ProviderUsageAmounts {
 
 const UNKNOWN_USAGE_PROVIDER = "unknown";
 
-function providerUsageAmountsSql(condition = sql`1`) {
-  const sum = (path: string) =>
-    sql`COALESCE(SUM(CASE WHEN ${condition} AND json_type(block, ${path}) IN ('integer', 'real') THEN json_extract(block, ${path}) ELSE 0 END), 0)`;
-  return {
-    cacheReadTokens: sum("$.accounting.usage.cacheReadTokens"),
-    cacheWriteTokens: sum("$.accounting.usage.cacheWriteTokens"),
-    costUsd: sum("$.accounting.costUsd"),
-    inputTokens: sum("$.accounting.usage.inputTokens"),
-    outputTokens: sum("$.accounting.usage.outputTokens"),
-  };
+const PROVIDER_USAGE_KEYS = [
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "costUsd",
+  "inputTokens",
+  "outputTokens",
+] as const satisfies ReadonlyArray<keyof ProviderUsageAmounts>;
+
+function providerUsageSumSql(path: string) {
+  return sql`COALESCE(SUM(CASE WHEN json_type(accounting, ${path}) IN ('integer', 'real') THEN json_extract(accounting, ${path}) ELSE 0 END), 0)`;
 }
 
-function readProviderUsageAmounts(
-  row: Record<string, unknown>,
-  prefix: string,
-): ProviderUsageAmounts {
-  return {
-    cacheReadTokens: Number(row[`${prefix}CacheReadTokens`] ?? 0),
-    cacheWriteTokens: Number(row[`${prefix}CacheWriteTokens`] ?? 0),
-    costUsd: Number(row[`${prefix}CostUsd`] ?? 0),
-    inputTokens: Number(row[`${prefix}InputTokens`] ?? 0),
-    outputTokens: Number(row[`${prefix}OutputTokens`] ?? 0),
-  };
+function emptyProviderUsage(): ProviderUsageAmounts {
+  return { cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
+}
+
+function addProviderUsage(target: ProviderUsageAmounts, row: ProviderUsageAmounts): void {
+  for (const key of PROVIDER_USAGE_KEYS) target[key] += Number(row[key]);
 }
 
 /**
@@ -268,7 +259,7 @@ function terminalAccountingBlocksSql(rowFilter: SQL) {
   `;
 }
 
-const terminalBlockProviderSql = sql`COALESCE(NULLIF(TRIM(json_extract(block, '$.accounting.provider')), ''), ${UNKNOWN_USAGE_PROVIDER})`;
+const accountingProviderSql = sql`COALESCE(NULLIF(TRIM(json_extract(accounting, '$.provider')), ''), ${UNKNOWN_USAGE_PROVIDER})`;
 
 function usageDayRangeSql(dayRanges: ProjectUsageDayRange[]) {
   const dateCase = sql`CASE ${sql.join(
@@ -484,8 +475,6 @@ const sessionSelectFields = {
   deviceFolder: romeSessions.deviceFolder,
   // A topic chat's working folders, which its Concierge turns list.
   workingFolders: romeSessions.workingFolders,
-  // A Concierge chat's instructions, which its turns and its tasks read.
-  chatInstructions: romeSessions.chatInstructions,
   agentName: romeSessions.agentName,
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
@@ -1521,19 +1510,20 @@ export class WebChatRepository {
     // discoverable via listSharedChatsBySession, so leaving them behind would
     // strand live, unrevokable links once the source chat is gone. Deleting
     // the chat must take its public copies with it.
-    const fileLinks = tx
+    const links = tx
       .select({ id: sharedChats.id, snapshot: sharedChats.snapshot })
       .from(sharedChats)
-      .where(and(inArray(sharedChats.sessionId, ids), eq(sharedChats.kind, "file")))
-      .all();
+      .where(inArray(sharedChats.sessionId, ids))
+      .all()
+      .filter((link) => sharedCopies(link.snapshot).length > 0);
     tx.delete(sharedChats).where(inArray(sharedChats.sessionId, ids)).run();
-    // A file link's copy is its own: it goes once the delete has committed.
-    if (fileLinks.length > 0) setImmediate(() => void this.removeFileLinkCopies(fileLinks));
+    // The copies a link opens are its own: they go once the delete has committed.
+    if (links.length > 0) setImmediate(() => void this.removeLinkCopies(links));
     tx.delete(romeSessions).where(inArray(romeSessions.id, ids)).run();
   }
 
-  /** Deletes the copies of file links `links`, unless their rows are still there. */
-  private async removeFileLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
+  /** Deletes the copies of share links `links`, unless their rows are still there. */
+  private async removeLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
     const kept = new Set(
       (
         await this.db
@@ -1548,7 +1538,7 @@ export class WebChatRepository {
       ).map((row) => row.id),
     );
     for (const link of links) {
-      if (!kept.has(link.id)) await removeSharedCopy(link.snapshot);
+      if (!kept.has(link.id)) await removeSharedCopies(link.snapshot);
     }
   }
 
@@ -1947,6 +1937,21 @@ export class WebChatRepository {
       .where(and(eq(romeSessions.id, id), isChannelConversation));
   }
 
+  /**
+   * Stores new pin times for chats already pinned, dashboard chats and chats
+   * on connections alike, together. One unpinned meanwhile stays unpinned.
+   */
+  async setPinTimes(pins: readonly { id: string; pinnedAt: number }[]): Promise<void> {
+    await this.db.transaction((tx) => {
+      for (const { id, pinnedAt } of pins) {
+        tx.update(romeSessions)
+          .set({ pinnedAt: new Date(pinnedAt) })
+          .where(and(eq(romeSessions.id, id), isNotNull(romeSessions.pinnedAt)))
+          .run();
+      }
+    });
+  }
+
   async listProjectPaths() {
     const rows = await this.listProjects();
     return rows.map((row) => row.path);
@@ -2215,54 +2220,6 @@ export class WebChatRepository {
       .update(romeSessions)
       .set({ askingDeviceId: deviceId })
       .where(eq(romeSessions.id, id));
-  }
-
-  /**
-   * Writes a chat's working folders and instructions together, in one
-   * conditional update: only while each field given in `ifCurrent` is still
-   * stored as it says, so a save that would overwrite a change made meanwhile
-   * writes neither. Answers whether it wrote.
-   */
-  async setChatSettings(
-    id: string,
-    next: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
-    ifCurrent: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
-  ): Promise<boolean> {
-    const emptyInstructions = (value: ChatInstructions) =>
-      !value.notes && value.decisions.length === 0;
-    const set: {
-      workingFolders?: WorkingFolder[] | null;
-      chatInstructions?: ChatInstructions | null;
-    } = {};
-    if (next.workingFolders !== undefined) {
-      set.workingFolders = next.workingFolders.length > 0 ? [...next.workingFolders] : null;
-    }
-    if (next.instructions !== undefined) {
-      set.chatInstructions = emptyInstructions(next.instructions) ? null : next.instructions;
-    }
-    if (Object.keys(set).length === 0) return true;
-    const folders = ifCurrent.workingFolders;
-    const instructions = ifCurrent.instructions;
-    const rows = await this.db
-      .update(romeSessions)
-      .set(set)
-      .where(
-        and(
-          eq(romeSessions.id, id),
-          folders === undefined
-            ? undefined
-            : folders.length === 0
-              ? isNull(romeSessions.workingFolders)
-              : sql`${romeSessions.workingFolders} = ${JSON.stringify(folders)}`,
-          instructions === undefined
-            ? undefined
-            : emptyInstructions(instructions)
-              ? isNull(romeSessions.chatInstructions)
-              : sql`${romeSessions.chatInstructions} = ${JSON.stringify(instructions)}`,
-        ),
-      )
-      .returning({ id: romeSessions.id });
-    return rows.length > 0;
   }
 
   async updateSessionName(id: string, name: string) {
@@ -3582,13 +3539,10 @@ export class WebChatRepository {
           }>)
         : [];
 
-    const providerTotals = await this.getProviderUsageTotals(
-      options.monthStart,
+    const { providerDays, providerTotals } = await this.getProviderUsage(
+      options,
       sessionScopeFilter,
     );
-    const providerDays = options.dayRanges
-      ? await this.getProviderUsageDayRangeTotals(options.dayRanges, sessionScopeFilter)
-      : [];
 
     const totals = totalsRows[0];
     return {
@@ -3640,64 +3594,58 @@ export class WebChatRepository {
     }>;
   }
 
-  private async getProviderUsageTotals(monthStart: Date, sessionScopeFilter: SQL) {
-    const isThisMonth = sql`created_at >= ${Math.floor(monthStart.getTime() / 1000)}`;
-    const total = providerUsageAmountsSql();
-    const month = providerUsageAmountsSql(isThisMonth);
-    const rows = (await this.db.all(sql`
-      SELECT
-        ${terminalBlockProviderSql} AS provider,
-        ${total.inputTokens} AS totalInputTokens,
-        ${total.outputTokens} AS totalOutputTokens,
-        ${total.cacheReadTokens} AS totalCacheReadTokens,
-        ${total.cacheWriteTokens} AS totalCacheWriteTokens,
-        ${total.costUsd} AS totalCostUsd,
-        ${month.inputTokens} AS monthInputTokens,
-        ${month.outputTokens} AS monthOutputTokens,
-        ${month.cacheReadTokens} AS monthCacheReadTokens,
-        ${month.cacheWriteTokens} AS monthCacheWriteTokens,
-        ${month.costUsd} AS monthCostUsd
-      FROM (${terminalAccountingBlocksSql(sessionScopeFilter)})
-      WHERE json_type(block, '$.accounting') = 'object'
-      GROUP BY 1
-      ORDER BY 1 ASC
-    `)) as Array<Record<string, unknown> & { provider: string }>;
-
-    return rows.map((row) => ({
-      month: readProviderUsageAmounts(row, "month"),
-      provider: row.provider,
-      total: readProviderUsageAmounts(row, "total"),
-    }));
-  }
-
-  private async getProviderUsageDayRangeTotals(
-    dayRanges: ProjectUsageDayRange[],
-    sessionScopeFilter: SQL,
-  ) {
-    if (dayRanges.length === 0) return [];
-
-    const { dateCase, dateFilter } = usageDayRangeSql(dayRanges);
-    const amounts = providerUsageAmountsSql();
-    const rows = (await this.db.all(sql`
+  /** Each provider's usage in total, this month and per day range. Parsing the
+   *  blocks is the cost, so one statement reads them, materialized to parse
+   *  each block once, and the three views are summed from its groups. */
+  private async getProviderUsage(options: ProjectUsageTotalsOptions, sessionScopeFilter: SQL) {
+    const dateCase = options.dayRanges?.length
+      ? usageDayRangeSql(options.dayRanges).dateCase
+      : sql`NULL`;
+    const rows = await this.db.all<
+      ProviderUsageAmounts & { date: string | null; inMonth: number; provider: string }
+    >(sql`
+      WITH accounted AS MATERIALIZED (
+        SELECT created_at, json_extract(block, '$.accounting') AS accounting
+        FROM (${terminalAccountingBlocksSql(sessionScopeFilter)})
+        WHERE json_type(block, '$.accounting') = 'object'
+      )
       SELECT
         ${dateCase} AS date,
-        ${terminalBlockProviderSql} AS provider,
-        ${amounts.inputTokens} AS dayInputTokens,
-        ${amounts.outputTokens} AS dayOutputTokens,
-        ${amounts.cacheReadTokens} AS dayCacheReadTokens,
-        ${amounts.cacheWriteTokens} AS dayCacheWriteTokens,
-        ${amounts.costUsd} AS dayCostUsd
-      FROM (${terminalAccountingBlocksSql(sql`AND (${dateFilter}) ${sessionScopeFilter}`)})
-      WHERE json_type(block, '$.accounting') = 'object'
-      GROUP BY 1, 2
-      ORDER BY 1 ASC, 2 ASC
-    `)) as Array<Record<string, unknown> & { date: string; provider: string }>;
+        created_at >= ${Math.floor(options.monthStart.getTime() / 1000)} AS inMonth,
+        ${accountingProviderSql} AS provider,
+        ${providerUsageSumSql("$.usage.inputTokens")} AS inputTokens,
+        ${providerUsageSumSql("$.usage.outputTokens")} AS outputTokens,
+        ${providerUsageSumSql("$.usage.cacheReadTokens")} AS cacheReadTokens,
+        ${providerUsageSumSql("$.usage.cacheWriteTokens")} AS cacheWriteTokens,
+        ${providerUsageSumSql("$.costUsd")} AS costUsd
+      FROM accounted
+      GROUP BY 1, 2, 3
+      ORDER BY 3 ASC, 1 ASC
+    `);
 
-    return rows.map((row) => ({
-      ...readProviderUsageAmounts(row, "day"),
-      date: row.date,
-      provider: row.provider,
-    }));
+    const totals = new Map<string, { month: ProviderUsageAmounts; total: ProviderUsageAmounts }>();
+    const days = new Map<string, ProviderUsageAmounts & { date: string; provider: string }>();
+    for (const row of rows) {
+      const { date, provider } = row;
+      const sums = totals.get(provider) ?? {
+        month: emptyProviderUsage(),
+        total: emptyProviderUsage(),
+      };
+      totals.set(provider, sums);
+      addProviderUsage(sums.total, row);
+      if (row.inMonth) addProviderUsage(sums.month, row);
+      if (date === null) continue;
+      const key = JSON.stringify([date, provider]);
+      const day = days.get(key) ?? { ...emptyProviderUsage(), date, provider };
+      days.set(key, day);
+      addProviderUsage(day, row);
+    }
+    return {
+      providerDays: [...days.values()].sort((a, b) =>
+        a.date === b.date ? 0 : a.date < b.date ? -1 : 1,
+      ),
+      providerTotals: Array.from(totals, ([provider, sums]) => ({ provider, ...sums })),
+    };
   }
 
   async getUsageTotals(options: ProjectUsageTotalsOptions) {
@@ -3859,7 +3807,7 @@ export class WebChatRepository {
 
   /**
    * Saves a new link. False, and nothing saved, when `sourceKey` names a file
-   * that already has a live link.
+   * that already has a live link, or the chat is gone.
    */
   async createSharedChat(input: {
     id: string;
@@ -3871,23 +3819,32 @@ export class WebChatRepository {
     kind?: SharedChatKind;
     sourceKey?: string | null;
   }): Promise<boolean> {
-    const rows = await this.db
-      .insert(sharedChats)
-      .values({
-        id: input.id,
-        sessionId: input.sessionId,
-        title: input.title,
-        snapshot: input.snapshot,
-        layout: input.layout,
-        projectPath: input.projectPath ?? null,
-        kind: input.kind ?? "chat",
-        sourceKey: input.sourceKey ?? null,
-        createdAt: new Date(),
-        revokedAt: null,
-      })
-      .onConflictDoNothing()
-      .returning({ id: sharedChats.id });
-    return rows.length > 0;
+    return this.db.transaction((tx) => {
+      const chat = tx
+        .select({ id: romeSessions.id })
+        .from(romeSessions)
+        .where(eq(romeSessions.id, input.sessionId))
+        .get();
+      if (!chat) return false;
+      const rows = tx
+        .insert(sharedChats)
+        .values({
+          id: input.id,
+          sessionId: input.sessionId,
+          title: input.title,
+          snapshot: input.snapshot,
+          layout: input.layout,
+          projectPath: input.projectPath ?? null,
+          kind: input.kind ?? "chat",
+          sourceKey: input.sourceKey ?? null,
+          createdAt: new Date(),
+          revokedAt: null,
+        })
+        .onConflictDoNothing()
+        .returning({ id: sharedChats.id })
+        .all();
+      return rows.length > 0;
+    });
   }
 
   /** The live link of the file `sourceKey` names, or null. */

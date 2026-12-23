@@ -30,6 +30,75 @@ import Testing
         #expect(AIUsageText.used(nil) == nil)
     }
 
+    private func bars(_ usage: AIToolsStatus.Usage?, now: Date = .now) -> [AIUsageBar] {
+        AIUsageBar.of(Provider(loggedIn: true, usage: usage), showsUsage: true, now: now)
+    }
+
+    @Test func anAccountHasABarForEachWindowItReports() {
+        #expect(bars(Self.usage).map(\.window) == [.fiveHour, .sevenDay])
+        // A plan with a weekly limit only: one bar.
+        #expect(bars(.init(sevenDay: .init(usedPercent: 40))).map(\.window) == [.sevenDay])
+        #expect(bars(.init(fiveHour: .init(), sevenDay: .init(usedPercent: 40))).map(\.window) == [.sevenDay])
+        #expect(bars(.init()).isEmpty)
+        #expect(bars(nil).isEmpty)
+        // A failed read's windows may be old.
+        #expect(bars(.init(sevenDay: .init(usedPercent: 40), error: "HTTP 500")).isEmpty)
+    }
+
+    @Test func onlyALoggedInAccountShowsItsUsage() {
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage), showsUsage: false).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: false, usage: Self.usage), showsUsage: true).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, needsReauth: true), showsUsage: true).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMethod: "environment"), showsUsage: true).isEmpty)
+        // At its quota the bars stay.
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, quotaExhausted: true), showsUsage: true).count == 2)
+    }
+
+    @Test func aChatGPTAPIKeyShowsNoUsage() {
+        let key = Provider(loggedIn: true, usage: Self.usage, authMode: "apikey")
+        #expect(AIUsageBar.of(key, showsUsage: true).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMode: "chatgpt"), showsUsage: true).count == 2)
+        #expect(AIModelSummary.of(status(codex: key, default: .openai), showsUsage: true, credits: nil) == .ready(.openai, usage: nil))
+        // It can still be logged out of.
+        #expect(AIAccountLine.of(key).action == .logOut)
+    }
+
+    @Test func aResetTimeWithAnOffsetReads() {
+        // Claude's own format, which the server passes on.
+        #expect(bars(.init(sevenDay: .init(usedPercent: 20, resetsAt: "2099-05-20T02:50:01.145293+00:00"))).first?.resetsIn != nil)
+    }
+
+    @Test func aBarComparesItsUsageWithTheTimePassed() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // Half of the 7 days have passed.
+        func bar(_ used: Double) throws -> AIUsageBar {
+            try #require(bars(.init(sevenDay: .init(usedPercent: used, resetsAt: RomeDate.string(now.addingTimeInterval(3.5 * 86_400)))), now: now).first)
+        }
+        #expect(try bar(20).elapsedPercent == 50)
+        #expect(try bar(20).resetsIn == 3.5 * 86_400)
+        #expect(try bar(9).tone == .success)
+        #expect(try bar(40).tone == .success)
+        #expect(try bar(50).tone == .warning)
+        #expect(try bar(60).tone == .destructive)
+        #expect(try bar(130).usedPercent == 100)
+        // No reset time: nothing to compare with, until it is used up.
+        #expect(bars(.init(sevenDay: .init(usedPercent: 50))).first?.tone == .muted)
+        #expect(bars(.init(sevenDay: .init(usedPercent: 99))).first?.tone == .destructive)
+        // A reset that has passed says no time left.
+        let past = bars(.init(sevenDay: .init(usedPercent: 50, resetsAt: RomeDate.string(now.addingTimeInterval(-60)))), now: now).first
+        #expect(past?.resetsIn == nil)
+        #expect(past?.elapsedPercent == 100)
+    }
+
+    @Test func theTimeLeftShowsItsTwoLargestUnits() {
+        let english = Locale(identifier: "en_US")
+        #expect(AIUsageBar.duration(4 * 86_400 + 6 * 3600 + 59 * 60, locale: english) == "4d 6h")
+        #expect(AIUsageBar.duration(2 * 86_400 + 59 * 60, locale: english) == "2d")
+        #expect(AIUsageBar.duration(2 * 3600 + 10 * 60 + 59, locale: english) == "2h 10m")
+        #expect(AIUsageBar.duration(3600, locale: english) == "1h")
+        #expect(AIUsageBar.duration(20, locale: english) == "1m")
+    }
+
     @Test func aDefaultAtItsQuotaWaitsInWarning() {
         let now = Date.now
         let until = now.addingTimeInterval(3600)
@@ -95,14 +164,13 @@ import Testing
     }
 
     @Test func accountLinesOfferWhatFitsTheirState() {
-        #expect(AIAccountLine.of(Provider(loggedIn: true, usage: Self.usage), showsUsage: true) == .init(text: "Logged in · 12% of 5h used", tone: .plain, action: .logOut))
-        #expect(AIAccountLine.of(Provider(loggedIn: true, usage: Self.usage), showsUsage: false).text == "Logged in")
-        #expect(AIAccountLine.of(Provider(loggedIn: false), showsUsage: true) == .init(text: "Not logged in", tone: .plain, action: .logIn))
+        #expect(AIAccountLine.of(Provider(loggedIn: true, usage: Self.usage)) == .init(text: "Logged in", tone: .plain, action: .logOut))
+        #expect(AIAccountLine.of(Provider(loggedIn: false)) == .init(text: "Not logged in", tone: .plain, action: .logIn))
         // An expired login still counts as signed in: it can be logged in again or logged out.
-        #expect(AIAccountLine.of(Provider(loggedIn: false, needsReauth: true), showsUsage: true) == .init(text: "Login expired", tone: .danger, action: .logInOrOut))
-        #expect(AIAccountLine.of(Provider(loggedIn: true, quotaExhausted: true), showsUsage: true) == .init(text: "Logged in · Quota used up", tone: .warning, action: .logOut))
+        #expect(AIAccountLine.of(Provider(loggedIn: false, needsReauth: true)) == .init(text: "Login expired", tone: .danger, action: .logInOrOut))
+        #expect(AIAccountLine.of(Provider(loggedIn: true, quotaExhausted: true)) == .init(text: "Logged in · Quota used up", tone: .warning, action: .logOut))
         // An API key is managed on the web.
-        #expect(AIAccountLine.of(Provider(loggedIn: true, authMethod: "environment"), showsUsage: true).action == .none)
+        #expect(AIAccountLine.of(Provider(loggedIn: true, authMethod: "environment")).action == .none)
     }
 
     // MARK: ChatGPT device login

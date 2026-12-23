@@ -79,7 +79,7 @@
     "messageDetails": "訊息詳細資訊",
     "draftFolders": "話題工作目錄",
     "addWorkingFolder": "新增工作目錄",
-    "composerMenu": "新增檔案或切換模型",
+    "addFiles": "新增檔案",
     "placeholder": "發訊息",
     "placeholderIn": "在「{{name}}」中發訊息",
     "activity": {
@@ -146,10 +146,8 @@
         "waiting": "等待 {{what}}"
       },
       "follow": {
-        "digest": "每天 {{times}} 彙總",
         "unavailable": "不可用",
-        "off": "已關閉",
-        "next": "下次 {{when}}"
+        "off": "已關閉"
       },
       "routine": {
         "paused": "已暫停",
@@ -198,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "取消追蹤 {{target}}？",
-        "description": "它的提醒和彙總將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
+        "description": "它的提醒將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
       },
       "stopScheduled": {
         "title": "停止「{{name}}」？",
@@ -221,7 +219,29 @@
     "noApps": "沒有帶頁面的應用程式",
     "noAppMatches": "沒有匹配「{{query}}」的應用程式",
     "removeApp": "移除 {{name}}",
-    "draftApp": "應用程式"
+    "draftApp": "應用程式",
+    "quickBar": {
+      "label": "聊天快捷入口",
+      "chat": "對話資訊",
+      "info": "資訊",
+      "editMemory": "編輯",
+      "openMemory": "在記憶頁開啟",
+      "writeMemory": "寫第一條",
+      "memoryEmpty": "這個對話還沒有記下內容。Rome 每次在這個對話和它的任務裡工作前，都會先讀這裡。",
+      "memoryPlaceholder": "例如：改程式碼前先和我商量。",
+      "memorySaveFailed": "無法儲存記憶",
+      "save": "儲存",
+      "cancel": "取消",
+      "memoryLoadFailed": "無法載入記憶",
+      "modelNow": "模型：{{model}}",
+      "modelNotDefault": "模型：{{model}}，不是預設",
+      "openTasks": "全部任務",
+      "openOutputs": "全部產出",
+      "noTasks": "沒有等你、進行中或稍後繼續的任務。",
+      "otherOutputs": "目前只有過程檔案，可以在「全部產出」裡檢視。",
+      "saving": "正在儲存…",
+      "saved": "已儲存"
+    }
   },
   "reply": {
     "action": "回覆",
@@ -296,12 +316,9 @@
     "selectedCount_one": "已選擇 {{count}} 則訊息",
     "selectedCount_other": "已選擇 {{count}} 則訊息",
     "createTitle": "建立分享連結",
-    "includeLabel": "包含在連結中",
-    "appDesc": "對訪客保持可互動。該應用程式必須設為公開。",
+    "appDesc": "訪客可以直接操作。應用程式要設為公開。",
     "projectsTitle": "專案工作區",
-    "projectsDesc": "所連結專案中的所有檔案與設定。",
-    "projectsDangerLead": "暴露此專案的所有檔案",
-    "projectsDangerBody": "任何拿到連結的人都可讀。",
+    "projectsDesc": "這個專案的所有檔案和設定。",
     "copy": "複製",
     "copied": "已複製",
     "open": "在新分頁開啟",
@@ -311,14 +328,42 @@
     "create": "建立連結",
     "creating": "建立中…",
     "tagline": "專業的個人助手",
-    "unavailableTitle": "該分享對話不可用",
-    "unavailableBody": "連結可能已被撤銷或失效。",
+    "unavailableTitle": "這個連結打不開",
+    "unavailableBody": "它可能已被撤銷，或者地址不完整。",
     "revokeTitle": "撤銷這個連結？",
     "revokeBody": "所有拿到這個連結的人都將無法再開啟它。為這個對話新增的連結會是一個新地址。",
     "download": "下載",
     "fileDownloadOnly": "這個檔案無法在此顯示，請下載後開啟。",
     "kindChat": "對話",
-    "kindFile": "檔案"
+    "kindFile": "檔案",
+    "filesLabel": "這些訊息裡的檔案",
+    "filesNote": "任何拿到連結的人都能開啟這些檔案此刻的副本。",
+    "filesError": "無法檢查這些訊息裡的檔案。現在建立的連結不會帶任何檔案。",
+    "filesRetry": "重試",
+    "filesChanged": "有檔案在列出後發生了變化，所以沒有建立連結。請檢視清單，然後再次建立連結。",
+    "notShared": "未分享",
+    "fileReason": {
+      "memory": "記憶裡的檔案不會分享",
+      "unknown_source": "Rome 無法確定這是哪個檔案的副本",
+      "missing": "檔案已不存在",
+      "too_large": "超過 100 MB",
+      "on_connection": "這個對話裡的檔案不能分享",
+      "outside_projects": "指向專案資料夾之外",
+      "sensitive": "可能含有密碼或金鑰",
+      "folder": "資料夾不能隨連結分享",
+      "not_on_rome": "不在 Rome 的專案檔案裡，例如只在你電腦上的檔案"
+    },
+    "filesUnable_one": "{{count}} 個不能分享",
+    "filesUnable_other": "{{count}} 個不能分享",
+    "filesGoing_one": "連結會帶上 {{count}} 個檔案",
+    "filesGoing_other": "連結會帶上 {{count}} 個檔案",
+    "filesNone": "連結不帶檔案",
+    "fileNth": "第 {{n}} 個",
+    "created": "連結已建立",
+    "linkAddress": "連結地址",
+    "sharedOn": "{{date}}分享",
+    "projectsDanger": "拿到連結的人能看到這個專案的所有檔案。",
+    "copiedOn": "{{date}}的版本"
   },
   "timeline": {
     "label": "提問時間線"
@@ -743,7 +788,8 @@
       "reconnecting": "暫時連不上 Rome，正在重新連線…",
       "unreachable": "暫時連不上 Rome，稍後再試。",
       "updating": "正在升級，稍後再試。",
-      "updatingReconnecting": "正在更新，正在重新連線…"
+      "updatingReconnecting": "正在更新，正在重新連線…",
+      "foldersNotStored": "工作目錄沒有儲存成功，訊息沒有發出。請檢查工作目錄後再發一次。"
     }
   },
   "empty": {
@@ -804,7 +850,9 @@
     "then": "然後",
     "channel": "管道",
     "sendMessage": "傳送訊息",
-    "action": "動作"
+    "action": "動作",
+    "account": "帳號",
+    "device": "裝置"
   },
   "voiceConversation": {
     "start": "語音對話",
@@ -1060,7 +1108,6 @@
     }
   },
   "chatSettings": {
-    "title": "話題設定",
     "name": "名稱",
     "folders": "工作目錄",
     "noFolders": "還沒有工作目錄。",
@@ -1068,23 +1115,10 @@
     "remove": "移除 {{folder}}",
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{device}} 上的 {{path}}",
-    "save": "儲存",
-    "cancel": "取消",
-    "changedMeanwhile": "設定在你編輯時被改過了。請檢查後再儲存。",
     "loadFailed": "無法載入設定。",
-    "nameRequired": "請輸入名稱。",
-    "mainTitle": "設定",
-    "instructions": "指令",
+    "memory": "記憶",
     "readOnly": "這裡不能修改這些設定。",
-    "ownerName": "所有者：{{owner}}",
-    "notes": "你的指令",
-    "notesPlaceholder": "改程式碼前先和我確認。",
-    "notesTooLong": "請控制在 {{max}} 字以內。",
-    "decisions": "記下的決定",
-    "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
-    "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "刪除“{{decision}}”",
-    "model": "模型"
+    "ownerName": "所有者：{{owner}}"
   },
   "connectionChat": {
     "platform": "原平台",

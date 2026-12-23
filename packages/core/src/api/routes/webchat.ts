@@ -1,4 +1,4 @@
-import { readModelSelectionInput } from "@rome/api-types/models";
+import { modelDisplayName, readModelSelectionInput } from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
 import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
 import {
@@ -9,7 +9,7 @@ import {
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { bySignedInSession } from "../../access/team.js";
 import { pinnedModelOf } from "../../webchat/chat-providers.js";
-import { ownerOf } from "../../webchat/owner.js";
+import { isChatOnConnection, ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
 import { CONCIERGE_UNREAD_CAP } from "../../concierge/service.js";
 import {
@@ -75,8 +75,13 @@ import type {
   TraceTokenUsage,
 } from "@rome/api-types/trace-segments";
 import { type ChatShareSnapshot, type ChatShareMessage, shareTitleOf } from "../share-snapshot.js";
-import { removeSharedCopy } from "../../webchat/shared-files.js";
-import type { ShareLinkSummary } from "@rome/api-types/shares";
+import { ChatShareFiles, type ShareSourceChat } from "../../webchat/chat-share-files.js";
+import { removeCopies, removeSharedCopies } from "../../webchat/shared-files.js";
+import type {
+  ChatShareFileError,
+  ChatShareFilesResponse,
+  ShareLinkSummary,
+} from "@rome/api-types/shares";
 import { createRegistryAppResolver } from "../registry-app-resolver.js";
 import {
   ensureWebchatProjectWorkspace,
@@ -119,6 +124,7 @@ import {
   type WidgetUi,
 } from "@rome-os/app-runtime";
 import type { ApiDeps } from "../deps.js";
+import { onAccount } from "../../apps/actions/types.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import {
   WEBCHAT_REASONING_EFFORT_SETTING_KEY,
@@ -204,13 +210,9 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
+import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { toolOutputObject } from "../../lib/tool-output.js";
-import {
-  commentsSection,
-  currentMessageSection,
-  replyContextSection,
-  senderNote,
-} from "../../agent/index.js";
+import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -223,14 +225,14 @@ import {
   type CommentsResolution,
   type ReplyResolution,
 } from "./webchat-reply.js";
-import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
 import {
   ASK_COMMIT_CREDIT_TOOL,
   COMMIT_CREDIT_CARD_ID,
   commitCreditCardUi,
 } from "../../commit-credit/card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
-import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
+import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../apps/actions/asking-device.js";
 import {
   locationAnswerPrompt,
   locationCardUiFromProps,
@@ -474,10 +476,14 @@ async function persistRoutineDraftCard(
   // preview is optional, so a failing one never costs the card — an activated
   // routine is already live and the card is how the guardian reverses it.
   let preview: import("@rome-os/app-runtime").PreviewPayload | undefined;
+  // The account the call means now, so that turning it on later saves that one.
+  let account = normalized.draft.account;
   try {
-    preview = await actionRegistry
-      .get(normalized.draft.actionName)
-      ?.preview?.(normalized.draft.args);
+    const { actionName, args } = normalized.draft;
+    const registered = actionRegistry.get(actionName);
+    const action = registered && onAccount(registered, account);
+    if (action?.refused === undefined) account = action?.account ?? account;
+    preview = await action?.preview?.(args);
   } catch (err) {
     log.warn("routine card preview failed; showing the card without it", {
       sessionId,
@@ -488,7 +494,11 @@ async function persistRoutineDraftCard(
   const part = {
     type: "routine_draft_card" as const,
     toolUseId,
-    draft: { ...normalized.draft, ...(preview ? { preview } : {}) },
+    draft: {
+      ...normalized.draft,
+      ...(account === undefined ? {} : { account }),
+      ...(preview ? { preview } : {}),
+    },
     // Minted here, not taken from the agent's input, so it names this card only.
     // An activated routine's key is derived from its tool call instead.
     routineKey: routineKey ?? mintChatRoutineKey(),
@@ -787,7 +797,7 @@ function buildBuiltinCard(
       suspension.componentId === LOCATION_CARD_ID
         ? locationCardUiFromProps(suspension.props)
         : suspension.componentId === COMMIT_CREDIT_CARD_ID
-          ? commitCreditCardUi()
+          ? commitCreditCardUi(suspension.props)
           : null;
     return {
       type: "pending_interaction",
@@ -2182,18 +2192,34 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
+  const shareFiles = new ChatShareFiles(deps.db);
+  type ShareSource = ShareSourceChat & {
+    messages: Awaited<ReturnType<typeof deps.webchatRepo.getMessages>>;
+  };
+  const shareSourceOf = async (session: StoredWebchatSession): Promise<ShareSource> => ({
+    id: session.id,
+    onConnection: isChatOnConnection(session),
+    messages: await deps.webchatRepo.getMessages(session.id),
+  });
+  const idsOf = (value: unknown) =>
+    new Set(
+      Array.isArray(value)
+        ? value.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [],
+    );
+
   // Freeze the selected turns of a session into a self-contained
   // ChatShareSnapshot: their messages only. A share never carries the work
   // behind them (trace rows, tool calls, subagents), from any chat
   // (docs/domains/chats.md#share-link). Reuses the read path's repo methods,
   // so turn grouping on the public side goes through the same chat-view
   // pipeline as /chat.
-  const buildChatShareSnapshot = async (
-    rootSessionId: string,
-    turnIds: Set<string>,
-  ): Promise<ChatShareSnapshot> => {
+  const buildChatShareSnapshot = (
+    { id: rootSessionId, messages: rows }: ShareSource,
+    turnIds: ReadonlySet<string>,
+  ): ChatShareSnapshot => {
     const messages: ChatShareMessage[] = [];
-    for (const row of await deps.webchatRepo.getMessages(rootSessionId)) {
+    for (const row of rows) {
       // Only the chosen turns are kept; rows with no turnId are skipped.
       if (!row.turnId || !turnIds.has(row.turnId) || row.role === "trace") continue;
       messages.push({
@@ -2619,6 +2645,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /**
    * The model `session`'s next turn runs on `agentName`, and for a chat on a
    * model of its own the one it would run on Auto, which its model menu names.
+   * Each goes with its name, for an app older than the model.
    */
   const nextModelsOf = async (session: StoredWebchatSession, agentName: string) => {
     if (!deps.nextModel) return {};
@@ -2630,7 +2657,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       deps.nextModel.forChat(session, agentName),
       ownModel ? deps.nextModel.forChatOnAuto(session, agentName) : null,
     ]);
-    return { nextModel, autoModel };
+    return {
+      nextModel,
+      nextModelName: nextModel && modelDisplayName(nextModel),
+      autoModel,
+      autoModelName: autoModel && modelDisplayName(autoModel),
+    };
   };
 
   /**
@@ -3867,6 +3899,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return c.json({ ok: true });
   });
 
+  // The files the picked turns link, for share mode to list before the link is
+  // made. A POST that changes nothing: a chat's picked turns outgrow a URL.
+  app.post("/chat/sessions/:id/share/files", async (c) => {
+    const lookup = await getTopLevelWebchatSession(c, c.req.param("id"));
+    if ("response" in lookup) return lookup.response;
+    const body = await c.req.json<{ turnIds?: unknown }>().catch(() => ({ turnIds: undefined }));
+    return c.json({
+      files: await shareFiles.list(
+        await shareSourceOf(lookup.session),
+        idsOf(body.turnIds),
+        getExternalRequestOrigin(c.req.raw).host,
+      ),
+    } satisfies ChatShareFilesResponse);
+  });
+
   app.post("/chat/sessions/:id/share", async (c) => {
     const sessionId = c.req.param("id");
     const lookup = await getTopLevelWebchatSession(c, sessionId);
@@ -3874,19 +3921,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const { session } = lookup;
 
     const body = await c.req
-      .json<{ turnIds?: unknown; title?: unknown; layout?: unknown; agentName?: unknown }>()
-      .catch(
-        () => ({}) as { turnIds?: unknown; title?: unknown; layout?: unknown; agentName?: unknown },
-      );
+      .json<{
+        turnIds?: unknown;
+        title?: unknown;
+        layout?: unknown;
+        agentName?: unknown;
+        files?: unknown;
+      }>()
+      .catch(() => null);
 
-    const turnIds = Array.isArray(body.turnIds)
-      ? body.turnIds.filter((t): t is string => typeof t === "string" && t.length > 0)
-      : [];
-    if (turnIds.length === 0) {
+    const turnIds = idsOf(body?.turnIds);
+    if (!body || turnIds.size === 0) {
       return c.json({ error: "turnIds must be a non-empty array" }, 400);
     }
 
-    const snapshot = await buildChatShareSnapshot(sessionId, new Set(turnIds));
+    const source = await shareSourceOf(session);
+    const snapshot = buildChatShareSnapshot(source, turnIds);
     if (snapshot.messages.length === 0) {
       return c.json({ error: "No messages match the selected turns" }, 400);
     }
@@ -3912,15 +3962,45 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           ? session.name
           : shareTitleOf(snapshot.messages);
 
+    // The files the owner left in, copied for this link alone. A client that
+    // names none, such as an older app, shares none.
+    const copies = await shareFiles.copy(
+      source,
+      turnIds,
+      idsOf(body.files),
+      getExternalRequestOrigin(c.req.raw).host,
+    );
+    if ("refused" in copies) {
+      return c.json(
+        {
+          error: "A file cannot go with the link",
+          reason: copies.refused,
+          name: copies.name,
+        } satisfies ChatShareFileError,
+        422,
+      );
+    }
+
     const id = generateShareToken();
-    await deps.webchatRepo.createSharedChat({
-      id,
-      sessionId,
-      title,
-      snapshot: JSON.stringify(snapshot),
-      layout: JSON.stringify(layout),
-      projectPath,
-    });
+    let created: boolean;
+    try {
+      created = await deps.webchatRepo.createSharedChat({
+        id,
+        sessionId,
+        title,
+        snapshot: JSON.stringify({ ...snapshot, files: copies.files }),
+        layout: JSON.stringify(layout),
+        projectPath,
+      });
+    } catch (error) {
+      await removeCopies(copies.files);
+      throw error;
+    }
+    if (!created) {
+      // The chat was deleted while its files were copied.
+      await removeCopies(copies.files);
+      return c.json({ error: "Session not found" }, 404);
+    }
     return c.json({ id, url: `/share/${id}`, title }, 201);
   });
 
@@ -3958,7 +4038,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const shareId = c.req.param("shareId");
     const revoked = await deps.webchatRepo.revokeSharedChat(shareId);
     if (!revoked) return c.json({ error: "Share not found" }, 404);
-    if (revoked.kind === "file") await removeSharedCopy(revoked.snapshot);
+    await removeSharedCopies(revoked.snapshot);
     return c.json({ ok: true });
   });
 
@@ -4637,10 +4717,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
       /** The voice conversation's note for a spoken input, after the spoken note. */
       spokenNote?: string;
-      /** What the agent reads ahead of the message, for this input only, as
-       *  another agent's send gives it. The chat never shows it or stores it
-       *  with the message; the turn's trace keeps it with the whole prompt. */
-      agentNote?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
@@ -5007,15 +5083,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
-    // The sender's note rides this input's prompt, outside the message, so
-    // the chat shows only the message.
-    const notedPrompt = said.agentNote
-      ? `${senderNote(said.agentNote)}\n\n${quotedPrompt}`
-      : quotedPrompt;
     const repliedPrompt =
       body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${notedPrompt}`
-        : notedPrompt;
+        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
+        : quotedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -5424,11 +5495,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // parent under the agent's trace instead of landing on a stale one.
       void otelContext.with(handle.turnContext, () =>
         runOnStream(stream, "webchat send", async () => {
-          // propose_routine `activate: true` calls, by tool-use id, until their
-          // tool_result says whether to show a card. The card's key is derived
-          // from the tool-use id (the key the handler created the routine
-          // with), never read from the tool's output.
-          const pendingRoutineActivations = new Map<string, unknown>();
+          // propose_routine calls, by tool-use id, until their tool_result says
+          // whether to show a card.
+          const pendingRoutineProposals = new Map<string, unknown>();
           // The action each `execute_action` call of this turn names, by tool
           // call id, so a widget is stored only for the app that owns it.
           const executeActionCalls = new Map<string, string>();
@@ -5436,7 +5505,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             deps.concierge && isConciergeChat(session)
               ? { concierge: deps.concierge, named: new Map() }
               : undefined;
-          const persistActivatedCard = (toolUseId: string, toolInput: unknown) =>
+          // An `activate: true` card's key is derived from the tool-use id (the key
+          // the handler created the routine with), never read from the tool's output.
+          const persistProposedCard = (toolUseId: string, toolInput: unknown) =>
             persistRoutineDraftCard(
               deps.webchatRepo,
               deps.actionRegistry,
@@ -5444,7 +5515,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               turnId,
               toolUseId,
               toolInput,
-              chatRoutineKeyForToolUse(turnId, toolUseId),
+              (toolInput as { activate?: unknown } | undefined)?.activate === true
+                ? chatRoutineKeyForToolUse(turnId, toolUseId)
+                : undefined,
             );
           try {
             let resultContent = "";
@@ -5584,39 +5657,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               }
               if (msg.type === "result") resultContent = msg.content;
               if (msg.type === "error") resultError = msg;
-              // Out-of-band snapshot for the routine draft card. An
-              // `activate: true` call creates the routine in its handler, so its
-              // card waits for the tool_result, which carries the routine id.
               if (msg.type === "tool_use") {
                 const actionName = executedActionName(msg);
                 if (actionName) executeActionCalls.set(msg.id, actionName);
                 const named = askedReplyTo(msg);
                 if (named) cardReplies?.named.set(msg.id, named);
               }
-              if (
-                msg.type === "tool_use" &&
-                isProposeRoutineTool(msg.tool) &&
-                (msg.input as { activate?: unknown } | undefined)?.activate === true
-              ) {
-                pendingRoutineActivations.set(msg.id, msg.input);
-              } else if (msg.type === "tool_use" && isProposeRoutineTool(msg.tool)) {
-                await persistRoutineDraftCard(
-                  deps.webchatRepo,
-                  deps.actionRegistry,
-                  sessionId,
-                  turnId,
-                  msg.id,
-                  msg.input,
-                );
+              if (msg.type === "tool_use" && isProposeRoutineTool(msg.tool)) {
+                pendingRoutineProposals.set(msg.id, msg.input);
               }
-              // An activated propose_routine's card. An error result created no
-              // routine and asks the agent to retry, so it gets no card; any
-              // other result (created, or the draft fallback) does, and the
-              // card's lookup by key settles On vs. draft.
-              if (msg.type === "tool_result" && pendingRoutineActivations.has(msg.toolUseId)) {
-                const toolInput = pendingRoutineActivations.get(msg.toolUseId);
-                pendingRoutineActivations.delete(msg.toolUseId);
-                if (msg.isError !== true) await persistActivatedCard(msg.toolUseId, toolInput);
+              // A propose_routine's card. An error result created no routine and
+              // asks the agent to retry, so it gets no card; any other result
+              // does, and the card's lookup by key settles On vs. draft.
+              if (msg.type === "tool_result" && pendingRoutineProposals.has(msg.toolUseId)) {
+                const toolInput = pendingRoutineProposals.get(msg.toolUseId);
+                pendingRoutineProposals.delete(msg.toolUseId);
+                if (msg.isError !== true) await persistProposedCard(msg.toolUseId, toolInput);
               }
               // Parked suspension: any action that returned a pending_interaction
               // result surfaces it on its tool_result. Snapshot a card keyed by
@@ -5785,12 +5841,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             };
           } finally {
             // A turn stopped or failed between the handler and its result may
-            // already have created the routine; show its card so it stays
+            // already have created the routine; show the card so it stays
             // visible and reversible (the lookup shows a draft if it doesn't).
             try {
               // One failing card (e.g. a throwing preview) must not hide the rest.
-              for (const [toolUseId, toolInput] of pendingRoutineActivations) {
-                await persistActivatedCard(toolUseId, toolInput).catch((err: unknown) => {
+              for (const [toolUseId, toolInput] of pendingRoutineProposals) {
+                await persistProposedCard(toolUseId, toolInput).catch((err: unknown) => {
                   log.warn("failed to persist a pending routine card", {
                     sessionId,
                     turnId,
@@ -6287,7 +6343,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             saidBy: as,
             taskActor,
             taskInput: claim,
-            ...(body.agentNote ? { agentNote: body.agentNote } : {}),
           },
         ),
       );

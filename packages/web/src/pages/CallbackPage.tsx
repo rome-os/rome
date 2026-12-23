@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { takeLoginReturn } from "@/lib/login-return";
-import { submitSetupReturn } from "@/lib/setup-api";
+import { type ReturnLeg, submitSetupReturn } from "@/lib/setup-api";
 import { installPageAfterConnect } from "@/lib/github-app-install-after-connect";
 
 interface OAuthRedeemPayload {
@@ -39,12 +39,11 @@ type ReturnOutcome =
   | { error: string }
   | { delivered: true }
   | { cancelled: true }
-  /** A setup this browser owns came back failed, and the browser has no
-   *  dashboard session — the desktop shell's system browser. The generic error
-   *  view offers "Return to login", which is the wrong instruction for someone
-   *  who was connecting an account, not signing in. Scoped to a MATCHED setup:
-   *  an ambiguous return still cannot tell a connect from a sign-in, so it keeps
-   *  the existing handling rather than guessing. */
+  /** The leg belongs to a connect, not a sign-in, so the page offers no
+   *  "Return to login": a setup that failed in a browser with no dashboard
+   *  session (the desktop shell's system browser), or a `code` that no setup
+   *  waits for. An ambiguous return cannot tell the two apart and keeps the
+   *  generic error. */
   | { connectionFailed: string };
 
 /**
@@ -75,8 +74,8 @@ async function hasDashboardSession(): Promise<boolean> {
   }
 }
 
-// Dedup by `(state, handoff, providerError)` so React's double-invoked effects
-// deliver each single-use return leg ONCE. An entry is pruned only on
+// Dedup by the whole leg so React's double-invoked effects deliver each
+// single-use return leg ONCE. An entry is pruned only on
 // rejection; a resolved entry is retained for the page's lifetime
 // (deliberate — the dedup must hold for repeat effect runs). `state` is
 // single-use and the callback page is short-lived (it navigates away on
@@ -85,7 +84,7 @@ async function hasDashboardSession(): Promise<boolean> {
 const returnHandlers = new Map<string, Promise<ReturnOutcome>>();
 
 /**
- * Handle a single OAuth return leg, deduped per `(state, handoff)` so React's
+ * Handle a single OAuth return leg, deduped so React's
  * double-invoked effects (and any accidental double delivery) resume the setup
  * ONCE.
  *
@@ -102,23 +101,14 @@ const returnHandlers = new Map<string, Promise<ReturnOutcome>>();
  *    setup was lost to a restart. `/oauth/redeem` persists as the sign-in entry,
  *    not as debt — sign-in is simply outside the connections concept.
  */
-function handleOAuthReturnOnce(
-  handoff: string,
-  state: string,
-  providerError: string | null,
-  fallbackError: string,
-): Promise<ReturnOutcome> {
-  const key = `${state}:${handoff}:${providerError ?? ""}`;
+function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<ReturnOutcome> {
+  const key = JSON.stringify(leg);
   const existing = returnHandlers.get(key);
   if (existing) return existing;
 
   const run = (async (): Promise<ReturnOutcome> => {
     // Deliver the leg (or the broker error) to a suspended setup, if any.
-    const returned = await submitSetupReturn({
-      state,
-      ...(handoff ? { handoff } : {}),
-      ...(providerError ? { error: providerError } : {}),
-    });
+    const returned = await submitSetupReturn(leg);
     if (returned.matched) {
       // Cancellation still owns its redirect state. Stop here so a late browser
       // return cannot fall through to the sign-in redeem and import a credential
@@ -146,7 +136,7 @@ function handleOAuthReturnOnce(
 
     // A broker error (denied consent) means no connection could have succeeded —
     // show it rather than routing anywhere.
-    if (providerError) return { error: providerError };
+    if (leg.error) return { error: leg.error };
 
     // Ambiguous (network / 5xx): the return MAY have reached the server and
     // consumed the handoff (the setup could have connected), so falling back to
@@ -155,9 +145,10 @@ function handleOAuthReturnOnce(
     // delivery carries no service to address.
     if (returned.ambiguous) return { redirect: connectionPath(returned.connectionKind) };
 
-    // Definitive no-match — the sign-in / lost-session fallback.
-    if (!handoff) return { error: fallbackError };
-    const payload = await redeemOAuthHandoff(handoff, state, fallbackError);
+    // Definitive no-match. Only a handoff can be a sign-in to Rome, so any
+    // other leg belongs to a connect that Rome no longer has, as after a restart.
+    if (!leg.handoff) return { connectionFailed: fallbackError };
+    const payload = await redeemOAuthHandoff(leg.handoff, leg.state, fallbackError);
     // The server names "/" for a plain sign-in; the page the guardian was
     // sent to /login from wins over it. /onboard and connection pages stand.
     const nextPath = payload?.nextPath || "/";
@@ -195,12 +186,13 @@ export default function CallbackPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const handoff = searchParams.get("handoff");
+  const code = searchParams.get("code");
+  const iss = searchParams.get("iss");
   const state = searchParams.get("state");
   const providerError = searchParams.get("error");
   const [error, setError] = useState<string | null>(providerError);
   const [setupCancelled, setSetupCancelled] = useState(false);
-  // A failed connection reported to a browser with no dashboard session: the
-  // reason to show, with no login link under it.
+  // Why a connect failed, shown with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
   // The leg reached its setup: the Rome tab that started it shows the rest.
   const [delivered, setDelivered] = useState(false);
@@ -213,27 +205,26 @@ export default function CallbackPage() {
       setError(providerError ?? t("callback.errorMissingState"));
       return;
     }
-    // A clean (non-error) leg still needs the handoff for the sign-in redeem;
-    // a setup resume can proceed on state alone.
-    if (!handoff && !providerError) {
+    // A clean (non-error) leg carries Rome Cloud's handoff or another server's
+    // code. Only a handoff can be a sign-in to Rome.
+    if (!handoff && !code && !providerError) {
       setError(t("callback.errorMissingHandoff"));
       return;
     }
 
-    const handoffCode = handoff ?? "";
-    const oauthState = state;
-    const brokerError = providerError;
+    const leg: ReturnLeg = {
+      state,
+      ...(handoff ? { handoff } : {}),
+      ...(code ? { code } : {}),
+      ...(iss ? { iss } : {}),
+      ...(providerError ? { error: providerError } : {}),
+    };
     const fallbackError = t("callback.errorRedeemFailed");
     let cancelled = false;
 
     async function finish() {
       try {
-        const outcome = await handleOAuthReturnOnce(
-          handoffCode,
-          oauthState,
-          brokerError,
-          fallbackError,
-        );
+        const outcome = await handleOAuthReturnOnce(leg, fallbackError);
         if (cancelled) return;
         if ("error" in outcome) {
           setError(outcome.error);
@@ -279,7 +270,7 @@ export default function CallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [handoff, state, providerError, navigate, t]);
+  }, [handoff, code, iss, state, providerError, navigate, t]);
 
   // An up-to-date broker attaches a readable error_description that core
   // relays as-is; a bare RFC 6749 code (deploy skew, older broker) would
@@ -303,8 +294,7 @@ export default function CallbackPage() {
                 : t("callback.title")}
         </h1>
         {displayConnectionFailure ? (
-          // No login link: this browser was connecting an account, not signing
-          // in, and it has no session to return to anyway.
+          // No login link: this browser was connecting an account, not signing in.
           <>
             <p className="mt-3 text-ui text-destructive-fg">{displayConnectionFailure}</p>
             <p className="mt-3 text-ui text-muted-foreground">

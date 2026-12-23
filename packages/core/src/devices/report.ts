@@ -1,0 +1,36 @@
+// A device's report as the table keeps it. Concept:
+// docs/rome-node.md#devices-in-rome.
+
+export interface DeviceOperation {
+  name: string;
+  access: "read" | "write";
+  description?: string;
+  /** The JSON schema of its arguments. */
+  input?: Record<string, unknown>;
+  /** Argument objects that work as they are. */
+  examples?: Record<string, unknown>[];
+}
+
+export interface DeviceLabel {
+  title: string;
+  summary?: string;
+}
+
+export type Permission = "granted" | "denied" | "not_needed" | "unknown";
+
+export interface StoredReport {
+  device: { id: string; name?: string; platform?: string; originId?: string };
+  connections: {
+    capability: string;
+    title: string;
+    prefix: string;
+    personal: boolean;
+    operations: DeviceOperation[];
+    permission: Permission;
+    live: boolean;
+    feeds?: string;
+    summary?: string;
+    icon?: string;
+    labels?: Record<string, DeviceLabel>;
+  }[];
+}

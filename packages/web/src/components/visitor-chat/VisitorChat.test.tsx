@@ -135,7 +135,7 @@ describe("a visitor chat", () => {
   it("has no attachments or voice call, and an app tab that does not close", async () => {
     renderPage({ signedIn: true });
     await screen.findByRole("textbox");
-    expect(screen.queryByRole("button", { name: "Add files or change the model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
     expect(screen.queryByRole("button", { name: /close notes/i })).toBeNull();
     expect(screen.getByRole("button", { name: "Hide apps" })).toBeTruthy();

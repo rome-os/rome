@@ -57,6 +57,8 @@ The native iOS app (SwiftUI, iOS 17). It is an Xcode project, not a pnpm workspa
 
 **A fling's glide wins over a programmatic scroll.** The tap reaches the button and the scroll starts, but the list keeps decelerating the other way, so a tap mid-glide seems to do nothing. A Simulator tap after a slow drag does not show it; a real fling does. `TranscriptList` stops the deceleration before it scrolls to the bottom or to a quoted message.
 
+**An outer `accessibilityHidden(false)` undoes an inner `accessibilityHidden(true)`.** SwiftUI hands the outer value to every element below, so `.accessibilityHidden(flag)` around a screen shows VoiceOver what the screen hides. Put `.accessibilityElement(children: .contain)` before it, as `MainShell` does for Chat. Setting UIKit's `accessibilityElementsHidden` on a view SwiftUI hosts has no effect either.
+
 **A page that stays mounted keeps its animations running.** Chat stays in the tree, faded out, under the other sections, and a `TimelineView(.animation)` draws every frame there for no one. Pass `paused: offScreen`; see [`PERFORMANCE.md`](PERFORMANCE.md).
 
 **A system switch ignores the Simulator panel's `tap`.** The tap has no duration, and a `Toggle` waits for a touch that lasts. Use `touch_path` with two samples at the same point about 120 ms apart; the simulator log (`xcrun simctl spawn booted log show`) tells whether the app received anything.

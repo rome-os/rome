@@ -1,8 +1,9 @@
 import {
-  CLAUDE_OPUS_SELECTION,
+  COMMON_MODEL_SELECTIONS,
   DEFAULT_REASONING_EFFORT,
   MODEL_CATALOG,
   REASONING_EFFORT_VALUES,
+  canRunProviderModels,
 } from "@rome/api-types/models";
 import type { DefaultModelProvider } from "@rome/api-types/chat";
 import type { ReasoningEffort } from "./chat-types";
@@ -14,23 +15,11 @@ export const DEFAULT_PROJECT_NAME = "default";
 
 export const DEFAULT_LARGE_MODEL_SELECTION = "auto";
 
-// The curated "commonly used" subset the model menu shows before the guardian
-// expands it or types to filter. Nothing in the client records which models a
-// guardian actually reaches for, so this list is hand-picked (see #180): the
-// automatic choice plus the latest-generation flagship of each provider family
-// — Claude Opus and GPT-6.3 Astra (the newest OpenAI generation in the
-// shared catalog). Every other model stays one "show all" click (or a few
-// keystrokes) away, and a deliberately pinned model is always shown too, so
-// nothing is stranded. Revisit this set once real usage data exists.
-//
-// Typed against the catalog's id union (not `string[]`) so a typo, or retiring
-// or renaming a model in LARGE_MODEL_OPTIONS, is a typecheck error rather than a
-// silent drop from the curated set — `.includes(option.id)` still narrows fine
-// because option.id is a member of the same union.
+// The rows the model menu shows before "show all". The iOS app reads the same
+// shared list from `GET /api/models`.
 export const COMMON_LARGE_MODEL_IDS: ReadonlyArray<(typeof LARGE_MODEL_OPTIONS)[number]["id"]> = [
-  "auto",
-  CLAUDE_OPUS_SELECTION,
-  "openai/gpt-6.3-astra",
+  DEFAULT_LARGE_MODEL_SELECTION,
+  ...COMMON_MODEL_SELECTIONS,
 ];
 
 /** Display family only, never an execution identity or an access check. */
@@ -51,9 +40,7 @@ export function canRunModel(
 ): boolean {
   if (!signedIn) return true;
   const family = modelFamily(modelId);
-  if (family === "anthropic") return signedIn.anthropic;
-  if (family === "openai") return signedIn.openai || signedIn.rome_credits;
-  return true;
+  return family === null || canRunProviderModels(family, signedIn);
 }
 
 /**

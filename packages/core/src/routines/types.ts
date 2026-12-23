@@ -30,6 +30,9 @@ export interface Routine {
   trigger: Trigger;
 
   actionName: string;
+  /** The account it runs on, when the action is a connected service's tool, or
+   *  the device's id for a device's tool. */
+  account?: string;
   args: Record<string, unknown>;
   /** Whether a run's record keeps the trigger payload. True unless set false;
    * when false, the run and its root action keep only the payload's size. */

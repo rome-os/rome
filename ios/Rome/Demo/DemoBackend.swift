@@ -391,21 +391,22 @@ final class DemoBackend: RomeBackend {
         if let settings = demoChatSettings[chatId] { return settings }
         if chatId == Self.discordChatID {
             // Kept by another member: Settings name her, and the team edits them.
-            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canEdit: true, canChangeInstructions: true, owner: "Ana Silva", fixedName: true)
+            return ChatSettings(name: "plans", workingFolders: [], memory: ChatMemory(path: "memory/chats/channel_discord_app_301.md", content: "# plans\n\n- Keep fares in USD."), canEdit: true, owner: "Ana Silva", fixedName: true)
         }
         if chatId == conciergeChatID {
-            return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
+            return ChatSettings(name: "Main chat", workingFolders: [], memory: ChatMemory(path: "memory/chats/concierge.md", content: ""))
         }
         let name = topicChats.first { $0.id == chatId }?.name ?? ""
         return ChatSettings(
             name: name,
             workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")],
-            notes: "Check with me before booking anything.",
-            decisions: [
-                ChatDecision(id: "d-metric", text: "Use metric units", source: demoText("以后都用公制", "Use metric from now on"), at: "2025-11-28T09:00:00.000Z"),
-                ChatDecision(id: "d-hotels", text: "May book hotels under $200 a night", source: demoText("200 以下的酒店直接订", "Just book any hotel under $200"), scope: "authorization", at: "2026-12-03T09:00:00.000Z"),
-            ],
-            canChangeInstructions: true
+            memory: ChatMemory(path: "memory/chats/\(chatId).md", content: """
+            # \(name)
+
+            - Check with me before booking anything. (2026-11-28)
+            - Use metric units. (2026-11-28)
+            - May book hotels under $200 a night. (2026-12-03)
+            """)
         )
     }
 
@@ -416,8 +417,6 @@ final class DemoBackend: RomeBackend {
             if let index = topicChats.firstIndex(where: { $0.id == chatId }) { topicChats[index].name = name }
         }
         if let folders = update.workingFolders { settings.workingFolders = folders }
-        if let notes = update.notes { settings.notes = notes }
-        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
         demoChatSettings[chatId] = settings
         return settings
     }
@@ -555,13 +554,27 @@ final class DemoBackend: RomeBackend {
         }
     }
 
-    func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink {
+    func shareChat(sessionId: String, turnIds: [String], files: [String], agentName: String?) async throws -> ChatShareLink {
         try await pause(0.4)
         guard !turnIds.isEmpty else { throw APIError.server(status: 400, message: nil) }
         let chatName = topicChats.first { $0.id == sessionId }?.name ?? String(localized: "Chat")
         let link = ChatShareLink(id: "share-\(nextID())", url: "/share/demo\(nextID())", title: chatName, createdAt: RomeDate.string(.now), chatId: sessionId, chatName: chatName)
         shares[sessionId, default: []].insert(link, at: 0)
         return link
+    }
+
+    /// The demo's files, one of each case: a link carries it, or says why not.
+    private static let shareableFiles = [
+        ChatShareFile(id: "hotel", name: "hotel.jpg", fileKind: "image", size: 184_320),
+        ChatShareFile(id: "plan", name: "kyoto plan.md", fileKind: "text", size: 2_048),
+        ChatShareFile(id: "budget", name: "budget.csv", fileKind: "text", size: 640),
+        ChatShareFile(id: "log", name: "run.log", fileKind: "text", reason: "not_on_rome"),
+    ]
+
+    func shareFiles(sessionId: String, turnIds: [String]) async throws -> [ChatShareFile] {
+        try await pause(0.2)
+        let text = Self.withTurns(messages[sessionId] ?? []).filter { turnIds.contains($0.turnId ?? "") }.map(\.content).joined()
+        return Self.shareableFiles.filter { text.contains($0.name) }
     }
 
     func allShares() async throws -> [ChatShareLink] {
@@ -991,17 +1004,16 @@ final class DemoBackend: RomeBackend {
 
     func aiTools() async throws -> AIToolsStatus {
         let now = Date.now
-        var claude = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 62, resetsAt: RomeDate.string(now.addingTimeInterval(3 * 3600))), sevenDay: nil), quotaExhausted: false)
-        var codex = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 12, resetsAt: nil), sevenDay: .init(usedPercent: 8, resetsAt: RomeDate.string(now.addingTimeInterval(5 * 86_400)))), quotaExhausted: false)
+        // Claude reports a weekly limit only, as some plans do.
+        var claude = AIToolsStatus.Provider(loggedIn: true, usage: .init(sevenDay: .init(usedPercent: 62, resetsAt: RomeDate.string(now.addingTimeInterval(3 * 86_400)))), quotaExhausted: false)
+        var codex = AIToolsStatus.Provider(loggedIn: true, usage: .init(fiveHour: .init(usedPercent: 12, resetsAt: RomeDate.string(now.addingTimeInterval(2.2 * 3600))), sevenDay: .init(usedPercent: 8, resetsAt: RomeDate.string(now.addingTimeInterval(5 * 86_400)))), quotaExhausted: false)
         var provider: DefaultModelProvider? = .openai
         switch Self.aiModelPreview {
         case .ready: break
         case .paused:
             codex.quotaExhausted = true
-            // 14:20 today, or tomorrow once that has passed.
-            var until = Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: now) ?? now
-            if until <= now { until = until.addingTimeInterval(86_400) }
-            codex.quotaExhaustedUntil = RomeDate.string(until)
+            codex.usage?.fiveHour?.usedPercent = 100
+            codex.quotaExhaustedUntil = codex.usage?.fiveHour?.resetsAt
         case .needsLogin:
             codex.loggedIn = false
             codex.needsReauth = true

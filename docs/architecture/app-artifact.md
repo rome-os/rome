@@ -26,7 +26,7 @@ A single strict, format-versioned schema validates the [manifest](../concepts/ap
 ### Invariants
 
 - The same schema runs at the pack gate and the install gate, and once more after dependency installation, before the installed directory is committed.
-- An unknown manifest field is rejected, not stripped, and the declared format version must be one the build explicitly supports. Published versions are [immutable](../concepts/apps.md#app-store), so anything the gates tolerate once must be tolerated forever. Readers must support an optional field before publishers use it. Incompatible manifest changes require a new format version.
+- An unknown manifest field is rejected, not stripped, and the declared format version must be one the build explicitly supports. Published versions are [immutable](../concepts/apps.md#app-store), so anything the gates tolerate once must be tolerated forever. Readers must support an optional field before publishers use it. Incompatible manifest changes require a new format version. The one exception is `watchProvider`, [removed](../adrs/act-and-watch-live-in-core.md) from both versions: an app that declares it is refused.
 - A declared agent, action, or skill configuration is schema-validated at the gates, not merely checked for existence.
 - Agent, action, and skill definition names pass the shared [artifact local-name validation](../concepts/apps.md#artifact-names-and-references) at both gates. A definition name containing `:` is rejected because the separator belongs to references.
 - Format version 2 artifact references must use the canonical `<app-id>:<local-name>` form. Bare names exist only as legacy inputs and new durable references are always canonical.

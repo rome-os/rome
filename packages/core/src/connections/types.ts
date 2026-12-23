@@ -27,8 +27,11 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
+import type { ServiceAdapter, ServiceTool, ToolResult } from "./service-adapter.js";
+import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
+import type { LiveMailWatcher, MailWatcher } from "./mail-watch.js";
 import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
@@ -201,8 +204,6 @@ export type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runti
 export interface OperationCall {
   operation: string;
   input?: unknown;
-  /** Stable caller request id for an app-exposed write operation. */
-  requestId?: string;
 }
 export type OperationResult = unknown;
 
@@ -210,7 +211,6 @@ export interface OperationDescriptor {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  validateInput?(input: unknown): boolean;
   outputSchema?: Record<string, unknown>;
   /**
    * Opts this operation into the restricted App SDK broker. An absent value
@@ -218,27 +218,24 @@ export interface OperationDescriptor {
    */
   appAccess?: {
     sideEffects: "read-only" | "write";
-    requiredScopes?: string[];
-    requiredScopeGroups?: string[][];
-    /** Safe fields that describe a call. No longer shown to anyone; kept until
-     * the descriptors that declare it drop it. */
-    approvalPreview?: {
-      summary: string;
-      fields?: readonly {
-        label: string;
-        /** RFC 6901 JSON Pointer into the operation input. */
-        inputPointer: string;
-      }[];
-    };
   };
 }
 
 /** Caller-facing Act handle. Outbound-only and synchronous. */
 export interface Act {
-  operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Runs one of the tools its adapter names (service-adapter.ts). */
+  readonly callTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<ToolResult>;
+  /** Reads the tools the service has now (`ServiceClient.listTools`). */
+  readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
+  /** Present when the kind's new mail can be watched. */
+  readonly watch?: LiveMailWatcher;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -321,6 +318,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
+  /** What its grant says of the account it reaches. Kept while broken. */
+  readonly profile: ProfileRecord;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -496,16 +495,14 @@ export interface Talker extends TalkFeatures {
 /** A talker as `Connection.withTalker` shows it: running it is the registry's. */
 export type LiveTalker = Omit<Talker, "run">;
 
-/** Builder-side Act implementation. */
+/** Builder-side Act implementation of a kind that has no `adapter` yet. */
 export interface Actor {
-  operations(): readonly OperationDescriptor[];
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
-  invoke(call: OperationCall): Effect.Effect<OperationResult, Error>;
-  readonly pull?: Puller;
+  invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
-  readonly stop?: Effect.Effect<void>;
+  readonly close?: Effect.Effect<void>;
 }
 
 export type StreamFault = CredentialRejected | Disconnected;
@@ -532,7 +529,31 @@ export type ChatSettingsPort = ChatSettingsControl & {
 };
 
 /** A connection kind declaration. */
-export interface ConnectionDescriptor {
+export type ConnectionDescriptor = KindDeclaration &
+  (
+    | {
+        /** The outside service the kind connects, for a kind whose accounts have
+         *  tools. It says how to connect and renew, so the kind has no `auth`. */
+        adapter: ServiceAdapter;
+        /** The service's id, which leads the name of each of its tools: `gmail`.
+         *  Never changes, as routines store it. Two kinds that reach one service
+         *  have the same one, as GitHub's do. */
+        serviceId: string;
+        /** Where that service is reached, or how the stored profile says it. */
+        address: string | ((profile: ProfileRecord) => string);
+        auth?: undefined;
+      }
+    | {
+        /** How the guardian gives access. A connection holds one grant
+         *  (docs/design/connections.md). Read it through `accessOf`. */
+        auth: AuthScheme;
+        adapter?: undefined;
+        serviceId?: undefined;
+        address?: undefined;
+      }
+  );
+
+interface KindDeclaration {
   connectionKind: string;
   /** The kind's display name, as a person reads it ("GitHub"). A connection's
    *  own `label` is the kind id until someone renames it, so surfaces that name
@@ -541,12 +562,6 @@ export interface ConnectionDescriptor {
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;
-  appAccessGuidance?(
-    profile?: ProfileRecord,
-  ): import("@rome/api-types/app-connection-access").AppAccessProviderGuidance;
-  /** How the guardian gives access. A connection holds one grant
-   *  (docs/design/connections.md). */
-  auth: AuthScheme;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
    *  function. Fail-closed — a record that no longer matches the schema throws
@@ -592,6 +607,10 @@ export interface ConnectionDescriptor {
    *  a connection already made keeps working until it is disconnected.
    *  Vocabulary: docs/design/connections.md. */
   deprecated?: boolean;
+  /** Present for a service the person added by its address, with the one part
+   *  of the address that may be shown. Rome offers it nowhere, so nothing lists
+   *  it while it has no connection. */
+  added?: { readonly host: string };
   /** True when the Connections list (`GET /connections`'s `kinds`) leaves
    *  this kind out, with any account of it, while a connection already made
    *  keeps working. Clients draw the list as core answers it and filter
@@ -616,11 +635,6 @@ export interface ConnectionDescriptor {
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
   severalAccounts?: boolean;
-  /** True when agents act on the platform with this kind's grant alone,
-   *  through the connector's proxy, though the kind has no actor: `act` is
-   *  then unlocked while every grant is authorized (connections/acts-with-grant.ts).
-   *  Absent means they do not. */
-  actsWithGrant?: boolean;
   /** The platform's own id for the account a grant's profile names (a bot id,
    *  an app id, an inbox address), or null when the profile names none. It reads
    *  the one field rather than parsing the strict profile schema, so a stored
@@ -652,6 +666,14 @@ export interface ConnectionDescriptor {
   /** What Rome follows for the person by itself once they connect a new
    *  account of the kind, such as Gmail's new mail. */
   autoFollow?: AutoFollow;
+  /** @deprecated The names the service's tools had while one connection of a
+   *  kind was assumed, each with the call it is now. Routines saved under them
+   *  are rewritten at boot (connection-layer/old-calls.ts). */
+  oldCalls?: OldCalls;
+  /** The account as a call names it, for a service whose shown names can repeat,
+   *  such as two bots of one name. Unique within the service. Absent, it is the
+   *  name the profile shows. */
+  accountText?(record: ProfileRecord): string | undefined;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;
@@ -682,15 +704,6 @@ export interface ConnectionDescriptor {
       promptContext?: boolean;
     };
     actor: {
-      /** Static discovery contract for App SDK operations. Required when any
-       * operation opts into `appAccess`. */
-      operations?: readonly OperationDescriptor[];
-      /** Present when the actor has a `pull`, so an account of the kind is
-       *  known to be a source also while it is broken and has no actor. */
-      pulls?: {
-        /** Whether a grant with these scopes lets it list and read. */
-        granted(scopes: readonly unknown[]): boolean;
-      };
       build(cred: Credential, kit: RuntimeKit): Actor;
     };
   }>;

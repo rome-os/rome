@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
@@ -149,6 +150,62 @@ describe("Routines API", () => {
     expect(body.trigger).toEqual(trigger);
   });
 
+  it("saves the account of the card's draft when a phone sends none", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    registerStubAction(deps.actionRegistry, "shopify:call");
+    registerStubAction(deps.actionRegistry, "device:calendar.create");
+    const meant = rs
+      .spyOn(deps.actionRegistry, "accountFor")
+      .mockImplementation((_name, account) => ({ account: account ?? "only.example" }));
+    const connections = {
+      services: () => [{ id: "shopify", label: "Shopify" }],
+      callTool: () => Effect.die("not called"),
+    };
+    const routes = new Hono()
+      .use("*", entryStep([]))
+      .route("/", routinesRoutes({ ...deps, routineEngine, connections }));
+    await deps.webchatRepo.createSession("chat-a", "Topic A");
+    const card = (routineKey: string, draft: object) =>
+      deps.webchatRepo.addMessage(
+        `m-${routineKey}`,
+        "chat-a",
+        "assistant",
+        JSON.stringify([{ type: "routine_draft_card", toolUseId: "t", draft, routineKey }]),
+        "turn-1",
+      );
+    await card("chat-routine:other", { account: "b.example" });
+    await card("chat-routine:mine", { account: "a.example" });
+    await card("chat-routine:old", {});
+    const turnOn = async (key: string, over: object = {}) => {
+      const res = await runWithSessionActor({ kind: "guardian", userId: "g", via: "cookie" }, () =>
+        routes.request("/routines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "Stock",
+            trigger: { type: "schedule", tzid: "UTC", tzMode: "fixed", localTime: "17:00" },
+            actionName: "shopify:call",
+            chatId: "chat-a",
+            key,
+            ...over,
+          }),
+        }),
+      );
+      return ((await res.json()) as { account?: string }).account;
+    };
+    expect(await turnOn("chat-routine:mine")).toBe("a.example");
+    expect(await turnOn("chat-routine:other", { account: "c.example" })).toBe("c.example");
+    expect(await turnOn("chat-routine:old")).toBe("only.example");
+    await card("chat-routine:phone", { account: "phone-1" });
+    expect(await turnOn("chat-routine:phone", { actionName: "device:calendar.create" })).toBe(
+      "phone-1",
+    );
+    registerStubAction(deps.actionRegistry, "system:note");
+    await card("chat-routine:note", { account: "stray" });
+    expect(await turnOn("chat-routine:note", { actionName: "system:note" })).not.toBe("stray");
+    expect(meant).toHaveBeenCalledTimes(5);
+  });
+
   it("works for the chat whose card turns it on", async () => {
     await new ChatsWebChatRepository(testDb.db).createSession("chat-a", "Topic A");
     const entered = new Hono().use("*", entryStep(["v@example.com"])).route("/", app);
@@ -220,6 +277,26 @@ describe("Routines API", () => {
     });
     expect(await patched.json()).not.toHaveProperty("createdBy");
     expect(JSON.stringify(listed)).not.toContain("v@example.com");
+  });
+
+  it("lists a tool of an account with its service", async () => {
+    const row = { name: "x", trigger: { type: "manual" as const }, args: {} };
+    const deps = await buildTestDeps(testDb.db);
+    const tool = await deps.routinesRepo.create({ ...row, actionName: "shopify:call" });
+    const own = await deps.routinesRepo.create({ ...row, actionName: "system:send_message" });
+    const listing = new Hono().route(
+      "/",
+      routinesRoutes({
+        ...deps,
+        connections: {
+          callTool: () => Effect.die("not called"),
+          services: () => [{ id: "shopify", label: "Shopify" }],
+        },
+      }),
+    );
+    const listed = (await (await listing.request("/routines")).json()) as Record<string, unknown>[];
+    expect(listed.find(({ id }) => id === tool)).toMatchObject({ service: "shopify" });
+    expect(listed.find(({ id }) => id === own)).not.toHaveProperty("service");
   });
 
   it("stores a caller key and answers a repeat create with 409 and the existing id", async () => {
@@ -894,13 +971,8 @@ describe("Routines API", () => {
     expect(row).toBeDefined();
   });
 
-  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either, but not a legacy digest", async () => {
+  it("lists the daily briefs read-only, and refuses to pause, rename or delete one", async () => {
     const own = [
-      {
-        id: "follow",
-        key: "concierge-follow:github:rome-os/rome:push",
-        name: "Follow rome-os/rome (GitHub)",
-      },
       { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
       {
         id: "visitor-brief",
@@ -918,9 +990,7 @@ describe("Routines API", () => {
       },
       { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
     ];
-    // An owner whose custom schedule stayed on the digest path keeps it as a routine.
-    const legacy = { id: "digest", key: "concierge-digest:21:30", name: "Digest at 21:30" };
-    for (const row of [...own, legacy, { id: "mine", key: null, name: "Water the plants" }]) {
+    for (const row of [...own, { id: "mine", key: null, name: "Water the plants" }]) {
       await testDb.db.insert(routines).values({
         ...row,
         enabled: true,
@@ -950,7 +1020,6 @@ describe("Routines API", () => {
         .sort();
     expect(await listAs({ kind: "guardian", userId: "g", via: "cookie" })).toEqual([
       ["brief", "brief"],
-      ["digest", null],
       ["held", "brief"],
       ["mine", null],
     ]);
@@ -958,19 +1027,9 @@ describe("Routines API", () => {
       await listAs({ kind: "visitor", accountId: "ann", email: "ann@example.com" } as SessionActor),
     ).toEqual([
       ["anonymous-brief", "brief"],
-      ["digest", null],
       ["mine", null],
       ["visitor-brief", "brief"],
     ]);
-    for (const enabled of [false, true]) {
-      const patch = await app.request("/routines/digest", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
-      });
-      expect(patch.status).toBe(200);
-      expect(((await patch.json()) as { enabled: boolean }).enabled).toBe(enabled);
-    }
 
     for (const { id } of own) {
       for (const body of [{ enabled: false }, { name: "Mine now" }]) {
@@ -2376,6 +2435,52 @@ describe("Routines run trace", () => {
     const ai = rootNode.children.find((c) => c.actionName === "ai_summarize")!;
     expect(ai.status).toBe("error");
     expect(ai.error).toBe("model request timed out after 30000ms");
+  });
+
+  it("says which service a tool in the run is of", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    app = new Hono().route(
+      "/",
+      routinesRoutes({
+        ...deps,
+        connections: {
+          services: () => [{ id: "shopify", label: "Shopify" }],
+          callTool: () => Effect.die("not called"),
+        },
+      }),
+    );
+    await seedRoutine("rtn-stock");
+    const at = new Date("2026-06-22T08:00:00Z");
+    await testDb.db.insert(routineRuns).values({
+      id: "run-stock",
+      routineId: "rtn-stock",
+      executionId: "root-stock",
+      status: "success",
+      payload: null as unknown,
+      firedAt: at,
+      durationMs: 1,
+      error: null,
+    });
+    await testDb.db.insert(actionExecutions).values(
+      [
+        { id: "outer", parentId: null, actionName: "compose_daily_brief" },
+        { id: "inner", parentId: "outer", actionName: "shopify:call" },
+      ].map((row) => ({
+        ...row,
+        rootExecutionId: "root-stock",
+        actionType: "system",
+        status: "success" as const,
+        args: {} as unknown,
+        startedAt: at,
+        createdAt: at,
+      })),
+    );
+    const res = await app.request("/routines/rtn-stock/runs/run-stock/trace");
+    const { roots } = (await res.json()) as {
+      roots: Array<{ service?: string; children: Array<{ service?: string }> }>;
+    };
+    expect(roots[0].service).toBeUndefined();
+    expect(roots[0].children[0].service).toBe("shopify");
   });
 
   it("404s when the run belongs to a different routine", async () => {

@@ -79,6 +79,14 @@ enum Palette {
     /// their white icons and text. The viewer is dark in both appearances.
     static let viewerButton = color("viewerButton")
     static let viewerPill = color("viewerPill")
+    /// The message field while the microphone is held: solid, and a step above
+    /// the Agent's bubble in dark, so it stands apart from the chat behind it.
+    static let holdPanel = color("holdPanel")
+    /// Cancel and Edit in it before the finger reaches them.
+    static let holdSpot = color("holdSpot")
+    /// The held microphone on Cancel, and on Edit.
+    static let holdCancel = color("holdCancel")
+    static let holdEdit = color("holdEdit")
     /// Apple's Health pink (system pink): only the heart on the Apple Health page wears it.
     static let healthPink = color("healthPink")
 

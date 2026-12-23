@@ -82,6 +82,9 @@ describe("connector_proxy endpoint validation", () => {
   });
 
   it("rejects an off-provider host (credential exfiltration)", () => {
+    expect(validateProxyEndpoint("notion", "https://www.notion.com/v1/users/me")).toMatchObject({
+      code: "host_not_allowed",
+    });
     expect(validateProxyEndpoint("linear", "https://evil.example.com/graphql")).toMatchObject({
       code: "host_not_allowed",
     });
@@ -271,6 +274,7 @@ describe("subscribeTriggerFeed", () => {
   it.each([
     ["OUTLOOK_MESSAGE_TRIGGER", "outlook"],
     ["GMAIL_NEW_GMAIL_MESSAGE", "gmail"],
+    ["NOTION_COMMENT_CREATED", "notion"],
   ])("arms no %s on a retired toolkit's leftover account", async (slug, toolkit) => {
     const { ctx, subscribed } = subscribeCtx({ triggerType: { slug, toolkit: { slug: toolkit } } });
     const result = await subscribeTriggerFeed(ctx, { slug, config: {} });
@@ -384,9 +388,9 @@ describe("romeManagedConnectHint", () => {
 
 describe("romeManagedToolExecuteHint", () => {
   it("sends a mail toolkit's sends to its approved send action, since its proxy only reads", () => {
-    expect(romeManagedToolExecuteHint("gmail")).toContain("send it with core:gmail_send");
+    expect(romeManagedToolExecuteHint("gmail")).toContain("send it with gmail:send");
     expect(romeManagedToolExecuteHint("gmail")).toContain('{"kind":"google"}');
-    expect(romeManagedToolExecuteHint("outlook")).toContain("send it with core:outlook_send");
+    expect(romeManagedToolExecuteHint("outlook")).toContain("send it with outlook:send");
     expect(romeManagedToolExecuteHint("github")).not.toContain("send it with");
   });
 });

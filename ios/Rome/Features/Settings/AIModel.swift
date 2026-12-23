@@ -48,6 +48,82 @@ enum AIUsageText {
     }
 }
 
+/// One usage window of an account, as the web's usage tile reads it: its share
+/// used, how far its time has run, and when it resets.
+struct AIUsageBar: Equatable, Identifiable {
+    enum Window: Hashable {
+        case fiveHour, sevenDay
+
+        var duration: TimeInterval { self == .fiveHour ? 5 * 3600 : 7 * 86_400 }
+    }
+
+    /// How the usage compares with the time that has passed.
+    enum Tone: Equatable {
+        case success, warning, destructive, muted
+
+        var bar: Color {
+            switch self {
+            case .success: return Palette.success
+            case .warning: return Palette.warning
+            case .destructive: return Palette.destructive
+            case .muted: return Palette.faint
+            }
+        }
+
+        var text: Color {
+            switch self {
+            case .warning: return Palette.warningText
+            case .destructive: return Palette.destructive
+            case .success, .muted: return Palette.fg
+            }
+        }
+    }
+
+    let window: Window
+    /// 0 to 100.
+    let usedPercent: Double
+    /// The share of the window's time that has passed, 0 to 100; nil with no reset time.
+    let elapsedPercent: Double?
+    /// The time left before it resets; nil with none known, or once it has passed.
+    let resetsIn: TimeInterval?
+
+    var id: Window { window }
+
+    /// The bars of an account: one for each window it reports, so a plan with
+    /// only a weekly limit has one. None for an API key, or a login that ended.
+    static func of(_ provider: AIToolsStatus.Provider?, showsUsage: Bool, now: Date = .now) -> [AIUsageBar] {
+        guard showsUsage, let provider, provider.loggedIn == true, provider.needsReauth != true, provider.hasWindows,
+              let usage = provider.usage, usage.error == nil else { return [] }
+        return [(Window.fiveHour, usage.fiveHour), (.sevenDay, usage.sevenDay)].compactMap { window, read in
+            guard let read, let used = read.usedPercent else { return nil }
+            let left = RomeDate.parse(read.resetsAt)?.timeIntervalSince(now)
+            return AIUsageBar(
+                window: window,
+                usedPercent: min(100, max(0, used)),
+                elapsedPercent: left.map { min(100, max(0, (1 - $0 / window.duration) * 100)) },
+                resetsIn: left.flatMap { $0 > 0 ? $0 : nil }
+            )
+        }
+    }
+
+    /// The web's rule (`getUsageTone` in ai-tools-panel.tsx).
+    var tone: Tone {
+        if usedPercent < 10 { return .success }
+        guard let elapsedPercent, elapsedPercent > 0 else { return usedPercent > 98 ? .destructive : .muted }
+        let ratio = usedPercent / elapsedPercent
+        if ratio < 0.85 { return .success }
+        if ratio > 1.15 || usedPercent > 98 || usedPercent - elapsedPercent > 10 { return .destructive }
+        return .warning
+    }
+
+    /// "4d 6h", "2h 10m" or "5m": the two largest units, rounded down.
+    static func duration(_ left: TimeInterval, locale: Locale = .current) -> String {
+        let minutes = max(1, Int(left / 60))
+        let whole = minutes >= 1440 ? minutes / 60 * 60 : minutes
+        return Duration.seconds(whole * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow).locale(locale))
+    }
+}
+
 /// What Settings' AI Tools row says: the default model, and whether chats
 /// can run on it (docs/domains/agents.md#default-provider).
 enum AIModelSummary: Equatable {
@@ -78,7 +154,7 @@ enum AIModelSummary: Equatable {
         if account.needsReauth == true { return .needsLogin(provider, expired: true) }
         if account.loggedIn == false { return .needsLogin(provider, expired: false) }
         if account.quotaExhausted == true { return .paused(provider, until: account.quotaExhaustedUntil) }
-        let usage = showsUsage && !account.usesAPIKey ? AIUsageText.used(account.usage) : nil
+        let usage = showsUsage && account.hasWindows ? AIUsageText.used(account.usage) : nil
         return .ready(provider, usage: usage)
     }
 
@@ -118,7 +194,7 @@ struct AIAccountLine: Equatable {
     let tone: AILineTone
     let action: Action
 
-    static func of(_ provider: AIToolsStatus.Provider?, showsUsage: Bool) -> AIAccountLine {
+    static func of(_ provider: AIToolsStatus.Provider?) -> AIAccountLine {
         guard let provider else { return AIAccountLine(text: String(localized: "Loading…"), tone: .plain, action: .none) }
         // An API key is managed on the web: it has no login or usage here.
         if provider.usesAPIKey {
@@ -135,9 +211,6 @@ struct AIAccountLine: Equatable {
         let loggedIn = String(localized: "Logged in")
         if provider.quotaExhausted == true {
             return AIAccountLine(text: "\(loggedIn) · \(AIUsageText.quota(until: provider.quotaExhaustedUntil))", tone: .warning, action: .logOut)
-        }
-        if showsUsage, let used = AIUsageText.used(provider.usage) {
-            return AIAccountLine(text: "\(loggedIn) · \(used)", tone: .plain, action: .logOut)
         }
         return AIAccountLine(text: loggedIn, tone: .plain, action: .logOut)
     }
@@ -264,7 +337,11 @@ final class AIModelStore {
     }
 
     func line(_ account: AIAccount) -> AIAccountLine {
-        .of(status?.provider(account.provider), showsUsage: showsUsage)
+        .of(status?.provider(account.provider))
+    }
+
+    func usageBars(_ account: AIAccount, now: Date) -> [AIUsageBar] {
+        AIUsageBar.of(status?.provider(account.provider), showsUsage: showsUsage, now: now)
     }
 
     /// Some account is logged in, so a chat can run.
@@ -374,7 +451,7 @@ struct AIModelRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                SettingsIcon(systemImage: "sparkles")
+                SettingsIcon(systemImage: "brain")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("AI Tools").romeFont(17).foregroundStyle(Palette.fg)
                     if summary != .loading {
@@ -462,6 +539,7 @@ struct AIModelScreen: View {
                             mark: Image(account == .chatgpt ? "ChatGPTMark" : "ClaudeMark"),
                             name: account.name,
                             line: store.line(account),
+                            usage: { store.usageBars(account, now: $0) },
                             isDefault: store.summaryProvider == account.provider,
                             busy: store.loggingOut == account || store.settingDefault == account.provider,
                             last: index == AIAccount.allCases.count - 1,
@@ -602,6 +680,8 @@ struct AIAccountRow: View {
     let mark: Image
     let name: String
     let line: AIAccountLine
+    /// Its usage windows at a time, which the row draws under the account.
+    var usage: (Date) -> [AIUsageBar] = { _ in [] }
     let isDefault: Bool
     let busy: Bool
     let last: Bool
@@ -611,7 +691,33 @@ struct AIAccountRow: View {
     let onLogOut: () -> Void
     var onSetDefault: () -> Void = {}
 
+    /// Where the name starts, after the mark: the bars and the hairline start there.
+    private static let textLeading: CGFloat = 42
+
     var body: some View {
+        VStack(spacing: 0) {
+            account
+            // The time left and the time mark move while the page is open.
+            TimelineView(.everyMinute) { context in
+                let bars = usage(context.date)
+                if !bars.isEmpty {
+                    VStack(spacing: 12) {
+                        ForEach(bars) { AIUsageBarView(bar: $0) }
+                    }
+                    .padding(.leading, Self.textLeading)
+                    .padding(.bottom, 14)
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.leading, Self.textLeading) }
+        }
+        .padding(.horizontal, 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ai-account-\(id)")
+    }
+
+    private var account: some View {
         HStack(spacing: 12) {
             // The brand marks the web shows, as template images.
             mark
@@ -689,13 +795,7 @@ struct AIAccountRow: View {
             }
             .padding(.vertical, 12)
             .frame(minHeight: 60)
-            .overlay(alignment: .bottom) {
-                if !last { Rectangle().fill(Palette.hair).frame(height: 0.5) }
-            }
         }
-        .padding(.horizontal, 14)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("ai-account-\(id)")
     }
 
     private var logInButton: some View {
@@ -724,4 +824,54 @@ struct AIAccountRow: View {
         .buttonStyle(PressScaleStyle())
         .disabled(busy)
     }
+}
+
+/// A usage window: its name, when it resets and its share used, over a bar
+/// with a mark at the share of its time that has passed. The bar's color
+/// compares the two, so the mark explains it.
+private struct AIUsageBarView: View {
+    let bar: AIUsageBar
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // On one line where they fit, stacked at a large text size.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { labels }
+                    VStack(alignment: .leading, spacing: 2) { labels }
+                }
+                Spacer(minLength: 0)
+                Text(verbatim: percent)
+                    .romeFont(13)
+                    .monospacedDigit()
+                    .foregroundStyle(bar.tone.text)
+            }
+            GeometryReader { track in
+                Capsule().fill(Palette.secondaryFill)
+                Capsule().fill(bar.tone.bar)
+                    .frame(width: track.size.width * bar.usedPercent / 100)
+                if let elapsed = bar.elapsedPercent {
+                    // Kept off the rounded ends, as on the web.
+                    Rectangle().fill(Palette.sub)
+                        .frame(width: 1.5, height: 10)
+                        .position(x: track.size.width * min(98, max(2, elapsed)) / 100, y: track.size.height / 2)
+                }
+            }
+            .frame(height: 6)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(Text(verbatim: [percent, resets].compactMap { $0 }.joined(separator: ", ")))
+    }
+
+    @ViewBuilder private var labels: some View {
+        name.romeFont(13).foregroundStyle(Palette.fg)
+        if let resets {
+            Text(verbatim: resets).romeFont(12).monospacedDigit().foregroundStyle(Palette.sub)
+        }
+    }
+
+    private var name: Text { bar.window == .fiveHour ? Text("5-hour window") : Text("7-day window") }
+    private var percent: String { (bar.usedPercent / 100).formatted(.percent.precision(.fractionLength(0))) }
+    private var resets: String? { bar.resetsIn.map { String(localized: "Resets in \(AIUsageBar.duration($0))") } }
 }

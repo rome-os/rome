@@ -33,6 +33,7 @@ Route every fact to where it belongs, then keep this file lean:
   - `memory/relationship/GUARDIAN.md` — the guardian's full profile.
   - `memory/relationship/<person-id>.md` — one profile per known person.
   - `memory/projects/<project-name>/PROJECT.md` — per-project summaries.
+  - `memory/chats/<chat>.md` — what holds only for one chat and the work started in it.
   - `memory/IDENTITY.md` — the agent's own name, personality, and purpose.
 - **Details and events → the journal.** Specifics, play-by-play, and anything
   tied to a particular day go in `memory/journal/yyyy/mm/dd.md`. Distil only the

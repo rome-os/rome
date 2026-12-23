@@ -22,24 +22,35 @@ export interface AgentAction {
   requiresApproval: boolean;
   cancellable: boolean;
   inputSchema: Record<string, unknown>;
+  /** The connected service whose tool it is, with the accounts it runs on. The
+   *  guardian's devices are one too, where each device is an account. */
+  connectedService?: {
+    service: string;
+    /** The service's name as a person reads it. */
+    label: string;
+    accounts: readonly { account: string; inputSchema: Record<string, unknown> }[];
+    /** What helps this turn to choose an account, told after the description. */
+    note?: string;
+  };
 }
 
 /** Port. What an agent may call, for the turn that calls it. */
 export interface AgentActions {
   /** Read on every call, so an action installed mid-session shows at once. */
-  list(turn: TurnFacts): readonly AgentAction[];
+  list(turn: TurnFacts): readonly AgentAction[] | Promise<readonly AgentAction[]>;
   /** Whether the turn's agent may call action `name`, under any of its names. */
   permits(turn: TurnFacts, name: string): boolean;
   /** The action the turn's agent may call by `name`, under any of its names,
    *  or undefined for a name it may not call. */
-  find(turn: TurnFacts, name: string): AgentAction | undefined;
+  find(turn: TurnFacts, name: string): AgentAction | undefined | Promise<AgentAction | undefined>;
   /**
    * Runs an action the turn's agent may call, attributed to the turn. Resolves
    * with the action's result, its domain rejections included. Throws
    * `Unknown action: <name>` for any other name, and on an invocation failure;
-   * either becomes an error result.
+   * either becomes an error result. `account` is the one a connected service's
+   * tool runs on, or the id of the device for a device's.
    */
-  run(turn: TurnFacts, name: string, input: unknown): Promise<ActionResult>;
+  run(turn: TurnFacts, name: string, input: unknown, account?: string): Promise<ActionResult>;
   /** The app that owns action `name`, under any of its names, or undefined
    *  for an action Rome owns or one it does not know. */
   appOf(name: string): string | undefined;
@@ -65,15 +76,42 @@ interface ActionSummary {
   cancellable: boolean;
 }
 
+const describedForTurn = ({ description, connectedService }: AgentAction) =>
+  connectedService?.note ? `${description} ${connectedService.note}` : description;
+
 export function toActionSummary(action: AgentAction): ActionSummary {
   return {
     name: action.name,
-    description: action.description,
+    description: describedForTurn(action),
     signature: actionSignature(action),
     sideEffects: action.sideEffects,
     requiresApproval: action.requiresApproval,
     cancellable: action.cancellable,
   };
+}
+
+/** Every action, with one row for each connected service in place of its tools. */
+export function listActions(actions: readonly AgentAction[]) {
+  const rows = new Map<string, ActionSummary | { name: string; description: string }>();
+  for (const action of actions) {
+    const { connectedService } = action;
+    if (!connectedService) {
+      rows.set(action.name, toActionSummary(action));
+      continue;
+    }
+    const { service, label } = connectedService;
+    const name = `${service}:*`;
+    if (rows.has(name)) continue;
+    const tools = actions.filter((each) => each.connectedService?.service === service);
+    const accounts = new Set(
+      tools.flatMap((each) => each.connectedService!.accounts.map(({ account }) => account)),
+    );
+    rows.set(name, {
+      name,
+      description: `${label}, account: ${[...accounts].join(" | ")}. ${tools.length} actions. search_actions with ^${service}: lists them.`,
+    });
+  }
+  return [...rows.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
 
 const MAX_SIGNATURE_LENGTH = 300;
@@ -95,7 +133,9 @@ function actionSignature(action: AgentAction): string {
     : signature;
 }
 
-function summarizeActionArguments(action: AgentAction): ActionArgumentSummary[] {
+function summarizeActionArguments(
+  action: Pick<AgentAction, "inputSchema">,
+): ActionArgumentSummary[] {
   const properties = (action.inputSchema.properties || {}) as Record<
     string,
     Record<string, unknown>
@@ -160,10 +200,28 @@ function argumentTypeGuidance(prop: Record<string, unknown>): string | undefined
   return undefined;
 }
 
+/** An action's arguments. A connected service's tool also says which accounts
+ *  it runs on, and the arguments of each where they differ. */
+function describeArguments(action: AgentAction) {
+  const { connectedService } = action;
+  if (!connectedService) return { arguments: summarizeActionArguments(action) };
+  const accounts = connectedService.accounts.map((each) => ({
+    account: each.account,
+    arguments: summarizeActionArguments(each),
+  }));
+  const [first, ...others] = accounts.map((each) => JSON.stringify(each.arguments));
+  return others.every((each) => each === first)
+    ? {
+        accounts: accounts.map(({ account }) => account),
+        arguments: summarizeActionArguments(action),
+      }
+    : { accounts };
+}
+
 export function describeAction(action: AgentAction) {
   return {
     name: action.name,
-    description: action.description,
+    description: describedForTurn(action),
     type: action.type,
     complexity: action.complexity,
     speed: action.speed,
@@ -171,7 +229,7 @@ export function describeAction(action: AgentAction) {
     sideEffects: action.sideEffects,
     requiresApproval: action.requiresApproval,
     cancellable: action.cancellable,
-    arguments: summarizeActionArguments(action),
+    ...describeArguments(action),
   };
 }
 

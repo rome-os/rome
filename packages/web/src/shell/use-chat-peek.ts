@@ -11,8 +11,12 @@ export const PEEK_CLOSE_DELAY_MS = 200;
 
 // Open layers only: the chat page keeps a closed trace drawer with
 // role="dialog" in the DOM, so a bare role would hold the peek open for good.
+// A drag of the panel's edge holds it too, since the pointer runs past the
+// panel once the panel is at its widest.
 const HOLDING_LAYERS =
-  '[role="menu"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+  '[role="menu"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-chat-list-edge][data-resizing]';
+/** How far the panel's resize edge reaches past the panel (its `-right-1`). */
+const PANEL_EDGE_PX = 4;
 
 interface ChatPeek {
   open: boolean;
@@ -24,8 +28,8 @@ interface ChatPeek {
 // Chat tile or pushing the pointer against the window's left edge shows it as
 // a panel over the page, and moving past the panel hides it again. `enabled`
 // is false whenever there is no collapsed list to show or no hover to show it
-// by. `panel` is the peek itself; everything left of its right edge counts as
-// inside.
+// by. `panel` is the peek itself; everything up to its right edge, resize
+// edge included, counts as inside.
 export function useChatPeek(
   enabled: boolean,
   pathname: string,
@@ -74,10 +78,11 @@ export function useChatPeek(
       // Position, not pointerleave: a menu opened from a row sets
       // `pointer-events: none` on the body, which reads as leaving the
       // sidebar. An open menu or dialog, which only the panel can have opened
-      // while it shows, holds it open wherever the pointer goes, since the
-      // menu may hang past the panel's edge.
+      // while it shows, or a drag of the panel's edge holds it open wherever
+      // the pointer goes, since either may run past the panel.
       const node = panel.current;
-      const inside = node !== null && event.clientX <= node.getBoundingClientRect().right;
+      const inside =
+        node !== null && event.clientX <= node.getBoundingClientRect().right + PANEL_EDGE_PX;
       const holding = document.querySelector(HOLDING_LAYERS) !== null;
       if (inside || holding) clear();
       else schedule(false, PEEK_CLOSE_DELAY_MS);

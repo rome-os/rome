@@ -515,10 +515,17 @@ interface ManagerDeps {
   /**
    * Header blocks a conversation turn of `agentName` opens with, before what
    * its chat opens with, such as the services Rome is connected to. Read on
-   * every such turn that is not a subagent's or a limited tier's. Absent or
+   * every such turn that is not a subagent's, and again, with `steered`, as an
+   * input goes into one that runs. A `limited` turn, a community account's or
+   * an outside event's, may not read what Rome is connected to. Absent or
    * null, none.
    */
-  turnHeaders?: (turn: { agentName: string; romeSessionId: string }) => Promise<string | null>;
+  turnHeaders?: (turn: {
+    agentName: string;
+    romeSessionId: string;
+    steered: boolean;
+    limited: boolean;
+  }) => Promise<string | null>;
   /**
    * Writes a renewal's handoff when the retired session cannot, says the chat
    * is tidying up while one is written, and reads what the successor's first
@@ -1921,7 +1928,7 @@ async function openSession(
       ...(skipsChatgptApps(setup.source.definition) || onConnection
         ? { chatgptApps: false as const }
         : {}),
-      // The Concierge runs alert and digest turns with limited tools in the
+      // The Concierge runs alert and brief turns with limited tools in the
       // same session, and so does a chat on a connection a community account's.
       ...(setup.source.definition.policy?.delegatesWork || onConnection
         ? { imageReader: false as const }
@@ -2698,6 +2705,8 @@ class AgentSessionImpl implements AgentSession {
   private carriesActions = false;
   /** The header blocks the current thread has read, by name (`stickyHeaders`). */
   private sentHeaders: SentHeaders = new Map();
+  /** Steers the provider kept past their turn, which it never takes again. */
+  private readonly keptSteers = new Set<string>();
   /** The context the last turn that reported one left the thread at. */
   private lastContextTokens?: number;
   /** The model the chat ran on before the current thread started. */
@@ -2808,20 +2817,41 @@ class AgentSessionImpl implements AgentSession {
 
   /** The header blocks the current thread has read, by name. */
   /**
-   * The model session as steering reaches it. A steered input goes to the
-   * provider whole, outside the turn's headers, and may yet be put back for
-   * a later turn, so the record of what the thread read goes as it leaves.
+   * The model session as steering reaches it. A steered input opens with
+   * Rome's headers as they are when it leaves. It goes to the provider whole,
+   * and may yet be put back for a later turn, so the record of what the
+   * thread read goes as it leaves.
    */
   private steering(): Pick<ModelSession, "steerUserInput"> {
     const session = this.modelSession;
     if (!session.steerUserInput) return {};
     return {
-      steerUserInput: (input) => {
+      steerUserInput: async (input) => {
+        const sink = this.currentSink;
+        const headers = sink ? await this.romeHeaders(sink, true) : null;
+        // The turn ended while its headers were read: the input waits for the next.
+        if (this.currentSink !== sink) return "deferred";
         this.sentHeaders = new Map();
-        if (this.currentSink) this.currentSink.sentHeaders = new Map();
-        return session.steerUserInput!(input);
+        if (sink) sink.sentHeaders = new Map();
+        return session.steerUserInput!(
+          headers ? { ...input, text: `${headers}\n\n${input.text}` } : input,
+        );
       },
     };
+  }
+
+  /** The headers Rome opens `sink`'s turn with, or an input `steered` into it. */
+  private async romeHeaders(sink: TurnSink, steered: boolean): Promise<string | null> {
+    if (this.kind !== "conversation" || this.isSubagent || !this.deps.turnHeaders) return null;
+    return await this.deps
+      .turnHeaders({
+        agentName: this.key.agentName,
+        romeSessionId: sink.romeSessionId,
+        steered,
+        limited: !!sink.tier && isLimitedTier(sink.tier),
+      })
+      // A header that cannot be read leaves the input as it was.
+      .catch(() => null);
   }
 
   /** Whether the thread owes a device folder's rules file a compaction dropped. */
@@ -3162,6 +3192,7 @@ class AgentSessionImpl implements AgentSession {
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
         if (msg.type === "input_status") {
+          if (msg.state === "queued") this.keptSteers.add(msg.inputId);
           await this.inputs.observe(msg, sink.turnId);
           this.publishOutbound(sink, { ...msg, turnId: sink.turnId });
           continue;
@@ -4590,19 +4621,8 @@ class AgentSessionImpl implements AgentSession {
       // prompt, so what the turn catches up on never wraps them.
       let settingsOpening = sink.opening ?? "";
       // What Rome opens every turn of the agent with goes first, so it stays
-      // in the run of headers a thread reads again only when they change. A
-      // limited turn, a community account's or an outside event's, reads none:
-      // they hold what Rome is connected to, which that tier may not read.
-      const headers =
-        this.kind === "conversation" &&
-        !this.isSubagent &&
-        this.deps.turnHeaders &&
-        !(sink.tier && isLimitedTier(sink.tier))
-          ? await this.deps
-              .turnHeaders({ agentName: this.key.agentName, romeSessionId: sink.romeSessionId })
-              // A header that cannot be read leaves the turn as it was.
-              .catch(() => null)
-          : null;
+      // in the run of headers a thread reads again only when they change.
+      const headers = await this.romeHeaders(sink, false);
       if (headers) settingsOpening = settingsOpening ? `${headers}\n${settingsOpening}` : headers;
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
@@ -4617,7 +4637,10 @@ class AgentSessionImpl implements AgentSession {
           openingKept?.headers ?? this.sentHeaders,
         );
         userPrompt = kept.prompt;
-        sink.sentHeaders = kept.headers;
+        // A steer the provider kept past its turn reached the model as it was
+        // then, so nothing this turn opens with does.
+        const keptSteer = this.keptSteers.delete(input.inputId ?? "");
+        sink.sentHeaders = keptSteer ? new Map() : kept.headers;
         // Until the turn returns a result, the thread is known to have read
         // none: a turn that fails or is cut off may or may not have read its input.
         this.sentHeaders = new Map();

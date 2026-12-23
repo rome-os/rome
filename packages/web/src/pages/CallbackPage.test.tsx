@@ -152,6 +152,30 @@ describe("CallbackPage return-leg routing", () => {
     );
   });
 
+  it("delivers the code and issuer of a server Rome signs in to directly", async () => {
+    const fetchMock = stubFetch({
+      setupReturn: () =>
+        new Response(JSON.stringify({ matched: true, accepted: true }), { status: 200 }),
+    });
+    const iss = "https://auth.example.com/tenant?a=1";
+    renderCallback(`?code=c%2B1&state=s-direct&iss=${encodeURIComponent(iss)}`);
+
+    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/api/setups/return"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ state: "s-direct", code: "c+1", iss });
+  });
+
+  it("never takes a code no setup waits for as a sign-in to Rome", async () => {
+    const fetchMock = stubFetch({});
+    renderCallback("?code=c-late&state=s-direct-late&iss=https%3A%2F%2Fauth.example.com");
+
+    expect(await screen.findByText("Connection failed")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /login/i })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/oauth/redeem"))).toBe(
+      false,
+    );
+  });
+
   it("ends a dashboard tab's connect on the page, leaving the outcome to the Rome tab that started it", async () => {
     const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
     stubFetch({

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { type ReactElement, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, MoreHorizontal, X } from "lucide-react";
 import {
@@ -35,11 +35,16 @@ export interface ModelSelectorMenuProps {
   signedIn?: Record<DefaultModelProvider, boolean> | null;
   /** The name of the model Auto runs, which its row shows. Null names the default provider instead. */
   autoModelName?: string | null;
+  /** A button to open the menu from instead of its own. */
+  trigger?: ReactElement;
+  /** Whether the menu has the search field. Without it the "show all" row still opens the whole list. */
+  searchable?: boolean;
   /**
-   * `inline`: a borderless button, as in the composer. `field`: a full-width
-   * bordered box, as a form's text field, its menu opening below it.
+   * How many rows show before "show all", with no search: Auto, the chat's own
+   * pick, the common models, then the rest of the list until it is full.
+   * Without it only the common models and the chat's pick show.
    */
-  appearance?: "inline" | "field";
+  rowsShown?: number;
 }
 
 /**
@@ -59,12 +64,15 @@ export function ModelSelectorMenu({
   disabled,
   signedIn = null,
   autoModelName = null,
-  appearance = "inline",
+  trigger,
+  searchable = true,
+  rowsShown,
 }: ModelSelectorMenuProps) {
   const { t } = useTranslation("chat");
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   // Resolve labels once so the trigger, the filter, and the rows all read the
   // exact same text — a single source for "what the model is called". Only
@@ -117,11 +125,31 @@ export function ModelSelectorMenu({
     if (showAll) {
       return { rows: options, showAllRow: false };
     }
-    const common = options.filter(
-      (option) => COMMON_LARGE_MODEL_IDS.includes(option.id) || option.id === value,
+    const isCommon = (option: (typeof options)[number]) =>
+      COMMON_LARGE_MODEL_IDS.includes(option.id) || option.id === value;
+    if (rowsShown === undefined) {
+      const common = options.filter(isCommon);
+      return { rows: common, showAllRow: common.length < options.length };
+    }
+    const rank = (option: (typeof options)[number]) =>
+      option.id === DEFAULT_LARGE_MODEL_SELECTION
+        ? 0
+        : option.id === value
+          ? 1
+          : isCommon(option)
+            ? 2
+            : 3;
+    const first = new Set(
+      [...options]
+        .sort((a, b) => rank(a) - rank(b))
+        .slice(0, rowsShown)
+        .map((option) => option.id),
     );
-    return { rows: common, showAllRow: common.length < options.length };
-  }, [options, trimmedQuery, showAll, value]);
+    return {
+      rows: options.filter((option) => first.has(option.id)),
+      showAllRow: first.size < options.length,
+    };
+  }, [options, trimmedQuery, showAll, value, rowsShown]);
 
   function resetView() {
     setQuery("");
@@ -150,32 +178,36 @@ export function ModelSelectorMenu({
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant={appearance === "field" ? "outline" : "ghost"}
-          size={appearance === "field" ? "md" : "sm"}
-          disabled={disabled}
-          aria-label={t("modelSelector.label")}
-          title={t("modelSelector.label")}
-          className={cn(
-            "touch-target",
-            appearance === "field" &&
-              "w-full justify-between border-input bg-transparent px-[var(--control-px-start-md)] hover:border-border-strong hover:bg-transparent aria-expanded:bg-transparent dark:bg-input/30",
-          )}
-        >
-          <span>{selected.label}</span>
-          <ChevronDown
-            data-icon="inline-end"
-            aria-hidden="true"
-            className={cn(appearance === "field" && "text-muted-foreground")}
-          />
-        </Button>
+        {trigger ?? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            aria-label={t("modelSelector.label")}
+            title={t("modelSelector.label")}
+            className="touch-target"
+          >
+            <span>{selected.label}</span>
+            <ChevronDown data-icon="inline-end" aria-hidden="true" />
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
-        side={appearance === "field" ? "bottom" : "top"}
+        side="top"
         align="start"
         sideOffset={8}
+        collisionPadding={12}
         aria-label={t("modelSelector.label")}
+        // With no search field the list takes the focus, so the arrow keys work.
+        onOpenAutoFocus={
+          searchable
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+                listRef.current?.focus();
+              }
+        }
         className="w-64 gap-0 overflow-hidden rounded-12 p-0 shadow-10"
       >
         {/* Filtering stays ours (shouldFilter=false): cmdk sorts matches by
@@ -190,33 +222,39 @@ export function ModelSelectorMenu({
           // cmdk renders this as the hidden label naming the combobox, and
           // aria-labelledby beats aria-label, so this decides the accessible
           // name. The popover keeps its own aria-label.
-          label={t("modelSelector.searchPlaceholder")}
+          label={t(searchable ? "modelSelector.searchPlaceholder" : "modelSelector.label")}
           className="bg-transparent"
         >
-          <CommandInput
-            ref={searchInputRef}
-            autoFocus
-            aria-label={t("modelSelector.searchPlaceholder")}
-            value={query}
-            onValueChange={setQuery}
-            placeholder={t("modelSelector.searchPlaceholder")}
+          {searchable ? (
+            <CommandInput
+              ref={searchInputRef}
+              autoFocus
+              aria-label={t("modelSelector.searchPlaceholder")}
+              value={query}
+              onValueChange={setQuery}
+              placeholder={t("modelSelector.searchPlaceholder")}
+            >
+              {query && (
+                <IconButton
+                  size="sm"
+                  label={t("modelSelector.clearSearch")}
+                  icon={<X aria-hidden />}
+                  // The button unmounts as the query empties, so focus has to be
+                  // handed back or it falls to <body> and the arrow keys die.
+                  onClick={() => {
+                    setQuery("");
+                    searchInputRef.current?.focus();
+                  }}
+                  className="text-muted-foreground hover:text-foreground"
+                />
+              )}
+            </CommandInput>
+          ) : null}
+          <CommandList
+            ref={listRef}
+            label={t("modelSelector.label")}
+            className="max-h-72 outline-none"
           >
-            {query && (
-              <IconButton
-                size="sm"
-                label={t("modelSelector.clearSearch")}
-                icon={<X aria-hidden />}
-                // The button unmounts as the query empties, so focus has to be
-                // handed back or it falls to <body> and the arrow keys die.
-                onClick={() => {
-                  setQuery("");
-                  searchInputRef.current?.focus();
-                }}
-                className="text-muted-foreground hover:text-foreground"
-              />
-            )}
-          </CommandInput>
-          <CommandList label={t("modelSelector.label")} className="max-h-72">
             <CommandEmpty>{t("modelSelector.noMatches")}</CommandEmpty>
             <CommandGroup>
               {rows.map((option) => (
@@ -247,9 +285,9 @@ export function ModelSelectorMenu({
                   value={SHOW_ALL_VALUE}
                   onSelect={() => {
                     setShowAll(true);
-                    // Keep the menu open and focus in the field so the freshly
+                    // Keep the menu open and focus in it so the freshly
                     // revealed rows are reachable by keyboard straight away.
-                    searchInputRef.current?.focus();
+                    (searchInputRef.current ?? listRef.current)?.focus();
                   }}
                   className="text-muted-foreground"
                 >

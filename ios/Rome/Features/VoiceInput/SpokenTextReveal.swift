@@ -89,6 +89,9 @@ final class SpokenTextRevealer {
     /// attributed, the view reports the first character's.
     private let font: UIFont
     private let color: UIColor
+    /// During a hold the text around the words is dimmer than they are, and
+    /// the newest words stay in view when the field scrolls.
+    var holding = false
 
     /// `onDraw` gets the field's whole text each time it changes.
     init(view: PastingTextView, before: String, after: String, onDraw: @escaping (String) -> Void) {
@@ -147,7 +150,14 @@ final class SpokenTextRevealer {
         // Only the newest few characters are still fading: they appear in
         // order, so they are a run at the end of what shows, and each gets
         // its own shade while the rest keep the text color.
-        var end = (before as NSString).length + (shownText as NSString).length
+        let start = (before as NSString).length
+        let wordsEnd = start + (shownText as NSString).length
+        if holding {
+            let dim = UIColor(Palette.sub)
+            text.addAttribute(.foregroundColor, value: dim, range: NSRange(location: 0, length: start))
+            text.addAttribute(.foregroundColor, value: dim, range: NSRange(location: wordsEnd, length: text.length - wordsEnd))
+        }
+        var end = wordsEnd
         for index in reveal.shown.indices.reversed() {
             let opacity = reveal.opacity(at: index, now: now)
             guard opacity < 1 else { break }
@@ -156,6 +166,9 @@ final class SpokenTextRevealer {
             text.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.cgColor.alpha * opacity), range: NSRange(location: end, length: length))
         }
         view.attributedText = text
+        if holding, view.isScrollEnabled {
+            UIView.performWithoutAnimation { view.scrollRangeToVisible(NSRange(location: wordsEnd, length: 0)) }
+        }
         onDraw(text.string)
     }
 }

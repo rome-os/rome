@@ -1,8 +1,11 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { actOf } from "../actor/act.js";
 import { PullFailed, PullOverLimit } from "../pull.js";
 import { gmailPull } from "./pull.js";
 import { GmailUsage } from "./usage.js";
 
+type Query = Record<string, string | number>;
 const signal = new AbortController().signal;
 const message = (over: Record<string, unknown> = {}) => ({
   id: "m1",
@@ -23,8 +26,19 @@ const message = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** The pull of a mailbox that answers so, as its callers use it. */
+function pullWith(
+  answer: (path: string, query?: Query) => ReturnType<Parameters<typeof gmailPull>[0]["read"]>,
+) {
+  const pull = gmailPull({
+    read: (path, query) => answer(path, query as Query),
+    usage: new GmailUsage(),
+  });
+  return actOf({ pull }, (call) => call()).pull!;
+}
+
 function pullOf(answers: Record<string, unknown>) {
-  const request = rs.fn(async (path: string, _query?: Record<string, string | number>) => {
+  const request = rs.fn(async (path: string, _query?: Query) => {
     const name = path.slice("/gmail/v1/users/me".length);
     if (name === "/profile") return { status: 200, data: { emailAddress: "Me@x.io" }, headers: {} };
     const data = answers[name];
@@ -32,7 +46,7 @@ function pullOf(answers: Record<string, unknown>) {
       ? { status: data, data: null, headers: {} }
       : { status: 200, headers: {}, ...(data as { data: unknown }) };
   });
-  return { pull: gmailPull(request, new GmailUsage()), request };
+  return { pull: pullWith((path, query) => Effect.promise(() => request(path, query))), request };
 }
 
 describe("Gmail pull", () => {
@@ -90,6 +104,23 @@ describe("Gmail pull", () => {
       maxResults: 4,
       pageToken: "p1",
     });
+  });
+
+  it("ends the other reads of a search once Gmail is over its limit", async () => {
+    const ended: string[] = [];
+    const answer = (status: number, data: unknown) => Effect.succeed({ status, data, headers: {} });
+    const pull = pullWith((path) => {
+      const name = path.slice("/gmail/v1/users/me".length);
+      if (name === "/profile") return answer(200, { emailAddress: "me@x.io" });
+      if (name === "/messages") return answer(200, { messages: [{ id: "slow" }, { id: "over" }] });
+      return name === "/messages/over"
+        ? answer(429, null)
+        : Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => ended.push(name))));
+    });
+    await expect(pull.list({ find: { words: "hi" }, signal })).rejects.toBeInstanceOf(
+      PullOverLimit,
+    );
+    expect(ended).toEqual(["/messages/slow"]);
   });
 
   it("lists a conversation newest first, without its drafts and deleted mail", async () => {

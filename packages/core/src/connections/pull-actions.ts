@@ -32,7 +32,7 @@ const readSchema = z.strictObject({
   body: z.boolean().optional(),
 });
 
-export type Connections = Pick<ConnectionRegistry, "all" | "getDescriptor" | "grantOf">;
+export type PullConnections = Pick<ConnectionRegistry, "all" | "getDescriptor" | "grantOf">;
 
 export interface PullSource {
   connectionId: string;
@@ -54,26 +54,30 @@ export interface PullReadAnswer {
   overLimit?: true;
 }
 
+/** What reading an account of `kind` takes, or nothing when the kind has no pull. */
+const pullsOf = (connections: PullConnections, kind: string) =>
+  connections.getDescriptor(kind)?.adapter?.pulls;
+
 /** A connection's pull, or null while it is gone, broken or lacks the permission to read. */
-export async function pullOf(connections: Connections, id: string): Promise<Pull | null> {
+export async function pullOf(connections: PullConnections, id: string): Promise<Pull | null> {
   const connection = connections.all().find((each) => each.id === id);
   if (!connection) return null;
-  const { pulls } = connections.getDescriptor(connection.connectionKind)?.capabilities.actor ?? {};
+  const pulls = pullsOf(connections, connection.connectionKind);
   const scopes = (await connections.grantOf(connection.id))?.profile?.scopes;
   return Array.isArray(scopes) && pulls?.granted(scopes) ? (connection.act?.pull ?? null) : null;
 }
 
 /** Every connected account whose kind can pull, one that needs reconnecting too. */
-export async function sourcesOf(connections: Connections): Promise<PullSource[]> {
+export async function sourcesOf(connections: PullConnections): Promise<PullSource[]> {
   const sources: PullSource[] = [];
   for (const connection of connections.all()) {
     const descriptor = connections.getDescriptor(connection.connectionKind);
-    if (!descriptor?.capabilities.actor?.pulls || !connection.state()) continue;
+    if (!pullsOf(connections, connection.connectionKind) || !connection.state()) continue;
     const email = (await connections.grantOf(connection.id))?.profile?.email;
     sources.push({
       connectionId: connection.id,
       kind: connection.connectionKind,
-      label: descriptor.label ?? connection.connectionKind,
+      label: descriptor?.label ?? connection.connectionKind,
       ...(typeof email === "string" ? { account: email.toLowerCase() } : {}),
       working: (await pullOf(connections, connection.id)) !== null,
     });
@@ -117,14 +121,14 @@ async function read(
 /** In main, answers from the connections. In a worker, `forward` hands the call to main. */
 export function registerPullActions(
   actions: Pick<ActionRegistry, "register">,
-  connections: Connections | undefined,
+  connections: PullConnections | undefined,
   forward?: (name: string, args: Record<string, unknown>) => Promise<ActionResult>,
 ): void {
   const register = <Input>(
     name: string,
     description: string,
     schema: z.ZodType<Input>,
-    execute: (connections: Connections, input: Input) => Promise<ActionResult>,
+    execute: (connections: PullConnections, input: Input) => Promise<ActionResult>,
   ) =>
     actions.register({
       config: {

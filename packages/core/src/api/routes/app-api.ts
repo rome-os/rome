@@ -7,8 +7,18 @@ import type { ApiDeps } from "../deps.js";
 import { stripInternalHeaders } from "../../relay/protocol.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
+import { GITHUB_EVENT_HEADER } from "../../connections/github/watch.js";
+import type { MailboxAnswer } from "../../connections/mailbox.js";
 
 type AppApiEnv = Record<string, never>;
+
+/** Where GitHub webhooks posted before Rome had a relay mailbox. One stays
+ *  there until something subscribes to its repository again. */
+const DIRECT_GITHUB_PATH = "/app-api/connector/webhook";
+const STATUS_OF_ANSWER = { taken: 200, rejected: 401, not_yet: 503 } as const satisfies Record<
+  MailboxAnswer,
+  number
+>;
 
 const log = createLogger("api:app-api");
 
@@ -141,6 +151,16 @@ function respondPathError(c: Context<AppApiEnv>, err: unknown, appId: string | n
 export function appApiPublicRoutes(deps: ApiDeps): Hono<AppApiEnv> {
   const app = new Hono<AppApiEnv>();
   const dispatcher = buildDispatcher(deps);
+
+  app.post(DIRECT_GITHUB_PATH, async (c, next) => {
+    if (!deps.githubWatch || !c.req.header(GITHUB_EVENT_HEADER)) return next();
+    const answer = await deps.githubWatch.receive({
+      path: [],
+      headers: c.req.header(),
+      body: new Uint8Array(await c.req.arrayBuffer()),
+    });
+    return c.json({ ok: answer === "taken" }, STATUS_OF_ANSWER[answer]);
+  });
 
   app.all("/app-api/*", async (c) => {
     const match = c.req.path.match(/\/app-api\/([^/]+)(?:\/(.*))?$/);

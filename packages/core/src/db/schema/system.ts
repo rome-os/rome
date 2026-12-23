@@ -11,7 +11,7 @@ import {
 import { sql } from "drizzle-orm";
 import type { AgentInputState, StoredChatSettings } from "@rome-os/app-runtime";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
-import type { ChatInstructions, WorkingFolder } from "@rome/api-types/concierge";
+import type { WorkingFolder } from "@rome/api-types/concierge";
 import type { SessionActor } from "../../access/session-actor.js";
 import type { UsageEvent } from "../../usage/events.js";
 import { TURN_FEEDBACK_RATINGS } from "@rome/api-types/trace-segments";
@@ -617,6 +617,11 @@ export const projectSyncLinks = sqliteTable("project_sync_links", {
 export function webchatChatWhere(table: { type: SQLiteColumn; chatPlatform: SQLiteColumn }) {
   return sql`(${table.type} = 'channel' and ${table.chatPlatform} = 'webchat')`;
 }
+/** A chat's instructions as builds before chat memory files stored them. */
+export interface StoredChatInstructions {
+  notes?: string;
+  decisions?: { text: string; source: string; scope?: string; taskId?: string; at: string }[];
+}
 
 export const romeSessions = sqliteTable(
   "rome_sessions",
@@ -646,10 +651,10 @@ export const romeSessions = sqliteTable(
     // its Settings and the Concierge's topic_update set them. NULL for every
     // other chat, and for a topic chat with none.
     workingFolders: text("working_folders", { mode: "json" }).$type<WorkingFolder[]>(),
-    // A Concierge chat's instructions, the main chat's or a topic chat's: the
-    // guardian's notes and the decisions its work follows. NULL for every
-    // other chat, and for a Concierge chat with none.
-    chatInstructions: text("chat_instructions", { mode: "json" }).$type<ChatInstructions>(),
+    // What a Concierge chat's memory file held before there was one. Only the
+    // move to the file reads it (src/concierge/chat-memory-backfill.ts);
+    // nothing writes it, and it goes in a later release.
+    chatInstructions: text("chat_instructions", { mode: "json" }).$type<StoredChatInstructions>(),
     // The rome-node device the guardian asked from when the Concierge last
     // handed this task chat work, so the task's live reads ask that device.
     // NULL for every other chat, and for a task started with no device.
@@ -690,8 +695,8 @@ export const romeSessions = sqliteTable(
     // Mirrors the `webchat_projects.archived_at` precedent above.
     archivedAt: integer("archived_at", { mode: "timestamp" }),
     // Server-owned pin state for top-level guardian chats. The timestamp keeps
-    // the state nullable and leaves room for deterministic "most recently
-    // pinned" ordering without a second column.
+    // the state nullable and orders the pins, the latest on top. Moving a pin
+    // changes it (movePinnedChat in @rome/api-types/topic-chat-order).
     pinnedAt: integer("pinned_at", { mode: "timestamp" }),
     // The app a Concierge topic chat is with (docs/domains/chats.md#app-chat),
     // set when the chat is started and never changed. NULL for every other chat.
@@ -900,7 +905,7 @@ export const taskChats = sqliteTable("task_chats", {
    * handled its expiry, so a restart never handles one wait twice.
    */
   expiredWaitAt: integer("expired_wait_at", { mode: "timestamp_ms" }),
-  /** Set when the task ended for no response, until a digest of its chat listed it. */
+  /** Set when the task ended for no response, until a brief listed it. */
   noResponseUnlisted: integer("no_response_unlisted", { mode: "boolean" }).notNull().default(false),
   /**
    * Set when Rome gave up telling the Concierge the task chat's result, so
@@ -990,10 +995,9 @@ export const conciergeMessageTasks = sqliteTable(
 
 /**
  * Events from what the Concierge follows that its triage kept. An `important`
- * one goes to the Concierge after its batch, and every one, important or not,
- * goes into the next digest. Only the triage's one-line description is kept,
- * never the event's text. A row is owed until it was offered and digested, so
- * a restart loses none.
+ * one goes to the Concierge after its batch. Only the triage's one-line
+ * description is kept, never the event's text. An important row is owed until
+ * it was offered, so a restart loses none.
  */
 export const conciergeFollowItems = sqliteTable(
   "concierge_follow_items",
@@ -1028,7 +1032,7 @@ export const conciergeFollowItems = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     /** Set once an important item went to the Concierge, or the hourly cap skipped it. */
     offeredAt: integer("offered_at", { mode: "timestamp_ms" }),
-    /** Set once a digest included the item. */
+    /** Set once the item was delivered for good, so no brief tells it. Named for the digest of earlier builds. */
     digestedAt: integer("digested_at", { mode: "timestamp_ms" }),
   },
   (table) => [
@@ -1087,7 +1091,8 @@ export const sharedChats = sqliteTable(
     // JSON ChatShareSnapshot: the selected turns' ChatMessage[] (parent + any
     // handoff child sessions, each tagged with its sessionId) plus per-trace
     // prebuilt TraceSnapshots, so the public renderer needs no app/agent
-    // resolver at read time.
+    // resolver at read time. Its `files` are the copies the link carries
+    // (`ChatShareFileCopy`, webchat/shared-files.ts).
     snapshot: text("snapshot").notNull(),
     // JSON WidgetPlacement[] — the source session's workspace layout, frozen
     // with `type: "desktop"` (browser/noVNC) stripped (it can't be scoped to a
@@ -1450,6 +1455,9 @@ export const routines = sqliteTable(
     trigger: text("trigger", { mode: "json" }).notNull(),
 
     actionName: text("action_name").notNull(),
+    // The account it runs on, as Rome shows it, when the action is a connected
+    // service's tool. Null on one saved while Rome could not tell which.
+    account: text("account"),
     args: text("args", { mode: "json" }).notNull(), // JSON array
     // Whether a run's record keeps the payload that fired it. Off for a routine
     // whose payloads are private and large, such as a whole mail: its runs then
@@ -1464,7 +1472,7 @@ export const routines = sqliteTable(
 
     // The chat the routine works for: the chat its args send into, else the
     // chat it was made in. Null for a routine of no one chat, such as the
-    // Concierge's follows and digests. A chat's task list reads it.
+    // Concierge's follows and daily briefs. A chat's task list reads it.
     chatId: text("chat_id"),
 
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
@@ -1494,7 +1502,8 @@ export const routineRuns = sqliteTable(
     error: text("error"),
   },
   (table) => [
-    index("idx_routine_runs_routine_id").on(table.routineId),
+    // Covers the latest-run read, which must not reach `payload` in the row.
+    index("idx_routine_runs_latest").on(table.routineId, table.firedAt, table.id, table.status),
     index("idx_routine_runs_fired_at").on(table.firedAt),
     index("idx_routine_runs_status").on(table.status),
     index("idx_routine_runs_execution_id").on(table.executionId),
@@ -1532,6 +1541,18 @@ export const connections = sqliteTable("connections", {
   connectionKind: text("connection_kind").notNull(),
   label: text("label").notNull(),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
+// A service the person added by its address. `id` is its connection kind and
+// its service id, and never changes. The row is written and deleted in the
+// transaction of the service's connection.
+export const addedServices = sqliteTable("added_services", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  // The full URL. It may hold a key, so it is kept as closely as a credential.
+  address: text("address").notNull(),
+  tools: text("tools", { mode: "json" }).notNull(), // ServiceTool[]
+  toolsReadAt: integer("tools_read_at", { mode: "timestamp" }).notNull(),
 });
 
 // One row per channel a Connection backs: Rome's presence on a platform, with
@@ -1771,64 +1792,6 @@ export const personalDataIngests = sqliteTable(
   ],
 );
 
-// Device connections: what each of the guardian's devices lets Agents reach
-// live over rome-node, one row per device and capability, as the device last
-// reported it. Holds nothing of personal data or sync. Concept:
-// docs/design/connections.md. All access goes through
-// packages/core/src/connections/device/repository.ts.
-export const deviceConnections = sqliteTable(
-  "device_connections",
-  {
-    // The rome-node device id.
-    deviceId: text("device_id").notNull(),
-    // The device's own id for the capability, such as `apple_health`.
-    capability: text("capability").notNull(),
-    deviceName: text("device_name"),
-    platform: text("platform"),
-    title: text("title").notNull(),
-    // The command prefix, without the dot, such as `health`.
-    prefix: text("prefix").notNull(),
-    personal: integer("personal", { mode: "boolean" }).notNull(),
-    // Each operation as the device reports it: name, access, and the optional
-    // description, input schema and examples.
-    operations: text("operations", { mode: "json" })
-      .$type<
-        {
-          name: string;
-          access: "read" | "write";
-          description?: string;
-          input?: Record<string, unknown>;
-          examples?: Record<string, unknown>[];
-        }[]
-      >()
-      .notNull(),
-    permission: text("permission").notNull(), // granted | denied | not_needed | unknown
-    // The device's Live access switch.
-    live: integer("live", { mode: "boolean" }).notNull(),
-    // What the capability also syncs to, as the device names it, such as
-    // `apple_health`: opaque here, so a reader of that data can find the
-    // connection before the first sync. Null when it syncs nothing.
-    feeds: text("feeds"),
-    // What the capability lets Rome do, in English, as the device's page says.
-    // Null for an app that reports none.
-    summary: text("summary"),
-    // Its name and summary by language (`en`, `zh-CN`), as the device has
-    // them, so a connect card reads in the guardian's language.
-    labels: text("labels", { mode: "json" }).$type<
-      Record<string, { title: string; summary?: string }>
-    >(),
-    // The icon for its card, by a name the readers draw, such as `calendar`.
-    icon: text("icon"),
-    // The personal-data origin of the app install that reports the row, which
-    // stays the same across its sign-ins while the device id does not. Null
-    // for an app that reports none.
-    originId: text("origin_id"),
-    // When a report last listed the row.
-    lastSeenAt: integer("last_seen_at").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.deviceId, table.capability] })],
-);
-
 export const conciergeTold = sqliteTable(
   "concierge_told",
   {
@@ -1883,34 +1846,6 @@ export const conciergeBriefRuns = sqliteTable(
   (table) => [
     index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt),
     index("idx_concierge_brief_runs_pending").on(table.ownerKey, table.phase, table.createdAt),
-  ],
-);
-
-export const sourceRecords = sqliteTable(
-  "source_records",
-  {
-    recordKey: text("record_key").primaryKey(),
-    source: text("source", { enum: ["google", "microsoft"] }).notNull(),
-    connectionId: text("connection_id").notNull(),
-    messageId: text("message_id").notNull(),
-    threadId: text("thread_id"),
-    account: text("account").notNull(),
-    actorName: text("actor_name").notNull(),
-    subject: text("subject").notNull(),
-    excerpt: text("excerpt").notNull(),
-    url: text("url"),
-    byYou: integer("by_you", { mode: "boolean" }).notNull(),
-    addressedTo: text("addressed_to", { enum: ["direct", "copy", "other"] }).notNull(),
-    labels: text("labels", { mode: "json" }).$type<string[]>().notNull(),
-    occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
-    collectedAt: integer("collected_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (t) => [
-    index("source_records_time_idx").on(t.occurredAt, t.recordKey),
-    index("source_records_source_time_idx").on(t.source, t.occurredAt, t.recordKey),
-    index("source_records_connection_time_idx").on(t.connectionId, t.occurredAt, t.recordKey),
-    index("source_records_thread_time_idx").on(t.threadId, t.occurredAt, t.recordKey),
-    index("source_records_addressed_time_idx").on(t.addressedTo, t.occurredAt, t.recordKey),
   ],
 );
 

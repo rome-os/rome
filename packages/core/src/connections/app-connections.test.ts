@@ -1,13 +1,16 @@
 import { Effect } from "effect";
-import { promised } from "./promised.js";
+import { toolData } from "./built-in-tool.js";
+import { RomeConnections } from "./connection-layer/connections.js";
+import { heldConnections } from "./held-connections.js";
 import { describe, expect, it, rs } from "@rstest/core";
 import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
-import type { ConnectionDescriptor, OperationCall, OperationDescriptor } from "./types.js";
+import { NoAnswer, type ServiceTool } from "./service-adapter.js";
+import type { ConnectionDescriptor } from "./types.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./app-connections.js";
 
-const operations: readonly OperationDescriptor[] = [
+const operations: readonly ServiceTool[] = [
   {
     name: "documents.get",
     description: "Read one document.",
@@ -17,16 +20,7 @@ const operations: readonly OperationDescriptor[] = [
       required: ["workspaceId", "documentId"],
       additionalProperties: false,
     },
-    appAccess: {
-      sideEffects: "read-only",
-      approvalPreview: {
-        summary: "Read a document.",
-        fields: [
-          { label: "Workspace", inputPointer: "/workspaceId" },
-          { label: "Document ID", inputPointer: "/documentId" },
-        ],
-      },
-    },
+    rome: { appAccess: { sideEffects: "read-only" } },
   },
   {
     name: "documents.create",
@@ -41,16 +35,7 @@ const operations: readonly OperationDescriptor[] = [
       required: ["workspaceId", "title", "body"],
       additionalProperties: false,
     },
-    appAccess: {
-      sideEffects: "write",
-      approvalPreview: {
-        summary: "Create a document.",
-        fields: [
-          { label: "Workspace", inputPointer: "/workspaceId" },
-          { label: "Title", inputPointer: "/title" },
-        ],
-      },
-    },
+    rome: { appAccess: { sideEffects: "write" } },
   },
   {
     name: "raw.http",
@@ -60,59 +45,56 @@ const operations: readonly OperationDescriptor[] = [
 ];
 
 function harness(
-  options: {
-    operations?: readonly OperationDescriptor[];
-    isAppActive?: (appId: string) => boolean;
-  } = {},
+  options: { operations?: readonly ServiceTool[]; isAppActive?: (appId: string) => boolean } = {},
 ) {
   const { db, close } = createTestDb();
-  const invocations: Array<{ connectionId: string; call: OperationCall }> = [];
-  const actorOperations = options.operations ?? operations;
+  const invocations: Array<{ token: string; tool: string }> = [];
   const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-docs",
     grant: "account",
-    auth: {
-      renew: (credential) => Effect.succeed(credential),
-    },
     reviveProfile: (profile) => ({
       displayName: String(profile.displayName),
       handle: undefined,
       email: undefined,
       avatarUrl: undefined,
     }),
-    capabilities: {
-      actor: {
-        operations: actorOperations,
-        build(credential, kit) {
-          if ((credential.material as { token?: string }).token === "broken-token") {
-            throw new Error("actor failed to start");
-          }
-          return {
-            operations: () => actorOperations,
-            invoke: (call) =>
-              promised(async () => {
-                invocations.push({ connectionId: kit.connectionId, call });
-                if ((call.input as { title?: string })?.title === "uncertain") {
-                  throw new Error("socket closed after send");
-                }
-                if ((call.input as { title?: string })?.title === "huge-output") {
-                  return { value: "x".repeat(1024 * 1024 + 1) };
-                }
-                if ((call.input as { documentId?: string })?.documentId === "typed-output") {
-                  return { fetchedAt: new Date("2026-10-26T00:00:00.000Z") };
-                }
-                return { secretResult: "not-for-audit", operation: call.operation };
-              }),
-          };
-        },
+    address: "https://docs.example",
+    serviceId: "fake-docs",
+    adapter: {
+      requestAccess: () => Effect.never,
+      renewAccess: (_address, credential) => Effect.succeed(credential),
+      tools: () => options.operations ?? operations,
+      events: [],
+      createClient(_address, credential) {
+        const { token } = credential.material;
+        if (token === "broken-token") throw new Error("the service failed to open");
+        return {
+          callTool: (tool, args) =>
+            Effect.suspend(() => {
+              invocations.push({ token, tool });
+              if (args.title === "uncertain") return Effect.fail(new NoAnswer({}));
+              if (args.documentId === "typed-output")
+                return Effect.succeed(
+                  toolData({ fetchedAt: new Date("2026-10-26T00:00:00.000Z") }),
+                );
+              return Effect.succeed(toolData({ secretResult: "not-for-audit", operation: tool }));
+            }),
+          close: Effect.void,
+        };
       },
     },
+    capabilities: {},
   };
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),
   });
   registry.register(descriptor);
-  const broker = new AppConnectionBroker(registry, options);
+  const connections = new RomeConnections({
+    held: heldConnections(registry),
+    claimApproval: async () => false,
+    offersCard: () => false,
+  });
+  const broker = new AppConnectionBroker(registry, { ...options, connections });
   return { db, close, registry, broker, invocations };
 }
 
@@ -146,17 +128,17 @@ describe("App connection broker", () => {
             await facade.invoke({
               connectionId: connection.id,
               identity: "account",
-              operation: "documents.get",
+              operation: "fake-docs.documents.get",
               input: { workspaceId: "one", documentId: "doc" },
             }),
           ).toMatchObject({ status: "ok", data: { operation: "documents.get" } });
         }
       }
-      expect(h.invocations.map((entry) => entry.connectionId)).toEqual([
-        first.id,
-        second.id,
-        first.id,
-        second.id,
+      expect(h.invocations.map((entry) => entry.token)).toEqual([
+        "first-token",
+        "second-token",
+        "first-token",
+        "second-token",
       ]);
     } finally {
       h.close();
@@ -170,7 +152,7 @@ describe("App connection broker", () => {
       const request = {
         connectionId: connection.id,
         identity: "account",
-        operation: "documents.create",
+        operation: "fake-docs.documents.create",
         requestId: "request-direct-write",
         input: { workspaceId: "one", title: "Direct", body: "body" },
       } as const;
@@ -181,16 +163,13 @@ describe("App connection broker", () => {
       const second = await h.broker.forApp("app-a").invoke(request);
       expect(second).toMatchObject({ status: "ok" });
       expect(second.executionId).not.toBe(first.executionId);
-      expect(h.invocations.map((entry) => entry.call.requestId)).toEqual([
-        "request-direct-write",
-        "request-direct-write",
-      ]);
+      expect(h.invocations).toHaveLength(2);
     } finally {
       h.close();
     }
   });
 
-  it("reports an authorized connection whose actor failed to start as unhealthy", async () => {
+  it("reports an authorized connection whose service failed to start as unhealthy", async () => {
     const h = harness();
     try {
       const connection = await connect(h, "broken");
@@ -201,7 +180,7 @@ describe("App connection broker", () => {
         app.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.get",
+          operation: "fake-docs.documents.get",
           input: { workspaceId: "one", documentId: "doc" },
         }),
       ).rejects.toMatchObject({ detail: { code: "connection_unhealthy" } });
@@ -226,7 +205,7 @@ describe("App connection broker", () => {
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.create",
+          operation: "fake-docs.documents.create",
           requestId: "request-disabled-write",
           input: { workspaceId: "one", title: "Late", body: "body" },
         }),
@@ -237,14 +216,14 @@ describe("App connection broker", () => {
     }
   });
 
-  it("offers a write that declares no approval preview", async () => {
+  it("offers a write with no approval of its own", async () => {
     const h = harness({
       operations: [
         {
           name: "notes.append",
           description: "Append a note.",
           inputSchema: { type: "object" },
-          appAccess: { sideEffects: "write" },
+          rome: { appAccess: { sideEffects: "write" } },
         },
       ],
     });
@@ -256,7 +235,7 @@ describe("App connection broker", () => {
         await facade.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "notes.append",
+          operation: "fake-docs.notes.append",
           requestId: "request-note-append",
           input: {},
         }),
@@ -268,7 +247,7 @@ describe("App connection broker", () => {
   });
 
   it("hides a connection that offers Apps no operations", async () => {
-    const h = harness({ operations: operations.filter((entry) => !entry.appAccess) });
+    const h = harness({ operations: operations.filter((entry) => !entry.rome?.appAccess) });
     try {
       const connection = await connect(h, "core-only");
       const facade = h.broker.forApp("app-a");
@@ -297,7 +276,7 @@ describe("App connection broker", () => {
         facade.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.create",
+          operation: "fake-docs.documents.create",
           requestId: "after-removal",
           input: { workspaceId: "one", title: "Late", body: "body" },
         }),
@@ -319,7 +298,7 @@ describe("App connection broker", () => {
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.get",
+          operation: "fake-docs.documents.get",
           input: { workspaceId: "one", documentId: "doc" },
         }),
       ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
@@ -374,10 +353,10 @@ describe("App connection broker", () => {
         identity: "account",
       });
       expect(page.operations).toEqual([
-        expect.objectContaining({ name: "documents.create", sideEffects: "write" }),
-        expect.objectContaining({ name: "documents.get", sideEffects: "read-only" }),
+        expect.objectContaining({ name: "fake-docs.documents.create", sideEffects: "write" }),
+        expect.objectContaining({ name: "fake-docs.documents.get", sideEffects: "read-only" }),
       ]);
-      expect(page.operations.some((operation) => operation.name === "raw.http")).toBe(false);
+      expect(page.operations.some((operation) => operation.name.endsWith("raw.http"))).toBe(false);
     } finally {
       h.close();
     }
@@ -392,7 +371,7 @@ describe("App connection broker", () => {
         facade.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.get",
+          operation: "fake-docs.documents.get",
           input: { documentId: "doc-1" },
         }),
       ).rejects.toMatchObject({ detail: { code: "invalid_input" } });
@@ -400,7 +379,7 @@ describe("App connection broker", () => {
         facade.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.get",
+          operation: "fake-docs.documents.get",
           input: { workspaceId: { hidden: "allowed" }, documentId: "doc-1" },
         }),
       ).rejects.toMatchObject({ detail: { code: "invalid_input" } });
@@ -419,7 +398,7 @@ describe("App connection broker", () => {
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.get",
+          operation: "fake-docs.documents.get",
           input: { workspaceId: "one", documentId: "typed-output" },
         }),
       ).resolves.toMatchObject({
@@ -440,7 +419,7 @@ describe("App connection broker", () => {
         facade.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.create",
+          operation: "fake-docs.documents.create",
           input: { workspaceId: "one", title: "missing id", body: "body" },
         }),
       ).rejects.toMatchObject({ detail: { code: "request_id_required" } });
@@ -448,7 +427,7 @@ describe("App connection broker", () => {
         await facade.invoke({
           connectionId: connection.id,
           identity: "account",
-          operation: "documents.create",
+          operation: "fake-docs.documents.create",
           requestId: "request-uncertain",
           input: { workspaceId: "one", title: "uncertain", body: "body" },
         }),
@@ -466,7 +445,7 @@ describe("App connection broker", () => {
         name,
         description: name,
         inputSchema: { type: "object" },
-        appAccess: { sideEffects: "read-only" },
+        rome: { appAccess: { sideEffects: "read-only" } },
       })),
     });
     try {
@@ -483,7 +462,7 @@ describe("App connection broker", () => {
         seen.push(...page.operations.map((operation) => operation.name));
         cursor = page.nextCursor;
       } while (cursor);
-      expect(seen).toEqual(["a-b", "a.b", "aB", "a_b", "ab"]);
+      expect(seen).toEqual(["a-b", "a.b", "aB", "a_b", "ab"].map((name) => `fake-docs.${name}`));
     } finally {
       h.close();
     }

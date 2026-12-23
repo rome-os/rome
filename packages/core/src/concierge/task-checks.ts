@@ -218,23 +218,6 @@ export class TaskChecks {
     return recurring;
   }
 
-  /**
-   * How many checks the Concierge scheduled for each task, fired ones
-   * included. A task chat polling its own work is not the Concierge putting
-   * it off.
-   */
-  async timesScheduled(taskIds: readonly string[]): Promise<Map<string, number>> {
-    const wanted = new Set(taskIds);
-    const counts = new Map<string, number>();
-    for (const routine of await this.readRoutines()) {
-      if (routine.actionName !== RESUME_SESSION_ACTION) continue;
-      const taskId = (routine.args as Record<string, unknown> | null)?.chatId;
-      if (typeof taskId !== "string" || !wanted.has(taskId)) continue;
-      counts.set(taskId, (counts.get(taskId) ?? 0) + 1);
-    }
-    return counts;
-  }
-
   /** The tasks with a check that can still fire, one whose time passed included. */
   async pendingTaskIds(): Promise<string[]> {
     return [

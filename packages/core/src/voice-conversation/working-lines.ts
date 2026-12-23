@@ -53,6 +53,7 @@ const LINES: Record<string, Lines> = {
   personal_data_query: PERSONAL_DATA,
   read_devices: DEVICE,
   run_on_device: DEVICE,
+  device: DEVICE,
   device_describe: DEVICE,
   device_run: DEVICE,
   read_routines: ROUTINES,
@@ -71,7 +72,9 @@ export function workOf(tool: string, input: string): string | null {
   const bare = bareTool(tool);
   if (bare !== ACTION_TOOL) return bare;
   const action = ACTION_NAME.exec(input)?.[1];
-  return action ? bareTool(action) : null;
+  if (!action) return null;
+  // Each thing a device does is an action of its own.
+  return action.startsWith("device:") ? "device" : bareTool(action);
 }
 
 /** The lines of one conversation: each kind of work takes its lines in turn. */

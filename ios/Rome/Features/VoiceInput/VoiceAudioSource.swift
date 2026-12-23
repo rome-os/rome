@@ -28,6 +28,16 @@ enum VoiceAudioSources {
         #endif
         return MicrophoneSource()
     }
+
+    /// Whether starting now would first show the system's question about the
+    /// microphone, which takes the finger's touch.
+    @MainActor
+    static var asksFirst: Bool {
+        #if DEBUG
+        if RecordingAudioSource.fromLaunchArguments() != nil { return false }
+        #endif
+        return AVAudioApplication.shared.recordPermission == .undetermined
+    }
 }
 
 /// The microphone through `AVAudioEngine`, brought down to 16 kHz mono.
@@ -53,8 +63,13 @@ final class MicrophoneSource: VoiceAudioSource {
 
     func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
         let session = AVAudioSession.sharedInstance()
-        try MicrophoneChoice.prepare(session)
-        try session.setActive(true)
+        do {
+            try MicrophoneChoice.prepare(session)
+            try session.setActive(true)
+        } catch {
+            MicrophoneChoice.release(session)
+            throw error
+        }
         MicrophoneChoice().apply(to: session)
         do {
             try tapInput(onChunk: onChunk)
@@ -62,7 +77,7 @@ final class MicrophoneSource: VoiceAudioSource {
             try engine.start()
         } catch {
             engine.inputNode.removeTap(onBus: 0)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            MicrophoneChoice.release(session)
             throw error
         }
         running = true
@@ -127,8 +142,8 @@ final class MicrophoneSource: VoiceAudioSource {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         capture = nil
-        // Lets the system's microphone indicator go off, and other apps' audio resume.
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // Lets the system's microphone indicator go off, and videos play.
+        MicrophoneChoice.release()
     }
 }
 

@@ -1,3 +1,4 @@
+import { hashArgs } from "../actions/replay.js";
 import { describe, it, expect, beforeEach, afterEach } from "@rstest/core";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { ApprovalsRepository } from "./approvals.js";
@@ -232,6 +233,31 @@ describe("ApprovalsRepository", () => {
 
     const second = await repo.resolvePending(id, "reject", "test-guardian");
     expect(second.outcome).toBe("already_resolved");
+  });
+
+  it("claimApprovedEffect() covers only the call whose card the guardian saw", async () => {
+    const args = { to: "wei@example.com" };
+    const card = (from: string) => ({ kind: "generic" as const, title: "Send", summary: from });
+    const id = await repo.create({
+      type: "action_execution",
+      requestedBy: "agent",
+      description: "Send the mail",
+      payload: {
+        actionName: "gmail:send",
+        account: "ann@example.com",
+        args: { ...args, __triggerPayload: { at: "now" } },
+        preview: card("ann@example.com"),
+      },
+    });
+    await repo.resolvePending(id, "approve", "guardian");
+    await repo.claimExecution(id);
+    const claim = (from: string, account = "ann@example.com") =>
+      repo.claimApprovedEffect(id, "gmail:send", hashArgs(args), { account, card: card(from) });
+    expect(await claim("ann.new@example.com")).toBe(false);
+    expect(await claim("ann@example.com", "bob@example.com")).toBe(false);
+    expect(await repo.claimApprovedEffect(id, "gmail:send", hashArgs(args))).toBe(false);
+    expect(await claim("ann@example.com")).toBe(true);
+    expect(await claim("ann@example.com")).toBe(false);
   });
 
   it("claimExecution() claims exactly once and moves queued -> running", async () => {

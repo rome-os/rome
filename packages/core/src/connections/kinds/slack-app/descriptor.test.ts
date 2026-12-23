@@ -7,7 +7,8 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { depositSignature, SLACK_SIGNATURE_HEADER } from "./deposit.js";
 import { RomeCloudUnavailable, SlackRefused, SlackUnreachable, slackRefusal } from "./errors.js";
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
-import type { SlackAppWebApi } from "./web-api.js";
+import { slackReadGates } from "./read-gate.js";
+import type { SlackAppClient, SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
 import {
   makeSlackAppDescriptor,
@@ -73,8 +74,9 @@ function setup(c: SlackAppCloud, depositUrl: string | null = DEPOSIT_URL) {
   return makeSlackAppSetup({ cloud: c, depositUrl: async () => depositUrl, approval: fast });
 }
 
-function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
+function fakeApi(overrides: Partial<SlackAppClient> = {}): SlackAppClient {
   return {
+    readGates: slackReadGates,
     postMessage: () => Effect.succeed({ ts: "3.0" }),
     openDirectMessage: () => Effect.succeed("D1"),
     userName: () => Effect.succeed({}),
@@ -90,6 +92,7 @@ function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
 
 function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
   return makeSlackAppDescriptor({
+    readBack: async () => {},
     api: fakeApi(),
     cloud: cloud({}, [[WORKSPACE]]),
     depositUrl: async () => DEPOSIT_URL,
@@ -674,9 +677,28 @@ describe("the Slack app's channels in chat settings", () => {
   });
 });
 
+describe("a Slack workspace as a call names it", () => {
+  const { accountText } = descriptor();
+
+  it("tells two workspaces of one name apart", () => {
+    const named = (teamId: string) =>
+      accountText!({ teamId, botUserId: "U_BOT", workspaceName: "Acme" });
+    expect([named("T_A"), named("T_B")]).toEqual(["Acme (T_A)", "Acme (T_B)"]);
+  });
+
+  it("is the workspace's id when Slack gave no name", () => {
+    expect(accountText!({ teamId: "T_A", botUserId: "U_BOT" })).toBe("T_A");
+  });
+});
+
 describe("disconnecting the Slack app in Rome (R8)", () => {
   const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
-    Effect.runPromise(descriptor(overrides).onDisconnect!({ material, profile: {} }));
+    Effect.runPromise(
+      descriptor(overrides).adapter!.revokeAccess!("https://slack.com/api", {
+        material,
+        expiresAt: "never",
+      }),
+    );
 
   it("asks the Worker to revoke the token at Slack and let go of the workspace", async () => {
     const c = cloud();

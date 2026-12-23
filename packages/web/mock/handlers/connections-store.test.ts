@@ -43,11 +43,11 @@ describe("the mock's connections by kind", () => {
   });
 
   it("gives a Composio service its access again, with no name of its own", async () => {
-    const broken = (await listed()).kinds.find((kind) => kind.kind === "composio:notion")!;
+    const broken = (await listed()).kinds.find((kind) => kind.kind === "composio:linear")!;
     expect(broken.accounts[0]).toMatchObject({ name: null, status: { state: "broken" } });
 
-    await send("POST", `/api/connections/${encodeURIComponent("composio:notion")}/start`);
-    const fixed = (await listed()).kinds.find((kind) => kind.kind === "composio:notion")!;
+    await send("POST", `/api/connections/${encodeURIComponent("composio:linear")}/start`);
+    const fixed = (await listed()).kinds.find((kind) => kind.kind === "composio:linear")!;
     expect(fixed.accounts[0]!.status).toEqual({ state: "working" });
     expect(fixed.connect).toBeNull();
   });
@@ -56,5 +56,6 @@ describe("the mock's connections by kind", () => {
     const kinds = (await listed()).kinds.map((kind) => kind.kind);
     expect(kinds).not.toContain("composio:discord");
     expect(kinds).not.toContain("composio:linkedin");
+    expect(kinds).not.toContain("composio:notion");
   });
 });

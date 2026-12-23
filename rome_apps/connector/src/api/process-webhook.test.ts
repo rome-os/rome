@@ -16,7 +16,6 @@ import {
   publishRetryDelayMs,
 } from "./events-repo.js";
 import {
-  processGithubWebhook,
   processVerifiedWebhook,
   MAX_EVENT_AGE_MS,
   publishPendingEvents,
@@ -62,6 +61,7 @@ function v3TriggerMessage(opts: {
 const toolkitFromFixture: Record<string, string> = {
   GMAIL_NEW_GMAIL_MESSAGE: "gmail",
   SLACK_RECEIVE_MESSAGE: "slack",
+  NOTION_COMMENT_CREATED: "notion",
   MICROSOFT_TEAMS_NEW_MESSAGE: "microsoft_teams",
 };
 const fixtureResolver: ResolveToolkitSlug = async (slug) => toolkitFromFixture[slug] ?? null;
@@ -75,6 +75,18 @@ describe("processVerifiedWebhook", () => {
 
   afterEach(() => {
     harness.close();
+  });
+
+  it("drops an event from a Notion trigger left armed on an earlier Composio account", async () => {
+    const result = await processVerifiedWebhook(
+      harness.repo,
+      fixtureResolver,
+      v3TriggerMessage({ eventId: "n1", data: {}, triggerSlug: "NOTION_COMMENT_CREATED" }),
+      "msg_n1",
+      new Date(),
+    );
+    expect(result).toEqual({ kind: "ignored", reason: "retired_toolkit" });
+    expect(await harness.repo.listEvents({ limit: 10 })).toEqual([]);
   });
 
   it("ignores non-trigger-message events (e.g. trigger.disabled)", async () => {
@@ -294,6 +306,30 @@ describe("publishPendingEvents", () => {
       expect(ids).toEqual([eventId, eventId]);
     }
     expect(new Set(calls.map((call) => call.args.id)).size).toBe(4);
+  });
+
+  it("publishes a GitHub event stored before core received them as GitHub sent it", async () => {
+    const { calls, run } = recordingRunAction();
+    await harness.repo.insertEventIfAbsent({
+      eventId: "delivery-guid",
+      provider: "github",
+      eventType: "issues",
+      topic: "provider:event:github.issues",
+      receivedAt,
+      payloadJson: JSON.stringify({ action: "labeled" }),
+    });
+    await publishPendingEvents(harness.repo, run, silentLog(), () => receivedAt);
+    expect(calls).toEqual([
+      {
+        name: "system:publish_event",
+        args: {
+          name: "provider:event:github.issues",
+          id: "delivery-guid",
+          source: "connector",
+          payload: { action: "labeled" },
+        },
+      },
+    ]);
   });
 
   it("publishes a stored event under its topic once", async () => {
@@ -526,79 +562,5 @@ describe("outbox migration", () => {
     } finally {
       rmSync(preOutbox, { recursive: true, force: true });
     }
-  });
-});
-
-describe("processGithubWebhook", () => {
-  let harness: ReturnType<typeof makeCtx>;
-
-  beforeEach(() => {
-    harness = makeCtx();
-  });
-
-  afterEach(() => {
-    harness.close();
-  });
-
-  it("emits github.<event> with provider github, the delivery GUID as id, and the body as data", async () => {
-    const result = await processGithubWebhook(
-      harness.repo,
-      { action: "opened", number: 12 },
-      "pull_request",
-      "delivery-guid-1",
-      new Date("2026-06-26T00:00:00Z"),
-    );
-    expect(result.kind).toBe("emitted");
-    if (result.kind === "emitted") {
-      expect(result.topic).toBe("provider:event:github.pull_request");
-      expect(result.event.provider).toBe("github");
-      expect(result.event.eventType).toBe("pull_request");
-      expect(result.event.eventId).toBe("delivery-guid-1");
-      expect(result.event.data).toEqual({ action: "opened", number: 12 });
-    }
-    expect(await harness.repo.listEvents({ limit: 10 })).toHaveLength(1);
-  });
-
-  it("dedups GitHub redeliveries on the same X-GitHub-Delivery GUID", async () => {
-    const first = await processGithubWebhook(
-      harness.repo,
-      { ref: "refs/heads/main" },
-      "push",
-      "delivery-guid-dup",
-      new Date(),
-    );
-    const second = await processGithubWebhook(
-      harness.repo,
-      { ref: "refs/heads/main" },
-      "push",
-      "delivery-guid-dup",
-      new Date(),
-    );
-    expect(first.kind).toBe("emitted");
-    expect(second.kind).toBe("deduped");
-    expect(await harness.repo.listEvents({ limit: 10 })).toHaveLength(1);
-  });
-
-  it("publishes an emitted github event to publish_event under its topic", async () => {
-    await processGithubWebhook(
-      harness.repo,
-      { action: "labeled" },
-      "issues",
-      "delivery-guid-2",
-      new Date(),
-    );
-    const { calls, run } = recordingRunAction();
-    await publishPendingEvents(harness.repo, run, silentLog());
-    expect(calls).toEqual([
-      {
-        name: "system:publish_event",
-        args: {
-          name: "provider:event:github.issues",
-          id: "delivery-guid-2",
-          source: "connector",
-          payload: { action: "labeled" },
-        },
-      },
-    ]);
   });
 });

@@ -107,7 +107,10 @@ data class ConciergeChatWork(
     val movedFollows: List<Follow> = emptyList(),
 ) {
     @Serializable
-    data class Follow(val source: String = "", val label: String = "", val target: String = "")
+    data class Follow(val source: String = "", val label: String = "", val target: String = "") {
+        /** "Gmail · me@example.com", or the source alone when it has no target. */
+        val name: String get() = if (target.isEmpty()) label else "$label · $target"
+    }
 
     @Serializable
     data class OpenTask(val id: String = "", val title: String = "")
@@ -226,7 +229,14 @@ data class ChatSession(
      * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
      */
     @Serializable
-    data class PinnedModel(val by: String = "kept", val providerId: String = "unknown", val selection: String? = null, val model: String? = null)
+    data class PinnedModel(
+        val by: String = "kept",
+        val providerId: String = "unknown",
+        val selection: String? = null,
+        val model: String? = null,
+        /** The model's name; absent from an older server. */
+        val modelName: String? = null,
+    )
 }
 
 /** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */
@@ -299,6 +309,13 @@ fun millisOf(value: kotlinx.serialization.json.JsonElement?): Long? {
     if (!p.isString) return p.content.toDoubleOrNull()?.toLong()
     return runCatching { java.time.Instant.parse(p.content).toEpochMilli() }.getOrNull()
 }
+
+/**
+ * An ISO 8601 time, with `Z` or an offset; null for none. Claude's reset times end in `+00:00`,
+ * which `Instant.parse` refuses before Android 14.
+ */
+fun instantOf(text: String?): java.time.Instant? =
+    text?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
 
 @Serializable
 data class TaskChatRef(val id: String, val name: String = "")
@@ -600,19 +617,13 @@ data class SidebarPin(val type: String, val id: String)
  */
 data class AccountIdentity(val guardian: Boolean, val name: String?, val avatarUrl: String? = null)
 
-/** A decision the Concierge recorded in a chat: an authorization or a lasting correction, with the guardian's words it rests on. */
+/** A decision an older instance recorded in a chat, in one line. */
 @Serializable
-data class ChatDecision(
-    val id: String,
-    /** What was decided, in one line. */
-    val text: String = "",
-    /** The guardian's words it rests on. */
-    val source: String = "",
-    val scope: String? = null,
-    val taskId: String? = null,
-    /** When it was recorded, as an ISO 8601 time. */
-    val at: String = "",
-)
+data class ChatDecision(val text: String = "")
+
+/** A chat's memory file: its path from the memory folder's root, and what it holds, empty when there is none. */
+@Serializable
+data class ChatMemory(val path: String = "", val content: String = "")
 
 /**
  * `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's settings, the main
@@ -622,18 +633,20 @@ data class ChatDecision(
 data class ChatSettings(
     val name: String = "",
     val workingFolders: List<WorkingFolder> = emptyList(),
-    /** The guardian's own notes for the chat's work; empty for none. */
+    /** The chat's memory file, to read (docs/domains/chats.md#chat-memory). Absent from older instances, which keep [notes] and [decisions]. */
+    val memory: ChatMemory? = null,
+    /** An older instance's notes for the chat's work. */
     val notes: String? = null,
-    /** What the Concierge recorded in the chat, oldest first. */
+    /** What an older instance recorded in the chat, oldest first. */
     val decisions: List<ChatDecision>? = null,
-    /**
-     * The caller changes its instructions: always, except on an older instance, which lets
-     * only the chat's own person.
-     */
-    val canChangeInstructions: Boolean? = null,
     /** The chat keeps its name, a chat on a connection's, which is its platform's. */
     val fixedName: Boolean? = null,
-)
+) {
+    /** What the chat keeps for its work: the memory file, or an older instance's notes and decisions, a line each. */
+    val memoryText: String
+        get() = memory?.content
+            ?: listOf(notes.orEmpty(), decisions.orEmpty().joinToString("\n") { "- ${it.text}" }).filter { it.isNotEmpty() }.joinToString("\n\n")
+}
 
 /** What a settings save sends: a null field stays as it is. */
 data class ChatSettingsUpdate(
@@ -642,10 +655,6 @@ data class ChatSettingsUpdate(
     val workingFolders: List<WorkingFolder>? = null,
     /** The folders as last read: the server answers 409 when they changed. */
     val expectedWorkingFolders: List<WorkingFolder>? = null,
-    val notes: String? = null,
-    /** The notes as last read: the server answers 409 when they changed. */
-    val expectedNotes: String? = null,
-    val removeDecisions: List<String>? = null,
 ) {
     val isEmpty: Boolean get() = this == ChatSettingsUpdate()
 
@@ -655,9 +664,6 @@ data class ChatSettingsUpdate(
                 name?.let { put("name", JsonPrimitive(it)) }
                 workingFolders?.let { put("workingFolders", JsonArray(it.map(WorkingFolder::input))) }
                 expectedWorkingFolders?.let { put("expectedWorkingFolders", JsonArray(it.map(WorkingFolder::input))) }
-                notes?.let { put("notes", JsonPrimitive(it)) }
-                expectedNotes?.let { put("expectedNotes", JsonPrimitive(it)) }
-                removeDecisions?.let { put("removeDecisions", JsonArray(it.map(::JsonPrimitive))) }
             },
         )
 }
@@ -678,7 +684,12 @@ data class AiToolsStatus(
     data class Window(val usedPercent: Double? = null, val resetsAt: String? = null)
 
     @Serializable
-    data class Usage(val fiveHour: Window? = null, val sevenDay: Window? = null)
+    data class Usage(
+        val fiveHour: Window? = null,
+        val sevenDay: Window? = null,
+        /** The last read of the usage failed: its windows may be old. */
+        val error: String? = null,
+    )
 
     @Serializable
     data class Provider(
@@ -691,8 +702,13 @@ data class AiToolsStatus(
         val quotaExhaustedUntil: String? = null,
         /** How Claude is let in: `stored-compatible` and `environment` are API keys, with no usage or logout here. */
         val authMethod: String? = null,
+        /** How ChatGPT is let in: `chatgpt`, or `apikey`, which has no usage windows. */
+        val authMode: String? = null,
     ) {
         val usesApiKey: Boolean get() = authMethod == "stored-compatible" || authMethod == "environment"
+
+        /** The login is a subscription, whose windows [usage] tells. */
+        val hasWindows: Boolean get() = !usesApiKey && authMode != "apikey"
     }
 
     /** A ChatGPT device-code login in progress. */

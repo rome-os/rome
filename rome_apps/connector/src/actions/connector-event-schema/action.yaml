@@ -8,7 +8,7 @@ description: |
   filters and map fields into the routine's action), `eventName` (the exact event a
   routine's event-bus trigger binds to), and `requiresWebhookEndpointSetup` (true
   when the trigger won't deliver until a Composio webhook URL is registered with the
-  provider out-of-band, e.g. Slack, Notion). Find the slug with connector:connector_event_search
+  provider out-of-band, e.g. Slack). Find the slug with connector:connector_event_search
   first. Pass the owning toolkit slug (e.g. 'googlecalendar') and the trigger slug (e.g.
   'GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER').
 entry: ./index.ts

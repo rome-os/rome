@@ -8,7 +8,9 @@ import type { SessionActor } from "../access/session-actor.js";
 import { z } from "zod";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { COMMUNITY_ROUTINE_REFUSAL, type RoutinesRepository } from "../db/repositories/routines.js";
+import { olderDeviceCall } from "./older-device-calls.js";
 import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.js";
+import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
@@ -99,6 +101,13 @@ export const createRoutineInputSchema = z.object({
     .discriminatedUnion("type", [scheduleTriggerSchema, eventBusTriggerSchema, manualTriggerSchema])
     .describe("When the routine fires"),
   actionName: z.string().min(1).describe("Name of the action to run when the trigger fires"),
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Only when the action is a connected service's tool: the account to run it on, as the action's description lists it. May be left out while the service has one account. For a device's tool: the device's id, always",
+    ),
   args: z
     .record(z.string(), z.unknown())
     .optional()
@@ -143,12 +152,20 @@ export interface CreateRoutineDeps {
  * it is registered, whether it is explicit, and whether args fit its input
  * schema. Named (rather than an inline shape) so the dependency reads as a
  * contract; the runtime passes the full registry, which satisfies it. */
+type Awaitable<T> = T | Promise<T>;
+
 export interface ActionExistenceChecker {
   has(name: string): boolean | Promise<boolean>;
   /** True when the action is `visibility: explicit`. */
   isExplicit(name: string): boolean | Promise<boolean>;
   /** An error message when `args` fail the action's input schema, else null. */
-  validateArgs(name: string, args: Record<string, unknown>): string | null | Promise<string | null>;
+  validateArgs(
+    name: string,
+    args: Record<string, unknown>,
+    account?: string,
+  ): string | null | Promise<string | null>;
+  /** The account a call of the action means, or why it reaches none. */
+  accountFor?(name: string, account?: string): Awaitable<{ account?: string; error?: string }>;
   /** The action's full ID, for a routine saved under the name it was asked by. */
   getCanonicalName?(name: string): string | undefined | Promise<string | undefined>;
 }
@@ -360,6 +377,8 @@ function validateTrigger(trigger: Trigger): string | null {
     if (!trigger.eventName.trim()) {
       return "trigger.eventName must be a non-empty event type (find one with system:search_event_catalog)";
     }
+    const retired = retiredEventService(trigger.eventName);
+    if (retired) return retiredEventError(retired);
     // A blank sourcePattern is falsy to EventBusTriggerProvider, which widens
     // the routine to every source — the opposite of what a caller who bothered
     // to send the field intended. Reject it; omit the field to match all.
@@ -429,10 +448,9 @@ export async function createRoutine(
     return { status: "error", error: describeInputError(parsed.error) };
   }
   const input = parsed.data;
-  const args = input.args ?? {};
-  const action = await checkRoutineAction(deps, input.actionName, args, creator);
+  const action = await checkRoutineAction(deps, { ...input, args: input.args ?? {} }, creator);
   if (!action.ok) return { status: "error", error: action.error };
-  const actionName = action.value;
+  const { actionName, account, args } = action.value;
 
   const named = checkRoutineName(input.name);
   if (!named.ok) return { status: "error", error: named.error };
@@ -481,6 +499,7 @@ export async function createRoutine(
     managedBy,
     trigger,
     actionName,
+    account,
     args,
     enabled,
     ...(madeIn ? { madeIn } : {}),
@@ -497,6 +516,7 @@ export async function createRoutine(
       enabled: true,
       trigger,
       actionName,
+      account,
       args,
       createdAt: new Date(),
     };
@@ -509,25 +529,34 @@ export async function createRoutine(
 /** A check's outcome: the value to store, or why it is refused. */
 export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
 
-/** Whether a routine may run `actionName` with `args` on every fire, by the
- * rules a new routine meets. Answers the trimmed full action id. */
+/** Whether a routine may run a call on every fire, by the rules a new routine
+ * meets. Answers the call to save: the full action id, the account it means, and
+ * its args. */
 export async function checkRoutineAction(
   deps: Pick<CreateRoutineDeps, "actionRegistry" | "agentRunner" | "isTaskChat">,
-  rawActionName: string,
-  args: Record<string, unknown>,
+  {
+    actionName: rawActionName,
+    account: askedAccount,
+    args: rawArgs,
+  }: { actionName: string; account?: string; args: Record<string, unknown> },
   creator: RoutineCreator = creatorOfRunningAction(),
-): Promise<Checked<string>> {
-  if (RESERVED_ARG_KEY in args) {
-    return { ok: false, error: `args may not contain reserved key "${RESERVED_ARG_KEY}"` };
-  }
-
+): Promise<Checked<{ actionName: string; account?: string; args: Record<string, unknown> }>> {
   // A blank/whitespace actionName fails the exact lookup in actionEngine.run on
   // every fire; reject and persist the trimmed full ID.
   const askedName = rawActionName.trim();
   if (!askedName) {
     return { ok: false, error: "actionName must be a non-empty action name" };
   }
-  const actionName = (await deps.actionRegistry.getCanonicalName?.(askedName)) ?? askedName;
+  const fullName = (await deps.actionRegistry.getCanonicalName?.(askedName)) ?? askedName;
+  const call = olderDeviceCall(fullName, rawArgs, askedAccount) ?? {
+    actionName: fullName,
+    account: askedAccount,
+    args: rawArgs,
+  };
+  const { actionName, args } = call;
+  if (RESERVED_ARG_KEY in args) {
+    return { ok: false, error: `args may not contain reserved key "${RESERVED_ARG_KEY}"` };
+  }
   // Fail closed: a routine bound to a non-existent action would persist and
   // error on every fire (actionEngine.run throws "Action not found"). Reject at
   // create time with a remedy the agent can act on.
@@ -561,16 +590,21 @@ export async function checkRoutineAction(
       };
     }
   }
+  // Saved with the account it means now, so an account connected later never
+  // leaves the routine with a choice to make.
+  const meant = (await deps.actionRegistry.accountFor?.(actionName, call.account)) ?? {};
+  if (meant.error !== undefined) return { ok: false, error: meant.error };
+  const { account } = meant;
   // Every fire passes these stored args to the action, so args its input
   // schema rejects would fail every fire.
-  const argsError = await deps.actionRegistry.validateArgs(actionName, args);
+  const argsError = await deps.actionRegistry.validateArgs(actionName, args, account);
   if (argsError) return { ok: false, error: argsError };
   // Its message would start no turn there, so nobody would hear of it.
   const messageInto = webchatMessageTarget(actionName, args);
   if (messageInto && (await deps.isTaskChat?.(messageInto))) {
     return { ok: false, error: TASK_CHAT_SEND_REFUSAL };
   }
-  return { ok: true, value: actionName };
+  return { ok: true, value: { actionName, account, args } };
 }
 
 /** The routine's display name, trimmed, so a whitespace-only " " is never

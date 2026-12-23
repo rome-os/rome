@@ -25,8 +25,10 @@
 
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
+import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
+import { accessOf } from "../access.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
@@ -57,6 +59,8 @@ export interface SetupManagerDeps {
   registry: SetupRegistry;
   /** Joins each connect signed in as the account that gave the access. */
   participant?: ConnectParticipant;
+  /** Saves what a grant keeps of a service the person added. */
+  addedServices?: Pick<AddedServices, "save">;
 }
 
 /** What a setup addresses: the connection id of the connection it fixes, or
@@ -121,6 +125,8 @@ interface Managed {
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
+  /** The new address the setup connects an added service to. */
+  address?: string;
   /** The dashboard origin the latest start came from. The OAuth return leg
    *  lands on the instance's public origin; when that is another origin, the
    *  callback sends the guardian back here. */
@@ -143,6 +149,8 @@ interface Managed {
 export interface SetupStartOptions {
   force?: boolean;
   startedBy?: string;
+  /** The new address of an added service, when a reconnect changes it. */
+  address?: string;
   returnOrigin?: string;
   origin?: ConnectOrigin;
 }
@@ -182,8 +190,9 @@ export class SetupManager {
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  A start by someone other than the live setup's `startedBy`
    *  starts a fresh setup, as `force` does, because what the live one showed,
-   *  such as a link only its starter may finish, is not theirs. Answers once
-   *  the setup has reached its first state, such as a form or a link. */
+   *  such as a link only its starter may finish, is not theirs. So does a
+   *  start to another address than the live setup's. Answers once the setup has
+   *  reached its first state, such as a form or a link. */
   async start(
     target: SetupTarget,
     grant: string,
@@ -220,10 +229,19 @@ export class SetupManager {
       const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
       throw new SetupRefusedError(admission.why, descriptor?.label ?? target.connectionKind);
     }
+    // Read before a live setup ends: the kind of a service being added is
+    // registered only while a setup of it runs.
+    const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
+    const fn = descriptor?.grant === grant ? accessOf(descriptor).requestAccess : undefined;
+    if (!fn) throw new NoSetupError(target.connectionKind, grant);
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
-      if (opts.force || existing.startedBy !== opts.startedBy) {
+      if (
+        opts.force ||
+        existing.startedBy !== opts.startedBy ||
+        existing.address !== opts.address
+      ) {
         // Ended now, and left reachable by cid for a final poll.
         void this.#cancelManaged(existing);
       } else {
@@ -235,16 +253,13 @@ export class SetupManager {
       }
     }
 
-    const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
-    const fn = descriptor?.grant === grant ? descriptor.auth.setup : undefined;
-    if (!fn) throw new NoSetupError(target.connectionKind, grant);
-
     const cid = randomUUID();
     const session = new SetupSession({
       fn,
       commit: (given, signal) => this.#commit(managed, given, signal),
       renewing: target.connectionId !== undefined,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+      ...(opts.address ? { address: opts.address } : {}),
     });
     const managed: Managed = {
       cid,
@@ -252,6 +267,7 @@ export class SetupManager {
       grant,
       session,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+      ...(opts.address ? { address: opts.address } : {}),
       ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
     };
@@ -458,6 +474,9 @@ export class SetupManager {
             accountId: ownAccount,
           })
         : undefined;
+    const { added } = given;
+    const { addedServices } = this.#deps;
+    if (added && !addedServices) throw new Error("This Rome keeps no added services.");
     const connection = await this.#deps.registry.giveGrant(
       target.connectionKind,
       target.connectionId,
@@ -465,7 +484,10 @@ export class SetupManager {
       given.credential,
       given.profile,
       {
-        ...(joined ? { inTx: joined } : {}),
+        inTx: (tx) => {
+          joined?.(tx);
+          if (added) addedServices?.save(tx, target.connectionKind, added);
+        },
         ...(target.connectionId ? {} : { newConnection: true }),
         wanted: () => managed.session.takeGrant(),
         origin: () => managed.origin,

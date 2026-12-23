@@ -79,7 +79,7 @@
     "messageDetails": "消息详情",
     "draftFolders": "话题工作目录",
     "addWorkingFolder": "添加工作目录",
-    "composerMenu": "添加文件或切换模型",
+    "addFiles": "添加文件",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "activity": {
@@ -146,10 +146,8 @@
         "waiting": "等待 {{what}}"
       },
       "follow": {
-        "digest": "每天 {{times}} 汇总",
         "unavailable": "不可用",
-        "off": "已关闭",
-        "next": "下次 {{when}}"
+        "off": "已关闭"
       },
       "routine": {
         "paused": "已暂停",
@@ -198,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "取消关注 {{target}}？",
-        "description": "它的提醒和汇总将不再发到这里。要重新关注，请让 Concierge 帮你关注。"
+        "description": "它的提醒将不再发到这里。要重新关注，请让 Concierge 帮你关注。"
       },
       "stopScheduled": {
         "title": "停止「{{name}}」？",
@@ -221,7 +219,29 @@
     "noApps": "没有带页面的应用",
     "noAppMatches": "没有匹配“{{query}}”的应用",
     "removeApp": "移除 {{name}}",
-    "draftApp": "应用"
+    "draftApp": "应用",
+    "quickBar": {
+      "label": "聊天快捷入口",
+      "chat": "对话信息",
+      "info": "信息",
+      "editMemory": "编辑",
+      "openMemory": "在记忆页打开",
+      "writeMemory": "写第一条",
+      "memoryEmpty": "这个对话还没有记下内容。Rome 每次在这个对话和它的任务里工作前，都会先读这里。",
+      "memoryPlaceholder": "例如：改代码前先和我商量。",
+      "memorySaveFailed": "无法保存记忆",
+      "save": "保存",
+      "cancel": "取消",
+      "memoryLoadFailed": "无法加载记忆",
+      "modelNow": "模型：{{model}}",
+      "modelNotDefault": "模型：{{model}}，不是默认",
+      "openTasks": "全部任务",
+      "openOutputs": "全部产出",
+      "noTasks": "没有等你、进行中或稍后继续的任务。",
+      "otherOutputs": "目前只有过程文件，可以在「全部产出」里查看。",
+      "saving": "正在保存…",
+      "saved": "已保存"
+    }
   },
   "reply": {
     "action": "回复",
@@ -296,12 +316,9 @@
     "selectedCount_one": "已选择 {{count}} 条消息",
     "selectedCount_other": "已选择 {{count}} 条消息",
     "createTitle": "创建分享链接",
-    "includeLabel": "包含在链接中",
-    "appDesc": "对访客保持可交互。该应用必须设为公开。",
+    "appDesc": "访客可以直接操作。应用要设为公开。",
     "projectsTitle": "项目工作区",
-    "projectsDesc": "所链接项目中的所有文件与设置。",
-    "projectsDangerLead": "暴露此项目的所有文件",
-    "projectsDangerBody": "任何拿到链接的人都可读。",
+    "projectsDesc": "这个项目的所有文件和设置。",
     "copy": "复制",
     "copied": "已复制",
     "open": "在新标签打开",
@@ -311,14 +328,42 @@
     "create": "创建链接",
     "creating": "创建中…",
     "tagline": "专业的个人助手",
-    "unavailableTitle": "该分享对话不可用",
-    "unavailableBody": "链接可能已被撤销或失效。",
+    "unavailableTitle": "这个链接打不开",
+    "unavailableBody": "它可能已被撤销，或者地址不完整。",
     "revokeTitle": "撤销这个链接？",
     "revokeBody": "所有拿到这个链接的人都将无法再打开它。为这个对话新建的链接会是一个新地址。",
     "download": "下载",
     "fileDownloadOnly": "这个文件无法在此显示，请下载后打开。",
     "kindChat": "对话",
-    "kindFile": "文件"
+    "kindFile": "文件",
+    "filesLabel": "这些消息里的文件",
+    "filesNote": "任何拿到链接的人都能打开这些文件此刻的副本。",
+    "filesError": "无法检查这些消息里的文件。现在创建的链接不会带任何文件。",
+    "filesRetry": "重试",
+    "filesChanged": "有文件在列出后发生了变化，所以没有创建链接。请查看列表，然后再次创建链接。",
+    "notShared": "未分享",
+    "fileReason": {
+      "memory": "记忆里的文件不会分享",
+      "unknown_source": "Rome 无法确定这是哪个文件的副本",
+      "missing": "文件已不存在",
+      "too_large": "超过 100 MB",
+      "on_connection": "这个对话里的文件不能分享",
+      "outside_projects": "指向项目文件夹之外",
+      "sensitive": "可能含有密码或密钥",
+      "folder": "文件夹不能随链接分享",
+      "not_on_rome": "不在 Rome 的项目文件里，例如只在你电脑上的文件"
+    },
+    "filesUnable_one": "{{count}} 个不能分享",
+    "filesUnable_other": "{{count}} 个不能分享",
+    "filesGoing_one": "链接会带上 {{count}} 个文件",
+    "filesGoing_other": "链接会带上 {{count}} 个文件",
+    "filesNone": "链接不带文件",
+    "fileNth": "第 {{n}} 个",
+    "created": "链接已创建",
+    "linkAddress": "链接地址",
+    "sharedOn": "{{date}}分享",
+    "projectsDanger": "拿到链接的人能看到这个项目的所有文件。",
+    "copiedOn": "{{date}}的版本"
   },
   "timeline": {
     "label": "提问时间线"
@@ -743,7 +788,8 @@
       "reconnecting": "暂时连不上 Rome，重连中…",
       "unreachable": "暂时连不上 Rome，稍后再试。",
       "updating": "正在升级，稍后再试。",
-      "updatingReconnecting": "正在升级，重连中…"
+      "updatingReconnecting": "正在升级，重连中…",
+      "foldersNotStored": "工作目录没有保存成功，消息没有发出。请检查工作目录后再发一次。"
     }
   },
   "empty": {
@@ -804,7 +850,9 @@
     "then": "然后",
     "channel": "渠道",
     "sendMessage": "发送消息",
-    "action": "动作"
+    "action": "动作",
+    "account": "账号",
+    "device": "设备"
   },
   "voiceConversation": {
     "start": "语音对话",
@@ -1060,7 +1108,6 @@
     }
   },
   "chatSettings": {
-    "title": "话题设置",
     "name": "名称",
     "folders": "工作目录",
     "noFolders": "还没有工作目录。",
@@ -1068,23 +1115,10 @@
     "remove": "移除 {{folder}}",
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{device}} 上的 {{path}}",
-    "save": "保存",
-    "cancel": "取消",
-    "changedMeanwhile": "设置在你编辑时被改过了。请检查后再保存。",
     "loadFailed": "无法加载设置。",
-    "nameRequired": "请输入名称。",
-    "mainTitle": "设置",
-    "instructions": "指令",
+    "memory": "记忆",
     "readOnly": "这里不能修改这些设置。",
-    "ownerName": "所有者：{{owner}}",
-    "notes": "你的指令",
-    "notesPlaceholder": "改代码前先和我确认。",
-    "notesTooLong": "请控制在 {{max}} 字以内。",
-    "decisions": "记下的决定",
-    "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
-    "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "删除“{{decision}}”",
-    "model": "模型"
+    "ownerName": "所有者：{{owner}}"
   },
   "connectionChat": {
     "platform": "原平台",

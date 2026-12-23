@@ -317,7 +317,7 @@ export async function renderTaskEvents(
     }
     if (changes.includes("no_response")) {
       lines.push(
-        "Nobody answered its question or approval in time, so it ended for no response. Its card shows that and stays answerable. Say nothing now and do not ask again: the next digest lists it once.",
+        "Nobody answered its question or approval in time, so it ended for no response. Its card shows that and stays answerable. Say nothing now and do not ask again: the next brief lists it once.",
       );
     }
     lines.push(...answer);
@@ -1130,8 +1130,7 @@ export function startConciergeEvents(
       },
     }),
     // A task that ended closes the cards it still had open; one that starts
-    // again opens them. Its session may stay open, so what it read of its
-    // chat's instructions stands until a session opens again and reads them.
+    // again opens them.
     tasks.onEnded((row) => {
       service.forgetMilestone(row.id);
       if (row.sessionId) {

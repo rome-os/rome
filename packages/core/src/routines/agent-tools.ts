@@ -48,7 +48,7 @@ const runsLimit = z
 export const readRoutines = agentTool({
   name: "system:read_routines",
   description:
-    "See the guardian's routines, one routine, or one of its runs, as the Routines page shows them. Use it when someone asks what routines there are, what a routine does and when it runs, whether it ran, failed or is due, or why a run failed. With no id it lists every routine with what it runs, when, whether it is on and how its latest run went. With a routineId it returns that routine in full with its recent runs, newest first. With a routineId and a runId it returns that run with every action it ran. It also lists Rome's own routines, marked with what they carry out under `system` (collector, follow or brief): the Routines page leaves them out, and they are not paused, renamed or deleted as routines, so read them to tell why mail or a brief did not come",
+    "See the guardian's routines, one routine, or one of its runs, as the Routines page shows them. Use it when someone asks what routines there are, what a routine does and when it runs, whether it ran, failed or is due, or why a run failed. With no id it lists every routine with what it runs, when, whether it is on and how its latest run went. With a routineId it returns that routine in full with its recent runs, newest first. With a routineId and a runId it returns that run with every action it ran. It also lists Rome's own routines, which run the daily briefs, marked `brief` under `system`: they are not paused, renamed or deleted as routines, so read them to tell why a brief did not come",
   sideEffects: "read-only",
   input: z.object({
     routineId: routineId
@@ -79,6 +79,7 @@ export const readRoutines = agentTool({
             ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
             ...(system ? { system } : {}),
             actionName: routine.actionName,
+            ...(routine.account ? { account: routine.account } : {}),
             trigger: routine.trigger,
             lastRun: lastRun ? { status: lastRun.status, firedAt: iso(lastRun.firedAt) } : null,
           };
@@ -101,6 +102,9 @@ export const changeRoutineTool = agentTool({
     actionName: createRoutineInputSchema.shape.actionName
       .optional()
       .describe("The full id of the action it runs from now on. Omit to keep it."),
+    account: createRoutineInputSchema.shape.account.describe(
+      "Only when its action is a connected service's or a device's tool: the account, or the device's id, it runs on from now on. Omit to keep it.",
+    ),
     args: createRoutineInputSchema.shape.args.describe(
       "The whole argument object its action gets from now on, replacing the old one. Omit to keep it.",
     ),
@@ -113,7 +117,7 @@ export const changeRoutineTool = agentTool({
     if (!id) return toolError(notFound(id));
     const { routineId: _id, ...request } = input;
     if (Object.values(request).every((value) => value === undefined)) {
-      return toolError("Pass what changes: name, actionName, args or trigger.");
+      return toolError("Pass what changes: name, actionName, account, args or trigger.");
     }
     const result = await changeRoutine(deps, id, request);
     if (result.status === "not-found") return toolError(notFound(id));
@@ -124,6 +128,7 @@ export const changeRoutineTool = agentTool({
       name: routine.name,
       enabled: routine.enabled,
       actionName: routine.actionName,
+      ...(routine.account ? { account: routine.account } : {}),
       args: routine.args,
       trigger: routine.trigger,
     };
@@ -250,6 +255,7 @@ async function routineWithRuns(deps: RoutineToolDeps, id: string, limit: number 
       ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
       ...(system ? { system } : {}),
       actionName: routine.actionName,
+      ...(routine.account ? { account: routine.account } : {}),
       args: routine.args,
       trigger: routine.trigger,
       // Run now never sets lastFiredAt, so the newest run says when it last ran.

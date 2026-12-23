@@ -183,6 +183,33 @@ describe("TaskList", () => {
     expect(requests.filter((r) => r.url === "/api/concierge/connectors")).toHaveLength(0);
   });
 
+  it("names a follow with no target by its service, once, and unfollows it by its empty target", async () => {
+    const follow = {
+      kind: "follow" as const,
+      source: "google",
+      label: "Gmail",
+      target: "",
+      state: "active" as const,
+      digestTimes: [],
+    };
+    parts = { tasks: [], checks: [], follows: [follow], routines: [] };
+    renderList();
+
+    expect((await screen.findAllByText("Gmail")).length).toBe(1);
+    expect(screen.getByText("Gmail").className).toContain("text-foreground");
+    await openMenu("Gmail");
+    choose("Unfollow");
+    const dialog = await screen.findByRole("dialog", { name: "Unfollow Gmail?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unfollow" }));
+    await waitFor(() =>
+      expect(posts()).toEqual(["POST /api/chats/concierge/tasks/follows/unfollow"]),
+    );
+    const unfollow = rs
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/follows/unfollow"))?.[1];
+    expect(JSON.parse(String(unfollow?.body))).toEqual({ source: "google", target: "" });
+  });
+
   it("reads the list again when a follow changes, and not when only another chat's task does", async () => {
     parts = {
       tasks: [],
@@ -318,8 +345,7 @@ describe("TaskList", () => {
         label: "GitHub",
         target: "rome-os/rome",
         state: "active",
-        digestTimes: ["09:00", "18:00"],
-        nextAt: new Date(2026, 10, 20, 18, 0).getTime(),
+        digestTimes: [],
       },
     ];
     renderList();
@@ -338,11 +364,7 @@ describe("TaskList", () => {
         /^Daily at .* · in \d+ (hr|min) · From Rome releases$/,
       ),
     ).toBeTruthy();
-    expect(
-      within(rowOf("rome-os/rome")).getByText(
-        "GitHub · Digest daily at 9:00 AM, 6:00 PM · next 6:00 PM",
-      ),
-    ).toBeTruthy();
+    expect(within(rowOf("rome-os/rome")).getByText("GitHub")).toBeTruthy();
     // One ⋯ button on the right, shown on hover and focus only.
     const more = within(rowOf("Pick a hotel")).getByRole("button", {
       name: "More actions for Pick a hotel",

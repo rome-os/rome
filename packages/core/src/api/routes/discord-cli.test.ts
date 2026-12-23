@@ -1,7 +1,16 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import type { DiscordBrokerRequest } from "@rome/api-types/discord-broker";
+import { Effect } from "effect";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
+import { settled } from "../../connections/actor/talker.js";
+import {
+  NotRun,
+  RomeConnections,
+  type ToolCall,
+} from "../../connections/connection-layer/connections.js";
+import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
 
@@ -241,8 +250,9 @@ describe("Discord CLI loopback broker routes", () => {
   });
 
   describe("with two Discord bots", () => {
-    const bot = (id: string, invoked: string[]) => ({
+    const bot = (id: string, invoked: string[], connectionKind = "discord") => ({
       id,
+      connectionKind,
       isUnlocked: () => true,
       act: {
         operations: () => [{ name: "discord.api.request" }],
@@ -286,15 +296,22 @@ describe("Discord CLI loopback broker routes", () => {
 
     it("acts as Rome's own bot when it is the only one, and for its own channels", async () => {
       const invoked: string[] = [];
+      const connections = {
+        callTool: ({ service }: ToolCall) => {
+          invoked.push(service);
+          return Effect.succeed({
+            content: [],
+            structuredContent: { status: 200, headers: {}, data: null },
+          });
+        },
+      };
+      const app = bot("app-1", invoked, "discord_app");
       const routes = discordCliRoutes(
         {
+          connections,
           connectionRegistry: {
             find: (kind: string) =>
-              kind === "discord_app"
-                ? [bot("app-1", invoked)]
-                : kind === "discord"
-                  ? [bot("conn-1", invoked)]
-                  : [],
+              kind === "discord_app" ? [app] : kind === "discord" ? [bot("conn-1", invoked)] : [],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
             byId: (id: string) =>
@@ -308,19 +325,19 @@ describe("Discord CLI loopback broker routes", () => {
       await routes.request("/_internal/discord/auth", {
         headers: { "x-rome-channel": "app-chat" },
       });
-      expect(invoked).toEqual(["app-1"]);
+      expect(invoked).toEqual(["discord"]);
 
-      const onlyOwn: string[] = [];
       const response = await discordCliRoutes(
         {
+          connections,
           connectionRegistry: {
-            find: (kind: string) => (kind === "discord_app" ? [bot("app-1", onlyOwn)] : []),
+            find: (kind: string) => (kind === "discord_app" ? [app] : []),
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
         },
         "127.0.0.1",
       ).request("/_internal/discord/auth");
       expect(response.status).toBe(200);
-      expect(onlyOwn).toEqual(["app-1"]);
+      expect(invoked).toEqual(["discord", "discord"]);
     });
 
     it("never acts as another bot for a Discord channel whose bot is gone", async () => {
@@ -356,4 +373,147 @@ describe("Discord CLI loopback broker routes", () => {
       expect(invoked).toEqual([]);
     });
   });
+
+  // Through the bot's own tool to the Worker, which alone is a fake.
+  describe("as Rome's own bot", () => {
+    afterEach(() => {
+      rs.unstubAllGlobals();
+    });
+
+    async function ask(
+      answer: () => Response,
+      { query = [], ...sent }: Partial<DiscordBrokerRequest> = {},
+    ) {
+      const urls: string[] = [];
+      const bodies: unknown[] = [];
+      rs.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+        urls.push(url.toString());
+        bodies.push(init.body);
+        return answer();
+      });
+      const { credential, name } = discordAppCase.account("first");
+      const { adapter } = discordAppCase.descriptor();
+      const client = adapter!.createClient("https://discord.romeos.io", credential);
+      const routes = discordCliRoutes(
+        {
+          connections: new RomeConnections({
+            held: {
+              all: () => [
+                {
+                  connectionId: "app-1",
+                  kind: "discord_app",
+                  service: discordAppCase.id,
+                  label: "Discord",
+                  account: name,
+                  scopes: [],
+                  tools: adapter!.tools(),
+                  callTool: (tool, args) => settled(client.callTool(tool, args)),
+                },
+              ],
+              services: () => [],
+            },
+            claimApproval: async () => false,
+            offersCard: () => false,
+          }),
+          connectionRegistry: {
+            find: (kind: string) =>
+              kind === "discord_app"
+                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true, act: {} }]
+                : [],
+          } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
+        },
+        "127.0.0.1",
+      );
+      const response = await routes.request("/_internal/discord/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: 1,
+          method: "GET",
+          endpoint: "/channels/4/messages",
+          query,
+          headers: {},
+          body: null,
+          timeoutMs: 5_000,
+          ...sent,
+        }),
+      });
+      return { urls, bodies, status: response.status, body: await response.json() };
+    }
+
+    it.each([
+      ["needs_reconnect", "credential_rejected"],
+      ["not_connected", "not_authenticated"],
+    ] as const)("a bot that turns out %s is reported as %s", async (reason, type) => {
+      const routes = discordCliRoutes(
+        {
+          connections: {
+            callTool: () => Effect.fail(new NotRun({ reason, message: "refused" })),
+          },
+          connectionRegistry: {
+            find: (kind: string) =>
+              kind === "discord_app"
+                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true, act: {} }]
+                : [],
+          } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
+        },
+        "127.0.0.1",
+      );
+      const response = await routes.request("/_internal/discord/auth");
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { type } });
+    });
+
+    it("passes the call on, with its parameters in order, and Discord's answer back", async () => {
+      const read = await ask(() => Response.json([{ id: "9" }]), {
+        query: [
+          ["tag", "a"],
+          ["limit", "5"],
+          ["tag", "b"],
+        ],
+      });
+      expect(read.urls).toEqual([
+        "https://discord.romeos.io/v1/discord/channels/4/messages?tag=a&limit=5&tag=b",
+      ]);
+      expect(read).toMatchObject({
+        status: 200,
+        body: { version: 1, status: 200, body: [{ id: "9" }] },
+      });
+    });
+
+    it.each([
+      ["hello"],
+      [{ content: "hi" }],
+    ])("sends the JSON value %j as that value", async (body) => {
+      const { bodies } = await ask(() => Response.json({}), { method: "POST", body });
+      expect(bodies.map((sent) => JSON.parse(String(sent)))).toEqual([body]);
+    });
+
+    it("passes an error of Discord's back as Discord gave it", async () => {
+      const limited = await ask(() =>
+        Response.json({ retry_after: 2 }, { status: 429, headers: { "retry-after": "2" } }),
+      );
+      expect(limited).toMatchObject({
+        status: 200,
+        body: { status: 429, headers: { "retry-after": "2" }, body: { retry_after: 2 } },
+      });
+    });
+
+    it.each([
+      [
+        "credential_rejected",
+        401,
+        () => Response.json({ error: "invalid_token" }, { status: 401 }),
+      ],
+      ["timeout", 504, () => failing(new DOMException("timed out", "TimeoutError"))],
+      ["network", 502, () => failing(new TypeError("terminated"))],
+      ["network", 502, () => failing(new TypeError("failed", { cause: { code: "ENOTFOUND" } }))],
+    ])("says %s with status %s", async (type, status, answer) => {
+      expect(await ask(answer)).toMatchObject({ status, body: { version: 1, error: { type } } });
+    });
+  });
 });
+
+function failing(error: Error): never {
+  throw error;
+}

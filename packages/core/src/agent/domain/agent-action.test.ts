@@ -3,6 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   actionToolOutput,
   describeAction,
+  listActions,
   searchActions,
   type AgentAction,
 } from "./agent-action.js";
@@ -52,6 +53,40 @@ describe("describeAction", () => {
       { name: "tags", type: "array", required: false, items: { type: "string" } },
     ]);
     expect(described).not.toHaveProperty("inputSchema");
+  });
+});
+
+describe("listActions", () => {
+  it("gives a connected service one row, which says how to list its tools", () => {
+    const connectedService = {
+      service: "shop",
+      label: "Shopify",
+      accounts: ["acme.myshopify.com", "b.myshopify.com"].map((account) => ({
+        account,
+        inputSchema: {},
+      })),
+    };
+    const rows = listActions([
+      action({ name: "zeta" }),
+      action({ name: "shop:call", connectedService }),
+      action({ name: "shop:read", connectedService }),
+      action({ name: "alpha" }),
+    ]);
+    expect(rows.map(({ name }) => name)).toEqual(["alpha", "shop:*", "zeta"]);
+    expect(rows[1].description).toBe(
+      "Shopify, account: acme.myshopify.com | b.myshopify.com. 2 actions. search_actions with ^shop: lists them.",
+    );
+  });
+
+  it("says what the turn should know of the accounts, beside the action", () => {
+    const connectedService = {
+      service: "device",
+      label: "Devices",
+      accounts: [{ account: "dev-1", inputSchema: {} }],
+      note: "The guardian writes from the device dev-1.",
+    };
+    const tool = action({ name: "device:draw", description: "Draws.", connectedService });
+    expect(describeAction(tool).description).toBe(`Draws. ${connectedService.note}`);
   });
 });
 

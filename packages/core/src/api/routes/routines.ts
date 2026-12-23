@@ -14,20 +14,18 @@ import { resolveGuardianTimezone } from "../../instance/timezone.js";
 import type { ApiDeps } from "../deps.js";
 import { CHAT_ROUTINE_KEY_PREFIX } from "../../routines/chat-routine-key.js";
 import type { Trigger } from "../../routines/types.js";
+import { serviceOfAction } from "../../connections/connection-actions.js";
 import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
-import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
+import { type ActionTraceNode, listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
-import {
-  listedOnRoutinesPage,
-  systemRoutineOf,
-  systemRoutineRefusal,
-} from "../../routines/system-routine.js";
+import { systemRoutineOf, systemRoutineRefusal } from "../../routines/system-routine.js";
 
 interface CreateRoutineBody {
   name?: string;
   trigger?: Trigger;
   actionName?: string;
+  account?: string;
   args?: Record<string, unknown>;
   enabled?: boolean;
   /** Optional caller-assigned identity (the unique `routines.key`). A chat
@@ -59,14 +57,32 @@ function routineOwnerKey(row: { args?: unknown; createdBy?: unknown }): string |
   return row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : "guardian";
 }
 
+/** The account in the draft of a chat's card, by the card's key. */
+function draftAccount(
+  messages: readonly { content: string }[],
+  routineKey: string,
+): string | undefined {
+  for (const { content } of messages) {
+    if (!content.startsWith("[{") || !content.includes(routineKey)) continue;
+    const card = JSON.parse(content).find(
+      (part: { type?: string; routineKey?: string }) =>
+        part.type === "routine_draft_card" && part.routineKey === routineKey,
+    );
+    if (card) return card.draft?.account;
+  }
+  return undefined;
+}
+
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
+  const serviceOf = (actionName: string) =>
+    deps.connections && serviceOfAction(deps.connections, actionName);
 
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line
   // without a per-card request. Rome's own daily briefs come marked with
-  // `system`, which the page shows read-only; a follow's routines are left
-  // out, since each shows where its record is, such as a chat's Tasks.
+  // `system`, which the page shows read-only. A tool of an account comes with
+  // the `service` it is of, which its name alone does not say.
   app.get("/routines", async (c) => {
     const viewer = sessionOwnerKey(await currentSessionActor());
     const listed = await listRoutinesWithLastRun({
@@ -76,14 +92,15 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     return c.json(
       listed.flatMap(({ row, lastRun }) => {
         const system = systemRoutineOf(row.key);
-        if (system && !listedOnRoutinesPage(system)) return [];
         // Each person sees only their own briefs. A routine kept with no
         // creator is the guardian's.
         if (system && routineOwnerKey(row) !== viewer) return [];
+        const service = serviceOf(row.actionName);
         return [
           {
             ...publicRoutineRow(row),
             ...(system ? { system } : {}),
+            ...(service ? { service } : {}),
             lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
           },
         ];
@@ -132,6 +149,16 @@ export function routinesRoutes(deps: ApiDeps): Hono {
       madeIn = body.chatId;
     }
 
+    // A phone app from before calls named their account turns a card on without
+    // the account its draft has. Any other action takes none, and is refused one.
+    const takesAccount =
+      body.actionName && (serviceOf(body.actionName) || body.actionName.startsWith("device:"));
+    const account =
+      body.account ??
+      (madeIn && body.key && takesAccount
+        ? draftAccount(await deps.webchatRepo.getMessages(madeIn), body.key)
+        : undefined);
+
     let result: Awaited<ReturnType<typeof createRoutine>>;
     try {
       // The one creation path, so the routine works for the right chat
@@ -143,6 +170,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
           ...(body.key !== undefined ? { key: body.key } : {}),
           trigger: body.trigger,
           actionName: body.actionName,
+          ...(account !== undefined ? { account } : {}),
           ...(body.args !== undefined ? { args: body.args } : {}),
           enabled: body.enabled ?? true,
         },
@@ -296,7 +324,11 @@ export function routinesRoutes(deps: ApiDeps): Hono {
       c.req.param("runId"),
     );
     if (!detail) return c.json({ error: "Run not found" }, 404);
-    return c.json(detail);
+    const withService = (node: ActionTraceNode): ActionTraceNode => {
+      const service = serviceOf(node.actionName);
+      return { ...node, ...(service ? { service } : {}), children: node.children.map(withService) };
+    };
+    return c.json({ ...detail, roots: detail.roots.map(withService) });
   });
 
   return app;

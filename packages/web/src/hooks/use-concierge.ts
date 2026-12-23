@@ -39,7 +39,7 @@ let timeZoneReported = false;
 
 /**
  * Tells the server this browser's time zone once per page load, so a
- * visitor's digest times and quiet hours read in their own zone.
+ * visitor's briefs and quiet hours read in their own zone.
  */
 function reportTimeZone(): void {
   if (timeZoneReported) return;

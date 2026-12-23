@@ -1310,6 +1310,69 @@
       "when": 1797931460565,
       "tag": "0187_follow_inbox_decision",
       "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "6",
+      "when": 1797965226404,
+      "tag": "0188_drop_source_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "6",
+      "when": 1797972968573,
+      "tag": "0189_drop_follow_routines",
+      "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "6",
+      "when": 1797977467223,
+      "tag": "0190_routine_runs_latest_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 191,
+      "version": "6",
+      "when": 1797990099137,
+      "tag": "0191_connector_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 192,
+      "version": "6",
+      "when": 1798004613045,
+      "tag": "0192_routines_name_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "6",
+      "when": 1798011088866,
+      "tag": "0193_drop_connector_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "6",
+      "when": 1798012387210,
+      "tag": "0194_drop_calendar_follow",
+      "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "6",
+      "when": 1798020935222,
+      "tag": "0195_added_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "6",
+      "when": 1798035067734,
+      "tag": "0196_device_installs",
+      "breakpoints": true
     }
   ]
 }

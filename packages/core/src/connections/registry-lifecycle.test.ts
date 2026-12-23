@@ -915,7 +915,7 @@ describe("disconnect takes back access at the platform", () => {
         ...(actorStop
           ? {
               actor: {
-                build: (cred) => ({ ...makeFakeActor(cred), stop: Effect.sync(actorStop) }),
+                build: (cred) => ({ ...makeFakeActor(cred), close: Effect.sync(actorStop) }),
               },
             }
           : {}),

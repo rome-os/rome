@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { approvedEntrySequence, hashArgs } from "../actions/replay.js";
+import type { PreviewPayload } from "../actions/types.js";
 import { and, eq, or, desc, gte, inArray, sql } from "drizzle-orm";
 import { v4 as uuid } from "uuid";
 import { approvals } from "../../db/schema.js";
@@ -321,8 +323,16 @@ export class ApprovalsRepository {
   }
 
   /** Claim one exact approved effect before any external write. A replay or
-   * concurrent invocation cannot reuse it, even while its root is running. */
-  async claimApprovedEffect(id: string, actionName: string, argsHash: string): Promise<boolean> {
+   * concurrent invocation cannot reuse it, even while its root is running. For a
+   * connected service's tool, `on` is the account it runs on and the card as it
+   * reads now: both must be as the guardian saw them. `argsHash` is then of the
+   * arguments without a routine's trigger payload, which the tool never gets. */
+  async claimApprovedEffect(
+    id: string,
+    actionName: string,
+    argsHash: string,
+    on?: { account: string; card: PreviewPayload },
+  ): Promise<boolean> {
     const current = await this.findById(id);
     if (
       !current ||
@@ -341,7 +351,11 @@ export class ApprovalsRepository {
       Array.isArray(payload.args)
     )
       return false;
-    if (hashArgs(payload.args as Record<string, unknown>) !== argsHash) return false;
+    const { __triggerPayload: _payload, ...own } = payload.args as Record<string, unknown>;
+    if (hashArgs(on ? own : (payload.args as Record<string, unknown>)) !== argsHash) return false;
+    if (payload.account !== on?.account) return false;
+    if (on && !isDeepStrictEqual(payload.preview, JSON.parse(JSON.stringify(on.card))))
+      return false;
     const claimed = await this.db
       .update(approvals)
       .set({ payload: { ...payload, effectClaimedAt: new Date().toISOString() } })

@@ -1,4 +1,6 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
+import type { AddedServices } from "../connections/added-services.js";
+import type { Connections } from "../connections/connection-layer/connections.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
@@ -8,18 +10,18 @@ import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
-import type { PersonalDataRoutesDeps } from "../personal-data/routes.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
-import type { DeviceConnectionsRepository } from "../connections/device/repository.js";
+import type { Devices } from "../devices/devices.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
 import type { CloudProfileService } from "../instance/cloud-profile.js";
-import type { createNodeDevicesService } from "../desktops/node-devices.js";
+import type { createNodeDevicesService } from "../devices/node-devices.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
 import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
+import type { GithubWatch } from "../connections/github/watch.js";
 import type { NotionPages } from "../connections/notion/pages.js";
 import type { ConnectionSource } from "./connection-source.js";
 import type { Person } from "../identity/identity.js";
@@ -119,6 +121,8 @@ export interface ApiConfig {
  * exception is `appsRoot`, a genuine config override rather than a service.
  */
 export interface ApiDeps {
+  /** The connected accounts and their tools. */
+  connections?: Pick<Connections, "services" | "callTool">;
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;
@@ -186,10 +190,8 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
-  /** Runs before a device's batch is stored there. */
-  beforeIngest?: PersonalDataRoutesDeps["beforeIngest"];
-  /** What each of the guardian's devices lets Agents reach live. */
-  deviceConnections: DeviceConnectionsRepository;
+  /** The guardian's phones and computers. */
+  devices: Devices;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */
@@ -217,14 +219,7 @@ export interface ApiDeps {
   feedback: FeedbackRelay;
   nodeDevices: Pick<
     ReturnType<typeof createNodeDevicesService>,
-    | "getStatus"
-    | "start"
-    | "listFiles"
-    | "createFolder"
-    | "listDevices"
-    | "renameDevice"
-    | "removeDevice"
-    | "runAction"
+    "getStatus" | "start" | "listFiles" | "createFolder" | "listDevices" | "runAction"
   >;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;
@@ -309,7 +304,7 @@ export interface ApiDeps {
   /** The GitHub row of Settings → Team, where a member shows which GitHub
    *  account the commits Rome makes for them name. Absent, there is none. */
   teamGitHubRoutes?: Hono;
-  /** The chat card that asks a member before their first commit, which the
+  /** The chat card that asks a member before a commit of theirs, which the
    *  widget route answers, and through which Rome's API it answers one for a
    *  member back from GitHub. Absent, its Link GitHub points to Settings. */
   commitCreditCard?: Pick<CommitCredit, "card" | "answerCardsThrough">;
@@ -359,13 +354,17 @@ export interface ApiDeps {
    *  registry; drives the generic setup routes. Present only when the
    *  registry is. */
   setupManager?: SetupManager;
+  /** Services the person adds by their address. Absent, none can be added. */
+  addedServices?: Pick<AddedServices, "prepare" | "newAddress">;
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
+  /** Takes GitHub's deliveries to this Rome's public address. */
+  githubWatch?: Pick<GithubWatch, "receive">;
   /** The pages shared with a working Notion connection, shown on its view
    *  in Settings. Agents read Notion themselves, so only the dashboard's
    *  list is given it. */
-  notionPages?: (connection: { id: string; act: Act | null }) => Promise<NotionPages | null>;
+  notionPages?: (connection: { id: string }) => Promise<NotionPages | null>;
   /** The card for a link in a chat, shown while the pointer rests on it. */
   linkPreviews?: LinkPreviews;
   /** Connections kept outside Connections, such as Composio's, listed

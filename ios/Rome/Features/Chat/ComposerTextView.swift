@@ -18,6 +18,10 @@ struct ComposerTextView: UIViewRepresentable {
     var handle: ComposerTextHandle? = nil
     /// False while voice input listens: the field shows the words as they come.
     var editable = true
+    /// Keeps the keyboard up while `editable` is false. Its keys do nothing.
+    var keepsKeyboard = false
+    /// The most lines shown before the text scrolls; nil for the usual limit.
+    var lineCap: Int? = nil
     /// Set while voice input listens: Return on a hardware keyboard calls it,
     /// and the field holds keyboard focus so that Return reaches it.
     var onReturn: (() -> Void)? = nil
@@ -31,10 +35,10 @@ struct ComposerTextView: UIViewRepresentable {
 
     static let maxLines = 6
 
-    static func heightLimit(lineHeight: CGFloat, inset: CGFloat, expanded: Bool) -> CGFloat {
+    static func heightLimit(lineHeight: CGFloat, inset: CGFloat, expanded: Bool, lines: Int? = nil) -> CGFloat {
         // Leave room for the keyboard and conversation at large text sizes.
         max(lineHeight + inset * 2, min(expanded ? 280 : 160,
-            lineHeight * CGFloat(expanded ? 12 : maxLines) + inset * 2))
+            lineHeight * CGFloat(lines ?? (expanded ? 12 : maxLines)) + inset * 2))
     }
 
     func makeUIView(context: Context) -> PastingTextView {
@@ -75,7 +79,11 @@ struct ComposerTextView: UIViewRepresentable {
         view.onPasteImages = onPasteImages
         view.onReturn = onReturn
         handle?.view = view
-        if view.isEditable != editable { view.isEditable = editable }
+        if view.isEditable != (editable || keepsKeyboard) {
+            view.isEditable = editable || keepsKeyboard
+            // A field that already has focus brings its keyboard only when asked again.
+            if keepsKeyboard, view.isFirstResponder { view.reloadInputViews() }
+        }
         if let committedText, view.markedTextRange == nil, committedText.wrappedValue != text {
             // Read when it runs: the text here may be from before the latest keys.
             let coordinator = context.coordinator
@@ -111,7 +119,7 @@ struct ComposerTextView: UIViewRepresentable {
         let width = proposal.width ?? 240
         let fitting = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let lineHeight = (view.font ?? Self.font(for: context.environment.dynamicTypeSize)).lineHeight
-        let cap = Self.heightLimit(lineHeight: lineHeight, inset: view.textContainerInset.top, expanded: expanded)
+        let cap = Self.heightLimit(lineHeight: lineHeight, inset: view.textContainerInset.top, expanded: expanded, lines: lineCap)
         let compact = width == compactWidth ? fitting
             : view.sizeThatFits(CGSize(width: max(1, compactWidth), height: .greatestFiniteMagnitude))
         let multiline = compact.height > lineHeight + view.textContainerInset.top * 2 + lineHeight / 2
@@ -175,6 +183,10 @@ struct ComposerTextView: UIViewRepresentable {
                 view.text = self.parent.text
                 view.invalidateIntrinsicContentSize()
             }
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            parent.editable || parent.handle?.typing == true
         }
 
         func textViewDidChange(_ textView: UITextView) {

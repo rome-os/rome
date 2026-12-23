@@ -24,8 +24,6 @@ export type EnsureOutcome = { ok: true; subscription: string } | { ok: false; er
 
 /** The Composio capabilities every Composio adapter shares. */
 export interface ComposioEnv {
-  /** Composio's connected accounts, as this app's `GET /connectors` lists them. */
-  accounts(): Promise<{ toolkit: string; status: string }[]>;
   /** Checks, or arms, the triggers for the connected account. */
   ensureTriggers(
     service: ComposioToolkit,
@@ -43,8 +41,7 @@ export interface WatchEnv {
 /** One source's events, and how a wait on one of them subscribes. */
 export interface WaitAdapter {
   source: string;
-  label: string;
-  /** The bus events this adapter delivers: exact names, or a prefix ending in `*`. */
+  /** The bus events this adapter delivers. */
   events: readonly string[];
   /** Checks, or creates, the subscription a `defer` on one of its events needs. */
   ensureEvent(

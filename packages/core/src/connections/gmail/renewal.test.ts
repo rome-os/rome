@@ -1,11 +1,11 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
-import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { createTestDb } from "../../test/db.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
-import { GMAIL_READ_ACTION, GMAIL_TOOLS } from "./actions.js";
-import { registerConnectionTools } from "../tool.js";
+import { heldConnections } from "../held-connections.js";
+import { ConnectionActions } from "../connection-actions.js";
+import { RomeConnections } from "../connection-layer/connections.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),
@@ -65,10 +65,13 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       .mockResolvedValueOnce(Response.json({}, { status: 401 }))
       .mockResolvedValue(Response.json({ emailAddress: "guardian@example.com" }));
     rs.stubGlobal("fetch", fetch);
-    const actions = new ActionRegistryImpl();
-    registerConnectionTools(actions, GMAIL_TOOLS, registry);
-    const read = actions.get(GMAIL_READ_ACTION)!;
-    expect(await read.execute({ path: "/gmail/v1/users/me/profile" })).toMatchObject({
+    const connections = new RomeConnections({
+      held: heldConnections(registry),
+      claimApproval: async () => false,
+      offersCard: () => true,
+    });
+    const read = new ConnectionActions(connections).get("gmail:read")!;
+    expect(await read.execute({ path: "/gmail/v1/users/me/profile" }, {} as never)).toMatchObject({
       status: "error",
     });
     // The boot pass and the rejection each renew once and retry three times.
@@ -77,10 +80,10 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
     expect(connection.state()).toBe("working");
     offline = false;
     await registry.renewExpiring(60_000);
-    expect(await read.execute({ path: "/gmail/v1/users/me/profile" })).toMatchObject({
+    expect(await read.execute({ path: "/gmail/v1/users/me/profile" }, {} as never)).toMatchObject({
       status: "ok",
     });
-    expect(fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer test-renewed");
+    expect(fetch.mock.calls[1][1].headers.get("Authorization")).toBe("Bearer test-renewed");
   } finally {
     testDb.close();
   }

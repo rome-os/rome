@@ -6,23 +6,21 @@
 // Posting, reacting and typing are Discord's own REST calls, made through the
 // Worker's proxy (`/v1/discord/*`), which makes them as the bot in the servers
 // and direct messages bound to this Rome only. What a call does is decided
-// here, so a new Discord feature needs no change at the Worker. The `discord`
-// CLI's calls go through the same proxy, as they are (`api`).
+// here, so a new Discord feature needs no change at the Worker. The bot's own
+// tool calls go through the same proxy, as they are (`api`).
 
-import { Cause, Effect, Result } from "effect";
-import { DISCORD_BROKER_RESPONSE_LIMIT_BYTES } from "@rome/api-types/discord-broker";
-import {
-  filterConnectionApiResponseHeaders,
-  isProtectedConnectionApiRequestHeader,
-  type ConnectionApiRequest,
-  type ConnectionApiResult,
-} from "../../../apps/platform-requests.js";
+import { Effect } from "effect";
+import type { DiscordBrokerRequest } from "@rome/api-types/discord-broker";
+import { filterConnectionApiResponseHeaders } from "../../../apps/platform-requests.js";
 import { cloudBearer } from "../../../instance/instance-identity.js";
 import { getRomeCloudOrigin } from "../../../instance/rome-cloud-origin.js";
 import { type RomeCloudRequest, romeCloudRequest } from "../../../instance/rome-cloud-request.js";
+import { exchange, type HttpResponse, NotSent } from "../../http-call.js";
+import type { NoAnswer } from "../../service-adapter.js";
 import {
+  credentialRefusal,
+  type DiscordAppCredentialRefused,
   type DiscordAppError,
-  type DiscordAppRefusal,
   DiscordAppRefused,
   DiscordAppUnreachable,
   isDiscordAppRefusal,
@@ -31,7 +29,7 @@ import {
 
 /** The Worker that holds Rome's Discord bot. Part of the product, so not
  *  configuration: there is one, for every Rome. */
-const DISCORD_WORKER_ORIGIN = "https://discord.romeos.io";
+export const DISCORD_WORKER_ORIGIN = "https://discord.romeos.io";
 
 const SNOWFLAKE = /^\d{1,20}$/;
 
@@ -56,7 +54,7 @@ interface DiscordAppBindings {
   users: Array<{ userId: string; createdAt: number }>;
 }
 
-/** Stopping a call's fiber stops its request. */
+/** Stopping a call's fiber stops its request, but for `api`. */
 export interface DiscordAppCloud {
   /** Turns the bot on for this instance, depositing into `depositUrl`.
    *  Idempotent: the deposit key stays the same across connects. */
@@ -110,9 +108,13 @@ export interface DiscordAppCloud {
   /** Stops a Discord account's direct messages coming to this Rome. Answers
    *  whether they came here. */
   removeUser(userId: string): Effect.Effect<{ removed: boolean }, DiscordAppError>;
-  /** One Discord REST call, as the `discord` CLI asks it, through the Worker's
-   *  proxy. Discord's answer, or the proxy's refusal, comes back as it is. */
-  api(request: ConnectionApiRequest): Effect.Effect<ConnectionApiResult, DiscordAppError>;
+  /** One Discord REST call through the proxy at `address`, already validated.
+   *  Discord's answer, or the proxy's refusal, comes back as it is. A call that
+   *  was sent finishes even when its fiber is stopped: it may be a write. */
+  api(
+    address: string,
+    call: Omit<DiscordBrokerRequest, "version">,
+  ): Effect.Effect<HttpResponse, DiscordAppCredentialRefused | NotSent | NoAnswer>;
   /** One GET of Discord's REST API as the bot, through the Worker's proxy, as
    *  a history read asks it (discord-history.ts). */
   get(route: `/${string}`, query?: URLSearchParams): Effect.Effect<unknown, DiscordAppError>;
@@ -174,6 +176,8 @@ const reactionPath = Effect.fnUntraced(function* (input: {
   return `/v1/discord/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(input.emoji)}/@me`;
 });
 
+/** `api` alone does not use `fetchImpl`: it sends through `exchange`, which
+ *  uses the global `fetch`. */
 export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch): DiscordAppCloud {
   const worker = (path: string, method: RomeCloudRequest["method"], body?: unknown) =>
     request({
@@ -336,69 +340,47 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       const search = query?.toString();
       return worker(`/v1/discord${route}${search ? `?${search}` : ""}`, "GET");
     },
-    api: Effect.fn("DiscordAppCloud.api")(function* (
-      request: ConnectionApiRequest,
-    ): Effect.fn.Return<ConnectionApiResult, DiscordAppRefusal> {
-      const token = yield* Effect.promise(() => cloudBearer());
-      if (!token) return yield* refusal("not_enrolled", 0);
-      const url = new URL(`/v1/discord${request.path}`, DISCORD_WORKER_ORIGIN);
-      for (const [name, value] of request.query) url.searchParams.append(name, value);
-      const hasBody = request.body !== null && request.body !== undefined;
-      const answer = yield* Effect.tryPromise(async (signal) => {
-        const response = await fetchImpl(url, {
-          method: request.method,
-          headers: {
-            ...Object.fromEntries(
-              Object.entries(request.headers).filter(
-                ([name]) => !isProtectedConnectionApiRequestHeader(name),
-              ),
-            ),
+    api: Effect.fn("DiscordAppCloud.api")(function* (address, call) {
+      const token = yield* Effect.tryPromise({
+        try: () => cloudBearer(),
+        catch: (error) =>
+          new NotSent({
+            message: `no token for Rome Cloud (${(error as Error).message})`,
+            cause: error,
+          }),
+      });
+      if (!token) return yield* credentialRefusal("not_enrolled", 0);
+      const url = new URL(`/v1/discord${call.endpoint}`, address);
+      for (const [name, value] of call.query) url.searchParams.append(name, value);
+      const hasBody = call.body !== null && call.body !== undefined;
+      const answer = yield* exchange(
+        url,
+        {
+          method: call.method,
+          path: call.endpoint,
+          headers: call.headers,
+          ...(hasBody ? { body: call.body } : {}),
+        },
+        {
+          defaults: {},
+          fixed: {
             Authorization: `Bearer ${token}`,
             "Cache-Control": "no-store",
-            ...(hasBody ? { "Content-Type": "application/json" } : {}),
+            "Content-Type": hasBody ? "application/json" : null,
           },
-          cache: "no-store",
-          ...(hasBody ? { body: JSON.stringify(request.body) } : {}),
-          signal,
-        });
-        return { response, bytes: new Uint8Array(await response.arrayBuffer()) };
-      }).pipe(Effect.timeout(request.timeoutMs), Effect.result);
-      if (Result.isFailure(answer)) {
-        return {
-          error: Cause.isTimeoutError(answer.failure)
-            ? { type: "timeout", message: "Discord did not answer in time." }
-            : { type: "network", message: "Rome could not reach Discord's service." },
-        };
-      }
-      const { response, bytes } = answer.success;
-      if (bytes.byteLength > DISCORD_BROKER_RESPONSE_LIMIT_BYTES) {
-        return {
-          error: {
-            type: "response_too_large",
-            message: "Discord response exceeded the 16 MiB broker limit.",
-          },
-        };
-      }
-      const text = new TextDecoder().decode(bytes);
-      let body: unknown = null;
-      if (text) {
-        try {
-          body = JSON.parse(text);
-        } catch {
-          body = text;
-        }
-      }
+          timeoutMs: call.timeoutMs,
+        },
+      );
       // The Worker refusing this Rome's token, not Discord refusing the bot.
-      const error = (body as { error?: unknown } | null)?.error;
-      if (response.status === 401 && typeof error === "string") {
-        return yield* refusal(error, 401);
+      const error = (answer.data as { error?: unknown } | null)?.error;
+      if (answer.status === 401 && typeof error === "string") {
+        return yield* credentialRefusal(error, 401);
       }
       return {
-        response: {
-          status: response.status,
-          headers: filterConnectionApiResponseHeaders(response.headers.entries()),
-          body,
-        },
+        status: answer.status,
+        // Discord answers some calls with 204 and no body.
+        data: answer.data === "" ? null : answer.data,
+        headers: filterConnectionApiResponseHeaders(Object.entries(answer.headers)),
       };
     }),
   };

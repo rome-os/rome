@@ -2,7 +2,7 @@
 
 ## Memory
 
-The memory system provides persistent, git-tracked knowledge that survives across agent [sessions](sessions.md). It holds general memory (preferences, key facts, privacy boundaries), the agent's identity, a daily journal, relationship profiles for [persons](../design/identity.md), and summaries of the guardian's [projects](#projects).
+The memory system provides persistent, git-tracked knowledge that survives across agent [sessions](sessions.md). It holds general memory (preferences, key facts, privacy boundaries), the agent's identity, a daily journal, relationship profiles for [persons](../design/identity.md), a file for each [Concierge chat](../domains/chats.md#chat-memory) that needs one, and summaries of the guardian's [projects](#projects).
 
 **Contracts:**
 
@@ -92,13 +92,13 @@ Personal data is data about the guardian that only they should see, which their 
 - An ingest is idempotent per batch and per item, so a device may resend a batch after a lost answer.
 - Rome keeps personal data until the guardian deletes it. Deleting an origin removes its readings and keeps the ingest log, which holds counts and never a value.
 - Facts an agent already wrote into memory or a chat are not personal data anymore, and nothing checks where they go next.
-- A source does not need a connection. A source a device also reads live names its [device connection](../design/connections.md). Personal data depends on connections, never the reverse.
+- A source does not need a device that reads it live. An [ability of a device](../rome-node.md#devices-in-rome) names the source it syncs, and a query points to the devices that have such an ability. Personal data depends on devices, never the reverse.
 
 **Not to be confused with:**
 
 - **[Memory](#memory)** — memory is authored and loads into context. Personal data is measured, and an agent reads it on demand.
 - **[App data](apps.md#app-data)** — app data belongs to an app. No app owns personal data.
-- **[Device connection](../design/connections.md)** — a device connection reads the device live and stores nothing. Personal data is what a sync stored.
+- **[A device's tools](../rome-node.md#devices-in-rome)** — a device's tool reads the device live and stores nothing. Personal data is what a sync stored.
 
 ## Database
 

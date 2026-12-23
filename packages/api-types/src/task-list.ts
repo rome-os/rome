@@ -50,13 +50,14 @@ export interface TaskListCheckItem {
   check: ChatPendingCheckDto;
 }
 
-/** A followed target whose alerts and digest come to this chat. */
+/** A followed target whose alerts come to this chat. */
 export interface TaskListFollowItem {
   kind: "follow";
   /** The service, as the following list names it, such as `github`. */
   source: string;
   /** The service's name as a person reads it. */
   label: string;
+  /** What is followed there, such as a mailbox. Empty when it has no name. */
   target: string;
   /**
    * `unavailable` while the follow's source cannot deliver it, else `off`
@@ -65,13 +66,9 @@ export interface TaskListFollowItem {
    * shows it as given.
    */
   state: ConciergeFollowDto["state"];
-  /**
-   * When its owner's digest comes each day, `HH:mm` in their zone, sorted.
-   * Empty once the daily brief replaced the digest, whose own row shows its
-   * times. Only an owner who kept an older digest schedule still has times.
-   */
+  /** Always empty: the daily briefs, a row of their own, replaced the digest. Kept for older apps. */
   digestTimes: string[];
-  /** When its owner's next digest comes, epoch milliseconds; null when none comes. Absent from servers before it. */
+  /** Always null, as `digestTimes` is empty. */
   nextAt?: number | null;
   /** When it was followed, epoch milliseconds. Absent on follows made before it was kept. */
   createdAt?: number;

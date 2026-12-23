@@ -9,6 +9,8 @@ describe("working lines", () => {
     expect(workOf("mcp__rome__execute_action", '{"action_name": "system:run_on_device"')).toBe(
       "run_on_device",
     );
+    const phone = workOf("mcp__rome__execute_action", '{"action_name": "device:calendar.create"');
+    expect(createWorkingLines().next(phone!, "en")).toBe("Let me check on your device.");
   });
 
   it("has lines only for slow work, each kind's taken in turn", () => {

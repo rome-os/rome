@@ -36,7 +36,7 @@ import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
 import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
+import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import type { ApiDeps } from "../deps.js";
 import { oauthRoutes } from "./oauth.js";
 
@@ -150,7 +150,7 @@ describe("GET /oauth/shopify/start", () => {
 
   it("redeems a route-started connect into the Shopify grant and lands on the Shopify card", async () => {
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    registry.register(makeOAuthProviderDescriptor("shopify"));
+    registry.register(oauthDescriptor("shopify"));
     const deps = {
       db,
       connectionRegistry: registry,

@@ -77,7 +77,10 @@ export interface RomeAppRuntimeServices {
   /** The `repositories` and `agentRunner` that app `appId` gets, in place of
    *  the shared ones. The host gives them so it can count that app's uses of
    *  deprecated app SDK symbols. Without it, every app gets the shared ones. */
-  forApp?(appId: string): Pick<RomeAppRuntimeServices, "repositories" | "agentRunner">;
+  forApp?(appId: string): Pick<RomeAppRuntimeServices, "repositories" | "agentRunner"> & {
+    /** Told of each action the app runs. */
+    onRunAction?(name: string): void;
+  };
   /** What this context's out-of-execution `runAction` does when every action
    * worker is busy (see ActionRunContext.whenWorkersBusy). Defaults to
    * `"fail"`. Set `"queue"` only for a context built for one caller that no
@@ -215,11 +218,14 @@ export function createRomeAppContext(
   services: RomeAppRuntimeServices,
 ): RomeAppContext {
   const log = createAppLogger(`app:${app.appId}`, app.appId);
+  const own = services.forApp?.(app.appId);
   const invokeActionResult = async (
     name: string,
     args: Record<string, unknown>,
     actionEventObserver?: ActionInvocationObserver,
+    account?: string,
   ): Promise<ActionResult> => {
+    own?.onRunAction?.(name);
     const wireArgs = toWireShape(args ?? {}, name, "args");
     let result: ActionResult;
     try {
@@ -228,6 +234,7 @@ export function createRomeAppContext(
       // the work to it. The direct event observer is bound only to this hop.
       result = store?.engine
         ? await callAction(name, wireArgs, {
+            account,
             callerAppId: app.appId,
             actionEventObserver,
           })
@@ -236,6 +243,7 @@ export function createRomeAppContext(
             wireArgs,
             {
               initiator: `app:${app.appId}`,
+              account,
               callerAppId: app.appId,
               whenWorkersBusy: services.whenWorkersBusy ?? "fail",
             },
@@ -285,13 +293,16 @@ export function createRomeAppContext(
     args: Record<string, unknown>,
     options: RunActionOptions | DetachedRunActionOptions = {},
   ): Promise<ActionResult | ActionDispatchReceipt> {
-    if (!options.detached) return await invokeActionResult(name, args);
+    const { account } = options;
+    if (!options.detached) return await invokeActionResult(name, args, undefined, account);
 
+    own?.onRunAction?.(name);
     const wireArgs = toWireShape(args ?? {}, name, "args");
     try {
       const store = actionExecutionContext.getStore();
       const engine = store?.engine ?? services.actionEngine;
       const receipt = await engine.dispatch(name, wireArgs, {
+        account,
         initiator: store?.initiator ?? `app:${app.appId}`,
         actor: store?.actor,
         callerAppId: app.appId,
@@ -326,7 +337,7 @@ export function createRomeAppContext(
     controller: undefined,
     db: createAppDbContext(app, services.db),
     log,
-    repositories: (services.forApp?.(app.appId) ?? services).repositories,
+    repositories: (own ?? services).repositories,
     favors: {
       async requestAction(input) {
         const requestContext = appApiRequestContext.getStore();

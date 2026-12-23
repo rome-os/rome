@@ -1,8 +1,16 @@
-import { describe, expect, it } from "@rstest/core";
+import { getRequestListener } from "@hono/node-server";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
+import type { Devices } from "../../devices/devices.js";
+import { createDevices } from "../../devices/index.js";
+import { createTestDb, type TestDb } from "../../test/db.js";
 import type { SetupStartOutcome } from "../../connections/setup/start.js";
-import { type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
-import { connectCardUi } from "../../connections/connect-card.js";
+import { refusal, type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
+import { deviceConnectCardUi } from "../../device-abilities/connect-card.js";
 import { commitCreditCardUi, type CommitCreditCardPort } from "../../commit-credit/card.js";
+
+// Rome's web server replaces the global `Response`, and does so here too.
+beforeAll(() => void getRequestListener(() => new Response()));
 
 const button = (id: string, name: string, context?: unknown) => ({
   id,
@@ -50,7 +58,7 @@ function setup(
   caller: string | null = "guardian",
   appReply: unknown = { ok: true },
   connections: unknown[] = [],
-  deviceConnections: unknown[] = [],
+  devices?: Pick<Devices, "tools">,
   storedDevice: string | null = null,
   setupState: SetupStartOutcome = {
     status: "started",
@@ -92,6 +100,7 @@ function setup(
           : { id, agentName: null, ownerKey: null, triggerKind: null }) as never,
     },
     ...(commitCredit ? { commitCredit } : {}),
+    ...(devices ? { devices } : {}),
     callerOwner: async () => caller,
     callerEmail: async () => (caller?.startsWith("visitor:") ? "member@example.test" : undefined),
     startSetup: async (request) => {
@@ -101,9 +110,6 @@ function setup(
     forward: async (request) => {
       if (request.method === "GET" && new URL(request.url).pathname === "/api/connections") {
         return Response.json({ connections });
-      }
-      if (request.method === "GET" && new URL(request.url).pathname === "/api/device-connections") {
-        return Response.json({ connections: deviceConnections });
       }
       forwarded.push({
         url: new URL(request.url).pathname,
@@ -654,7 +660,7 @@ describe("an event on the connect card core owns", () => {
       "guardian",
       undefined,
       github(null, link),
-      [],
+      undefined,
       null,
       { status: "refused", code: 404, error: "No setup for this grant." },
     );
@@ -669,7 +675,7 @@ describe("an event on the connect card core owns", () => {
       "guardian",
       undefined,
       github(null, link),
-      [],
+      undefined,
       null,
       redirect("/settings/connections"),
     );
@@ -683,7 +689,7 @@ describe("an event on the connect card core owns", () => {
       "guardian",
       undefined,
       github(null, link),
-      [],
+      undefined,
       null,
       redirect("/settings/connections"),
     );
@@ -753,32 +759,43 @@ describe("an event on the connect card for a device kind", () => {
       props: { kind: "apple_health", label: "Apple Health", device: true },
       // The card core draws, which has no button for check: the device's app
       // sends it once its flow ends.
-      ui: connectCardUi("apple_health", "Apple Health", true),
+      ui: deviceConnectCardUi("apple_health", { title: "Apple Health" }),
     },
   };
-  /** A Health row as `GET /api/device-connections` lists it, reported `ago` ms before now. */
-  const row = (state: string, deviceId = "dev-1", ago = 0) => ({
-    id: `${deviceId}:apple_health`,
-    device: { id: deviceId, name: null, platform: "ios" },
-    capability: "apple_health",
-    title: "Apple Health",
-    state,
-    operations: [],
-    lastSeenAt: new Date(Date.now() - ago).toISOString(),
+  let testDb: TestDb;
+  beforeEach(() => {
+    testDb = createTestDb();
   });
-  const health = (state: string) => [row(state)];
-  const card = (rows: unknown[]) =>
-    setup({ m: { chatId: "c1", content: [deviceCard] } }, "guardian", undefined, [], rows);
+  afterEach(() => testDb.close());
+
+  /** Phones that reported Apple Health, on or off, by id. */
+  const phones = (health: Record<string, "on" | "off">) => {
+    const devices = createDevices({ db: testDb.db, turnOffSyncedData: () => {} });
+    for (const [device, state] of Object.entries(health)) {
+      const tool = { name: "health.stats", description: "", readOnly: true, inputSchema: {} };
+      const ability = { id: "apple_health", title: "Apple Health", on: state === "on" };
+      Effect.runSync(devices.receiveReport({ device, abilities: [{ ...ability, tools: [tool] }] }));
+    }
+    return devices;
+  };
+  const card = (health: "on" | "off") =>
+    setup(
+      { m: { chatId: "c1", content: [deviceCard] } },
+      "guardian",
+      undefined,
+      [],
+      phones({ "dev-1": health }),
+    );
 
   it("opens the device's page on Connect, on the caller's origin", async () => {
-    const { fire, forwarded } = card(health("off"));
+    const { fire, forwarded } = card("off");
     const res = await fire("m", { name: "connect", context });
     expect(await res.json()).toEqual({ open: "http://localhost/connections/device/apple_health" });
     expect(forwarded).toEqual([]);
   });
 
   it("answers at once on Connect when a device's connection already works", async () => {
-    const { fire, forwarded } = card(health("working"));
+    const { fire, forwarded } = card("on");
     await fire("m", { name: "connect", context });
     expect(forwarded[0]?.body).toMatchObject({
       parts: [{ toolUseId: "k2", output: { kind: "apple_health", status: "connected" } }],
@@ -786,7 +803,7 @@ describe("an event on the connect card for a device kind", () => {
   });
 
   it("answers the agent on Check only once the device reports it working", async () => {
-    const notYet = card(health("off"));
+    const notYet = card("off");
     const refused = await notYet.fire("m", { name: "check", context });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({
@@ -794,7 +811,7 @@ describe("an event on the connect card for a device kind", () => {
     });
     expect(notYet.forwarded).toEqual([]);
 
-    const working = card(health("working"));
+    const working = card("on");
     expect(await (await working.fire("m", { name: "check", context })).json()).toMatchObject({
       answered: true,
     });
@@ -812,13 +829,12 @@ describe("an event on the connect card for a device kind", () => {
       },
     };
     // The guardian's own install has Health off; another install reports it working.
-    const rows = [row("off", "dev-asking"), row("working", "dev-other")];
     const off = setup(
       { m: { chatId: "c1", content: [forAsking] } },
       "guardian",
       undefined,
       [],
-      rows,
+      phones({ "dev-asking": "off", "dev-other": "on" }),
     );
     expect(await (await off.fire("m", { name: "connect", context })).json()).toEqual({
       open: "http://localhost/connections/device/apple_health",
@@ -831,7 +847,7 @@ describe("an event on the connect card for a device kind", () => {
       "guardian",
       undefined,
       [],
-      [{ ...rows[0], state: "working" }, rows[1]],
+      phones({ "dev-asking": "on", "dev-other": "off" }),
     );
     await on.fire("m", { name: "check", context });
     expect(on.forwarded[0]?.body).toMatchObject({
@@ -844,7 +860,7 @@ describe("an event on the connect card for a device kind", () => {
       ...deviceCard,
       render: { ...deviceCard.render, props: { ...deviceCard.render.props, deviceId: "dev-card" } },
     };
-    const rows = [row("working", "dev-card")];
+    const devices = phones({ "dev-card": "on" });
     const answerFrom = async (
       content: unknown,
       headers: Record<string, string>,
@@ -855,7 +871,7 @@ describe("an event on the connect card for a device kind", () => {
         "guardian",
         undefined,
         [],
-        rows,
+        devices,
         storedDevice,
       );
       await fire("m", { name: "check", context }, headers);
@@ -872,13 +888,18 @@ describe("an event on the connect card for a device kind", () => {
     expect(await answerFrom(deviceCard, {}, null)).toBeUndefined();
   });
 
-  it("treats a device silent for 7 days as not connected, as the live read does", async () => {
-    const stale = card([row("working", "dev-old", 8 * 24 * 60 * 60 * 1000)]);
-    expect(await (await stale.fire("m", { name: "connect", context })).json()).toEqual({
-      open: "http://localhost/connections/device/apple_health",
+  it("counts any device that has the ability on, for a card raised for none", async () => {
+    const { fire, forwarded } = setup(
+      { m: { chatId: "c1", content: [deviceCard] } },
+      "guardian",
+      undefined,
+      [],
+      phones({ "dev-1": "off", "dev-2": "on" }),
+    );
+    await fire("m", { name: "check", context });
+    expect(forwarded[0]?.body).toMatchObject({
+      parts: [{ output: { kind: "apple_health", status: "connected" } }],
     });
-    expect((await stale.fire("m", { name: "check", context })).status).toBe(409);
-    expect(stale.forwarded).toEqual([]);
   });
 
   it("takes check with no button for it only on core's own card", async () => {
@@ -888,18 +909,18 @@ describe("an event on the connect card for a device kind", () => {
       "guardian",
       undefined,
       [],
-      health("working"),
+      phones({ "dev-1": "on" }),
     );
     expect((await fire("m", { name: "check", context })).status).toBe(400);
   });
 
   it("reads the card as a device's from what core stored, whatever context the client sends", async () => {
-    const working = card(health("working"));
+    const working = card("on");
     await working.fire("m", { name: "check", context: { kind: "apple_health" } });
     expect(working.forwarded[0]?.body).toMatchObject({
       parts: [{ output: { kind: "apple_health", status: "connected" } }],
     });
-    const off = card(health("off"));
+    const off = card("off");
     const res = await off.fire("m", { name: "connect", context: {} });
     expect(await res.json()).toEqual({ open: "http://localhost/connections/device/apple_health" });
   });
@@ -1080,7 +1101,7 @@ describe("a visitor's event on a card of their visitor chat", () => {
     admitVisitor: async (appId) =>
       appId === "notes"
         ? { chatId: "app-visitor-1" }
-        : Response.json({ error: "Forbidden" }, { status: 403 }),
+        : refusal({ error: "Forbidden" }, { status: 403 }),
     forward: async (request) => {
       forwarded.push({ url: new URL(request.url).pathname, body: await request.json() });
       return Response.json({ ok: true });
@@ -1163,7 +1184,7 @@ describe("an event on a suggestion card an older Rome posted", () => {
   });
 });
 
-describe("an event on the card that asks before a member's first commit", () => {
+describe("an event on the card that asks before a member's commit", () => {
   const card = {
     type: "pending_interaction",
     toolUseId: "k1",
@@ -1177,6 +1198,7 @@ describe("an event on the card that asks before a member's first commit", () => 
   };
   function port(linked = false, presser: string | null = "mei") {
     const started: string[] = [];
+    const declined: string[] = [];
     const credit: CommitCreditCardPort = {
       presser: async () => presser,
       start: async (personId, widgetId) => {
@@ -1188,8 +1210,11 @@ describe("an event on the card that asks before a member's first commit", () => 
         started.push(`settings ${personId}:${widgetId}`);
         return "https://lab.romeos.cc/settings/team";
       },
+      decline: async (personId) => {
+        declined.push(personId);
+      },
     };
-    return { credit, started };
+    return { credit, started, declined };
   }
   const withCard = (credit: CommitCreditCardPort) =>
     setup(
@@ -1197,7 +1222,7 @@ describe("an event on the card that asks before a member's first commit", () => 
       "visitor:mei",
       undefined,
       [],
-      [],
+      undefined,
       null,
       undefined,
       credit,
@@ -1225,6 +1250,14 @@ describe("an event on the card that asks before a member's first commit", () => 
     expect(started).toEqual(["settings mei:m"]);
   });
 
+  it("answers Link GitHub at once for a member already linked, as after a restart", async () => {
+    const { credit, started } = port(true);
+    const { fire, forwarded } = withCard(credit);
+    await fire("m", { name: "connect" });
+    expect(started).toEqual([]);
+    expect(forwarded[0]?.body).toMatchObject({ parts: [{ output: { github: "linked" } }] });
+  });
+
   it("answers the agent once the member's account is linked, and on Not this time", async () => {
     const notYet = withCard(port().credit);
     expect((await notYet.fire("m", { name: "check" })).status).toBe(409);
@@ -1243,16 +1276,32 @@ describe("an event on the card that asks before a member's first commit", () => 
     });
   });
 
-  it("refuses Not this time once the member's account is linked, since commits carry their name", async () => {
-    const { fire, forwarded } = withCard(port(true).credit);
-    expect((await fire("m", { name: "dismiss" })).status).toBe(409);
-    expect(forwarded).toEqual([]);
+  it("records Never and answers the agent", async () => {
+    const { credit, declined } = port();
+    const { fire, forwarded } = withCard(credit);
+    expect((await fire("m", { name: "never" }, { "sec-fetch-site": "cross-site" })).status).toBe(
+      403,
+    );
+    expect(declined).toEqual([]);
+    await fire("m", { name: "never" });
+    expect(declined).toEqual(["mei"]);
+    expect(forwarded[0]?.body).toMatchObject({ parts: [{ output: { github: "never" } }] });
+  });
+
+  it("refuses Not this time and Never once the member's account is linked, since commits carry their name", async () => {
+    for (const name of ["dismiss", "never"]) {
+      const { credit, declined } = port(true);
+      const { fire, forwarded } = withCard(credit);
+      expect((await fire("m", { name })).status).toBe(409);
+      expect(forwarded).toEqual([]);
+      expect(declined).toEqual([]);
+    }
   });
 
   it("takes no answer from anyone but the member the card asks", async () => {
     const { credit, started } = port(true, "bob");
     const { fire, forwarded } = withCard(credit);
-    for (const name of ["connect", "check", "dismiss"]) {
+    for (const name of ["connect", "check", "dismiss", "never"]) {
       expect((await fire("m", { name })).status).toBe(403);
     }
     expect(started).toEqual([]);

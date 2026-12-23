@@ -16,4 +16,10 @@ export { reachedAccount } from "./connection.js";
 export { disconnectConnection } from "./disconnect.js";
 export { startExpiringCredentialRenewal } from "./expiring-renewal.js";
 export { SetupManager } from "./setup/manager.js";
-export { type SetupStartOutcome, startConnectionSetup } from "./setup/start.js";
+export {
+  type SetupStartDeps,
+  type SetupStarter,
+  type SetupStartOutcome,
+  startAddedServiceSetup,
+  startConnectionSetup,
+} from "./setup/start.js";

@@ -1,38 +1,29 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ConciergeConnectorDto } from "@rome/api-types/concierge";
-import {
-  agentViewOf,
-  mergeConnectors,
-  type ProviderWatchSection,
-  watchCapabilityStatus,
-} from "./connectors.js";
+import { agentViewOf, mergeConnectors, watchCapabilityStatus } from "./connectors.js";
+import type { WatchSource } from "./watch-sources.js";
 
-const section = (
-  status: ProviderWatchSection["status"],
-  statusReason?: string,
-): ProviderWatchSection => ({
-  service: "gmail",
+const mailbox = (status: WatchSource["status"], statusReason?: string): WatchSource => ({
+  source: "google",
   label: "Gmail",
   status,
   ...(statusReason ? { statusReason } : {}),
-  target: null,
-  kinds: [],
-  options: [],
+  ensure: async () => ({ ok: true, subscription: "active" }),
 });
 
 describe("watchCapabilityStatus", () => {
-  it("maps a provider's watch status onto the connection model", () => {
-    expect(watchCapabilityStatus(section("ready"))).toEqual({ state: "unlocked" });
-    expect(watchCapabilityStatus(section("not_connected", "Gmail is not connected."))).toEqual({
+  it("maps a mailbox's watch status onto the connection model", () => {
+    expect(watchCapabilityStatus(mailbox("ready"))).toEqual({ state: "unlocked" });
+    expect(watchCapabilityStatus(mailbox("not_connected", "Gmail is not connected."))).toEqual({
       state: "needs-auth",
       missingGrants: [],
     });
     // Connected but unable to receive events: unlocked, degraded with the reason.
-    expect(watchCapabilityStatus(section("no_relay", "No relay mailbox."))).toEqual({
+    expect(watchCapabilityStatus(mailbox("no_relay", "No relay mailbox."))).toEqual({
       state: "unlocked",
       degradation: { reason: "No relay mailbox." },
     });
-    expect(watchCapabilityStatus(section("error"))).toEqual({
+    expect(watchCapabilityStatus(mailbox("error"))).toEqual({
       state: "unlocked",
       degradation: { reason: "error" },
     });
@@ -78,7 +69,7 @@ describe("agentViewOf", () => {
       watch: { state: "unsupported" },
     },
   };
-  const rules = { digestTimes: ["09:00"], quietHours: null } as never;
+  const rules = { quietHours: null };
 
   it("leaves out what only a client needs, and the watch catalog", () => {
     expect(agentViewOf({ connectors: [github, gmail], rules })).toEqual({
@@ -124,7 +115,7 @@ describe("agentViewOf", () => {
 
 type ConnectionView = Parameters<typeof mergeConnectors>[0]["connections"][number];
 
-describe("mergeConnectors, a watch section and the connections", () => {
+describe("mergeConnectors, a mailbox and the connections", () => {
   const view = (connectionKind: string, state: ConnectionView["state"]) =>
     ({
       id: state ? `c-${connectionKind}` : null,
@@ -140,20 +131,18 @@ describe("mergeConnectors, a watch section and the connections", () => {
         watch: { state: "unsupported" },
       },
     }) as unknown as ConnectionView;
-  const google: ProviderWatchSection = { ...section("ready"), service: "google" };
   const follow = { target: "me@example.com" } as never;
   const list = mergeConnectors({
     connections: [view("google", "working"), view("github_app", "working")],
     services: [],
-    watch: [google],
-    followsOf: (service) => (service === "google" ? [follow] : []),
+    sources: [mailbox("ready")],
+    followsOf: () => [follow],
   });
   const watchOf = (service: string) =>
     list.find((entry) => entry.service === service)?.capabilities.watch;
 
-  it("lays a section only on the connection of its own name", () => {
+  it("can be followed only at the connection of its own kind", () => {
     expect(watchOf("google")).toMatchObject({ state: "unlocked", follows: [follow] });
-    // No section names it, so it is followed through no other one.
     expect(watchOf("github_app")).toEqual({ state: "unsupported" });
   });
 });
@@ -179,7 +168,7 @@ describe("mergeConnectors, how a client starts a connection", () => {
     mergeConnectors({
       connections: [view(fields)],
       services: [],
-      watch: [],
+      sources: [],
       followsOf: () => [],
     })[0]?.connect;
   const hint = { url: "https://cloud.test/connect", available: true, unavailableReason: null };

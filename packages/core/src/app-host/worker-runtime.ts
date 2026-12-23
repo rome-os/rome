@@ -1,5 +1,5 @@
-import { registerConnectionToolProxies } from "./connection-tool-calls.js";
-import { registerGithubAppActionProxies } from "./github-app-calls.js";
+import { findConnectionTool, registerConnectionToolProxies } from "./connection-tool-calls.js";
+import { registerGithubWatchActionProxies } from "./github-watch-calls.js";
 import { registerComposioActionProxies } from "./composio-calls.js";
 import { answerMessageAction } from "../chats/answering/answer-action.js";
 import { loadConfig } from "../config.js";
@@ -184,6 +184,7 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
     {
       processRole: "worker",
+      findAction: (name, account) => findConnectionTool(name, account),
       // Main sends the card, on the connections it records sends on.
       onApprovalCreated: async ({ approvalId, actionName, preview, channelContext }) => {
         await callMain<void>("approvals.sendCard", {
@@ -290,7 +291,7 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
   }
 
   registerConnectionToolProxies(actionRegistry);
-  registerGithubAppActionProxies(actionRegistry);
+  registerGithubWatchActionProxies(actionRegistry);
   registerComposioActionProxies(actionRegistry);
   // Main hands every message said on a connection to this action, and it runs
   // here so its turn goes through the agent session bridge.

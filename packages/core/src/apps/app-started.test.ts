@@ -9,6 +9,7 @@ import type { RomeAppRuntimeServices } from "./context.js";
 import { packArtifact } from "./packaging/index.js";
 import type { ArtifactRef, ResolvedApp } from "./state.js";
 import { createTestApps } from "./test-helpers.js";
+import { currentSessionActor, runWithSessionActor } from "../access/session-actor.js";
 import { createAppStartedDispatcher } from "./app-started.js";
 import type { HookInvocationContext } from "../core/hook-recursion.js";
 import {
@@ -296,6 +297,28 @@ describe("AppStartedDispatcher", () => {
         chain: [{ hookType: "app", appId: "app.chain", hookName: "app-started" }],
       }),
     ]);
+  });
+
+  it("runs the hook as no person, also when one enabled the app", async () => {
+    const actors: unknown[] = [];
+    testGlobal.__appStartedCaptureContext = () => {
+      void currentSessionActor().then((actor) => actors.push(actor));
+    };
+    const catalog = fakeCatalog([
+      app("app.enabled", [
+        await hookDir(
+          "enabled",
+          "return { onAppStarted() { globalThis.__appStartedCaptureContext(); } };",
+        ),
+      ]),
+    ]);
+    const dispatcher = createDispatcher(catalog);
+    await runWithSessionActor({ kind: "guardian", userId: "g", via: "cookie" }, async () => {
+      await dispatcher.reconcile(catalog);
+      dispatcher.open(catalog);
+      await flush();
+    });
+    expect(actors).toEqual([undefined]);
   });
 
   it("dispatches a start queued before open under the chain that caused it", async () => {

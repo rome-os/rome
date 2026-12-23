@@ -1,11 +1,12 @@
+import { oauthDescriptor } from "./test-descriptor.js";
 import { Effect } from "effect";
 import { runSetup } from "../test-fixtures.js";
 // The Rome Cloud-OAuth connection-state descriptors (github/google/
 // shopify), exercised over a REAL ConnectionRegistry + drizzle grant ledger. This
-// descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
+// descriptors own grant state and each provider's service. The contracts under test are:
 //
 //   1. Shape: one grant per provider (github/google `user`, shopify `store`),
-//      a Core-only Act for each.
+//      an Act for each.
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
 //      authorized grant on load().
@@ -67,7 +68,7 @@ describe("OAuth connection kinds' display labels", () => {
   it("name each kind as a person reads it, not by its id", () => {
     expect(
       (["github", "google", "shopify", "microsoft", "notion"] as const).map(
-        (provider) => makeOAuthProviderDescriptor(provider).label,
+        (provider) => oauthDescriptor(provider).label,
       ),
     ).toEqual(["GitHub", "Gmail", "Shopify", "Outlook", "Notion"]);
   });
@@ -75,7 +76,7 @@ describe("OAuth connection kinds' display labels", () => {
 
 describe("OAuth profile revival", () => {
   it("revives GitHub's stored schema: login is the handle, committer identity fields survive", () => {
-    const revive = makeOAuthProviderDescriptor("github").reviveProfile;
+    const revive = oauthDescriptor("github").reviveProfile;
     expect(revive).toBeDefined();
     const display = revive?.({
       subject: "12345",
@@ -94,7 +95,7 @@ describe("OAuth profile revival", () => {
   });
 
   it("revives Google's stored schema: OIDC identity with no handle", () => {
-    const revive = makeOAuthProviderDescriptor("google").reviveProfile;
+    const revive = oauthDescriptor("google").reviveProfile;
     const display = revive?.({
       subject: "sub-789",
       displayName: "Ada Lovelace",
@@ -108,7 +109,7 @@ describe("OAuth profile revival", () => {
   });
 
   it.each(CASES)("keeps a sparse but valid %s profile sparse", (provider) => {
-    const revive = makeOAuthProviderDescriptor(provider).reviveProfile;
+    const revive = oauthDescriptor(provider).reviveProfile;
     const display = revive?.({ email: "ada@example.com" });
     expect(display?.email).toBe("ada@example.com");
     expect(display?.displayName).toBeUndefined();
@@ -123,13 +124,13 @@ describe("OAuth profile revival", () => {
   it.each(
     CASES,
   )("rejects reviving a %s record whose values no longer match the schema — never a silently sparse display", (provider) => {
-    const revive = makeOAuthProviderDescriptor(provider).reviveProfile;
+    const revive = oauthDescriptor(provider).reviveProfile;
     expect(() => revive?.({ displayName: 42 })).toThrow();
     expect(() => revive?.({ email: "" })).toThrow();
   });
 
   it("revives Shopify's stored schema: the myshopify.com domain is the handle", () => {
-    const revive = makeOAuthProviderDescriptor("shopify").reviveProfile;
+    const revive = oauthDescriptor("shopify").reviveProfile;
     const display = revive?.({
       subject: "acme.myshopify.com",
       login: "acme.myshopify.com",
@@ -146,7 +147,7 @@ describe("OAuth profile revival", () => {
   });
 
   it("revives Microsoft's stored schema: OIDC identity, no handle or avatar", () => {
-    const revive = makeOAuthProviderDescriptor("microsoft").reviveProfile;
+    const revive = oauthDescriptor("microsoft").reviveProfile;
     const display = revive?.({
       subject: "pairwise-subject",
       displayName: "Ada Lovelace",
@@ -160,7 +161,7 @@ describe("OAuth profile revival", () => {
   });
 
   it("revives Notion's stored schema: the workspace name is the handle", () => {
-    const revive = makeOAuthProviderDescriptor("notion").reviveProfile;
+    const revive = oauthDescriptor("notion").reviveProfile;
     const display = revive?.({
       subject: "bot-1",
       login: "Acme",
@@ -177,11 +178,22 @@ describe("OAuth profile revival", () => {
     expect(() => revive?.({ teamId: "T1" })).toThrow();
   });
 
+  it("names a Notion account by the workspace and who connected it", () => {
+    const text = (record: Record<string, string>) =>
+      oauthDescriptor("notion").accountText?.({ subject: "bot-1", ...record });
+    const ada = { login: "Acme", displayName: "Ada Lovelace" };
+    expect(text({ ...ada, email: "ada@example.com" })).toBe("Acme (ada@example.com)");
+    // Notion gives an email only to an integration that may read it.
+    expect(text(ada)).toBe("Acme (Ada Lovelace)");
+    expect(text({ login: "Acme" })).toBe("Acme");
+    expect(text({ email: "ada@example.com" })).toBeUndefined();
+  });
+
   it("rejects reviving a stored record carrying keys outside the connectionKind's schema", () => {
-    const github = makeOAuthProviderDescriptor("github").reviveProfile;
+    const github = oauthDescriptor("github").reviveProfile;
     expect(() => github?.({ login: "octocat", teamId: "T123" })).toThrow();
     // `login` is a GitHub/Shopify key; Google's schema deliberately has no handle.
-    const google = makeOAuthProviderDescriptor("google").reviveProfile;
+    const google = oauthDescriptor("google").reviveProfile;
     expect(() => google?.({ login: "octocat" })).toThrow();
   });
 });
@@ -194,14 +206,14 @@ describe.each(
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a Core-only Actor`, async () => {
+  it(`declares one \`${grant}\` grant and a service`, async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeOAuthProviderDescriptor(provider));
+    registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
     expect(conn.auth.grants()).toEqual({ [grant]: "unauthorized" });
-    // An Actor is built only after authorization.
+    // The service opens only after authorization.
     expect(conn.act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({
@@ -210,20 +222,9 @@ describe.each(
     });
   });
 
-  it("attaches the setup to the grant only when setup deps are given", () => {
-    // State-only descriptor (no setup deps): no setup.
-    expect(makeOAuthProviderDescriptor(provider).auth.setup).toBeUndefined();
-    // Wired descriptor (#1611): the grant carries a setup coroutine.
-    const wired = makeOAuthProviderDescriptor(provider, {
-      beginRedirect: async () => "https://broker/authorize?state=s",
-      redeem: async () => ({ credential: { material: { accessToken: "t" }, expiresAt: "never" } }),
-    });
-    expect(typeof wired.auth.setup).toBe("function");
-  });
-
   it("authorizes the grant on import", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeOAuthProviderDescriptor(provider));
+    registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
 
     await registry.giveGrant(conn.connectionKind, conn.id, grant, credential(material));
@@ -234,13 +235,13 @@ describe.each(
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(makeOAuthProviderDescriptor(provider));
+    registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, grant, credential(material));
 
     // Second registry over the SAME ledger: boot rehydration restores the grant.
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(makeOAuthProviderDescriptor(provider));
+    registry2.register(oauthDescriptor(provider));
     await registry2.load();
 
     const rehydrated = registry2.find(provider)[0];
@@ -252,7 +253,7 @@ describe.each(
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(makeOAuthProviderDescriptor(provider));
+    registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
     // A bundle that carried an explicit expiry, now past (google's tokens
     // always do; github only if the provider ever sends one).
@@ -267,7 +268,7 @@ describe.each(
     // is refused and the grant degrades until the guardian re-runs
     // the OAuth flow.
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(makeOAuthProviderDescriptor(provider));
+    registry2.register(oauthDescriptor(provider));
     await registry2.load();
     expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
 

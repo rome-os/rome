@@ -309,9 +309,9 @@ describe("ConciergeTasksRepository: a task is its task chat", () => {
     expect(await repo.markWaitExpired("chat-1", since)).toBe(true);
     // Rome handles one wait once.
     expect(await repo.markWaitExpired("chat-1", since)).toBe(false);
-    expect(await repo.noResponseUnlisted(["chat-1"])).toEqual(["chat-1"]);
-    await repo.markNoResponseListed(["chat-1"]);
-    expect(await repo.noResponseUnlisted(["chat-1"])).toEqual([]);
+    expect((await repo.get("chat-1"))?.noResponseUnlisted).toBe(true);
+    await repo.markNoResponseVersionListed("chat-1", since.getTime());
+    expect((await repo.get("chat-1"))?.noResponseUnlisted).toBe(false);
     await repo.clearWaitExpired("chat-1");
     expect((await repo.get("chat-1"))?.expiredWaitAt).toBeNull();
   });

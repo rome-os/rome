@@ -1,21 +1,28 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import {
-  createOutlookActor,
-  OUTLOOK_SUBSCRIPTION_RESOURCE,
-  outlookSendMailBody,
-  outlookSenderAddress,
-} from "./api.js";
+import { Effect } from "effect";
+import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { Mailbox, outlookSenderAddress } from "./api.js";
+import { OUTLOOK_SUBSCRIPTION_RESOURCE } from "./subscription.js";
+import type { MailRead } from "../mail-watch.js";
+import { outlookWatch } from "./watch.js";
 import { acting } from "../test-fixtures.js";
 
 const message = {
-  connectionId: "microsoft-1",
   from: "Guardian@Example.com",
   to: ["recipient@example.com"],
   subject: "Re: Hello 世界",
   body: "Exact body\nBcc: not-a-header@example.com",
 };
-const actor = () =>
-  acting(createOutlookActor({ material: { accessToken: "test-token" }, expiresAt: "never" }));
+/** An open mailbox, as Rome calls it. */
+const mailbox = () =>
+  acting(
+    oauthDescriptor("microsoft").adapter!.createClient("https://graph.microsoft.com", {
+      material: { accessToken: "test-token" },
+      expiresAt: "never",
+    }),
+  );
+const read = (args: Record<string, unknown>) => mailbox().callTool!("read", args);
+const send = (args: Record<string, unknown>) => mailbox().callTool!("send", args);
 afterEach(() => {
   rs.unstubAllGlobals();
 });
@@ -29,51 +36,42 @@ describe("Outlook API boundary", () => {
       "/v1.0/me/messages/stable",
       "/v1.0/me/mailFolders/inbox/messages/delta",
     ]) {
-      await actor().invoke({ operation: "read", input: { path } });
+      await read({ path });
     }
     for (const [, init] of fetch.mock.calls)
-      expect(init?.headers).toMatchObject({ Prefer: 'IdType="ImmutableId"' });
+      expect(new Headers(init?.headers).get("prefer")).toBe('IdType="ImmutableId"');
   });
 
   it("reads a message whose id has + or /, percent-encoded as one path segment", async () => {
     const fetch = rs.fn(async (_url: URL, _init?: RequestInit) => Response.json({ id: "x" }));
     rs.stubGlobal("fetch", fetch);
-    await actor().invoke({
-      operation: "read",
-      input: { path: `/v1.0/me/messages/${encodeURIComponent("AAMk+a/b=")}` },
-    });
+    await read({ path: `/v1.0/me/messages/${encodeURIComponent("AAMk+a/b=")}` });
     expect(fetch.mock.calls[0][0].pathname).toBe("/v1.0/me/messages/AAMk%2Ba%2Fb%3D");
     for (const path of [
       "/v1.0/me/messages/..%2Fdrive",
       "/v1.0/me/messages/%2e%2e",
       "/v1.0/me/messages/a%2Gb",
     ]) {
-      await expect(actor().invoke({ operation: "read", input: { path } })).rejects.toThrow();
+      expect(await read({ path })).toMatchObject({ isError: true });
     }
   });
 
   it("allows only enumerated Graph reads and safely encodes query values", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({ value: [] }));
     rs.stubGlobal("fetch", fetch);
-    await actor().invoke({
-      operation: "read",
-      input: {
-        path: "/v1.0/me/mailFolders/inbox/messages",
-        query: { $search: '"invoice"&access_token=evil', $top: 5 },
-      },
+    await read({
+      path: "/v1.0/me/mailFolders/inbox/messages",
+      query: { $search: '"invoice"&access_token=evil', $top: 5 },
     });
     const [url, init] = fetch.mock.calls[0];
     expect(url.origin).toBe("https://graph.microsoft.com");
     expect(url.searchParams.get("$search")).toBe('"invoice"&access_token=evil');
     expect(url.searchParams.has("access_token")).toBe(false);
-    expect(init).toMatchObject({
-      method: "GET",
-      redirect: "manual",
-      headers: {
-        Authorization: "Bearer test-token",
-        ConsistencyLevel: "eventual",
-        Prefer: 'IdType="ImmutableId"',
-      },
+    expect(init).toMatchObject({ method: "GET", redirect: "manual" });
+    expect(Object.fromEntries(init.headers)).toMatchObject({
+      authorization: "Bearer test-token",
+      consistencylevel: "eventual",
+      prefer: 'IdType="ImmutableId"',
     });
   });
 
@@ -93,7 +91,7 @@ describe("Outlook API boundary", () => {
       "/beta/me/messages",
       "//evil.com",
     ]) {
-      await expect(actor().invoke({ operation: "read", input: { path } })).rejects.toThrow();
+      expect(await read({ path })).toMatchObject({ isError: true });
     }
     for (const extra of [
       { method: "DELETE" },
@@ -103,9 +101,7 @@ describe("Outlook API boundary", () => {
       { query: { $expand: "attachments" } },
       { query: { access_token: "evil" } },
     ]) {
-      await expect(
-        actor().invoke({ operation: "read", input: { path: "/v1.0/me/messages", ...extra } }),
-      ).rejects.toThrow();
+      expect(await read({ path: "/v1.0/me/messages", ...extra })).toMatchObject({ isError: true });
     }
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -118,14 +114,10 @@ describe("Outlook API boundary", () => {
       )
       .mockResolvedValueOnce(new Response(null, { status: 202 }));
     rs.stubGlobal("fetch", fetch);
-    expect(await actor().invoke({ operation: "send", input: message })).toMatchObject({
-      status: 202,
-      data: null,
-    });
+    expect(await send(message)).toMatchObject({ structuredContent: { status: 202, data: null } });
     const [url, init] = fetch.mock.calls[1];
     expect(url.pathname).toBe("/v1.0/me/sendMail");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body)).toEqual(outlookSendMailBody(message));
     expect(JSON.parse(init.body)).toEqual({
       message: {
         subject: message.subject,
@@ -136,25 +128,68 @@ describe("Outlook API boundary", () => {
     });
   });
 
-  it("refuses a queued send after the connection reaches another mailbox", async () => {
+  it("sends nothing when the mailbox has another address than the approved card", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({ mail: "someone-else@example.com" }));
     rs.stubGlobal("fetch", fetch);
-    await expect(actor().invoke({ operation: "send", input: message })).rejects.toThrow(
-      "does not match",
-    );
+    const refused = await send(message);
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toMatch(/someone-else@example.com.*Nothing was sent/);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when the card shows the sign-in name and mail goes out under another", async () => {
+    const fetch = rs.fn(async () =>
+      Response.json({ mail: "new@example.com", userPrincipalName: "guardian@example.com" }),
+    );
+    rs.stubGlobal("fetch", fetch);
+    expect(await send(message)).toMatchObject({ isError: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks Graph only for the known options, also when the mail list asks", async () => {
+    const fetch = rs.fn();
+    rs.stubGlobal("fetch", fetch);
+    for (const query of [{ $expand: "attachments" }, { "": "x", $expand: "attachments" }]) {
+      const asked = new Mailbox("https://graph.microsoft.com", "token").read(
+        "/v1.0/me/messages",
+        query,
+      );
+      expect(await Effect.runPromise(Effect.flip(asked))).toMatchObject({ _tag: "NotSent" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("starts a new round when Graph lost the place, also with an empty body", async () => {
+    const fetch = rs
+      .fn()
+      .mockResolvedValueOnce(new Response("", { status: 410 }))
+      .mockResolvedValue(
+        Response.json({
+          value: [],
+          "@odata.deltaLink": "https://graph.microsoft.com/v1.0/x?$deltatoken=new",
+        }),
+      );
+    rs.stubGlobal("fetch", fetch);
+    const now = Date.now();
+    const position = { link: { $deltatoken: "old" }, since: new Date(now).toISOString() };
+    const read = mailbox().watch!.read as MailRead;
+    for await (const _ of outlookWatch.changes(read, position, now));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1][0].searchParams.has("$deltatoken")).toBe(false);
   });
 
   it("refuses hidden recipients, header injection and extra fields", async () => {
     const fetch = rs.fn();
     rs.stubGlobal("fetch", fetch);
     for (const input of [
+      { ...message, from: undefined },
+      { ...message, connectionId: "microsoft-1" },
       { ...message, cc: ["hidden@example.com"] },
       { ...message, to: ["a@example.com, hidden@example.com"] },
       { ...message, subject: "Hi\r\nBcc: hidden@example.com" },
       { ...message, replyToMessageId: "abc" },
     ]) {
-      await expect(actor().invoke({ operation: "send", input })).rejects.toThrow();
+      expect(await send(input)).toMatchObject({ isError: true });
     }
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -167,11 +202,22 @@ describe("Outlook API boundary", () => {
     expect(outlookSenderAddress({})).toBeNull();
   });
 
+  it("ends a read that waits for its answer when the mailbox closes", async () => {
+    const connected = mailbox();
+    rs.stubGlobal("fetch", (_url: unknown, init: RequestInit) => {
+      queueMicrotask(() => connected.stop!());
+      return new Promise((_, reject) => {
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    });
+    await expect(connected.callTool!("read", { path: "/v1.0/me/messages" })).rejects.toMatchObject({
+      name: "NoAnswer",
+    });
+  });
+
   it("surfaces a refused token so the connection can renew", async () => {
     rs.stubGlobal("fetch", rs.fn().mockResolvedValue(Response.json({}, { status: 401 })));
-    await expect(
-      actor().invoke({ operation: "read", input: { path: "/v1.0/me" } }),
-    ).rejects.toMatchObject({ name: "CredentialRejected" });
+    await expect(read({ path: "/v1.0/me" })).rejects.toMatchObject({ name: "CredentialRejected" });
   });
 
   it("reads an inbox's message delta, round by round", async () => {
@@ -186,10 +232,7 @@ describe("Outlook API boundary", () => {
       { $deltatoken: "abc" },
       { $skiptoken: "def" },
     ]) {
-      await actor().invoke({
-        operation: "read",
-        input: { path: "/v1.0/me/mailFolders/inbox/messages/delta", query },
-      });
+      await read({ path: "/v1.0/me/mailFolders/inbox/messages/delta", query });
     }
     const urls = fetch.mock.calls.map(([url]) => url);
     expect(urls[0].pathname).toBe("/v1.0/me/mailFolders/inbox/messages/delta");
@@ -215,8 +258,7 @@ describe("Outlook watch", () => {
   const WATCH = {
     gatewayUrl: GATEWAY,
     instanceToken: "instance-jwt",
-    depositUrl: "https://relay.test/h/mailbox.signature",
-    depositSecret: "s".repeat(64),
+    deposit: { url: "https://relay.test/h/mailbox.signature", secret: "s".repeat(64) },
   };
   type Route = (init: RequestInit) => Response;
 
@@ -253,10 +295,7 @@ describe("Outlook watch", () => {
       "POST /v1.0/subscriptions": created,
     });
     const before = Date.now();
-    const result = (await actor().invoke({ operation: "watch", input: WATCH })) as Record<
-      string,
-      unknown
-    >;
+    const result = (await mailbox().watch!.start(WATCH)) as Record<string, unknown>;
     expect(result).toMatchObject({
       ok: true,
       mailboxId: MAILBOX_ID,
@@ -266,8 +305,8 @@ describe("Outlook watch", () => {
     });
     const [gatewayCall, subscription] = calls();
     expect(gatewayCall.body).toEqual({
-      depositUrl: WATCH.depositUrl,
-      depositSecret: WATCH.depositSecret,
+      depositUrl: WATCH.deposit.url,
+      depositSecret: WATCH.deposit.secret,
       userToken: "test-token",
     });
     expect(new Headers(fetch.mock.calls[0][1]?.headers).get("authorization")).toBe(
@@ -290,9 +329,9 @@ describe("Outlook watch", () => {
 
   it("only asks the gateway on a dry run", async () => {
     const { calls } = stub({ "POST gateway/v1/watch": gateway });
-    const result = await actor().invoke({
-      operation: "watch",
-      input: { gatewayUrl: GATEWAY, instanceToken: "instance-jwt", dryRun: true },
+    const result = await mailbox().watch!.start({
+      gatewayUrl: GATEWAY,
+      instanceToken: "instance-jwt",
     });
     expect(result).toEqual({ ok: true, mailboxId: MAILBOX_ID, emailAddress: "mei@contoso.com" });
     expect(calls()).toHaveLength(1);
@@ -304,8 +343,11 @@ describe("Outlook watch", () => {
       "POST gateway/v1/watch": gateway,
       "PATCH /v1.0/subscriptions/sub-1": () => Response.json({ id: "sub-1" }),
     });
-    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: STATE, notificationUrl: NOTIFY };
-    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+    const kept = {
+      ...WATCH,
+      kept: { subscriptionId: "sub-1", clientState: STATE, notificationUrl: NOTIFY },
+    };
+    expect(await mailbox().watch!.start(kept)).toMatchObject({
       subscriptionId: "sub-1",
     });
     expect(calls().map((c) => c.key)).toEqual([
@@ -319,7 +361,7 @@ describe("Outlook watch", () => {
       "PATCH /v1.0/subscriptions/sub-1": () => Response.json({}, { status: 404 }),
       "POST /v1.0/subscriptions": created,
     }));
-    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+    expect(await mailbox().watch!.start(kept)).toMatchObject({
       subscriptionId: "sub-new",
     });
   });
@@ -334,8 +376,8 @@ describe("Outlook watch", () => {
         "DELETE /v1.0/subscriptions/sub-1": () => new Response(null, { status: 204 }),
         "POST /v1.0/subscriptions": created,
       });
-      const kept = { ...WATCH, subscriptionId: "sub-1", ...changed };
-      expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+      const kept = { ...WATCH, kept: { subscriptionId: "sub-1", ...changed } };
+      expect(await mailbox().watch!.start(kept)).toMatchObject({
         subscriptionId: "sub-new",
         notificationUrl: NOTIFY,
       });
@@ -366,7 +408,7 @@ describe("Outlook watch", () => {
         }),
       "PATCH /v1.0/subscriptions/shared": () => Response.json({ id: "shared" }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toMatchObject({
+    expect(await mailbox().watch!.start(WATCH)).toMatchObject({
       subscriptionId: "shared",
     });
     expect(
@@ -394,7 +436,7 @@ describe("Outlook watch", () => {
         }),
       "DELETE /v1.0/subscriptions/stale": () => new Response(null, { status: 204 }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toMatchObject({
+    expect(await mailbox().watch!.start(WATCH)).toMatchObject({
       subscriptionId: "sub-new",
     });
     expect(calls().map((c) => c.key)).toEqual([
@@ -410,7 +452,7 @@ describe("Outlook watch", () => {
     stub({
       "POST gateway/v1/watch": () => Response.json({ error: "bad_user_token" }, { status: 401 }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toEqual({
+    expect(await mailbox().watch!.start(WATCH)).toEqual({
       ok: false,
       status: 401,
       body: { error: "bad_user_token" },
@@ -420,7 +462,7 @@ describe("Outlook watch", () => {
       "POST /v1.0/subscriptions": () =>
         Response.json({ error: { code: "ExtensionError" } }, { status: 400 }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toEqual({
+    expect(await mailbox().watch!.start(WATCH)).toEqual({
       ok: false,
       status: 400,
       body: { error: "graph_subscription_refused", graph: { error: { code: "ExtensionError" } } },

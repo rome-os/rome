@@ -42,12 +42,10 @@ const DEFER_WAKE =
   "When you wake you're pinged back in this thread with the whole conversation still in context, so " +
   "just re-evaluate and either finish or `defer` again (minimum one minute, no limit on re-defers). ";
 
-// A task check's wake-up may reach a newer session, and its owner is asked
-// once a task was checked three times.
+// A task check's wake-up may reach a newer session.
 const DEFER_WAKE_TASK_CHECK =
   "When you wake, the note may be all you have of this turn, since a newer session may be the one that wakes: " +
-  "re-check, then finish when it is done, or `defer` again (minimum one minute) while it is still pending. " +
-  "After three checks of one task, the digest asks the guardian whether to keep waiting. ";
+  "re-check, then finish when it is done, or `defer` again (minimum one minute) while it is still pending. ";
 
 const DEFER_END_OF_TURN =
   "After calling defer, write one short line confirming you'll keep watch, then end your turn.";

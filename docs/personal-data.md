@@ -2,7 +2,7 @@
 
 The personal-data store: what the guardian's devices push, what Rome keeps, and how an agent reads it. The terms are in [personal data](concepts/data.md#personal-data), and the code is in [`packages/core/src/personal-data/`](../packages/core/src/personal-data/README.md).
 
-How stored data and live reads fit together: [Device connection](design/connections.md).
+How stored data and live reads fit together: [Devices in Rome](rome-node.md#devices-in-rome).
 
 ## Scope
 
@@ -87,21 +87,6 @@ A state change or a delete for an origin Rome never heard from answers 404.
 
 The ingest log keeps 90 days of rows with counts, ranges and codes, and never a value.
 
-## Calendar changes
-
-Following tells the guardian of an event that is new, moved, renamed or canceled ([Concierge Following](architecture/concierge-following.md)). The rows a snapshot replaces are the only record of the calendar before it, so `calendar-changes.ts` compares a batch with them before the store applies it, and nothing else keeps a history.
-
-- **Following keeps the changes before the store applies the batch.** A batch whose changes could not be kept is refused, and the phone sends the calendar again. A change keeps its item id until the snapshot commits, so sending it again tells nothing twice.
-- **Title, start, end, location and status decide whether an event changed.** The content hash does not: the phone lists the same attendees in another order at each sync. All-day events compare by date, so a phone in another time zone changes nothing.
-- **An event is new only when it lies inside the last committed window.** The first sync, and events the window reaches as the days pass, tell nothing.
-- **An event gone from the window is said to be gone, not canceled.** It may have moved to a date the phone had not synced before. One gone and one added in the same sync are one event that moved when they share the event id, or else the calendar, the attendees and either the title or the start, the closest starts first. A repeating event that moves gets new keys, and one edited from an occurrence on a new id, which would otherwise read as canceled and new.
-- **Only events with attendees that are not over are told,** and no change that Rome itself made on the phone since the last sync. Another occurrence or another field that someone else changed is told. The phone does not send who made a change, so Rome's own are told apart by what it asked of the phone, and one the guardian made there is told too.
-- **More than five events changed in one sync become one item,** since a calendar was likely turned on or off. It names the soonest.
-- **One phone is told from:** of the one syncing now and the active ones that synced in the last two days, the one that began to sync last.
-- **An origin's batches are compared and stored one at a time, each alone.** In a sync of several batches, an event that moved from one batch's part to another's can be told as gone and as new.
-
-A change triage finds unimportant is not told, and a brief does not say that an event was canceled or moved: it lists the day's events as they are now.
-
 ## Agent access
 
 `core:personal_data_catalog` takes no input and lists each source and origin: its state, when it last synced, each type with its unit, range, count and `syncedThrough`, and its [live pointer](#live). `core:personal_data_query` aggregates or lists readings. Main reaches both through `actions: ["*"]`, and the Concierge lists both in `concierge.yaml`.
@@ -110,11 +95,11 @@ Only the guardian's own turns, including their routines, and work no person star
 
 ## Live
 
-The store points to where the rest can be read. It never says how to run the device, and it never chooses the device: it asks the [connection layer](design/connections.md) for the connection that reads the source live for this turn. That is the device the guardian is asking from, and only that device. Without one, it is a working connection whose device says it syncs to the source and reported in the last 7 days, the install that reports the origin holding the data first. A fresh connect before the first sync reads live at once.
+The store points to where the rest can be read. It never says how to run the device, and it never picks one: it names the devices whose reports say they sync the source, as Rome lists the guardian's devices. When the device the guardian is asking from has that ability, on or off, the pointer names it alone. Otherwise it names every device that has the ability on, and the agent chooses. A fresh connect before the first sync reads live at once.
 
-When the stored data does not cover a query's window, the reply's `connection` names that device connection: its id, capability as `kind`, title, device id and name, state and `lastSeenAt`. With no connection, it says `not_connected`, with the connect card's `kind` when another device names it. The pointer carries a `next` step for the Agent to take in the same reply. A `working` connection answers from the store when it is under an hour behind, and otherwise reads the gap live now, never through a check scheduled for later, since the device is often in front just after it connects while a backfill is still landing. One that cannot (`off`, `broken` or `not_connected`) answers from the stored data, and offers the connect card or says what to turn on. The step rides on the reply so it does not depend on prompt prose alone. The catalog gives each source the same pointer without the step, and lists a source no device has synced yet when a connection says it syncs to it.
+When the stored data does not cover a query's window, the reply's `connection` holds the ability as `kind`, its title, its state, and `devices`: the id and name of each device, whether it is online, and when it last reported. The state is `working` when those devices have the ability on, and `off` when they do not, because it is switched off there or the device's system does not allow it. With no device to name, it says `not_connected`, with the connect card's `kind` when another device has the ability. The pointer carries a `next` step for the Agent to take in the same reply. A `working` one answers from the store when it is under an hour behind, and otherwise reads the gap live now, never through a check scheduled for later, since the device is often in front just after it connects while a backfill is still landing. One that cannot (`off` or `not_connected`) answers from the stored data, and offers the connect card. The step rides on the reply so it does not depend on prompt prose alone. The catalog gives each source the same pointer without the step, and lists a source no device has synced yet when a device has an ability that syncs it.
 
-The agent reads the device with `system:run_on_device`, with the operation and arguments from `system:read_devices` ([device connection](design/connections.md)). When the device does not answer, or the connection is `off`, it answers from stored data and says how fresh it is. Live answers are never written to the store.
+The agent reads the device with one of its tools, the action `device:<tool>`, and names the device's id as the call's account. When the device does not answer, or has the ability off, it answers from stored data and says how fresh it is. Live answers are never written to the store.
 
 ## Query
 

@@ -84,45 +84,6 @@ describe("WebChatRepository", () => {
     expect((await repo.getSession("topic"))?.workingFolders).toBeNull();
   });
 
-  it("writes a chat's folders and instructions together, only while they are still the ones read", async () => {
-    await repo.createSession("main", "Main");
-    const none = { notes: "", decisions: [] };
-    const first = { notes: "Discuss first.", decisions: [] };
-    const site = { kind: "project" as const, path: "site" };
-    expect(
-      await repo.setChatSettings(
-        "main",
-        { workingFolders: [site], instructions: first },
-        { workingFolders: [], instructions: none },
-      ),
-    ).toBe(true);
-    expect(await repo.getSession("main")).toMatchObject({
-      workingFolders: [site],
-      chatInstructions: first,
-    });
-    // Notes changed meanwhile: the folders are not written either.
-    expect(
-      await repo.setChatSettings(
-        "main",
-        { workingFolders: [], instructions: none },
-        { workingFolders: [site], instructions: none },
-      ),
-    ).toBe(false);
-    expect((await repo.getSession("main"))?.workingFolders).toEqual([site]);
-    // Against what is stored now, it goes through, and none is stored as null.
-    expect(
-      await repo.setChatSettings(
-        "main",
-        { workingFolders: [], instructions: none },
-        { workingFolders: [site], instructions: first },
-      ),
-    ).toBe(true);
-    expect(await repo.getSession("main")).toMatchObject({
-      workingFolders: null,
-      chatInstructions: null,
-    });
-  });
-
   it("lists a turn's messages in the order they were stored, even inside one second", async () => {
     await repo.createSession("chat-1", "Chat");
     // Ids that sort against the insertion order, so only the order of storing can win.
@@ -3020,6 +2981,27 @@ describe("WebChatRepository", () => {
       totals.providerTotals.reduce((acc, row) => acc + row.total[key], 0);
     expect(sum("inputTokens")).toBe(totals.totalInputTokens);
     expect(sum("costUsd")).toBeCloseTo(totals.totalCostUsd);
+  });
+
+  // Parsing the terminal blocks is most of what the Projects page waits for.
+  it("reads the terminal blocks once for the totals, the month and the days", async () => {
+    const client = (testDb.db as unknown as { $client: { prepare(sql: string): unknown } }).$client;
+    const prepare = client.prepare.bind(client);
+    const statements: string[] = [];
+    client.prepare = (text: string) => {
+      statements.push(text);
+      return prepare(text);
+    };
+    try {
+      await repo.getUsageTotals({
+        dayRanges: [{ date: "2030-03-05", start: new Date(0), end: new Date(86_400_000) }],
+        monthStart: new Date(0),
+      });
+    } finally {
+      client.prepare = prepare;
+    }
+
+    expect(statements.filter((text) => text.includes("rome_agent_trace_blocks"))).toHaveLength(1);
   });
 
   describe("turn feedback", () => {

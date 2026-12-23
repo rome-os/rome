@@ -84,6 +84,8 @@ struct MainShell: View {
     /// A blank topic chat that started its chat keeps its view under the new id.
     @State private var startedTopics: [String: UUID] = [:]
     @State private var showSettings = false
+    /// What another app shared, while its chat is picked.
+    @State private var sendTo: IncomingShare?
     /// Goes up with each widget link followed: a later one wins.
     @State private var linkSerial = 0
     /// A short notice after a widget link, such as an app that is gone.
@@ -150,6 +152,7 @@ struct MainShell: View {
         // view on the expired session shows nothing useful.
         .onChange(of: model.sessionExpired) { _, expired in
             guard expired else { return }
+            sendTo = nil
             agentPage = nil
             openApp = nil
             page = nil
@@ -181,6 +184,7 @@ struct MainShell: View {
         }
         // A tapped push for this instance: its chat in front, nothing over it.
         .onChange(of: model.chatRequest) { _, request in
+            sendTo = nil
             agentPage = nil
             showSettings = false
             page = nil
@@ -309,6 +313,9 @@ struct MainShell: View {
         }
         .sheet(isPresented: gated($showSettings, openApp == nil)) {
             settingsSheet
+        }
+        .fullScreenCover(item: $sendTo) { share in
+            SendToScreen(workspace: workspace, rome: model.instances.count > 1 ? model.currentInstance?.name : nil, onPick: { send(share, to: $0) }, onClose: { sendTo = nil })
         }
         // A connect card's device connection: its authorization, then the card checks.
         .sheet(item: gated(connectRequest, openApp == nil)) { request in
@@ -512,6 +519,7 @@ struct MainShell: View {
     private func follow(_ link: WidgetLink) async {
         linkSerial += 1
         let mine = linkSerial
+        sendTo = nil
         agentPage = nil
         agentPath = []
         agentLinkPage = nil
@@ -547,7 +555,31 @@ struct MainShell: View {
             show(.chat)
             path = []
             workspace.composerPrefills[conciergeChatID] = AppIdea.own.prompt
+        case .share:
+            // In place at once: the guardian comes from another app, not from Chat.
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { sendTo = model.takeShare() }
         }
+    }
+
+    /// The picked chat in front, with the share in its composer, unsent.
+    private func send(_ share: IncomingShare, to target: SendToScreen.Target) {
+        let chat: String
+        switch target {
+        case .newChat:
+            let key = UUID()
+            chat = DraftStore.blankChat(key)
+            show(.newTopic(key))
+        case .main:
+            chat = conciergeChatID
+            show(.chat)
+        case .topic(let id):
+            chat = id
+            show(.topic(id))
+        }
+        workspace.composerShares[chat] = share
+        sendTo = nil
     }
 
     private func say(_ text: String) {
@@ -746,6 +778,9 @@ struct MainShell: View {
             .opacity(section == .chat ? 1 : 0)
             .environment(\.offScreen, section != .chat || covered)
             .allowsHitTesting(section == .chat)
+            // A container of its own: the `false` below would otherwise reach
+            // each element and undo every `accessibilityHidden` inside Chat.
+            .accessibilityElement(children: .contain)
             .accessibilityHidden(section != .chat)
             switch section {
             case .chat:
@@ -838,7 +873,7 @@ struct MainShell: View {
     /// A pushed page, the Agent page's cover or a large sheet (an app, a
     /// dashboard page, Settings) hides the stack's root. A sheet leaves the
     /// root on screen, so its animations would keep running under it.
-    private var covered: Bool { !path.isEmpty || agentPage != nil || openApp != nil || page != nil || showSettings || workspace.linkedFileShown }
+    private var covered: Bool { sendTo != nil || !path.isEmpty || agentPage != nil || openApp != nil || page != nil || showSettings || workspace.linkedFileShown }
 
     private func topicScreen(chatId: String?, key: UUID? = nil, draftKey: String) -> some View {
         TopicChatScreen(
@@ -961,6 +996,7 @@ struct MainShell: View {
 
     /// The chat on screen, by its store's id.
     private var visibleChat: String? {
+        if sendTo != nil { return nil }
         if agentPage != nil {
             return Self.visibleChat(pushed: agentPath, covered: agentLinkPage != nil || agentApp != nil || workspace.sheetCoversChat)
         }
@@ -1033,10 +1069,10 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
     let drawer: Drawer
     let page: Page
 
-    /// A finger is on the drawer's edge.
-    @State private var edgeTouched = false
-    /// The finger's pull on the drawer while a drag runs. It springs back to
-    /// zero with the drawer when the drag ends or the system cancels it.
+    /// How far a swipe from the left edge has pulled the closed drawer out.
+    @State private var edgePull: CGFloat = 0
+    /// The finger's pull on the open drawer while a drag runs. It springs back
+    /// to zero with the drawer when the drag ends or the system cancels it.
     @GestureState(resetTransaction: Transaction(animation: MainShell.drawerSpring))
     private var drag = DrawerDrag()
     /// The axis the running drag locked on its first movement, for `onEnded`,
@@ -1086,20 +1122,8 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
                 .shadow(color: .black.opacity(0.12 * progress), radius: 15, x: -8, y: 0)
                 .offset(x: column + width * progress)
                 .ignoresSafeArea()
-                .overlay(alignment: .leading) {
-                    if edge {
-                        Color.clear
-                            .frame(width: 22)
-                            .contentShape(Rectangle())
-                            .gesture(drawerDrag)
-                            // The edge sits above the list, which never feels this
-                            // touch: stop its glide on touch-down, as the list would.
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { _ in if !edgeTouched { edgeTouched = true; Scrolling.stopGlides() } }
-                                    .onEnded { _ in edgeTouched = false }
-                            )
-                    }
+                .background {
+                    DrawerEdgeSwipe(enabled: edge, onPull: { edgePull = $0 }, onEnd: endEdgeSwipe)
                 }
         }
         // While the drawer is open, a sideways drag anywhere, on the drawer or
@@ -1122,14 +1146,28 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
     /// How far the drawer is out, 0 to 1, the finger's pull included.
     private var dragProgress: CGFloat {
         let base: CGFloat = open ? 1 : 0
-        return min(1, max(0, base + drag.offset / width))
+        return min(1, max(0, base + (drag.offset + edgePull) / width))
     }
 
     private func close() {
         withAnimation(MainShell.drawerSpring) { open = false }
     }
 
-    /// Opens from the left edge or closes from anywhere, following the finger.
+    /// The swipe from the edge ended, `flung` where it was heading: the drawer
+    /// goes on out, or springs back.
+    private func endEdgeSwipe(travel: CGFloat, flung: CGFloat) {
+        withAnimation(MainShell.drawerSpring) {
+            edgePull = 0
+            if passes(travel: travel, flung: flung) { open = true }
+        }
+    }
+
+    /// Far or fast enough to open or close the drawer.
+    private func passes(travel: CGFloat, flung: CGFloat) -> Bool {
+        travel > width * 0.35 || flung > width * 0.5
+    }
+
+    /// Closes the open drawer from anywhere, following the finger.
     /// The translation is read in screen space: the chat moves under the finger,
     /// and reading it in the chat's own space would feed the motion back into itself.
     private var drawerDrag: some Gesture {
@@ -1138,7 +1176,7 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
                 let move = value.translation
                 if state.horizontal == nil { state.horizontal = abs(move.width) > abs(move.height) }
                 guard state.horizontal == true else { return }
-                state.offset = open ? min(0, move.width) : max(0, move.width)
+                state.offset = min(0, move.width)
             }
             .onChanged { value in
                 // A new start point is a new drag, also after a cancelled one.
@@ -1158,10 +1196,108 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
             .onEnded { value in
                 defer { dragAxis = nil }
                 guard let axis = dragAxis, axis.start == value.startLocation, axis.horizontal else { return }
-                let travel = open ? -value.translation.width : value.translation.width
-                let flung = open ? -value.predictedEndTranslation.width : value.predictedEndTranslation.width
-                let toggle = travel > width * 0.35 || flung > width * 0.5
-                if toggle { withAnimation(MainShell.drawerSpring) { open.toggle() } }
+                if passes(travel: -value.translation.width, flung: -value.predictedEndTranslation.width) { close() }
             }
+    }
+}
+
+/// The swipe from the left edge that opens the drawer. It recognizes on the
+/// view that holds the whole page and draws nothing over it, so a tap, a press
+/// or an up and down scroll that starts at the edge still reaches what is
+/// under the finger. A swipe that starts on a button takes the touch from it.
+private struct DrawerEdgeSwipe: UIViewRepresentable {
+    let enabled: Bool
+    /// The finger's way to the right so far.
+    let onPull: (CGFloat) -> Void
+    /// Its way when it lifts, and where it was heading. Both are 0 when the
+    /// system cancels the swipe.
+    let onEnd: (_ travel: CGFloat, _ flung: CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        anchor.pan = context.coordinator.pan
+        return anchor
+    }
+
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        context.coordinator.onPull = onPull
+        context.coordinator.onEnd = onEnd
+        if context.coordinator.pan.isEnabled != enabled { context.coordinator.pan.isEnabled = enabled }
+    }
+
+    static func dismantleUIView(_ anchor: Anchor, coordinator: Coordinator) {
+        coordinator.pan.view?.removeGestureRecognizer(coordinator.pan)
+    }
+
+    /// Finds the view of the controller that holds the page. A sheet or a
+    /// cover has its own controller, so its touches never come here.
+    final class Anchor: UIView {
+        var pan: UIPanGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, let pan else { return }
+            var responder = next
+            while let current = responder, !(current is UIViewController) { responder = current.next }
+            guard let host = (responder as? UIViewController)?.view, pan.view !== host else { return }
+            host.addGestureRecognizer(pan)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// How far from the edge a swipe may start.
+        static let reach: CGFloat = 22
+
+        let pan = UIPanGestureRecognizer()
+        var onPull: (CGFloat) -> Void = { _ in }
+        var onEnd: (CGFloat, CGFloat) -> Void = { _, _ in }
+
+        override init() {
+            super.init()
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            pan.addTarget(self, action: #selector(moved))
+        }
+
+        @objc private func moved() {
+            let travel = max(0, pan.translation(in: pan.view).x)
+            switch pan.state {
+            case .began:
+                // The drawer starts to move: the keyboard goes now, not once
+                // it is open, and a list still gliding stops.
+                Keyboard.dismiss()
+                Scrolling.stopGlides()
+                onPull(travel)
+            case .changed:
+                onPull(travel)
+            case .ended:
+                // A quarter second on at the speed it lifted with.
+                onEnd(travel, travel + pan.velocity(in: pan.view).x * 0.25)
+            case .cancelled, .failed:
+                onEnd(0, 0)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touch.location(in: pan.view).x < Self.reach
+        }
+
+        /// The first movement decides, so an up and down scroll never moves the drawer.
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            let move = pan.translation(in: pan.view)
+            return move.x > abs(move.y)
+        }
+
+        /// A list or a wide table under the finger scrolls only once this is
+        /// not a swipe to the right.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
     }
 }

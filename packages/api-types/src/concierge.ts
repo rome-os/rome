@@ -119,6 +119,8 @@ export interface ConciergeChatConnection {
 export interface ConciergeChatDto extends ConciergeChatRef {
   /** The other owner's name or email on an All chats row. */
   owner?: string;
+  /** That owner's picture. Absent when they have none, and from servers before it. */
+  ownerAvatarUrl?: string;
   /**
    * Agent messages since the guardian last read the chat, at most the server's
    * cap. Always 0 for a chat on a connection, which is read on its platform.
@@ -134,7 +136,10 @@ export interface ConciergeChatDto extends ConciergeChatRef {
    * Absent from servers before it.
    */
   activityAt?: string;
-  /** When its owner pinned it, ISO, or null. Absent from servers before it. */
+  /**
+   * When its owner pinned it, ISO, or null. Pins are ordered by it, so moving
+   * one changes it. Absent from servers before it.
+   */
   pinnedAt?: string | null;
   /**
    * The topic chat is in the Older group (docs/domains/chats.md#topic-chat).
@@ -180,6 +185,14 @@ export interface ConciergeChatsResponse {
 }
 
 /**
+ * `POST /api/concierge/chats/:id/move-pin`: moves one of the caller's pinned
+ * chats one place among them. Answers 204, also when it is already at that end.
+ */
+export interface ConciergePinMoveRequest {
+  direction: "up" | "down";
+}
+
+/**
  * A topic chat's working folder: a place its tasks can work in. A Rome
  * project is named by its path relative to the projects root; a device folder
  * by its device and absolute path, with the device's name and platform as
@@ -205,41 +218,6 @@ export type WorkingFolderInput =
 export const WORKING_FOLDERS_MAX = 20;
 
 /**
- * A decision kept in a Concierge chat's instructions: an authorization or a
- * lasting correction the guardian gave, which the Concierge and the tasks
- * started from that chat follow.
- * docs/domains/chats.md#chat-instructions
- */
-export interface ChatDecision {
-  id: string;
-  /** What was decided, in one line. */
-  text: string;
-  /** The guardian's words it rests on, briefly. */
-  source: string;
-  /** What kind of decision it is, such as "authorization"; absent for a plain one. */
-  scope?: string;
-  /** The task it came up in, when one. */
-  taskId?: string;
-  /** When it was recorded, as an ISO 8601 time. */
-  at: string;
-}
-
-/**
- * A Concierge chat's instructions, the main chat's or a topic chat's: the
- * rules, decisions and authorizations for the work started in that chat.
- * Facts about the guardian stay in memory.
- * docs/domains/chats.md#chat-instructions
- */
-export interface ChatInstructions {
-  /** The guardian's own words, such as "discuss first" or "tell me less". Empty for none. */
-  notes: string;
-  decisions: ChatDecision[];
-}
-
-/** The most decisions one chat's instructions keep. */
-export const CHAT_DECISIONS_MAX = 20;
-
-/**
  * `GET` and `PATCH /api/concierge/chats/:chatId/settings`: a Concierge chat's
  * settings, the main chat's or a topic chat's. The main chat's name is
  * always "Main chat".
@@ -247,22 +225,25 @@ export const CHAT_DECISIONS_MAX = 20;
 export interface ConciergeChatSettings {
   name: string;
   workingFolders: WorkingFolder[];
-  /** The chat's instructions' notes. Absent from servers before them. */
+  /**
+   * The chat's memory file, to read: agents and the Memory page change it
+   * (docs/domains/chats.md#chat-memory). `path` is as the Memory page names
+   * it, and `content` is empty when there is no file. Absent from older
+   * servers.
+   */
+  memory?: { path: string; content: string };
+  /** @deprecated Read `memory`; this carries its first 2,000 characters for older app builds. */
   notes?: string;
-  /** The chat's instructions' decisions. Absent from servers before them. */
-  decisions?: ChatDecision[];
+  /** @deprecated Always empty: kept for older app builds. */
+  decisions?: never[];
   /**
    * Whether the caller edits these settings, every one of them alike: name,
-   * model, working folders and instructions. Everyone on the team does
+   * model and working folders. Everyone on the team does
    * (docs/domains/chats.md#chat-settings). Absent from older servers, which
    * send only `canChangeInstructions`.
    */
   canEdit?: boolean;
-  /**
-   * @deprecated Read `canEdit`; this carries the same for app builds from
-   * before it. An older server answers it alone, false to anyone but the
-   * chat's own person, and then refuses only notes and decisions.
-   */
+  /** @deprecated Always false: older app builds then show the notes read-only. */
   canChangeInstructions?: boolean;
   /**
    * The owner's name or email, as All chats labels their chats, when the
@@ -293,15 +274,6 @@ export interface ConciergeChatSettingsUpdate {
    * and the server answers 409 with `code: "conflict"`.
    */
   expectedWorkingFolders?: WorkingFolderInput[];
-  /** Replaces the chat's instructions' notes; empty clears them. */
-  notes?: string;
-  /**
-   * The notes as the client last read them. When the stored notes differ,
-   * nothing is written and the server answers 409 with `code: "conflict"`.
-   */
-  expectedNotes?: string;
-  /** Takes these decisions out of the chat's instructions, by id. */
-  removeDecisions?: string[];
 }
 
 /** A topic chat's settings change, as {@link ConciergeChatSettingsUpdate} was called before the main chat had settings. */
@@ -439,22 +411,14 @@ export interface ConciergeQuietHours {
 
 /**
  * The guardian's rules for what the Concierge follows, across every source:
- * when the digest of less urgent events comes, and an optional quiet window.
+ * an optional quiet window.
  * How events are batched, and the cap on urgent turns, are fixed in code.
  */
 export interface ConciergeFollowRules {
-  /** When the digest goes to the Concierge each day, `HH:mm` in the guardian's timezone, sorted. */
-  digestTimes: string[];
   /** Urgent events wait until it ends. Off when null. */
   quietHours: ConciergeQuietHours | null;
 }
 
-export const CONCIERGE_FOLLOW_DEFAULT_RULES: ConciergeFollowRules = {
-  digestTimes: ["09:00", "18:00"],
-  quietHours: null,
-};
-/** The most digest times a day. */
-export const CONCIERGE_FOLLOW_MAX_DIGEST_TIMES = 6;
 /** The longest free-text preference a follow keeps. */
 export const CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH = 500;
 
@@ -530,7 +494,7 @@ export interface ConciergeFollowDto {
   preference: string | null;
   /**
    * Where its items go: `now`, an important one is told at once; `digest`,
-   * every one kept goes into the digest. One is always on.
+   * its mail goes into the daily brief. One is always on.
    */
   delivery: ConciergeFollowDelivery;
   /** The Concierge chat its alerts go to. */
@@ -544,9 +508,9 @@ export interface ConciergeFollowDelivery {
 }
 
 /**
- * The watch capability of a service, filled by the app that provides watch for
- * it: its status, and when it can be watched, the target format, the kinds
- * and options, and what the Concierge follows there.
+ * The watch capability of a service: its status, and when it can be followed,
+ * the target format, the kinds and options, and what the Concierge follows
+ * there.
  */
 export type ConciergeWatchCapability = ConciergeCapabilityStatus & {
   /** Who events are judged for: the GitHub login, the mailbox address. */

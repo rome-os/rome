@@ -57,7 +57,7 @@ function parentPathOf(path: string): string {
   return path.slice(0, path.lastIndexOf("/"));
 }
 
-function findNode(nodes: MockFsNode[], path: string): MockFsNode | undefined {
+export function findNode(nodes: MockFsNode[], path: string): MockFsNode | undefined {
   for (const node of nodes) {
     if (node.path === path) return node;
     const match = node.children ? findNode(node.children, path) : undefined;
@@ -218,7 +218,15 @@ export function fileBrowserHandlers({
     http.put(`${apiBasePath}/file`, async ({ request }) => {
       const body = (await request.json()) as { content: string; path: string };
       const node = findNode(tree, body.path);
-      if (!node || node.type !== "file") return notFound();
+      // Like the real route, a save to a path with no file creates it.
+      if (!node) {
+        const siblings = siblingsOf(body.path);
+        if (!siblings) return notFound();
+        siblings.push(file(body.path, body.content));
+        emit("add", body.path);
+        return HttpResponse.json({ message: "Saved" });
+      }
+      if (node.type !== "file") return notFound();
       node.content = body.content;
       emit("change", body.path);
       return HttpResponse.json({ message: "Saved" });

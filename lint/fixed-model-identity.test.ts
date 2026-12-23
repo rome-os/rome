@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import {
   MODEL_CATALOG,
@@ -34,5 +36,18 @@ describe("fixed model identity", () => {
     expect(readModelSelectionInput("auto")).toBe("auto");
     expect(readModelSelectionInput(undefined)).toBeUndefined();
     expect(modelDisplayName("unknown")).toBe("unknown");
+  });
+  // The phone apps keep the names too, for an instance or a message that sends none.
+  it.each([
+    ["iOS", "ios/Rome/Networking/ModelNames.swift"],
+    ["Android", "android/app/src/main/java/cc/romeos/mobile/chat/TurnError.kt"],
+  ])("gives every model its name in the %s app", (_app, path) => {
+    const source = readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), "utf8");
+    const rows = source.matchAll(/^\s*"([^"]+)"(?::| to) "([^"]+)",$/gm);
+    const names = Object.fromEntries([...rows].map(([, id, name]) => [id, name]));
+    expect(names).toMatchObject(
+      Object.fromEntries(MODEL_CATALOG.map(({ modelId, name }) => [modelId, name])),
+    );
+    for (const [id, name] of Object.entries(names)) expect(modelDisplayName(id)).toBe(name);
   });
 });

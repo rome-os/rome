@@ -410,13 +410,6 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
           const token = cred.material as { token: string };
           const adapter = new DiscordAdapter({ botToken: token.token });
           return {
-            operations: () => [
-              {
-                name: "discord.api.request",
-                description: "Execute an authenticated Discord REST API request.",
-                inputSchema: { type: "object" },
-              },
-            ],
             invoke: (call) =>
               promised(async () => {
                 if (call.operation !== "discord.api.request") {
@@ -433,7 +426,7 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                 }
                 return result;
               }),
-            stop: Effect.promise(() => adapter.stop()),
+            close: Effect.promise(() => adapter.stop()),
           };
         },
       },

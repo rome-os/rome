@@ -22,6 +22,20 @@ describe("the connections header", () => {
     );
   });
 
+  it("names the actions of a service that has tools", () => {
+    expect(
+      connectionsBlock([
+        {
+          kind: "shopify",
+          label: "Shopify",
+          state: "working",
+          account: "acme.myshopify.com",
+          service: "shopify",
+        },
+      ]),
+    ).toContain("- shopify · Shopify · working · acme.myshopify.com · actions shopify:*");
+  });
+
   it("lists Rome's own connection and a connector toolkit of one kind apart", () => {
     const own = { kind: "notion", label: "Notion", state: "working" as const };
     const both = connectionsBlock([own, { ...own, connector: true }]);

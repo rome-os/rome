@@ -136,6 +136,9 @@ struct TopicChatScreen: View {
         ), commentPrefill: Binding(
             get: { chatId.flatMap { workspace.commentPrefills[$0] } },
             set: { if let chatId { workspace.commentPrefills[chatId] = $0 } }
+        ), share: Binding(
+            get: { workspace.composerShares[chatId ?? draftKey] },
+            set: { workspace.composerShares[chatId ?? draftKey] = $0 }
         )) { composerFocused = true }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -175,11 +178,11 @@ struct TopicChatScreen: View {
             store?.start()
         }
         // A new topic chat is for typing: the field takes the keyboard once
-        // the page has slid in.
+        // the page has slid in. One that opened with a share shows it instead.
         .task(id: chatId == nil) {
             guard chatId == nil, !archived else { return }
             try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, chatId == nil else { return }
+            guard !Task.isCancelled, chatId == nil, draft.isEmpty, attachments.images.isEmpty, !attachments.isPreparing else { return }
             composerFocused = true
         }
         // A chat on a connection hears nothing live: its people speak on
@@ -482,13 +485,14 @@ private struct TopicChatHeader: View {
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
 /// once it is back; an app's main chat, which the server never archives or
 /// deletes, and a chat on a connection, which stays while its platform has
-/// it, only Settings and Pin.
+/// it, only Settings and Pin. A row's menu also offers Rename, as on the web,
+/// for a chat whose name is its owner's to change.
 struct TopicHeaderMenu: Equatable {
-    enum Item: Hashable, CaseIterable { case settings, pin, archive, unarchive, delete }
+    enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
 
     let items: [Item]
 
-    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false) {
+    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false, row: Bool = false) {
         if blank {
             items = []
         } else if archived {
@@ -496,7 +500,7 @@ struct TopicHeaderMenu: Equatable {
         } else if appMain || onConnection {
             items = [.settings, .pin]
         } else {
-            items = [.settings, .pin, .archive, .delete]
+            items = [.settings, .pin] + (row ? [.rename] : []) + [.archive, .delete]
         }
     }
 

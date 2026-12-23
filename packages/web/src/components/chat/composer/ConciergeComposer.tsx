@@ -7,37 +7,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Cpu, MoreHorizontal, Paperclip, Plus, X } from "lucide-react";
+import { ArrowUp, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import type {
   ChatComposerHandle,
   ChatComposerSendControls,
   ChatComposerSnapshot,
 } from "@/components/chat/ChatComposer";
 import { useSettings } from "@/hooks/use-settings";
-import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
-import {
-  COMMON_LARGE_MODEL_IDS,
-  DEFAULT_LARGE_MODEL_SELECTION,
-  DEFAULT_PROJECT_NAME,
-  DEFAULT_REASONING_EFFORT,
-  LARGE_MODEL_OPTIONS,
-  runnableLargeModelOptions,
-} from "@/lib/chat-constants";
-import { autoRowLabel, modelOptionLabel } from "@/lib/model-options";
+import { DEFAULT_PROJECT_NAME, DEFAULT_REASONING_EFFORT } from "@/lib/chat-constants";
 import { isReasoningEffort } from "@/lib/chat-helpers";
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
@@ -104,16 +84,7 @@ export interface ConciergeComposerProps {
    */
   voiceControlsHidden?: boolean;
   /**
-   * The chat's own model pick, and the model it runs on Auto, which Auto's row
-   * names. Unset hides the model row.
-   */
-  modelSelection?: {
-    value: string;
-    onChange: (next: string) => void;
-    autoModel?: string | null;
-  };
-  /**
-   * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
+   * A box for plain text only, as a visitor chat's: no `+`, files, `/`
    * skills or voice conversation. Dictation stays, where the person may use it.
    */
   textOnly?: boolean;
@@ -127,8 +98,8 @@ export interface ConciergeComposerProps {
  * The Concierge chat's composer: one line of text between a `+` and Send,
  * which shows once there is something to send. While the field is empty its
  * place starts a voice conversation.
- * The `+` menu holds file upload and a model submenu, the only two things a
- * texting conversation changes. It sends what `ChatComposer` sends, so the
+ * The `+` opens the file picker. The chat's model is in the quick bar below.
+ * It sends what `ChatComposer` sends, so the
  * chat posts its turns the same way.
  */
 export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeComposerProps>(
@@ -147,7 +118,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onVoiceStart,
       startChat,
       voiceControlsHidden = false,
-      modelSelection,
       textOnly = false,
       onSend,
     },
@@ -427,25 +397,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     const endInSlot = conversation.active && empty && !uploadInFlight;
     const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");
-    const showModel = !!modelSelection;
-    const [showAllModels, setShowAllModels] = useState(false);
-    // Like the model picker in other chats: the common models and the chat's
-    // own pick first, every model after "show all".
-    // Only models a signed-in provider can run, plus the chat's own pick.
-    const signedInProviders = useSignedInProviders();
-    const autoModelName = useAutoModelName(modelSelection);
-    const modelOptions = (value: string) => runnableLargeModelOptions(signedInProviders, value);
-    const modelRows = (value: string) => {
-      return showAllModels
-        ? modelOptions(value)
-        : modelOptions(value).filter(
-            (option) => COMMON_LARGE_MODEL_IDS.includes(option.id) || option.id === value,
-          );
-    };
-    const modelLabel = (id: string) => {
-      const option = LARGE_MODEL_OPTIONS.find((option) => option.id === id);
-      return option ? modelOptionLabel(option, t("modelSelector.options.auto")) : id;
-    };
 
     return (
       <>
@@ -513,78 +464,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             )}
           >
             {textOnly ? null : (
-              <div className="flex">
-                <DropdownMenu
-                  onOpenChange={(open) => {
-                    // Each open starts on the short model list.
-                    if (!open) setShowAllModels(false);
-                  }}
-                >
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={uploadInFlight}
-                      aria-label={t("concierge.composerMenu")}
-                      title={t("concierge.composerMenu")}
-                      className="touch-target"
-                    >
-                      <Plus aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-44">
-                    <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
-                      <Paperclip aria-hidden />
-                      {t("composer.uploadFiles")}
-                    </DropdownMenuItem>
-                    {showModel && modelSelection ? (
-                      <DropdownMenuSub>
-                        {/* The trigger's own chevron is its last svg; `ml-0` lets the
-                          current model, not a split gap, take the free space. */}
-                        <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-0">
-                          <Cpu aria-hidden />
-                          {t("modelSelector.label")}
-                          <span className="ml-auto truncate text-muted-foreground">
-                            {modelLabel(modelSelection.value)}
-                          </span>
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent className="max-h-80 w-48 overflow-y-auto">
-                          <DropdownMenuRadioGroup
-                            value={modelSelection.value}
-                            onValueChange={modelSelection.onChange}
-                          >
-                            {modelRows(modelSelection.value).map((option) => (
-                              <DropdownMenuRadioItem key={option.id} value={option.id}>
-                                {option.id === DEFAULT_LARGE_MODEL_SELECTION
-                                  ? autoRowLabel(t, autoModelName)
-                                  : modelOptionLabel(option, t("modelSelector.options.auto"))}
-                              </DropdownMenuRadioItem>
-                            ))}
-                          </DropdownMenuRadioGroup>
-                          {/* Only while the short list leaves some out. */}
-                          {modelRows(modelSelection.value).length ===
-                          modelOptions(modelSelection.value).length ? null : (
-                            <DropdownMenuItem
-                              className="text-muted-foreground"
-                              // Expands the list in place instead of closing the menu.
-                              onSelect={(event) => {
-                                event.preventDefault();
-                                setShowAllModels(true);
-                              }}
-                            >
-                              <MoreHorizontal aria-hidden />
-                              {t("modelSelector.showAll", {
-                                count: modelOptions(modelSelection.value).length,
-                              })}
-                            </DropdownMenuItem>
-                          )}
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    ) : null}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={uploadInFlight}
+                aria-label={t("concierge.addFiles")}
+                title={t("concierge.addFiles")}
+                className="touch-target"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Plus aria-hidden />
+              </Button>
             )}
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.

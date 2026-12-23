@@ -4,19 +4,12 @@
 // `grantProfileFromBundle`) turn a provider's OAuth bundle into the grant's
 // material and profile shapes.
 
-import { normalizeShopifyShopDomain, type OAuthProvider } from "./oauth/oauth-providers.js";
+import { Effect } from "effect";
+import type { OAuthProvider } from "./oauth/oauth-providers.js";
 import { normalizeScopes, type OAuthTokenBundle } from "./oauth/oauth-token-bundle.js";
-import {
-  OAUTH_PROVIDER_GRANTS,
-  githubGrantProfileSchema,
-  googleGrantProfileSchema,
-  microsoftGrantProfileSchema,
-  notionGrantProfileSchema,
-  shopifyGrantProfileSchema,
-  type OAuthProviderGrantProfile,
-} from "./oauth/descriptor.js";
+import { oauthKindOf } from "./oauth/descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Credential, SecretRecord } from "./types.js";
+import type { Credential, ProfileRecord, SecretRecord } from "./types.js";
 
 /**
  * Flatten a provider's `OAuthTokenBundle` into its grant's `Credential`, or
@@ -28,7 +21,7 @@ import type { Credential, SecretRecord } from "./types.js";
  *
  * Expiry: the credential's `expiresAt` mirrors the bundle's. GitHub tokens are
  * non-expiring, so an absent expiry becomes `"never"` and the
- * credential never reaches `renew()`. Shopify and Google tokens DO expire — the
+ * credential is renewed only once GitHub refused it. Shopify and Google tokens DO expire — the
  * expiry flows through, and `romeCloudOAuth.renew()` refreshes them through Rome
  * Cloud with the material's refresh token. A grant Rome Cloud can't refresh
  * (Google today) degrades once it expires, until the guardian reconnects.
@@ -48,81 +41,17 @@ export function credentialFromBundle(bundle: OAuthTokenBundle): Credential | nul
 }
 
 /**
- * Pick a connection kind's keys out of Rome Cloud's raw profile JSON. Mechanical only:
- * null / undefined / "" become ABSENT (the sparse case), while every other
- * value is passed through untouched so the connection kind's schema — not this picker —
- * decides validity. A wrong-typed value must FAIL the parse, never silently
- * drop.
- */
-function pickRawKeys(raw: unknown, keys: readonly string[]): Record<string, unknown> {
-  const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const picked: Record<string, unknown> = {};
-  for (const key of keys) {
-    const value = source[key];
-    if (value === null || value === undefined || value === "") continue;
-    picked[key] = value;
-  }
-  return picked;
-}
-
-const IDENTITY_KEYS = ["subject", "displayName", "email", "avatarUrl"] as const;
-
-/**
- * The profile half of the per-kind parser: Rome Cloud's redeem hands over a
- * RAW JSON object (`account`), and each connection kind parses it against its OWN
- * schema — the parse output is exactly what lands on the grant row. Scopes come
- * from `bundle`. This is the
- * non-secret grant outcome — deliberately NOT the opaque
- * handoff `metadata` bag, which is dropped here and never reaches the ledger.
- *
- * Fail-closed: a raw value the connection kind's schema rejects throws (ZodError) and
- * fails the grant BEFORE anything is persisted — a partial or unparsed
- * profile is never stored.
-
+ * What the grant records of the account: the raw identity Rome Cloud's redeem
+ * hands over, read by the provider's own kind, and the bundle's scopes. The
+ * redeem's `metadata` bag is dropped here and never reaches the ledger. A value
+ * the kind refuses throws, and fails the grant before anything is saved.
  */
 export function grantProfileFromBundle(
   provider: OAuthProvider,
   bundle: OAuthTokenBundle,
   account: unknown,
-): OAuthProviderGrantProfile {
-  const scopes = normalizeScopes(bundle.scope);
-  const withScopes = (candidate: Record<string, unknown>): Record<string, unknown> => {
-    if (scopes.length > 0) candidate.scopes = scopes;
-    return candidate;
-  };
-  switch (provider) {
-    case "google":
-      // Google's schema has no login key — a raw handle never lands.
-      return googleGrantProfileSchema.parse(withScopes(pickRawKeys(account, IDENTITY_KEYS)));
-    case "microsoft":
-      // Microsoft serves no avatar URL and mints no handle.
-      return microsoftGrantProfileSchema.parse(
-        withScopes(pickRawKeys(account, ["subject", "displayName", "email"])),
-      );
-    case "notion":
-      // `login` is the workspace name; `subject` the bot that names this grant.
-      return notionGrantProfileSchema.parse(
-        withScopes(pickRawKeys(account, [...IDENTITY_KEYS, "login"])),
-      );
-    case "github":
-    case "github_app":
-      return githubGrantProfileSchema.parse(
-        withScopes(pickRawKeys(account, [...IDENTITY_KEYS, "login"])),
-      );
-    case "shopify": {
-      // Shopify has no store avatar, so a raw avatar never lands.
-      const profile = shopifyGrantProfileSchema.parse(
-        withScopes(pickRawKeys(account, ["subject", "displayName", "email", "login"])),
-      );
-      // `login` is the store's domain, the one host its token may go to and the call's
-      // pin. Without it the grant would look connected and never be usable,
-      // so the grant fails instead.
-      if (!profile.login || normalizeShopifyShopDomain(profile.login) !== profile.login) {
-        throw new Error("Rome Cloud did not name the Shopify store's myshopify.com domain.");
-      }
-      return profile;
-    }
-  }
+): ProfileRecord {
+  return oauthKindOf(provider).profile.read(account, normalizeScopes(bundle.scope));
 }
 
 /**
@@ -155,9 +84,11 @@ export async function importProviderBundle(
   const credential = credentialFromBundle(bundle);
   if (!credential) return false;
 
-  const profile =
+  const { complete, grant } = oauthKindOf(provider);
+  let profile =
     account !== undefined ? grantProfileFromBundle(provider, bundle, account) : undefined;
-  const grant = OAUTH_PROVIDER_GRANTS[provider];
+  if (profile && complete)
+    profile = await Effect.runPromise(complete(profile, credential.material.accessToken ?? ""));
   // A turn of the kind's mailbox like every other grant: refused while a
   // disconnect of the connection runs, a fresh connection once it is deleted.
   // A sign-in during that disconnect grants nothing and is not refused.

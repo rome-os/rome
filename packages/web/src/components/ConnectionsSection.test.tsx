@@ -114,10 +114,12 @@ function section(
   connections: ApiConnection[],
   {
     kinds = kindsOf(connections),
+    addByUrl,
     onRefresh = rs.fn(async () => null),
     onFlash = rs.fn(),
   }: {
     kinds?: Kind[];
+    addByUrl?: { start: string };
     onRefresh?: Refresh;
     onFlash?: (message: string) => void;
   } = {},
@@ -129,6 +131,7 @@ function section(
         <ConnectionsSection
           kinds={kinds}
           connections={connections}
+          addByUrl={addByUrl}
           loading={false}
           error={null}
           onRefresh={onRefresh}
@@ -382,7 +385,7 @@ describe("ConnectionsSection — several accounts", () => {
   it.each([
     "google",
     "microsoft",
-  ] as const)("says in a %s row's confirm that the mail Rome collected is deleted", (kind) => {
+  ] as const)("says in a %s row's confirm that the mail stays in the mailbox", (kind) => {
     const mailbox = (id: string, email: string) =>
       connection({
         connectionKind: kind,
@@ -398,7 +401,8 @@ describe("ConnectionsSection — several accounts", () => {
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
     const confirm = screen.getAllByRole("dialog").at(-1)!;
-    expect(within(confirm).getByText(/mail Rome collected from it is deleted/)).toBeTruthy();
+    expect(within(confirm).getByText(/mail itself stays in your mailbox/)).toBeTruthy();
+    expect(within(confirm).queryByText(/deleted/)).toBeNull();
   });
 
   it("says a disconnect failed and offers it again when the request never reaches Rome", async () => {
@@ -665,5 +669,114 @@ describe("ConnectionsSection — inside Settings", () => {
     expect(document.activeElement).toBe(
       within(connectedList()).getByRole("button", { name: "Open GitHub" }),
     );
+  });
+});
+
+describe("Services added by URL", () => {
+  function added(state: GrantState, account = "Acme"): ApiConnection {
+    return connection({
+      connectionKind: "mcp.example.com_3f9a2c",
+      id: "conn-docs",
+      kindLabel: "Company docs",
+      host: "mcp.example.com",
+      connectsThrough: "sign-in",
+      grants: { user: state },
+      display: { user: grantDisplay({ displayName: account }) },
+    });
+  }
+
+  it("offers Add by URL only where core does, and keeps it during a search", () => {
+    const { rerender } = render(section([oauth("google")]));
+    expect(screen.queryByText("Add by URL")).toBeNull();
+
+    rerender(section([oauth("google")], { addByUrl: { start: "/api/connections/added" } }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "linear" } });
+    expect(screen.queryByText("Gmail")).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect by URL" })).toBeTruthy();
+  });
+
+  it("names the host on the tile, and the account on the service's page", () => {
+    render(section([added("authorized")]));
+    const tile = screen.getByRole("button", { name: "Open Company docs" });
+    expect(tile.textContent).toContain("mcp.example.com");
+
+    fireEvent.click(tile);
+    const page = screen.getByRole("dialog", { name: "Company docs" });
+    expect(within(page).getByText("mcp.example.com")).toBeTruthy();
+    expect(within(page).getByText("Acme")).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    // The account has no page of its own.
+    expect(within(page).queryByRole("button", { name: /^Open/ })).toBeNull();
+    expect(within(page).queryByText(/Sign in to the same account/)).toBeNull();
+  });
+
+  it("moves a service that still works to a new address, which has to be given", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (init?.method === "POST") bodies.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ cid: "c", state: { status: "done", grant: {} } }));
+    });
+    render(section([added("authorized")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change URL of Company docs" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Change URL of Company docs" });
+    const change = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Change URL" });
+    expect(change.disabled).toBe(true);
+    const address = "https://mcp.example.org/mcp";
+    fireEvent.change(within(dialog).getByLabelText("New URL"), { target: { value: address } });
+    fireEvent.click(change);
+    await waitFor(() => expect(bodies).toMatchObject([{ address }]));
+  });
+
+  it.each([
+    ["Change URL of Company docs", "authorized"],
+    ["Reconnect Company docs", "degraded"],
+  ] as const)("cancels %s when its dialog closes before Rome answers", async (action, state) => {
+    const cancelled: string[] = [];
+    let answer!: (response: Response) => void;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/start")) return new Promise((resolve) => (answer = resolve));
+      if (url.endsWith("/cancel")) cancelled.push(url);
+      return new Response(JSON.stringify({ state: { status: "cancelled" } }));
+    });
+    render(section([added(state)]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = screen.getByRole("dialog", { name: action });
+    const field = within(dialog).getByRole<HTMLInputElement>("textbox");
+    fireEvent.change(field, { target: { value: "https://mcp.example.org/mcp" } });
+    fireEvent.submit(field.form!);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(cancelled).toEqual([]);
+
+    answer(new Response(JSON.stringify({ cid: "c", state: { status: "presenting" } })));
+    await waitFor(() => expect(cancelled).toEqual(["/api/setups/c/cancel"]));
+  });
+
+  it("leaves out an account named as the service", () => {
+    render(section([added("authorized", "Company docs")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    const page = screen.getByRole("dialog", { name: "Company docs" });
+    expect(within(page).getAllByText("Company docs")).toHaveLength(1);
+    expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("says which account to sign in to again, unless the service has no sign-in", () => {
+    const { unmount } = render(section([added("degraded")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    expect(screen.getByText("Sign in to the same account as before: Acme")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Company docs" }));
+    const dialog = screen.getByRole("dialog", { name: "Reconnect Company docs" });
+    expect(
+      within(dialog).getByText("Leave empty to keep the current URL on mcp.example.com."),
+    ).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("New URL (optional)").value).toBe("");
+    unmount();
+
+    render(section([added("degraded", "Company docs")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    expect(screen.queryByText(/Sign in to the same account/)).toBeNull();
   });
 });

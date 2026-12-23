@@ -116,6 +116,8 @@ export interface ApiConnection extends ConnectionAccountFields {
   connectionKind: string;
   /** The kind's name, as core gives it, such as "Discord (legacy)". */
   kindLabel: string;
+  /** The host of a service the guardian added by its address. */
+  host?: string;
   label: string;
   /** Working or broken. Null for a placeholder, and for a connection a
    *  disconnect kept with no access. */
@@ -209,6 +211,8 @@ import type { KindEntry } from "@rome/api-types/connection-kinds";
 
 export interface ConnectionsView {
   kinds: KindEntry[];
+  /** Where a service is added by its address. Absent where this Rome adds none. */
+  addByUrl?: { start: string };
   connections: ApiConnection[];
 }
 

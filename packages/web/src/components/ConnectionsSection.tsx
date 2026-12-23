@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
+import { LinkMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
@@ -47,10 +48,13 @@ const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
  * Search matches names in every list, and also what a kind with no account
  * does, which its detail states. A search shows its matches in More services
  * whether or not the guardian opened it.
+ *
+ * Add by URL closes Rome's own kinds under Add where core offers it.
  */
 export function ConnectionsSection({
   kinds,
   connections,
+  addByUrl,
   loading,
   error,
   onRefresh,
@@ -58,6 +62,8 @@ export function ConnectionsSection({
 }: {
   kinds: Kind[];
   connections: ApiConnection[];
+  /** Where core says to add a service by its address, when it adds any. */
+  addByUrl?: { start: string };
   loading: boolean;
   error: string | null;
   /** Re-fetch `/api/connections`, after a load error or a
@@ -91,6 +97,7 @@ export function ConnectionsSection({
     !needle ||
     [
       kind.name,
+      kind.host,
       ...kind.accounts.flatMap((account) => [account.name, account.handle]),
       ...(kind.otherWays ?? []).map((way) => way.name),
       ...(withDescription ? bulletsOf(kind) : []),
@@ -207,18 +214,52 @@ export function ConnectionsSection({
     }
     return actionTile(
       kind,
-      <span
-        className={
-          unavailable
-            ? "truncate text-ui text-muted-foreground"
-            : "truncate text-ui text-foreground"
-        }
-      >
-        {kind.name}
+      <span className="flex min-w-0 flex-col">
+        <span
+          className={
+            unavailable
+              ? "truncate text-ui text-muted-foreground"
+              : "truncate text-ui text-foreground"
+          }
+        >
+          {kind.name}
+        </span>
+        {kind.host ? (
+          <span className="truncate text-aux text-muted-foreground">{kind.host}</span>
+        ) : null}
       </span>,
       action,
     );
   };
+
+  // Shown during a search too: a service no tile matches can be added here,
+  // and an attempt under way keeps its tile.
+  const addByUrlTile = (start: string) =>
+    tileSlot(
+      "add-by-url",
+      <div className={ACTION_TILE}>
+        <span className="flex min-w-0 flex-1 items-center gap-3">
+          <LinkMark />
+          <span className="truncate text-ui text-foreground">
+            {t("connections.addByUrl.title")}
+          </span>
+        </span>
+        <span className={TILE_ACTIONS}>
+          <TileConnect
+            service="add-by-url"
+            name={t("connections.addByUrl.title")}
+            start={start}
+            byAddress
+            // No list names a service before it connects, so nothing could
+            // finish an attempt this tile left behind.
+            cancelOnLeave
+            mark={<LinkMark />}
+            onRefresh={refreshInBackground}
+            onFlash={onFlash}
+          />
+        </span>
+      </div>,
+    );
 
   // A freshly added account is not listed until the lists refetch, so
   // refetch first and point the pane at it only once it is listed.
@@ -249,7 +290,8 @@ export function ConnectionsSection({
     available: useRememberedCount(
       "connections.available",
       listed
-        ? kinds.filter((kind) => kind.accounts.length === 0 && kind.origin === "rome").length
+        ? kinds.filter((kind) => kind.accounts.length === 0 && kind.origin === "rome").length +
+            (addByUrl ? 1 : 0)
         : undefined,
       8,
     ),
@@ -345,14 +387,15 @@ export function ConnectionsSection({
                 </ListCollection>
               </section>
             ) : null}
-            {!loading && (shownAvailable.length > 0 || showMore) ? (
+            {!loading && (shownAvailable.length > 0 || showMore || addByUrl) ? (
               <section className="flex flex-col gap-2" aria-labelledby="add-heading">
                 <h3 id="add-heading" className="text-section text-foreground">
                   {t("connections.sections.add")}
                 </h3>
-                {shownAvailable.length > 0 ? (
+                {shownAvailable.length > 0 || addByUrl ? (
                   <ListCollection className={TILE_GRID}>
                     {shownAvailable.map(renderTile)}
+                    {addByUrl ? addByUrlTile(addByUrl.start) : null}
                   </ListCollection>
                 ) : null}
                 {showMore ? (

@@ -212,7 +212,7 @@ describe("snapshots", () => {
       snapshotId: "snap-1",
       snapshotReadAt: NOW,
     });
-    expect(list("2026-11-18", "2026-11-18", later).connection).toBeUndefined();
+    expect(list("2026-11-18", "2026-11-18", later).gapMs).toBeUndefined();
   });
 
   it("cleans up a snapshot that never committed at the next commit", () => {

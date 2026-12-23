@@ -75,10 +75,6 @@
     "zhCN": "会话",
     "zhTW": "工作階段"
   },
-  "chat:chatSettings.decisionsFull": {
-    "zhCN": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
-    "zhTW": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。"
-  },
   "chat:concierge.activity.tool.checkingFollows": {
     "zhCN": "正在查看你的关注",
     "zhTW": "正在檢視你的追蹤項目"
@@ -100,8 +96,8 @@
     "zhTW": "再顯示 {{count}} 項"
   },
   "chat:concierge.taskList.unfollowConfirm.description": {
-    "zhCN": "它的提醒和汇总将不再发到这里。要重新关注，请让 Concierge 帮你关注。",
-    "zhTW": "它的提醒和彙總將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
+    "zhCN": "它的提醒将不再发到这里。要重新关注，请让 Concierge 帮你关注。",
+    "zhTW": "它的提醒將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
   },
   "chat:concierge.tasks.findingMessage": {
     "zhCN": "正在查找消息…",

@@ -8,7 +8,11 @@ import {
 } from "@rome-os/app-runtime";
 
 import { Composio } from "../../api/composio.js";
-import { composioActionError } from "../../shared.js";
+import {
+  composioActionError,
+  isRetiredComposioToolkit,
+  retiredTriggerError,
+} from "../../shared.js";
 
 const log = createAppLogger("connector_event_search");
 
@@ -16,7 +20,7 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Toolkit slug to list triggers for, e.g. 'googlecalendar', 'notion', 'linear'"),
+    .describe("Toolkit slug to list triggers for, e.g. 'googlecalendar', 'linear', 'stripe'"),
   regex: z
     .string()
     .optional()
@@ -30,6 +34,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, regex }) => {
+      if (isRetiredComposioToolkit(toolkit)) {
+        return { status: "error", error: retiredTriggerError(toolkit) };
+      }
       let filter: RegExp | undefined;
       if (regex != null) {
         try {

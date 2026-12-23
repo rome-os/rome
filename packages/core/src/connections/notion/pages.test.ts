@@ -1,5 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import type { Act } from "../types.js";
+import { toolData, toolError } from "../built-in-tool.js";
+import type { ToolResult } from "../service-adapter.js";
+import type { RomeConnections } from "../connection-layer/connections.js";
 import { notionPages } from "./pages.js";
 
 const ID = (n: number) => `0000000000000000000000000000${String(n).padStart(4, "0")}`;
@@ -14,6 +16,11 @@ function page(n: number, title: string, parent: Record<string, unknown>, extra =
   };
 }
 
+/** What Notion's `call` tool answers, whatever the status. */
+const toolResult = (reply: { status: number; data: unknown }) =>
+  reply.status === 200 ? toolData({ ...reply, headers: {} }) : toolError("Notion refused.");
+type CallToolOn = RomeConnections["callToolOn"];
+
 const TOP = { type: "workspace", workspace: true };
 const under = (n: number) => ({ type: "page_id", page_id: ID(n) });
 
@@ -22,12 +29,11 @@ function setup(replies: { status: number; data: unknown }[]) {
   const queue = [...replies];
   const invoke = rs.fn(async () => {
     const reply = queue.shift() ?? replies[replies.length - 1];
-    return { ...reply, headers: {} };
+    return toolResult(reply);
   });
-  const act: Act = { operations: () => [], invoke };
-  const read = notionPages({ now: () => clock });
+  const read = notionPages({ callToolOn: invoke }, { now: () => clock });
   return {
-    read: () => read({ id: "notion-1", act }),
+    read: () => read({ id: "notion-1" }),
     invoke,
     tick: (ms: number) => void (clock += ms),
   };
@@ -78,7 +84,7 @@ describe("notionPages", () => {
     expect(await read()).toEqual({ titles: ["A", "B", "C"], count: 4, more: true });
     expect(invoke).toHaveBeenCalledTimes(3);
     const bodies = invoke.mock.calls.map(
-      (call) => (call as unknown as [{ input: { body: Record<string, unknown> } }])[0].input.body,
+      (call) => (call as unknown as [string, string, { body: Record<string, unknown> }])[2].body,
     );
     expect(bodies.map((body) => body.start_cursor)).toEqual([undefined, "c1", "c2"]);
   });
@@ -115,39 +121,29 @@ describe("notionPages", () => {
   });
 
   it("answers nothing when the call throws, such as a refused token", async () => {
-    const act: Act = {
-      operations: () => [],
-      invoke: async () => {
-        throw new Error("Notion refused the access token.");
-      },
+    const callToolOn: CallToolOn = async () => {
+      throw new Error("Notion refused the access token.");
     };
-    expect(await notionPages()({ id: "notion-1", act })).toBeNull();
-  });
-
-  it("answers nothing for a connection with no actor", async () => {
-    expect(await notionPages()({ id: "notion-1", act: null })).toBeNull();
+    expect(await notionPages({ callToolOn })({ id: "notion-1" })).toBeNull();
   });
 
   it("shows the last answer while a newer read is slow", async () => {
     let clock = 0;
-    let answer: (value: unknown) => void = () => {};
+    let answer: (value: ToolResult) => void = () => {};
     let calls = 0;
-    const act: Act = {
-      operations: () => [],
-      invoke: () => {
-        calls++;
-        if (calls === 1) return Promise.resolve({ ...listed([page(1, "A", TOP)]), headers: {} });
-        return new Promise((resolve) => {
-          answer = resolve;
-        }) as never;
-      },
+    const callToolOn: CallToolOn = () => {
+      calls++;
+      if (calls === 1) return Promise.resolve(toolResult(listed([page(1, "A", TOP)])));
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
     };
-    const read = notionPages({ now: () => clock, waitMs: 10 });
-    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["A"]);
+    const read = notionPages({ callToolOn }, { now: () => clock, waitMs: 10 });
+    expect((await read({ id: "notion-1" }))?.titles).toEqual(["A"]);
     clock += 15_000;
-    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["A"]);
-    answer({ ...listed([page(2, "B", TOP)]), headers: {} });
-    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["B"]);
+    expect((await read({ id: "notion-1" }))?.titles).toEqual(["A"]);
+    answer(toolResult(listed([page(2, "B", TOP)])));
+    expect((await read({ id: "notion-1" }))?.titles).toEqual(["B"]);
   });
 
   it("shows the last answer when a newer read fails", async () => {
@@ -162,22 +158,19 @@ describe("notionPages", () => {
 
   it("keeps a newer answer when an older read finishes late", async () => {
     let clock = 0;
-    const pending: ((value: unknown) => void)[] = [];
-    const act: Act = {
-      operations: () => [],
-      invoke: () =>
-        new Promise((resolve) => {
-          pending.push(resolve);
-        }) as never,
-    };
-    const read = notionPages({ now: () => clock, waitMs: 10 });
-    const look = () => read({ id: "notion-1", act });
+    const pending: ((value: ToolResult) => void)[] = [];
+    const callToolOn: CallToolOn = () =>
+      new Promise((resolve) => {
+        pending.push(resolve);
+      });
+    const read = notionPages({ callToolOn }, { now: () => clock, waitMs: 10 });
+    const look = () => read({ id: "notion-1" });
     await look();
     clock += 15_000;
     await look();
-    pending[1]?.({ ...listed([page(2, "New", TOP)]), headers: {} });
+    pending[1]?.(toolResult(listed([page(2, "New", TOP)])));
     expect((await look())?.titles).toEqual(["New"]);
-    pending[0]?.({ ...listed([page(1, "Old", TOP)]), headers: {} });
+    pending[0]?.(toolResult(listed([page(1, "Old", TOP)])));
     await new Promise((resolve) => setTimeout(resolve, 0));
     clock += 15_000;
     // The next read is slow, so the last answer stands in.
@@ -185,17 +178,14 @@ describe("notionPages", () => {
   });
 
   it("stops waiting on a slow Notion, and shows the answer on the next look", async () => {
-    let answer: (value: unknown) => void = () => {};
-    const act: Act = {
-      operations: () => [],
-      invoke: () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }) as never,
-    };
-    const read = notionPages({ waitMs: 10 });
-    expect(await read({ id: "notion-1", act })).toBeNull();
-    answer({ ...listed([page(1, "A", TOP)]), headers: {} });
-    expect((await read({ id: "notion-1", act }))?.titles).toEqual(["A"]);
+    let answer: (value: ToolResult) => void = () => {};
+    const callToolOn: CallToolOn = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    const read = notionPages({ callToolOn }, { waitMs: 10 });
+    expect(await read({ id: "notion-1" })).toBeNull();
+    answer(toolResult(listed([page(1, "A", TOP)])));
+    expect((await read({ id: "notion-1" }))?.titles).toEqual(["A"]);
   });
 });

@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
@@ -36,7 +37,12 @@ const routinesList = (routines: unknown[]) =>
     >);
 
 // The saved state links into the router, so render inside one.
-const render = (ui: ReactElement) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>);
+const render = (ui: ReactElement) =>
+  rtlRender(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
 
 const eventDraft: RoutineDraftSpec = {
   sentence: "When you get an email from Dana, Rome will summarize it and text you.",
@@ -84,6 +90,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   rs.clearAllMocks();
+  rs.unstubAllGlobals();
 });
 
 // The saved row's title links to the routine's page.
@@ -193,6 +200,47 @@ describe("RoutineDraftCard", () => {
     expect(screen.queryByRole("button", { name: /turn it on/i })).toBeNull();
     // A saved card is one row: no trigger line, no Details.
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+  });
+
+  it("shows the account a service's tool runs on, and creates the routine with it", async () => {
+    const user = userEvent.setup();
+    const draft = { ...scheduleDraft, actionName: "shopify:call", account: "a.myshopify.com" };
+    render(<RoutineDraftCard draft={draft} routineKey="chat-routine:k2" />);
+
+    await user.click(await screen.findByRole("button", { name: "Details" }));
+    expect(screen.getByText("a.myshopify.com")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /turn it on/i }));
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ actionName: "shopify:call", account: "a.myshopify.com" }),
+      ),
+    );
+  });
+
+  it("names the device a device's tool runs on, and creates the routine with its id", async () => {
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async (url: string) => {
+        if (url !== "/api/devices/list") throw new Error(`unexpected request: ${url}`);
+        return Response.json({
+          devices: [{ id: "phone-1", name: "Fan's iPhone", platform: "ios" }],
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    const draft = { ...scheduleDraft, actionName: "device:device.status", account: "phone-1" };
+    render(<RoutineDraftCard draft={draft} routineKey="chat-routine:k3" />);
+
+    await user.click(await screen.findByRole("button", { name: "Details" }));
+    await waitFor(() =>
+      expect(screen.getByText("Device").nextElementSibling?.textContent).toBe("Fan's iPhone"),
+    );
+    expect(screen.queryByText("Account")).toBeNull();
+    expect(screen.queryByText("phone-1")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /turn it on/i }));
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ account: "phone-1" })),
+    );
   });
 
   it("surfaces the server error and keeps the action when creation fails", async () => {

@@ -70,7 +70,11 @@ final class ShareLinkSource: NSObject, UIActivityItemSource {
 final class ChatShareFlow {
     /// The turns picked; nil outside share mode.
     private(set) var selection: Set<String>? {
-        didSet { if selection != oldValue { round += 1 } }
+        didSet {
+            guard selection != oldValue else { return }
+            round += 1
+            listFiles()
+        }
     }
     /// Goes up with every change to share mode or its picks: a create that
     /// finds it moved on stops, so Cancel never leaves a link behind.
@@ -80,6 +84,18 @@ final class ChatShareFlow {
     private(set) var error: String?
     /// Set, the share sheet is up with it.
     var outgoing: ShareOutgoing?
+    /// The files the picked turns' messages link to. The list before stays
+    /// while the next one loads.
+    private(set) var files: [ChatShareFile] = []
+    /// The picked turns' files are on their way: a link made now could carry
+    /// one the guardian has not seen listed.
+    private(set) var listingFiles = false
+    private(set) var filesFailed = false
+    /// The files the guardian took off, by id. Every other file goes along.
+    private var leftOut: Set<String> = []
+    /// The Files sheet is up.
+    var showingFiles = false
+    @ObservationIgnored private var listing: Task<Void, Never>?
 
     @ObservationIgnored weak var chat: TranscriptStore?
     @ObservationIgnored private let backend: RomeBackend
@@ -101,8 +117,57 @@ final class ChatShareFlow {
     /// Share mode, with `turn` picked. A quoted reply and its draft stay as
     /// they are.
     func begin(turn: String?) {
+        leftOut = []
         selection = turn.map { [$0] } ?? []
         error = nil
+    }
+
+    /// The files the link carries, in the order the messages name them.
+    var includedFiles: [ChatShareFile] { files.filter(isIncluded) }
+    /// How many of the files cannot go with a link.
+    var refusedFiles: Int { files.count { $0.reason != nil } }
+
+    func isIncluded(_ file: ChatShareFile) -> Bool { file.reason == nil && !leftOut.contains(file.id) }
+
+    /// Not while the link is made: it already carries the files as picked.
+    func toggle(_ file: ChatShareFile) {
+        guard file.reason == nil, !creating else { return }
+        if leftOut.remove(file.id) == nil { leftOut.insert(file.id) }
+        error = nil
+    }
+
+    /// Reads the picked turns' files again.
+    func listFiles() {
+        listing?.cancel()
+        filesFailed = false
+        guard let sessionId, let ordered = orderedPicks, !ordered.isEmpty else {
+            files = []
+            listingFiles = false
+            showingFiles = false
+            return
+        }
+        listingFiles = true
+        listing = Task { [weak self, backend] in
+            var found: [ChatShareFile] = []
+            var failed = false
+            do {
+                found = try await backend.shareFiles(sessionId: sessionId, turnIds: ordered)
+            } catch APIError.notFound {
+                // An instance from before files went along: the link carries turns only.
+            } catch {
+                failed = true
+            }
+            guard let self, !Task.isCancelled else { return }
+            files = found
+            filesFailed = failed
+            listingFiles = false
+        }
+    }
+
+    /// The picked turns in transcript order.
+    private var orderedPicks: [String]? {
+        guard let picked = selection else { return nil }
+        return turns?.order.filter(picked.contains)
     }
 
     /// A message's Share: share mode with that message's turn picked.
@@ -156,10 +221,12 @@ final class ChatShareFlow {
         creating = true
         error = nil
         defer { creating = false }
+        await listing?.value
+        guard current else { return }
         let turns = ShareTurns(messages: chat.messages, rows: chat.rows)
         let ordered = turns.order.filter(picked.contains)
         do {
-            let link = try await backend.shareChat(sessionId: sessionId, turnIds: ordered, agentName: agentName)
+            let link = try await backend.shareChat(sessionId: sessionId, turnIds: ordered, files: includedFiles.map(\.id), agentName: agentName)
             guard current else {
                 // Cancelled while the link was made: it never opens.
                 try? await backend.revokeShare(id: link.id)
@@ -171,13 +238,18 @@ final class ChatShareFlow {
             }
             outgoing = ShareOutgoing(url: url, title: link.title)
             selection = nil
+        } catch APIError.server(status: 422, _) {
+            // A file changed since it was listed. No link was made.
+            guard current else { return }
+            self.error = String(localized: "A file changed. Check the files and try again.")
+            listFiles()
         } catch {
             if current { self.error = String(localized: "Couldn't create the link.") }
         }
     }
 
-    /// The share sheet is up over the chat.
-    var coversChat: Bool { outgoing != nil }
+    /// The share sheet or the Files sheet is up over the chat.
+    var coversChat: Bool { outgoing != nil || showingFiles }
 }
 
 // MARK: Views
@@ -360,6 +432,13 @@ private struct ShareModeBar: View {
 private struct ShareModeComposer: ViewModifier {
     @Bindable var share: ChatShareFlow
     @Environment(\.shareAgentName) private var agentName
+    @State private var barHeight: CGFloat = 0
+
+    /// The files row makes the bar much taller than the composer, so the
+    /// transcript gets room to scroll its last row clear of it.
+    private var reservedHeight: CGFloat? {
+        share.isSelecting && (share.filesFailed || !share.files.isEmpty) ? barHeight : nil
+    }
 
     // The composer stays in the layout, faded out, and the bar lies over it:
     // swapping them would change the space under the transcript, which then
@@ -369,6 +448,7 @@ private struct ShareModeComposer: ViewModifier {
             .opacity(share.isSelecting ? 0 : 1)
             .allowsHitTesting(!share.isSelecting)
             .accessibilityHidden(share.isSelecting)
+            .frame(minHeight: reservedHeight, alignment: .bottom)
             .overlay(alignment: .bottom) {
                 if share.isSelecting {
                     VStack(spacing: 8) {
@@ -378,10 +458,13 @@ private struct ShareModeComposer: ViewModifier {
                                 .foregroundStyle(Palette.destructive)
                                 .transition(.opacity)
                         }
-                        PrimaryButton(title: "Create link", loadingTitle: "Creating…", loading: share.creating, disabled: share.count == 0) {
+                        ShareFilesRow(share: share)
+                            .disabled(share.creating)
+                        PrimaryButton(title: "Create link", loadingTitle: "Creating…", loading: share.creating, disabled: share.count == 0 || share.listingFiles) {
                             Task { await share.create(agentName: agentName) }
                         }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                     .transition(.opacity)
                     .onAppear { Keyboard.dismiss() }
                 }

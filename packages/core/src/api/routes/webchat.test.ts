@@ -1,9 +1,10 @@
+import { type Action, withAccounts } from "../../apps/actions/types.js";
 import { getProjectsRoot } from "../../paths.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
-import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
 import { locationCardUiFromProps } from "../../webchat/location-card.js";
 import { testReceipt, testTurnHandle } from "../../test/turn-handle.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -31,7 +32,7 @@ import { STICKY_HEADERS } from "../../core/sticky-headers.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { AgentInputQueue, type AgentInputReceipt, type SubmitOptions } from "../../agent/index.js";
 import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
-import { askingDeviceOf } from "../../connections/device/live-route.js";
+import { askingDeviceOf } from "../../apps/actions/asking-device.js";
 import { webchatChannel, webchatCaller } from "../../webchat/dashboard-account.js";
 import {
   buildAgent,
@@ -5718,7 +5719,12 @@ describe("Webchat API", () => {
       });
       // A pick answers as a read does, with the model the session last ran too.
       const body = await picked.json();
-      expect(body).toMatchObject({ nextModel: "claude-sonnet-5-5", autoModel: null });
+      expect(body).toMatchObject({
+        nextModel: "claude-sonnet-5-5",
+        nextModelName: "Sonnet 5.5",
+        autoModel: null,
+        autoModelName: null,
+      });
       expect(body).toHaveProperty("model");
       expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
         nextModel: "claude-sonnet-5-5",
@@ -5735,6 +5741,7 @@ describe("Webchat API", () => {
       expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
         nextModel: "claude-sonnet-5-5",
         autoModel: "claude-opus-5-6[1m]",
+        autoModelName: "Opus 5.6",
       });
     });
 
@@ -7287,9 +7294,8 @@ describe("Webchat API", () => {
       expect(await cardIn(sessionId, "tu-ghost-1")).toBeUndefined();
     });
 
-    // propose_routine: a draft card is written off the tool_use; an
-    // `activate: true` call waits for its tool_result, which says whether the
-    // routine was created (saved card with its id) or fell back to a draft.
+    // propose_routine: the card waits for the tool_result, since an error
+    // result means the agent was told that none is shown.
     describe("propose_routine cards", () => {
       const routineInput = {
         kind: "schedule",
@@ -7353,7 +7359,7 @@ describe("Webchat API", () => {
         return routineCards(sessionId);
       }
 
-      it("writes a draft card off the tool_use when not activating", async () => {
+      it("writes a draft card when not activating", async () => {
         const cards = await runTurn(proposeEvents(routineInput, "delivered"));
         expect(cards).toHaveLength(1);
         expect(cards[0]).toMatchObject({
@@ -7361,6 +7367,31 @@ describe("Webchat API", () => {
           draft: { name: "Feedback triage" },
         });
         expect(cards[0].routineId).toBeUndefined();
+      });
+
+      it("previews a service's tool on the account the draft names", async () => {
+        const action = withAccounts(
+          {
+            config: { name: "bank:send" } as Action["config"],
+            execute: async () => ({ status: "ok" }),
+          },
+          (account = "the only one") => ({
+            account,
+            config: { name: "bank:send" } as Action["config"],
+            execute: async () => ({ status: "ok" }),
+            preview: () => ({ kind: "generic", title: `Send from ${account}`, summary: "" }),
+          }),
+        );
+        rs.spyOn(deps.actionRegistry, "get").mockReturnValue(action);
+        const [card] = await runTurn(
+          proposeEvents({ ...routineInput, actionName: "bank:send", account: "ann" }, "delivered"),
+        );
+        expect(card.draft).toMatchObject({ preview: { title: "Send from ann" } });
+        // The draft keeps the account it meant when it was made.
+        const [unnamed] = await runTurn(
+          proposeEvents({ ...routineInput, actionName: "bank:send" }, "delivered"),
+        );
+        expect(unnamed.draft).toMatchObject({ account: "the only one" });
       });
 
       it("writes an activated card keyed by its tool call", async () => {
@@ -7443,13 +7474,16 @@ describe("Webchat API", () => {
         expect((cards[0].draft as { preview?: unknown }).preview).toBeUndefined();
       });
 
-      it("writes no card for an error result", async () => {
+      it.each([
+        false,
+        true,
+      ])("writes no card for an error result (activate: %s)", async (activate) => {
         const events = async function* () {
           yield {
             type: "tool_use",
             id: "tu-routine",
             tool: "mcp__ask_user__propose_routine",
-            input: { ...routineInput, activate: true },
+            input: { ...routineInput, activate },
           };
           yield {
             type: "tool_result",

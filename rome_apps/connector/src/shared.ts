@@ -18,7 +18,14 @@ import { buildTopic } from "./api/topic.js";
  * `gh`/`git` in the shell, and its events arrive via Rome's own GitHub webhook,
  * never a Composio trigger.
  */
-export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify", "outlook", "gmail"]);
+export const ROME_MANAGED_TOOLKITS = new Set([
+  "github",
+  "slack",
+  "shopify",
+  "outlook",
+  "gmail",
+  "notion",
+]);
 
 /** The Rome connection kind a Rome-managed toolkit is connected as, where the
  *  two names differ: Outlook mail runs on Rome's Microsoft connection, and
@@ -28,10 +35,10 @@ const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = {
   gmail: "google",
 };
 
-/** The action that sends mail through a Rome-managed mail toolkit: its proxy only reads. */
+/** What sends mail through a Rome-managed mail toolkit: its proxy only reads. */
 const ROME_MAIL_SEND_ACTION: Readonly<Record<string, string>> = {
-  gmail: "core:gmail_send",
-  outlook: "core:outlook_send",
+  gmail: "gmail:send",
+  outlook: "outlook:send",
 };
 
 export function isRomeManagedToolkit(toolkit: string): boolean {
@@ -44,7 +51,7 @@ export function isRomeManagedToolkit(toolkit: string): boolean {
  * so an earlier Composio account is the guardian's own leftover grant: Settings
  * lists it and its disconnect goes through.
  */
-export const RETIRED_COMPOSIO_TOOLKITS = new Set(["outlook", "gmail"]);
+export const RETIRED_COMPOSIO_TOOLKITS = new Set(["outlook", "gmail", "notion"]);
 
 export function isRetiredComposioToolkit(toolkit: string): boolean {
   return RETIRED_COMPOSIO_TOOLKITS.has(toolkit.toLowerCase());
@@ -111,7 +118,7 @@ export const TOOLKIT_API_HOSTS: Record<string, string[]> = {
   googlecalendar: ["googleapis.com"],
   github: ["github.com"],
   slack: ["slack.com"],
-  notion: ["notion.com"],
+  notion: ["api.notion.com"],
   googledrive: ["googleapis.com"],
   googlesheets: ["googleapis.com"],
   googledocs: ["googleapis.com"],
@@ -236,7 +243,7 @@ export function buildProxyEndpoint(
 /** Guidance when the agent tries to connect a toolkit Rome can't broker — names
  *  it explicitly so the agent stops retrying a connect that can't succeed. */
 export function unsupportedToolkitHint(toolkit: string): string {
-  return `Rome can't connect "${toolkit}" — it isn't one of Rome's supported integrations. Pick a supported toolkit (e.g. notion, linear, googlecalendar, supabase) or ask the guardian to add it.`;
+  return `Rome can't connect "${toolkit}" — it isn't one of Rome's supported integrations. Pick a supported toolkit (e.g. linear, googlecalendar, supabase) or ask the guardian to add it.`;
 }
 
 /** Guidance shown when the agent tries to connect a Rome-managed toolkit, or
@@ -256,7 +263,7 @@ export function romeManagedToolExecuteHint(toolkit: string): string {
   const send = ROME_MAIL_SEND_ACTION[toolkit.toLowerCase()];
   const reads = send
     ? `Read mail with connector:connector_proxy (toolkit "${toolkit}"), and send it with ${send}, which asks the guardian to approve each message.`
-    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.`;
+    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.${toolkit.toLowerCase() === "notion" ? " Trash, comment, and change database columns in a way that loses values with notion:write, which asks the guardian to approve each change." : ""}`;
   return `${toolkit} is managed by Rome and has no Composio tools. ${reads} If it is not connected: ${romeManagedConnectHint(toolkit)}`;
 }
 
@@ -289,7 +296,7 @@ export function connectionRequiredError(
  * A Rome-managed toolkit's not-connected error, `code` first: Rome's own
  * card connects it, or for Rome's Slack app, Settings.
  */
-export function romeManagedNotConnected(toolkit: string, code: string): string {
+function romeManagedNotConnected(toolkit: string, code: string): string {
   const slug = toolkit.toLowerCase();
   return connectionRequiredError(
     code,
@@ -335,6 +342,13 @@ export function composioActionError(
   if (err instanceof ComposioError && err.code === "composio_unavailable")
     return `Composio is unavailable: ${message}`;
   return `${fallbackPrefix}: ${message}`;
+}
+
+/** Why a retired toolkit has no event triggers. */
+export function retiredTriggerError(toolkit: string): string {
+  const slug = toolkit.toLowerCase();
+  const name = SUPPORTED_CONNECTORS.find((c) => c.toolkit === slug)?.displayName ?? toolkit;
+  return `Composio ${name} event triggers are not available: Rome connects ${name} itself. Don't retry.`;
 }
 
 /** The secret Rome Cloud's Composio gateway signs this instance's trigger
@@ -401,12 +415,7 @@ export async function subscribeTriggerFeed(
   // A leftover Composio account of a retired toolkit only waits to be
   // disconnected: it arms no new trigger, whichever account is named.
   if (isRetiredComposioToolkit(provider)) {
-    const name = SUPPORTED_CONNECTORS.find((c) => c.toolkit === provider)?.displayName ?? provider;
-    return {
-      ok: false,
-      code: "retired_toolkit",
-      message: `Composio ${name} event triggers are not available: Rome connects ${name} itself. Don't retry.`,
-    };
+    return { ok: false, code: "retired_toolkit", message: retiredTriggerError(provider) };
   }
   if (input.expectedToolkit && provider !== input.expectedToolkit.toLowerCase()) {
     return {

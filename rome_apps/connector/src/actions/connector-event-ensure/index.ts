@@ -13,11 +13,11 @@ const inputSchema = z.object({
     .string()
     .trim()
     .min(1)
-    .describe("Bus event name, e.g. 'provider:event:github.workflow_run'"),
+    .describe("Bus event name, e.g. 'provider:event:linear.linear_public_team_issue_created'"),
   filter: z
     .array(z.object({ field: z.string().min(1), equals: z.string() }))
     .default([])
-    .describe("The wait's equality conditions; one must name the repo or org"),
+    .describe("The wait's equality conditions"),
   dryRun: z
     .boolean()
     .default(false)

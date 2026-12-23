@@ -93,28 +93,28 @@ describe("listing the routines", () => {
 
   it("lists Rome's own routines too, marked with what each carries out, and refuses to pause one", async () => {
     const mine = await createRoutine();
-    const follow = await routines.create({
-      name: "Follow rome-os/rome (GitHub)",
-      key: "concierge-follow:github:rome-os/rome:provider:event:github.push",
-      trigger: { type: "event-bus", eventName: "provider:event:github.push" },
-      actionName: "core:concierge_follow_event",
+    const brief = await routines.create({
+      name: "Daily briefs",
+      key: "concierge-brief:daily",
+      trigger: { type: "manual" },
+      actionName: "core:concierge_brief",
       args: {},
       enabled: true,
     });
 
     const listed = (await read({})) as { data: { routines: Array<Record<string, unknown>> } };
-    expect(listed.data.routines.find((r) => r.routineId === follow)).toMatchObject({
-      system: "follow",
+    expect(listed.data.routines.find((r) => r.routineId === brief)).toMatchObject({
+      system: "brief",
     });
     expect(listed.data.routines.find((r) => r.routineId === mine)).not.toHaveProperty("system");
-    expect(await read({ routineId: follow })).toMatchObject({
-      data: { routine: { system: "follow" } },
+    expect(await read({ routineId: brief })).toMatchObject({
+      data: { routine: { system: "brief" } },
     });
-    expect(await callTool(pauseRoutine, deps, { routineId: follow })).toMatchObject({
+    expect(await callTool(pauseRoutine, deps, { routineId: brief })).toMatchObject({
       status: "error",
-      error: expect.stringContaining("Unfollow"),
+      error: expect.stringContaining("brief_configure"),
     });
-    expect((await routines.findById(follow))?.enabled).toBe(true);
+    expect((await routines.findById(brief))?.enabled).toBe(true);
   });
 
   it("asks for the routine when a run is named without one", async () => {
@@ -347,6 +347,27 @@ describe("changing a routine", () => {
     });
   });
 
+  it("keeps the account when the edit stays with the service, and only then", async () => {
+    const connected = "b.example";
+    deps.actionRegistry.accountFor = (_name, account) => ({ account: account ?? connected });
+    const saved = await routines.create({
+      name: "Stock",
+      trigger: { type: "manual" },
+      actionName: "shopify:call",
+      account: "a.example",
+      args: {},
+      enabled: true,
+    });
+    const accountAfter = async (edit: Record<string, unknown>) => {
+      expect(await change({ routineId: saved, ...edit })).toMatchObject({ status: "ok" });
+      return (await routines.findById(saved))?.account;
+    };
+    expect(await accountAfter({ actionName: "shopify:call", args: { id: "1" } })).toBe("a.example");
+    expect(await accountAfter({ args: { id: "2" } })).toBe("a.example");
+    expect(await accountAfter({ actionName: "shopify:report" })).toBe("a.example");
+    expect(await accountAfter({ actionName: "bank:read" })).toBe(connected);
+  });
+
   it("refuses what a new routine could not run, and keeps the routine as it was", async () => {
     const routineId = await createSendRoutine();
 
@@ -434,7 +455,7 @@ describe("changing a routine", () => {
   });
 
   it.each([
-    "concierge-follow:github:repo:push",
+    "concierge-brief:daily",
   ])("leaves core's own %s routine as it is, its name too", async (key) => {
     const routineId = await createSendRoutine({ key });
 
@@ -449,11 +470,8 @@ describe("changing a routine", () => {
     }
   });
 
-  it.each([
-    "concierge-task-schedule:chat-1",
-    "concierge-digest:09:00",
-  ])("leaves what core's %s routine runs and when to the Concierge's records, but renames it", async (key) => {
-    const routineId = await createSendRoutine({ key });
+  it("leaves what a task's schedule runs and when to the Concierge's records, but renames it", async () => {
+    const routineId = await createSendRoutine({ key: "concierge-task-schedule:chat-1" });
 
     expect(await change({ routineId, args: { threadId: "chat-1", text: "x" } })).toMatchObject({
       status: "error",
@@ -481,7 +499,7 @@ describe("changing a routine", () => {
 
     expect(await change({ routineId })).toEqual({
       status: "error",
-      error: "Pass what changes: name, actionName, args or trigger.",
+      error: "Pass what changes: name, actionName, account, args or trigger.",
     });
     expect(await change({ routineId: "nope", name: "x" })).toEqual({
       status: "error",

@@ -12,7 +12,7 @@ import {
 
 export const scopesList = operation(
   "scopes.list",
-  "List the tenant's scope grants for this app.",
+  "List the permissions (scopes) of the connected Feishu app. grantStatus 1 is granted, 2 is not.",
   z.strictObject({}),
   function* (_, request) {
     const { scopes } = yield* request(
@@ -32,16 +32,17 @@ export const scopesList = operation(
       checkedAt: new Date().toISOString(),
     };
   },
-  {
-    approvalPreview: {
-      summary: "List Feishu app scopes",
-      fields: [],
-    },
-  },
 );
 
 const wiki = "/open-apis/wiki/v2/spaces";
 const bases = "/open-apis/bitable/v1/apps";
+const appToken = token.describe(
+  "The part of the Base's link after /base/. For a /wiki/ link, the objToken of its Wiki node.",
+);
+const tableId = token.describe("From the list of the Base's tables. Starts with tbl.");
+const spreadsheetToken = token.describe(
+  "The part of the spreadsheet's link after /sheets/. For a /wiki/ link, the objToken of its Wiki node.",
+);
 const sheetInfo = "/open-apis/sheets/v3/spreadsheets";
 const wikiNode = z.object({
   space_id: z.string(),
@@ -117,9 +118,9 @@ const sheet = z.object({
 export const dataOperations = [
   operation(
     "drive.inspect",
-    "Inspect a Drive item's metadata.",
+    "Read the title, owner, times and link of one item in Feishu Drive.",
     z.strictObject({
-      token,
+      token: token.describe("The last part of the item's link."),
       type: z.enum([
         "doc",
         "docx",
@@ -163,34 +164,19 @@ export const dataOperations = [
         url: m.url,
       };
     },
-    {
-      approvalPreview: {
-        summary: "Inspect Feishu Drive item",
-        fields: [
-          { label: "Token", inputPointer: "/token" },
-          { label: "Type", inputPointer: "/type" },
-        ],
-      },
-    },
   ),
   operation(
     "wiki.spaces",
-    "List Wiki spaces accessible to the bot.",
+    "List the Feishu Wiki spaces the connected app may open.",
     z.strictObject(pagination(50)),
     function* (input, request) {
       return yield* request({ method: "GET", url: wiki, params: pageParams(input) }, pageOf(space));
     },
-    {
-      approvalPreview: {
-        summary: "List Feishu Wiki spaces",
-        fields: [],
-      },
-    },
   ),
   operation(
     "wiki.node.get",
-    "Read a Wiki node.",
-    z.strictObject({ nodeToken: token }),
+    "Read what a Feishu Wiki page is: its space, and in objType and objToken the item it shows, such as a docx, which is a document to read.",
+    z.strictObject({ nodeToken: token.describe("The part of the page's link after /wiki/.") }),
     function* ({ nodeToken }, request) {
       const { node } = yield* request(
         { method: "GET", url: wiki + "/get_node", params: { token: nodeToken } },
@@ -198,17 +184,15 @@ export const dataOperations = [
       );
       return { ...nodeInfo(node), nodeType: node.node_type };
     },
-    {
-      approvalPreview: {
-        summary: "Read Feishu Wiki node",
-        fields: [{ label: "Node token", inputPointer: "/nodeToken" }],
-      },
-    },
   ),
   operation(
     "wiki.nodes.list",
-    "List the child nodes of a Wiki space or node.",
-    z.strictObject({ spaceId: token, parentNodeToken: token.optional(), ...pagination(50) }),
+    "List the pages at the top of a Feishu Wiki space, or under one page.",
+    z.strictObject({
+      spaceId: token.describe("From the list of Wiki spaces."),
+      parentNodeToken: token.optional().describe("The nodeToken of the page to look under."),
+      ...pagination(50),
+    }),
     function* (input, request) {
       return yield* request(
         {
@@ -219,20 +203,11 @@ export const dataOperations = [
         pageOf(wikiNode.transform(nodeInfo)),
       );
     },
-    {
-      approvalPreview: {
-        summary: "List Feishu Wiki nodes",
-        fields: [
-          { label: "Space ID", inputPointer: "/spaceId" },
-          { label: "Parent node", inputPointer: "/parentNodeToken" },
-        ],
-      },
-    },
   ),
   operation(
     "base.get",
-    "Read a Base's metadata.",
-    z.strictObject({ appToken: token }),
+    "Read a Feishu Base's name and time zone.",
+    z.strictObject({ appToken }),
     function* ({ appToken }, request) {
       const { app } = yield* request(
         { method: "GET", url: `${bases}/${appToken}` },
@@ -247,34 +222,22 @@ export const dataOperations = [
         timeZone: app.time_zone,
       };
     },
-    {
-      approvalPreview: {
-        summary: "Read Feishu Base metadata",
-        fields: [{ label: "Base token", inputPointer: "/appToken" }],
-      },
-    },
   ),
   operation(
     "base.tables.list",
-    "List tables in a Base.",
-    z.strictObject({ appToken: token, ...pagination(100) }),
+    "List the tables of a Feishu Base.",
+    z.strictObject({ appToken, ...pagination(100) }),
     function* (input, request) {
       return yield* request(
         { method: "GET", url: `${bases}/${input.appToken}/tables`, params: pageParams(input) },
         pageOf(table),
       );
     },
-    {
-      approvalPreview: {
-        summary: "List Feishu Base tables",
-        fields: [{ label: "Base token", inputPointer: "/appToken" }],
-      },
-    },
   ),
   operation(
     "base.fields.list",
-    "List a Base table's fields.",
-    z.strictObject({ appToken: token, tableId: token, ...pagination(100) }),
+    "List the fields (columns) of a Feishu Base table.",
+    z.strictObject({ appToken, tableId, ...pagination(100) }),
     function* (input, request) {
       return yield* request(
         {
@@ -285,23 +248,14 @@ export const dataOperations = [
         pageOf(field),
       );
     },
-    {
-      approvalPreview: {
-        summary: "List Feishu Base fields",
-        fields: [
-          { label: "Base token", inputPointer: "/appToken" },
-          { label: "Table ID", inputPointer: "/tableId" },
-        ],
-      },
-    },
   ),
   operation(
     "base.records.list",
-    "List records in a Base table or view.",
+    "List the records (rows) of a Feishu Base table, or of one of its views.",
     z.strictObject({
-      appToken: token,
-      tableId: token,
-      viewId: token.optional(),
+      appToken,
+      tableId,
+      viewId: token.optional().describe("Starts with vew. It is in the link after view=."),
       ...pagination(200),
     }),
     function* (input, request) {
@@ -325,21 +279,11 @@ export const dataOperations = [
         pageToken: page.page_token,
       };
     },
-    {
-      approvalPreview: {
-        summary: "List Feishu Base records",
-        fields: [
-          { label: "Base token", inputPointer: "/appToken" },
-          { label: "Table ID", inputPointer: "/tableId" },
-          { label: "View ID", inputPointer: "/viewId" },
-        ],
-      },
-    },
   ),
   operation(
     "sheets.info",
-    "Read spreadsheet and sheet metadata.",
-    z.strictObject({ spreadsheetToken: token }),
+    "Read a Feishu spreadsheet's title and its sheets, with their ids and sizes.",
+    z.strictObject({ spreadsheetToken }),
     function* ({ spreadsheetToken }, request) {
       const url = `${sheetInfo}/${spreadsheetToken}`;
       const { spreadsheet } = yield* request(
@@ -364,20 +308,20 @@ export const dataOperations = [
         })),
       };
     },
-    {
-      approvalPreview: {
-        summary: "Read Feishu spreadsheet metadata",
-        fields: [{ label: "Spreadsheet token", inputPointer: "/spreadsheetToken" }],
-      },
-    },
   ),
   operation(
     "sheets.cells.read",
-    "Read spreadsheet cells in an A1 range.",
+    "Read the cells of a range in one sheet of a Feishu spreadsheet.",
     z.strictObject({
-      spreadsheetToken: token,
-      sheetId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
-      range: z.string().regex(/^[A-Za-z]{1,4}[0-9]{1,7}(:[A-Za-z]{1,4}[0-9]{1,7})?$/),
+      spreadsheetToken,
+      sheetId: z
+        .string()
+        .regex(/^[a-zA-Z0-9_-]{1,64}$/)
+        .describe("From the spreadsheet's list of sheets."),
+      range: z
+        .string()
+        .regex(/^[A-Za-z]{1,4}[0-9]{1,7}(:[A-Za-z]{1,4}[0-9]{1,7})?$/)
+        .describe("Such as A1:D20, without the sheet."),
     }),
     function* ({ spreadsheetToken, sheetId, range }, request) {
       const result = yield* request(
@@ -403,16 +347,6 @@ export const dataOperations = [
         revision: result.revision ?? result.valueRange.revision,
         values: result.valueRange.values,
       };
-    },
-    {
-      approvalPreview: {
-        summary: "Read Feishu spreadsheet cells",
-        fields: [
-          { label: "Spreadsheet token", inputPointer: "/spreadsheetToken" },
-          { label: "Sheet ID", inputPointer: "/sheetId" },
-          { label: "Range", inputPointer: "/range" },
-        ],
-      },
     },
   ),
 ];

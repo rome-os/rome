@@ -134,6 +134,14 @@ While the app is open the push shows no banner; the chat updates from live event
 
 Device and TestFlight builds sign the widget as `<bundle id>.widget` with the App Group on both IDs, so both must exist on Rome's team. The Simulator needs neither. To try it there, run with `ROME_DEMO=1`, go home, long-press, then choose Edit → Add Widget → Rome Dev.
 
+## Sharing to Rome
+
+`RomeShare` puts Rome in other apps' share sheets, for files, photos, links and text. It has no page of its own: it copies what is shared into the App Group (`ShareInbox`), opens the app at `rome://share` (`rome-dev://` for Debug) and closes. The app takes the share out of the App Group and shows **Send to** (`SendToScreen`): a new chat, Chat, or a topic chat. The picked chat opens with the share in its message field, unsent. Cancel drops it. The link carries nothing, and does nothing when no share is waiting. A share that arrives before sign-in waits for it.
+
+iOS gives share extensions no supported way to open their app. `ShareViewController` finds the `UIApplication` in the extension's process and calls `open(_:options:completionHandler:)`, which works on iOS 27; the older `openURL:` does nothing there. After an iOS update, check it again on a device.
+
+Device and TestFlight builds sign the extension as `<bundle id>.share` with the App Group on its App ID, as for the widget. To try it in the Simulator, share a file from the Files app.
+
 ## Voice conversation Live Activity
 
 While a voice conversation runs, the Lock Screen and the Dynamic Island show Rome's mascot on an ember circle, the time since it started, and buttons to mute and end it (`RomeWidget/VoiceConversationLiveActivity.swift`). It says only that a conversation runs, for how long and whether the microphone is muted: it holds no words and does not follow the voice. The system counts the time up each second, as on a call, from the start time in its attributes. The app updates the activity only when the microphone is muted or unmuted, from either place. The compact Dynamic Island shows the mascot and the time, the minimal one the mascot, and the expanded one the buttons below. The app starts it as the conversation starts and ends it as the conversation ends, however it ends (`VoiceConversationLiveActivityPresence`). One left by an app killed or crashed mid-conversation ends when the app next launches. A tap outside the buttons opens Rome. Its attributes are in `Shared/`, beside the mascot's paths, which the app and the widget both draw.
@@ -220,7 +228,7 @@ Unit tests use Swift Testing. They run on a simulator, or on Mac Catalyst when n
 xcodebuild test -project Rome.xcodeproj -scheme Rome -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual
 ```
 
-A local run of some tests (`-only-testing:`) on a simulator passes `-parallel-testing-enabled NO`. A parallel run clones the simulator into `~/Library/Developer/XCTestDevices`, and an interrupted run leaves its clones there; they once reached 57 copies. When nothing is testing, clear the leftovers with `xcrun simctl --set ~/Library/Developer/XCTestDevices delete all`.
+The `Rome` scheme runs them one at a time. They share one app and its main thread, and in parallel all of them started at once and starved each other for minutes on CI, so tests that wait for a page or a frame timed out. Keep the scheme's setting: a run with `-parallel-testing-enabled YES` also clones the simulator into `~/Library/Developer/XCTestDevices`, and an interrupted run leaves its clones there; they once reached 57 copies. When nothing is testing, clear the leftovers with `xcrun simctl --set ~/Library/Developer/XCTestDevices delete all`.
 
 The scheme runs tests in English (US region), whatever the Mac's language. `LocalizationTests` checks that every key in `Rome/Localizable.xcstrings` has Simplified Chinese text.
 

@@ -10,12 +10,15 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { connectionLayerRules } from "./rules/connection-layer.js";
 import { contextCrossings, contextEntryRules, contextRules } from "./rules/contexts.js";
+import { deviceCrossings, deviceRules } from "./rules/devices.js";
 import { featureCrossings, featureRules } from "./rules/features.js";
 import { followingRules } from "./rules/following.js";
 import { kindCrossings, kindRules } from "./rules/kinds.js";
 import { layerRules, listedCrossings } from "./rules/layers.js";
 import { libraryRules } from "./rules/library.js";
+import { serviceCrossings, serviceRules } from "./rules/services.js";
 import { wiringCrossings, wiringRules } from "./rules/wiring.js";
 
 /**
@@ -254,8 +257,11 @@ export function runCli(): number {
     ...featureRules,
     ...followingRules,
     ...kindRules,
+    ...connectionLayerRules,
+    ...serviceRules,
     ...contextRules,
     ...contextEntryRules,
+    ...deviceRules,
     ...libraryRules,
     ...wiringRules,
   ];
@@ -263,7 +269,9 @@ export function runCli(): number {
     ...listedCrossings,
     ...featureCrossings,
     ...kindCrossings,
+    ...serviceCrossings,
     ...contextCrossings,
+    ...deviceCrossings,
     ...wiringCrossings,
   ];
   const violations = checkImports(join(core, "src"), join(core, "tsconfig.json"), rules, crossings);

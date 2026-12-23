@@ -1,4 +1,4 @@
-import { and, eq, desc, inArray } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { v4 as uuid } from "uuid";
 import { routineRuns, routines } from "../schema.js";
 import type { DrizzleDb } from "../index.js";
@@ -137,28 +137,35 @@ export class RoutineRunsRepository {
 
   /** Latest run per routine id, batched for the list view's status badges so the
    * cards get Running/Failed/last-run state without an N+1 of per-card queries.
-   * Newest-first, keeping the first row seen per routine (id as a deterministic
-   * tiebreak when two runs share a fired_at second). Routines with no runs are
-   * simply absent from the map. At dashboard scale (a handful of routines) reading their run rows is fine. */
+   * The id is a deterministic tiebreak when two runs share a fired_at second.
+   * Routines with no runs are simply absent from the map. */
   async findLatestByRoutineIds(ids: string[]): Promise<Map<string, RoutineLatestRun>> {
-    const map = new Map<string, RoutineLatestRun>();
-    if (ids.length === 0) return map;
+    if (ids.length === 0) return new Map();
 
-    const rows = await this.db
-      .select({
-        routineId: routineRuns.routineId,
-        status: routineRuns.status,
-        firedAt: routineRuns.firedAt,
-      })
-      .from(routineRuns)
-      .where(inArray(routineRuns.routineId, ids))
-      .orderBy(desc(routineRuns.firedAt), desc(routineRuns.id));
-
-    for (const r of rows) {
-      if (!map.has(r.routineId)) {
-        map.set(r.routineId, { status: r.status, firedAt: r.firedAt });
-      }
-    }
-    return map;
+    // One seek per routine in `idx_routine_runs_latest`, which holds every
+    // column read here. `fired_at` follows `payload` in the row, so reading it
+    // from the table walks the payload too.
+    const rows = await this.db.all<{
+      routineId: string;
+      status: RoutineRunStatus;
+      firedAt: number;
+    }>(
+      sql`
+        SELECT run.routine_id AS routineId, run.status AS status, run.fired_at AS firedAt
+        FROM json_each(${JSON.stringify(ids)}) wanted
+        JOIN routine_runs run ON run.routine_id = wanted.value
+          AND (run.fired_at, run.id) = (
+            SELECT fired_at, id FROM routine_runs
+            WHERE routine_id = wanted.value
+            ORDER BY fired_at DESC, id DESC LIMIT 1
+          )
+      `,
+    );
+    return new Map(
+      rows.map((row) => [
+        row.routineId,
+        { status: row.status, firedAt: new Date(row.firedAt * 1_000) },
+      ]),
+    );
   }
 }

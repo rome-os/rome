@@ -43,15 +43,15 @@ import androidx.compose.ui.unit.sp
 internal val RowTitle @Composable get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp)
 internal val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
 
-/** A header over a section, as a grouped list has it; [part] is a part of a group, a size smaller. */
+/** A header over a section, as a grouped list has it. */
 @Composable
-internal fun SectionHeader(text: String, part: Boolean = false) {
+internal fun SectionHeader(text: String) {
     Text(
         text,
-        style = if (part) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
-            .padding(start = 16.dp, end = 16.dp, top = if (part) 8.dp else 24.dp, bottom = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)
             .semantics { heading() },
     )
 }
@@ -59,26 +59,22 @@ internal fun SectionHeader(text: String, part: Boolean = false) {
 /** The color of a group's card: the page's own, which the app's Settings set to theirs. */
 internal val LocalFormCard = compositionLocalOf<Color?> { null }
 
-/** One group of the page: its header, a rounded card of rows (none when [empty]), and a footer under it. */
+/** One group of the page: its header, a rounded card of rows, and a footer under it. */
 @Composable
 internal fun FormSection(
     header: String? = null,
-    part: Boolean = false,
-    empty: Boolean = false,
     footer: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    header?.let { SectionHeader(it, part) }
+    header?.let { SectionHeader(it) }
     if (header == null) Spacer(Modifier.size(16.dp))
-    if (!empty) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(LocalFormCard.current ?: surfaceColors().elevated),
-            content = content,
-        )
-    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(LocalFormCard.current ?: surfaceColors().elevated),
+        content = content,
+    )
     footer()
 }
 

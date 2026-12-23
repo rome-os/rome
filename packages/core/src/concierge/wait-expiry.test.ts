@@ -216,15 +216,11 @@ describe("WaitExpiry", () => {
     stop();
   });
 
-  it("lists a task that ended for no response in the next digest, once", async () => {
+  it("leaves a task that ended for no response for the next brief to list", async () => {
     const row = await repo.create("task-chat");
     waiting.set("task-chat", NOW - 30 * HOUR);
     await expiry.expire(row!.id);
-    expect(await repo.noResponseUnlisted([row!.id])).toEqual([row!.id]);
-    // Still unlisted until a digest that lists it runs to its end.
-    expect(await repo.noResponseUnlisted([row!.id])).toEqual([row!.id]);
-    await repo.markNoResponseListed([row!.id]);
-    expect(await repo.noResponseUnlisted([row!.id])).toEqual([]);
+    expect((await repo.get(row!.id))?.noResponseUnlisted).toBe(true);
   });
 
   it("ends all the waits open in a task chat as one, and does not end it again for a newer card in it", async () => {

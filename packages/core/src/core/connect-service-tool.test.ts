@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { deviceKinds, deviceKindState } from "../connections/connect-card.js";
-import { createLiveRoutes } from "../connections/device/live-route.js";
-import { DeviceConnectionsRepository } from "../connections/device/repository.js";
-import { createTestDb } from "../test/db.js";
+import type { Device } from "../devices/devices.js";
 import { connectServiceTools, deviceConnect } from "./connect-service-tool.js";
+
+const health = (id: string, on = false): Device => ({
+  id,
+  name: `${id}'s name`,
+  abilities: [{ id: "apple_health", title: "Apple Health", on }],
+});
 
 describe("connect_service", () => {
   // Where Rome Cloud is set up, as on a provisioned instance.
@@ -46,7 +49,8 @@ describe("connect_service", () => {
     const [tool] = connectServiceTools({
       widgets: "card",
       hasSpeaker: true,
-      devices: [{ kind: "apple_health", label: "Apple Health" }],
+      describedKinds: [{ kind: "apple_health", label: "Apple Health" }],
+      devices: async () => [health("dev-1")],
     });
     const kinds = (tool!.inputSchema as { properties: { kind: { description: string } } })
       .properties.kind.description;
@@ -63,13 +67,11 @@ describe("connect_service", () => {
       const [tool] = connectServiceTools({
         widgets: "card",
         hasSpeaker: true,
-        devices: [
+        describedKinds: [
           {
             kind: "device",
             label: "Device",
             summary: "Your Rome reads this phone's battery and network.",
-            state: "off",
-            device: "iPhone",
           },
           { kind: "computer_use", label: "Studio Mac" },
         ],
@@ -80,11 +82,10 @@ describe("connect_service", () => {
         `"device" is Device (Your Rome reads this phone's battery and network)`,
       );
       expect(kind).toContain(`"computer_use" is Studio Mac`);
-      // State and device names change during a session; its tools do not.
-      expect(kind).not.toContain("off");
-      expect(kind).not.toContain("iPhone");
       expect(tool!.description).toContain("never adds, pairs or wakes a device");
-      expect(tool!.description).toContain("`target_unavailable`, show no card");
+      expect(tool!.description).toContain(
+        "when a device is offline, or a call says that it is, show no card",
+      );
     }
   });
 
@@ -98,72 +99,38 @@ describe("connect_service", () => {
   });
 
   it("answers that a device kind already works, read when called, with no card", async () => {
-    let state: "working" | "off" = "off";
+    let on = false;
     const [tool] = connectServiceTools({
       widgets: "card",
       hasSpeaker: true,
-      devices: [{ kind: "apple_health", label: "Apple Health" }],
-      deviceState: () => ({ state, device: "iPhone" }),
+      devices: async () => [health("dev-1", on), health("dev-2", on)],
     });
-    // The description holds no state, so the session's tools stay the same.
-    expect(tool!.description).not.toContain("working");
     const off = await tool!.handler({ kind: "apple_health" });
     expect(JSON.parse(off.content[0]!.text)).toMatchObject({ pendingInteraction: true });
-    state = "working";
+    on = true;
     const working = await tool!.handler({ kind: "apple_health" });
     expect(working.content[0]!.text).toBe(
-      "Apple Health is already connected on iPhone. Go ahead; no card shown.",
+      "Apple Health is already connected on dev-1's name, dev-2's name. Go ahead; no card shown.",
     );
   });
 
-  it("shows the asking device's card when another install reports the kind working", async () => {
-    const testDb = createTestDb();
-    try {
-      const devices = new DeviceConnectionsRepository(testDb.db);
-      const health = (id: string, live: boolean) =>
-        devices.report(
-          {
-            version: 1,
-            device: { id, name: id, platform: "ios" },
-            connections: [
-              {
-                capability: "apple_health",
-                title: "Apple Health",
-                prefix: "health",
-                personal: true,
-                operations: [{ name: "health.stats", access: "read" }],
-                permission: "unknown",
-                live,
-                feeds: "apple_health",
-              },
-            ],
-          },
-          Date.now(),
-        );
-      health("dev-asking", false);
-      health("dev-other", true);
-      const routes = createLiveRoutes(devices);
-      const toolFor = (askingDeviceId?: string) =>
-        connectServiceTools({
-          widgets: "card",
-          hasSpeaker: true,
-          devices: deviceKinds(devices.list()),
-          deviceState: (kind) =>
-            deviceKindState(routes.forKind(kind, { askingDeviceId }), { askingDeviceId }),
-        })[0]!;
-      const asked = await toolFor("dev-asking").handler({ kind: "apple_health" });
-      expect(JSON.parse(asked.content[0]!.text)).toMatchObject({
-        pendingInteraction: true,
-        render: { props: { kind: "apple_health", device: true, deviceId: "dev-asking" } },
+  it("shows the asking device's card when another device has the kind on", async () => {
+    const ask = async (askingDeviceId?: string) => {
+      const [tool] = connectServiceTools({
+        widgets: "card",
+        hasSpeaker: true,
+        devices: async () => [health("dev-asking"), health("dev-other", true)],
+        askingDeviceId: () => askingDeviceId,
       });
-      // A turn no device started takes the working install, as before.
-      const web = await toolFor(undefined).handler({ kind: "apple_health" });
-      expect(web.content[0]!.text).toBe(
-        "Apple Health is already connected on dev-other. Go ahead; no card shown.",
-      );
-    } finally {
-      testDb.close();
-    }
+      return (await tool!.handler({ kind: "apple_health" })).content[0]!.text;
+    };
+    expect(JSON.parse(await ask("dev-asking"))).toMatchObject({
+      pendingInteraction: true,
+      render: { props: { kind: "apple_health", device: true, deviceId: "dev-asking" } },
+    });
+    expect(await ask()).toContain("already connected on dev-other's name.");
+    // A phone asks about what only a computer has.
+    expect(await ask("dev-without-it")).toContain("already connected on dev-other's name.");
   });
 
   it("takes a kind by the name Settings shows, in any case", async () => {
@@ -189,13 +156,19 @@ describe("connect_service", () => {
   });
 
   it("hands a device kind's card to a session whose own tool connects the rest", async () => {
-    const connect = deviceConnect(
-      { devices: [{ kind: "apple_health", label: "Apple Health" }] },
-      true,
-    );
+    let reads = 0;
+    const devices = async () => {
+      reads += 1;
+      return [health("dev-1")];
+    };
+    const described = [{ kind: "apple_health", label: "Apple Health" }];
+    const connect = deviceConnect(described, { devices }, true);
     expect(await connect("github")).toBeNull();
     // A name, which a connector toolkit may share, is the session's own tool's.
     expect(await connect("Apple Health")).toBeNull();
+    // Connecting a toolkit waits for no device.
+    expect(await connect("linear")).toBeNull();
+    expect(reads).toBe(0);
     const shown = await connect("apple_health");
     expect(JSON.parse(shown!.content[0]!.text)).toMatchObject({
       render: { props: { kind: "apple_health", device: true } },

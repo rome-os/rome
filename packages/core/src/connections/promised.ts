@@ -2,7 +2,6 @@
 
 import { Deferred, Effect, type Scope } from "effect";
 import { CredentialRejected } from "./errors.js";
-import type { Pull, Puller } from "./pull.js";
 import type { StreamFault, TalkerEvents } from "./types.js";
 
 /** A call made by a promise. It fails with what the promise rejects with, and
@@ -31,15 +30,4 @@ export function promisedTransport(transport: {
     });
     return yield* Deferred.await(failed);
   });
-}
-
-/** A pull that answers with promises, as an Actor offers it. For the kinds not
- *  yet on Effect (https://github.com/rome-os/rome/issues/3984). */
-export function promisedPull(pull: Pull): Puller {
-  return {
-    address: () => promised((signal) => pull.address(signal)),
-    list: (ask) => promised((signal) => pull.list({ ...ask, signal })),
-    read: (ids, opts) => promised((signal) => pull.read(ids, signal, opts)),
-    ...(pull.backgroundWaitMs ? { backgroundWaitMs: pull.backgroundWaitMs } : {}),
-  };
 }

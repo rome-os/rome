@@ -36,6 +36,7 @@ import {
 import { SLIDE_MS, useSwipeSidebar } from "./use-swipe-sidebar";
 import { AppGrid } from "./AppGrid";
 import { APP_NAV } from "./builtin-nav";
+import { ChatListEdge } from "./ChatListEdge";
 import { ChatSearchHost } from "./ChatSearchHost";
 import { DesktopTitlebar } from "./DesktopTitlebar";
 import { ProfileMenu } from "./ProfileMenu";
@@ -65,6 +66,7 @@ import { z } from "zod";
 import { chatStatusTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { isChatPath, MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { useConciergeChat } from "@/hooks/use-concierge";
+import { useChatListWidth } from "@/hooks/use-chat-list-width";
 import { useChatListFollowsRoute, useChatListModeForShell } from "@/hooks/use-chat-list-mode";
 import { newChatTarget } from "@/lib/chat-list-mode";
 import { desktopTray, isElectronShell, syncDesktopLocale } from "@/lib/electron-shell";
@@ -82,8 +84,6 @@ const RAIL_NAMES_KEY = "rome-sidebar-names";
 /** The rail's width in rem: names beside the icons, or icons alone. */
 const RAIL_NAMED_REM = 12;
 const RAIL_BARE_REM = 4;
-/** The chat column's width in rem. */
-const CHATS_REM = 16;
 /** The phone's header with its row for the line back to a voice conversation (`h-14`). */
 const CALL_LINE_HEADER_HEIGHT = "calc(3rem + 3.5rem + var(--rome-safe-area-top))";
 /** Travel along the rail's edge that switches the names, so a drag snaps to
@@ -220,7 +220,12 @@ export function RomeShellLayout() {
   const phoneChatList = !isDesktop && onChat && chatListOpen && !hideSidebar;
   const sidebarShortcut = sidebarShortcutForPlatform();
   const railRem = railNames ? RAIL_NAMED_REM : RAIL_BARE_REM;
-  const sidebarWidth = hideSidebar ? "0px" : `${railRem + (showChats ? CHATS_REM : 0)}rem`;
+  const { width: chatListWidth, resize: chatListResize } = useChatListWidth();
+  const sidebarWidth = hideSidebar
+    ? "0px"
+    : showChats
+      ? `calc(${railRem}rem + ${chatListWidth}px)`
+      : `${railRem}rem`;
   // The Mac app has no browser toolbar, so it gets a title bar of its own. The
   // sidebar toggle moves there from the chat list and the logo.
   const [titlebar] = useState(isElectronShell);
@@ -555,6 +560,7 @@ export function RomeShellLayout() {
       }
     />
   );
+  const chatListResizer = <ChatListEdge resize={chatListResize} />;
   const searchDialog = <ChatSearchHost />;
   // Height floor, not just flow: routed pages are lazy() behind a null
   // Suspense fallback, so without it the page collapses to zero for the frame
@@ -623,8 +629,12 @@ export function RomeShellLayout() {
             className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden border-t border-border ${hideSidebar ? "" : "rounded-tl-12 border-l"}`}
           >
             {showChats ? (
-              <div className="flex w-64 min-w-0 shrink-0 flex-col border-r border-border">
+              <div
+                className="relative flex min-w-0 shrink-0 flex-col border-r border-border"
+                style={{ width: chatListWidth }}
+              >
                 {chatList}
+                {chatListResizer}
               </div>
             ) : null}
             {/* The collapsed chat list, shown over the page rather than beside
@@ -633,9 +643,11 @@ export function RomeShellLayout() {
               <div
                 ref={peekRef}
                 data-chat-peek
-                className="absolute inset-y-0 left-0 z-30 flex w-64 min-w-0 flex-col border-r border-border bg-background shadow-10"
+                className="absolute inset-y-0 left-0 z-30 flex min-w-0 flex-col border-r border-border bg-background shadow-10"
+                style={{ width: chatListWidth }}
               >
                 {peekList}
+                {chatListResizer}
               </div>
             ) : null}
             {/* A page sized to the screen gets what B leaves: the bar and B's
@@ -690,7 +702,13 @@ export function RomeShellLayout() {
                 centered tile by half of it as the list opens and closes. */}
             {rail}
             {showChats ? (
-              <div className="flex w-64 min-w-0 flex-col border-l border-border">{chatList}</div>
+              <div
+                className="relative flex min-w-0 flex-col border-l border-border"
+                style={{ width: chatListWidth }}
+              >
+                {chatList}
+                {chatListResizer}
+              </div>
             ) : null}
             {/* The collapsed chat list, shown over the page rather than beside
                 it, so a glance does not reflow the chat. */}
@@ -698,10 +716,11 @@ export function RomeShellLayout() {
               <div
                 ref={peekRef}
                 data-chat-peek
-                className="absolute inset-y-0 flex w-64 min-w-0 flex-col border-x border-border bg-background shadow-10"
-                style={{ left: `${railRem}rem` }}
+                className="absolute inset-y-0 flex min-w-0 flex-col border-x border-border bg-background shadow-10"
+                style={{ left: `${railRem}rem`, width: chatListWidth }}
               >
                 {peekList}
+                {chatListResizer}
               </div>
             ) : null}
           </aside>

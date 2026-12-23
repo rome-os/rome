@@ -1,11 +1,15 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { devicesRoutes } from "./devices.js";
-import { createNodeDevicesService } from "../../desktops/node-devices.js";
-import {
-  CallerConfigurationError,
-  DaemonVersionError,
-  DeviceActionError,
-} from "@rome-os/node-core/client";
+import type { Devices } from "../../devices/devices.js";
+import { createDevices } from "../../devices/index.js";
+import { createNodeDevicesService } from "../../devices/node-devices.js";
+import { createTestDb, type TestDb } from "../../test/db.js";
+import { startRomeNode, type TestRomeNode } from "../../test/rome-node.js";
+import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
+
+/** The routes that read the node service alone. */
+const routesOver = (nodeDevices: ReturnType<typeof createNodeDevicesService>) =>
+  devicesRoutes({ nodeDevices, devices: {} as Devices });
 
 it("returns device checks without credentials or caching at the HTTP edge", async () => {
   const nodeDevices = createNodeDevicesService(() => ({
@@ -23,7 +27,7 @@ it("returns device checks without credentials or caching at the HTTP edge", asyn
       token: "secret",
     }),
   }));
-  const response = await devicesRoutes({ nodeDevices }).request("/devices");
+  const response = await routesOver(nodeDevices).request("/devices");
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   const body = await response.text();
@@ -42,7 +46,7 @@ describe("device status failures", () => {
       removeDevice: rs.fn(),
       getDevicesStatus: async () => null,
     }));
-    const response = await devicesRoutes({ nodeDevices: service }).request("/devices");
+    const response = await routesOver(service).request("/devices");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ connection: "not_running", devices: [] });
     service.close();
@@ -109,7 +113,7 @@ describe("explicit device service startup", () => {
       }),
       start,
     );
-    const app = devicesRoutes({ nodeDevices: service });
+    const app = routesOver(service);
     await app.request("/devices");
     await app.request("/devices");
     expect(start).not.toHaveBeenCalled();
@@ -142,7 +146,7 @@ describe("explicit device service startup", () => {
       }),
       start,
     );
-    const response = await devicesRoutes({ nodeDevices: service }).request("/devices/start", {
+    const response = await routesOver(service).request("/devices/start", {
       method: "POST",
     });
     expect(response.status).toBe(status);
@@ -174,7 +178,7 @@ describe("device folder listing", () => {
       removeDevice: rs.fn(),
       run,
     }));
-    const app = devicesRoutes({ nodeDevices: service });
+    const app = routesOver(service);
     const response = await app.request("/devices/mac/files?path=%2FUsers%2Fray%2Fcode");
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -205,7 +209,7 @@ describe("device folder listing", () => {
         error: { code, message: "private detail" },
       }),
     }));
-    const response = await devicesRoutes({ nodeDevices: service }).request("/devices/mac/files");
+    const response = await routesOver(service).request("/devices/mac/files");
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ error });
     service.close();
@@ -258,7 +262,7 @@ describe("hidden entries", () => {
       { name: "code", type: "dir" },
       { name: ".zshrc", type: "file" },
     ]);
-    const app = devicesRoutes({ nodeDevices });
+    const app = routesOver(nodeDevices);
     const plain = await (await app.request("/devices/mac/files")).json();
     expect(plain.entries).toEqual([{ name: "code", type: "dir" }]);
     const all = await (await app.request("/devices/mac/files?includeHidden=1")).json();
@@ -295,7 +299,7 @@ describe("new device folder", () => {
       result: { path: "/Users/ray/code/notes" },
     }));
     const nodeDevices = serviceFor(run);
-    const response = await post(devicesRoutes({ nodeDevices }), {
+    const response = await post(routesOver(nodeDevices), {
       parent: "/Users/ray/code",
       name: "notes",
     });
@@ -318,7 +322,7 @@ describe("new device folder", () => {
   ])("refuses %j without contacting the device", async (body) => {
     const run = rs.fn();
     const nodeDevices = serviceFor(run);
-    const response = await post(devicesRoutes({ nodeDevices }), body);
+    const response = await post(routesOver(nodeDevices), body);
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "invalid_name" });
     expect(run).not.toHaveBeenCalled();
@@ -338,7 +342,7 @@ describe("new device folder", () => {
       ok: false as const,
       error: { code, message: "private detail" },
     }));
-    const response = await post(devicesRoutes({ nodeDevices }), { parent: "/a", name: "b" });
+    const response = await post(routesOver(nodeDevices), { parent: "/a", name: "b" });
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ error });
     nodeDevices.close();
@@ -361,10 +365,7 @@ describe("device list for the folder picker", () => {
         ],
       }),
     }));
-    const response = await devicesRoutes({ nodeDevices: service }).request("/devices/list");
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual({
+    expect(await service.listDevices()).toEqual({
       devices: [
         { id: "mac", name: "macbook", platform: "macos" },
         { id: "pc", name: "pc", platform: null },
@@ -374,7 +375,7 @@ describe("device list for the folder picker", () => {
     service.close();
   });
 
-  it("answers 503 when the caller cannot reach the list", async () => {
+  it("answers null when the caller cannot reach the list", async () => {
     const service = createNodeDevicesService(() => ({
       disconnect() {},
       getDevicesStatus: rs.fn(),
@@ -385,99 +386,97 @@ describe("device list for the folder picker", () => {
         throw new CallerConfigurationError("not_configured", "secret");
       },
     }));
-    const response = await devicesRoutes({ nodeDevices: service }).request("/devices/list");
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "unavailable" });
+    expect(await service.listDevices()).toBeNull();
     service.close();
   });
 });
 
-describe("device rename and remove", () => {
-  const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
-  const failure = (code: string) =>
-    new DeviceActionError({
-      type: "response",
-      ok: false,
-      error: { code, message: "private detail" },
-    });
-  function service(
-    overrides: Partial<Record<"renameDevice" | "removeDevice", () => Promise<void>>> = {},
-  ) {
-    const client = {
-      disconnect: rs.fn(),
-      getDevicesStatus: rs.fn(),
-      run: rs.fn(),
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(async (_deviceId: string, _name: string) => {}),
-      removeDevice: rs.fn(async (_deviceId: string) => {}),
-      ...overrides,
-    };
-    const nodeDevices = createNodeDevicesService(() => client);
-    return { client, nodeDevices, app: devicesRoutes({ nodeDevices }) };
-  }
+describe("device list, rename and remove", () => {
+  let node: TestRomeNode;
+  let testDb: TestDb;
+  let app: ReturnType<typeof devicesRoutes>;
+  let nodeDevices: ReturnType<typeof createNodeDevicesService>;
 
-  it("renames through the caller and answers 204", async () => {
-    const f = service();
-    const response = await f.app.request(`/devices/${id}`, {
+  beforeEach(async () => {
+    node = await startRomeNode();
+    testDb = createTestDb();
+    nodeDevices = createNodeDevicesService(node.createClient);
+    app = devicesRoutes({
+      nodeDevices,
+      devices: createDevices({
+        db: testDb.db,
+        turnOffSyncedData: () => {},
+        createClient: node.createClient,
+      }),
+    });
+  });
+  afterEach(async () => {
+    nodeDevices.close();
+    await node.close();
+    testDb.close();
+  });
+
+  const rename = (id: string, name: unknown) =>
+    app.request(`/devices/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Build server" }),
+      body: JSON.stringify({ name }),
     });
+  const remove = (id: string) => app.request(`/devices/${id}`, { method: "DELETE" });
+  const answerOf = async (response: Response) => [response.status, await response.json()];
+
+  it("lists each device's name and platform, also while Rome Cloud is down", async () => {
+    const phone = node.signIn({ name: "Ray's phone", platform: "ios", online: false });
+    const mac = node.signIn({ name: "Mac", platform: "macos" });
+    const devices = [
+      { id: phone.id, name: "Ray's phone", platform: "ios" },
+      { id: mac.id, name: "Mac", platform: "macos" },
+    ];
+    const response = await app.request("/devices/list");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await answerOf(response)).toEqual([200, { devices }]);
+    node.cloud = "down";
+    expect(await answerOf(await app.request("/devices/list"))).toEqual([200, { devices }]);
+  });
+
+  it("renames the device in Rome Cloud and answers 204", async () => {
+    const mac = node.signIn({ name: "Mac", platform: "macos", online: false });
+    const response = await rename(mac.id, "Build server");
     expect(response.status).toBe(204);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(f.client.renameDevice).toHaveBeenCalledWith(id, "Build server");
-    f.nodeDevices.close();
+    expect(node.devices.get(mac.id)?.name).toBe("Build server");
   });
 
-  it("refuses a rename without a string name before calling Cloud", async () => {
-    const f = service();
-    const response = await f.app.request(`/devices/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: 3 }),
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "invalid_device_name" });
-    expect(f.client.renameDevice).not.toHaveBeenCalled();
-    f.nodeDevices.close();
+  it("refuses a name that is no string, or that Rome Cloud does not take", async () => {
+    const mac = node.signIn({ name: "Mac" });
+    const refused = [400, { error: "invalid_device_name" }];
+    expect(await answerOf(await rename(mac.id, 3))).toEqual(refused);
+    expect(await answerOf(await rename(mac.id, "x".repeat(81)))).toEqual(refused);
+    expect(node.devices.get(mac.id)?.name).toBe("Mac");
   });
 
-  it("removes through the caller and answers 204", async () => {
-    const f = service();
-    const response = await f.app.request(`/devices/${id}`, { method: "DELETE" });
+  it("removes the device from Rome Cloud and answers 204", async () => {
+    const mac = node.signIn({ online: false });
+    const response = await remove(mac.id);
     expect(response.status).toBe(204);
-    expect(f.client.removeDevice).toHaveBeenCalledWith(id);
-    f.nodeDevices.close();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(node.devices.size).toBe(0);
   });
 
-  it.each([
-    ["device_not_found", 404, "device_not_found"],
-    ["invalid_device_name", 400, "invalid_device_name"],
-    ["cloud_unavailable", 503, "unavailable"],
-    ["invalid_device_session", 503, "unavailable"],
-  ] as const)("maps the Cloud error %s", async (code, status, error) => {
-    const f = service({
-      removeDevice: async () => {
-        throw failure(code);
-      },
-    });
-    const response = await f.app.request(`/devices/${id}`, { method: "DELETE" });
-    expect(response.status).toBe(status);
-    expect(await response.json()).toEqual({ error });
-    f.nodeDevices.close();
+  it("answers 404 for a device the account does not have", async () => {
+    const missing = [404, { error: "device_not_found" }];
+    const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    expect(await answerOf(await rename(id, "Mac"))).toEqual(missing);
+    expect(await answerOf(await remove(id))).toEqual(missing);
+    expect(await answerOf(await remove("not-an-id"))).toEqual(missing);
   });
 
-  it("recreates the client after an old daemon refuses the method", async () => {
-    const f = service({
-      renameDevice: async () => {
-        throw new DaemonVersionError();
-      },
-    });
-    expect(await f.nodeDevices.renameDevice(id, "Mac")).toEqual({
-      ok: false,
-      code: "unavailable",
-    });
-    expect(f.client.disconnect).toHaveBeenCalled();
-    f.nodeDevices.close();
+  it.each(["down", "signed out"] as const)("answers 503 while Rome Cloud is %s", async (cloud) => {
+    const mac = node.signIn();
+    node.cloud = cloud;
+    const unavailable = [503, { error: "unavailable" }];
+    expect(await answerOf(await rename(mac.id, "Mac"))).toEqual(unavailable);
+    expect(await answerOf(await remove(mac.id))).toEqual(unavailable);
+    expect(node.devices.size).toBe(1);
   });
 });

@@ -381,6 +381,17 @@ private let listJSON = #"""
         #expect(backend.taskListReads == 1)
     }
 
+    /// With no target its service is the title, and its line does not say it again.
+    @Test func aFollowWithNoTargetIsNamedByItsService() {
+        let follow = TaskListItem.Follow(source: "google", label: "Gmail", target: "", state: "active", digestTimes: [])
+        #expect(follow.title == "Gmail")
+        #expect(TaskListWords.follow(follow) == "")
+        #expect(TaskListConfirm(action: .unfollow, item: .follow(follow)).title == "Unfollow Gmail?")
+        var off = follow
+        off.state = "off"
+        #expect(TaskListWords.follow(off) == "Off")
+    }
+
     /// The confirms say what the web's do, with the row's own name.
     @Test func theConfirmsNameTheRow() throws {
         let list = try decoded()

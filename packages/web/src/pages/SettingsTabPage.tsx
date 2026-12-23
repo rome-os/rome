@@ -286,6 +286,7 @@ export default function SettingsPage() {
             <ConnectionsSection
               kinds={connections.kinds}
               connections={connections.connections}
+              addByUrl={connections.addByUrl}
               loading={connections.loading}
               error={connections.error}
               onRefresh={connections.refresh}

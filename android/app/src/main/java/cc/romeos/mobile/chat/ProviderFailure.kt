@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import cc.romeos.mobile.R
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ROME_CREDITS
+import cc.romeos.mobile.net.instantOf
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -49,11 +50,15 @@ data class ProviderFailurePart(
     val alternatives: List<String> = emptyList(),
     /** The model each alternative runs this chat on, by its wire name, so its button names it. */
     val alternativeModels: Map<String, String> = emptyMap(),
+    /** Their names, when the server sent them. */
+    val alternativeModelNames: Map<String, String> = emptyMap(),
     val chatId: String = "",
     /** Absent on cards written before it: read from the reason. */
     val card: Kind? = null,
     /** The model the turn needed, for `capacity` and `model_unavailable`. */
     val model: String? = null,
+    /** The model's name, when the server sent it. */
+    val modelName: String? = null,
     val replacement: Replacement? = null,
     /** "Use Rome credits": no AI account is logged in and a balance is left. */
     val credits: Boolean = false,
@@ -67,14 +72,14 @@ data class ProviderFailurePart(
     enum class Kind { Wait, Account, Model }
 
     /** Another model of the same provider, for a `model` card. */
-    data class Replacement(val selection: String, val model: String)
+    data class Replacement(val selection: String, val model: String, val modelName: String? = null)
 
     /** How a card or notice was settled: `switched`, `recovered` or `moved`. */
-    data class Resolution(val by: String, val provider: String? = null, val model: String? = null, val continued: Boolean? = null) {
+    data class Resolution(val by: String, val provider: String? = null, val model: String? = null, val continued: Boolean? = null, val modelName: String? = null) {
         companion object {
             fun of(value: JsonObject?): Resolution? {
                 val by = value?.str("by") ?: return null
-                return Resolution(by, value.str("provider"), value.str("model"), value.flag("continued"))
+                return Resolution(by, value.str("provider"), value.str("model"), value.flag("continued"), value.str("modelName"))
             }
         }
     }
@@ -91,7 +96,7 @@ data class ProviderFailurePart(
             val replacement = value.obj("replacement")?.let { r ->
                 val selection = r.str("selection") ?: return@let null
                 val model = r.str("model") ?: return@let null
-                Replacement(selection, model)
+                Replacement(selection, model, r.str("modelName"))
             }
             return ProviderFailurePart(
                 provider = provider,
@@ -99,10 +104,12 @@ data class ProviderFailurePart(
                 until = value.str("until"),
                 continues = value.bool("continues"),
                 alternatives = value.arr("alternatives").strings(),
-                alternativeModels = value.obj("alternativeModels")?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty(),
+                alternativeModels = value.obj("alternativeModels").stringMap(),
+                alternativeModelNames = value.obj("alternativeModelNames").stringMap(),
                 chatId = value.str("chatId").orEmpty(),
                 card = kindOf(value.str("card")),
                 model = value.str("model"),
+                modelName = value.str("modelName"),
                 replacement = replacement,
                 credits = value.bool("credits"),
                 detail = value.str("detail"),
@@ -195,7 +202,7 @@ sealed interface FailureAction {
 
     /** The button's title: a switch to another account names the model it runs this chat on, when the card says. */
     fun title(part: ProviderFailurePart): Words {
-        if (this is SwitchTo) part.alternativeModels[provider]?.let { return Words(R.string.failure_switch_to_model, Words.Arg.Provider(provider), Words.Arg.Text(ModelNames.display(it))) }
+        if (this is SwitchTo) part.alternativeModels[provider]?.let { return Words(R.string.failure_switch_to_model, Words.Arg.Provider(provider), Words.Arg.Text(ModelNames.display(it, part.alternativeModelNames[provider]))) }
         return title
     }
 
@@ -207,7 +214,7 @@ sealed interface FailureAction {
             is SwitchTo -> Words(R.string.failure_switch_to, Words.Arg.Provider(provider))
             is SwitchAndMakeDefault -> Words(R.string.failure_switch_all)
             UseCredits -> Words(R.string.failure_use_credits)
-            is SwitchModel -> Words(R.string.failure_switch_to, Words.Arg.Text(ModelNames.display(replacement.model)))
+            is SwitchModel -> Words(R.string.failure_switch_to, Words.Arg.Text(ModelNames.display(replacement.model, replacement.modelName)))
         }
 
     companion object {
@@ -248,7 +255,7 @@ object FailureCopy {
         else -> ProviderFailurePart.Kind.Account
     }
 
-    fun instant(text: String?): Instant? = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    fun instant(text: String?): Instant? = instantOf(text)
 
     /** When a limit ends: today, tomorrow or a later date. */
     enum class Day { Today, Tomorrow, Date }
@@ -283,11 +290,11 @@ object FailureCopy {
         return when (part.reason) {
             "quota" -> Words(R.string.failure_quota_used_up, provider)
             "temporary" -> Words(R.string.failure_unavailable_for_now, provider)
-            "capacity" -> Words(R.string.failure_unavailable_for_now, part.model?.let { Words.Arg.Text(ModelNames.display(it)) } ?: provider)
+            "capacity" -> Words(R.string.failure_unavailable_for_now, part.model?.let { Words.Arg.Text(ModelNames.display(it, part.modelName)) } ?: provider)
             else -> if (part.kind == ProviderFailurePart.Kind.Wait) {
                 Words(R.string.failure_unavailable_for_now, provider)
             } else {
-                text(part.provider, part.reason, part.until, part.continues, part.card, part.model, now, zone)
+                text(part.provider, part.reason, part.until, part.continues, part.card, part.model, now, zone, part.modelName)
             }
         }
     }
@@ -302,9 +309,10 @@ object FailureCopy {
         model: String?,
         now: Instant = Instant.now(),
         zone: ZoneId = ZoneId.systemDefault(),
+        sentName: String? = null,
     ): Words {
         val name = Words.Arg.Provider(provider)
-        val modelName = model?.let { Words.Arg.Text(ModelNames.display(it)) } ?: name
+        val modelName = model?.let { Words.Arg.Text(ModelNames.display(it, sentName)) } ?: name
         return when (reason) {
             "quota" -> {
                 val at = instant(until) ?: return Words(R.string.failure_limit_once_resets, name)
@@ -332,7 +340,7 @@ object FailureCopy {
 
     /** The one line a settled card or notice reads as. */
     fun resolved(resolution: ProviderFailurePart.Resolution): Words {
-        val target = resolution.model?.let { Words.Arg.Text(ModelNames.display(it)) } ?: resolution.provider?.let(Words.Arg::Provider)
+        val target = resolution.model?.let { Words.Arg.Text(ModelNames.display(it, resolution.modelName)) } ?: resolution.provider?.let(Words.Arg::Provider)
         val ran = resolution.continued != false
         if (resolution.by == "switched" && target != null) {
             return Words(if (ran) R.string.failure_switched_continued else R.string.switch_to, target)
@@ -354,7 +362,7 @@ data class PinnedHint(val text: Words) {
         fun of(session: ChatSession?): PinnedHint? {
             if (session?.followsDefault != false) return null
             val pin = session.pinnedModel
-            val model = pin?.model?.let(ModelNames::display)?.takeIf { it.isNotEmpty() }
+            val model = pin?.model?.let { ModelNames.display(it, pin.modelName) }?.takeIf { it.isNotEmpty() }
             if (pin?.by == "owner") {
                 val name = model?.let(Words.Arg::Text) ?: Words.Arg.Provider(pin.providerId)
                 return PinnedHint(Words(R.string.pinned_you_picked, name))
@@ -370,7 +378,7 @@ data class PinnedHint(val text: Words) {
             val pin = session?.pinnedModel
             val to = Words.Arg.Provider(defaultProvider)
             if (pin?.by == "owner") {
-                val name = pin.model?.let(ModelNames::display)?.takeIf { it.isNotEmpty() }?.let(Words.Arg::Text) ?: Words.Arg.Provider(pin.providerId)
+                val name = pin.model?.let { ModelNames.display(it, pin.modelName) }?.takeIf { it.isNotEmpty() }?.let(Words.Arg::Text) ?: Words.Arg.Provider(pin.providerId)
                 return Words(R.string.pinned_confirm_stops, name, to)
             }
             val from = pin?.let { Words.Arg.Provider(it.providerId) } ?: to
@@ -378,6 +386,9 @@ data class PinnedHint(val text: Words) {
         }
     }
 }
+
+private fun JsonObject?.stringMap(): Map<String, String> =
+    this?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty()
 
 private fun JsonArray?.strings(): List<String> = this?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
 

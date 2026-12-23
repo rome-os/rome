@@ -19,14 +19,20 @@ final class ThreadFocusUITests: XCTestCase {
         app.launch()
         let quotes = app.buttons.matching(identifier: "reply-quote")
         var quote: XCUIElement?
-        for _ in 0..<8 {
-            // XCTest can fail to compute a hit point for a retained offscreen row.
+        let window = app.windows.firstMatch
+        for _ in 0..<20 {
+            // Between the notification offer and the message field: XCTest calls
+            // a quote under the offer tappable too, and can fail to compute a hit
+            // point for a retained offscreen row.
             quote = quotes.allElementsBoundByIndex.first { button in
                 let frame = button.frame
-                return !frame.isEmpty && frame.minY > 150 && frame.maxY < 650 && button.isHittable
+                return !frame.isEmpty && frame.minY > 330 && frame.maxY < 650 && button.isHittable
             }
             if quote != nil { break }
-            app.swipeDown()
+            // Short drags that stop where they end: a swipe or a longer drag can
+            // step over the 320 points a quote is taken in.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), withVelocity: .default, thenHoldForDuration: 0.3)
         }
         guard let quote else { XCTFail("No visible demo quote"); return }
         keep("reply-chain-before")
@@ -39,7 +45,12 @@ final class ThreadFocusUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Cancel reply"].exists)
         XCTAssertFalse(app.buttons["transcript-back-to-bottom"].exists)
         keep("reply-chain-open")
-        XCTAssertFalse(app.buttons.matching(identifier: "reply-quote").allElementsBoundByIndex.contains { $0.isHittable })
+        XCTAssertTrue(focused.staticTexts.allElementsBoundByIndex.contains { app.canTap($0) })
+        // XCTest still lists a list hidden from VoiceOver, but cannot hit it.
+        // This catches a chat left reachable on iOS 27 only: on iOS 26 XCTest
+        // cannot hit the chat under the chain either way.
+        XCTAssertFalse(app.collectionViews["transcript"].isHittable, "VoiceOver cannot reach the chat behind the chain")
+        XCTAssertFalse(app.buttons.matching(identifier: "reply-quote").allElementsBoundByIndex.contains { app.canTap($0) })
         close.tap()
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
         waitForExpectations(timeout: 5)

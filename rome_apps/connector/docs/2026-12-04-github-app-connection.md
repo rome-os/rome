@@ -26,25 +26,12 @@ for the OAuth app, again after every renewal. `gh`, `git` and
 ([Authenticating on behalf of a user](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user))
 
 Events come through the app's own webhook, not a repository webhook, so a
-follow needs no admin access. A follow, a `defer` on a repository, and
-`connector_github_subscribe` with `repo` call `core:github_app_watch`, which
-asks Rome Cloud's GitHub gateway to pass that repository's events to this
-Rome's relay mailbox. The gateway first checks, with the guardian's token, that
-an installation of the app holds the repository. Each event arrives signed with
-this app's `githubWebhookSecret`, as a repository webhook's delivery would, so
-the `/webhook` handler is unchanged. While GitHub is connected through the
-OAuth app, `core:github_app_watch` answers `github_app_not_connected` and the
-repository webhook path runs as before. An organization-wide `defer` always
-uses an organization webhook.
+follow needs no admin access. [GitHub watch](../../../docs/architecture/github-watch.md)
+says how Rome follows a repository and keeps the follow, and what it does while
+GitHub is connected through the OAuth app. A person who loses access to a
+repository stops receiving its events within a day.
 ([Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries),
 [Installations](https://docs.github.com/en/rest/apps/installations))
-
-The gateway keeps a follow for a day. Core keeps every repository it started
-through the app, whichever path asked (a follow, a subscription or a wait),
-and sends them again a minute after boot and every six hours, until an
-unsubscribe stops one. So, like a repository webhook, a subscription made once
-keeps working, and a person who loses access to a repository stops receiving
-its events within a day.
 
 Switching an instance from the OAuth app to the GitHub App leaves any
 repository webhook Rome registered before in place, and the GitHub App token

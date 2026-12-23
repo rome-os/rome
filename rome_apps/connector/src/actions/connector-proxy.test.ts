@@ -34,10 +34,7 @@ beforeEach(() => {
     }
     return {
       status: "error",
-      error:
-        name === "core:notion_call"
-          ? "notion_not_connected: No Rome-managed Notion connection."
-          : "gmail_not_connected: No Google connection.",
+      error: "gmail_not_connected: No Google connection.",
     };
   });
 });
@@ -127,10 +124,10 @@ describe("connector_proxy response mapping", () => {
       received = args;
       return { status: 200, data: {}, headers: {} };
     });
-    // Notion is Composio-managed (not Rome-managed), so the call goes through the
-    // Composio proxy with Rome filling in api.notion.com.
-    await run({ toolkit: "notion", path: "/v1/users/me", method: "GET" });
-    expect(received?.endpoint).toBe("https://api.notion.com/v1/users/me");
+    // Stripe is Composio-managed (not Rome-managed), so the call goes through the
+    // Composio proxy with Rome filling in api.stripe.com.
+    await run({ toolkit: "stripe", path: "/v1/balance", method: "GET" });
+    expect(received?.endpoint).toBe("https://api.stripe.com/v1/balance");
   });
 
   it("uses an explicit host override to reach a provider's non-default host", async () => {
@@ -238,7 +235,7 @@ describe("connector_proxy response mapping", () => {
   it("hands a GitHub call to core, and answers as before", async () => {
     runAction.mockResolvedValueOnce({
       status: "ok",
-      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" }, connectionId: "c1" },
+      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" } },
     });
     const result = await run({
       toolkit: "github",
@@ -246,7 +243,7 @@ describe("connector_proxy response mapping", () => {
       method: "GET",
       query: { page: 2 },
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_github", {
+    expect(runAction).toHaveBeenCalledWith("github:call", {
       path: "/user",
       method: "GET",
       host: "api.github.com",
@@ -287,16 +284,6 @@ describe("connector_proxy response mapping", () => {
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
     expect(result.error).toMatch(/Refusing to proxy/);
     expect(runAction).not.toHaveBeenCalled();
-  });
-
-  it("routes Slack with no Slack app connected to Settings, not connector_connect", async () => {
-    // Slack goes through Rome's own Slack app, never Composio, so the agent is
-    // pointed at Settings → Connections, never asked to run connector_connect.
-    const result = await run({ toolkit: "slack", path: "/api/auth.test", method: "POST" });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/settings/i);
-    expect(result.error).not.toMatch(/connector_connect/);
   });
 
   it("refuses an off-provider host for Slack before asking the Slack app", async () => {
@@ -342,23 +329,18 @@ describe("Shopify through core", () => {
     body: { query: "{ shop { name } }" },
   };
 
-  it("hands the call to core and returns its reply in the proxy's shape", async () => {
+  it("hands the call to the connected store's tool and returns its reply", async () => {
     const reply = { status: 200, data: { data: { shop: { name: "Acme" } } }, headers: { a: "b" } };
-    runAction.mockResolvedValueOnce({
-      status: "ok",
-      data: { ...reply, connectionId: "shopify-1" },
-    });
-    expect(await run({ ...input, host: "acme.myshopify.com", query: { a: 1 } })).toEqual({
+    runAction.mockResolvedValueOnce({ status: "ok", data: reply });
+    expect(await run({ ...input, host: "https://ACME.myshopify.com/", query: { a: 1 } })).toEqual({
       status: "ok",
       data: reply,
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_shopify", {
-      path: input.path,
-      method: "POST",
-      body: input.body,
-      host: "acme.myshopify.com",
-      query: { a: 1 },
-    });
+    expect(runAction).toHaveBeenCalledWith(
+      "shopify:call",
+      { path: input.path, method: "POST", body: input.body, query: { a: 1 } },
+      { account: "acme.myshopify.com" },
+    );
     expect(composioProxy).not.toHaveBeenCalled();
   });
 
@@ -375,21 +357,20 @@ describe("Rome-managed Gmail routing", () => {
   it("uses Core without Composio sign-in or sharing the Google credential", async () => {
     const managed = {
       status: "ok",
-      data: { status: 200, data: { messages: [] }, connectionId: "google-1" },
+      data: { status: 200, data: { messages: [] } },
     };
     runAction.mockResolvedValueOnce(managed);
     expect(await run(input)).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:gmail_read", {
+    expect(runAction).toHaveBeenCalledWith("gmail:read", {
       path: input.path,
       method: "GET",
-      host: "gmail.googleapis.com",
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
-  it("passes mutations and endpoint overrides to Core's fail-closed gate, never to Composio while connected", async () => {
+  it("passes mutations to Core's fail-closed gate, never to Composio while connected", async () => {
     runAction.mockResolvedValue({
       status: "error",
-      error: "Only Gmail reads are allowed. Send with core:gmail_send.",
+      error: "must be GET: this tool only reads.",
     });
     expect(
       await run({
@@ -400,7 +381,7 @@ describe("Rome-managed Gmail routing", () => {
       }),
     ).toMatchObject({ status: "error" });
     expect(runAction).toHaveBeenCalledWith(
-      "core:gmail_read",
+      "gmail:read",
       expect.objectContaining({
         method: "POST",
         body: { raw: "mime" },
@@ -408,6 +389,13 @@ describe("Rome-managed Gmail routing", () => {
       }),
     );
     expect(composioProxy).not.toHaveBeenCalled();
+  });
+  it("refuses another Google host before Core is asked", async () => {
+    expect(await run({ ...input, host: "storage.googleapis.com" })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("not storage.googleapis.com"),
+    });
+    expect(runAction).not.toHaveBeenCalled();
   });
   it("does not silently switch mailboxes on a broken Google grant", async () => {
     runAction.mockResolvedValueOnce({ status: "error", error: "Gmail connection unavailable." });
@@ -428,14 +416,13 @@ describe("Rome-managed Outlook routing", () => {
   it("uses Core without Composio sign-in or sharing the Outlook credential", async () => {
     const managed = {
       status: "ok",
-      data: { status: 200, data: { value: [] }, connectionId: "microsoft-1" },
+      data: { status: 200, data: { value: [] } },
     };
     runAction.mockResolvedValueOnce(managed);
     expect(await run(input)).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:outlook_read", {
+    expect(runAction).toHaveBeenCalledWith("outlook:read", {
       path: input.path,
       method: "GET",
-      host: "graph.microsoft.com",
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -464,10 +451,7 @@ describe("Rome-managed Outlook routing", () => {
     ]) {
       runAction.mockClear();
       await run({ ...input, path });
-      expect(runAction).toHaveBeenCalledWith(
-        "core:outlook_read",
-        expect.objectContaining({ path }),
-      );
+      expect(runAction).toHaveBeenCalledWith("outlook:read", expect.objectContaining({ path }));
     }
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -477,8 +461,17 @@ describe("Rome-managed Outlook routing", () => {
       expect(result).toMatchObject({ status: "error" });
       expect((result as { error: string }).error).toContain("mail only");
     }
-    expect(runAction).not.toHaveBeenCalledWith("core:outlook_read", expect.anything());
+    expect(runAction).not.toHaveBeenCalled();
     expect(composioProxy).not.toHaveBeenCalled();
+  });
+  it("refuses another host in place of leaving it out", async () => {
+    for (const host of ["graph.microsoft.com:8443", "foo.graph.microsoft.com"]) {
+      expect(await run({ ...input, host })).toMatchObject({
+        status: "error",
+        error: expect.stringContaining(`not ${host}`),
+      });
+    }
+    expect(runAction).not.toHaveBeenCalled();
   });
   it("answers core's not-connected reply without reaching Composio", async () => {
     const notConnected = {
@@ -491,10 +484,10 @@ describe("Rome-managed Outlook routing", () => {
   });
 });
 
-describe("Rome-managed Notion routing", () => {
+describe("Notion routing", () => {
   const PAGE = "0123456789abcdef0123456789abcdef";
   it("uses core without Composio, keeps the version header's name and drops Content-Type", async () => {
-    const managed = { status: "ok", data: { status: 200, data: {}, connectionId: "notion-1" } };
+    const managed = { status: "ok", data: { status: 200, data: {} } };
     runAction.mockResolvedValueOnce(managed);
     expect(
       await run({
@@ -505,10 +498,9 @@ describe("Rome-managed Notion routing", () => {
         headers: { "notion-version": "2022-06-28", "Content-Type": "application/json" },
       }),
     ).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:notion_call", {
+    expect(runAction).toHaveBeenCalledWith("notion:call", {
       path: `/v1/blocks/${PAGE}/children`,
       method: "GET",
-      host: "api.notion.com",
       query: { page_size: "50", start_cursor: "c1" },
       headers: { "Notion-Version": "2022-06-28" },
     });
@@ -530,7 +522,7 @@ describe("Rome-managed Notion routing", () => {
   it("does not switch to Composio on a broken grant or an approval-gated call", async () => {
     for (const error of [
       "notion_connection_broken: The Notion connection is unavailable.",
-      "notion_approval_required: Use core:notion_write.",
+      "notion_approval_required: Use notion:write.",
     ]) {
       runAction.mockResolvedValueOnce({ status: "error", error });
       expect(
@@ -540,12 +532,14 @@ describe("Rome-managed Notion routing", () => {
     expect(composioProxy).not.toHaveBeenCalled();
   });
 
-  it("keeps the Composio path when no Rome-managed Notion connection exists", async () => {
-    composioProxy.mockResolvedValueOnce({ status: 200, data: { results: [] }, headers: {} });
-    expect(await run({ toolkit: "notion", path: "/v1/search", method: "POST" })).toMatchObject({
-      status: "ok",
+  it("answers how to connect Notion, never through Composio, when it is not connected", async () => {
+    const error =
+      'notion_not_connected: connection_required {"kind":"notion","service":"Notion","state":"not_connected","connect":"connect_service"} Notion is not connected.';
+    runAction.mockResolvedValueOnce({ status: "error", error });
+    expect(await run({ toolkit: "notion", path: "/v1/search", method: "POST", body: {} })).toEqual({
+      status: "error",
+      error,
     });
-    expect(runAction).toHaveBeenCalledWith("core:notion_call", expect.anything());
-    expect(composioProxy).toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 });

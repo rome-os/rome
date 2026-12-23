@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Amended by**: [A connection's Act and Watch live in core, with its Talk](act-and-watch-live-in-core.md), which moves the provider from the connector app into core's Connections
+- **Amended by**: [A connection's Act and Watch live in core, with its Talk](act-and-watch-live-in-core.md), which moves the watch from the connector app into core's Connections and ends the watch provider
 - **Architecture**: [Concierge following](../architecture/concierge-following.md)
 
 ## Context

@@ -6,6 +6,8 @@ import {
   type ConciergeDeps,
   ChatSettingsError,
 } from "../../concierge/service.js";
+import type { ConciergeChatSettings } from "@rome/api-types/concierge";
+import { chatMemoryPath } from "../../concierge/chat-memory.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { WebChatRepository } from "../../webchat/repository.js";
@@ -22,6 +24,11 @@ import type { ApiDeps } from "../deps.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { CONCIERGE_UNREAD_CAP, conciergeRoutes } from "./concierge.js";
 import { entryStep } from "../../test/entry-step.js";
+import { ChatRepository } from "../../chats/storage/chat-repository.js";
+import { MessageRepository } from "../../chats/storage/message-repository.js";
+import { directMessageKey } from "../../connections/chat-ids.js";
+import { directMessageNames } from "../../chats/accounts/direct-message-names.js";
+import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
 
 const guardian = { headers: { Cookie: `${COOKIE_NAME}=${createSession("guardian-1")}` } };
 const visitorCookie = (accountId: string, email: string) => ({
@@ -154,7 +161,7 @@ describe("/concierge/connectors", () => {
         watch: null,
       },
     ],
-    rules: { digestTimes: ["09:00", "18:00"], quietHours: null },
+    rules: { quietHours: null },
   };
 
   const app = () => {
@@ -358,6 +365,16 @@ describe("/concierge/chats", () => {
       settingsRepo: { get: async () => null },
       webchatRepo,
       tasks: { repo: { listForConciergeChat: async () => [] } },
+      owners: {
+        profileOf: async (owner: string) =>
+          owner === "visitor:acct-bob"
+            ? {
+                role: "visitor",
+                email: "bob@example.com",
+                avatarUrl: "https://pics.example.com/bob",
+              }
+            : { role: "visitor" },
+      },
     } as unknown as ConciergeDeps);
     rs.useFakeTimers();
     rs.setSystemTime(Date.now() + 2_000);
@@ -407,7 +424,13 @@ describe("/concierge/chats", () => {
     const listed = (await (
       await routes.request("/concierge/chats?scope=all", guardian)
     ).json()) as {
-      chats: { id: string; unread: number; pinnedAt: string | null; owner?: string }[];
+      chats: {
+        id: string;
+        unread: number;
+        pinnedAt: string | null;
+        owner?: string;
+        ownerAvatarUrl?: string;
+      }[];
       unreadTotal: number;
     };
     expect(listed.unreadTotal).toBe(1);
@@ -424,6 +447,12 @@ describe("/concierge/chats", () => {
     const adminListed = (await (
       await routes.request("/concierge/chats?scope=all", ann)
     ).json()) as typeof listed;
+    // A picture comes only with another owner who has one.
+    expect(
+      adminListed.chats.flatMap((chat) =>
+        chat.ownerAvatarUrl ? [[chat.id, chat.owner, chat.ownerAvatarUrl]] : [],
+      ),
+    ).toEqual([["visitor:acct-bob-topic", "bob@example.com", "https://pics.example.com/bob"]]);
     expect(adminListed.unreadTotal).toBe(1);
     expect(adminListed.chats.find((chat) => chat.id === "visitor:acct-ann-topic")).toMatchObject({
       unread: 1,
@@ -446,6 +475,72 @@ describe("/concierge/chats", () => {
       ).status,
     ).toBe(403);
     expect((await routes.request("/concierge/chats?scope=invalid", guardian)).status).toBe(400);
+  });
+
+  it("moves a pinned chat among its owner's own pins, in every list after", async () => {
+    const { mainChatIdOf } = await import("../../concierge/main-chat.js");
+    const chats = [
+      ["guardian", mainChatIdOf("guardian")],
+      ["guardian", "one"],
+      ["guardian", "two"],
+      ["guardian", "three"],
+      ["guardian", "loose"],
+      ["visitor:acct-ann", "ann-pin"],
+    ] as const;
+    for (const [ownerKey, id] of chats) {
+      await webchatRepo.createSession(
+        id,
+        id,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "core:concierge",
+        "webchat",
+        null,
+        { ownerKey },
+      );
+    }
+    // Two pinned in the same second, which their times alone cannot order.
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
+    await webchatRepo.pinSession("one", { now: at(9) });
+    await webchatRepo.pinSession("two", { now: at(5) });
+    await webchatRepo.pinSession("three", { now: at(5) });
+    await webchatRepo.pinSession("ann-pin", { now: at(7) });
+    const service = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo,
+      tasks: { repo: { listForConciergeChat: async () => [] } },
+    } as unknown as ConciergeDeps);
+    const routes = mount(testDb, service, webchatRepo);
+    const pins = async () => {
+      const response = await routes.request("/concierge/chats", guardian);
+      const body = (await response.json()) as { chats: { id: string; pinnedAt: string | null }[] };
+      return body.chats.filter((chat) => chat.pinnedAt).map((chat) => chat.id);
+    };
+    const move = async (id: string, direction: unknown) =>
+      (
+        await routes.request(`/concierge/chats/${id}/move-pin`, {
+          method: "POST",
+          headers: { ...guardian.headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ direction }),
+        })
+      ).status;
+    const [first, second, third] = await pins();
+    expect(first).toBe("one");
+    expect(await move(third, "up")).toBe(204);
+    expect(await pins()).toEqual([first, third, second]);
+    expect(await move(first, "down")).toBe(204);
+    expect(await pins()).toEqual([third, first, second]);
+    expect(await move(third, "up")).toBe(204);
+    expect(await pins()).toEqual([third, first, second]);
+    // A chat not pinned, another owner's pin, and a direction there is not.
+    expect(await move("loose", "up")).toBe(404);
+    expect(await move("ann-pin", "up")).toBe(404);
+    expect(await move("two", "sideways")).toBe(400);
+    // The next chat pinned still goes on top.
+    await webchatRepo.pinSession("loose");
+    expect(await pins()).toEqual(["loose", third, first, second]);
   });
 
   it("starts a topic chat by name, and refuses one with no name", async () => {
@@ -634,8 +729,7 @@ describe("/concierge/chats/:chatId/settings", () => {
           ? {
               name: chats[id].name,
               workingFolders: [{ kind: "project", path: "rome" }],
-              notes: "Discuss first.",
-              decisions: [],
+              memory: { path: `memory/chats/${id}.md`, content: memory },
               main: chats[id].main,
               archived: chats[id].archived,
             }
@@ -643,24 +737,22 @@ describe("/concierge/chats/:chatId/settings", () => {
       updateChatSettings: async (id: string, owner: string, update: unknown) => {
         updates.push([id, owner, update]);
         if (id === "archived") throw new ChatSettingsError("archived", "archived");
-        const { workingFolders, name, expectedNotes } = update as {
-          workingFolders?: unknown;
-          name?: unknown;
-          expectedNotes?: unknown;
-        };
+        const { workingFolders, name } = update as { workingFolders?: unknown; name?: unknown };
         if (chats[id]?.main && name !== undefined) {
           throw new ChatSettingsError("The main chat keeps its name", "invalid");
-        }
-        if (expectedNotes !== undefined && expectedNotes !== "Discuss first.") {
-          throw new ChatSettingsError("The instructions changed", "conflict");
         }
         if (Array.isArray(workingFolders) && workingFolders.length > 1) {
           throw new ChatSettingsError("workingFolders[1]: the device is offline", "invalid");
         }
-        return { name: chats[id]?.name ?? "", workingFolders: workingFolders ?? [] };
+        return {
+          name: chats[id]?.name ?? "",
+          workingFolders: workingFolders ?? [],
+          memory: { path: `memory/chats/${id}.md`, content: memory },
+        };
       },
     }) as unknown as ConciergeService;
   const app = () => mount(testDb, service(), new ChatsWebChatRepository(testDb.db));
+  let memory = "";
   const patch = (id: string, body: unknown, who: object = guardian) =>
     app().request(`/concierge/chats/${id}/settings`, {
       method: "PATCH",
@@ -670,10 +762,11 @@ describe("/concierge/chats/:chatId/settings", () => {
   beforeEach(() => {
     testDb = createTestDb();
     updates.length = 0;
+    memory = "- Discuss first.";
   });
   afterEach(() => testDb.close());
 
-  it("answers a Concierge chat's name, working folders and instructions, the main chat's included, and 404 for any other chat", async () => {
+  it("answers a Concierge chat's name, working folders and memory, the main chat's included, and 404 for any other chat", async () => {
     for (const [id, name] of [
       ["topic-1", "Rome"],
       ["concierge", "Main chat"],
@@ -682,10 +775,12 @@ describe("/concierge/chats/:chatId/settings", () => {
       await expect(res.json()).resolves.toEqual({
         name,
         workingFolders: [{ kind: "project", path: "rome" }],
-        notes: "Discuss first.",
-        decisions: [],
+        memory: { path: `memory/chats/${id}.md`, content: "- Discuss first." },
         canEdit: true,
-        canChangeInstructions: true,
+        // What older app builds read: the file as notes they may not change.
+        notes: "- Discuss first.",
+        decisions: [],
+        canChangeInstructions: false,
         // The main chat keeps its name.
         ...(id === "concierge" ? { fixedName: true } : {}),
       });
@@ -697,7 +792,6 @@ describe("/concierge/chats/:chatId/settings", () => {
     const res = await app().request("/concierge/chats/concierge/settings", ann);
     await expect(res.json()).resolves.toMatchObject({
       canEdit: true,
-      canChangeInstructions: true,
       owner: "Eric",
     });
     const changed = await patch("topic-1", { workingFolders: [] }, ann);
@@ -717,13 +811,8 @@ describe("/concierge/chats/:chatId/settings", () => {
         name: undefined,
         workingFolders: [{ kind: "project", path: "rome" }],
         expectedWorkingFolders: undefined,
-        notes: undefined,
-        expectedNotes: undefined,
-        removeDecisions: undefined,
       },
     ]);
-    await patch("topic-1", { notes: "Tell me less.", removeDecisions: ["d1"] });
-    expect(updates[1][2]).toMatchObject({ notes: "Tell me less.", removeDecisions: ["d1"] });
     const refused = await patch("topic-1", { workingFolders: [{}, {}] });
     expect(refused.status).toBe(400);
     await expect(refused.json()).resolves.toEqual({
@@ -735,8 +824,8 @@ describe("/concierge/chats/:chatId/settings", () => {
     expect((await patch("topic-1", [1])).status).toBe(400);
   });
 
-  it("changes the main chat's folders and instructions, and refuses a new name", async () => {
-    const ok = await patch("concierge", { workingFolders: [], notes: "Tell me less." });
+  it("changes the main chat's folders, and refuses a new name", async () => {
+    const ok = await patch("concierge", { workingFolders: [] });
     expect(ok.status).toBe(200);
     await expect(ok.json()).resolves.toMatchObject({ name: "Main chat", workingFolders: [] });
     const renamed = await patch("concierge", { name: "Home" });
@@ -747,13 +836,28 @@ describe("/concierge/chats/:chatId/settings", () => {
     });
   });
 
-  it("answers 409 for notes that changed since they were read", async () => {
-    const stale = await patch("topic-1", { notes: "Tell me less.", expectedNotes: "" });
-    expect(stale.status).toBe(409);
-    await expect(stale.json()).resolves.toMatchObject({ code: "conflict" });
-    expect(
-      (await patch("topic-1", { notes: "Tell me less.", expectedNotes: "Discuss first." })).status,
-    ).toBe(200);
+  it("tells an older app that its instructions were not saved, and saves the rest without them", async () => {
+    for (const body of [
+      { name: "Trips", notes: "Tell me less.", expectedNotes: "- Discuss first." },
+      { removeDecisions: ["d1"] },
+    ]) {
+      const refused = await patch("topic-1", body);
+      expect(refused.status).toBe(400);
+      await expect(refused.json()).resolves.toMatchObject({
+        error: expect.stringContaining("Nothing was saved"),
+        code: "memory_file",
+      });
+    }
+    expect(updates).toEqual([]);
+    expect((await patch("topic-1", { name: "Trips" })).status).toBe(200);
+  });
+
+  it("cuts the notes older apps read, which refuse to save anything over 2,000 characters", async () => {
+    memory = "a".repeat(2_500);
+    const res = await app().request("/concierge/chats/topic-1/settings", guardian);
+    const settings = (await res.json()) as ConciergeChatSettings;
+    expect(settings.memory?.content).toHaveLength(2_500);
+    expect(settings.notes).toHaveLength(2_000);
   });
 
   it("lets no loopback caller, such as an agent's shell, edit them", async () => {
@@ -776,7 +880,7 @@ describe("/concierge/chats/:chatId/settings", () => {
     await expect((await asLoopback()).json()).resolves.toMatchObject({ canEdit: false });
     const refused = await asLoopback({
       method: "PATCH",
-      body: JSON.stringify({ notes: "Just do it." }),
+      body: JSON.stringify({ workingFolders: [] }),
       headers: { "Content-Type": "application/json" },
     });
     expect(refused.status).toBe(403);
@@ -785,18 +889,12 @@ describe("/concierge/chats/:chatId/settings", () => {
 
   it("changes every setting for another member, as the chat's owner", async () => {
     for (const id of ["topic-1", "concierge"]) {
-      for (const body of [
-        { notes: "Just do it." },
-        { removeDecisions: ["d1"] },
-        { workingFolders: [] },
-      ]) {
-        const changed = await patch(id, body, ann);
-        expect(changed.status).toBe(200);
-        expect(updates.at(-1)).toEqual([id, "guardian", expect.objectContaining(body)]);
-      }
+      const body = { workingFolders: [] };
+      expect((await patch(id, body, ann)).status).toBe(200);
+      expect(updates.at(-1)).toEqual([id, "guardian", expect.objectContaining(body)]);
     }
     expect((await patch("topic-1", { name: "Mine" }, ann)).status).toBe(200);
-    expect(updates).toHaveLength(7);
+    expect(updates).toHaveLength(3);
   });
 });
 
@@ -985,6 +1083,71 @@ describe("chats on connections", () => {
     ).toMatchObject({ owner: "visitor:acct-ann" });
   });
 
+  it("names a direct message by the person it is with, everywhere the chat is named", async () => {
+    const chatsRepo = new ChatRepository(testDb.db);
+    const lines = new MessageRepository(testDb.db);
+    const open = async (
+      threadId: string,
+      other: string,
+      said: [account: string, name: string][],
+    ) => {
+      const { ref } = chatsRepo.start(directMessageKey("discord", "bot", other), "dm", null);
+      const { id } = await webchatRepo.ensureChannelChat({
+        channel: "discord_app",
+        threadId,
+        threadType: "private",
+        agentName: "main",
+        speaker: { chat: ref, accountId: "bot", at: new Date(1000) },
+      });
+      ranConcierge(id, `discord_app:${threadId}`);
+      said.forEach(([account, name], i) => {
+        lines.record({
+          direction: "toRome",
+          place: { chat: ref },
+          saidBy: { account: { platform: "discord", id: account }, name },
+          key: `${threadId}-${i}`,
+          body: { text: "hi" },
+          at: new Date(1000 * (i + 1)),
+        });
+      });
+      return id;
+    };
+    // The latest name they showed, not the first.
+    const ana = await open("201", "u-ana", [
+      ["u-ana", "Ana"],
+      ["u-ana", "Ana Reyes"],
+    ]);
+    // Rome wrote first and nobody answered: the profile names them.
+    const cy = await open("203", "u-cy", []);
+    await new AccountProfilesRepository(testDb.db).fromMessage(
+      { platform: "discord", id: "u-cy" },
+      { displayName: null, handle: "cy", avatarUrl: null },
+    );
+    // Known by an account id alone.
+    const nobody = await open("204", "u-9", [["u-9", "u-9"]]);
+
+    const concierge = service();
+    Object.assign(concierge.deps, {
+      directMessageNames: (ids: readonly string[]) => directMessageNames(testDb.db, ids),
+    });
+    const res = await mount(testDb, concierge, webchatRepo).request(
+      "/concierge/chats?includeChannelChats=1",
+      guardian,
+    );
+    const { chats } = (await res.json()) as { chats: { id: string; name: string }[] };
+    const names = Object.fromEntries(chats.map((chat) => [chat.id, chat.name]));
+    expect(names).toMatchObject({
+      [ana]: "Ana Reyes",
+      [cy]: "cy",
+      [nobody]: "Direct message",
+      [dm]: "Direct message",
+      [thread]: "plans",
+    });
+    // Its header and its Settings.
+    expect((await concierge.conciergeConnectionChat(ana))?.name).toBe("Ana Reyes");
+    expect((await concierge.chatSettings(ana, "guardian"))?.name).toBe("Ana Reyes");
+  });
+
   it("puts every one in Channels unless it is pinned", async () => {
     const routes = mount(testDb, service(), webchatRepo);
     await webchatRepo.setConnectionChatPinned(thread, true);
@@ -1032,10 +1195,11 @@ describe("chats on connections", () => {
     await expect((await routes.request(at, guardian)).json()).resolves.toEqual({
       name: "plans",
       workingFolders: [],
+      memory: { path: chatMemoryPath(thread), content: "" },
       notes: "",
       decisions: [],
       canEdit: true,
-      canChangeInstructions: true,
+      canChangeInstructions: false,
       fixedName: true,
     });
     const patch = (body: unknown, actor = guardian) =>
@@ -1050,15 +1214,11 @@ describe("chats on connections", () => {
       canEdit: true,
       owner: expect.any(String),
     });
-    const changed = await patch({ notes: "Tell me less." }, ann);
+    const workingFolders = [{ kind: "project", path: "default" }];
+    const changed = await patch({ workingFolders }, ann);
     expect(changed.status).toBe(200);
-    await expect(changed.json()).resolves.toMatchObject({
-      notes: "Tell me less.",
-      fixedName: true,
-    });
-    expect((await webchatRepo.getSession(thread))?.chatInstructions).toMatchObject({
-      notes: "Tell me less.",
-    });
+    await expect(changed.json()).resolves.toMatchObject({ workingFolders, fixedName: true });
+    expect((await webchatRepo.getSession(thread))?.workingFolders).toEqual(workingFolders);
     // A chat Slack's main answers, and the row a thread made, have none.
     for (const id of [slack, parent]) {
       expect(
@@ -1070,10 +1230,11 @@ describe("chats on connections", () => {
 
   it("opens each Concierge turn there with the chat's settings", async () => {
     const concierge = service();
-    await concierge.updateChatSettings(thread, "guardian", { notes: "Tell me less." });
     const header = await concierge.connectionTurnHeader(thread);
     expect(header).toContain(`<working_folders chat="${thread}"/>`);
-    expect(header).toContain("notes: Tell me less.");
+    expect(await concierge.memoryHeader("core:concierge", thread)).toBe(
+      `<chat_memory chat="${thread}" path="${chatMemoryPath(thread)}"/>`,
+    );
     expect(await concierge.connectionTurnHeader("concierge")).toBeNull();
   });
 
@@ -1091,7 +1252,7 @@ describe("chats on connections", () => {
     expect(setup?.model).not.toBeNull();
     const row = await webchatRepo.getSession(thread);
     expect(row).toMatchObject({ largeModelSelection: setup?.model, largeModelSelectionBy: "auto" });
-    expect(setup?.opening).toContain(`<chat_instructions chat="${thread}"`);
+    expect(setup?.opening).toContain(`<working_folders chat="${thread}"`);
     // Its owner's pick in Settings stays, whatever the default.
     await webchatRepo.updateSessionLargeModelSelection(thread, "openai/gpt-6.3-astra", "owner");
     expect((await concierge.connectionTurnSetup(thread))?.model).toBe("openai/gpt-6.3-astra");

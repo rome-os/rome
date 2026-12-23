@@ -577,7 +577,8 @@ describe("the three cards", () => {
     expect(h.cardIn("chat")).toMatchObject({
       card: "model",
       reason: "model_unavailable",
-      replacement: { selection: expect.any(String) },
+      modelName: "GPT-6.1 Sol",
+      replacement: { selection: expect.any(String), modelName: expect.stringMatching(/^GPT-/) },
       alternatives: [],
     });
   });
@@ -838,6 +839,7 @@ describe("a card's button", () => {
     const [card] = await h.failures.cards();
     // The card names where the switch takes it: Codex's strong model.
     expect(card!.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
+    expect(card!.part.alternativeModelNames).toEqual({ openai: "GPT-6.3 Astra" });
     await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
     expect(chats.chat).toMatchObject({
       largeModelSelection: "openai/gpt-6.3-astra",

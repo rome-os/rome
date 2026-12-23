@@ -1,7 +1,7 @@
 import XCTest
 
 /// The drawer's topic chat rows: no swipe actions, press and hold for Settings,
-/// Pin, Archive and Delete, on the demo data. A sideways drag never opens a
+/// Pin, Rename, Archive and Delete, on the demo data. A sideways drag never opens a
 /// chat, and the drawer still closes with a drag to the left, on a row or on
 /// the page beside it. Each check keeps a screenshot.
 final class DrawerSwipeTests: XCTestCase {
@@ -33,7 +33,11 @@ final class DrawerSwipeTests: XCTestCase {
             .first { $0.isHittable && $0.frame.width <= 60 }
             ?? app.buttons["Open navigation"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 15))
+        // A closed drawer lies under the page, its rows inside the window. An
+        // open one has pushed the page and its button aside.
         button.tap()
+        let opened = expectation(for: NSPredicate { _, _ in button.frame.minX > 100 }, evaluatedWith: nil)
+        wait(for: [opened], timeout: 15)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         waitOnScreen(app, row)
         // A cold simulator on a busy runner takes a while to settle the drawer.
@@ -135,18 +139,36 @@ final class DrawerSwipeTests: XCTestCase {
     }
 
     @MainActor
-    func testPressAndHoldOffersSettingsPinArchiveAndDelete() {
+    func testPressAndHoldOffersSettingsPinRenameArchiveAndDelete() {
         let app = launch()
         openDrawer(app)
         let row = row(app, topic)
         let pin = openMenu(app, row, showing: "Pin")
         XCTAssertTrue(app.buttons["Settings"].exists)
-        XCTAssertFalse(app.buttons["Rename"].exists)
+        XCTAssertTrue(app.buttons["Rename"].exists)
         XCTAssertTrue(app.buttons["Archive"].exists)
         XCTAssertTrue(app.buttons["Delete"].exists)
         keep("press-and-hold-menu")
         pin.tap()
         waitFor("label == %@ AND value CONTAINS %@", firstRow(app), topic, "Pinned")
+    }
+
+    /// Rename asks for the name, the old one filled in, and the row shows the
+    /// new one.
+    @MainActor
+    func testRenameFromTheMenuRenamesTheRow() {
+        let app = launch()
+        openDrawer(app)
+        openMenu(app, row(app, topic), showing: "Rename").tap()
+        let alert = app.alerts["Rename chat"]
+        let field = alert.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        waitFor("value == %@", field, topic)
+        keep("rename-asks")
+        field.typeText(" 2")
+        alert.buttons["Rename"].tap()
+        XCTAssertTrue(row(app, "\(topic) 2").waitForExistence(timeout: 15))
+        keep("renamed-row")
     }
 
     /// Settings opens the chat's settings, its name filled in, and the row
@@ -160,7 +182,7 @@ final class DrawerSwipeTests: XCTestCase {
         let field = app.textFields["Name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         waitFor("value == %@", field, topic)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Your instructions")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Memory")).firstMatch.waitForExistence(timeout: 5))
         keep("settings-sheet")
         field.tap()
         field.typeText(" 2")

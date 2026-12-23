@@ -1,5 +1,7 @@
 // Fixed execution identities shared by clients and core. Display names never route requests.
 
+import type { DefaultModelProvider } from "./chat.js";
+
 // The efforts a turn can ask for, as the app SDK defines them, so the dashboard
 // offers and accepts the same list core runs.
 export {
@@ -135,6 +137,43 @@ export const CODEX_MEDIUM_SELECTIONS = [
   "openai/gpt-5.6-terra",
 ] as const satisfies readonly ModelSelectionId[];
 
+/**
+ * The models a model picker shows first, before "show all": the newest flagship
+ * of each provider family, hand-picked. Auto comes before them.
+ */
+export const COMMON_MODEL_SELECTIONS: readonly ModelSelectionId[] = [
+  CLAUDE_OPUS_SELECTION,
+  CODEX_STRONG_SELECTIONS[0],
+];
+
+/** Whether the sign-ins can run a provider's models. Rome credits run ChatGPT models. */
+export function canRunProviderModels(
+  providerId: "anthropic" | "openai",
+  signedIn: Record<DefaultModelProvider, boolean>,
+): boolean {
+  return providerId === "anthropic" ? signedIn.anthropic : signedIn.openai || signedIn.rome_credits;
+}
+
+/** One model a chat can be pinned to. */
+export interface ModelOption {
+  /** What a chat's `largeModelSelection` is set to. */
+  id: string;
+  name: string;
+  /** `anthropic` or `openai` today. A client keeps an option whose provider it does not know. */
+  provider: string;
+  /** Shown before "show all". */
+  common: boolean;
+  /** False when no signed-in provider runs it. Offer it only where a chat already has it. */
+  available: boolean;
+}
+
+/** `GET /api/models`: what a model picker offers, in the order to show it. */
+export interface ModelOptionsResponse {
+  /** The choice that follows the default provider, with the model a new chat on it runs, or null when Rome cannot name it. */
+  auto: { id: "auto"; model: string | null; modelName: string | null };
+  models: ModelOption[];
+}
+
 export function isModelSelectionId(value: unknown): value is ModelSelectionId {
   return typeof value === "string" && MODEL_CATALOG.some((entry) => entry.id === value);
 }
@@ -174,12 +213,16 @@ const HISTORICAL_MODEL_NAMES: Record<string, string> = {
   "gpt-5.3-codex": "GPT-5.3 Codex",
 };
 
-export function modelDisplayName(modelId: string): string {
+/** The name of a model Rome knows, else undefined. */
+export function knownModelName(modelId: string): string | undefined {
   return (
     MODEL_CATALOG.find((entry) => entry.modelId === modelId)?.name ??
-    HISTORICAL_MODEL_NAMES[modelId] ??
-    modelId
+    HISTORICAL_MODEL_NAMES[modelId]
   );
+}
+
+export function modelDisplayName(modelId: string): string {
+  return knownModelName(modelId) ?? modelId;
 }
 
 /** Read legacy choices only at input boundaries. Unknown choices never become Auto. */

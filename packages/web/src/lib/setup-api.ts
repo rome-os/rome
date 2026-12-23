@@ -120,10 +120,12 @@ export async function startSetup(
  *  `reconnect.start`, as core names it. It answers as `startSetup` does. */
 export async function startSetupAt(
   start: string,
-  opts: { force?: boolean; chatId?: string } = {},
+  opts: { force?: boolean; chatId?: string; address?: string } = {},
 ): Promise<SetupStartResult> {
   return postSetupStart(start, {
     ...(opts.force ? { force: true } : {}),
+    // The service `start` adds, or the new address of the one it reconnects.
+    ...(opts.address !== undefined ? { address: opts.address } : {}),
     // The chat that asked, which Rome tells once the account connects.
     ...(opts.chatId ? { chatId: opts.chatId } : {}),
   });
@@ -235,21 +237,27 @@ export interface SetupReturnResult {
   state?: SetupState;
 }
 
+/** What a sign-in page sends back. `handoff` is Rome Cloud's. `code` and `iss`
+ *  come from a server Rome signs in to directly. */
+export interface ReturnLeg {
+  state: string;
+  handoff?: string;
+  code?: string;
+  iss?: string;
+  error?: string;
+}
+
 /** Deliver a redirect return leg to whichever setup is awaiting this `state` (the
  *  OAuth out-and-back). Non-throwing: a network failure or 5xx reports
  *  `matched:false, ambiguous:true`; a 404 is a definitive `matched:false` so the
  *  caller can safely fall through to the sign-in redeem. */
-export async function submitSetupReturn(params: {
-  state: string;
-  handoff?: string;
-  error?: string;
-}): Promise<SetupReturnResult> {
+export async function submitSetupReturn(leg: ReturnLeg): Promise<SetupReturnResult> {
   const res = await fetch(`/api/setups/return`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     cache: "no-store",
     credentials: "include",
-    body: JSON.stringify(params),
+    body: JSON.stringify(leg),
   }).catch(() => null);
   // A network failure is ambiguous — the server may have received it.
   if (!res) return { matched: false, ambiguous: true };

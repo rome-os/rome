@@ -31,7 +31,6 @@ export function composioWait(
   const byEvent = new Map(triggers.map((spec) => [buildTopic(spec.toolkit, spec.slug), spec]));
   return {
     source: service.toolkit,
-    label: service.label,
     events: [...byEvent.keys()],
     async ensureEvent(env, { eventName, dryRun }) {
       const spec = byEvent.get(eventName);

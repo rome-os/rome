@@ -278,7 +278,9 @@
     "traceError": "無法載入執行追蹤。",
     "noTrace": "此次執行沒有留下執行記錄。",
     "whatItRuns": "執行內容",
-    "action": "動作"
+    "action": "動作",
+    "account": "帳號",
+    "device": "裝置"
   },
   "paused": {
     "hidden_one": "已隱藏 {{count}} 個已暫停的例行工作",

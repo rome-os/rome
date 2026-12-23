@@ -3,6 +3,7 @@ import {
   type ConciergeChatWorkResponse,
   type ConciergeChatStartRequest,
   type ConciergeConnectorsResponse,
+  type ConciergePinMoveRequest,
   type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
 import {
@@ -11,6 +12,7 @@ import {
   fixedName,
   unreadOfChats,
 } from "../../concierge/service.js";
+import type { OwnerProfile } from "../../concierge/owners.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -146,14 +148,18 @@ export function conciergeRoutes(
           ]),
       ...archived,
     ];
-    const ownerNames = new Map<string, Promise<string>>();
-    const ownerName = (key: string) => {
-      let name = ownerNames.get(key);
-      if (!name) {
-        name = ownerLabel(concierge, key);
-        ownerNames.set(key, name);
+    const ownerProfiles = new Map<string, Promise<OwnerProfile>>();
+    const otherOwner = async (key: string) => {
+      let read = ownerProfiles.get(key);
+      if (!read) {
+        read = concierge.owners.profileOf(key);
+        ownerProfiles.set(key, read);
       }
-      return name;
+      const profile = await read;
+      return {
+        owner: labelOf(profile, key),
+        ...(profile.avatarUrl ? { ownerAvatarUrl: profile.avatarUrl } : {}),
+      };
     };
     const chats = await Promise.all(
       listed.map(async (chat) => {
@@ -161,9 +167,7 @@ export function conciergeRoutes(
         return {
           id: chat.id,
           name: chat.name,
-          ...(chat.ownerKey && chat.ownerKey !== owner
-            ? { owner: await ownerName(chat.ownerKey) }
-            : {}),
+          ...(chat.ownerKey && chat.ownerKey !== owner ? await otherOwner(chat.ownerKey) : {}),
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
           ...(chat.appMain ? { appMain: true as const } : {}),
@@ -253,26 +257,53 @@ export function conciergeRoutes(
     }
   });
 
+  // Moves one of the caller's pinned chats one place up or down among them.
+  // Already at that end, it stays. 404 without the Concierge service, or when
+  // it is no pinned chat of theirs.
+  app.post("/concierge/chats/:chatId/move-pin", async (c) => {
+    const concierge = deps.concierge;
+    if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
+    const body = await c.req.json<Partial<ConciergePinMoveRequest> | null>().catch(() => null);
+    const direction = body?.direction;
+    if (direction !== "up" && direction !== "down") {
+      return c.json({ error: "direction is up or down" }, 400);
+    }
+    const moved = await concierge.movePinnedChat(
+      c.req.param("chatId"),
+      enteredOwnerKey(c),
+      direction,
+    );
+    return moved ? c.body(null, 204) : c.json({ error: "No such pinned chat" }, 404);
+  });
+
   // Another owner's name, as All chats labels their chats and Settings name
   // whose chat it is.
-  const ownerLabel = (concierge: NonNullable<ApiDeps["concierge"]>, key: string) =>
-    concierge.owners.profileOf(key).then((profile) => profile.name || profile.email || key);
+  const labelOf = (profile: OwnerProfile, key: string) => profile.name || profile.email || key;
+  const ownerLabel = async (concierge: NonNullable<ApiDeps["concierge"]>, key: string) =>
+    labelOf(await concierge.owners.profileOf(key), key);
 
   // Who edits a chat's Settings, every one of them alike: everyone on the
   // team who opens the chat, the guardian and every member, whoever owns it,
   // from their own signed-in session; never Rome's loopback work, such as an
-  // agent's shell, so no text a task read becomes a chat's rule
-  // (docs/domains/chats.md#chat-settings). One field for clients to follow;
-  // the old one carries the same for app builds from before `canEdit`.
-  const editRights = (c: Context) => {
-    const canEdit = bySignedInSession(enteredPerson(c));
-    return { canEdit, canChangeInstructions: canEdit };
+  // agent's shell (docs/domains/chats.md#chat-settings).
+  const mayEdit = (c: Context) => bySignedInSession(enteredPerson(c));
+
+  // What app builds from before chat memory files read: the file as the notes,
+  // which `canChangeInstructions` tells them to show only, and no decisions.
+  // Those builds refuse every save while the notes are over 2,000 characters.
+  const forOlderApps = (memory: string) => {
+    const chars = Array.from(memory);
+    return {
+      notes: chars.length > 2_000 ? `${chars.slice(0, 1_999).join("")}…` : memory,
+      decisions: [],
+      canChangeInstructions: false,
+    };
   };
 
   // A Concierge chat's settings, the main chat's, a topic chat's or a chat on
-  // a connection's: its name, working folders and instructions (notes and
-  // decisions; docs/domains/chats.md#chat-instructions), with its owner's
-  // name when it is not the caller's. 404 without the Concierge service.
+  // a connection's: its name and working folders, and its memory to read
+  // (docs/domains/chats.md#chat-memory), with its owner's name when it is not
+  // the caller's. 404 without the Concierge service.
   app.get("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -283,21 +314,21 @@ export function conciergeRoutes(
     return c.json({
       name: settings.name,
       workingFolders: settings.workingFolders,
-      notes: settings.notes ?? "",
-      decisions: settings.decisions ?? [],
-      ...editRights(c),
+      memory: settings.memory,
+      canEdit: mayEdit(c),
       ...(owner !== enteredOwnerKey(c) ? { owner: await ownerLabel(concierge, owner) } : {}),
       ...(fixedName(settings) ? { fixedName: true as const } : {}),
+      ...forOlderApps(settings.memory.content),
     } satisfies ConciergeChatSettings);
   });
 
   // Changes a Concierge chat's settings, as the Concierge's topic_update does:
-  // fields left out stay, workingFolders replaces the whole list, notes
-  // replaces the notes and removeDecisions takes decisions out by id. 403
-  // (code "forbidden") for Rome's loopback work; 409 while it is archived, or when expectedWorkingFolders or
-  // expectedNotes is no longer what is stored (code "conflict"); 400 with the
-  // reason for a value that fails its check, a new name for the main chat
-  // included.
+  // fields left out stay, and workingFolders replaces the whole list. 403
+  // (code "forbidden") for Rome's loopback work; 409 while it is archived, or
+  // when expectedWorkingFolders is no longer what is stored (code
+  // "conflict"); 400 with the reason for a value that fails its check, a new
+  // name for the main chat included, and for the chat's memory, which only
+  // its file changes.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -309,11 +340,22 @@ export function conciergeRoutes(
     const chatId = c.req.param("chatId");
     const owner = await concierge.ownerOfConciergeChat(chatId);
     if (owner === null) return c.json({ error: "No such Concierge chat" }, 404);
-    const rights = editRights(c);
-    if (!rights.canEdit) {
+    if (!mayEdit(c)) {
       return c.json(
         { error: "Settings change only from a person's own session", code: "forbidden" },
         403,
+      );
+    }
+    // Sent by an app build from before chat memory files: saying so keeps the
+    // person's words on their screen, rather than dropping them.
+    if (update.notes !== undefined || update.removeDecisions !== undefined) {
+      return c.json(
+        {
+          error:
+            "Nothing was saved: instructions can't be changed here any more. Ask Rome in the chat to change them, or edit the chat's file on the Memory page.",
+          code: "memory_file",
+        },
+        400,
       );
     }
     try {
@@ -321,14 +363,12 @@ export function conciergeRoutes(
         name: update.name,
         workingFolders: update.workingFolders,
         expectedWorkingFolders: update.expectedWorkingFolders,
-        notes: update.notes,
-        expectedNotes: update.expectedNotes,
-        removeDecisions: update.removeDecisions,
       });
       return c.json({
         ...settings,
-        ...rights,
+        canEdit: true,
         ...(owner !== enteredOwnerKey(c) ? { owner: await ownerLabel(concierge, owner) } : {}),
+        ...forOlderApps(settings.memory.content),
       } satisfies ConciergeChatSettings);
     } catch (error) {
       if (!(error instanceof ChatSettingsError)) throw error;

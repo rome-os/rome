@@ -145,7 +145,7 @@ struct UserBubble: View {
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The message has a bubble under its photos and picks: words, or a quote drawn in it.
+    /// The message has a bubble under its photos, files and picks: words, or a quote drawn in it.
     private var hasBubble: Bool { !Self.badgeOnPhotos(text: words, quoteInBubble: quote != nil || !comments.isEmpty) }
 
     /// Where the mark sits: on the text bubble when there is one, and on the
@@ -175,7 +175,18 @@ struct UserBubble: View {
                     if !photos.isEmpty {
                         UserImageGrid(images: photos)
                             // Only photos alone carry it.
-                            .markBadge(hasBubble || !picks.isEmpty ? nil : mark)
+                            .markBadge(hasBubble || !picks.isEmpty || !files.isEmpty ? nil : mark)
+                    }
+                    if !files.isEmpty {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            ForEach(Array(files.enumerated()), id: \.offset) { _, name in
+                                FileNameLabel(name: name, size: 15, lines: 1)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 16)
+                                    .background(Palette.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                        }
+                        .markBadge(hasBubble || !picks.isEmpty ? nil : mark)
                     }
                     if !picks.isEmpty {
                         VStack(alignment: .trailing, spacing: 6) {
@@ -234,11 +245,14 @@ struct UserBubble: View {
     /// rather than among the photos.
     private var pickPicture: UserImage? { Self.pickPicture(in: images, picks: picks.count) }
 
-    /// The photos and files shown above the cards.
+    /// The photos and videos shown above the cards.
     private var photos: [UserImage] {
         let picture = pickPicture
-        return images.filter { $0 != picture }
+        return images.filter { $0 != picture && $0.fileName == nil }
     }
+
+    /// The names of the other files, under the photos.
+    private var files: [String] { images.compactMap(\.fileName) }
 
     /// `pick.png` among a message's files, when the message holds a pick.
     nonisolated static func pickPicture(in images: [UserImage], picks: Int) -> UserImage? {
@@ -312,7 +326,7 @@ extension UserImage {
     }
 }
 
-/// The photos and files of a message the guardian sent, outside its text
+/// The photos and videos of a message the guardian sent, outside its text
 /// bubble: one photo at its own shape, at most 320 by 240, or several as
 /// 132 pt squares in lines from the trailing edge, as on the web.
 private struct UserImageGrid: View {
@@ -348,7 +362,8 @@ private struct UserImageGrid: View {
 
     @ViewBuilder private func tile(_ image: UserImage, shape: UserImageShape, width: Int) -> some View {
         switch image {
-        case .local(let item) where item.isVideo:
+        // A file here is a video too large to go as one.
+        case .local(let item) where item.isVideo || item.file != nil:
             VideoThumbnail(frame: item.thumbnail, side: Self.tileSide)
         case .stored(let upload) where upload.isVideo:
             let cache = StoredImageCache.shared
@@ -525,7 +540,10 @@ struct UserImageTile: View {
         switch image {
         case .local(let photo):
             if let thumbnail = photo.thumbnail {
+                // An element of its own: with only a label, a finger exploring
+                // with VoiceOver does not find the picture.
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+                    .accessibilityElement()
                     .accessibilityLabel("Photo")
             } else {
                 attachmentLabel(nil)
@@ -533,6 +551,7 @@ struct UserImageTile: View {
         case .stored(let upload):
             if let loaded {
                 Image(decorative: loaded, scale: 1).resizable().scaledToFill()
+                    .accessibilityElement()
                     .accessibilityLabel("Photo")
             } else if !upload.isImage || (assetLoader == nil && apiLoader == nil) {
                 attachmentLabel(upload.name)

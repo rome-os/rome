@@ -159,6 +159,18 @@
         "all": "No service matches “{{query}}”."
       }
     },
+    "addByUrl": {
+      "title": "Add by URL",
+      "connect": "Connect by URL",
+      "label": "URL",
+      "help": "The MCP server URL from the service's help pages.",
+      "newLabel": "New URL (optional)",
+      "changeLabel": "New URL",
+      "change": "Change URL",
+      "changeOf": "Change URL of {{name}}",
+      "keep": "Leave empty to keep the current URL on {{host}}.",
+      "signInAs": "Sign in to the same account as before: {{account}}"
+    },
     "composioServices": {
       "more": "More services",
       "fewer": "Fewer services"
@@ -346,6 +358,28 @@
         "cancelled": "Cancelled"
       },
       "forms": {
+        "added_service_sign_in": {
+          "instructions": "This service also works without a sign-in. Sign in to use what is in your own account there.",
+          "fields": {
+            "sign_in": {
+              "label": "Sign-in",
+              "options": {
+                "yes": "Sign in",
+                "no": "Use without a sign-in"
+              }
+            }
+          }
+        },
+        "added_service_name": {
+          "fields": {
+            "name": {
+              "label": "Name"
+            },
+            "account": {
+              "label": "Which account did you sign in to?"
+            }
+          }
+        },
         "feishu": {
           "mode": {
             "fields": {
@@ -743,7 +777,7 @@
       "guardianLinked": "Your Feishu account is linked as guardian."
     },
     "disconnectConfirmBodyAccess": "Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again.",
-    "disconnectConfirmBodyMail": "Rome can no longer read, send or watch this mailbox. The mail Rome collected from it is deleted here and does not come back when you connect again. The mail itself stays in your mailbox."
+    "disconnectConfirmBodyMail": "Rome can no longer read, send or watch this mailbox. The mail itself stays in your mailbox."
   },
   "favors": {
     "payingApprovalRequest": "Paying approval request",
@@ -830,10 +864,10 @@
       "connect": "Put my GitHub name on commits",
       "notConnected": "Commits Rome makes for you are signed by Rome",
       "declined": "Your name stays off commits",
-      "decline": "Keep my name off commits",
+      "never": "Never put my name on commits",
       "disconnect": "Take my GitHub name off commits",
       "disconnectTitle": "Take your GitHub name off commits?",
-      "disconnectBody": "Commits Rome makes for you will be signed by Rome. Commits already made keep your name. You can connect GitHub again later.",
+      "disconnectBody": "Commits Rome makes for you will be signed by Rome, and Rome will ask before your next one. Commits already made keep your name.",
       "connectFailed": "Couldn't open GitHub. Try again.",
       "declineFailed": "Couldn't save that. Try again.",
       "linked": "Commits Rome makes for you now carry your GitHub name.",

@@ -29,7 +29,7 @@ import {
 } from "../../concierge/follow-settings.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
-import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
+import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/watch.js";
 import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/mail-watches.js";
 import {
   AGENT_ONLY_PROMPT_SETTING_KEY,
@@ -179,10 +179,7 @@ export function settingsRoutes(deps: ApiDeps): Hono {
     }
     for (const key of GITHUB_APP_PRIVATE_KEYS) {
       if (key in body) {
-        return c.json(
-          { error: `${key} is managed by core:github_app_watch, not /api/settings.` },
-          400,
-        );
+        return c.json({ error: `${key} is managed by Connections, not /api/settings.` }, 400);
       }
     }
     for (const key of MAIL_PRIVATE_KEYS) {

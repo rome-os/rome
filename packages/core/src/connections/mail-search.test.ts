@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
-import { createGmailActor, GMAIL_READ_SCOPE } from "./gmail/api.js";
-import { gmailUsageOf } from "./gmail/usage.js";
+import { GMAIL_READ_SCOPE } from "./gmail/api.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
-import { createOutlookActor } from "./outlook/api.js";
+import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
+import type { Act } from "./types.js";
 import { acting } from "./test-fixtures.js";
 
 const HOUR = 3_600_000;
 const credential = { material: { accessToken: "test-token" }, expiresAt: "never" as const };
 
 let gmailId = "";
+let gmailAct: Act;
 let broken: string[];
 let missing: string[];
 /** Answers a Gmail or Graph call before the fake mailbox does. */
@@ -73,6 +74,9 @@ function answer(url: URL): Response {
 
 beforeEach(() => {
   gmailId = crypto.randomUUID();
+  gmailAct = acting(
+    oauthDescriptor("google").adapter!.createClient("https://gmail.googleapis.com", credential),
+  );
   broken = [];
   missing = [];
   refuse = () => undefined;
@@ -92,9 +96,18 @@ function run(name: string, args: Record<string, unknown>) {
     {
       id: gmailId,
       connectionKind: "google",
-      act: acting(createGmailActor(credential, { connectionId: gmailId })),
+      act: gmailAct,
     },
-    { id: "outlook", connectionKind: "microsoft", act: acting(createOutlookActor(credential)) },
+    {
+      id: "outlook",
+      connectionKind: "microsoft",
+      act: acting(
+        oauthDescriptor("microsoft").adapter!.createClient(
+          "https://graph.microsoft.com",
+          credential,
+        ),
+      ),
+    },
   ]
     .filter(({ connectionKind }) => !missing.includes(connectionKind))
     .map((connection) =>
@@ -106,7 +119,7 @@ function run(name: string, args: Record<string, unknown>) {
     all: () => connections,
     getDescriptor: (kind: string) => ({
       label: kind === "google" ? "Gmail" : "Outlook",
-      capabilities: { actor: { pulls: { granted: () => true } } },
+      adapter: { pulls: { granted: () => true } },
     }),
     grantOf: async () => ({ profile: { email: "Me@x.io", scopes: [GMAIL_READ_SCOPE] } }),
   } as unknown as ConnectionRegistry);
@@ -172,7 +185,10 @@ describe("mail search", () => {
   });
 
   it("does not wait behind background reads that used up their share", async () => {
-    gmailUsageOf(gmailId).add(4_000);
+    // Each full thread costs 120 of the 4,000 units.
+    for (let read = 0; read < 34; read++)
+      await gmailAct.watch!.read("/gmail/v1/users/me/threads/t");
+    expect(gmailAct.pull!.backgroundWaitMs!(1)).toBeGreaterThan(0);
     const [mailbox] = await search({ connectionId: gmailId, words: "hey" });
     expect(mailbox?.mails).toHaveLength(3);
   });

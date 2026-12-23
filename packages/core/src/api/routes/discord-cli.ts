@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { Hono } from "hono";
 import { isLoopbackInternalApiHost } from "../../lib/loopback-host.js";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -20,14 +21,18 @@ import {
   type DiscordBrokerError,
   type DiscordBrokerRequest,
 } from "@rome/api-types/discord-broker";
+import { type Connections, NotRun } from "../../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../../connections/errors.js";
+import type { HttpResponse } from "../../connections/http-call.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
+import type { ToolResult } from "../../connections/service-adapter.js";
 import type { Connection } from "../../connections/types.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 
 const log = createLogger("discord-cli-broker");
 
 type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> & {
+  connections?: Pick<Connections, "callTool">;
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
 
@@ -114,15 +119,14 @@ async function execute(
   let discordStatus: number | undefined;
   try {
     const { bot, candidates, includeNewAccount } = discordBotFor(deps, channel);
-    const act = bot?.act;
-    if (!act || !act.operations().some((operation) => operation.name === "discord.api.request")) {
-      return unavailableDiscordAuth(deps, candidates, includeNewAccount);
-    }
-
-    const result = (await act.invoke({
-      operation: "discord.api.request",
-      input: request,
-    })) as ConnectionApiResult;
+    if (!bot?.act) return unavailableDiscordAuth(deps, candidates, includeNewAccount);
+    const result =
+      bot.connectionKind === DISCORD_APP_KIND
+        ? await callRomesBot(deps, request)
+        : ((await bot.act.invoke({
+            operation: "discord.api.request",
+            input: request,
+          })) as ConnectionApiResult);
     if (result.error) return projectFailure(result);
 
     const responseEnvelope: DiscordBrokerEnvelope = {
@@ -147,6 +151,9 @@ async function execute(
     return { status: 200, body: responseEnvelope };
   } catch (error) {
     if (error instanceof CredentialRejected) return credentialRejected();
+    if (error instanceof NotRun && error.reason === "needs_reconnect") return credentialRejected();
+    // It was disconnected after it was picked.
+    if (error instanceof NotRun && error.reason === "not_connected") return notAuthenticated();
     log.error("discord broker request failed", {
       method: request.method,
       endpoint: request.path,
@@ -168,6 +175,47 @@ async function execute(
       durationMs: Date.now() - startedAt,
     });
   }
+}
+
+/** Runs `request` with the tool of Rome's own bot, which is one account in every
+ *  server, so the call names none. A call that got no answer, or was not sent, is
+ *  a failure of the network to the CLI. */
+async function callRomesBot(
+  { connections }: DiscordCliRouteDeps,
+  request: ConnectionApiRequest,
+): Promise<ConnectionApiResult> {
+  if (!connections) throw new Error("The Discord CLI needs the connections to reach Rome's bot.");
+  // The CLI has parsed its JSON, so text here is a JSON string. The tool takes
+  // text for JSON already written.
+  const body = typeof request.body === "string" ? JSON.stringify(request.body) : request.body;
+  return await Effect.runPromise(
+    connections.callTool({ service: "discord", tool: "call", args: { ...request, body } }).pipe(
+      Effect.map(resultOf),
+      Effect.catchTag("NoAnswer", ({ cause }) =>
+        Effect.succeed<ConnectionApiResult>({
+          error:
+            (cause as Error | undefined)?.name === "TimeoutError"
+              ? { type: "timeout", message: "Discord did not answer in time." }
+              : { type: "network", message: "Rome could not reach Discord's service." },
+        }),
+      ),
+    ),
+  );
+}
+
+function resultOf({ structuredContent, content }: ToolResult): ConnectionApiResult {
+  // Discord's answer, also one that is an error.
+  if (structuredContent && typeof structuredContent === "object" && "status" in structuredContent) {
+    const { status, headers, data } = structuredContent as HttpResponse;
+    return { response: { status, headers, body: data } };
+  }
+  const [reason] = content;
+  return {
+    error: {
+      type: "network",
+      message: reason?.type === "text" ? String(reason.text) : "The call was not sent.",
+    },
+  };
 }
 
 /** The bot backing the caller's Discord channel, resolved per request. A

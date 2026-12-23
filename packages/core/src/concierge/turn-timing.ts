@@ -13,7 +13,7 @@ import { recordConciergeTurnMetrics } from "../telemetry.js";
 
 const log = createLogger("concierge-turn-timing");
 
-/** What started the turn: the owner's message, or Rome (a task result, a digest, a routine). */
+/** What started the turn: the owner's message, or Rome (a task result, a brief, a routine). */
 export type TurnTrigger = "guardian" | "system";
 
 /**

@@ -6,6 +6,7 @@
 // terminal grant (a connection is minted and its credential imported),
 // cancel, idempotent late delivery, and the same-origin guard.
 
+import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import { runWithSessionActor } from "../../access/session-actor.js";
 import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
 import { KIND_GATES } from "../kinds-on-trial.js";
@@ -999,6 +1000,32 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
   });
 });
 
+describe("return leg of a server Rome signs in to directly", () => {
+  it("hands the waiting setup the code and issuer the browser came back with", async () => {
+    const { app, registry } = harness();
+    let returned: Record<string, string> | undefined;
+    const kind = makePasteTalk().descriptor;
+    kind.connectionKind = "fake-direct";
+    kind.auth.setup = (interact) =>
+      Effect.gen(function* () {
+        returned = yield* interact.redirect("https://auth.example.com/authorize?state=st-direct");
+        return yield* Effect.fail(new Error("Stops once it has the leg."));
+      });
+    registry.register(kind);
+    expect((await start(app, "fake-direct")).json.state.status).toBe("awaiting-redirect");
+
+    const leg = { state: "st-direct", code: "c+1", iss: "https://auth.example.com" };
+    const res = await app.request("/setups/return", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: JSON.stringify(leg),
+    });
+
+    expect(await res.json()).toMatchObject({ matched: true, accepted: true });
+    expect(returned).toEqual(leg);
+  });
+});
+
 describe("POST /connections/:idOrKind/start", () => {
   async function startAt(app: Hono, idOrKind: string) {
     const res = await app.request(`/connections/${encodeURIComponent(idOrKind)}/start`, {
@@ -1087,7 +1114,7 @@ describe("POST /connections/:idOrKind/start", () => {
     it("sends Shopify to its install page, which asks for the store", async () => {
       process.env.PANTHEON_BASE_ORIGIN = "https://cloud.example";
       const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("shopify"));
+      registry.register(oauthDescriptor("shopify"));
       const { res, json } = await startAt(app, "shopify");
       expect(res.status).toBe(200);
       expect(json.state).toEqual({ status: "awaiting-redirect", url: SHOPIFY_INSTALL_URL });
@@ -1136,7 +1163,7 @@ describe("POST /connections/:idOrKind/start", () => {
       delete process.env.PANTHEON_BASE_ORIGIN;
       delete process.env.PANTHEON_DOMAIN;
       const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("shopify"));
+      registry.register(oauthDescriptor("shopify"));
       const { res, json } = await startAt(app, "shopify");
       expect(res.status).toBe(409);
       expect(json.error).toMatch(/Rome Cloud/);

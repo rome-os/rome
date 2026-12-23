@@ -1,9 +1,9 @@
-import { SourceRecordsRepository } from "./db/repositories/source-records.js";
+import { Effect } from "effect";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
-import { STICKY_HEADERS } from "./core/sticky-headers.js";
+import { joinHeaders, STICKY_HEADERS } from "./core/sticky-headers.js";
 import { readConnectionsHeader, registryServices } from "./core/connections-header.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
@@ -19,7 +19,7 @@ import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
 import { romeToolPorts } from "./core/rome-tool-ports.js";
-import { createNodeDevicesService } from "./desktops/node-devices.js";
+import { createNodeDevicesService } from "./devices/node-devices.js";
 import type { Admission, MessageEntry } from "./chats/connected-accounts/admission.js";
 import {
   accountCodeAdmission,
@@ -70,7 +70,11 @@ import { systemClock } from "./lib/clock.js";
 import { provisionRelayMailboxAtBoot } from "./relay/mailbox.js";
 import { createRomeCloudAgentsClient } from "./connections/kinds/agents/rome-cloud-agents.js";
 import { createNodeCallerProvisioner } from "./desktops/rome-node-provisioning.js";
-import { getConfiguredInstanceOrigin, getRomeCloudOrigin } from "./instance/rome-cloud-origin.js";
+import {
+  getConfiguredInstanceOrigin,
+  getInstanceOrigin,
+  getRomeCloudOrigin,
+} from "./instance/rome-cloud-origin.js";
 import { resolveInstanceSlug } from "./instance/runtime.js";
 import {
   applyInstanceSlug,
@@ -87,6 +91,7 @@ import {
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
+  sessionOwnerKey,
 } from "./access/session-actor.js";
 import type { TeamActor } from "./access/team.js";
 import { reportBootVersion, commitBootVersion } from "./instance/boot-version-report.js";
@@ -293,21 +298,23 @@ import { agentToolNames, registerAgentTools } from "./wiring/agent-tools.js";
 import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
-import {
-  calendarEditsOf,
-  registerCalendar,
-  sendCalendarChanges,
-} from "./personal-data/calendar-changes.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
-import { DeviceConnectionsRepository } from "./connections/device/repository.js";
+import type { Device, Devices } from "./devices/devices.js";
+import { createDevices } from "./devices/index.js";
 import { registerMailActions } from "./connections/mail-search.js";
 import {
   pullOf,
   registerPullActions,
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
-import { SERVICE_TOOLS } from "./connections/service-tools.js";
-import { registerConnectionTools } from "./connections/tool.js";
+import { ConnectionActions } from "./connections/connection-actions.js";
+import { RomeAddedServices } from "./connections/added-services.js";
+import { RomeConnections } from "./connections/connection-layer/connections.js";
+import { remoteMcp } from "./connections/mcp/adapter.js";
+import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
+import { hashArgs } from "./apps/actions/replay.js";
+import { heldConnections } from "./connections/held-connections.js";
+import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
   createMailWatch,
@@ -318,23 +325,28 @@ import {
 import { outlookWatch } from "./connections/outlook/watch.js";
 import { MailWatches } from "./db/repositories/mail-watches.js";
 import {
-  registerGithubAppActions,
+  createGithubAppWatches,
   startGithubAppWatchRenewal,
-} from "./connections/github-app/actions.js";
+} from "./connections/github-app/watch.js";
+import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
+import {
+  createGithubWatch,
+  GITHUB_EVENT_HEADER,
+  GITHUB_EVENTS,
+  GITHUB_PUBLISHER,
+} from "./connections/github/watch.js";
 import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
+import { GithubWebhooks } from "./db/repositories/github-webhooks.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { notionPages } from "./connections/notion/pages.js";
 import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
-import { ComposioConnections } from "./composio/index.js";
+import { COMPOSIO_SERVICES, ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
-import { registerDeviceActions } from "./connections/device/actions.js";
-import { createLiveRoutes } from "./connections/device/live-route.js";
-import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
-import { deviceKinds, deviceKindState } from "./connections/connect-card.js";
-import { APPLE_CALENDAR } from "./personal-data/sources/apple-calendar.js";
+import { connectableKinds } from "./connections/connect-card.js";
+import { describedDevices } from "./device-abilities/described-devices.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";
 import { chatsTaskChatMessages } from "./concierge/task-chat.js";
@@ -357,18 +369,17 @@ import { turnDownApprovals } from "./concierge/approval-expiry.js";
 import { ConciergeTasks } from "./concierge/tasks.js";
 import { ConciergeTasksRepository } from "./db/repositories/concierge-tasks.js";
 import { buildConciergeTools } from "./concierge/tools.js";
+import { backfillChatMemory } from "./concierge/chat-memory-backfill.js";
+import { createChatMemory } from "./concierge/chat-memory.js";
 import { taskChatInstructions } from "./concierge/conclusion.js";
 import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
-import { mailWatchProvider } from "./concierge/mail-source.js";
+import { createComposioServices } from "./concierge/composio-services.js";
+import { timezoneOfOwner } from "./concierge/follow-settings.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
-import {
-  createWatchSources,
-  startSourceRestore,
-  watchProvidersOf,
-} from "./concierge/watch-sources.js";
+import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
@@ -402,20 +413,28 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
-import { MailSubscriptions } from "./source-records/mail-subscriptions.js";
-import { collectMail } from "./source-records/collector.js";
+import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
+import { collectMail } from "./concierge/mail-collector.js";
 import { EventSources } from "./events/event-sources.js";
-import { RoutinesRepository } from "./db/repositories/routines.js";
+import { RoutinesRepository, toRoutine } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
 import { RoutineEngine } from "./routines/engine.js";
 import { routineWorkerCalls } from "./app-host/routine-calls.js";
+import {
+  pauseRetiredEventRoutines,
+  retiredEventNotice,
+} from "./routines/retired-event-routines.js";
 import { appRoutinePauser, deleteRoutinesOfRemovedApps } from "./routines/app-routine-pauser.js";
 import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
-import { connectionToolWorkerCalls } from "./app-host/connection-tool-calls.js";
-import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
+import { DeviceActions } from "./app-host/device-actions.js";
+import { registerOlderDeviceActions } from "./app-host/device-agent-tools.js";
+import { moveSavedDeviceCalls } from "./app-host/moved-device-calls.js";
+import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
+import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
+import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
@@ -424,7 +443,7 @@ import {
   resolveOneOffDate,
   ScheduleTriggerProvider,
 } from "./routines/schedule-trigger-provider.js";
-import type { Trigger } from "./routines/types.js";
+import type { Routine, Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
@@ -456,6 +475,7 @@ import { entrance as entranceOf } from "./participation/entrance.js";
 import { unknownSenders } from "./participation/unknown-senders.js";
 import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
 import { wakeGateLoader } from "./participation/wake-gate/index.js";
+import { directMessageNames } from "./chats/accounts/direct-message-names.js";
 import { ownAccountNames } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
@@ -698,15 +718,28 @@ async function main() {
     log.info("Seeded instance token from environment into database");
   }
   await hydrateInstanceToken(settingsRepo);
-  // A device removed from the account through this Rome loses its connection
-  // rows; an origin the removal leaves with no install is turned off.
-  const nodeDevices = withDeviceLifecycle(createNodeDevicesService(), {
-    connections: () => deviceConnectionsRepo,
-    turnOriginOff: (originId) => {
-      for (const spec of PERSONAL_DATA_SOURCES)
-        personalDataRepo.setState(spec.source, originId, "off");
+  const turnOriginOff = (originId: string) => {
+    for (const spec of PERSONAL_DATA_SOURCES)
+      personalDataRepo.setState(spec.source, originId, "off");
+  };
+  const nodeDevices = createNodeDevicesService();
+  const deviceModule = createDevices({ db, turnOffSyncedData: turnOriginOff });
+  // Set once the routine engine runs.
+  let followDevices: ((devices: readonly Device[]) => void) | undefined;
+  const described = describedDevices(
+    {
+      list: () =>
+        Effect.tap(deviceModule.list(), (list) => Effect.sync(() => followDevices?.(list))),
     },
-  });
+    (error) => log.warn("Could not read the devices for connect_service", { error: String(error) }),
+  );
+  const readDescribedAgain = Effect.sync(described.readAgain);
+  const devices: Devices = {
+    ...deviceModule,
+    remove: (device) => Effect.tap(deviceModule.remove(device), () => readDescribedAgain),
+    receiveReport: (report) =>
+      Effect.tap(deviceModule.receiveReport(report), () => readDescribedAgain),
+  };
   const provisionNodeCaller = createNodeCallerProvisioner();
 
   // App keys: guardian-entered values go live in process.env before any app
@@ -788,10 +821,6 @@ async function main() {
   const dashboardAccessState = new DashboardAccessState();
   const routinesRepo = new RoutinesRepository(db);
   const personalDataRepo = new PersonalDataRepository(db, PERSONAL_DATA_SOURCES);
-  const deviceConnectionsRepo = new DeviceConnectionsRepository(db);
-  // Which device connection answers a live read for a turn: one choice for
-  // device_run, the personal-data pointer and the connect card.
-  const deviceLiveRoutes = createLiveRoutes(deviceConnectionsRepo);
   const routineRunsRepo = new RoutineRunsRepository(db);
   // Runs before the action engine, routine engine, and ingress below exist, so
   // every `running` row it ends belongs to the stopped process.
@@ -852,7 +881,6 @@ async function main() {
   };
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
-  const sourceRecords = new SourceRecordsRepository(db);
   let mailCollectionChanged = () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
@@ -860,7 +888,6 @@ async function main() {
     onEvent: (tx, event) => {
       const { connection } = event;
       if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
-        if (event.kind === "disconnected") sourceRecords.deleteConnection(connection.id, tx);
         if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
           queueMicrotask(() => mailCollectionChanged());
       }
@@ -912,9 +939,23 @@ async function main() {
           // on, so it goes with the connection.
           channelRecords.vacate(tx, connection.id);
           connectedAccounts.forgetUnplaced(tx, connection.id);
+          addedServices.remove(tx, connection.connectionKind);
           return;
         }
       }
+    },
+  });
+  const addedServices = new RomeAddedServices({
+    db,
+    registry: connectionRegistry,
+    access: {
+      signIn: (address, interact, ctx) =>
+        signInToMcp(
+          { address, returnTo: new URL("/callback", getInstanceOrigin()).href },
+          interact,
+          ctx,
+        ),
+      adapterOf: remoteMcp,
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
@@ -1004,6 +1045,7 @@ async function main() {
   const setupManager = new SetupManager({
     registry: connectionRegistry,
     participant: ownAccountConnected(),
+    addedServices,
   });
   // Descriptors are registered LATER (before registry.load(), just above the
   // Talk runtime) so their factories can be threaded the runtime
@@ -1226,6 +1268,26 @@ async function main() {
     source: config.actionWorkerMaxProcesses === undefined ? "memory" : "env",
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
+  const held = heldConnections(connectionRegistry);
+  const connections = new RomeConnections({
+    held,
+    claimApproval: (id, { service, account, tool, args }, card) =>
+      approvalsRepo.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {
+        account,
+        card: { kind: "generic", ...card },
+      }),
+    toolsDoubted: (service) => addedServices.refreshTools(service),
+    offersCard: (kind) => connectableKinds().some((each) => each === kind),
+  });
+  const connectionActions = new ConnectionActions(connections);
+  actionRegistry.provide(connectionActions);
+  const deviceActions = new DeviceActions(devices, (turn) => guardianOwn(turn));
+  actionRegistry.provide(deviceActions);
+  const mainTools: MainTools = {
+    get: (name) => connectionActions.get(name) ?? deviceActions.get(name),
+    callMs: (name) =>
+      deviceActions.get(name) ? deviceActions.callMs() : connectionActions.callMs(name),
+  };
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -1238,7 +1300,9 @@ async function main() {
       // Coordination roots run in main only when the lockfile marks their app
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
-      mainActions: agentToolNames,
+      mainActions: {
+        has: (name) => agentToolNames.has(name) || mainTools.get(name) !== undefined,
+      },
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
@@ -1248,6 +1312,7 @@ async function main() {
       const view = appCatalog.get(appId);
       return isResolvedApp(view) && view.enabled;
     },
+    connections,
   });
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
@@ -1366,6 +1431,13 @@ async function main() {
     appRuntimeServices: lifecycleAppRuntimeServices,
   });
 
+  // A routine from before routines recorded their creator acts for its
+  // chat's owner, as its fires did then.
+  const legacyActorOf = (routine: Pick<Routine, "args">) =>
+    legacyRoutineActor(routine, {
+      db,
+      ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
+    });
   // Retries failed actions once after 30s.
   const routineEngine = new RoutineEngine(
     routinesRepo,
@@ -1373,13 +1445,7 @@ async function main() {
     actionEngine,
     30_000,
     systemClock,
-    // A routine from before routines recorded their creator acts for its
-    // chat's owner, as its fires did then.
-    (routine) =>
-      legacyRoutineActor(routine, {
-        db,
-        ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
-      }),
+    legacyActorOf,
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
@@ -1416,8 +1482,9 @@ async function main() {
         events: topic,
         types: [],
         keys: [],
-        ensure,
+        ensure: ({ dryRun }: { dryRun: boolean }) => ensure(dryRun),
       })),
+      { appId: GITHUB_PUBLISHER, ...GITHUB_EVENTS, ensure: githubWatch.ensure },
       ...appCatalog
         .listResolved()
         .flatMap((app) =>
@@ -1545,15 +1612,7 @@ async function main() {
   // Whether the guardian is at a web dashboard, from the same socket; while
   // they are, the Concierge pushes nothing to the phone.
   const dashboardActivity = new DashboardActivity();
-  // An owner's zone, which following keeps; before following starts it is
-  // the guardian's.
-  const ownerTimezone = async (owner: ConciergeOwner): Promise<string> => {
-    try {
-      return await concierge.following.timezone(owner);
-    } catch {
-      return resolveGuardianTimezone(settingsRepo);
-    }
-  };
+  const ownerTimezone = (owner: ConciergeOwner) => timezoneOfOwner(settingsRepo, owner);
   // Each task's repeating schedule. A run acts in its owner's zone.
   const taskSchedules = new TaskSchedules({
     routines: routinesRepo,
@@ -1602,6 +1661,7 @@ async function main() {
     codexLogin: () => codexAccountService.login(),
     skillCatalog,
     settingsRepo,
+    chatMemory: createChatMemory(),
     // Checks a device folder a topic chat's Settings add as a working folder.
     devices: nodeDevices,
     // What an app chat tells the Concierge about its app.
@@ -1637,11 +1697,17 @@ async function main() {
           }
         : null;
     },
+    directMessageNames: (chatIds) => directMessageNames(db, chatIds),
     owners: createConciergeOwners({
       settingsRepo,
       visitorProfiles: new VisitorProfilesRepository(db),
-      guardianEmail: async () =>
-        (await db.select({ email: guardianAuth.email }).from(guardianAuth).limit(1))[0]?.email,
+      guardianSeat: async () =>
+        (
+          await db
+            .select({ email: guardianAuth.email, avatarUrl: guardianAuth.avatarUrl })
+            .from(guardianAuth)
+            .limit(1)
+        )[0],
     }),
     webchatRepo,
     sessionRepository,
@@ -1814,10 +1880,7 @@ async function main() {
             modelAccounts.read().openai?.account,
           ),
       }),
-      chatInstructions: taskChatInstructions({
-        webchatRepo,
-        sourceInstructions: (taskChatId) => concierge.taskChatInstructions(taskChatId),
-      }),
+      chatInstructions: taskChatInstructions({ webchatRepo }),
       ownAccountName: ownAccountNames(connectionRegistry),
       // Rome is the dashboard's platform (docs/domains/chats.md).
       platformOfChannel: (channel) => {
@@ -1831,6 +1894,10 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
+        offeredTo: (name, turn) => deviceActions.offeredTo(name, turn),
+        connectedServiceOf: (name, thread) =>
+          connectionActions.connectedServiceOf(name) ??
+          deviceActions.connectedServiceOf(name, thread),
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
@@ -1843,12 +1910,11 @@ async function main() {
           const owner = ownerKey ?? GUARDIAN_OWNER;
           return { tzid: await ownerTimezone(owner), floating: owner === GUARDIAN_OWNER };
         },
-        deviceKinds: () => deviceKinds(deviceConnectionsRepo.list()),
+        devices: { described: described.current, now: () => Effect.runPromise(devices.list()) },
         guardianLanguage: async () => {
           const stored = await settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
           return typeof stored === "string" ? stored : null;
         },
-        deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
         connected: (kind) =>
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
         kindState: (kind) => {
@@ -1864,30 +1930,42 @@ async function main() {
       stickyHeaders: STICKY_HEADERS,
       // The Concierge and the main agent open each turn with the services
       // Rome is connected to, read from Rome's own records and the
-      // connector's toolkits as last read: a hint for planning, read again by
+      // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
-      turnHeaders: async ({ agentName }) =>
-        agentName === CONCIERGE_AGENT_ID ||
-        agentName === "concierge" ||
-        isCoreMainAgentId(agentName)
-          ? readConnectionsHeader({
-              connections: () => registryServices(connectionRegistry),
-              connectorServices: () => {
-                const services = concierge.hasFollowing
-                  ? concierge.following.connectedServices?.()
-                  : undefined;
-                if (services === undefined) return [];
-                return (
-                  services?.map((service) => ({
-                    kind: service.service,
-                    label: service.label,
-                    state: service.state ?? "broken",
-                    connector: true,
-                  })) ?? null
-                );
-              },
-            })
-          : null,
+      turnHeaders: async ({ agentName, romeSessionId, steered, limited }) => {
+        const connections =
+          !steered &&
+          !limited &&
+          (agentName === CONCIERGE_AGENT_ID ||
+            agentName === "concierge" ||
+            isCoreMainAgentId(agentName))
+            ? await readConnectionsHeader({
+                connections: () =>
+                  registryServices(connectionRegistry, (id) =>
+                    held.all().find(({ connectionId }) => connectionId === id),
+                  ),
+                connectorServices: () => {
+                  const services = concierge.hasFollowing
+                    ? concierge.following.connectedServices?.()
+                    : undefined;
+                  if (services === undefined) return [];
+                  return (
+                    services?.map((service) => ({
+                      kind: service.service,
+                      label: service.label,
+                      state: service.state ?? "broken",
+                      connector: true,
+                    })) ?? null
+                  );
+                },
+              })
+            : null;
+        // A Concierge chat's every turn and its tasks' open with the chat's
+        // memory, one Rome starts itself, such as a wake-up, included, and so
+        // does what is steered into one.
+        const memory = await concierge.memoryHeader(agentName, romeSessionId).catch(() => null);
+        return joinHeaders([connections, memory]);
+      },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
         timeoutMs: config.sessionHandoffTimeoutSeconds * 1_000,
@@ -2211,10 +2289,6 @@ async function main() {
     },
   });
 
-  registerConnectionTools(actionRegistry, SERVICE_TOOLS, connectionRegistry, {
-    claimApproval: (id, action, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, action, argsHash),
-  });
   const mailWatchStore = new MailWatches(db);
   const watchMail = <Position>(kind: MailWatchKind<Position>, gatewayUrl: string): MailWatch => {
     try {
@@ -2236,13 +2310,40 @@ async function main() {
     watchMail(gmailWatch, config.googleGatewayUrl),
     watchMail(outlookWatch, config.microsoftGatewayUrl),
   ];
-  const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
+  const githubWebhooks = new GithubWebhooks(db);
+  const githubAppWatches = createGithubAppWatches({
     gatewayUrl: config.githubGatewayUrl,
+    connections: connectionRegistry,
     watches: new GithubAppWatches(db),
+    endpointUrl: () => endpointUrl("github_app")(),
+    mailboxUrl: () => relayDepositUrl(),
+    secret: () => githubWebhooks.ensureSecret(),
   });
+  const githubWatch = createGithubWatch({
+    store: githubWebhooks,
+    app: githubAppWatches,
+    connections,
+    async hookUrls() {
+      const mailbox = await relayDepositUrl();
+      const origin = getConfiguredInstanceOrigin();
+      return {
+        url: mailbox && endpointOf(mailbox, "github"),
+        former: mailbox ? [mailbox, endpointOf(mailbox, "apps/connector/github")] : [],
+        direct: origin ? `${origin}/api/app-api/connector/webhook` : null,
+      };
+    },
+    appUrl: () => endpointUrl("github_app")(),
+    claimMailbox: () => mailboxClaims.claim(),
+    publish: (event) => eventService.publishNow(event),
+  });
+  registerGithubWatchActions(actionRegistry, githubWatch);
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
-  const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
+  const readGithubAppInstall = githubAppInstall({
+    gatewayUrl: config.githubGatewayUrl,
+    registry: connectionRegistry,
+    connections,
+  });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
   registerComposioAction(actionRegistry, composioConnections);
@@ -2250,14 +2351,11 @@ async function main() {
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
     guardianTimeZone: () => resolveGuardianTimezone(settingsRepo),
-    connections: deviceLiveRoutes,
+    devices,
     guardianOwn,
   });
-  registerDeviceActions(actionRegistry, {
-    connections: deviceConnectionsRepo,
-    run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
-    guardianOwn,
-  });
+  const deviceToolDeps = { devices, actions: deviceActions, guardianOwn };
+  registerOlderDeviceActions(actionRegistry, deviceToolDeps);
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
     // The Routines page's records, and the rules a changed routine meets as a new one does.
@@ -2273,13 +2371,7 @@ async function main() {
       hasTriggerType: (type) => routineEngine.hasProvider(type),
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
-    // The service the Devices page calls, and what each device reported.
-    devices: {
-      devices: nodeDevices,
-      connections: deviceConnectionsRepo,
-      run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
-      guardianOwn,
-    },
+    devices: deviceToolDeps,
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {
       connections: () =>
@@ -2341,7 +2433,6 @@ async function main() {
         .find(kind)
         .some((conn) => conn.id === connectionId && conn.state() !== null),
   });
-  // The Concierge reaches the connector's watch actions as itself.
   const briefs = await prepareConciergeBriefs(concierge, {
     settings: settingsRepo,
     routines: routinesRepo,
@@ -2369,42 +2460,29 @@ async function main() {
   });
   registerMailActions(actionRegistry, connectionRegistry);
   registerPullActions(actionRegistry, connectionRegistry);
-  const ownMail = mailWatchProvider(mailWatches);
-  const watchSources = createWatchSources({
-    // Core's own mail, then every enabled app that declares `watchProvider`, read live so an
-    // install or disable takes effect without a restart. Core names no app.
-    providers: () => [
-      ownMail,
-      ...watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
-    ],
-    runAction: (name, args, options) =>
-      actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
-  });
   const following = startFollowing(concierge, {
     timezoneMoved: async (owner, timezone) => {
       await taskSchedules.rezone(owner, timezone);
       await briefs.rezone(owner, timezone);
     },
-    routines: routinesRepo,
-    routineEngine,
-    actions: actionRegistry,
     settings: settingsRepo,
     items: new ConciergeFollowItemsRepository(db),
     agentRunner,
     triageRecord: webchatRepo,
   });
-  const collecting = {
-    connections: connectionRegistry,
-    records: sourceRecords,
-    send: following.send,
-  };
+  const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
-  if (personalDataRepo.catalog().some((entry) => entry.source === APPLE_CALENDAR.source))
-    await registerCalendar(following);
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: watchSources,
-    routines: routinesRepo,
-    routineEngine,
+    sources: createWatchSources(mailWatches),
+    composio: createComposioServices({
+      services: COMPOSIO_SERVICES,
+      accounts: () => composioConnections.accounts(),
+      // The Connector app connects them and calls them for agents.
+      usable: () => {
+        const connector = appCatalog.get("connector");
+        return isResolvedApp(connector) && connector.enabled;
+      },
+    }),
     actions: actionRegistry,
     // The same projection `GET /connections` serves, so both read one model.
     connections: () =>
@@ -2415,13 +2493,12 @@ async function main() {
         githubAppInstall: readGithubAppInstall,
       }),
   });
-  const sourceRestore = startSourceRestore(watchSources, serviceFollows.reconcile);
   mailCollectionChanged = () => {
     for (const watch of mailWatches) void watch.check();
     // Mail that waited for the connection is asked for again now.
     mailSubscriptions.retryNow();
-    void sourceRestore
-      .restore()
+    void serviceFollows
+      .refresh()
       .catch((error: unknown) => log.warn("mailbox change not taken up", { error }));
   };
 
@@ -2684,16 +2761,21 @@ async function main() {
       }),
     ],
     ...mailWatches.map((watch): [string, Receiver] => [watch.kind, watch]),
+    ["github", githubWatch],
+    ["github_app", githubWatch],
   ]);
-  /** The mail watch that an address given out before the kinds had their own is for:
-   *  the Connector's path, or the bare mailbox with a header. A gateway posts there until the
-   *  watch is next renewed. */
-  const formerMailReceiver = ({ path, headers }: Pick<MailboxRequest, "path" | "headers">) =>
-    mailWatches.find(
-      ({ kind }) =>
-        (path.length === 1 && path[0] === kind) ||
-        (path.length === 0 && headerOf(headers, `x-rome-${kind}`) === "1"),
-    );
+  /** The watch that an address given out before the kinds had their own is for: the
+   *  Connector's path, or the bare mailbox with a header. A gateway posts there until the
+   *  watch is next renewed, and a GitHub webhook until something subscribes to it again. */
+  const formerWatchReceiver = ({
+    path,
+    headers,
+  }: Pick<MailboxRequest, "path" | "headers">): Receiver | undefined => {
+    const isFor = (kind: string, header: boolean) =>
+      path.length === 0 ? header : path.length === 1 && path[0] === kind;
+    if (isFor("github", headerOf(headers, GITHUB_EVENT_HEADER) !== undefined)) return githubWatch;
+    return mailWatches.find(({ kind }) => isFor(kind, headerOf(headers, `x-rome-${kind}`) === "1"));
+  };
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
@@ -2702,7 +2784,7 @@ async function main() {
         : null;
     const receiver = kind
       ? mailboxReceivers.get(kind)
-      : formerMailReceiver({ path: [], headers: event.headers });
+      : formerWatchReceiver({ path: [], headers: event.headers });
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {
       log.warn("relay webhook rejected: no installed app takes it");
@@ -2726,7 +2808,7 @@ async function main() {
         if (appId !== MAIL_PUBLISHER) return app;
         return {
           receive: async (request, signal) => {
-            const receiver = formerMailReceiver(request) ?? app;
+            const receiver = formerWatchReceiver(request) ?? app;
             return receiver ? receiver.receive(request, signal) : "rejected";
           },
         };
@@ -2862,6 +2944,7 @@ async function main() {
     slackApp: {
       api: createSlackAppWebApi(config.slackGatewayUrl),
       cloud: slackAppCloud,
+      readBack: readBack.messages,
       accountLinked: (link) => teamSlackAccounts.linked(link),
       depositUrl: endpointUrl(SLACK_APP_KIND),
       claimMailbox: () => mailboxClaims.claim(),
@@ -2976,6 +3059,7 @@ async function main() {
   for (const kind of connectionKinds) {
     if (kind.descriptor) connectionRegistry.register(kind.descriptor);
   }
+  addedServices.registerAll();
   // A delivery settles once Chats has the message on record (Talker.start).
   // The recorder is built from the channels below, so the ports reach it
   // through this late binding; before it exists, nothing is recorded, and a
@@ -3198,6 +3282,13 @@ async function main() {
   // A grant from before grants named their account learns it now, so the next
   // connect of that account is refused.
   await recordGrantAccounts(connectionRegistry);
+  // Routines saved under a tool's old global name move to the service's own tool,
+  // once Rome can tell the account they are for.
+  const recalledRoutines = await routinesRepo.deprecatedRewriteCalls((name, args) =>
+    currentCallOf(held, (kind) => connectionRegistry.getDescriptor(kind)?.oldCalls, name, args),
+  );
+  if (recalledRoutines.length > 0)
+    log.info("old tool names on routines rewritten", { renamed: recalledRoutines });
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.
@@ -3228,6 +3319,9 @@ async function main() {
   // Question cards stored before cards were described as data get their
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
+  // Instructions chats kept on their rows move to their memory files, before
+  // any chat runs (src/concierge/chat-memory-backfill.ts).
+  await backfillChatMemory(db, settingsRepo).catch(logStepFailure("chat memory backfill failed"));
   // A voice terms list left off from when it was off by default turns on once,
   // before Dream or Memory can write it (src/voice-input/voice-terms.ts).
   await turnVoiceTermsOnOnce(settingsRepo);
@@ -3266,6 +3360,7 @@ async function main() {
     renameGuardian: (name) => guardianRenamed(memberContext(db), name),
   }).catch(logStepFailure("guardian name repair failed"));
   connectionRegistry.startCapabilities();
+  addedServices.start();
   // Renew expiring OAuth tokens before they lapse, so that no call has to fail
   // first, and `gh` and `git`, which report no refusal, keep working.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
@@ -3328,7 +3423,8 @@ async function main() {
       hasRegisteredAction: (name) => actionRegistry.has(name),
       isExplicitAction: (name) => actionRegistry.isExplicit(name),
       canonicalActionName: (name) => actionRegistry.getCanonicalName(name),
-      validateActionArgs: (name, args) => actionRegistry.validateArgs(name, args),
+      validateActionArgs: (name, args, account) => actionRegistry.validateArgs(name, args, account),
+      actionAccount: (name, account) => actionRegistry.accountFor(name, account),
       sendApprovalCard: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
     {
@@ -3337,8 +3433,8 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...connectionToolWorkerCalls(actionRegistry),
-      ...githubAppWorkerCalls(actionRegistry),
+      ...connectionToolWorkerCalls(actionRegistry, mainTools),
+      ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
@@ -3477,26 +3573,10 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
+      connections,
       agentNameEvents,
       personalData: personalDataRepo,
-      beforeIngest: (source, envelope, receivedAt) =>
-        sendCalendarChanges(
-          {
-            personalData: personalDataRepo,
-            following,
-            editsByRome: async (since) =>
-              calendarEditsOf(
-                await actionExecutionsRepo.argsOfSucceeded(
-                  ["system:run_on_device", "core:device_run"],
-                  new Date(since),
-                ),
-              ),
-          },
-          source,
-          envelope,
-          receivedAt,
-        ),
-      deviceConnections: deviceConnectionsRepo,
+      devices,
       concierge,
       connectOrigins,
       ...(connectionIntros ? { connectionIntros } : {}),
@@ -3627,9 +3707,11 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
+      addedServices,
       githubAppInstall: readGithubAppInstall,
+      githubWatch,
       // The pages shared with Notion, on its card in Settings only.
-      notionPages: notionPages(),
+      notionPages: notionPages(connections),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       connectionSources: [composioSource(composioConnections)],
     };
@@ -3652,8 +3734,49 @@ async function main() {
     canSync: () => isInstanceLinked(),
   });
 
+  // Whom a routine's fires act for.
+  const routineOwner = async (row: Parameters<typeof toRoutine>[0]) => {
+    const actor = (await routinesRepo.creatorOf(row.id)) ?? (await legacyActorOf(toRoutine(row)));
+    return sessionOwnerKey(actor ?? undefined) ?? GUARDIAN_OWNER;
+  };
+  await pauseRetiredEventRoutines({
+    routines: routinesRepo,
+    tell: async (row, service) => {
+      const owner = await routineOwner(row);
+      await concierge.sayAsRome(
+        (await concierge.deliveryChat(row.chatId, owner)) ?? (await concierge.ensureChatId(owner)),
+        {
+          type: "text",
+          content: retiredEventNotice(row.name, service, await concierge.language()),
+        },
+        `retired-event:${row.id}`,
+      );
+    },
+  });
+  await carrySavedDeviceCalls({
+    routines: routinesRepo,
+    devices,
+    startRomeNode: provisionNodeCaller,
+    ask: async (row, tool, names) => {
+      // Which devices there are is for the guardian alone: a routine that acts
+      // for anyone else is refused them, and its chat may have other readers.
+      if ((await routineOwner(row)) !== GUARDIAN_OWNER) return;
+      await concierge.sayAsRome(
+        await concierge.ensureChatId(GUARDIAN_OWNER),
+        {
+          type: "text",
+          content: deviceChoiceNotice(row.name, tool, names, await concierge.language()),
+        },
+        `device-choice:${row.id}`,
+      );
+    },
+  });
   await routineEngine.start();
-  for (const watch of mailWatches) watch.start();
+  followDevices = (list) =>
+    void moveSavedDeviceCalls({ routines: routinesRepo, engine: routineEngine }, list);
+  // Rome may have stopped between a phone's report and the move.
+  described.readAgain();
+  for (const watch of [...mailWatches, githubWatch]) watch.start();
 
   favorDispatchRunner.start();
 
@@ -3674,6 +3797,8 @@ async function main() {
         }
       },
       provisionNodeCaller,
+      // Rome Node may only run from here on, and the devices are asked through it.
+      async () => described.readAgain(),
       () => provisionRelayMailboxAtBoot({ settingsRepo, appCatalog, relayDrainer, mailboxClaims }),
       () => favorDispatchRunner.runOnce(),
       () => syncStoredVisitorAllowList(dashboardAccessStore, visitorAllowListSync),
@@ -3955,13 +4080,13 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
-    for (const watch of mailWatches) watch.stop();
+    for (const watch of [...mailWatches, githubWatch]) watch.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
     shutdownLog.info("routine engine stopped");
     // Before the model providers close, so a triage they cut off is not taken for a failed one.
-    sourceRestore.stop();
+    serviceFollows.stop();
     following.stop();
     nodeDevices.close();
 
@@ -3980,6 +4105,7 @@ async function main() {
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
     await Promise.all([eventsStopped, relayStopped, setupsStopped]);
+    await addedServices.stop();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

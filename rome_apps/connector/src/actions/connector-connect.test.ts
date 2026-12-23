@@ -22,22 +22,22 @@ function connect(toolkit: string, accounts: { toolkit: string; status: string }[
 
 describe("connector_connect", () => {
   it("reports a toolkit with its one active account as connected", async () => {
-    const result = await connect("notion", [
-      { toolkit: "notion", status: "ACTIVE" },
+    const result = await connect("linear", [
       { toolkit: "linear", status: "ACTIVE" },
+      { toolkit: "stripe", status: "ACTIVE" },
     ]);
-    expect(result).toEqual({ status: "ok", data: { toolkit: "notion", status: "connected" } });
+    expect(result).toEqual({ status: "ok", data: { toolkit: "linear", status: "connected" } });
   });
 
   it("shows the connect card for a toolkit with no active account", async () => {
-    const result = await connect("notion", [{ toolkit: "notion", status: "EXPIRED" }]);
+    const result = await connect("linear", [{ toolkit: "linear", status: "EXPIRED" }]);
     expect(result).toMatchObject({ status: "show_widget" });
   });
 
   it("refuses a toolkit with two active accounts", async () => {
-    const result = await connect("notion", [
-      { toolkit: "notion", status: "ACTIVE" },
-      { toolkit: "notion", status: "ACTIVE" },
+    const result = await connect("linear", [
+      { toolkit: "linear", status: "ACTIVE" },
+      { toolkit: "linear", status: "ACTIVE" },
     ]);
     expect(result).toMatchObject({
       status: "error",

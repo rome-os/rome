@@ -23,11 +23,6 @@ export interface Body {
   text: string;
   /** Skill for a dashboard turn. Other platforms send only the text. */
   skillName?: string;
-  /** What the agent that answers reads ahead of the text, for this message
-   *  only: the chat never shows it or stores it with the message, though the
-   *  turn's trace keeps it with the whole prompt. Only a dashboard turn reads
-   *  it; other platforms send only the text. */
-  agentNote?: string;
 }
 
 export type RefusedState = Exclude<AccountSendState, "yes">;

@@ -6,7 +6,11 @@ import type {
   DeviceFolderCreate,
   DeviceFolderCreated,
 } from "@rome/api-types/devices";
-import type { ConciergeChatSettings, ConciergeChatSettingsUpdate } from "@rome/api-types/concierge";
+import type {
+  ConciergeChatSettings,
+  ConciergeChatSettingsUpdate,
+  ConciergePinMoveRequest,
+} from "@rome/api-types/concierge";
 import type {
   AgentCatalogGroup,
   ApprovalRecord,
@@ -40,8 +44,11 @@ import type {
 } from "@rome/api-types/sessions";
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import type {
+  ChatShareFile,
+  ChatShareFilesResponse,
   OutputShareResult,
   ProjectFileShareState,
+  SharedChatFile,
   ShareLinkSummary,
   SharedFilePayload,
 } from "@rome/api-types/shares";
@@ -179,6 +186,17 @@ export async function pinSession(sessionId: string, pinned: boolean): Promise<Ch
     body: JSON.stringify({ pinned }),
   });
   return jsonOrThrow<ChatSession>(res);
+}
+
+/** Move a pinned topic chat one place up or down among the pinned ones. */
+export async function movePinnedChat(chatId: string, direction: "up" | "down"): Promise<void> {
+  const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/move-pin`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ direction } satisfies ConciergePinMoveRequest),
+  });
+  if (!res.ok) await jsonOrThrow(res);
 }
 
 /** Rename a top-level webchat session. `name` should be trimmed by the caller;
@@ -898,6 +916,8 @@ export interface CreateRoutinePayload {
   name: string;
   trigger: unknown;
   actionName: string;
+  /** The account it runs on, when the action is a connected service's tool. */
+  account?: string;
   args: Record<string, unknown>;
   /** Unique routine key; the route accepts only `chat-routine:<id>` keys
    * (other prefixes belong to apps' managed routines). A repeat create with
@@ -1028,8 +1048,12 @@ export interface SharedChatPayload {
   /** Absent from servers that share chats only. */
   kind?: "chat";
   title: string;
+  /** When the link was made; absent from servers before it was added. */
+  createdAt?: string;
   snapshot: ChatShareSnapshot;
   layout: WidgetPlacement[];
+  /** The files the link carries; absent from servers whose chat links carry none. */
+  files?: SharedChatFile[];
 }
 
 export type ShareSummary = ShareLinkSummary;
@@ -1040,12 +1064,28 @@ export interface CreateShareInput {
   agentName?: string;
   title?: string;
   layout?: WidgetPlacement[];
+  /** The files to carry, by the ids `listShareFiles` gives. */
+  files?: string[];
 }
 
 export interface CreateShareResult {
   id: string;
   url: string;
   title: string;
+}
+
+/** The files turns `turnIds` of a chat link, and which of them a share link may carry. */
+export async function listShareFiles(
+  sessionId: string,
+  turnIds: readonly string[],
+): Promise<ChatShareFile[]> {
+  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}/share/files`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ turnIds }),
+  });
+  return (await jsonOrThrow<ChatShareFilesResponse>(res)).files;
 }
 
 export async function createShare(
