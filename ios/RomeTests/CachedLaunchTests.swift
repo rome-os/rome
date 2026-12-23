@@ -374,7 +374,7 @@ extension LastInstanceDefaults {
             let inbox = ShareInbox(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
             try inbox.finish(.init(text: "https://example.com", missed: false))
             await clean {
-                LaunchProtocol.offline = true
+                LaunchProtocol.state.offline = true
                 let (app, _) = model(session: fresh)
                 await app.openFromWidget(.share, inbox: inbox)
                 await app.launch(skipSnapshot: true)
