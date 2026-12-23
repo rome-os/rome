@@ -45,7 +45,8 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     var savedReasoningEffort: String?
 
     /// What a task chat's turns run on, "Opus 5.6 · medium", for reading only:
-    /// the task's depth decides both. Nil when Rome cannot name the model.
+    /// they come from the task's depth, or from what the guardian named for it.
+    /// Nil when Rome cannot name the model.
     var runsAt: String? {
         let kept = followsDefault == false ? pinnedModel : nil
         let model = nextModel.map { ModelNames.display($0, sent: nextModelName) }

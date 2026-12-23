@@ -125,7 +125,7 @@ struct TaskChatScreen: View {
                         Label("Delete", systemImage: "trash")
                     }
                 } header: {
-                    // For reading only: the task's depth decides both.
+                    // For reading only: the app changes neither.
                     if let runsAt = store.chatSession?.runsAt { Text(verbatim: runsAt) }
                 }
             } label: {

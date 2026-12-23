@@ -70,6 +70,24 @@ import Testing
         #expect(try session(#""followsDefault":true,"savedReasoningEffort":"high""#).runsAt == nil)
     }
 
+    /// The Concierge moves a task to another depth with the turn it is for,
+    /// while the task's chat stays open.
+    @Test func aTurnInATaskChatReadsItsModelAgain() async throws {
+        let backend = FakeBackend()
+        backend.chatSessionRead = try session(#""nextModel":"claude-opus-5-6[1m]","savedReasoningEffort":"medium""#)
+        let task = TranscriptStore(sessionId: "s", kind: .task, backend: backend)
+        task.start()
+        defer { task.stop() }
+        try await until { task.loaded }
+        await task.readChatSession()
+        // What opening the chat asks for is read before the depth changes.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(task.chatSession?.runsAt == "Opus 5.6 · medium")
+        backend.chatSessionRead = try session(#""nextModel":"claude-opus-5-6[1m]","savedReasoningEffort":"high""#)
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "s", running: true))
+        try await until { task.chatSession?.runsAt == "Opus 5.6 · high" }
+    }
+
     @Test func aPickShowsBeforeTheServerHasIt() throws {
         let toAuto = ChatModelChoice.of(try session(pinned), picking: "auto", options: try options())
         #expect(toAuto.label == "Next 9" && toAuto.selected == "auto")

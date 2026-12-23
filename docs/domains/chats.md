@@ -262,7 +262,7 @@ The iOS app has no quick bar. A Concierge chat's composer shows the model the ch
 - Picking Auto takes the chat back to the default ([pinned chat](agents.md#pinned-chat)), and asks nothing first. An instance too old to list its models offers only Auto.
 - A voice conversation or voice input in the chat takes it away while it lasts.
 - A [chat on a connection](#chat-on-a-connection) has no composer and shows no model, nor that it is pinned: the dashboard shows and changes it. A topic chat before its first message names none.
-- A [task chat](#task-chat)'s composer shows none either. Its header's "…" menu starts with its model and effort in gray, such as "Opus 5.6 · medium", to read only: the task's [depth](agents.md#task-depth) decides both.
+- A [task chat](#task-chat)'s composer shows none either. Its header's "…" menu starts with its model and effort in gray, such as "Opus 5.6 · medium", to read only: they come from the task's [depth](agents.md#task-depth), or from what the guardian named for it.
 
 ## Working folder
 
