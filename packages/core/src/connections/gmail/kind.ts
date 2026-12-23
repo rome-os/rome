@@ -16,13 +16,18 @@ const schema = z
   .strict();
 
 /** An old call that depended on the mailbox named its connection, which only ever
- *  reaches one account. The address in `from` said no more, and Gmail's own host
+ *  reaches one account, whichever of its addresses `from` gave. Without one the
+ *  address decides, and Gmail's own host
  *  is the only one a call may reach. */
 const to =
   (tool: string) =>
-  ({ connectionId, from: _from, host: _host, ...args }: Record<string, unknown>) => ({
+  ({ connectionId, from, host: _host, ...args }: Record<string, unknown>) => ({
     tool,
-    ...(typeof connectionId === "string" ? { connection: connectionId } : {}),
+    ...(typeof connectionId === "string"
+      ? { connection: connectionId }
+      : typeof from === "string"
+        ? { account: from }
+        : {}),
     args,
   });
 
