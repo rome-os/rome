@@ -1,5 +1,5 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
-import type { Connectors } from "../connections/connectors/connectors.js";
+import type { Connectors } from "../connections/connectors/old-connectors.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
