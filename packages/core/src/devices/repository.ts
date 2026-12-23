@@ -1,19 +1,12 @@
-// The device connections' one way into the database. Concept:
-// docs/design/connections.md.
+// The stored reports' one way into the database. Concept:
+// docs/rome-node.md#devices-in-rome.
 
-import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";
-import { deviceConnections } from "../db/schema/devices.js";
-import {
-  type DeviceConnectionState,
-  type DeviceLabel,
-  type DeviceOperation,
-  deviceConnectionState,
-  type Permission,
-  type StoredReport,
-} from "./report.js";
+import { deviceConnections, deviceInstalls } from "../db/schema/devices.js";
+import type { DeviceLabel, DeviceOperation, StoredReport } from "./report.js";
 
-/** A device connection as Rome lists it, its state computed on read. */
+/** One ability of one device, as the device last reported it. */
 export interface DeviceConnection {
   device: { id: string; name: string | null; platform: string | null };
   /** The personal-data origin of the app install that reports it, or null. */
@@ -23,8 +16,9 @@ export interface DeviceConnection {
   prefix: string;
   personal: boolean;
   operations: DeviceOperation[];
-  permission: Permission;
-  live: boolean;
+  /** Its Live access switch is on and the device's system does not deny it. A
+   *  permission the device cannot tell, as Apple Health's, counts as given. */
+  on: boolean;
   /** What the capability also syncs to, as the device names it, or null. */
   feeds: string | null;
   /** What it lets Rome do, in English, as its page says, or null. */
@@ -33,7 +27,6 @@ export interface DeviceConnection {
   labels: Record<string, DeviceLabel>;
   /** The icon the device names for its card, or null. */
   icon: string | null;
-  state: DeviceConnectionState;
   lastSeenAt: string;
 }
 
@@ -44,12 +37,30 @@ export class DeviceConnectionsRepository {
 
   /**
    * Replaces one device's rows with its report: a capability the report no
-   * longer lists is removed, the others written as reported.
+   * longer lists is removed, the others written as reported. The other ids of
+   * its app install are former from now on, and their rows go.
    */
   report(report: StoredReport, now: number): void {
     const deviceId = report.device.id;
+    const { originId } = report.device;
     const capabilities = report.connections.map((c) => c.capability);
     this.db.transaction((tx) => {
+      if (originId) {
+        tx.update(deviceInstalls)
+          .set({ former: true })
+          .where(eq(deviceInstalls.installId, originId))
+          .run();
+        const install = { deviceId, installId: originId, former: false };
+        tx.insert(deviceInstalls)
+          .values(install)
+          .onConflictDoUpdate({ target: deviceInstalls.deviceId, set: install })
+          .run();
+        tx.delete(deviceConnections)
+          .where(
+            and(eq(deviceConnections.originId, originId), ne(deviceConnections.deviceId, deviceId)),
+          )
+          .run();
+      }
       tx.delete(deviceConnections)
         .where(
           and(
@@ -76,7 +87,7 @@ export class DeviceConnectionsRepository {
           summary: connection.summary ?? null,
           labels: connection.labels ?? null,
           icon: connection.icon ?? null,
-          originId: report.device.originId ?? null,
+          originId: originId ?? null,
           lastSeenAt: now,
         };
         tx.insert(deviceConnections)
@@ -91,12 +102,24 @@ export class DeviceConnectionsRepository {
   }
 
   /**
-   * Deletes a removed device's rows. Answers the origins no other device's
-   * row still maps to: a sign-in again on the same app install reports
-   * another device id with the same origin, which keeps it.
+   * Deletes a removed device's rows, and with a phone's present id its former
+   * ones, so that nothing leads from them to its next sign-in. Remembers that
+   * the id is removed. Answers the origins no other device's row still maps to.
    */
   removeDevice(deviceId: string): { orphanedOrigins: string[] } {
     return this.db.transaction((tx) => {
+      const install = tx
+        .select()
+        .from(deviceInstalls)
+        .where(eq(deviceInstalls.deviceId, deviceId))
+        .get();
+      if (install?.installId && !install.former)
+        tx.delete(deviceInstalls).where(eq(deviceInstalls.installId, install.installId)).run();
+      const gone = { deviceId, installId: null, former: false };
+      tx.insert(deviceInstalls)
+        .values(gone)
+        .onConflictDoUpdate({ target: deviceInstalls.deviceId, set: gone })
+        .run();
       const origins = tx
         .selectDistinct({ originId: deviceConnections.originId })
         .from(deviceConnections)
@@ -115,6 +138,40 @@ export class DeviceConnectionsRepository {
       );
       return { orphanedOrigins: origins.filter((origin) => !kept.has(origin)) };
     });
+  }
+
+  /** The ids that {@link removeDevice} was given. */
+  removedIds(): string[] {
+    const removed = isNull(deviceInstalls.installId);
+    return this.db
+      .select()
+      .from(deviceInstalls)
+      .where(removed)
+      .all()
+      .map((row) => row.deviceId);
+  }
+
+  /** Whether anything is kept of a device that was not removed. */
+  holds(deviceId: string): boolean {
+    const install = and(eq(deviceInstalls.deviceId, deviceId), isNotNull(deviceInstalls.installId));
+    return (
+      this.db.select().from(deviceInstalls).where(install).get() !== undefined ||
+      this.list().some(({ device }) => device.id === deviceId)
+    );
+  }
+
+  /** The present id of the same phone, by each former id. */
+  presentIds(): ReadonlyMap<string, string> {
+    const rows = this.db.select().from(deviceInstalls).all();
+    const present = new Map(
+      rows.flatMap(({ former, installId, deviceId }) => (former ? [] : [[installId, deviceId]])),
+    );
+    return new Map(
+      rows.flatMap(({ former, installId, deviceId }) => {
+        const now = present.get(installId);
+        return former && now ? [[deviceId, now]] : [];
+      }),
+    );
   }
 
   /** Every device's connections, by device, then capability. */
@@ -137,13 +194,11 @@ function toConnection(row: Row): DeviceConnection {
     prefix: row.prefix,
     personal: row.personal,
     operations: row.operations,
-    permission: row.permission as Permission,
-    live: row.live,
+    on: row.live && row.permission !== "denied",
     feeds: row.feeds,
     summary: row.summary,
     labels: row.labels ?? {},
     icon: row.icon,
-    state: deviceConnectionState(row),
     lastSeenAt: new Date(row.lastSeenAt).toISOString(),
   };
 }

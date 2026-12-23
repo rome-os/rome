@@ -27,7 +27,7 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
-import type { ServiceAdapter, ServiceTool, ToolResult } from "./service-adapter.js";
+import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
@@ -230,6 +230,9 @@ export interface Act {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => Promise<ToolResult>;
+  /** Runs until the connection gets another client or is closed, and is then
+   *  interrupted. */
+  readonly followEvents?: ServiceClient["followEvents"];
   /** Reads the tools the service has now (`ServiceClient.listTools`). */
   readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
   /** Present when the kind can list what the account holds and read it by id. */

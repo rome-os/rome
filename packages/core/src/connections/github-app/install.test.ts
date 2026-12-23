@@ -164,10 +164,14 @@ describe("githubAppInstall", () => {
     try {
       // The account's real tool, so that the limit has to reach the request.
       const { callTool } = actOf(
-        oauthDescriptor("github_app").adapter!.createClient("https://api.github.com", {
-          material: { accessToken: "ghu_x" },
-          expiresAt: "never",
-        }),
+        oauthDescriptor("github_app").adapter!.createClient(
+          "https://api.github.com",
+          {
+            material: { accessToken: "ghu_x" },
+            expiresAt: "never",
+          },
+          "c1",
+        ),
         (call) => call(),
       );
       const read = githubAppInstall({

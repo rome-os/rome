@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
+import { NO_EVENTS } from "../test/no-events.js";
 import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -37,6 +38,7 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
   });
   registry.register({ ...full, capabilities: {} });
   const connections = new RomeConnections({
+    events: NO_EVENTS,
     held: heldConnections(registry),
     claimApproval: async () => false,
     offersCard: () => false,

@@ -17,6 +17,7 @@ import {
   deviceKinds,
   devicesWithOn,
 } from "../device-abilities/connect-card.js";
+import { devicesWith } from "../device-abilities/find.js";
 import type { Device } from "../devices/devices.js";
 
 /** The tool's name: the one way an agent asks the guardian to connect something. */
@@ -57,7 +58,7 @@ export function kindDescription(devices: readonly DeviceKind[], more = ""): stri
 export interface ConnectServiceSources extends KindSources {
   /** The guardian's devices, read when a call names no kind Rome connects itself. */
   devices?: () => Promise<readonly Device[]>;
-  /** The device the guardian asks from. A device kind is then checked on it alone. */
+  /** The device the guardian asks from. A device kind it has is checked on it alone. */
   askingDeviceId?: () => string | undefined;
   /** The guardian's language, which a device card's words follow. */
   language?: () => Promise<string | null>;
@@ -87,7 +88,14 @@ export async function connectCardRequest(
       error: `kind must be one of ${all.map((kind) => `"${kind}"`).join(", ")}.`,
     };
   }
-  const askingDeviceId = sources.askingDeviceId?.();
+  // An ability that the asking device does not have, such as a computer's asked
+  // for from a phone, is turned on elsewhere.
+  const asking = sources.askingDeviceId?.();
+  const askingDeviceId = devicesWith(devices, ({ id }) => id === device.kind).some(
+    (having) => having.device.id === asking,
+  )
+    ? asking
+    : undefined;
   const on = devicesWithOn(devices, device.kind, askingDeviceId);
   if (on.length > 0) {
     return {

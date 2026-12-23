@@ -80,7 +80,7 @@ export const deviceCrossings: ListedCrossing[] = [
     from: "api/deps.ts",
     to: "devices/node-devices.ts",
     ticket: STEP_2,
-    why: "The chat's folder picker lists and makes folders on a computer, and Settings starts Rome Node and shows its state, through the node client's service.",
+    why: "A chat lists, makes and reads folders on a computer, and Settings starts Rome Node and shows its state and when each device was last used, through the node client's service.",
   },
   {
     rule: "node-client-stays-in-devices",
@@ -94,6 +94,25 @@ export const deviceCrossings: ListedCrossing[] = [
     from: "index.ts",
     to: "devices/node-devices.ts",
     ticket: STEP_2,
-    why: "It makes the node client's service, which the folder picker and starting Rome Node still use.",
+    why: "It makes the node client's service, which chats' device folders and Settings still use.",
   },
 ];
+
+/** A platform that code in `file` names, allowed until its ticket lands. */
+export interface ListedPlatform {
+  file: string;
+  platform: string;
+  ticket: string;
+  why: string;
+}
+
+/** Every device is treated the same, so no code that uses one asks for its
+ * platform. `pnpm lint:devices` checks it. */
+export const listedPlatforms: ListedPlatform[] = ["macos", "windows", "linux", "win32"].map(
+  (platform) => ({
+    file: "webchat/device-folder.ts",
+    platform,
+    ticket: STEP_2,
+    why: "Only computers have folders, and Rome Cloud's list does not say what a device can do, so a chat goes by the platform.",
+  }),
+);

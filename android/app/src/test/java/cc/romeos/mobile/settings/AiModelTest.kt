@@ -6,6 +6,7 @@ import cc.romeos.mobile.net.AiToolsStatus.DefaultState
 import cc.romeos.mobile.net.AiToolsStatus.Provider
 import cc.romeos.mobile.net.AiToolsStatus.Usage
 import cc.romeos.mobile.net.AiToolsStatus.Window
+import cc.romeos.mobile.net.instantOf
 import cc.romeos.mobile.settings.AiDefaultDialog.Choice
 import cc.romeos.mobile.settings.AiDefaultDialog.Message
 import java.time.Duration
@@ -104,6 +105,24 @@ class AiModelTest {
         val past = bars(Usage(sevenDay = Window(50.0, now.minusSeconds(60).toString()))).single()
         assertEquals(null, past.resetsIn)
         assertEquals(100.0, past.elapsedPercent!!, 0.0)
+    }
+
+    @Test fun aResetTimeWithAnOffsetReads() {
+        // Claude's own format, which the server passes on.
+        assertEquals(Instant.parse("2026-05-20T02:50:01.145293Z"), instantOf("2026-05-20T02:50:01.145293+00:00"))
+        assertEquals(Instant.parse("2026-05-20T02:50:01Z"), instantOf("2026-05-20T10:50:01+08:00"))
+        assertEquals(now, instantOf("2030-01-01T00:00:00Z"))
+        assertEquals(null, instantOf("soon"))
+        assertEquals(Duration.ofHours(84), bars(Usage(sevenDay = Window(20.0, "2030-01-04T12:00:00.000000+00:00"))).single().resetsIn)
+    }
+
+    @Test fun aChatGptApiKeyShowsNoUsage() {
+        val key = Provider(loggedIn = true, authMode = "apikey", usage = Usage(sevenDay = Window(40.0)))
+        assertTrue(AiUsageBar.of(key, true, now).isEmpty())
+        assertEquals(1, AiUsageBar.of(key.copy(authMode = "chatgpt"), true, now).size)
+        assertEquals(AiSummary.Ready("openai", null), AiSummary.of(status(codex = key, default = "openai"), true, null))
+        // It can still be logged out of.
+        assertEquals(AiAccountLine.Action.LogOut, AiAccountLine.of(key).action)
     }
 
     @Test fun theTimeLeftShowsItsTwoLargestUnits() {

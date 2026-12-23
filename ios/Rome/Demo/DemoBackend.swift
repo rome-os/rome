@@ -1013,10 +1013,7 @@ final class DemoBackend: RomeBackend {
         case .paused:
             codex.quotaExhausted = true
             codex.usage?.fiveHour?.usedPercent = 100
-            // 14:20 today, or tomorrow once that has passed.
-            var until = Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: now) ?? now
-            if until <= now { until = until.addingTimeInterval(86_400) }
-            codex.quotaExhaustedUntil = RomeDate.string(until)
+            codex.quotaExhaustedUntil = codex.usage?.fiveHour?.resetsAt
         case .needsLogin:
             codex.loggedIn = false
             codex.needsReauth = true

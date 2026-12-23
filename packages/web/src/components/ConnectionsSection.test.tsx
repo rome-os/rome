@@ -150,24 +150,17 @@ function renderSection(...args: Parameters<typeof section>) {
 const goBack = () =>
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
 
-const attentionList = () => screen.getByRole("region", { name: "Needs attention" });
-const connectedList = () => screen.getByRole("region", { name: /^Connected/ });
-const addList = () => screen.getByRole("region", { name: "Add a connection" });
-const moreList = () => screen.getByRole("region", { name: "More services" });
+const list = () => screen.getByRole("region", { name: "Connections" });
 /** The tile of `kind`. */
 const tile = (kind: string) => document.querySelector<HTMLElement>(`[data-card="${kind}"]`)!;
-/** The kinds a list shows, in order. */
-const kindsIn = (region: HTMLElement) =>
-  Array.from(region.querySelectorAll<HTMLElement>("[data-card]")).map((card) =>
+/** The kinds the list shows, in order. */
+const shownKinds = () =>
+  Array.from(document.querySelectorAll<HTMLElement>("[data-card]")).map((card) =>
     card.getAttribute("data-card"),
   );
 
-async function openMoreServices() {
-  fireEvent.click(await screen.findByRole("button", { name: "More services" }));
-}
-
 describe("ConnectionsSection — tiles", () => {
-  it("draws one tile per kind core lists, in its order, each with its mark", () => {
+  it("draws one tile per kind core lists, by name, each with its mark", () => {
     renderSection([], {
       kinds: [
         kindOf("google"),
@@ -175,10 +168,25 @@ describe("ConnectionsSection — tiles", () => {
         kindOf("telegram", { icon: { url: "/service-icons/brand-telegram.png" } }),
       ],
     });
-    expect(kindsIn(addList())).toEqual(["google", "telegram_user", "telegram"]);
+    expect(shownKinds()).toEqual(["google", "telegram_user", "telegram"]);
     expect(tile("telegram").querySelector("img")?.getAttribute("src")).toBe(
       "/service-icons/brand-telegram.png",
     );
+  });
+
+  it("lists what needs the guardian, then what works, then what can be connected, then what cannot", () => {
+    const broken = { state: "broken", reason: "access-refused" } as const;
+    renderSection([], {
+      kinds: [
+        kindOf("composio:dropbox", { connect: { unavailable: "Link Rome Cloud first." } }),
+        kindOf("discord_app"),
+        kindOf("google", { accounts: [accountOf("conn-google")] }),
+        kindOf("slack_app", { accounts: [accountOf("conn-slack", { status: broken })] }),
+      ],
+    });
+    expect(shownKinds()).toEqual(["slack_app", "google", "discord_app", "composio:dropbox"]);
+    expect(within(tile("slack_app")).getByText("Needs attention")).toBeTruthy();
+    expect(within(tile("google")).getByText("Connected")).toBeTruthy();
   });
 
   it("gives Telegram's bot and the guardian's own account a tile each", () => {
@@ -190,10 +198,10 @@ describe("ConnectionsSection — tiles", () => {
         display: { session: grantDisplay({ displayName: "Ada" }) },
       }),
     ]);
-    expect(kindsIn(connectedList())).toEqual(["telegram", "telegram_user"]);
+    expect(shownKinds()).toEqual(["telegram_user", "telegram"]);
   });
 
-  it("puts a kind with no account under Add with its Connect, which starts where core says", async () => {
+  it("gives a kind with no account its Connect, which starts where core says", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       requests.push(`${init?.method ?? "GET"} ${String(input)}`);
       return new Response(
@@ -204,7 +212,7 @@ describe("ConnectionsSection — tiles", () => {
     const onRefresh = rs.fn(async () => null);
     renderSection([], { kinds: [kindOf("google")], onRefresh });
 
-    fireEvent.click(within(addList()).getByRole("button", { name: "Connect Gmail" }));
+    fireEvent.click(within(list()).getByRole("button", { name: "Connect Gmail" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("POST /api/connections/google/start");
@@ -213,7 +221,7 @@ describe("ConnectionsSection — tiles", () => {
 
   it("draws Discord's Connect with no arrow in the list, as every other tile", () => {
     renderSection([], { kinds: [kindOf("google"), kindOf("discord_app")] });
-    const [gmail, discord] = within(addList()).getAllByRole("button", { name: /^Connect / });
+    const [gmail, discord] = within(list()).getAllByRole("button", { name: /^Connect / });
     expect(discord.innerHTML).toBe(gmail.innerHTML);
   });
 
@@ -231,7 +239,7 @@ describe("ConnectionsSection — tiles", () => {
     expect(screen.getByText("Shopify is not set up on this host.")).toBeTruthy();
   });
 
-  it("opens a kind's detail from its name under Add, beside its Connect", () => {
+  it("opens a kind's detail from its name, beside its Connect", () => {
     renderSection([oauth("google")]);
     fireEvent.click(within(tile("google")).getByRole("button", { name: "Open Gmail" }));
     expect(screen.getByRole("dialog", { name: "Gmail" })).toBeTruthy();
@@ -239,13 +247,14 @@ describe("ConnectionsSection — tiles", () => {
 });
 
 describe("ConnectionsSection — one account", () => {
-  it("shows only the kind's name on the tile, under Connected while it works", () => {
+  it("shows only the kind's name on the tile, and Connected while it works", () => {
     renderSection([telegramBot("authorized", "@rome_bot")]);
-    const card = within(connectedList()).getByRole("button", { name: "Open Telegram bot" });
+    const card = within(list()).getByRole("button", { name: "Open Telegram bot" });
     expect(card).toBeTruthy();
     expect(within(tile("telegram")).queryByText(/@rome_bot/)).toBeNull();
     expect(within(tile("telegram")).getAllByRole("button")).toEqual([card]);
-    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+    expect(within(tile("telegram")).getByText("Connected")).toBeTruthy();
+    expect(screen.queryByText("Needs attention")).toBeNull();
   });
 
   it("resolves a broken account from its tile, through its detail", async () => {
@@ -334,20 +343,21 @@ describe("ConnectionsSection — several accounts", () => {
   it("shows only the kind's name and Resolve while one of them needs the guardian", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), second()]);
 
-    const card = within(attentionList()).getByRole("button", { name: "Open Telegram bot" });
+    const card = within(list()).getByRole("button", { name: "Open Telegram bot" });
     // No account count, and no account on the tile.
     expect(card.textContent).not.toMatch(/\d|rome_bot|ops_bot/);
     const resolve = within(tile("telegram")).getByRole("button", { name: "Resolve Telegram bot" });
     expect(within(tile("telegram")).getAllByRole("button")).toEqual([card, resolve]);
   });
 
-  it("shows no dot while every account works", () => {
+  it("says Connected once while every account works", () => {
     renderSection([
       telegramBot("authorized", "@rome_bot"),
       telegramBot("authorized", "@ops_bot", "conn-telegram-2"),
     ]);
-    const card = within(connectedList()).getByRole("button", { name: "Open Telegram bot" });
-    expect(within(card).queryByText("Working")).toBeNull();
+    const card = within(list()).getByRole("button", { name: "Open Telegram bot" });
+    expect(card.textContent).toBe("Telegram bot");
+    expect(within(tile("telegram")).getAllByText("Connected")).toHaveLength(1);
     expect(card.querySelector(".bg-warning")).toBeNull();
   });
 
@@ -520,7 +530,7 @@ describe("ConnectionsSection — adding an account", () => {
 describe("ConnectionsSection — GitHub", () => {
   it("shows one tile, with the whole-account way under Advanced in its detail", () => {
     renderSection([oauth("github_app"), oauth("github")]);
-    expect(kindsIn(addList())).toEqual(["github_app"]);
+    expect(shownKinds()).toEqual(["github_app"]);
     fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
     expect(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Advanced" }),
@@ -532,7 +542,7 @@ describe("ConnectionsSection — GitHub", () => {
     fireEvent.change(screen.getByLabelText("Search connections"), {
       target: { value: "github" },
     });
-    expect(kindsIn(addList())).toEqual(["github_app"]);
+    expect(shownKinds()).toEqual(["github_app"]);
   });
 });
 
@@ -543,18 +553,17 @@ describe("ConnectionsSection — search", () => {
     connection({ connectionKind: "email", id: null, grants: { inbox: "unauthorized" } }),
   ];
 
-  it("matches names and accounts in every list, and what a kind does only under Add", () => {
+  it("matches names and accounts, and what a kind does only while it has no account", () => {
     renderSection(mixed());
     const input = screen.getByLabelText("Search connections");
 
     fireEvent.change(input, { target: { value: "rome_bot" } });
-    expect(kindsIn(connectedList())).toEqual(["telegram"]);
-    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
+    expect(shownKinds()).toEqual(["telegram"]);
 
     // Email's detail says its agent replies to email, and Gmail's that it
     // sends replies.
     fireEvent.change(input, { target: { value: "replies" } });
-    expect(kindsIn(addList()).sort()).toEqual(["email", "google"]);
+    expect(shownKinds().sort()).toEqual(["email", "google"]);
   });
 
   it("matches every line of what a kind does, not only the first", () => {
@@ -563,7 +572,7 @@ describe("ConnectionsSection — search", () => {
     fireEvent.change(screen.getByLabelText("Search connections"), {
       target: { value: "approve each exact message" },
     });
-    expect(kindsIn(addList())).toEqual(["google"]);
+    expect(shownKinds()).toEqual(["google"]);
   });
 
   it("says when nothing matches, and clears on Escape", () => {
@@ -577,26 +586,12 @@ describe("ConnectionsSection — search", () => {
 });
 
 describe("ConnectionsSection — Composio", () => {
-  it("shows no More services while Composio offers nothing", () => {
-    renderSection([oauth("google")]);
-    expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
-  });
-
-  it("keeps Composio's kinds in More services, closed until opened", async () => {
-    renderSection([oauth("google")], {
-      kinds: [kindOf("google"), NOTION],
-    });
-    expect(screen.queryByRole("region", { name: "More services" })).toBeNull();
-    await openMoreServices();
-    expect(kindsIn(moreList())).toEqual(["composio:notion"]);
-    expect(within(moreList()).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
-  });
-
-  it("lists a connected Composio kind beside Rome's own", () => {
+  it("lists Composio's kinds among Rome's own", () => {
     renderSection([telegramBot("authorized", "@rome_bot")], {
       kinds: [...kindsOf([telegramBot("authorized", "@rome_bot")]), CALENDAR, NOTION],
     });
-    expect(kindsIn(connectedList())).toEqual(["telegram", "composio:googlecalendar"]);
+    expect(shownKinds()).toEqual(["composio:googlecalendar", "telegram", "composio:notion"]);
+    expect(within(list()).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
   });
 
   it("disconnects a Composio account from its detail after confirming", async () => {
@@ -616,17 +611,10 @@ describe("ConnectionsSection — Composio", () => {
 
   it("offers Connect, not another account, in a Composio kind's detail with no account", async () => {
     renderSection([], { kinds: [NOTION] });
-    await openMoreServices();
-    fireEvent.click(within(moreList()).getByRole("button", { name: "Open Notion" }));
+    fireEvent.click(within(list()).getByRole("button", { name: "Open Notion" }));
     const pane = screen.getByRole("dialog", { name: "Notion" });
     expect(within(pane).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
     expect(within(pane).queryByRole("button", { name: "Add another account" })).toBeNull();
-  });
-
-  it("shows a search's matches in More services without opening it", () => {
-    renderSection([], { kinds: [NOTION] });
-    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "notion" } });
-    expect(kindsIn(moreList())).toEqual(["composio:notion"]);
   });
 });
 
@@ -661,13 +649,13 @@ describe("ConnectionsSection — inside Settings", () => {
 
     const pane = within(settings).getByRole("dialog", { name: "GitHub" });
     expect(within(pane).getByRole("button", { name: "Disconnect" })).toBeTruthy();
-    expect(within(settings).queryByRole("region", { name: /^Connected/ })).toBeNull();
+    expect(within(settings).queryByRole("region", { name: "Connections" })).toBeNull();
 
     fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
     expect(closed).not.toHaveBeenCalled();
     expect(within(settings).queryByRole("dialog", { name: "GitHub" })).toBeNull();
     expect(document.activeElement).toBe(
-      within(connectedList()).getByRole("button", { name: "Open GitHub" }),
+      within(list()).getByRole("button", { name: "Open GitHub" }),
     );
   });
 });
@@ -685,33 +673,34 @@ describe("Services added by URL", () => {
     });
   }
 
-  it("ends the lists with a way to connect another service, only where core offers it", () => {
-    const { container, rerender } = render(section([oauth("google")]));
-    expect(screen.queryByText("Service not listed?")).toBeNull();
+  const byUrl = { addByUrl: { start: "/api/connections/added" } };
+  const search = (text: string) =>
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
 
-    rerender(section([oauth("google")], { addByUrl: { start: "/api/connections/added" } }));
-    const button = screen.getByRole("button", { name: "Connect another service" });
-    // It is no tile among the services.
-    expect(button.closest("[data-card]")).toBeNull();
-    expect([...container.querySelectorAll("button")].at(-1)).toBe(button);
+  it("says to paste a URL where a search finds nothing, only where core takes one", () => {
+    const { rerender } = render(section([oauth("google")]));
+    search("Acme");
+    expect(screen.getByText("No service matches “Acme”.")).toBeTruthy();
+    expect(screen.queryByText(/paste its MCP server URL/)).toBeNull();
+
+    rerender(section([oauth("google")], byUrl));
+    expect(screen.getByText(/paste its MCP server URL/)).toBeTruthy();
+    expect(screen.getByPlaceholderText("Search services or paste a URL")).toBeTruthy();
   });
 
-  it("offers to connect what a search did not find, from its address when that was pasted", () => {
-    render(section([oauth("google")], { addByUrl: { start: "/api/connections/added" } }));
-    const search = screen.getByRole("textbox");
-    fireEvent.change(search, { target: { value: "Linear" } });
-    expect(screen.getAllByText("No service matches “Linear”.")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
-    const dialog = screen.getByRole("dialog", { name: "Connect Linear" });
-    expect(within(dialog).getByLabelText<HTMLInputElement>("URL").value).toBe("");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  it("shows a pasted URL as a tile named by its host, after the services from that host", () => {
+    render(section([oauth("google"), added("authorized")], byUrl));
+    search("https://mcp.example.com/mcp?key=s3cret");
+    expect(shownKinds()).toEqual(["mcp.example.com_3f9a2c", "pasted-url"]);
+    expect(list().textContent).not.toContain("s3cret");
+    fireEvent.click(screen.getByRole("button", { name: "Connect mcp.example.com" }));
+    expect(screen.getByRole("dialog", { name: "Connect mcp.example.com" })).toBeTruthy();
+  });
 
-    for (const address of ["https://mcp.example.com/mcp", "mcp.example.com/mcp"]) {
-      fireEvent.change(search, { target: { value: address } });
-      fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
-      expect(screen.getByLabelText<HTMLInputElement>("URL").value).toBe(address);
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    }
+  it("takes a pasted URL for a name where core does not add services", () => {
+    render(section([oauth("google")]));
+    search("https://mcp.example.com/mcp");
+    expect(screen.getByText("No service matches “https://mcp.example.com/mcp”.")).toBeTruthy();
   });
 
   it("lists the service it connected from a pasted address once its page is left", async () => {
@@ -722,18 +711,17 @@ describe("Services added by URL", () => {
       async () => new Response(JSON.stringify({ cid: "c", state: { status: "done", grant } })),
     );
     const options = {
-      addByUrl: { start: "/api/connections/added" },
+      ...byUrl,
       onRefresh: async () => ({
         kinds: kindsOf([google, service]),
         connections: [google, service],
       }),
     };
     const shown = render(section([google], options));
-    const pasted = "https://mcp.example.com/mcp";
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: pasted } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
-    fireEvent.submit(screen.getByLabelText<HTMLInputElement>("URL").form!);
-    await waitFor(() => expect(screen.queryByLabelText("URL")).toBeNull());
+    search("https://mcp.example.com/mcp");
+    fireEvent.click(screen.getByRole("button", { name: "Connect mcp.example.com" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Connect" })).toBeNull());
     shown.rerender(section([google, service], options));
 
     const page = await screen.findByRole("dialog", { name: "Company docs" });
@@ -749,7 +737,7 @@ describe("Services added by URL", () => {
     fireEvent.click(tile);
     const page = screen.getByRole("dialog", { name: "Company docs" });
     expect(within(page).getByText("mcp.example.com · Acme")).toBeTruthy();
-    expect(within(page).getAllByText("Working")).toHaveLength(1);
+    expect(within(page).getAllByText("Connected")).toHaveLength(1);
     expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
     // The account has no page of its own.
     expect(within(page).queryByRole("button", { name: /^Open/ })).toBeNull();

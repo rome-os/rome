@@ -4,6 +4,7 @@ import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core
 import {
   type DeviceFilesErrorCode,
   type DeviceFolderCreateErrorCode,
+  type DeviceList,
   type DeviceManageErrorCode,
   deviceFolderCreateSchema,
   deviceRenameSchema,
@@ -56,12 +57,14 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): H
     c.header("Cache-Control", "no-store");
     return c.json(await deps.nodeDevices.getStatus());
   });
-  // The chat folder picker's device list. Probes nothing: a device is probed
-  // only when the guardian opens it.
+  // Names the device a routine runs on. While Rome Cloud is out of reach these
+  // are the devices it listed last.
   app.get("/devices/list", async (c) => {
     c.header("Cache-Control", "no-store");
-    const list = await deps.nodeDevices.listDevices();
-    return list ? c.json(list) : c.json({ error: "unavailable" }, 503);
+    const devices = await Effect.runPromise(deps.devices.list());
+    return c.json({
+      devices: devices.map(({ id, name, platform }) => ({ id, name, platform: platform ?? null })),
+    } satisfies DeviceList);
   });
   // Backs the chat folder picker. Each call is one read-only fs.list on the device.
   // Entries whose name starts with a dot are left out unless `includeHidden=1`

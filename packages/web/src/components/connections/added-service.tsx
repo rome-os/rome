@@ -102,7 +102,7 @@ export function AddedService({
           disconnect={disconnect}
           disconnecting={disconnecting}
           cost="address"
-          reconnect={again ? <TileConnect {...again} byAddress /> : null}
+          reconnect={again ? <TileConnect {...again} moves /> : null}
         />
       </div>
     </div>

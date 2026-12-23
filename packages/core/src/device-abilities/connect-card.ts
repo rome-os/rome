@@ -1,5 +1,6 @@
 // The connect card for an ability of one of the guardian's devices. Pressing
-// Connect opens the device's own flow. Concept: docs/design/connections.md.
+// Connect opens the device's own flow. Concept:
+// docs/rome-node.md#devices-in-rome.
 
 import { WIDGET_UI_ICONS, type WidgetUi, type WidgetUiIcon } from "@rome-os/app-runtime";
 import { promptCardUi } from "@rome/api-types/prompt-card";

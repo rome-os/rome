@@ -2,7 +2,7 @@
 // the same for a built-in service and a remote MCP server. Everything above this
 // file knows a service by its adapter alone.
 
-import { Data, type Effect } from "effect";
+import { Data, Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import type { MailWatcher } from "./mail-watch.js";
 import type { Puller } from "./pull.js";
@@ -29,9 +29,11 @@ export interface ServiceAdapter {
    *  a new sign-in. Goes with `ServiceClient.pull`. */
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
   /** What can happen at the service. */
-  readonly events: readonly ServiceEventType[];
-  /** A client that uses `credential` until it is closed. */
-  createClient(address: string, credential: Credential): ServiceClient;
+  events(): readonly ServiceEventType[];
+  /** A client that uses `credential` until it is closed. `connectionId` tells the
+   *  connections of one service apart where the service itself has to, such as in
+   *  the URL it posts events to. */
+  createClient(address: string, credential: Credential, connectionId: string): ServiceClient;
 }
 
 /** Calls the service for one connection. A renewed credential takes another. */
@@ -48,6 +50,22 @@ export interface ServiceClient {
   /** Reads what the connection can do now. Only a service that changes its
    *  tools by itself has it: `ServiceAdapter.tools()` then answers the list last read. */
   listTools?(): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer>;
+  /** Follows `wanted` until it is interrupted, and hands over what happens
+   *  through `save`. How the service tells of it, when a subscription at the
+   *  service must be renewed and when to try again are its own business.
+   *
+   *  It starts where `syncState` stopped, or from now on when that is null. What
+   *  `syncState` lists and `wanted` does not is ended at the service. Interrupted,
+   *  it leaves the subscriptions at the service as they are. It ends by itself
+   *  only when the sign-in is refused. */
+  followEvents(ask: {
+    /** All that is wanted of this account. Empty ends everything. */
+    wanted: readonly EventSource[];
+    syncState: unknown;
+    /** Done once it is saved. Only then may the client let go of its source,
+     *  such as a request that waits for an answer. */
+    save(progress: Progress): Effect.Effect<void>;
+  }): Effect.Effect<never, CredentialRejected>;
   readonly close: Effect.Effect<void>;
 }
 
@@ -95,4 +113,28 @@ export interface ToolResult {
 export interface ServiceEventType {
   name: string;
   description: string;
+  /** Of `EventSource.args`. */
+  inputSchema: Record<string, unknown>;
 }
+
+/** Where events come from. Named as a tool call is: `event` beside `args`. */
+export interface EventSource {
+  event: string;
+  /** Which part of the account, such as `{ repo: "acme/web" }`. */
+  args: Record<string, unknown>;
+}
+
+/** The first one comes once the service has what is wanted, also without events. */
+export interface Progress {
+  /** The same event read again has the same id. */
+  events: readonly { name: string; id: string; data: Record<string, unknown> }[];
+  /** The client's own, as JSON. It may hold a secret, so it is kept as closely as
+   *  a credential. It never passes an event that was not handed over. */
+  syncState: unknown;
+  /** What the service does not accept, and why. The others go on. */
+  refused: readonly { source: EventSource; message: string }[];
+}
+
+/** `ServiceClient.followEvents` of a service that has no events. */
+export const followNothing: ServiceClient["followEvents"] = ({ save }) =>
+  Effect.andThen(save({ events: [], syncState: null, refused: [] }), Effect.never);

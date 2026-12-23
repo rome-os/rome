@@ -6,7 +6,7 @@ const device = (id: string, on?: boolean): Device => ({
   id,
   name: `${id}'s name`,
   online: true,
-  lastReportAt: "2026-11-14T10:00:00.000Z",
+  lastSeenAt: "2026-11-14T10:00:00.000Z",
   abilities: on === undefined ? [] : [{ id: "health", title: "Health", on, syncs: "apple_health" }],
 });
 const point = (devices: Device[], asking?: string) =>
@@ -30,7 +30,7 @@ describe("the devices a source is read live from", () => {
     expect(point(devices)).toMatchObject({
       state: "working",
       devices: [
-        { id: "a", name: "a's name", online: true, lastReportAt: "2026-11-14T10:00:00.000Z" },
+        { id: "a", name: "a's name", online: true, lastSeenAt: "2026-11-14T10:00:00.000Z" },
         { id: "c" },
       ],
     });

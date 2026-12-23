@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Connections holds the access that the guardian gave Rome to external accounts and to their own devices, and it translates between each platform and Rome.
+Connections holds the access that the guardian gave Rome to external accounts, and it translates between each platform and Rome.
 
 ## Concepts
 
@@ -10,7 +10,7 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 **Can Rome use the connection, and if not, what does the guardian do?** A connection is in one **state**, and each state names the one step that fixes it. It is **working** when Rome can do everything its kind offers. It **needs setup** when the platform accepts the access but a **setting** on the platform stops some or all of what the connection does, as when LINE's Use webhook is off: the guardian changes the setting there, and the connection is working again with no reconnect. It is **broken** when only **reconnecting** fixes it, as when the platform stops accepting the access, or Rome cannot tell which account the access reaches. An error that passes by itself is not a state: Rome tries again and the connection stays working.
 
-**Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. Today only a device connection can be disabled, through Live access. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
+**Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. No kind offers this today. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
 For a new Gmail or Outlook connection, Rome automatically turns on mail alerts for the person who started setup. The **intro** says whether that worked. Refreshing access keeps the person's choice. After an explicit disconnect, connecting again starts a [new connection](../architecture/concierge-briefs.md#connection-lifecycle).
 
@@ -20,7 +20,7 @@ Rome posts in the Concierge chat where the person pressed Connect, or in their m
 
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
-A **device connection** is the same idea for one **capability** of one of the guardian's devices. The guardian turns on **Live access** on the device, which enables the device connection, and an agent can ask the device while it is online. Turning Live access off disables it. It needs setup when the device's own permission is denied.
+The guardian's phones and computers are not connections. [Devices](../rome-node.md#devices-in-rome) are a source of tools beside connections, and neither knows the other. They meet where their tools become actions, and on the card that `connect_service` shows.
 
 | Word | What it is |
 | --- | --- |
@@ -31,7 +31,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. Each binding is another installation, with an id of its own: the same place bound again, after a disconnect or after the app was removed there, is not the installation it was. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
 | Service through Composio | An outside service that Rome reaches through Composio, such as Linear: the guardian signs in on Composio's page for that service, and Composio keeps the access in Rome's own Composio account, under this Rome. Rome lists it beside its own connections and keeps one account per service, and the guardian connects and disconnects it there. The guardian never signs in to Composio itself. |
-| Added service | A service that Rome does not ship and the guardian connected by its address: a remote MCP server, added in Settings with Connect another service. It is a kind of its own, with an id that never changes, such as `mcp.example.com_3f9a2c`, a name the guardian gave it, and one account. Agents, routines and apps call its tools as they call those of any other service. |
+| Added service | A service that Rome does not ship and the guardian connected by its address: a remote MCP server, added in Settings by pasting its URL into the search. It is a kind of its own, with an id that never changes, such as `mcp.example.com_3f9a2c`, a name the guardian gave it, and one account. Agents, routines and apps call its tools as they call those of any other service. |
 | Deprecated kind | A kind Rome does not offer for new accounts, such as the guardian's own Discord bot, whose place Rome's Discord app takes. The guardian cannot connect a new account of it, and a connection already made keeps working until it is disconnected. |
 | Unlisted kind | A kind the Connections list leaves out, with any account of it, such as Agents for now. A connection already made keeps working, but the guardian does not see it in the list, and cannot open its page or disconnect it there. |
 | Finished on the web | A kind that only the dashboard connects, because its setup asks for a form or shows Rome's browser, or because the account is of use only after a step on the dashboard's page, such as a Telegram bot's token or adding Rome's Discord bot to a server. The iOS app says On the web, tells the guardian to open Settings → Connections in a browser, and starts no setup. |
@@ -41,12 +41,12 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | State | How a connection stands: working, needs setup or broken. Each state has one step that fixes it, and the guardian sees the state with that step. |
 | Working | Rome can do everything the connection's kind offers, such as hear, speak, act and watch. |
 | Needs setup | The platform accepts the access, but a setting on the platform stops some or all of what the connection does. The connection names each setting and where it is changed. Changing it there makes the connection working again. |
-| Setting | One choice on the platform or the device that a connection needs, such as LINE's Use webhook, the repositories a GitHub App is installed on, or the iOS permission for Health. |
+| Setting | One choice on the platform that a connection needs, such as LINE's Use webhook or the repositories a GitHub App is installed on. |
 | Setting to check | A setting the connection needs that Rome cannot read on the platform, such as LINE's greeting message. The connection names it and where it is changed, for the guardian to make sure of, and it never changes the state. |
 | Community | One place an official app's account is in, such as a Discord server Rome's bot was added to, named as the platform names it now. The connection's account is told apart by its communities, since the app's own account is the same on every Rome. |
 | Chat link | A link that opens a chat with the account on its platform, with its QR code, such as a LINE account's add-friend link. |
 | Broken | Only reconnecting fixes the connection, as when the platform stops accepting the access after someone changes a Feishu app's secret, or Rome cannot tell which account the access reaches. Rome can neither hear nor speak. |
-| Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. Only device connections can be disabled, through Live access. |
+| Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. No kind offers this today. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
 | Connect attempt | One try to connect an account of a kind, from pressing Connect until the account is connected, the try fails or it is cancelled. It has its own id and stands at one step, such as waiting for a code. For a new account it exists before the connection does. A newer attempt for the same account replaces it. |
 | Setup request | What a client sends to move a connect attempt on: an answer to its form, the return from a sign-in page, or a cancel. It names the attempt and the step it answers. It is not a command, which someone runs on the platform. |
@@ -56,13 +56,10 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
 | Source | One place that can be watched through a connection, such as a mailbox. |
 | Pull | Asking a connection what its account holds in a stretch of time, and for the content of each thing by id, such as the mail of the last two days. Rome asks, where a watch tells Rome. |
-| Intro | One sentence that Rome sends once an account of a kind is connected, with at most one thing the guardian can say, which Rome can do today. For Gmail and Outlook it says that mail alerts are on and how to stop them, or that Rome could not turn them on just now and how to try again. Core holds the words, those for a device's capabilities included. |
+| Intro | One sentence that Rome sends once an account of a kind is connected, with at most one thing the guardian can say, which Rome can do today. For Gmail and Outlook it says that mail alerts are on and how to stop them, or that Rome could not turn them on just now and how to try again. Core holds the words. |
 | About | What a kind lets the agent do, one line each, as the kind's page shows it, with a note on how the access is given and taken back where the kind has one, such as Gmail's "Rome never changes, labels or deletes your mail". A bot's lines name its account once the account is known. Core writes it in the reader's language: the one the request's `Accept-Language` names, else the guardian's language, else English. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
 | Follower | Whoever in Rome follows a source and gets its events. |
-| Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |
-| Capability | One thing that a device can do for an agent, such as reading Apple Health. The device declares it. |
-| Live access | The switch on a device that enables or disables the device connection for one capability. |
 | Connection required | What a tool answers when the service it needs is not connected, needs reconnecting or lacks a permission: `connection_required` with the service's kind, its name, that state, and how to connect it (`connect_service`, `connector:connector_connect`, or `settings`, the guardian's step in Settings → Connections). It follows the tool's own error code, such as `gmail_not_connected`, and is the same for every service. |
 | Connections header | The `<connections>` block a Concierge or main-agent turn opens with: each service Rome holds a connection to, working or broken, with its account, and the connector's toolkits as last read. A thread reads it again only when it changes. |
 
@@ -80,7 +77,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
 5. **It reports what the platform said and decides nothing from it, when an account connects as when a message arrives.** The text is what the sender wrote, with nothing added. It reports every message the platform delivered and leaves none out. Not yet true for Feishu messages with only media and no text, and for Discord system notices. It names an account by the platform's id, and who the account belongs to is for Rome to work out. A message that is only mentions and a command, such as `/stop`, reports the bare command as its text, with the mentions kept in `mentions`: that is reporting, not deciding. Partly checked: `reports-facts.test.ts` bans the addressing and bot fields. The rest is checked by review.
-6. **It answers each connection's state, with the settings it needs or the reconnect it needs.** Whoever shows a connection shows that answer and works out no state of its own. Not yet true for a device connection, which is still working, off or broken.
+6. **It answers each connection's state, with the settings it needs or the reconnect it needs.** Whoever shows a connection shows that answer and works out no state of its own.
 7. **It lists one entry per kind, with that kind's accounts, and a client draws one tile from each.** An entry says how the account that most needs the guardian stands, whether another account can be added and how to start it, and how to reconnect each broken account. A kind that reaches the same account as another is listed under that one as another way, as GitHub for the whole account is under GitHub by repository while neither is connected. Services through Composio are entries too. A client offers the kinds the list offers, and keeps no list of its own for that.
 8. **It says how each kind connects: through a sign-in on the platform's own page, or through Rome's setup.** A client picks the page it shows from that answer. Not yet true for services through Composio, which connect through a sign-in on Composio's page while the list does not say so.
 9. **With each message, command and press it reports the installation that the sender belongs to, or none.** It reports what the platform says, and nothing about who may use Rome. On Slack the sender belongs when Slack says that the account is an account of that workspace and not a guest. An account of another workspace that writes in a shared chat does not belong, and a direct message from an account of the workspace does. On Discord the sender belongs when the message was written in a chat of that server, and a direct message belongs to no server. A bot belongs to none. A kind that is not an official app reports none. When the platform has not answered, or its answer failed, the report is none, and never the app's own place.
@@ -98,7 +95,6 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 - **Apps.** Connections uses its action contract to offer each kind's tools to agents, so every tool is offered and approved in the same way. It uses nothing else of Apps. Not yet true.
 - **Instance.** Connections uses this Rome's identity toward Rome Cloud to ask for the grants that Rome Cloud holds, such as the Google sign-in. *Not yet agreed.*
-- **Desktops.** Connections uses it to ask a device, when an agent reaches the device through a device connection. *Not yet decided.*
 
 ## Design decisions
 
@@ -124,10 +120,10 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A reconnect can move an added service to a new address.** Settings offers it while the service still shows as working too, since a server that has moved does not break the connection. The service keeps its id, name and account, so saved calls go to the new address. Rome signs in there afresh and never sends it the old access. It keeps the old address and access until the new sign-in succeeds. An address that another service has is refused.
 - **Rome keeps the list of an added service's tools, and reads it again by itself.** Agents see the tools while the service is down. Rome reads them at each connect and reconnect, when it starts, every hour, and after a call that failed in a way a changed tool can cause, at most once a minute. A read that fails keeps the list. A read whose sign-in the service refuses breaks the connection, as a call does. How long the service says its list holds is not followed: some say zero, and older ones say nothing.
 - **A call to an added service that was removed says that the service is not connected and how to add it again.** The id alone shows that it was an added service, so Rome keeps nothing of it for that.
-- **Rome offers Connect another service only where the `rome_remote_mcp` feature gate is on.** It stands where the lists of services end, and not among them, as it is for what they do not have. A service added while it was on works, and can be reconnected, after it is turned off.
+- **Rome connects a service by its URL only where the `rome_remote_mcp` feature gate is on.** The search in Settings is the way in, as people look there first: a pasted URL shows a tile for the service, and a search that finds nothing says to paste one. Connect asks before Rome reaches the URL. A service added while it was on works, and can be reconnected, after it is turned off.
 
 - **An agent knows what is connected from a header, and what a call answers decides.** Rome's tools stay the same whatever is connected, so an agent cannot read the state from its tool list. The `<connections>` header gives it in a few lines, read from Rome's own records without asking any provider, and comes again only when it changes, so the system prompt stays cached. It is a hint from the start of the turn: a call that finds a service not connected answers `connection_required`, the same for every service, and that answer is what counts.
-- **One tool asks the guardian to connect.** `connect_service` shows the card for a kind Rome connects itself, a device's capability, and, for the Concierge, a connector toolkit. It takes the kind or the name Settings shows, and answers at once, with no card, when the kind already works. A task chat's connect card goes to the guardian as the task's other cards do, forwarded to the Concierge chat, and the task goes on once the guardian connects.
+- **One tool asks the guardian to connect.** `connect_service` shows the card for a kind Rome connects itself, a device's ability, and, for the Concierge, a connector toolkit. It takes the kind or the name Settings shows, and answers at once, with no card, when the kind already works. A task chat's connect card goes to the guardian as the task's other cards do, forwarded to the Concierge chat, and the task goes on once the guardian connects.
 
 ### Decided against
 
@@ -138,15 +134,12 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **The guardian's own Composio account.** Signing in to Composio before connecting a service was one more account to create and one more step that could expire, and a Rome then held the guardian's Composio key.
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
-- **The device id as the identity of an app install.** A device id changes at every sign-in, so everything kept for an install would start again at each sign-in.
 - **A member binding an installation because Rome Cloud finds them on its copy of the Rome's member list.** The copy lags the Rome while a sync is in flight, and for as long as a failed sync stays unfixed, so a removed member could keep connecting. No sign-in path trusts that copy. The Rome itself names the person when they press Connect.
 
 ### Accepted limits
 
 - **The Slack kind keeps Slack's answer about an account for a few minutes.** Asking Slack for every message of every sender would run into Slack's limits. An account that was made a guest still belongs to the workspace for those minutes.
 - **A message may arrive twice.** A platform can send the same event again, and the repeat has the same id.
-- **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
-- **Rome learns that a device is offline only when an agent asks it.**
 - **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account. A press on a card in that direct message belongs to no server.
 - **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone as the person who pressed Connect, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.

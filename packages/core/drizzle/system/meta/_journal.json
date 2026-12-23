@@ -1366,6 +1366,20 @@
       "when": 1798020935222,
       "tag": "0195_added_services",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "6",
+      "when": 1798035067734,
+      "tag": "0196_device_installs",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "6",
+      "when": 1798042549122,
+      "tag": "0197_event_subscriptions",
+      "breakpoints": true
     }
   ]
 }

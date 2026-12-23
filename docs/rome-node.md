@@ -40,6 +40,78 @@ connection, request counts from the audit log, and the latest requests. Without 
 terminal (a service, a redirect, CI) it prints one `Connection: <status>` line per change
 to stderr instead.
 
+## Devices in Rome
+
+A device is a phone or a computer that the guardian signed in to their Rome
+Cloud account. An **ability** is one thing a device lets Rome do, such as
+Calendar, with one switch on the device and one or more tools. The Rome app
+labels the switch **Live access**. An ability is on when it is switched on there
+and the device does not report that its system denies it. Apple Health cannot tell,
+so it counts as allowed. A computer has two abilities under its one switch:
+**Commands and files**, and **App windows**, which macOS must allow too.
+
+Core reaches devices through one module, `Devices`
+([`devices/devices.ts`](../packages/core/src/devices/devices.ts)): list them, list
+their tools, call a tool, rename, remove, and take a device's report. Devices are a
+source of tools beside [connections](design/connections.md), and neither imports
+the other. `pnpm lint:imports` checks both. No code that uses a device asks for its
+platform, except where a chat looks for devices with folders. `pnpm lint:devices`
+checks that.
+
+- **Rome Cloud says which devices there are, and each device says what it lets
+  Rome do.** While Rome Cloud is out of reach, the last list stands. After a restart
+  of Rome, the devices that have reported stand in for it. A device id is
+  never given to another device, and a new sign-in gives the device a new one. The
+  app install keeps its own id, by which synced data is kept and by which Rome
+  knows the ids that the same phone had before. A call does not take a former id,
+  and Rome moves the saved routines to the new one once the phone has reported.
+  After a removal through Rome the phone is a new device.
+- **Each tool of a device is an action, `device:<tool>`,** for agents, routines and
+  apps, whatever number of devices have it. A tool of an ability that is off is not
+  offered. These actions run only for the guardian's own turns and for work that no
+  person started, which
+  [`device-actions.ts`](../packages/core/src/app-host/device-actions.ts) checks. It
+  does not check the `rome-node` command in a shell.
+- **A call names its device,** by id, in the slot where a connected service's tool
+  has its account. Without one it does not run, and the answer lists the devices
+  that have the tool. Rome never picks a device or uses another in its place. The
+  agent is told which device the guardian writes from.
+- **An outcome is true.** A call that did not run says why. A call that may have
+  reached the device without an answer says that its outcome is unknown. Rome
+  sends nothing twice and keeps nothing for later, so the agent says so and the
+  guardian asks again.
+- **Removing a device needs the guardian's approval when an agent asks for it.** It
+  turns off the synced data of an app install that no other device has.
+- **The older names still answer.** `system:run_on_device` and `core:device_run` run
+  only on a device the call names, and `core:device_describe` answers as
+  `system:read_devices` does. A routine on one of the first two is saved as one on
+  `device:<tool>`, and must name its device. At its start Rome moves the routines
+  saved before. Such a routine without a device gets the only device that has
+  the tool and reached Rome or Rome Cloud in the last 7 days. With none or several it does nothing,
+  and for an enabled routine of the guardian Rome asks which device to use. When the
+  list of devices does not come in time, such a routine waits for the next start.
+- **Rome sends one intro for an ability,** once it first works on any device.
+
+### What a computer lets Rome do
+
+A phone reports its abilities by itself. A computer does not know which Rome to
+report to, so `Devices` asks it with `system.info` and keeps the answer as its
+report. It asks when Rome starts, each time the devices are listed, behind an agent's
+turn when the last list is older than five minutes, and before a call for a tool that
+the computer is not known to have on.
+
+The answer names actions only. Their descriptions and schemas are in
+[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so a
+computer needs no update. A computer whose switch is off names none, and its known
+abilities then stay, turned off. App windows are on when the `computer_use`
+capability has the state `on`. A Mac app from before version 1.1.273 gives the same
+action names other arguments, so it gets no app window tools until it is updated.
+
+The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
+`fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents
+use the `rome-node` command. The chat's device folders, and the state and start of
+the service in Settings, use the client of Rome Node beside `Devices`.
+
 ## Device status in Settings
 
 Settings → Devices shows the caller connection, connected device count, and each
@@ -781,9 +853,9 @@ lets one computer connect to several accounts.
 ## iPhone
 
 The native iOS app (`ios/`) connects the iPhone as a device. What Rome can do
-with it is a list of capabilities, each one device connection of the phone:
-Apple Health and Device.
-Health also reaches Rome without this connection: the app pushes it to the
+with it is a list of capabilities, which core calls
+[abilities](#devices-in-rome): Apple Health, Calendar and Device.
+Health also reaches Rome without Live access: the app pushes it to the
 personal-data store in the background ([personal-data.md](personal-data.md)), and an agent
 reads it there first. It needs no server change: the app's own Rome Cloud
 sign-in (a `romemob_` token and its device session) is the device identity,
@@ -801,9 +873,8 @@ URL (WS only to loopback in a Debug build against a local Cloud). The backoff is
 does. The phone speaks text envelopes only and ignores binary frames, so its
 `system.info` has no `frameVersion` or `transferVersion`.
 
-The phone's capabilities, Apple Health, Calendar and Device (`device.status`), are each a
-[device connection](design/connections.md) with its own
-**Live access** switch under **Settings → Connections → This iPhone**, one per
+The phone's capabilities, Apple Health, Calendar and Device (`device.status`), each have
+their own **Live access** switch under **Settings → Connections → This iPhone**, one per
 phone, since a live request does not say which Rome sent it. Each is off until
 the user connects the capability or turns it on, and is kept across launches.
 The phone connects while any Live access is on, and there is no switch for the
@@ -820,8 +891,8 @@ disconnects. A device that is not connected answers `target_unavailable`.
 
 `system.info` returns `{name, platform: "ios", actions, usage, capabilities, audit}`.
 `actions` and `usage` are flat across every capability. `usage` holds each
-action's argument help, which is how an agent learns them from
-`rome-node device describe`. `capabilities` lists each one as `{id, prefix, title,
+action's argument help, which `rome-node device describe` prints. Agents read the
+arguments from the `device:` action instead. `capabilities` lists each one as `{id, prefix, title,
 state, personal, actions}`, where `id` is its connection id (`apple_health`,
 `device`), `state` is `off`, `needs_permission` or `on`, and `personal` marks the
 guardian's personal data (Health is, Device is not). The phone routes an action
@@ -913,8 +984,9 @@ device id and lists each capability with its title, prefix, `personal`,
 operations, `permission` (Health is always `unknown`, since HealthKit hides it),
 `live`, and for Health the source it `feeds`, `apple_health`. The device names
 the app install's personal-data origin as `originId`, and signing out reports an
-empty list first. Each message the guardian sends carries the phone's device id
-in `x-rome-device`, so a live read asks this phone.
+empty list first. Rome keeps an ability as on or off, so a denied `permission` reads
+as off. Each message the guardian sends carries the phone's device id
+in `x-rome-device`, so the agent knows which device they write from and can name it.
 
 The system sheet's text (`NSHealthShareUsageDescription`) says the same: the
 Health data the user allows is kept up to date on the Rome, and the app never

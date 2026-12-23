@@ -162,7 +162,7 @@ export async function changeRoutine(
     }
     changes.actionName = action.value.actionName;
     changes.account = action.value.account ?? null;
-    changes.args = args;
+    changes.args = action.value.args;
   }
   if (request.trigger) {
     const trigger = await checkRoutineTrigger(deps, request.trigger);

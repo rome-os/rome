@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { DiscordBrokerRequest } from "@rome/api-types/discord-broker";
 import { Effect } from "effect";
+import { NO_EVENTS } from "../../test/no-events.js";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
@@ -393,10 +394,11 @@ describe("Discord CLI loopback broker routes", () => {
       });
       const { credential, name } = discordAppCase.account("first");
       const { adapter } = discordAppCase.descriptor();
-      const client = adapter!.createClient("https://discord.romeos.io", credential);
+      const client = adapter!.createClient("https://discord.romeos.io", credential, "c1");
       const routes = discordCliRoutes(
         {
           connections: new RomeConnections({
+            events: NO_EVENTS,
             held: {
               all: () => [
                 {

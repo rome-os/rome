@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
-/** Asks for the address of a service to add, or for the new one of a service that
- *  moved. Core judges the address, so this form only needs one to be there. */
+/** Asks for the new address of a service that moved. Core judges the address, so
+ *  this form only needs one to be there. */
 export function AddressForm({
   inputRef,
   initial,
@@ -19,7 +19,7 @@ export function AddressForm({
   inputRef: RefObject<HTMLInputElement | null>;
   /** The address to start from, such as one to correct. */
   initial: string;
-  /** The host of the service that moves. */
+  /** The host the service moves from. */
   host?: string;
   busy: boolean;
   error: string | null;
@@ -40,9 +40,7 @@ export function AddressForm({
       }}
     >
       <Field>
-        <FieldLabel htmlFor={id}>
-          {t(host ? "connections.addByUrl.changeLabel" : "connections.addByUrl.label")}
-        </FieldLabel>
+        <FieldLabel htmlFor={id}>{t("connections.addByUrl.changeLabel")}</FieldLabel>
         {/* It can hold a key, so the browser is asked not to remember it. */}
         <Input
           ref={inputRef}
@@ -71,7 +69,7 @@ export function AddressForm({
         </Button>
         <Button type="submit" disabled={busy || !entered}>
           {busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
-          {t(host ? "connections.addByUrl.change" : "common.connect")}
+          {t("connections.addByUrl.change")}
         </Button>
       </div>
     </form>

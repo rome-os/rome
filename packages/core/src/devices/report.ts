@@ -1,5 +1,5 @@
-// A device's report as the table keeps it, and the state of each connection in
-// it. Concept: docs/design/connections.md.
+// A device's report as the table keeps it. Concept:
+// docs/rome-node.md#devices-in-rome.
 
 export interface DeviceOperation {
   name: string;
@@ -33,21 +33,4 @@ export interface StoredReport {
     icon?: string;
     labels?: Record<string, DeviceLabel>;
   }[];
-}
-
-/**
- * Whether Agents can reach a device connection live: `broken` when the
- * device's permission is denied, `off` when its Live access switch is off,
- * `working` otherwise. A permission the device cannot tell (Apple Health's
- * read access) counts as given. Offline is not broken: whether the device
- * answers shows only when an Agent asks it.
- */
-export type DeviceConnectionState = "working" | "off" | "broken";
-
-export function deviceConnectionState(row: {
-  permission: string;
-  live: boolean;
-}): DeviceConnectionState {
-  if (row.permission === "denied") return "broken";
-  return row.live ? "working" : "off";
 }

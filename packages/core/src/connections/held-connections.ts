@@ -52,6 +52,7 @@ export function heldConnections(
             scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
             tools: descriptor.adapter.tools(),
             callTool: connection.act?.callTool,
+            followEvents: connection.act?.followEvents,
           },
         ];
       }),
@@ -62,7 +63,14 @@ export function heldConnections(
         // One being connected for the first time is no service of Rome's yet.
         if (descriptor.added && !registry.all().some((each) => each.connectionKind === kind))
           return [];
-        return [{ id: descriptor.serviceId, label: labelOf(descriptor), kind }];
+        return [
+          {
+            id: descriptor.serviceId,
+            label: labelOf(descriptor),
+            kind,
+            events: descriptor.adapter.events(),
+          },
+        ];
       }),
   };
 }

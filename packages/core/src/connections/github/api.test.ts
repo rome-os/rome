@@ -16,7 +16,7 @@ function setup(answer: () => Promise<Response>) {
   const fetch = rs.fn(async (_url: URL, _init: RequestInit) => answer());
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    adapter.createClient(address, { material: { accessToken: "gho_x" }, expiresAt: "never" }),
+    adapter.createClient(address, { material: { accessToken: "gho_x" }, expiresAt: "never" }, "c1"),
   );
   const call = async (args: Record<string, unknown>) =>
     actionResultOf(await act.callTool!("call", args));

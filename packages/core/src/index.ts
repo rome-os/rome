@@ -299,7 +299,7 @@ import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
-import type { Devices } from "./devices/devices.js";
+import type { Device, Devices } from "./devices/devices.js";
 import { createDevices } from "./devices/index.js";
 import { registerMailActions } from "./connections/mail-search.js";
 import {
@@ -323,6 +323,7 @@ import {
   type MailWatchKind,
 } from "./connections/mail-watch.js";
 import { outlookWatch } from "./connections/outlook/watch.js";
+import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
 import { MailWatches } from "./db/repositories/mail-watches.js";
 import {
   createGithubAppWatches,
@@ -431,6 +432,7 @@ import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { DeviceActions } from "./app-host/device-actions.js";
 import { registerOlderDeviceActions } from "./app-host/device-agent-tools.js";
+import { moveSavedDeviceCalls } from "./app-host/moved-device-calls.js";
 import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
 import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
@@ -723,8 +725,14 @@ async function main() {
   };
   const nodeDevices = createNodeDevicesService();
   const deviceModule = createDevices({ db, turnOffSyncedData: turnOriginOff });
-  const described = describedDevices(deviceModule, (error) =>
-    log.warn("Could not read the devices for connect_service", { error: String(error) }),
+  // Set once the routine engine runs.
+  let followDevices: ((devices: readonly Device[]) => void) | undefined;
+  const described = describedDevices(
+    {
+      list: () =>
+        Effect.tap(deviceModule.list(), (list) => Effect.sync(() => followDevices?.(list))),
+    },
+    (error) => log.warn("Could not read the devices for connect_service", { error: String(error) }),
   );
   const readDescribedAgain = Effect.sync(described.readAgain);
   const devices: Devices = {
@@ -1271,6 +1279,12 @@ async function main() {
       }),
     toolsDoubted: (service) => addedServices.refreshTools(service),
     offersCard: (kind) => connectableKinds().some((each) => each === kind),
+    events: {
+      store: new EventSubscriptionsRepository(db),
+      clients: connectionRegistry,
+      transaction: (write) => db.transaction(write),
+      publish: (event) => eventService.publishNow(event),
+    },
   });
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
@@ -3765,7 +3779,12 @@ async function main() {
     },
   });
   await routineEngine.start();
+  followDevices = (list) =>
+    void moveSavedDeviceCalls({ routines: routinesRepo, engine: routineEngine }, list);
+  // Rome may have stopped between a phone's report and the move.
+  described.readAgain();
   for (const watch of [...mailWatches, githubWatch]) watch.start();
+  connections.start();
 
   favorDispatchRunner.start();
 
@@ -3786,6 +3805,8 @@ async function main() {
         }
       },
       provisionNodeCaller,
+      // Rome Node may only run from here on, and the devices are asked through it.
+      async () => described.readAgain(),
       () => provisionRelayMailboxAtBoot({ settingsRepo, appCatalog, relayDrainer, mailboxClaims }),
       () => favorDispatchRunner.runOnce(),
       () => syncStoredVisitorAllowList(dashboardAccessStore, visitorAllowListSync),
@@ -4068,6 +4089,7 @@ async function main() {
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
     for (const watch of [...mailWatches, githubWatch]) watch.stop();
+    const followingStopped = connections.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
@@ -4091,7 +4113,7 @@ async function main() {
 
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
-    await Promise.all([eventsStopped, relayStopped, setupsStopped]);
+    await Promise.all([eventsStopped, relayStopped, setupsStopped, followingStopped]);
     await addedServices.stop();
     try {
       await connectionRegistry.stopAll();

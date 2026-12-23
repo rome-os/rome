@@ -851,7 +851,8 @@
     "channel": "渠道",
     "sendMessage": "发送消息",
     "action": "动作",
-    "account": "账号"
+    "account": "账号",
+    "device": "设备"
   },
   "voiceConversation": {
     "start": "语音对话",

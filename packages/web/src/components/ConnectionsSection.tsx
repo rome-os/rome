@@ -1,8 +1,8 @@
 import { Measure, Section } from "@rome-os/ui/page";
 import { ListCollection } from "@rome-os/ui/layout-list";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { LinkMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
@@ -15,14 +15,10 @@ import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/emp
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
+import { StatusDot, StatusIndicator } from "@/lib/connection-status";
+import { hostInSearch } from "@/lib/service-address";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
-
-/** Whether a search is a service's address, pasted where names go. */
-const isAddress = (text: string) => /^(https?:\/\/|[^\s/:]+\.[^\s/:]+\/)/i.test(text);
-/** The longest search a button repeats. */
-const MAX_WANTED = 24;
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** A tile: the kind's mark and name, and at most one thing on the right. It is
@@ -38,23 +34,19 @@ const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolu
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
 
 /**
- * The Connections tab: a search box, then three grids of tiles, Needs
- * attention, Connected and Add, one tile per kind of connection as core
- * lists it (`kinds`), in the status core gives it.
+ * The Connections tab: a search box over one list of tiles, one tile per kind
+ * of connection as core lists it (`kinds`), in the status core gives it.
  *
- * A kind of one account shows that account on its tile, with the button that fixes it:
- * Reconnect, or Finish setup into its detail. A kind of several accounts shows only
- * its name, with a dot while one of them needs the guardian; its detail lists
- * them. A kind with no account sits under Add with its Connect. Composio's
- * kinds sit below Rome's own in More services, closed until the guardian
- * opens it.
+ * What a tile shows on its right says how the kind stands, so the list has no
+ * headings: Resolve while an account needs the guardian, Connected while they
+ * all work, Connect while there is none. The list has them in that order, then
+ * the kinds this host cannot connect, each by name.
  *
- * Search matches names in every list, and also what a kind with no account
- * does, which its detail states. A search shows its matches in More services
- * whether or not the guardian opened it.
+ * Search matches names, and also what a kind with no account does, which its
+ * detail states.
  *
- * Where core offers it, the lists end with a way to connect a service that is
- * not in them.
+ * Where core offers it, a service that is not listed connects from the search
+ * too: its URL, pasted there, shows a tile for it.
  */
 export function ConnectionsSection({
   kinds,
@@ -92,7 +84,13 @@ export function ConnectionsSection({
   const selected = selectedRoute !== null ? resolveRoute(kinds, connections, selectedRoute) : null;
 
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLocaleLowerCase();
+  const searchLabel = t(
+    addByUrl ? "connections.search.placeholderOrUrl" : "connections.search.placeholder",
+  );
+  // The host of a service's URL pasted into the search, which then finds the
+  // services already added from that host.
+  const pastedHost = addByUrl ? hostInSearch(query.trim()) : null;
+  const needle = (pastedHost ?? query.trim()).toLocaleLowerCase();
   // What a kind does, as its detail lists it. The tile's tooltip shows the
   // first line; search reads every line.
   const bulletsOf = (kind: Kind): string[] => kind.about?.lines ?? [];
@@ -112,30 +110,16 @@ export function ConnectionsSection({
       .toLocaleLowerCase()
       .includes(needle);
 
-  const connectedKinds = kinds.filter((kind) => kind.accounts.length > 0);
   const needsAttention = (kind: Kind) => kind.status !== null && kind.status.state !== "working";
-  const workingKinds = connectedKinds.filter((kind) => !needsAttention(kind));
-  const shownAttention = connectedKinds.filter(
-    (kind) => needsAttention(kind) && matches(kind, false),
-  );
-  const shownConnected = workingKinds.filter((kind) => matches(kind, false));
-  const shownAvailable = kinds.filter(
-    (kind) => kind.accounts.length === 0 && kind.origin === "rome" && matches(kind, true),
-  );
-  const moreKinds = kinds.filter(
-    (kind) => kind.accounts.length === 0 && kind.origin === "composio",
-  );
-  const shownMore = moreKinds.filter((kind) => matches(kind, true));
-  // More services shows while Composio offers a kind, and during a search
-  // only for a match.
-  const showMore = needle ? shownMore.length > 0 : moreKinds.length > 0;
-  const [moreOpen, setMoreOpen] = useState(false);
-  const nothingMatches =
-    needle !== "" &&
-    !showMore &&
-    shownAttention.length === 0 &&
-    shownConnected.length === 0 &&
-    shownAvailable.length === 0;
+  const unavailable = (kind: Kind) =>
+    kind.accounts.length === 0 && kind.connect !== null && "unavailable" in kind.connect;
+  const place = (kind: Kind) => {
+    if (kind.accounts.length > 0) return needsAttention(kind) ? 0 : 1;
+    return unavailable(kind) ? 3 : 2;
+  };
+  const shown = kinds
+    .filter((kind) => matches(kind, kind.accounts.length === 0))
+    .sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
 
   // The tile the open pane belongs to: its kind's, for an account too.
   const paneTile = selected ? selected.kind.kind : null;
@@ -157,7 +141,7 @@ export function ConnectionsSection({
   }, [paneTile]);
 
   const tileSlot = (id: string, tile: ReactNode) => (
-    <div key={id} data-card={id} className="min-w-0">
+    <div key={id} data-card={id} className="min-w-0 scroll-mt-16">
       {tile}
     </div>
   );
@@ -184,12 +168,9 @@ export function ConnectionsSection({
     );
 
   // Every tile reads the same way: the kind's mark and name, then at most one
-  // thing on the right, which says what the guardian can do. Fix while the
-  // kind needs them, Connect while it has no account, a chevron into its
-  // detail while it works. The details of each live in the kind's detail.
+  // thing on the right, which says how the kind stands or what the guardian can
+  // do. The details of each live in the kind's detail.
   const renderTile = (kind: Kind) => {
-    const unavailable =
-      kind.accounts.length === 0 && kind.connect !== null && "unavailable" in kind.connect;
     let action: ReactNode = null;
     if (needsAttention(kind)) {
       action = (
@@ -204,7 +185,12 @@ export function ConnectionsSection({
         </Button>
       );
     } else if (kind.accounts.length > 0) {
-      action = <ChevronRight className="size-4 text-subtle-foreground" aria-hidden />;
+      action = (
+        <StatusIndicator
+          status={{ label: t("connections.tile.connected"), tone: "success" }}
+          className="gap-1 text-aux"
+        />
+      );
     } else if (kind.connect && "start" in kind.connect) {
       action = (
         <TileConnect
@@ -222,53 +208,53 @@ export function ConnectionsSection({
       <span className="flex min-w-0 flex-col">
         <span
           className={
-            unavailable
+            unavailable(kind)
               ? "truncate text-ui text-muted-foreground"
               : "truncate text-ui text-foreground"
           }
         >
           {kind.name}
         </span>
-        {kind.host ? (
+        {kind.host && !needsAttention(kind) ? (
           <span className="truncate text-aux text-muted-foreground">{kind.host}</span>
+        ) : null}
+        {needsAttention(kind) ? (
+          <span className="flex items-center gap-1 text-aux text-muted-foreground">
+            <StatusDot tone="attention" />
+            {t("connections.tile.attention")}
+          </span>
         ) : null}
       </span>,
       action,
     );
   };
 
-  // A service Rome does not list. It is a way out of the lists and not one of
-  // their tiles, so it stands where they end, also when a search leaves none.
-  const wanted = nothingMatches ? query.trim() : "";
-  const unlisted = addByUrl ? (
-    <div
-      className={`flex flex-wrap items-center justify-between gap-3 ${wanted ? "" : "border-t border-border pt-4"}`}
-    >
-      <p className="min-w-0 text-ui text-foreground wrap-anywhere">
-        {wanted
-          ? t("connections.search.noMatch.all", { query: wanted })
-          : t("connections.addByUrl.notListed")}
-      </p>
-      <TileConnect
-        onConnected={(id) => void openAdded(id)}
-        service="add-by-url"
-        name={
-          wanted && !isAddress(wanted) && wanted.length <= MAX_WANTED
-            ? t("connections.connectService", { name: wanted })
-            : t("connections.addByUrl.title")
-        }
-        start={addByUrl.start}
-        byAddress
-        address={isAddress(wanted) ? wanted : undefined}
-        // No list names a service before it connects, so nothing could
-        // finish an attempt this button left behind.
-        cancelOnLeave
-        mark={<LinkMark />}
-        onRefresh={refreshInBackground}
-        onFlash={onFlash}
-      />
-    </div>
-  ) : null;
+  // A service Rome does not list, at the URL in the search. Nobody vouches for
+  // it, so it has no page of its own until it is connected.
+  const pastedTile = (start: string, host: string) =>
+    tileSlot(
+      "pasted-url",
+      <div className={ACTION_TILE}>
+        <span className="flex min-w-0 flex-1 items-center gap-3">
+          <LinkMark />
+          <span className="truncate text-ui text-foreground">{host}</span>
+        </span>
+        <TileConnect
+          key={host}
+          onConnected={(id) => void openAdded(id)}
+          service="add-by-url"
+          name={host}
+          start={start}
+          address={query.trim()}
+          // No list names a service before it connects, so nothing could
+          // finish an attempt this button left behind.
+          cancelOnLeave
+          mark={<LinkMark />}
+          onRefresh={refreshInBackground}
+          onFlash={onFlash}
+        />
+      </div>,
+    );
 
   // A freshly added account is not listed until the lists refetch, so
   // refetch first and point the pane at it only once it is listed.
@@ -289,7 +275,7 @@ export function ConnectionsSection({
     const view =
       fresh && connectionId && resolveRoute(fresh.kinds, fresh.connections, connectionId);
     if (!view || selectedRouteRef.current !== null) return;
-    // A pasted URL matches no service, so the list would leave out this one.
+    // Its URL has served, and the whole list should be there to go back to.
     setQuery("");
     select(viewRoute(view));
   };
@@ -325,88 +311,67 @@ export function ConnectionsSection({
             <EmptyStateTitle>{t("connections.emptyTitle")}</EmptyStateTitle>
           </EmptyState>
         ) : (
-          <div ref={grids} className="flex flex-col gap-5" hidden={paneTile !== null}>
-            <div className="relative w-full">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
-                aria-hidden
-              />
-              <Input
-                type="text"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  // Escape clears, but not mid-IME-composition, where it cancels
-                  // the candidate buffer instead.
-                  if (event.key === "Escape" && !isImeCompositionEvent(event)) setQuery("");
-                }}
-                placeholder={t("connections.search.placeholder")}
-                aria-label={t("connections.search.placeholder")}
-                className="h-9 pl-8 pr-8"
-              />
-              {query ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => setQuery("")}
-                  aria-label={t("connections.search.clear")}
-                  title={t("connections.search.clear")}
-                  className="absolute inset-y-0 right-2 my-auto text-subtle-foreground hover:bg-surface-muted hover:text-foreground dark:hover:bg-surface-muted"
-                >
-                  <X className="size-3.5" aria-hidden />
-                </Button>
-              ) : null}
-            </div>
-            {nothingMatches && !unlisted ? (
-              <p className="rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui text-muted-foreground">
-                {t("connections.search.noMatch.all", { query: query.trim() })}
-              </p>
-            ) : null}
-            {shownAttention.length > 0 ? (
-              <section className="flex flex-col gap-2" aria-labelledby="attention-heading">
-                <h3 id="attention-heading" className="text-section text-foreground">
-                  {t("connections.sections.attention")}
-                </h3>
-                <ListCollection className={TILE_GRID}>
-                  {shownAttention.map(renderTile)}
-                </ListCollection>
-              </section>
-            ) : null}
-            {shownConnected.length > 0 ? (
-              <section className="flex flex-col gap-2" aria-labelledby="connected-heading">
-                <h3 id="connected-heading" className="text-section text-foreground">
-                  {t("connections.sections.connected", { count: workingKinds.length })}
-                </h3>
-                <ListCollection className={TILE_GRID}>
-                  {shownConnected.map(renderTile)}
-                </ListCollection>
-              </section>
-            ) : null}
-            {shownAvailable.length > 0 || showMore ? (
-              <section className="flex flex-col gap-2" aria-labelledby="add-heading">
-                <h3 id="add-heading" className="text-section text-foreground">
-                  {t("connections.sections.add")}
-                </h3>
-                {shownAvailable.length > 0 ? (
-                  <ListCollection className={TILE_GRID}>
-                    {shownAvailable.map(renderTile)}
-                  </ListCollection>
-                ) : null}
-                {showMore ? (
-                  <MoreServices
-                    // A search shows its matches, so it has nothing to open.
-                    open={needle !== "" || moreOpen}
-                    onToggle={needle ? undefined : () => setMoreOpen((open) => !open)}
+          <div ref={grids} hidden={paneTile !== null}>
+            {/* The list runs past the dialog, so its search stays in reach. */}
+            <div className="sticky top-0 z-20 bg-app-canvas pt-1 pb-4">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
+                  aria-hidden
+                />
+                <Input
+                  type="text"
+                  // A pasted URL can hold a key, so the browser is asked not to
+                  // remember it.
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    // Escape clears, but not mid-IME-composition, where it cancels
+                    // the candidate buffer instead.
+                    if (event.key === "Escape" && !isImeCompositionEvent(event)) setQuery("");
+                  }}
+                  placeholder={searchLabel}
+                  aria-label={searchLabel}
+                  className="pl-8 pr-8"
+                />
+                {query ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => setQuery("")}
+                    aria-label={t("connections.search.clear")}
+                    title={t("connections.search.clear")}
+                    className="absolute inset-y-0 right-2 my-auto text-subtle-foreground hover:bg-surface-muted hover:text-foreground dark:hover:bg-surface-muted"
                   >
-                    <ListCollection className={TILE_GRID}>
-                      {shownMore.map(renderTile)}
-                    </ListCollection>
-                  </MoreServices>
+                    <X className="size-3.5" aria-hidden />
+                  </Button>
                 ) : null}
-              </section>
+              </div>
+            </div>
+            {shown.length === 0 && !pastedHost ? (
+              <div className="space-y-1 rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui wrap-anywhere">
+                <p className="text-foreground">
+                  {t("connections.search.noMatch.all", { query: query.trim() })}
+                </p>
+                {addByUrl ? (
+                  <p className="text-muted-foreground">{t("connections.search.noMatch.byUrl")}</p>
+                ) : null}
+              </div>
             ) : null}
-            {unlisted}
+            {shown.length > 0 || pastedHost ? (
+              <ListCollection
+                role="region"
+                aria-label={t("tabs.Connections")}
+                className={TILE_GRID}
+              >
+                {shown.map(renderTile)}
+                {addByUrl && pastedHost ? pastedTile(addByUrl.start, pastedHost) : null}
+              </ListCollection>
+            ) : null}
           </div>
         )}
 
@@ -431,70 +396,17 @@ export function ConnectionsSection({
   );
 }
 
-/** The services Rome reaches through Composio, at the end of the Add list
- *  behind a button that shows and hides them. Without `onToggle` there is no
- *  button and the services stay as `open` says. */
-function MoreServices({
-  open,
-  onToggle,
-  children,
-}: {
-  open: boolean;
-  onToggle?: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation("settings");
-  const panelId = useId();
-  return (
-    <>
-      {open ? (
-        <div
-          id={panelId}
-          role="region"
-          aria-label={t("connections.composioServices.more")}
-          className="flex flex-col gap-2"
-        >
-          {children}
-        </div>
-      ) : null}
-      {onToggle ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          onClick={onToggle}
-          className="self-start text-muted-foreground"
-        >
-          {t(open ? "connections.composioServices.fewer" : "connections.composioServices.more")}
-          <ChevronDown
-            data-icon="inline-end"
-            className={open ? "rotate-180 transition-transform" : "transition-transform"}
-            aria-hidden
-          />
-        </Button>
-      ) : null}
-    </>
-  );
-}
-
-/** The loading lists, shaped like the loaded ones: the search box, then each
- *  list's heading over its grid of cards. */
+/** The loading list, shaped like the loaded one: the search box, then a grid of
+ *  cards. */
 function ConnectionsSkeleton({ label }: { label: string }) {
   return (
-    <div className="flex flex-col gap-5" role="status" aria-label={label}>
-      <Skeleton className="h-9 w-full" />
-      {[6, 4].map((cards) => (
-        <div key={cards} className="flex flex-col gap-2">
-          <Skeleton className="h-5 w-32" />
-          <div className={TILE_GRID}>
-            {Array.from({ length: cards }, (_, index) => (
-              <Skeleton key={index} className="h-13.5" />
-            ))}
-          </div>
-        </div>
-      ))}
+    <div className="flex flex-col gap-4 pt-1" role="status" aria-label={label}>
+      <Skeleton className="h-8 w-full" />
+      <div className={TILE_GRID}>
+        {Array.from({ length: 10 }, (_, index) => (
+          <Skeleton key={index} className="h-16" />
+        ))}
+      </div>
     </div>
   );
 }

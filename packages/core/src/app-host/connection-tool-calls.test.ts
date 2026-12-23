@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { NO_EVENTS } from "../test/no-events.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { withForwardedApprovalId } from "../connections/approved-send.js";
@@ -288,6 +289,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
   };
   let claim = async () => true;
   const connections = new RomeConnections({
+    events: NO_EVENTS,
     held: heldConnections({
       all: () => (connected ? [{ ...store, state: () => "working" }] : []),
       registeredKinds: () => ["shopify"],
@@ -296,7 +298,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
         connectionKind: "shopify",
         reviveProfile: ({ login }: typeof profile) => ({ handle: login }),
         serviceId: "shopify",
-        adapter: { tools: () => [tool, send] },
+        adapter: { tools: () => [tool, send], events: () => [] },
       }),
     } as unknown as ConnectionRegistry),
     claimApproval: () => claim(),

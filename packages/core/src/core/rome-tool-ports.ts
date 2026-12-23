@@ -286,6 +286,11 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       const { inputSchema, refused } = onAccount(action, account);
       return refused ?? validateActionArgs(action.config.name, args, inputSchema);
     },
+    accountToName: (actionName) => {
+      const action = actionRegistry.get(actionName);
+      const meant = action && onAccount(action);
+      return (meant?.unnamed && meant.refused) || null;
+    },
     // The live turn's id is the one the webchat drain sees on its handle.
     routineKeyFor: (toolUseId) => {
       const turnId = turn.turnId();

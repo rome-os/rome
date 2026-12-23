@@ -2,8 +2,9 @@
 // entry per kind of connection, with its accounts, which the dashboard and the
 // iOS app draw one tile each. Core answers the route with them and the
 // dashboard's mock mode imports them, so the two cannot drift. Every rule
-// about a tile is answered here, so no client works one out, the order of the
-// tiles included: docs/design/connections.md.
+// about a tile is answered here, so no client works one out:
+// docs/design/connections.md. The phone apps also show the tiles in this order,
+// while the dashboard sorts its one list by state and name.
 
 import { serviceIconUrls } from "./service-icons.js";
 import type {
@@ -76,6 +77,10 @@ const CONNECTED_BY_ROME = new Set([...USED_THROUGH_ROME, "discord", "linkedin"])
 
 const NAME_OF: Readonly<Record<string, string>> = {
   googlecalendar: "Google Calendar",
+  googledrive: "Google Drive",
+  googlesheets: "Google Sheets",
+  googledocs: "Google Docs",
+  googleslides: "Google Slides",
 };
 
 const GLYPH_OF: Readonly<Record<string, string>> = {

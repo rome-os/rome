@@ -154,15 +154,15 @@
     "connect": "Connect",
     "search": {
       "placeholder": "Search connections",
+      "placeholderOrUrl": "Search services or paste a URL",
       "clear": "Clear search",
       "noMatch": {
-        "all": "No service matches “{{query}}”."
+        "all": "No service matches “{{query}}”.",
+        "byUrl": "To connect it, paste its MCP server URL above. Look for the URL in the service's help pages."
       }
     },
     "addByUrl": {
-      "title": "Connect another service",
-      "notListed": "Service not listed?",
-      "label": "URL",
+      "access": "Rome can use everything this service offers, with the account you sign in with. It does not ask you before each action.",
       "help": "Look for “MCP server URL” in the service's help pages. Some services do not have one.",
       "trust": "Connect only services you trust. A harmful one can trick Rome into sharing or changing your data.",
       "changeLabel": "New URL",
@@ -182,10 +182,6 @@
       "nothing": "This service has not told Rome what it can do.",
       "disconnectBody": "Rome can no longer use it and forgets its URL. To connect it again, you need the URL."
     },
-    "composioServices": {
-      "more": "More services",
-      "fewer": "Fewer services"
-    },
     "loadFailedFallback": "Failed to load connections.",
     "accounts": {
       "add": "Add another account",
@@ -204,6 +200,8 @@
       "disconnectedUnnamed": "Disconnected the account."
     },
     "tile": {
+      "connected": "Connected",
+      "attention": "Needs attention",
       "fix": "Resolve",
       "fixOf": "Resolve {{name}}"
     },
@@ -353,11 +351,6 @@
     "reconnectService": "Reconnect {{name}}",
     "openPlatform": "Continue in {{name}}",
     "cancelFailed": "Couldn't cancel. It may still connect.",
-    "sections": {
-      "attention": "Needs attention",
-      "connected": "Connected · {{count}}",
-      "add": "Add a connection"
-    },
     "setup": {
       "actions": {
         "submit": "Continue",

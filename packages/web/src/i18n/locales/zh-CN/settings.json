@@ -154,15 +154,15 @@
     "connect": "连接",
     "search": {
       "placeholder": "搜索连接",
+      "placeholderOrUrl": "搜索服务或粘贴网址",
       "clear": "清除搜索",
       "noMatch": {
-        "all": "没有与“{{query}}”匹配的服务。"
+        "all": "没有与“{{query}}”匹配的服务。",
+        "byUrl": "要连接它，请在上面粘贴它的 MCP server URL。可以在这个服务的帮助页里找。"
       }
     },
     "addByUrl": {
-      "title": "连接其他服务",
-      "notListed": "列表里没有要找的服务？",
-      "label": "网址",
+      "access": "Rome 可以用你登录的账号使用这个服务的全部功能，每次操作前不会先问你。",
       "help": "在这个服务的帮助页里找“MCP server URL”。有些服务没有。",
       "trust": "只连接你信任的服务。恶意的服务可能骗 Rome 泄露或改动你的数据。",
       "changeLabel": "新网址",
@@ -182,10 +182,6 @@
       "nothing": "这个服务没有告诉 Rome 它能做什么。",
       "disconnectBody": "Rome 将无法再使用它，也会忘记它的网址。重新连接时需要再次填写网址。"
     },
-    "composioServices": {
-      "more": "更多服务",
-      "fewer": "收起"
-    },
     "loadFailedFallback": "加载连接失败。",
     "accounts": {
       "add": "添加另一个账号",
@@ -204,6 +200,8 @@
       "disconnectedUnnamed": "已断开这个账号。"
     },
     "tile": {
+      "connected": "已连接",
+      "attention": "需要处理",
       "fix": "处理",
       "fixOf": "处理 {{name}}"
     },
@@ -353,11 +351,6 @@
     "reconnectService": "重新连接 {{name}}",
     "openPlatform": "前往 {{name}} 继续",
     "cancelFailed": "没能取消，它可能仍会连上。",
-    "sections": {
-      "attention": "需要处理",
-      "connected": "已连接 · {{count}}",
-      "add": "添加连接"
-    },
     "setup": {
       "actions": {
         "submit": "继续",

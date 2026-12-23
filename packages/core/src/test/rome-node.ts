@@ -25,6 +25,8 @@ export interface TestDevice {
   answer: (tool: string, args: unknown) => unknown;
   /** What it says of itself when Rome checks who is online. */
   info: Record<string, unknown>;
+  /** When Rome Cloud says it last used its sign-in. */
+  lastUsedAt?: string;
 }
 
 /** An error code the device answers with. */
@@ -32,6 +34,7 @@ export class DeviceError {
   constructor(
     readonly code: string,
     readonly message: string,
+    readonly kind?: string,
   ) {}
 }
 
@@ -80,6 +83,7 @@ export async function startRomeNode(): Promise<TestRomeNode> {
           id: device.id,
           device_name: device.name,
           platform: device.platform,
+          ...(device.lastUsedAt ? { last_used_at: device.lastUsedAt } : {}),
         })),
       });
     const device = devices.get(request.url?.split("/").pop() ?? "");

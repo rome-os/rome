@@ -3,7 +3,7 @@
 
 import { Deferred, Effect } from "effect";
 import { callerOf } from "../../built-in-tool.js";
-import { NoAnswer, type ServiceAdapter } from "../../service-adapter.js";
+import { followNothing, NoAnswer, type ServiceAdapter } from "../../service-adapter.js";
 import { calendarOperations, messagesList } from "./calendar-im.js";
 import { dataOperations, scopesList } from "./data-operations.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
@@ -25,7 +25,7 @@ export function feishuServiceAdapter(
   return {
     ...access,
     tools: () => tools,
-    events: [],
+    events: () => [],
     createClient(address, { material }) {
       const app = material as unknown as FeishuAppMaterial;
       const closed = Deferred.makeUnsafe<never, NoAnswer>();
@@ -38,6 +38,7 @@ export function feishuServiceAdapter(
           ),
           closed: Deferred.await(closed),
         }),
+        followEvents: followNothing,
         close: Effect.asVoid(
           Deferred.fail(closed, new NoAnswer({ cause: new Error("the account was closed") })),
         ),

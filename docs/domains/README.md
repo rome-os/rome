@@ -108,4 +108,3 @@ Diffs still owed to the model, each a change of its own:
 - The channel record goes.
 - Email and WhatsApp accounts lose Rome's reach at disconnect like every other, and connecting again reaches the same connected account.
 - Messages, participants and apps name an account by platform and the platform's own id, never by a channel name.
-- A device connection is working, needs setup or broken, and enabled or disabled. Today it is working, off or broken.

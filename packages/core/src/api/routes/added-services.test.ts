@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { eq, sql } from "drizzle-orm";
 import { Deferred, Effect } from "effect";
 import { Hono } from "hono";
+import { NO_EVENTS } from "../../test/no-events.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
@@ -18,7 +19,12 @@ import { type AddedServiceAccess, RomeAddedServices } from "../../connections/ad
 import { ConnectionActions } from "../../connections/connection-actions.js";
 import { RomeConnections } from "../../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../../connections/errors.js";
-import { NoAnswer, type ServiceTool, type ToolResult } from "../../connections/service-adapter.js";
+import {
+  followNothing,
+  NoAnswer,
+  type ServiceTool,
+  type ToolResult,
+} from "../../connections/service-adapter.js";
 import { remoteMcp } from "../../connections/mcp/adapter.js";
 import { signIn } from "../../connections/mcp/sign-in.js";
 import { standInMcpServer } from "../../connections/mcp/stand-in-server.js";
@@ -75,7 +81,7 @@ function world(real?: AddedServiceAccess) {
     adapterOf: (its) => ({
       ...its,
       renewAccess: () => Effect.fail(new CredentialRejected({})),
-      events: [],
+      events: () => [],
       createClient: (address, credential) => ({
         callTool: (name) =>
           Effect.sync(() => {
@@ -87,6 +93,7 @@ function world(real?: AddedServiceAccess) {
             service.reads++;
             return service.list();
           }),
+        followEvents: followNothing,
         close: Effect.void,
       }),
     }),
@@ -139,6 +146,7 @@ function world(real?: AddedServiceAccess) {
       return ended(cid);
     };
     const connections = new RomeConnections({
+      events: NO_EVENTS,
       held: heldConnections(registry),
       claimApproval: async () => false,
       toolsDoubted: (id) => added.refreshTools(id),
