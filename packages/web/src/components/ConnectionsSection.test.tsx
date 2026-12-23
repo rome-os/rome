@@ -714,6 +714,33 @@ describe("Services added by URL", () => {
     }
   });
 
+  it("lists the service it connected from a pasted address once its page is left", async () => {
+    const service = added("authorized");
+    const google = oauth("google");
+    const grant = { connectionId: service.id };
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ cid: "c", state: { status: "done", grant } })),
+    );
+    const options = {
+      addByUrl: { start: "/api/connections/added" },
+      onRefresh: async () => ({
+        kinds: kindsOf([google, service]),
+        connections: [google, service],
+      }),
+    };
+    const shown = render(section([google], options));
+    const pasted = "https://mcp.example.com/mcp";
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: pasted } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
+    fireEvent.submit(screen.getByLabelText<HTMLInputElement>("URL").form!);
+    await waitFor(() => expect(screen.queryByLabelText("URL")).toBeNull());
+    shown.rerender(section([google, service], options));
+
+    const page = await screen.findByRole("dialog", { name: "Company docs" });
+    fireEvent.click(within(page).getByRole("button", { name: "Connections" }));
+    expect(screen.getByRole("button", { name: "Open Company docs" })).toBeTruthy();
+  });
+
   it("names the host on the tile, and the account on the service's page", () => {
     render(section([added("authorized")]));
     const tile = screen.getByRole("button", { name: "Open Company docs" });

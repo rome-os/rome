@@ -288,7 +288,10 @@ export function ConnectionsSection({
     const fresh = await onRefresh(true);
     const view =
       fresh && connectionId && resolveRoute(fresh.kinds, fresh.connections, connectionId);
-    if (view && selectedRouteRef.current === null) select(viewRoute(view));
+    if (!view || selectedRouteRef.current !== null) return;
+    // A pasted URL matches no service, so the list would leave out this one.
+    setQuery("");
+    select(viewRoute(view));
   };
 
   return (
