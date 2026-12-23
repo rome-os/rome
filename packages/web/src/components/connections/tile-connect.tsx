@@ -83,8 +83,8 @@ export function TileConnect({
   resume?: string;
   /** Called with the account the setup connected, in place of refreshing. */
   onConnected?: (connectionId: string | null) => void;
-  /** Cancel the setup when the tile goes away, so a new account cannot
-   *  connect after the guardian left the pane that asked for it. */
+  /** Cancel the setup when the tile goes away, or its dialog closes before the
+   *  setup answers, so nothing changes after the guardian left. */
   cancelOnLeave?: boolean;
   /** The chat that asked for the account, which Rome tells once it connects. */
   chatId?: string;
