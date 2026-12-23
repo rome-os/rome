@@ -378,23 +378,44 @@ describe("Notion tools", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("sends no change once the account is closed while its check is out", async () => {
-    const sent: string[] = [];
+  it("ends a read when the account is closed, and sends no change after its check", async () => {
+    const calls = [
+      ["call", { path: `/v1/pages/${ID}` }],
+      ["write", { operation: "trash", blockId: ID, text: "" }],
+    ] as const;
+    for (const [tool, args] of calls) {
+      const session = service.open(account, {
+        material: { accessToken: "ntn_test" },
+        expiresAt: "never",
+      });
+      const sent: RequestInit[] = [];
+      rs.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
+        sent.push(init);
+        void settled(session.close);
+        return new Promise(() => {});
+      });
+      const result = await settled(session.callTool(tool, args));
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/disconnected.*Try again\. Nothing was changed\./);
+      expect(sent.map(({ method }) => method)).toEqual(["GET"]);
+      expect(sent[0].signal?.aborted).toBe(true);
+    }
+  });
+
+  it("finishes a change that was sent before the account is closed", async () => {
     const session = service.open(account, {
       material: { accessToken: "ntn_test" },
       expiresAt: "never",
     });
     rs.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
-      sent.push(String(init.method));
+      if (init.method === "GET")
+        return Response.json({ type: "paragraph", paragraph: { rich_text: [] } });
       await settled(session.close);
-      return Response.json({ type: "paragraph", paragraph: { rich_text: [] } });
+      expect(init.signal?.aborted).toBe(false);
+      return Response.json({ object: "block" });
     });
-    const result = await settled(
-      session.callTool("write", { operation: "trash", blockId: ID, text: "" }),
-    );
-    expect(sent).toEqual(["GET"]);
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("Nothing was changed.");
+    const trash = { operation: "trash", blockId: ID, text: "" };
+    expect((await settled(session.callTool("write", trash))).isError).toBeUndefined();
   });
 
   it("comments only on the page whose title matches, as plain text", async () => {

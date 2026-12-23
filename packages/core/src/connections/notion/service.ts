@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { callerOf } from "../built-in-tool.js";
 import type { Service } from "../service.js";
 import type { Workspace } from "./api.js";
@@ -14,12 +14,13 @@ export const notion = (signIn: Pick<Service, "connect" | "renew">): Service => (
   tools: () => tools,
   events: [],
   open: (_account, { material }) => {
-    const workspace: Workspace = { token: material.accessToken?.trim() ?? "", closed: false };
+    const workspace: Workspace = {
+      token: material.accessToken?.trim() ?? "",
+      closed: Deferred.makeUnsafe(),
+    };
     return {
       callTool: callerOf(tools, workspace),
-      close: Effect.sync(() => {
-        workspace.closed = true;
-      }),
+      close: Effect.asVoid(Deferred.succeed(workspace.closed, undefined)),
     };
   },
 });

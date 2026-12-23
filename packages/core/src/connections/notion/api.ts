@@ -1,6 +1,6 @@
 // Calls to Notion's API, and what both tools read in its answers.
 
-import { Data, Effect } from "effect";
+import { Data, Deferred, Effect } from "effect";
 import { z } from "zod";
 import { toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
@@ -22,9 +22,8 @@ export const notionId = z.string().regex(new RegExp(`^${ID}$`));
 /** An open workspace. */
 export interface Workspace {
   readonly token: string;
-  /** Disconnected, or replaced by a renewed sign-in. A write checks what it
-   *  changes first, and must not follow once this is set. */
-  closed: boolean;
+  /** Done once Notion is disconnected or its sign-in is renewed. */
+  readonly closed: Deferred.Deferred<void>;
 }
 
 /** Why a call ended with nothing changed at Notion, and what to do next. */
@@ -39,18 +38,20 @@ export interface NotionResponse {
   headers: Record<string, string>;
 }
 
-/** Sends one request. Any status but 401 is an answer. */
+/** Sends one request. Any status but 401 is an answer. Once the workspace is
+ *  closed nothing more is sent, and a GET that is out ends. A change that is out
+ *  finishes. */
 export const request = Effect.fnUntraced(function* (
   { token, closed }: Workspace,
   { version, ...call }: Pick<HttpCall, "method" | "path" | "query" | "body"> & { version?: string },
 ) {
-  if (closed)
-    return yield* new Stopped({
-      message: "Notion was disconnected or its sign-in was renewed during this call. Try again.",
-    });
+  const over = new Stopped({
+    message: "Notion was disconnected or its sign-in was renewed during this call. Try again.",
+  });
+  if (yield* Deferred.isDone(closed)) return yield* over;
   if (!token)
     return yield* new Stopped({ message: "The Notion connection has no token. Reconnect Notion." });
-  const { status, data } = yield* exchange(new URL(`${NOTION_ORIGIN}${call.path}`), call, {
+  const answer = exchange(new URL(`${NOTION_ORIGIN}${call.path}`), call, {
     defaults: {},
     fixed: {
       Authorization: `Bearer ${token}`,
@@ -65,6 +66,9 @@ export const request = Effect.fnUntraced(function* (
       ),
     ),
   );
+  const { status, data } = yield* call.method === "GET"
+    ? Effect.raceFirst(answer, Deferred.await(closed).pipe(Effect.andThen(Effect.fail(over))))
+    : answer;
   if (status === 401)
     return yield* Effect.fail(new CredentialRejected({ cause: new Error(JSON.stringify(data)) }));
   return { status, data, headers: { "content-type": "application/json" } } as NotionResponse;
