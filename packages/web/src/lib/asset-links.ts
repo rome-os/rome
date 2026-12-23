@@ -1,3 +1,4 @@
+import { splitUploads } from "@rome/api-types/chat-file-links";
 import { describeFile, type FileKind } from "@rome/api-types/file-kinds";
 import { getInternalRawPath, isInternalHref } from "./internal-href";
 
@@ -37,37 +38,22 @@ export interface UploadLink {
   kind: FileKind;
 }
 
-const UPLOAD_LINE = /^- File \d+: \[(.*)\]\(<(\/api\/assets\/[0-9a-f]{32}\.([a-z0-9]{1,8}))>\)$/;
-
-/**
- * Splits the lines the server appends for uploaded files, `- File 1:
- * [image.png](</api/assets/<id>.png>)`, off the end of a message. Only that
- * list counts: it sits at the very end, after a blank line (or nothing), and
- * every line of it links the asset store. Older messages that link under
- * `/projects/` stay text.
- */
+/** {@link splitUploads}, each file with the kind its address says. */
 export function splitUploadLines(text: string): { text: string; uploads: UploadLink[] } {
-  const lines = text.split("\n");
-  const uploads: UploadLink[] = [];
-  while (lines.length > 0) {
-    const match = UPLOAD_LINE.exec(lines.at(-1) ?? "");
-    if (!match) break;
-    uploads.unshift({
-      label: (match[1] ?? "").replace(/\\(.)/g, "$1"),
-      url: match[2] ?? "",
-      kind: assetKind(match[3] ?? ""),
-    });
-    lines.pop();
-  }
-  if (uploads.length === 0) return { text, uploads: [] };
-  const before = lines.at(-1);
-  if (before !== undefined && before.trim() !== "") return { text, uploads: [] };
-  return { text: lines.join("\n").trim(), uploads };
+  const split = splitUploads(text);
+  return {
+    text: split.text,
+    uploads: split.uploads.map(({ name, url }) => ({
+      label: name,
+      url,
+      kind: assetKind(url.slice(url.lastIndexOf(".") + 1)),
+    })),
+  };
 }
 
 const ASSET_SRC = /^\/api\/(?:(?:projects|memory)\/asset(?:[/?]|$)|assets\/)/;
 // A shared page's files resize too, but are not this instance's own pictures.
-const SHARED_ASSET_SRC = /^\/api\/share\/[^/?#]+\/projects\/asset(?:[/?]|$)/;
+const SHARED_ASSET_SRC = /^\/api\/share\/[^/?#]+\/(?:projects\/asset(?:[/?]|$)|files\/)/;
 
 /** `src` as a path on this instance, when it is one: relative, or absolute on this origin. */
 function instancePath(src: string): string | null {
@@ -81,14 +67,18 @@ export function isAssetSrc(src: string): boolean {
   return path !== null && ASSET_SRC.test(path);
 }
 
+/** Whether the server can resize the picture at `src`: one of its own, or one a share page shows. */
+export function isResizableSrc(src: string): boolean {
+  const path = instancePath(src);
+  return path !== null && (ASSET_SRC.test(path) || SHARED_ASSET_SRC.test(path));
+}
+
 /**
  * `src` asking the server for a thumbnail `width` pixels wide, or `src` itself
  * when it is not an asset route or already names a width.
  */
 export function thumbnailSrc(src: string, width: number): string {
-  const route = instancePath(src);
-  const resizes = route !== null && (ASSET_SRC.test(route) || SHARED_ASSET_SRC.test(route));
-  if (!resizes || /[?&]w=/.test(src)) return src;
+  if (!isResizableSrc(src) || /[?&]w=/.test(src)) return src;
   const hashAt = src.indexOf("#");
   const path = hashAt < 0 ? src : src.slice(0, hashAt);
   const hash = hashAt < 0 ? "" : src.slice(hashAt);

@@ -1,3 +1,4 @@
+import { PICTURE_LINE } from "@rome/api-types/chat-file-links";
 import { isAssetSrc, mediaKindOfSrc } from "./asset-links";
 import { transformMarkdownUrl } from "./markdown-url";
 
@@ -18,13 +19,6 @@ export interface PictureSet {
   layout: PictureLayout;
   pictures: Picture[];
 }
-
-// One line: a Markdown image, then its note. This is the image grammar of the
-// iOS parser (`MarkdownParser.imagePattern`), so both clients read a line alike.
-// The label may hold backslash escapes (`\[1\]`). The address may hold one level
-// of balanced parentheses (`Mount_Fuji_(Japan).jpg`).
-const PICTURE_LINE =
-  /^\s*!\[((?:[^\]\\]|\\.)*)\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\s*\)(.*)$/;
 
 /** `label` with its Markdown backslash escapes read: `\[1\]` shows as `[1]`. */
 function unescapeLabel(label: string): string {

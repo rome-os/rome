@@ -51,7 +51,7 @@ import {
   type ModelSelectionBy,
 } from "../db/schema.js";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { removeSharedCopy } from "./shared-files.js";
+import { removeSharedCopies, sharedCopies } from "./shared-files.js";
 import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
@@ -1510,19 +1510,20 @@ export class WebChatRepository {
     // discoverable via listSharedChatsBySession, so leaving them behind would
     // strand live, unrevokable links once the source chat is gone. Deleting
     // the chat must take its public copies with it.
-    const fileLinks = tx
+    const links = tx
       .select({ id: sharedChats.id, snapshot: sharedChats.snapshot })
       .from(sharedChats)
-      .where(and(inArray(sharedChats.sessionId, ids), eq(sharedChats.kind, "file")))
-      .all();
+      .where(inArray(sharedChats.sessionId, ids))
+      .all()
+      .filter((link) => sharedCopies(link.snapshot).length > 0);
     tx.delete(sharedChats).where(inArray(sharedChats.sessionId, ids)).run();
-    // A file link's copy is its own: it goes once the delete has committed.
-    if (fileLinks.length > 0) setImmediate(() => void this.removeFileLinkCopies(fileLinks));
+    // The copies a link opens are its own: they go once the delete has committed.
+    if (links.length > 0) setImmediate(() => void this.removeLinkCopies(links));
     tx.delete(romeSessions).where(inArray(romeSessions.id, ids)).run();
   }
 
-  /** Deletes the copies of file links `links`, unless their rows are still there. */
-  private async removeFileLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
+  /** Deletes the copies of share links `links`, unless their rows are still there. */
+  private async removeLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
     const kept = new Set(
       (
         await this.db
@@ -1537,7 +1538,7 @@ export class WebChatRepository {
       ).map((row) => row.id),
     );
     for (const link of links) {
-      if (!kept.has(link.id)) await removeSharedCopy(link.snapshot);
+      if (!kept.has(link.id)) await removeSharedCopies(link.snapshot);
     }
   }
 
@@ -3806,7 +3807,7 @@ export class WebChatRepository {
 
   /**
    * Saves a new link. False, and nothing saved, when `sourceKey` names a file
-   * that already has a live link.
+   * that already has a live link, or the chat is gone.
    */
   async createSharedChat(input: {
     id: string;
@@ -3818,23 +3819,32 @@ export class WebChatRepository {
     kind?: SharedChatKind;
     sourceKey?: string | null;
   }): Promise<boolean> {
-    const rows = await this.db
-      .insert(sharedChats)
-      .values({
-        id: input.id,
-        sessionId: input.sessionId,
-        title: input.title,
-        snapshot: input.snapshot,
-        layout: input.layout,
-        projectPath: input.projectPath ?? null,
-        kind: input.kind ?? "chat",
-        sourceKey: input.sourceKey ?? null,
-        createdAt: new Date(),
-        revokedAt: null,
-      })
-      .onConflictDoNothing()
-      .returning({ id: sharedChats.id });
-    return rows.length > 0;
+    return this.db.transaction((tx) => {
+      const chat = tx
+        .select({ id: romeSessions.id })
+        .from(romeSessions)
+        .where(eq(romeSessions.id, input.sessionId))
+        .get();
+      if (!chat) return false;
+      const rows = tx
+        .insert(sharedChats)
+        .values({
+          id: input.id,
+          sessionId: input.sessionId,
+          title: input.title,
+          snapshot: input.snapshot,
+          layout: input.layout,
+          projectPath: input.projectPath ?? null,
+          kind: input.kind ?? "chat",
+          sourceKey: input.sourceKey ?? null,
+          createdAt: new Date(),
+          revokedAt: null,
+        })
+        .onConflictDoNothing()
+        .returning({ id: sharedChats.id })
+        .all();
+      return rows.length > 0;
+    });
   }
 
   /** The live link of the file `sourceKey` names, or null. */

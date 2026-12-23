@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { VIEWER_ORIGINAL_MAX_BYTES } from "@rome/api-types/image-thumbnails";
-import { isAssetSrc, thumbnailSrc } from "./asset-links";
+import { isResizableSrc, thumbnailSrc } from "./asset-links";
 
 /** The width a large picture shows at in the viewer until its original is asked for. */
 export const VIEWER_LARGE_WIDTH = 2048;
@@ -59,11 +59,11 @@ async function originalInfo(src: string): Promise<{ size: number | null; animate
 /**
  * Finds out how large the original of `src` is, once per address. Resolves
  * when it is known, or after `waitMs` when given, whichever comes first.
- * Only pictures on this instance's asset routes are asked about: any other
+ * Only pictures the instance can resize are asked about: any other
  * address always shows as it is.
  */
 export function resolveViewerSource(src: string, waitMs?: number): Promise<void> {
-  if (!isAssetSrc(src)) return Promise.resolve();
+  if (!isResizableSrc(src)) return Promise.resolve();
   let entry = entries.get(src);
   if (!entry) {
     entry = {};
@@ -92,7 +92,7 @@ export function viewerSourceOf(src: string): ViewerSource {
   if (kept) return kept;
   const entry = entries.get(src);
   let source: ViewerSource;
-  if (!isAssetSrc(src) || entry?.original) {
+  if (!isResizableSrc(src) || entry?.original) {
     source = { shown: src, large: false, size: entry?.size ?? null, known: true };
   } else if (entry === undefined || entry.size === undefined) {
     source = { shown: thumbnailSrc(src, WAITING_WIDTH), large: false, size: null, known: false };

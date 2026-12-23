@@ -1,4 +1,5 @@
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { MARKDOWN_LINK } from "@rome/api-types/chat-file-links";
 import type { ChatOutputKind } from "@rome/api-types/chat-outputs";
 import { describeFile } from "../../lib/file-browser-server.js";
 import { toolOutputObject } from "../../lib/tool-output.js";
@@ -360,24 +361,6 @@ export function outputsInReply(
   }
   return [...found.values()];
 }
-
-/**
- * A Markdown link: `[label](href)`, `[label](<href>)`, or `[label](href with
- * spaces)` as an agent writes it against the rule, with an optional `"…"`,
- * `'…'` or `(…)` title, an image's `![label](href)` too. A bare href may hold
- * balanced parentheses. Groups: the label with its brackets, the bracketed
- * href, the bare href, the title.
- */
-const MARKDOWN_LINK = new RegExp(
-  // The label, then `(` and any blanks.
-  String.raw`(!?\[(?:\\.|[^\]\\])*\])\([ \t]*` +
-    // A bracketed href, or a bare one that starts and ends with a non-blank,
-    // so no run of blanks can be split between its parts.
-    String.raw`(?:<([^>\n]+)>|((?:[^()\s]|\([^()\n]*\))(?:(?:[^()\n]|\([^()\n]*\))*?(?:[^()\s]|\([^()\n]*\)))?))` +
-    // A title, whose quotes or parentheses may hold escaped ones.
-    String.raw`([ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\)`,
-  "g",
-);
 
 /** The file a link's `href` points at on this machine, or null for anything else. */
 function localPath(href: string, projectsRoot: string): string | null {

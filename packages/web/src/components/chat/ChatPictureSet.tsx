@@ -4,6 +4,7 @@ import { thumbnailSrc } from "@/lib/asset-links";
 import type { Picture, PictureSet } from "@/lib/picture-set";
 import { cn } from "@/lib/utils";
 import { ZoomableImage } from "./ChatImage";
+import { useSharedFile } from "./shared-files";
 
 // A picture on this instance's asset routes loads as a thumbnail this wide.
 // The viewer and Download use the original.
@@ -19,7 +20,7 @@ const LIST_WIDTH = "w-35 shrink-0 md:w-45";
  * One picture of a set: the picture in its frame, which opens the viewer on a
  * tap, with the host of an outside picture on its corner. A picture that fails
  * to load leaves the same frame holding "Image not available", so the layout
- * keeps its shape.
+ * keeps its shape, and so does one a share link does not carry.
  */
 function PictureFrame({
   picture,
@@ -32,8 +33,10 @@ function PictureFrame({
 }) {
   const { t } = useTranslation("chat");
   const [failedSrc, setFailedSrc] = useState<string>();
-  const thumbnail = thumbnailSrc(picture.src, TILE_WIDTH);
-  const failed = failedSrc === picture.src;
+  const shared = useSharedFile(picture.src);
+  const src = shared?.contentUrl ?? picture.src;
+  const thumbnail = thumbnailSrc(src, TILE_WIDTH);
+  const failed = failedSrc === src || shared === null;
   return (
     <div className={cn("relative min-w-0", className)}>
       {failed ? (
@@ -46,17 +49,17 @@ function PictureFrame({
             "flex items-center justify-center p-2 text-center text-ui italic text-muted-foreground",
           )}
         >
-          {t("markdown.imageNotAvailable")}
+          {shared === null ? t("share.notShared") : t("markdown.imageNotAvailable")}
         </div>
       ) : (
-        <ZoomableImage src={picture.src} alt={picture.title} thumbnail={thumbnail}>
+        <ZoomableImage src={src} alt={picture.title} thumbnail={thumbnail}>
           <img
             src={thumbnail}
             alt={picture.title}
             loading="lazy"
             decoding="async"
             className={cn(FRAME_CLASS, aspect)}
-            onError={() => setFailedSrc(picture.src)}
+            onError={() => setFailedSrc(src)}
           />
         </ZoomableImage>
       )}

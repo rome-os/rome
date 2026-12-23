@@ -42,6 +42,18 @@ describe("viewer sources", () => {
     expect(viewerSourceOf(LARGE)).toMatchObject({ shown: LARGE, large: false });
   });
 
+  it("shows a share page's large picture at 2048 too", async () => {
+    const shared = "/api/share/tok/files/1.jpg";
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(null, {
+          headers: { "Content-Length": String(VIEWER_ORIGINAL_MAX_BYTES + 1) },
+        }),
+    );
+    await resolveViewerSource(shared);
+    expect(viewerSourceOf(shared)).toMatchObject({ shown: `${shared}?w=2048`, large: true });
+  });
+
   it("shows a GIF or WebP as it is however large, so it still moves", async () => {
     const gif = "/api/assets/0123456789abcdef0123456789abcdef.gif";
     fetchMock.mockImplementation(
