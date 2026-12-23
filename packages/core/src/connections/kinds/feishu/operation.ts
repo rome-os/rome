@@ -168,7 +168,10 @@ export function operation<S extends z.ZodType>(
       return yield* running.pipe(
         Effect.map(toolData),
         Effect.catch((error) => {
-          if (error instanceof ProviderOperationError) return failure(error);
+          if (error instanceof ProviderOperationError)
+            return changed && error.reason === "provider_unavailable"
+              ? failure(error, "Feishu could not do the next step.")
+              : failure(error);
           // Without this, nobody would learn what the first step created.
           if (error instanceof NoAnswer && changed) {
             changed = unclear("The next step got no answer, so it may have been done too.");

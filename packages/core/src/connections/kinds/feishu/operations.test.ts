@@ -253,7 +253,9 @@ describe("Feishu bot read operations", () => {
   it("rejects extra inputs for every operation and out-of-bounds values before transport", async () => {
     const h = fixture();
     for (const { name } of TOOLS)
-      await expect(h.invoke(name.slice(7), { url: "https://invalid.test" })).rejects.toThrow();
+      await expect(h.invoke(name, { url: "https://invalid.test" })).rejects.toThrow(
+        /Unrecognized key/,
+      );
     for (const [name, input] of [
       ["calendar.events.list", { calendarId: ".." }],
       ["calendar.events.list", { pageSize: 49 }],
@@ -507,6 +509,15 @@ describe("How a Feishu call ends", () => {
     expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
     expect(textOf(result)).toMatch(/refused the app's sign-in.*Document NewDoc was created/);
     await expect(account.callTool(...create)).rejects.toBeInstanceOf(CredentialRejected);
+  });
+
+  it("a write that stopped halfway for an unknown reason is not told to try again", async () => {
+    const answers: unknown[] = [written, { code: 1 }];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const content = Array(51).fill("x").join("\n");
+    const result = await account.callTool(append[0], { ...append[1], content });
+    expect(textOf(result)).toMatch(/could not do the next step.*Do not add those again/);
+    expect(textOf(result)).not.toContain("try again");
   });
 
   it("a write whose second step gets no answer names what the first created", async () => {

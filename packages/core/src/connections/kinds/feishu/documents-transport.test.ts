@@ -190,6 +190,8 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       answer();
       expect(await finished).toBe(true);
+      // Its own time limit, as the caller's signal did not end it.
+      expect(h.requests.at(-1)).toMatchObject({ cancellable: true });
     } finally {
       await h.close();
     }
