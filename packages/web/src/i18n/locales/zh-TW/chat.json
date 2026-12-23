@@ -219,7 +219,22 @@
     "noApps": "沒有帶頁面的應用程式",
     "noAppMatches": "沒有匹配「{{query}}」的應用程式",
     "removeApp": "移除 {{name}}",
-    "draftApp": "應用程式"
+    "draftApp": "應用程式",
+    "quickBar": {
+      "label": "聊天快捷入口",
+      "chat": "對話資訊",
+      "info": "資訊",
+      "editMemory": "去記憶頁面編輯",
+      "memoryLoadFailed": "無法載入記憶",
+      "modelNow": "模型：{{model}}",
+      "openTasks": "全部任務",
+      "openOutputs": "全部產出",
+      "noTasks": "沒有等你、進行中或稍後繼續的任務。",
+      "otherOutputs": "目前只有過程檔案，可以在「全部產出」裡檢視。",
+      "saving": "正在儲存…",
+      "saved": "已儲存",
+      "foldersChanged": "工作目錄剛被別處改過，你的修改沒有儲存。這裡是現在的清單。"
+    }
   },
   "reply": {
     "action": "回覆",

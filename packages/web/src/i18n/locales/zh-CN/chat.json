@@ -219,7 +219,22 @@
     "noApps": "没有带页面的应用",
     "noAppMatches": "没有匹配“{{query}}”的应用",
     "removeApp": "移除 {{name}}",
-    "draftApp": "应用"
+    "draftApp": "应用",
+    "quickBar": {
+      "label": "聊天快捷入口",
+      "chat": "对话信息",
+      "info": "信息",
+      "editMemory": "去记忆页面编辑",
+      "memoryLoadFailed": "无法加载记忆",
+      "modelNow": "模型：{{model}}",
+      "openTasks": "全部任务",
+      "openOutputs": "全部产出",
+      "noTasks": "没有等你、进行中或稍后继续的任务。",
+      "otherOutputs": "目前只有过程文件，可以在「全部产出」里查看。",
+      "saving": "正在保存…",
+      "saved": "已保存",
+      "foldersChanged": "工作目录刚被别处改过，你的修改没有保存。这里是现在的列表。"
+    }
   },
   "reply": {
     "action": "回复",

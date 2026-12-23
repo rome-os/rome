@@ -202,6 +202,7 @@ import {
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
+import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -3271,6 +3272,34 @@ export function Chat({
     />
   );
 
+  // The row under a Concierge chat's composer, once the chat exists and can be written in.
+  const openTaskBeside = toolTasksHost?.openTask;
+  const quickBar =
+    concierge && mainSessionId && !isArchived && !connection && !shareMode ? (
+      <ConciergeQuickBar
+        key={mainSessionId}
+        chatId={mainSessionId}
+        keptName={
+          isMainChat
+            ? t("recentChats.mainChat", { ns: "common" })
+            : appMainChat
+              ? (appChatName ?? "")
+              : undefined
+        }
+        model={
+          chatModelPickable
+            ? { value: chatModelValue, onChange: pickChatModel, autoModel }
+            : undefined
+        }
+        tasksNeedYou={tasksNeedYou}
+        onOpenTasks={taskList.open}
+        onOpenTask={
+          openTaskBeside ? (id, name) => openTaskBeside(mainSessionId, id, name) : undefined
+        }
+        onOpenOutputs={outputsPane.open}
+      />
+    ) : null;
+
   const navbarActions = (
     <>
       {mainSessionId && (
@@ -3602,7 +3631,9 @@ export function Chat({
                   // composer clear of the capture's lower edge.
                   presentationMode && blankPage
                     ? "pb-[calc(var(--rome-safe-area-bottom)+5rem)] md:pb-[calc(var(--rome-safe-area-bottom)+7.5rem)]"
-                    : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]",
+                    : quickBar
+                      ? "pb-[calc(var(--rome-safe-area-bottom)+0.5rem)]"
+                      : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]",
                 )}
               >
                 <ChatEdgeBlur edge="bottom" />
@@ -3643,7 +3674,7 @@ export function Chat({
                       : "visible opacity-100",
                   )}
                 />
-                <div className="pointer-events-auto relative mx-auto max-w-5xl">
+                <div className="group/composer pointer-events-auto relative mx-auto max-w-5xl">
                   {/* Sits on the composer's top-right corner, clear of the
                       centered jump to latest. */}
                   {mainSessionId && !chain.focus && !transcriptWaits && (
@@ -3790,6 +3821,12 @@ export function Chat({
                       />
                     )}
                   </div>
+                  {quickBar ? (
+                    // Out of the way on a phone while its keyboard is up.
+                    <div className="max-md:[@media(hover:none)]:group-has-[textarea:focus]/composer:hidden">
+                      {quickBar}
+                    </div>
+                  ) : null}
                 </div>
               </div>
               {/* Pairs with the empty state's `md:flex-auto`. Both use auto basis,

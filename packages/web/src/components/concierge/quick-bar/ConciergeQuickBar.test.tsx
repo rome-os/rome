@@ -1,0 +1,302 @@
+// @rstest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { MemoryRouter } from "react-router-dom";
+import type { ConciergeChatSettings } from "@rome/api-types/concierge";
+import type { TaskListGroup, TaskListTaskItem } from "@rome/api-types/task-list";
+import i18n from "@/i18n";
+import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
+import { modelOptionLabel } from "@/lib/model-options";
+import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-api";
+import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
+import * as taskListModule from "../TaskList" with { rstest: "importActual" };
+import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
+import { quickTasks } from "./quick-tasks";
+
+rs.mock("@/lib/chat-api", () => ({
+  ...chatApiModule,
+  getChatSettings: rs.fn(),
+  updateChatSettings: rs.fn(),
+}));
+rs.mock("@/hooks/use-default-provider", () => ({
+  useSignedInProviders: () => null,
+  useAutoModelName: () => "Opus 5.6",
+}));
+rs.mock("@/hooks/use-chat-locations", () => ({
+  useChatLocations: () => ({
+    query: { data: undefined, isPending: false, error: null },
+    addProject: () => {},
+  }),
+}));
+let groups: TaskListGroup[] = [];
+rs.mock("../TaskList", () => ({
+  ...taskListModule,
+  useChatTaskList: () => ({ data: { chatId: "topic-1", groups }, isError: false }),
+}));
+
+const task = (
+  id: string,
+  status: "needs_you" | "active" | "later" | "ended",
+  title = id,
+): TaskListTaskItem => ({
+  kind: "task",
+  task: {
+    id,
+    title,
+    status,
+    endReason: status === "ended" ? "done" : null,
+    waitingSince: null,
+    openWait: null,
+    laterAt: null,
+    chat: { id: `chat-${id}`, name: title },
+    conciergeChat: { id: "topic-1", name: "Trip", main: false },
+    sourceMessageId: null,
+    createdAt: 0,
+    updatedAt: 0,
+    completedAt: null,
+    archivedAt: null,
+    notSynced: false,
+  },
+  schedule: null,
+  check: null,
+});
+
+const settings = (over: Partial<ConciergeChatSettings> = {}): ConciergeChatSettings => ({
+  name: "Trip",
+  workingFolders: [
+    { kind: "project", path: "rome" },
+    { kind: "project", path: "garden" },
+  ],
+  memory: { path: "memory/chats/topic-1.md", content: "Use metric units" },
+  canEdit: true,
+  ...over,
+});
+
+const show = (over: Partial<ConciergeQuickBarProps> = {}) => {
+  const props: ConciergeQuickBarProps = {
+    chatId: "topic-1",
+    model: { value: "auto", onChange: rs.fn() },
+    tasksNeedYou: false,
+    onOpenTasks: rs.fn(),
+    onOpenTask: rs.fn(),
+    onOpenOutputs: rs.fn(),
+    ...over,
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <ConciergeQuickBar {...props} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return props;
+};
+const openChat = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole("button", { name: "Chat info" }));
+  return (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
+};
+
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
+beforeEach(() => {
+  groups = [];
+  rs.mocked(getChatSettings).mockReset().mockResolvedValue(settings());
+  rs.mocked(updateChatSettings)
+    .mockReset()
+    .mockImplementation(async (_id, update) =>
+      settings({
+        ...(update.name ? { name: update.name } : {}),
+        ...(update.workingFolders
+          ? { workingFolders: update.workingFolders as ConciergeChatSettings["workingFolders"] }
+          : {}),
+      }),
+    );
+});
+afterEach(cleanup);
+
+describe("quickTasks", () => {
+  it("lists what needs you, runs or checks back later, and no ended task or other row", () => {
+    const listed = quickTasks([
+      {
+        key: "later",
+        items: [
+          {
+            kind: "check",
+            check: {
+              id: "remind",
+              name: "remind",
+              at: 1,
+              waitingFor: null,
+              taskId: null,
+              taskTitle: null,
+            },
+          },
+          task("ci", "later"),
+        ],
+      },
+      { key: "active", items: [task("run", "active")] },
+      { key: "needs_you", items: [task("ask", "needs_you")] },
+      {
+        key: "scheduled",
+        items: [{ kind: "brief", times: ["09:00"], enabled: true, nextAt: null }],
+      },
+      { key: "ended", items: ["a", "b", "c", "d"].map((id) => task(id, "ended")) },
+    ]);
+    expect(listed.map((item) => item.task.id)).toEqual(["ask", "run", "ci"]);
+  });
+
+  it("stops at six, the later ones first to go", () => {
+    const many = (prefix: string, status: "needs_you" | "active" | "later", count: number) =>
+      Array.from({ length: count }, (_, i) => task(`${prefix}${i}`, status));
+    const listed = quickTasks([
+      { key: "needs_you", items: many("ask", "needs_you", 2) },
+      { key: "active", items: many("run", "active", 3) },
+      { key: "later", items: many("later", "later", 5) },
+    ]);
+    expect(listed.map((item) => item.task.id)).toEqual([
+      "ask0",
+      "ask1",
+      "run0",
+      "run1",
+      "run2",
+      "later0",
+    ]);
+  });
+});
+
+describe("ConciergeQuickBar", () => {
+  it("names the running model on Auto, and marks Tasks only while one needs you", () => {
+    show({ tasksNeedYou: true });
+    expect(screen.getByRole("button", { name: "Model: Auto · Opus 5.6" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tasks, A task needs you" }).textContent).toBe(
+      "Tasks",
+    );
+    expect(document.querySelector("[data-quick-tasks-dot]")).toBeTruthy();
+    cleanup();
+    show();
+    expect(document.querySelector("[data-quick-tasks-dot]")).toBeNull();
+  });
+
+  it("shows the chat's memory in its own layer, and leads to the page that edits it", async () => {
+    const user = userEvent.setup();
+    show();
+    await openChat(user);
+    expect(screen.queryByText("Use metric units")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Memory" }));
+    expect(await screen.findByText("Use metric units")).toBeTruthy();
+    const edit = screen.getByRole("link", { name: "Edit in Memory" });
+    expect(edit.getAttribute("href")).toBe("/memory/chats/topic-1.md");
+    await user.click(edit);
+    expect(screen.queryByText("Use metric units")).toBeNull();
+  });
+
+  it("picks a model by keyboard with no search field, from the whole list too", async () => {
+    const user = userEvent.setup();
+    const props = show();
+    await user.click(screen.getByRole("button", { name: /^Model:/ }));
+    const list = await screen.findByRole("listbox");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    // Five models, and the row that shows the rest.
+    const few = within(list).getAllByRole("option").length;
+    expect(few).toBe(6);
+    await user.click(within(list).getByRole("option", { name: /Show all/ }));
+    expect(within(list).getAllByRole("option").length).toBeGreaterThan(few);
+    await user.keyboard("{Home}{ArrowDown}{Enter}");
+    expect(props.model?.onChange).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("keeps a pick from far down the list among the five models it shows", async () => {
+    const user = userEvent.setup();
+    const last = LARGE_MODEL_OPTIONS[LARGE_MODEL_OPTIONS.length - 1]!;
+    show({ model: { value: last.id, onChange: rs.fn() } });
+    await user.click(screen.getByRole("button", { name: /^Model:/ }));
+    const rows = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(rows).toHaveLength(6);
+    expect(rows[0]!.textContent).toContain("Auto");
+    expect(rows[4]!.textContent).toBe(modelOptionLabel(last, "Auto"));
+  });
+
+  it("opens a task beside the chat, and the whole list from the foot", async () => {
+    groups = [{ key: "active", items: [task("run", "active", "Book a table")] }];
+    const user = userEvent.setup();
+    const props = show();
+    await user.click(screen.getByRole("button", { name: "Tasks" }));
+    await user.click(await screen.findByRole("link", { name: /Book a table/ }));
+    expect(props.onOpenTask).toHaveBeenCalledWith("chat-run", "Book a table");
+    await user.click(screen.getByRole("button", { name: "Tasks" }));
+    await user.click(await screen.findByRole("button", { name: "All tasks" }));
+    expect(props.onOpenTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores a new name once when Enter saves it and the layer then closes", async () => {
+    const user = userEvent.setup();
+    show();
+    const name = await openChat(user);
+    await waitFor(() => expect(name.value).toBe("Trip"));
+    await user.clear(name);
+    await user.type(name, "Lisbon{Enter}");
+    await screen.findByText("Saved");
+    await user.click(document.body);
+    expect(rs.mocked(updateChatSettings).mock.calls).toEqual([["topic-1", { name: "Lisbon" }]]);
+  });
+
+  it("stores no name when Escape closes the layer", async () => {
+    const user = userEvent.setup();
+    show();
+    const name = await openChat(user);
+    await waitFor(() => expect(name.value).toBe("Trip"));
+    await user.type(name, " to Lisbon{Escape}");
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull());
+    expect(updateChatSettings).not.toHaveBeenCalled();
+  });
+
+  it("stores each folder removed, comparing with the list the save before it stored", async () => {
+    const user = userEvent.setup();
+    show();
+    await openChat(user);
+    await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+    await user.click(screen.getByRole("button", { name: "Remove garden" }));
+    await waitFor(() =>
+      expect(rs.mocked(updateChatSettings).mock.lastCall?.[1].workingFolders).toEqual([]),
+    );
+    const calls = rs.mocked(updateChatSettings).mock.calls.map(([, update]) => update);
+    let before = settings().workingFolders as unknown[];
+    for (const update of calls) {
+      expect(update.expectedWorkingFolders).toEqual(before);
+      before = update.workingFolders as unknown[];
+    }
+  });
+
+  it("shows the list as it is now when someone changed it meanwhile", async () => {
+    const user = userEvent.setup();
+    show();
+    await openChat(user);
+    const remove = await screen.findByRole("button", { name: "Remove rome" });
+    rs.mocked(updateChatSettings).mockRejectedValue(
+      new ChatApiError("changed", 409, { code: "conflict" }),
+    );
+    rs.mocked(getChatSettings).mockResolvedValue(
+      settings({ workingFolders: [{ kind: "project", path: "kitchen" }] }),
+    );
+    await user.click(remove);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Someone else changed/);
+    expect(await screen.findByRole("button", { name: "Remove kitchen" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove garden" })).toBeNull();
+  });
+
+  it("keeps the main chat's name, and changes nothing for someone who may not", async () => {
+    rs.mocked(getChatSettings).mockResolvedValue(settings({ canEdit: false }));
+    const user = userEvent.setup();
+    show({ keptName: "Main chat" });
+    await user.click(screen.getByRole("button", { name: "Chat info" }));
+    const layer = await screen.findByRole("dialog");
+    await within(layer).findByText("These settings can't be changed from here.");
+    const name = within(layer).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    expect([name.value, name.disabled]).toEqual(["Main chat", true]);
+    expect(within(layer).queryByRole("button")).toBeNull();
+  });
+});

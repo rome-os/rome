@@ -3470,7 +3470,7 @@ describe("Chat Concierge empty state", () => {
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(capsule.className).toContain("sr-only");
     // No task list yet: no Tasks button.
-    expect(screen.queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
     view.unmount();
 
     rs.mocked(listSessionMessages).mockResolvedValueOnce([
@@ -3484,7 +3484,11 @@ describe("Chat Concierge empty state", () => {
     ]);
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await screen.findByTestId("user-row");
-    expect(await screen.findByRole("button", { name: "concierge.menu.tasks" })).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-concierge-header] [data-chat-header-tasks]"),
+      ).toBeTruthy(),
+    );
     // Idle with a message, the capsule is read but not drawn, as in any chat.
     const idle = document.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(idle.className).toContain("sr-only");
@@ -3688,7 +3692,13 @@ describe("Chat Concierge empty state", () => {
     ]);
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     // The header settles once the chat loads; Tasks has its own button.
-    fireEvent.click(await screen.findByRole("button", { name: "concierge.menu.tasks" }));
+    fireEvent.click(
+      await waitFor(() => {
+        const button = document.querySelector("[data-chat-header-tasks]");
+        if (!button) throw new Error("no Tasks button");
+        return button;
+      }),
+    );
     expect(mockOpenTaskList).toHaveBeenCalled();
     // The logo opens nothing.
     expect(document.querySelector("[data-concierge-header-badge]")?.tagName).toBe("DIV");

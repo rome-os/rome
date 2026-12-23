@@ -238,7 +238,20 @@ What a [Concierge chat](#concierge-chat)'s **Settings** hold, the [main chat](#m
 - Opened on a chat that is not the caller's own, such as from All chats, Settings name its owner at the top, by the name All chats labels it with.
 - Rome sends the rule as the settings' `canEdit`, which the dashboard, the Mac app and iOS follow: to someone it says may not edit them, every setting shows greyed out, with no Save and no button that adds or removes anything, and one line says they cannot be changed from there. Today only Rome's loopback work gets it. Nothing else in Settings explains who may change what.
 - **Memory** in Settings shows the chat's [memory file](#chat-memory), read only. The dashboard links it to the Memory page, where it can be edited.
+- On the dashboard the [quick bar](#quick-bar)'s Info entry shows and edits the same name and working folders in place, by the same rule, and its Memory entry shows the memory. It has no Save: each change is stored as it is made.
 - The Concierge changes the name and the working folders with `topic_update`.
+
+## Quick bar
+
+The row under a [Concierge chat](#concierge-chat)'s composer on the dashboard, "快捷入口" in Chinese. It has five entries, and each opens a small layer above itself, over the composer, never a dialog.
+
+- **Info** opens the chat's name and [working folders](#working-folder). The main chat and an [app main chat](#app-main-chat) keep their names.
+- **The model** shows the model the chat runs, and opens the model picker, with no search field and five models before Show all: Auto, the chat's own pick, the common ones, then the next in the list. On Auto it says so, and names the model Auto runs.
+- **Memory** opens the chat's [memory](#chat-memory), read only, with a link to the Memory page, which edits it.
+- **Tasks** shows an orange dot while a task chat needs its owner, with no count. It opens the first six of the tasks that need the owner, those under way and those that check back later, in that order. Ended tasks, reminders, routines and scheduled tasks between runs are not in it. All tasks opens the whole [task list](#task-list).
+- **Outputs** opens the chat's five latest [outputs](#outputs) made for a person to open. It leaves out files in memory, files that are gone or cannot be opened, and working files: code, configuration, logs, and files with no extension. Of one task chat's pictures, or the chat's own, it shows the latest two. With only what it leaves out, it says so. All outputs opens the Outputs tab, which lists everything.
+- On a narrow composer every entry but the model shows only its icon, and a long model name is cut. On a phone the bar hides while the keyboard is up for the message.
+- A chat with no composer has no quick bar: an archived chat and a [chat on a connection](#chat-on-a-connection). Neither has a topic chat before its first message.
 
 ## Working folder
 
