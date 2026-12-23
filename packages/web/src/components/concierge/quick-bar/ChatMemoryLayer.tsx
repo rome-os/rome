@@ -93,7 +93,8 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
       const { title, text } = splitMemory(settings.memory.content);
       setDraft({
         path: settings.memory.path,
-        title: title || `# ${settings.name}`,
+        // A new topic has no name until its first message gives it one.
+        title: title || `# ${settings.name.trim() || t("sidebar.newChat")}`,
         before: text,
         text,
       });

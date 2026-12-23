@@ -259,6 +259,20 @@ describe("ConciergeQuickBar", () => {
       expect(puts[0]?.content).toBe(`# ${settings().name}\n\nAsk first\n`);
     });
 
+    it("titles the first note of a topic that has no name yet", async () => {
+      const user = userEvent.setup();
+      rs.mocked(getChatSettings).mockResolvedValue(
+        settings({ name: "", memory: { path: "memory/chats/topic-1.md", content: "" } }),
+      );
+      show();
+      await openMemory(user);
+      await user.click(await screen.findByRole("button", { name: "Write the first note" }));
+      await user.type(await editor(), "Ask first");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText("Ask first");
+      expect(puts[0]?.content).toMatch(/^# \S.*\n\nAsk first\n$/);
+    });
+
     it("opens again on unsaved text, and Cancel drops it", async () => {
       const user = userEvent.setup();
       show();
