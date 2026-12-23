@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, like, sql } from "drizzle-orm";
 import { v4 as uuid } from "uuid";
 import { routineRuns, routines } from "../schema.js";
 import type { DrizzleDb } from "../index.js";
@@ -176,6 +176,17 @@ export class RoutinesRepository {
       changed.push(id);
     }
     return changed;
+  }
+
+  /** Puts the device `to` in each `device:<tool>` routine that names one of
+   *  `from`, and answers those routines. */
+  async moveDevice(from: readonly string[], to: string) {
+    if (from.length === 0) return [];
+    return this.db
+      .update(routines)
+      .set({ account: to })
+      .where(and(like(routines.actionName, "device:%"), inArray(routines.account, [...from])))
+      .returning();
   }
 
   async findAll() {
