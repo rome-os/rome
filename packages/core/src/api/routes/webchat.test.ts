@@ -5718,7 +5718,12 @@ describe("Webchat API", () => {
       });
       // A pick answers as a read does, with the model the session last ran too.
       const body = await picked.json();
-      expect(body).toMatchObject({ nextModel: "claude-sonnet-5-5", autoModel: null });
+      expect(body).toMatchObject({
+        nextModel: "claude-sonnet-5-5",
+        nextModelName: "Sonnet 5.5",
+        autoModel: null,
+        autoModelName: null,
+      });
       expect(body).toHaveProperty("model");
       expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
         nextModel: "claude-sonnet-5-5",
@@ -5735,6 +5740,7 @@ describe("Webchat API", () => {
       expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
         nextModel: "claude-sonnet-5-5",
         autoModel: "claude-opus-5-6[1m]",
+        autoModelName: "Opus 5.6",
       });
     });
 

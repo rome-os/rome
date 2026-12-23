@@ -14,6 +14,7 @@ import {
   type MailWatchState,
 } from "./mail-watch.js";
 import { outlookWatch } from "./outlook/watch.js";
+import { NoAnswer } from "./service.js";
 import type { ConnectionState } from "./types.js";
 
 const GATEWAY = "https://google.gateway.test";
@@ -431,6 +432,10 @@ describe("status", () => {
     expect(await silent.watch.status()).toEqual({
       status: "error",
       reason: "Gmail did not say which account is connected: offline",
+    });
+    silent.gmail.profile = new NoAnswer({ cause: new Error("could not reach Google") });
+    expect(await silent.watch.status()).toMatchObject({
+      reason: "Gmail did not say which account is connected: could not reach Google",
     });
   });
 });

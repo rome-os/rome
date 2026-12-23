@@ -482,13 +482,14 @@ private struct TopicChatHeader: View {
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
 /// once it is back; an app's main chat, which the server never archives or
 /// deletes, and a chat on a connection, which stays while its platform has
-/// it, only Settings and Pin.
+/// it, only Settings and Pin. A row's menu also offers Rename, as on the web,
+/// for a chat whose name is its owner's to change.
 struct TopicHeaderMenu: Equatable {
-    enum Item: Hashable, CaseIterable { case settings, pin, archive, unarchive, delete }
+    enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
 
     let items: [Item]
 
-    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false) {
+    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false, row: Bool = false) {
         if blank {
             items = []
         } else if archived {
@@ -496,7 +497,7 @@ struct TopicHeaderMenu: Equatable {
         } else if appMain || onConnection {
             items = [.settings, .pin]
         } else {
-            items = [.settings, .pin, .archive, .delete]
+            items = [.settings, .pin] + (row ? [.rename] : []) + [.archive, .delete]
         }
     }
 

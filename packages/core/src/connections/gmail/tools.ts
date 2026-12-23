@@ -151,7 +151,7 @@ const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailM
       `Gmail did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
   // The card showed `from`, and Gmail would put its own address in its place.
-  if (address.toLowerCase() !== input.from.toLowerCase())
+  if (address !== input.from)
     return toolError(
       `This mailbox sends from ${address}, not ${input.from}. ${NOTHING_SENT} To send from it, call this tool again with that address as from: it asks for a new approval.`,
     );

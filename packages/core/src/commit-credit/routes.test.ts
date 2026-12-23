@@ -11,6 +11,7 @@ type Deps = Parameters<typeof teamGitHubRoutes>[0];
 function setup(overrides: Partial<Deps> = {}) {
   const linked = new Map<string, GitHubAccount>();
   const declined = new Set<string>();
+  const removed = new Set<string>();
   const asked: unknown[] = [];
   const deps: Deps = {
     cloud: {
@@ -36,12 +37,19 @@ function setup(overrides: Partial<Deps> = {}) {
     },
     choices: {
       declined: async (personId) => declined.has(personId),
-      asked: async () => false,
+      removed: async (personId) => removed.has(personId),
       decline: async (personId) => {
         declined.add(personId);
       },
       undecline: async (personId) => {
         declined.delete(personId);
+      },
+      markRemoved: async (personId) => {
+        removed.add(personId);
+      },
+      linked: async (personId) => {
+        declined.delete(personId);
+        removed.delete(personId);
       },
       markAsked: async () => false,
     },
@@ -50,7 +58,7 @@ function setup(overrides: Partial<Deps> = {}) {
     origin: () => "https://lab.romeos.cc",
     ...overrides,
   };
-  return { app: teamGitHubRoutes(deps), linked, declined, asked };
+  return { app: teamGitHubRoutes(deps), linked, declined, removed, asked };
 }
 
 const back = (response: Response) => response.headers.get("location");
@@ -97,13 +105,15 @@ describe("the GitHub row of Settings → Team", () => {
   });
 
   it("records the account GitHub named for the member who came back, and forgets a no", async () => {
-    const { app, linked, declined } = setup();
+    const { app, linked, declined, removed } = setup();
     declined.add("mei");
+    removed.add("mei");
     const response = await app.request("/team/github/return?result=for-mei");
     expect(response.status).toBe(303);
     expect(back(response)).toBe("/settings/team?github=linked");
     expect(linked.get("mei")).toEqual(OCTOCAT);
     expect(declined.has("mei")).toBe(false);
+    expect(removed.has("mei")).toBe(false);
   });
 
   it("records nothing for a result started by someone else, or one Rome Cloud refused", async () => {
@@ -126,7 +136,38 @@ describe("the GitHub row of Settings → Team", () => {
     );
   });
 
-  it("takes the member's account away when they say no", async () => {
+  it("records a removed account apart from a never, and asks nothing then", async () => {
+    const { app, linked, declined } = setup();
+    linked.set("mei", OCTOCAT);
+    const unlink = () =>
+      app.request("/team/github/unlink", { method: "POST", headers: SAME_ORIGIN });
+    expect(await (await unlink()).json()).toEqual({
+      available: true,
+      choice: "removed",
+      account: null,
+    });
+    expect(declined.has("mei")).toBe(false);
+    // Nothing to remove marks nothing.
+    const fresh = setup();
+    await fresh.app.request("/team/github/unlink", { method: "POST", headers: SAME_ORIGIN });
+    expect(fresh.removed.size).toBe(0);
+    expect((await app.request("/team/github/unlink", { method: "POST" })).status).toBe(403);
+  });
+
+  it("lets a member take a never back", async () => {
+    const { app, declined, removed } = setup();
+    declined.add("mei");
+    removed.add("mei");
+    const response = await app.request("/team/github/decline", {
+      method: "DELETE",
+      headers: SAME_ORIGIN,
+    });
+    expect(await response.json()).toEqual({ available: true, choice: "removed", account: null });
+    expect(declined.has("mei")).toBe(false);
+    expect((await app.request("/team/github/decline", { method: "DELETE" })).status).toBe(403);
+  });
+
+  it("takes the member's account away when they say never", async () => {
     const { app, linked, declined } = setup();
     linked.set("mei", OCTOCAT);
     const response = await app.request("/team/github/decline", {

@@ -307,7 +307,7 @@ type Pending =
 const UNTIL_ENDED: ReadonlySet<Pending> = new Set(["stopping", "finishing"]);
 
 /** What a task chat's line says: its status word, then the time that goes with it. */
-function taskState(
+export function taskState(
   item: TaskListTaskItem,
   t: Translate,
   now: number,
