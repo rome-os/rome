@@ -62,7 +62,11 @@ function rome() {
       if (headers["x-signature"] !== sign(known.data.secret, text)) return null;
       const { id, look } = JSON.parse(text);
       if (look) return { ...known, events: [], syncBy: Date.now() };
-      return { ...known, events: [{ name: "push", id, data: {} }] };
+      return {
+        ...known,
+        events: [{ name: "push", id, data: {} }],
+        syncBy: Date.now() + forge.every,
+      };
     },
     sync: ({ wanted, url, known }) =>
       Effect.gen(function* () {
@@ -247,16 +251,18 @@ it("asks the service nothing when it only starts again", async () => {
 });
 
 it("compares with the service when it is time, counted over a restart", async () => {
-  const { follow, forge, ids } = rome();
+  const { follow, forge, post, ids } = rome();
   await follow(push("a/b"));
   await pass(5 * HOUR);
+  // A request does not put it off.
+  expect(await post({ id: "p0" })).toBe(200);
   await follow(push("a/b"));
   forge.log.push("p1");
   await pass(HOUR - 1);
   expect(forge.rounds).toBe(1);
   await pass(1);
   expect(forge.rounds).toBe(2);
-  expect(ids()).toEqual(["p1"]);
+  expect(ids()).toEqual(["p0", "p1"]);
 });
 
 it("asks again about what the service refused when it starts again", async () => {

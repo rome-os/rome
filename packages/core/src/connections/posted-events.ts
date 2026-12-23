@@ -27,7 +27,8 @@ const NO_RELAY =
  *  was read. */
 export interface Known<Data> {
   data: Data;
-  /** When to compare again at the latest, in milliseconds since 1970. */
+  /** When to compare again at the latest, in milliseconds since 1970. A few hours at most,
+   *  also for what never lapses: a new URL of the mailbox is told to the service then. */
   syncBy: number;
 }
 
@@ -47,7 +48,7 @@ export interface PostingService<Data> {
    *  It is never interrupted, so each call it makes needs a time limit. A failure keeps
    *  nothing of the round, and the next one gets the same `known`. So where the service may
    *  have made something and the answer was lost, `sync` succeeds, keeps that in `data` and
-   *  refuses the source, and a later round can end it. */
+   *  refuses the source, with a `syncBy` soon, and the round then ends it. */
   sync(ask: {
     wanted: readonly EventSource[];
     url: string;
@@ -178,7 +179,9 @@ export class PostedEvents {
               if (!state || !settled) return "not_yet";
               const told = read(request, state);
               if (!told) return "rejected";
-              const { events, data, syncBy } = told;
+              const { events, data } = told;
+              // A request never puts off a round.
+              const syncBy = Math.min(told.syncBy, state.syncBy);
               const next = { ...state, data, syncBy };
               yield* save({ events, syncState: next, refused: [] });
               // When it is late already, a round failed and waits for its minute.
