@@ -172,6 +172,22 @@ describe("a device of any kind", () => {
   });
 });
 
+describe("why an ability is off", () => {
+  const whyOf = async () => (await list())[0].abilities[0].offBecause;
+
+  it("stays as the device said it, after a restart too", async () => {
+    const phone = node.signIn();
+    for (const offBecause of ["not_allowed", "switched_off", undefined] as const) {
+      report(phone, [{ ...sketchpad, on: false, ...(offBecause ? { offBecause } : {}) }]);
+      start();
+      expect(await whyOf()).toBe(offBecause);
+      expect(await call(phone.id)).toMatchObject({ _tag: "NotRun", reason: "off" });
+    }
+    report(phone);
+    expect(await whyOf()).toBeUndefined();
+  });
+});
+
 describe("a call", () => {
   let phone: TestDevice;
   let other: TestDevice;
@@ -228,7 +244,13 @@ describe("a call", () => {
       reason: "off",
       message: "Sketchpad is off on this phone.",
     });
-    expect(phone.received).toHaveLength(2);
+    // Refused by its system after its last report.
+    phone.answer = () => new DeviceError("not_connected", "Turn it on in the Rome app.");
+    expect(await call(phone.id)).toMatchObject({
+      reason: "off",
+      message: expect.stringContaining("allows it in that device's own settings"),
+    });
+    expect(phone.received).toHaveLength(3);
   });
 
   it("says so when the device was removed from another place", async () => {
@@ -278,7 +300,9 @@ describe("a computer, which is asked", () => {
     const server = computer();
     await list();
     server.info = switchedOff;
-    expect(await list()).toMatchObject([{ abilities: [{ id: "commands_and_files", on: false }] }]);
+    expect(await list()).toMatchObject([
+      { abilities: [{ id: "commands_and_files", on: false, offBecause: "switched_off" }] },
+    ]);
     expect(tools()).toEqual([]);
     expect(await call(server.id, ls, "exec")).toMatchObject({ _tag: "NotRun", reason: "off" });
     expect(server.received).toEqual([]);
@@ -297,9 +321,10 @@ describe("a computer, which is asked", () => {
     const mac = computer({
       info: linux({ actions, capabilities: [window("needs_permission")] }),
     });
-    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
-      ["commands_and_files", true],
-      ["computer_use", false],
+    const why = async () => (await list())[0].abilities.map((each) => [each.id, each.offBecause]);
+    expect(await why()).toEqual([
+      ["commands_and_files", undefined],
+      ["computer_use", "not_allowed"],
     ]);
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
     mac.info = linux({ actions, capabilities: [window("on")] });
@@ -309,9 +334,11 @@ describe("a computer, which is asked", () => {
     expect(await call(mac.id, { session: "s", windowId: 1 }, "computer.act")).toMatchObject({
       _tag: "NoAnswer",
     });
+    mac.info = linux({ actions, capabilities: [window("not_set_up")] });
+    expect((await why())[1]).toEqual(["computer_use", "switched_off"]);
     // An older Mac app gives the same names other arguments.
     mac.info = linux({ actions, capabilities: [window("on", 5)] });
-    await list();
+    expect((await why())[1]).toEqual(["computer_use", undefined]);
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
   });
 

@@ -39,7 +39,7 @@ const CALL_TIMEOUT_MS = 60 * 60_000;
 const failure = (error: string): ActionResult => ({ status: "error", error });
 
 const NONE_HAS_IT =
-  "No device has it on now, so nothing ran. system:read_devices lists the devices and what each lets you do. The guardian turns an ability on in the Rome app on that device.";
+  "No device has it on now, so nothing ran. system:read_devices lists the devices, what each lets you do, and what turns on what is off.";
 
 export class DeviceActions implements ActionSource {
   constructor(

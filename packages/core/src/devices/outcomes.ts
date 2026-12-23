@@ -53,10 +53,16 @@ export function failureOf(
         "offline",
         `${device} is offline, or its Rome app is not open. Nothing was sent, and nothing runs later. Ask the person to open the Rome app on it, then call again.`,
       );
-    // The device checks both before it runs anything. Its own words say where
-    // to turn the ability on.
-    case "live_off":
+    // It is switched on, and the system refuses it or was never asked. The
+    // device's own words name only the step for the second.
     case "not_connected":
+      return notRun(
+        "off",
+        `${tool} did not run on ${device}, whose system does not allow it. The person allows it in that device's own settings. If the system never asked them, it asks when they turn it on in the Rome app there.`,
+      );
+    // The device checks these before it runs anything. Its own words say where
+    // to turn the ability on, or what its system must allow.
+    case "live_off":
     case "computer_use_off":
     case "needs_system_permission":
       return notRun("off", message);

@@ -2,7 +2,7 @@
 
 import type { ComputerBytes } from "@rome-os/node-core";
 import type { Ability, DeviceReport, ReportedTool } from "./devices.js";
-import type { StoredReport } from "./report.js";
+import type { Permission, StoredReport } from "./report.js";
 import type { DeviceConnection } from "./repository.js";
 
 /** A tool with how its bytes travel, which callers need not know: to them they
@@ -50,16 +50,28 @@ export function reportsOf(rows: readonly DeviceConnection[]): ReadonlyMap<string
 }
 
 function abilityOf(row: DeviceConnection): ReportedAbility {
+  const offBecause = row.on ? undefined : offBecauseOf(row.permission);
   return {
     id: row.capability,
     title: row.title,
     ...(row.summary ? { summary: row.summary } : {}),
     on: row.on,
+    ...(offBecause ? { offBecause } : {}),
     labels: row.labels,
     ...(row.icon ? { icon: row.icon } : {}),
     ...(row.feeds ? { syncs: row.feeds } : {}),
     tools: row.operations.map(toolOf),
   };
+}
+
+function offBecauseOf(permission: string): Ability["offBecause"] {
+  if (permission === "denied") return "not_allowed";
+  return permission === "granted" || permission === "not_needed" ? "switched_off" : undefined;
+}
+
+function permissionOf({ on, offBecause }: ReportedAbility): Permission {
+  if (on || !offBecause) return "unknown";
+  return offBecause === "not_allowed" ? "denied" : "granted";
 }
 
 /** Older apps report a tool's name alone, and examples beside the schema,
@@ -79,9 +91,7 @@ function toolOf(operation: DeviceConnection["operations"][number]): KnownTool {
 }
 
 /** A report as the table keeps it. Its name, platform, prefix and `personal`,
- *  which a report does not say, come from the list or stay as `rows` has them.
- *  Why an ability is off is not kept: one that the system denies reads as
- *  switched off. */
+ *  which a report does not say, come from the list or stay as `rows` has them. */
 export function storedReportOf(
   report: KnownReport,
   listed: { name?: string; platform?: string } | undefined,
@@ -111,7 +121,7 @@ export function storedReportOf(
           input: { ...tool.inputSchema },
           ...(tool.bytes ? { bytes: tool.bytes } : {}),
         })),
-        permission: "unknown" as const,
+        permission: permissionOf(ability),
         live: ability.on,
         ...(ability.syncs ? { feeds: ability.syncs } : {}),
         ...(ability.summary ? { summary: ability.summary } : {}),

@@ -169,6 +169,7 @@ describe("/device-connections routes", () => {
         labels: {},
         icon: null,
         state: "working",
+        offBecause: null,
         lastSeenAt: new Date(NOW).toISOString(),
       },
       expect.objectContaining({

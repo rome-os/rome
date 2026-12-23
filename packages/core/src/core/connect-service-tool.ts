@@ -17,7 +17,7 @@ import {
   deviceKinds,
   devicesWithOn,
 } from "../device-abilities/connect-card.js";
-import { devicesWith } from "../device-abilities/find.js";
+import { devicesWith, sharedReason } from "../device-abilities/find.js";
 import type { Device } from "../devices/devices.js";
 
 /** The tool's name: the one way an agent asks the guardian to connect something. */
@@ -91,11 +91,9 @@ export async function connectCardRequest(
   // An ability that the asking device does not have, such as a computer's asked
   // for from a phone, is turned on elsewhere.
   const asking = sources.askingDeviceId?.();
-  const askingDeviceId = devicesWith(devices, ({ id }) => id === device.kind).some(
-    (having) => having.device.id === asking,
-  )
-    ? asking
-    : undefined;
+  const having = devicesWith(devices, ({ id }) => id === device.kind);
+  const onAsking = having.filter((each) => each.device.id === asking);
+  const askingDeviceId = onAsking.length > 0 ? asking : undefined;
   const on = devicesWithOn(devices, device.kind, askingDeviceId);
   if (on.length > 0) {
     return {
@@ -103,7 +101,10 @@ export async function connectCardRequest(
       message: `${device.label} is already connected on ${on.join(", ")}. Go ahead; no card shown.`,
     };
   }
-  return deviceCardRequest(device, askingDeviceId, await sources.language?.());
+  const cardFor = askingDeviceId ? onAsking : having;
+  const notAllowedOn =
+    sharedReason(cardFor) === "not_allowed" ? cardFor.map((each) => each.device.name) : undefined;
+  return deviceCardRequest(device, askingDeviceId, await sources.language?.(), notAllowedOn);
 }
 
 /** The connect card described as data, for the kind a stored card's props

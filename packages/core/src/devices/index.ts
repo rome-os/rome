@@ -282,11 +282,17 @@ export function createDevices(deps: DevicesDeps): Devices {
  *  which install it is. An older app that does not is asked in vain. */
 const reportsItself = ({ report }: { report?: Reported }) => report?.installId !== undefined;
 
-const isOff = ({ title }: ReportedAbility, name: string) =>
-  notRun(
-    "off",
-    `${title} is off on ${name}: it is switched off there, or the device's system does not allow it. The person turns it on in the Rome app on that device.`,
-  );
+const isOff = ({ title, offBecause }: ReportedAbility, name: string) =>
+  notRun("off", `${title} is off on ${name}: ${TO_TURN_ON[offBecause ?? "unsaid"]}`);
+
+/** Why an ability is off, and the one step that helps. */
+const TO_TURN_ON = {
+  switched_off: "it is switched off there. The person turns it on in the Rome app on that device.",
+  not_allowed:
+    "the device's system does not allow it. The person allows it in that device's own settings.",
+  unsaid:
+    "it is switched off there, or the device's system does not allow it. The person turns it on in the Rome app on that device, or allows it in the device's own settings.",
+};
 
 /** The tool a call names, with its ability: one that is on, if any is. */
 function toolOf(report: Reported | undefined, name: string) {

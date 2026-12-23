@@ -58,7 +58,7 @@ function setup(
   caller: string | null = "guardian",
   appReply: unknown = { ok: true },
   connections: unknown[] = [],
-  devices?: Pick<Devices, "tools">,
+  devices?: Pick<Devices, "tools" | "list">,
   storedDevice: string | null = null,
   setupState: SetupStartOutcome = {
     status: "started",
@@ -817,6 +817,30 @@ describe("an event on the connect card for a device kind", () => {
     });
     expect(working.forwarded[0]?.body).toMatchObject({
       parts: [{ output: { kind: "apple_health", status: "connected" } }],
+    });
+  });
+
+  it("says on Check to allow it in the device's settings when the system refuses it", async () => {
+    const devices = phones({ "dev-1": "off" });
+    const { fire } = setup(
+      { m: { chatId: "c1", content: [deviceCard] } },
+      "guardian",
+      undefined,
+      [],
+      {
+        ...devices,
+        list: () =>
+          Effect.map(devices.list(), (all) =>
+            all.map((device) => ({
+              ...device,
+              abilities: device.abilities.map((each) => ({ ...each, offBecause: "not_allowed" })),
+            })),
+          ),
+      },
+    );
+    expect(await (await fire("m", { name: "check", context })).json()).toEqual({
+      error:
+        "Apple Health isn't connected yet. Allow it in the device's own settings, then try again.",
     });
   });
 

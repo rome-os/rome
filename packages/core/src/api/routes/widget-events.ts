@@ -9,6 +9,7 @@ import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { deviceConnectPath } from "../../device-abilities/connect-card.js";
+import { devicesWith, sharedReason } from "../../device-abilities/find.js";
 import {
   COMMIT_CREDIT_CARD_ID,
   type CommitCreditCardPort,
@@ -48,6 +49,9 @@ interface CoreIo {
   /** Whether the ability is on: on the device the card was raised for, else on
    *  any device. */
   abilityIsOn(ability: string): boolean;
+  /** Whether the systems of the same devices refuse the ability. Asks Rome Cloud,
+   *  so it can take a few seconds. */
+  systemRefuses(ability: string): Promise<boolean>;
   /** The origin the caller reached Rome at, for turning a path into a link. */
   origin: string;
   /** The props core stored with the widget, which a client cannot change. */
@@ -181,7 +185,9 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
         const label = typeof io.props.label === "string" ? io.props.label : kind;
         return refusal(
           {
-            error: `${label} isn't connected yet. Connect it on your device, then try again.`,
+            error: (await io.systemRefuses(kind))
+              ? `${label} isn't connected yet. Allow it in the device's own settings, then try again.`
+              : `${label} isn't connected yet. Connect it on your device, then try again.`,
           },
           { status: 409 },
         );
@@ -367,7 +373,7 @@ export interface WidgetEventDeps {
    *  Connect. Absent, the connect card's Connect starts none and says so. */
   startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
   /** Which abilities are on, for a device's connect card. Absent, none is. */
-  devices?: Pick<Devices, "tools">;
+  devices?: Pick<Devices, "tools" | "list">;
   /** The guardian's language, which a refusal is written in. */
   language?: () => Promise<string | null>;
   /**
@@ -526,6 +532,14 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
               (typeof deviceId !== "string" ||
                 tool.devices.some(({ device }) => device === deviceId)),
           );
+        },
+        systemRefuses: async (ability) => {
+          const { deviceId } = widget.props;
+          const listed = await Effect.runPromise(deps.devices?.list() ?? Effect.succeed([]));
+          const having = devicesWith(listed, ({ id }) => id === ability).filter(
+            ({ device }) => typeof deviceId !== "string" || device.id === deviceId,
+          );
+          return sharedReason(having) === "not_allowed";
         },
       });
       if (reply instanceof Response) return reply;

@@ -3,8 +3,8 @@
 // picks one. Contract: docs/personal-data.md#live.
 
 import { connectStep } from "../device-abilities/connect-step.js";
-import { devicesWith } from "../device-abilities/find.js";
-import type { Device } from "../devices/devices.js";
+import { devicesWith, sharedReason } from "../device-abilities/find.js";
+import type { Ability, Device } from "../devices/devices.js";
 
 /** A gap up to this long is answered from the store; a wider one is read live. */
 export const LIVE_READ_GAP_MS = 60 * 60 * 1000;
@@ -13,6 +13,8 @@ export type ConnectionPointer =
   | {
       /** `working`: each of `devices` has the ability on. `off`: none of them does. */
       state: "working" | "off";
+      /** Why it is off, when it is for the same reason on each of `devices`. */
+      offBecause?: Ability["offBecause"];
       /** The ability's id, the kind `connect_service` takes for it. */
       kind: string;
       title: string;
@@ -53,8 +55,10 @@ export function connectionPointer(
       ...(askingDeviceId ? { device: { id: askingDeviceId } } : {}),
     };
   }
+  const offBecause = first.ability.on ? undefined : sharedReason(named);
   return {
     state: first.ability.on ? "working" : "off",
+    ...(offBecause ? { offBecause } : {}),
     kind: first.ability.id,
     title: first.ability.title,
     devices: named.map(({ device: { id, name, online, lastSeenAt } }) => ({
