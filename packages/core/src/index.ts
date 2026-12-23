@@ -433,6 +433,7 @@ import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { DeviceActions } from "./app-host/device-actions.js";
+import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
 import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
@@ -3751,11 +3752,15 @@ async function main() {
     canSync: () => isInstanceLinked(),
   });
 
+  // Whom a routine's fires act for.
+  const routineOwner = async (row: Parameters<typeof toRoutine>[0]) => {
+    const actor = (await routinesRepo.creatorOf(row.id)) ?? (await legacyActorOf(toRoutine(row)));
+    return sessionOwnerKey(actor ?? undefined) ?? GUARDIAN_OWNER;
+  };
   await pauseRetiredEventRoutines({
     routines: routinesRepo,
     tell: async (row, service) => {
-      const actor = (await routinesRepo.creatorOf(row.id)) ?? (await legacyActorOf(toRoutine(row)));
-      const owner = sessionOwnerKey(actor ?? undefined) ?? GUARDIAN_OWNER;
+      const owner = await routineOwner(row);
       await concierge.sayAsRome(
         (await concierge.deliveryChat(row.chatId, owner)) ?? (await concierge.ensureChatId(owner)),
         {
@@ -3763,6 +3768,24 @@ async function main() {
           content: retiredEventNotice(row.name, service, await concierge.language()),
         },
         `retired-event:${row.id}`,
+      );
+    },
+  });
+  await carrySavedDeviceCalls({
+    routines: routinesRepo,
+    devices,
+    startRomeNode: provisionNodeCaller,
+    ask: async (row, tool, names) => {
+      // Which devices there are is for the guardian alone: a routine that acts
+      // for anyone else is refused them, and its chat may have other readers.
+      if ((await routineOwner(row)) !== GUARDIAN_OWNER) return;
+      await concierge.sayAsRome(
+        await concierge.ensureChatId(GUARDIAN_OWNER),
+        {
+          type: "text",
+          content: deviceChoiceNotice(row.name, tool, names, await concierge.language()),
+        },
+        `device-choice:${row.id}`,
       );
     },
   });
