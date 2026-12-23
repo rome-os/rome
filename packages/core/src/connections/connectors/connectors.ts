@@ -362,6 +362,14 @@ export class Connectors implements ActionSource {
     };
   }
 
+  /** The service, such as `gmail`, whose tool a saved call runs, connected or
+   *  not. Undefined for any other action. */
+  serviceOf(name: string, args: Record<string, unknown>): string | undefined {
+    const platform =
+      name === ACCOUNT_TOOL_ACTION ? args.service : this.deps.names.platformOf(name.split(":")[0]);
+    return typeof platform === "string" ? serviceSlug(this.#kindOn(platform).label) : undefined;
+  }
+
   /** Runs a tool of one account for Rome's own code, which reads the outcome
    *  itself. Rejects with {@link CallRefused}, `CredentialRejected` or `NoAnswer`,
    *  or with the reason of the `signal` that stopped it. The service decides what

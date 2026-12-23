@@ -220,6 +220,90 @@ private let twoTurns = [
         #expect(share.error != nil)
     }
 
+    private static let threeFiles = [
+        ChatShareFile(id: "f1", name: "plan.md", size: 10),
+        ChatShareFile(id: "f2", name: "budget.csv", size: 20),
+        ChatShareFile(id: "f3", name: "notes.md", reason: "memory"),
+    ]
+
+    @Test func theLinkCarriesEveryFileThatCanGoButTheOnesTakenOff() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .success(Self.threeFiles)
+        let store = await chat(backend, twoTurns)
+        let share = store.share
+        share.begin(turn: "t1")
+        #expect(share.listingFiles)
+        for _ in 0..<50 where share.listingFiles { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(share.includedFiles.map(\.id) == ["f1", "f2"] && share.refusedFiles == 1)
+        share.toggle(Self.threeFiles[1])
+        share.toggle(Self.threeFiles[2])
+        #expect(share.includedFiles.map(\.id) == ["f1"])
+        // Another turn picked lists again, and keeps what was taken off.
+        share.toggle("t2")
+        await share.create()
+        #expect(backend.shareFilesListed == [["t1"], ["t1", "t2"]])
+        #expect(backend.shareRequests.first?.files == ["f1"])
+    }
+
+    @Test func filesOfOneNameAreToldApartByFolderOrPlace() {
+        let files = [
+            ChatShareFile(id: "f1", name: "a.pdf", link: "/projects/kitchen/plans/a.pdf", size: 10),
+            ChatShareFile(id: "f2", name: "a.pdf", link: "/api/assets/0.pdf", size: 10),
+            ChatShareFile(id: "f3", name: "a.pdf", size: 10),
+            ChatShareFile(id: "f4", name: "b.pdf", link: "/projects/kitchen/b.pdf", size: 10),
+        ]
+        #expect(files.map(files.sameNameHint) == [
+            "kitchen/plans", String(localized: "No. \(2)"), String(localized: "No. \(3)"), nil,
+        ])
+    }
+
+    @Test func anInstanceWithoutFilesStillShares() async {
+        let backend = FakeBackend()
+        let store = await chat(backend, twoTurns)
+        store.share.begin(turn: "t1")
+        await store.share.create()
+        #expect(!store.share.filesFailed && store.share.outgoing != nil)
+        #expect(backend.shareRequests.first?.files == [])
+    }
+
+    @Test func aFileThatChangedStaysInShareModeAndListsAgain() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .success(Self.threeFiles)
+        backend.shareAnswer = .failure(.server(status: 422, message: nil))
+        let store = await chat(backend, twoTurns)
+        store.share.begin(turn: "t1")
+        await store.share.create()
+        #expect(store.share.outgoing == nil && store.share.isSelecting && store.share.error != nil)
+        for _ in 0..<50 where store.share.listingFiles { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.shareFilesListed.count == 2)
+    }
+
+    @Test func filesHoldStillWhileTheLinkIsMade() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .success(Self.threeFiles)
+        let store = await chat(backend, twoTurns)
+        let share = store.share
+        backend.duringShare = { @MainActor in
+            share.toggle(Self.threeFiles[0])
+            #expect(share.isIncluded(Self.threeFiles[0]))
+        }
+        share.begin(turn: "t1")
+        await share.create()
+        #expect(backend.shareRequests.first?.files == ["f1", "f2"])
+        #expect(share.outgoing != nil)
+    }
+
+    @Test func aFailedFileListSaysSoAndCancelClearsIt() async {
+        let backend = FakeBackend()
+        backend.shareFilesAnswer = .failure(.network)
+        let store = await chat(backend, twoTurns)
+        store.share.begin(turn: "t1")
+        for _ in 0..<50 where store.share.listingFiles { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(store.share.filesFailed)
+        store.share.cancel()
+        #expect(!store.share.filesFailed && store.share.files.isEmpty)
+    }
+
     /// Settings lists every link at once, whatever chat it came from, even
     /// before the instance has named the main chat.
     @Test func settingsListsEveryLink() async {
@@ -347,7 +431,9 @@ private struct ShareModeHost: View {
 /// the same, and the space under the transcript stays the same.
 @MainActor
 @Suite struct ShareModeLayoutTests {
-    @Test func rowsHoldStillAsShareModeComesAndGoes() async throws {
+    /// Shows a chat of long turns on a phone-sized screen, and hands `check`
+    /// its rows' frames and the screen.
+    private func onPhone(files: [ChatShareFile]? = nil, _ check: @MainActor (TranscriptStore, RowFrames, CGRect) async throws -> Void) async throws {
         // Long lines, so a narrower row would wrap differently and grow.
         let line = "Sure — here is the plan for the whole week, with the times, the places and who to call first."
         var messages: [ChatMessage] = []
@@ -358,6 +444,7 @@ private struct ShareModeHost: View {
         }
         let backend = FakeBackend()
         backend.stored = messages
+        if let files { backend.shareFilesAnswer = .success(files) }
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
         store.start()
         for _ in 0..<50 where !store.loaded { try await Task.sleep(for: .milliseconds(10)) }
@@ -377,30 +464,51 @@ private struct ShareModeHost: View {
         }
         try await Task.sleep(for: .milliseconds(800))
 
-        let screen = window.bounds
-        func onScreen() -> [String: CGRect] { log.frames.filter { $0.value.intersects(screen) } }
-        let before = onScreen()
-        // A turn in the middle of the screen, entered from its reply's Share.
-        let middle = try #require(before.filter { $0.key.hasPrefix("a") }.min { abs($0.value.midY - screen.midY) < abs($1.value.midY - screen.midY) })
-        #expect(before.count > 4)
+        try await check(store, log, window.bounds)
+    }
 
-        store.share.begin(fromRow: middle.key)
-        #expect(store.share.isSelecting)
-        try await Task.sleep(for: .milliseconds(600))
-        let selecting = log.frames
-        for (id, frame) in before {
-            let now = try #require(selecting[id])
-            #expect(abs(now.minY - frame.minY) < 0.5, "\(id) moved from \(frame.minY) to \(now.minY)")
-            #expect(abs(now.height - frame.height) < 0.5, "\(id) changed height from \(frame.height) to \(now.height)")
-            // The same width, so the same line breaks.
-            #expect(abs(now.width - frame.width) < 0.5, "\(id) changed width from \(frame.width) to \(now.width)")
+    @Test func rowsHoldStillAsShareModeComesAndGoes() async throws {
+        try await onPhone { store, log, screen in
+            @MainActor func onScreen() -> [String: CGRect] { log.frames.filter { $0.value.intersects(screen) } }
+            let before = onScreen()
+            // A turn in the middle of the screen, entered from its reply's Share.
+            let middle = try #require(before.filter { $0.key.hasPrefix("a") }.min { abs($0.value.midY - screen.midY) < abs($1.value.midY - screen.midY) })
+            #expect(before.count > 4)
+
+            store.share.begin(fromRow: middle.key)
+            #expect(store.share.isSelecting)
+            try await Task.sleep(for: .milliseconds(600))
+            let selecting = log.frames
+            for (id, frame) in before {
+                let now = try #require(selecting[id])
+                #expect(abs(now.minY - frame.minY) < 0.5, "\(id) moved from \(frame.minY) to \(now.minY)")
+                #expect(abs(now.height - frame.height) < 0.5, "\(id) changed height from \(frame.height) to \(now.height)")
+                // The same width, so the same line breaks.
+                #expect(abs(now.width - frame.width) < 0.5, "\(id) changed width from \(frame.width) to \(now.width)")
+            }
+
+            store.share.cancel()
+            try await Task.sleep(for: .milliseconds(600))
+            for (id, frame) in before {
+                let now = try #require(log.frames[id])
+                #expect(abs(now.minY - frame.minY) < 0.5 && abs(now.height - frame.height) < 0.5 && abs(now.width - frame.width) < 0.5, "\(id) did not come back")
+            }
         }
+    }
 
-        store.share.cancel()
-        try await Task.sleep(for: .milliseconds(600))
-        for (id, frame) in before {
-            let now = try #require(log.frames[id])
-            #expect(abs(now.minY - frame.minY) < 0.5 && abs(now.height - frame.height) < 0.5 && abs(now.width - frame.width) < 0.5, "\(id) did not come back")
+    /// The files row makes the bar taller; the chat's last row still scrolls clear of it.
+    @Test func theLastRowClearsTheFilesRow() async throws {
+        try await onPhone(files: [ChatShareFile(id: "f1", name: "plan.md", size: 10)]) { store, log, _ in
+            @MainActor func lastRow() -> CGRect? { log.frames.first { $0.key.hasPrefix("a23") }?.value }
+            let before = try #require(lastRow())
+            store.share.begin(turn: "t23")
+            // A busy machine lays the bar out late.
+            for _ in 0..<100 where before.maxY - (lastRow()?.maxY ?? before.maxY) <= 55 {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let after = try #require(lastRow())
+            // The button (54), the space (8) and a row of two lines (over 50) against a 52 pt composer.
+            #expect(before.maxY - after.maxY > 55, "moved \(before.maxY - after.maxY)")
         }
     }
 }
@@ -453,11 +561,12 @@ final class ShareRequestRecorder: URLProtocol, @unchecked Sendable {
 
     @Test func aShareSendsTheTurnsAndTheAgentsNameButNoTitle() async throws {
         ShareRequestRecorder.reset()
-        let link = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1", "t2"], agentName: "Milo")
+        let link = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1", "t2"], files: ["f1"], agentName: "Milo")
         #expect(link.url == "/share/tok1")
         let body = try lastBody()
         #expect(body["turnIds"] as? [String] == ["t1", "t2"])
         #expect(body["agentName"] as? String == "Milo")
+        #expect(body["files"] as? [String] == ["f1"])
         // The instance names the share after the first turn.
         #expect(body["title"] == nil)
         // Turns only: never a chat's saved tiles, such as a project's files.
@@ -466,7 +575,7 @@ final class ShareRequestRecorder: URLProtocol, @unchecked Sendable {
 
     @Test func anUnknownAgentNameIsLeftOut() async throws {
         ShareRequestRecorder.reset()
-        _ = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1"], agentName: nil)
+        _ = try await backend().shareChat(sessionId: "chat-1", turnIds: ["t1"], files: [], agentName: nil)
         let body = try lastBody()
         #expect(body.keys.sorted() == ["layout", "turnIds"])
     }

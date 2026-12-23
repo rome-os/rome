@@ -365,6 +365,16 @@ describe("/concierge/chats", () => {
       settingsRepo: { get: async () => null },
       webchatRepo,
       tasks: { repo: { listForConciergeChat: async () => [] } },
+      owners: {
+        profileOf: async (owner: string) =>
+          owner === "visitor:acct-bob"
+            ? {
+                role: "visitor",
+                email: "bob@example.com",
+                avatarUrl: "https://pics.example.com/bob",
+              }
+            : { role: "visitor" },
+      },
     } as unknown as ConciergeDeps);
     rs.useFakeTimers();
     rs.setSystemTime(Date.now() + 2_000);
@@ -414,7 +424,13 @@ describe("/concierge/chats", () => {
     const listed = (await (
       await routes.request("/concierge/chats?scope=all", guardian)
     ).json()) as {
-      chats: { id: string; unread: number; pinnedAt: string | null; owner?: string }[];
+      chats: {
+        id: string;
+        unread: number;
+        pinnedAt: string | null;
+        owner?: string;
+        ownerAvatarUrl?: string;
+      }[];
       unreadTotal: number;
     };
     expect(listed.unreadTotal).toBe(1);
@@ -431,6 +447,12 @@ describe("/concierge/chats", () => {
     const adminListed = (await (
       await routes.request("/concierge/chats?scope=all", ann)
     ).json()) as typeof listed;
+    // A picture comes only with another owner who has one.
+    expect(
+      adminListed.chats.flatMap((chat) =>
+        chat.ownerAvatarUrl ? [[chat.id, chat.owner, chat.ownerAvatarUrl]] : [],
+      ),
+    ).toEqual([["visitor:acct-bob-topic", "bob@example.com", "https://pics.example.com/bob"]]);
     expect(adminListed.unreadTotal).toBe(1);
     expect(adminListed.chats.find((chat) => chat.id === "visitor:acct-ann-topic")).toMatchObject({
       unread: 1,
