@@ -223,14 +223,7 @@ export interface ApiDeps {
   feedback: FeedbackRelay;
   nodeDevices: Pick<
     ReturnType<typeof createNodeDevicesService>,
-    | "getStatus"
-    | "start"
-    | "listFiles"
-    | "createFolder"
-    | "listDevices"
-    | "renameDevice"
-    | "removeDevice"
-    | "runAction"
+    "getStatus" | "start" | "listFiles" | "createFolder" | "listDevices" | "runAction"
   >;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;

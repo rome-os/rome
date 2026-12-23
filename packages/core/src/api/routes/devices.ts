@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Effect } from "effect";
+import { type Context, Hono } from "hono";
 import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
 import {
   type DeviceFilesErrorCode,
@@ -7,6 +8,7 @@ import {
   deviceFolderCreateSchema,
   deviceRenameSchema,
 } from "@rome/api-types/devices";
+import type { NoAnswer, NotRun } from "../../devices/devices.js";
 import type { ApiDeps } from "../deps.js";
 
 const filesErrorStatus = {
@@ -35,7 +37,20 @@ const manageErrorStatus = {
   unavailable: 503,
 } as const satisfies Record<DeviceManageErrorCode, number>;
 
-export function devicesRoutes(deps: Pick<ApiDeps, "nodeDevices">): Hono {
+function manageErrorOf(failure: NotRun | NoAnswer): DeviceManageErrorCode {
+  if (failure._tag === "NotRun" && failure.reason === "no_such_device") return "device_not_found";
+  if (failure._tag === "NotRun" && failure.reason === "bad_arguments") return "invalid_device_name";
+  return "unavailable";
+}
+
+async function answerChange(c: Context, change: Effect.Effect<void, NotRun | NoAnswer>) {
+  const error = await Effect.runPromise(
+    change.pipe(Effect.match({ onSuccess: () => undefined, onFailure: manageErrorOf })),
+  );
+  return error ? c.json({ error }, manageErrorStatus[error]) : c.body(null, 204);
+}
+
+export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): Hono {
   const app = new Hono();
   app.get("/devices", async (c) => {
     c.header("Cache-Control", "no-store");
@@ -86,15 +101,11 @@ export function devicesRoutes(deps: Pick<ApiDeps, "nodeDevices">): Hono {
     c.header("Cache-Control", "no-store");
     const body = deviceRenameSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "invalid_device_name" }, 400);
-    const result = await deps.nodeDevices.renameDevice(c.req.param("deviceId"), body.data.name);
-    if (!result.ok) return c.json({ error: result.code }, manageErrorStatus[result.code]);
-    return c.body(null, 204);
+    return answerChange(c, deps.devices.rename(c.req.param("deviceId"), body.data.name));
   });
   app.delete("/devices/:deviceId", async (c) => {
     c.header("Cache-Control", "no-store");
-    const result = await deps.nodeDevices.removeDevice(c.req.param("deviceId"));
-    if (!result.ok) return c.json({ error: result.code }, manageErrorStatus[result.code]);
-    return c.body(null, 204);
+    return answerChange(c, deps.devices.remove(c.req.param("deviceId")));
   });
   app.post("/devices/start", async (c) => {
     c.header("Cache-Control", "no-store");
