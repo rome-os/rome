@@ -34,8 +34,8 @@ export interface AddedServiceAccess {
   signIn(
     address: string,
     interact: SetupInteraction,
-    /** `broken`: it renews a connection that only a new sign-in fixes. */
-    ctx: SetupContext & { broken: boolean },
+    /** `refused`: the service at `address` refused what Rome had for it. */
+    ctx: SetupContext & { refused: boolean },
   ): Effect.Effect<
     {
       credential: Credential;
@@ -441,7 +441,7 @@ export class RomeAddedServices implements AddedServices {
         );
         const signedIn = yield* access.signIn(address, interact, {
           ...ctx,
-          broken: registry.find(id)[0]?.state() === "broken",
+          refused: address === addressOf() && registry.find(id)[0]?.state() === "broken",
         });
         const { credential, tools } = signedIn;
         const kept = record();

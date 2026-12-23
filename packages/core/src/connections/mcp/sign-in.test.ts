@@ -23,13 +23,13 @@ afterEach(() => server.close());
 function person({
   chooses = "yes",
   renewing = false,
-  broken = false,
+  refused = false,
   keys = [],
   returns = (page) => server.consent(page),
 }: {
   chooses?: "yes" | "no";
   renewing?: boolean;
-  broken?: boolean;
+  refused?: boolean;
   keys?: string[];
   returns?: (page: string) => Record<string, string>;
 } = {}) {
@@ -55,7 +55,7 @@ function person({
                 return returns(page);
               }),
           },
-          { step: (_label, wait) => wait, renewing, broken },
+          { step: (_label, wait) => wait, renewing, refused },
         ),
       ),
     );
@@ -162,9 +162,9 @@ describe("a server that works without a sign-in and offers one", () => {
     expect([fieldsAsked(who), who.pages]).toEqual([["sign_in"], []]);
   });
 
-  it("goes to the page at once when the connection is broken", async () => {
+  it("goes to the page at once when it refused what Rome had", async () => {
     await start({ signIn: "optional" });
-    const who = person({ renewing: true, broken: true });
+    const who = person({ renewing: true, refused: true });
     expect((await signedIn(who)).credential.material.accessToken).toBeTruthy();
     expect([who.forms, who.pages.length]).toEqual([[], 1]);
   });
@@ -209,12 +209,12 @@ describe("a server that works without a sign-in and offers one", () => {
   it("asks for no key when it refuses to register Rome", async () => {
     await start({ signIn: "optional" });
     server.insteadOfSignIn = (path) => (path === "/register" ? { status: 403 } : undefined);
-    for (const broken of [false, true]) {
-      const who = person({ renewing: broken, broken });
+    for (const refused of [false, true]) {
+      const who = person({ renewing: refused, refused });
       expect(await failureOf(who)).toBe(
         `${server.host} did not let Rome sign in. Try again later.`,
       );
-      expect(fieldsAsked(who)).toEqual(broken ? [] : ["sign_in"]);
+      expect(fieldsAsked(who)).toEqual(refused ? [] : ["sign_in"]);
     }
   });
 });

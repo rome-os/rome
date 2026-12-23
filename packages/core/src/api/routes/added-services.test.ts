@@ -687,6 +687,10 @@ it("asks about a sign-in again while the service works, and signs in once it ref
     await expect(call(rome, id, "Docs")).rejects.toThrow("refused its sign-in");
     await expect.poll(() => rome.connectors.list()).toMatchObject([{ state: "needs_sign_in" }]);
 
+    // The server at another address has refused nothing yet.
+    const other = (await rome.send("POST", start, { address: server.address })).body;
+    expect((await rome.ended(other.cid)).form.fields).toMatchObject([{ name: "sign_in" }]);
+
     const again = (await rome.send("POST", start)).body;
     const { status, url } = await rome.ended(again.cid);
     expect(status).toBe("awaiting-redirect");

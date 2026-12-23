@@ -92,8 +92,8 @@ export const signIn = (
   { address, returnTo }: SignInTarget,
   interact: SetupInteraction,
   ctx: Pick<SetupContext, "step" | "renewing"> & {
-    /** The connection this renews is broken, so the server refused what it had. */
-    broken?: boolean;
+    /** The server refused what Rome had for this address. */
+    refused?: boolean;
   },
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
@@ -273,7 +273,7 @@ export const signIn = (
     }
     const server = yield* offered;
     // Going without a sign-in is no choice where that is what the server refused.
-    if (!server || !(ctx.broken || (yield* wantsSignIn)))
+    if (!server || !(ctx.refused || (yield* wantsSignIn)))
       return { credential: keyCredential(), ...open };
     // No key here, as the server never asked for one.
     return (
