@@ -305,10 +305,14 @@ export class SlackChats {
   ) {
     const query = input.query?.replace(/^#/, "").toLocaleLowerCase();
     const channels = yield* this.memberChannels.list();
-    return directoryPage(
-      channels.filter((channel) => !query || channel.name.toLocaleLowerCase().includes(query)),
-      input,
-    );
+    return yield* Effect.try({
+      try: () =>
+        directoryPage(
+          channels.filter((channel) => !query || channel.name.toLocaleLowerCase().includes(query)),
+          input,
+        ),
+      catch: (error) => cannot((error as Error).message),
+    });
   });
 
   /** The names of the authors of `wires` but the app's own bot, each looked

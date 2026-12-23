@@ -209,6 +209,20 @@ describe("read_channel", () => {
     });
   });
 
+  it("answers whatever time a caller names, and a message whose own time does not read", async () => {
+    const far = "9".repeat(30);
+    for (const [tool, args] of [
+      ["read_channel", { oldest: ts(1) }],
+      ["read_channel", { oldest: far }],
+      ["read_channel", { latest: far }],
+      ["read_thread", { ts: "abc", cursor: far }],
+    ] as const) {
+      const slack = open(() => page([said(2), { ...said(1), ts: "abc" }]));
+      const result = await call(slack, tool, { channel: "C1", ...args });
+      expect(result.structuredContent).toMatchObject({ messages: expect.any(Array) });
+    }
+  });
+
   it("says nothing is left on an empty page", async () => {
     const slack = open(() => page([]));
     const result = await call(slack, "read_channel", { channel: "D1" });
@@ -317,6 +331,14 @@ describe("list_channels", () => {
     });
     const named = await call(slack, "list_channels", { query: "#op" });
     expect(named.structuredContent).toMatchObject({ channels: [{ id: "C_OPS" }] });
+  });
+
+  it("says why it cannot page on from a cursor no directory reaches", async () => {
+    const slack = open(channels);
+    const cursor = Buffer.from("99999999999999999999").toString("base64url");
+    const result = await call(slack, "list_channels", { cursor });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("A directory lists at most");
   });
 
   it("fails with Slack's reason rather than answer no channels", async () => {

@@ -111,13 +111,17 @@ const channel = z
   .trim()
   .min(1)
   .describe("A channel or direct message by its id, or a channel the app is in as #name.");
+/** A Unix time as Slack spells it. */
+const TIME = /^\d+(\.\d{1,6})?$/;
 const time = z
   .string()
-  .regex(/^\d+(\.\d{1,6})?$/, "It is a Unix time such as 1700000000.000100, as a message's ts is.");
+  .regex(TIME, "It is a Unix time such as 1700000000.000100, as a message's ts is.");
 const limit = z.number().int().positive().default(DEFAULT_LIMIT);
 
-/** A Slack `ts` in microseconds, exact where a Date keeps only milliseconds. */
-function microsOf(ts: string): bigint {
+/** A Slack `ts` in microseconds, exact where a Date keeps only milliseconds, or
+ *  undefined for one that is no time. */
+function microsOf(ts: string): bigint | undefined {
+  if (!TIME.test(ts)) return undefined;
   const [seconds, micros = ""] = ts.split(".");
   return BigInt(seconds) * 1_000_000n + BigInt(micros.padEnd(6, "0"));
 }
@@ -204,9 +208,11 @@ const readChannel = defineTool({
         Effect.map((page) => {
           // `since` holds milliseconds and includes its bound, while `oldest`
           // is exact to the microsecond and excludes its own.
-          const messages = page.filter(
-            (message) => !oldest || microsOf(tsOf(message)) > microsOf(oldest),
-          );
+          const after = oldest ? microsOf(oldest) : undefined;
+          const messages = page.filter((message) => {
+            const at = microsOf(tsOf(message));
+            return after === undefined || at === undefined || at > after;
+          });
           return {
             messages: messages.map(wireOf),
             // A page can hold fewer than `limit` with more before it. Only an
