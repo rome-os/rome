@@ -13,7 +13,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterAll, afterEach, describe, expect, it } from "@rstest/core";
-import type { GithubGrantProfile } from "../connections/oauth/descriptor.js";
+import type { GithubGrantProfile } from "../connections/github/kind.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createTestDb } from "../test/db.js";

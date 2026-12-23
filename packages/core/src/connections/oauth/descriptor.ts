@@ -6,223 +6,29 @@
 // (`romeCloudOAuth` — see schemes.ts). Google, Shopify, Microsoft and Notion
 // renew through Cloud.
 //
-// Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
-// Outlook) so shell tools and apps cannot bypass send approval with a raw token.
-// Notion's Core-only Actor does the same for trashing and comments, and
-// Shopify's service keeps a call to the store its token opens. GitHub's
-// token also goes to a file, for `gh` and `git`. All providers share the
-// registry's grant lifecycle.
-//
-// Grant names follow the grant table: grants are about grants, not
-// token count. GitHub, Google and Microsoft each mint one user credential → one `user`
-// grant. Shopify mints one offline token for a store, not a person → one
-// `store` grant. Notion mints one bot in a workspace → one `workspace` grant.
+// What one provider alone needs is in its own folder (`<provider>/kind.ts`).
 
 import { Effect } from "effect";
-import { z } from "zod";
-import { createGithubActor } from "../github/api.js";
-import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
-import { createNotionActor } from "../notion/api.js";
-import type { Service } from "../service.js";
-import { shopify } from "../shopify/api.js";
-import { hasScope } from "../outlook/actions.js";
-import { createOutlookActor } from "../outlook/api.js";
+import { githubKind } from "../github/kind.js";
+import { gmailKind } from "../gmail/kind.js";
+import { notionKind } from "../notion/kind.js";
+import { outlookKind } from "../outlook/kind.js";
+import { shopifyKind } from "../shopify/kind.js";
+import type { SetupFn } from "../setup/types.js";
+import type { OAuthKind } from "./oauth-kind.js";
 import {
   clearGithubShellIntegrationForProvider,
   syncGithubShellIntegrationForProvider,
 } from "./github-shell-integration.js";
 import {
-  normalizeShopifyShopDomain,
+  connectCardLabel,
   OAUTH_PROVIDER_DESCRIPTORS,
   type OAuthProvider,
 } from "./oauth-providers.js";
 import { clearProviderTokenFile, syncProviderTokenFile } from "./provider-token-files.js";
 import { romeCloudOAuth } from "../schemes.js";
 import { promised } from "../promised.js";
-import { askUntil } from "../setup/ask-until.js";
-import type { SetupFn, SetupInteraction } from "../setup/types.js";
-import type {
-  ConnectionDescriptor,
-  Credential,
-  GrantCustody,
-  GrantName,
-  ProfileDisplay,
-  ProfileRecord,
-} from "../types.js";
-
-// Per-kind grant-profile schemas. Rome Cloud's redeem hands over a RAW JSON
-// object; each connection kind parses that raw object against its own schema, and the
-// parse OUTPUT is exactly what lands on the grant row as the opaque
-// ProfileRecord. There is no shared normalization DTO on this path.
-// The same schema re-runs on revive, so a stored record that no longer matches
-// fails loudly instead of yielding a silently sparse display.
-
-/** A present identity value: a non-empty string. Absent keys are the sparse
- *  case; null / "" never land (the redeem picker normalizes them to absent). */
-const identityField = z.string().min(1).optional();
-const scopesField = z.array(z.string().min(1)).optional();
-
-/** GitHub's grant profile: the authorizing user's identity. `login` and `email`
- *  feed the git committer identity; the summary shows the rest. */
-export const githubGrantProfileSchema = z
-  .object({
-    /** GitHub user id. */
-    subject: identityField,
-    login: identityField,
-    displayName: identityField,
-    email: identityField,
-    avatarUrl: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-export type GithubGrantProfile = z.infer<typeof githubGrantProfileSchema>;
-
-/** Google's grant profile: OIDC identity. Google mints no handle — there is
- *  deliberately no `login` key in this schema. */
-export const googleGrantProfileSchema = z
-  .object({
-    /** OIDC `sub`. */
-    subject: identityField,
-    displayName: identityField,
-    email: identityField,
-    avatarUrl: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-export type GoogleGrantProfile = z.infer<typeof googleGrantProfileSchema>;
-
-/** Shopify's grant profile: the connected store. A store has no handle of its
- *  own beyond its domain, so `login` is the `<store>.myshopify.com` domain. */
-export const shopifyGrantProfileSchema = z
-  .object({
-    /** The store's `.myshopify.com` domain, which Shopify never changes. */
-    subject: identityField,
-    /** Also the `.myshopify.com` domain: the one Admin API host its token may
-     *  go to, and the store's label in Settings. */
-    login: identityField,
-    /** The store's name. */
-    displayName: identityField,
-    /** The store owner's email. */
-    email: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-export type ShopifyGrantProfile = z.infer<typeof shopifyGrantProfileSchema>;
-
-/** Microsoft's grant profile: OIDC identity from the ID token. Like Google,
- *  no handle; Microsoft serves no avatar URL. */
-export const microsoftGrantProfileSchema = z
-  .object({
-    /** OIDC `sub`, pairwise to Rome's Microsoft app. */
-    subject: identityField,
-    displayName: identityField,
-    email: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-export type MicrosoftGrantProfile = z.infer<typeof microsoftGrantProfileSchema>;
-
-/** Notion's grant profile: one authorization is one bot in a workspace. The
- *  person who authorized it is the display identity, the workspace its handle. */
-export const notionGrantProfileSchema = z
-  .object({
-    /** The integration's `bot_id`, unique to this authorization. */
-    subject: identityField,
-    /** The workspace name, the connection's label in Settings. */
-    login: identityField,
-    /** The authorizing person's name. */
-    displayName: identityField,
-    email: identityField,
-    avatarUrl: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-export type NotionGrantProfile = z.infer<typeof notionGrantProfileSchema>;
-
-/** Any kind-specific OAuth grant profile, as an import returns it. */
-export type OAuthProviderGrantProfile =
-  | GithubGrantProfile
-  | GoogleGrantProfile
-  | ShopifyGrantProfile
-  | MicrosoftGrantProfile
-  | NotionGrantProfile;
-
-/** The single grant each Rome Cloud-OAuth provider's descriptor declares. */
-export const OAUTH_PROVIDER_GRANTS: Record<OAuthProvider, GrantName> = {
-  github: "user",
-  github_app: "user",
-  google: "user",
-  shopify: "store",
-  microsoft: "user",
-  notion: "workspace",
-};
-
-// Pure display mappings: parsed profile (plain data) in, frozen display
-// object out. The returned object is what satisfies the readonly
-// `ProfileDisplay` interface — there are no profile classes. Kind-specific
-// values a generic reader can't render (subject, scopes) stay
-// on the parsed profile for owner-side readers and never reach the display.
-
-export function toGithubDisplay(profile: GithubGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    handle: profile.login,
-    email: profile.email,
-    avatarUrl: profile.avatarUrl,
-  });
-}
-
-export function toGoogleDisplay(profile: GoogleGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    // Google mints no handle.
-    handle: undefined,
-    email: profile.email,
-    avatarUrl: profile.avatarUrl,
-  });
-}
-
-export function toShopifyDisplay(profile: ShopifyGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    /** The `.myshopify.com` domain reads as Shopify's handle. */
-    handle: profile.login,
-    email: profile.email,
-    // Shopify has no store avatar.
-    avatarUrl: undefined,
-  });
-}
-
-export function toMicrosoftDisplay(profile: MicrosoftGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    handle: undefined,
-    email: profile.email,
-    avatarUrl: undefined,
-  });
-}
-
-export function toNotionDisplay(profile: NotionGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    /** The workspace name reads as Notion's handle. */
-    handle: profile.login,
-    email: profile.email,
-    avatarUrl: profile.avatarUrl,
-  });
-}
-
-/** Each connection kind revives a stored record by re-running its OWN parse, then
- *  mapping the parsed plain data through its pure display function. A record
- *  that no longer matches the schema throws instead of displaying sparsely. */
-const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => ProfileDisplay> = {
-  github: (record) => toGithubDisplay(githubGrantProfileSchema.parse(record)),
-  github_app: (record) => toGithubDisplay(githubGrantProfileSchema.parse(record)),
-  google: (record) => toGoogleDisplay(googleGrantProfileSchema.parse(record)),
-  shopify: (record) => toShopifyDisplay(shopifyGrantProfileSchema.parse(record)),
-  microsoft: (record) => toMicrosoftDisplay(microsoftGrantProfileSchema.parse(record)),
-  notion: (record) => toNotionDisplay(notionGrantProfileSchema.parse(record)),
-};
+import type { ConnectionDescriptor, Credential, GrantCustody, ProfileRecord } from "../types.js";
 
 /**
  * Custody for a Rome Cloud-OAuth provider: the tmpfs token file and
@@ -245,39 +51,19 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
-/** What each provider's account does. A `service` has tools of its own, and the
- *  others move to one in rome-os/rome#4034. Either way the credential stays in
- *  Core, so approval-gated operations (mail sends, Notion trash and comments)
- *  and each service's call rules can't be bypassed. GitHub's token also goes to
- *  its token file, for `gh` and `git`. */
-const PROVIDERS: Record<
-  OAuthProvider,
-  | ((signIn: Pick<Service, "connect" | "renew">) => Service)
-  | NonNullable<ConnectionDescriptor["capabilities"]["actor"]>
-> = {
-  github: { build: createGithubActor },
-  github_app: { build: createGithubActor },
-  google: {
-    build: createGmailActor,
-    pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
-  },
-  microsoft: {
-    build: createOutlookActor,
-    pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
-  },
-  notion: { build: createNotionActor },
-  shopify,
+/** Every provider, each written in its own folder. The credential stays in Core,
+ *  so approval-gated operations (mail sends, Notion trash and comments) and each
+ *  service's call rules can't be bypassed. */
+const OAUTH_KINDS: Record<OAuthProvider, OAuthKind> = {
+  github: githubKind,
+  github_app: githubKind,
+  google: gmailKind,
+  microsoft: outlookKind,
+  notion: notionKind,
+  shopify: shopifyKind,
 };
 
-/** Human-facing provider labels for the setup's success view. */
-const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
-  github: "GitHub",
-  github_app: "GitHub",
-  google: "Gmail",
-  shopify: "Shopify",
-  microsoft: "Outlook",
-  notion: "Notion",
-};
+export const oauthKindOf = (provider: OAuthProvider): OAuthKind => OAUTH_KINDS[provider];
 
 /**
  * The db-bound halves of the Rome Cloud-OAuth setup, injected from the wire stage
@@ -304,45 +90,10 @@ export interface OAuthProviderSetupDeps {
   blockedBy?: () => string | null;
 }
 
-/** The form that asks which store to connect, for a guardian's own Shopify app. */
-const SHOPIFY_STORE_FORM = {
-  instructions:
-    "Enter the store your own Shopify app connects to, like acme.myshopify.com, or paste the store's admin address.",
-  // Says what to type, so a dialog that leaves out guidance still shows it.
-  instructionsNeeded: true,
-  fields: [{ name: "shop", label: "Store address", secret: false }],
-  note: "Only for a Shopify app you saved in Rome Cloud. To connect Rome OS, use Connect in Shopify instead.",
-} as const;
-
-/**
- * Ask the guardian which Shopify store to connect, re-asking until the answer is
- * a `.myshopify.com` store. Shopify authorizes per store, so Rome Cloud needs the
- * store before it can send the guardian to Shopify's consent screen.
- *
- * Only a guardian's own Shopify app needs this. Rome OS connects through
- * `SHOPIFY_INSTALL_URL`, where Shopify asks which store, because Shopify's App
- * Store rules forbid a public app from asking the merchant to type it. An own
- * app has no install link Rome knows, and Rome Cloud picks the own app only when
- * the guardian saved one there, which this instance cannot see.
- */
-function promptShopifyStore(interact: SetupInteraction): Effect.Effect<string> {
-  const form = { ...SHOPIFY_STORE_FORM, fields: [...SHOPIFY_STORE_FORM.fields] };
-  return askUntil(interact, form, ({ shop }) => {
-    const domain = normalizeShopifyShopDomain(shop);
-    return domain
-      ? Effect.succeed(domain)
-      : Effect.fail(
-          new Error(
-            "Enter a store address like acme.myshopify.com, or paste your admin address like admin.shopify.com/store/acme.",
-          ),
-        );
-  });
-}
-
 /**
  * The setup for a Rome Cloud-brokered OAuth provider. A linear
  * coroutine of the `redirect` mechanic:
- *   0. Shopify only: `promptShopifyStore` asks which store to connect,
+ *   0. the kind's `asksFirst`, such as which Shopify store to connect,
  *   1. `beginRedirect` mints the PKCE attempt + authorize URL,
  *   2. `interact.redirect(url)` hands the guardian off to the broker and
  *      suspends until the return leg (the browser navigates fully away and back;
@@ -359,11 +110,12 @@ export function makeOAuthProviderSetup(
   provider: OAuthProvider,
   deps: OAuthProviderSetupDeps,
 ): SetupFn {
+  const label = connectCardLabel(provider);
   return Effect.fnUntraced(function* (interact, ctx) {
     const blocked = deps.blockedBy?.();
     if (blocked) return yield* Effect.fail(new Error(blocked));
-    const shop = provider === "shopify" ? yield* promptShopifyStore(interact) : undefined;
-    const url = yield* promised(() => deps.beginRedirect(shop ? { shop } : undefined));
+    const asked = yield* oauthKindOf(provider).asksFirst?.(interact) ?? Effect.succeed(undefined);
+    const url = yield* promised(() => deps.beginRedirect(asked));
     const returned = yield* interact.redirect(url);
 
     // A denied consent (or any broker-reported error) fails the setup cleanly —
@@ -384,7 +136,7 @@ export function makeOAuthProviderSetup(
     }
 
     interact.show({
-      body: [`Finishing the connection to ${OAUTH_PROVIDER_LABELS[provider]}…`],
+      body: [`Finishing the connection to ${label}…`],
       progress: true,
     });
     const { credential, profile } = yield* ctx.step(
@@ -396,8 +148,8 @@ export function makeOAuthProviderSetup(
       credential,
       profile,
       summary: {
-        title: `${OAUTH_PROVIDER_LABELS[provider]} connected`,
-        body: [`Your ${OAUTH_PROVIDER_LABELS[provider]} account is linked.`],
+        title: `${label} connected`,
+        body: [`Your ${label} account is linked.`],
       },
     };
   });
@@ -415,13 +167,13 @@ export function makeOAuthProviderDescriptor(
 ): ConnectionDescriptor {
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
-  const does = PROVIDERS[provider];
+  const { grant, profile, service, actor } = oauthKindOf(provider);
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
     label: OAUTH_PROVIDER_DESCRIPTORS[provider].label,
-    grant: OAUTH_PROVIDER_GRANTS[provider],
-    reviveProfile: (record) => OAUTH_PROVIDER_REVIVERS[provider](record),
+    grant,
+    reviveProfile: profile.revive,
     // The provider's own id for the signed-in identity: the user, or for
     // Shopify the store.
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
@@ -430,8 +182,8 @@ export function makeOAuthProviderDescriptor(
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    ...(typeof does === "function"
-      ? { service: does({ connect: setup, renew }), capabilities: {} }
-      : { auth: { setup, renew }, capabilities: { actor: does } }),
+    ...(service
+      ? { service: service({ connect: setup, renew }), capabilities: {} }
+      : { auth: { setup, renew }, capabilities: { actor } }),
   };
 }
