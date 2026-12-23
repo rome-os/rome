@@ -2181,14 +2181,14 @@ export const handlers = [
       )
       .sort((a, b) => b.pinnedAt - a.pinnedAt);
     const id = String(params.chatId);
-    const named = "after" in move && move.after !== null ? [id, move.after] : [id];
+    const named = !("direction" in move) && move.after !== null ? [id, move.after] : [id];
     if (!named.every((chat) => pins.some((pin) => pin.id === chat))) {
       return HttpResponse.json({ error: "No such pinned chat" }, { status: 404 });
     }
     const placed =
-      "after" in move
-        ? placePinnedChat(pins, id, move.after)
-        : movePinnedChat(pins, id, move.direction);
+      "direction" in move
+        ? movePinnedChat(pins, id, move.direction)
+        : placePinnedChat(pins, id, move.after);
     for (const pin of placed) {
       const moved = chats.find((s) => s.id === pin.id);
       if (moved) moved.pinnedAt = new Date(pin.pinnedAt).toISOString();
