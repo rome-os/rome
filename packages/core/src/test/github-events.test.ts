@@ -317,6 +317,27 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     expect(ids()).toEqual(["github:octocat:g1", "github:octocat:g2"]);
   });
 
+  it("asks GitHub again when someone subscribes after GitHub refused", async () => {
+    const { subscribe, happens, github, ids } = await rome({ kind });
+    await subscribe(WEB, "push", "issues");
+    const installed = github.app.installed.splice(0);
+    github.instead = (call) =>
+      call.includes("/hooks")
+        ? Response.json({ message: "Not Found" }, { status: 404 })
+        : undefined;
+    await pass(6 * HOUR);
+    expect(await subscribe(WEB, "push")).toMatchObject({ status: "error" });
+    expect(await subscribe(WEB, "star")).toMatchObject({ status: "error" });
+
+    github.app.installed.push(...installed);
+    github.instead = () => undefined;
+    github.app.follows.clear();
+    github.hooksOf(HOOKS).splice(0);
+    expect(await subscribe(WEB, "push")).toMatchObject({ status: "ok" });
+    await happens("Acme/Web", "push", "g1");
+    expect(ids()).toEqual(["github:octocat:g1"]);
+  });
+
   it("goes on when GitHub does not answer a comparison, and asks again in a minute", async () => {
     const { subscribe, happens, github, ids } = await rome({ kind });
     await subscribe(WEB, "push");

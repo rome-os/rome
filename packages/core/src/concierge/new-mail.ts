@@ -136,6 +136,8 @@ export class NewMail {
       };
     if (dryRun) return { ok: true, subscription: there ? "active" : "inactive" };
     const answer = await Effect.runPromise(Effect.result(this.#subscribe(connection)));
+    // A pass during this call took the mailbox for subscribed to.
+    if (Result.isFailure(answer)) this.changed();
     return Result.isSuccess(answer)
       ? { ok: true, subscription: there ? "existing" : "created" }
       : { ok: false, error: messageOf(answer.failure) };

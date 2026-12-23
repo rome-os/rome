@@ -4,6 +4,7 @@
 
 import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
+import { createLogger } from "../../logger.js";
 import type { CredentialRejected } from "../errors.js";
 import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
 import type { NotSent } from "../http-call.js";
@@ -38,6 +39,8 @@ const TOGETHER_MS = 60_000;
 /** How long until it asks again about a target GitHub did not answer about. */
 const AGAIN_MS = 60_000;
 const AT_ONCE = 4;
+
+const log = createLogger("github-events");
 
 /** What GitHub was told of one repository or organization. */
 interface Followed {
@@ -89,6 +92,12 @@ export function followGithub(
   const end = (key: string, before: Followed, url: string) => {
     const target = targetOfKey(key);
     const app = gatewayFor(target);
+    // Nobody recorded who wanted these, so the log is the only place that names them.
+    if (before.hook && before.hook.earlier.length > 0)
+      log.warn("a webhook ends with events that an older Rome asked for", {
+        target: key,
+        events: before.hook.earlier,
+      });
     const ended = app
       ? app.gateway.stop(app.repo)
       : before.hook && before.sure
@@ -196,11 +205,14 @@ export function followGithub(
           NotSent: (error) => Effect.succeed(unanswered(error)),
           GithubRefused: (error): Effect.Effect<Settled, CredentialRejected> => {
             if (error.passing) return Effect.succeed(unanswered(error));
+            const noAccess = [403, 404].includes(error.status);
             const message =
-              app || ![403, 404].includes(error.status)
+              app || !noAccess
                 ? error.message
                 : `a webhook on ${nameOf(target)} needs admin access, or it does not exist (HTTP ${error.status}: ${error.message})`;
-            const others = sources.filter((source) => !added.includes(source));
+            // Without access to the target, none of its events is accepted any more.
+            const others =
+              app || noAccess ? [] : sources.filter((source) => !added.includes(source));
             // What was there before goes on without the new.
             if (added.length > 0 && others.length > 0)
               return Effect.map(
@@ -211,7 +223,8 @@ export function followGithub(
                 }),
               );
             return Effect.succeed({
-              ...(before ? { followed: { ...before, sure: stands, checkedAt: now } } : {}),
+              // Not sure, so that who subscribes again has GitHub asked again.
+              ...(before ? { followed: { ...before, sure: false, checkedAt: now } } : {}),
               refused: sources.map((source) => ({ source, message })),
             });
           },
@@ -262,6 +275,10 @@ export function followGithub(
         );
         for (const { key, followed } of settled) if (followed) kept.targets[key] = followed;
         const unanswered = settled.some((each) => each.unanswered);
+        if (unanswered)
+          log.warn("GitHub was not reached about some targets", {
+            targets: settled.flatMap((each) => (each.unanswered ? each.key : [])),
+          });
         // Told that everything has ended, Rome would forget what is left.
         if (wanted.length === 0 && unanswered) return yield* new NoAnswer({});
         const checked = Object.values(kept.targets).map(({ checkedAt }) => checkedAt);
