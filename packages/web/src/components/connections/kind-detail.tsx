@@ -267,9 +267,9 @@ export function KindDetailPane({
       onClose={onClose}
       mark={<KindBadge kind={kind} />}
       status={
-        <>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {kind.host ? (
-            <p className="mb-1 text-aux text-muted-foreground wrap-anywhere">
+            <p className="text-ui text-muted-foreground wrap-anywhere">
               {signedInAs ? `${kind.host} · ${signedInAs}` : kind.host}
             </p>
           ) : null}
@@ -279,7 +279,7 @@ export function KindDetailPane({
             install={card?.install}
             notionPages={card?.notionPages}
           />
-        </>
+        </div>
       }
     >
       {notice}

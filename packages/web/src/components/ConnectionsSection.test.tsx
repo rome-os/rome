@@ -716,15 +716,20 @@ describe("Services added by URL", () => {
         connections: [google, service],
       }),
     };
-    const shown = render(section([google], options));
+    const inSettings = (connections: ApiConnection[]) => (
+      <MemoryRouter initialEntries={["/settings/connections"]}>
+        <SettingsDialog onClose={rs.fn()}>{section(connections, options)}</SettingsDialog>
+      </MemoryRouter>
+    );
+    const shown = render(inSettings([google]));
     search("https://mcp.example.com/mcp");
     fireEvent.click(screen.getByRole("button", { name: "Connect mcp.example.com" }));
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Connect" })).toBeNull());
-    shown.rerender(section([google, service], options));
+    shown.rerender(inSettings([google, service]));
 
-    const page = await screen.findByRole("dialog", { name: "Company docs" });
-    fireEvent.click(within(page).getByRole("button", { name: "Connections" }));
+    await screen.findByRole("dialog", { name: "Company docs" });
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
     expect(screen.getByRole("button", { name: "Open Company docs" })).toBeTruthy();
   });
 
