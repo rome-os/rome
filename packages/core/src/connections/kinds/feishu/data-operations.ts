@@ -43,11 +43,11 @@ export const scopesList = operation(
 const wiki = "/open-apis/wiki/v2/spaces";
 const bases = "/open-apis/bitable/v1/apps";
 const appToken = token.describe(
-  "The part of the Base's link after /base/. For a /wiki/ link, the objToken that wiki.node.get answers.",
+  "The part of the Base's link after /base/. For a /wiki/ link, the objToken of its Wiki node.",
 );
-const tableId = token.describe("From base.tables.list. Starts with tbl.");
+const tableId = token.describe("From the list of the Base's tables. Starts with tbl.");
 const spreadsheetToken = token.describe(
-  "The part of the spreadsheet's link after /sheets/. For a /wiki/ link, the objToken that wiki.node.get answers.",
+  "The part of the spreadsheet's link after /sheets/. For a /wiki/ link, the objToken of its Wiki node.",
 );
 const sheetInfo = "/open-apis/sheets/v3/spreadsheets";
 const wikiNode = z.object({
@@ -196,7 +196,7 @@ export const dataOperations = [
   ),
   operation(
     "wiki.node.get",
-    "Read what a Feishu Wiki page is: its space, and in objType and objToken the item it shows, such as a docx to read with document.read.",
+    "Read what a Feishu Wiki page is: its space, and in objType and objToken the item it shows, such as a docx, which is a document to read.",
     z.strictObject({ nodeToken: token.describe("The part of the page's link after /wiki/.") }),
     function* ({ nodeToken }, request) {
       const { node } = yield* request(
@@ -216,7 +216,7 @@ export const dataOperations = [
     "wiki.nodes.list",
     "List the pages at the top of a Feishu Wiki space, or under one page.",
     z.strictObject({
-      spaceId: token.describe("From wiki.spaces."),
+      spaceId: token.describe("From the list of Wiki spaces."),
       parentNodeToken: token.optional().describe("The nodeToken of the page to look under."),
       ...pagination(50),
     }),
@@ -390,7 +390,7 @@ export const dataOperations = [
       sheetId: z
         .string()
         .regex(/^[a-zA-Z0-9_-]{1,64}$/)
-        .describe("From sheets.info."),
+        .describe("From the spreadsheet's list of sheets."),
       range: z
         .string()
         .regex(/^[A-Za-z]{1,4}[0-9]{1,7}(:[A-Za-z]{1,4}[0-9]{1,7})?$/)

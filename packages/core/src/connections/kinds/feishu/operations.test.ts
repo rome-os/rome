@@ -509,6 +509,16 @@ describe("How a Feishu call ends", () => {
     await expect(account.callTool(...create)).rejects.toBeInstanceOf(CredentialRejected);
   });
 
+  it("a write whose second step gets no answer names what the first created", async () => {
+    const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
+    const answers = [Effect.succeed(created), Effect.fail({ code: "ECONNRESET" })];
+    const account = openFeishu(material, () => answers.shift()!);
+    const result = await account.callTool("document.create", { title: "T", content: "x" });
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
+    expect(textOf(result)).toMatch(/Document NewDoc was created.*may have been done too/);
+    expect(textOf(result)).not.toMatch(/empty|add its text/);
+  });
+
   it("an overwrite that stops before the old text is gone says that it is still there", async () => {
     const answers: unknown[] = [
       { code: 0, data: { document: { revision_id: 4 } } },
@@ -530,7 +540,7 @@ describe("How a Feishu call ends", () => {
     const answers: unknown[] = [created, { code: 0, data: {} }];
     const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
     const result = await account.callTool("document.create", { title: "T", content: "x" });
-    expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted one more step/);
+    expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted a step/);
     // The text may be in the document, so no advice to add it.
     expect(textOf(result)).not.toMatch(/empty|add its text/);
   });

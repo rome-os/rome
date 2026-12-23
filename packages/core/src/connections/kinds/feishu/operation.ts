@@ -42,7 +42,7 @@ export const documentId = z
   .string()
   .regex(/^[a-zA-Z0-9]{1,128}$/)
   .describe(
-    "The part of the document's link after /docx/. For a /wiki/ link, the objToken that wiki.node.get answers.",
+    "The part of the document's link after /docx/. For a /wiki/ link, the objToken of its Wiki node.",
   );
 export const text = z.string().optional();
 export const number = z.number().optional();
@@ -111,6 +111,11 @@ export function operation<S extends z.ZodType>(
       // a write starts with does not count as `left`: losing it changed nothing.
       let left = false;
       let changed: Done | undefined;
+      /** What was done, once a step may have been done too. */
+      const unclear = (step: string): Done => ({
+        done: changed ? `${changed.done} ${step}` : step,
+        next: "Any step after it was not done. Look at what is there before you change anything more.",
+      });
       const request: RequestData = Effect.fnUntraced(function* (
         endpoint,
         schema,
@@ -136,11 +141,7 @@ export function operation<S extends z.ZodType>(
           return yield* Effect.fail(responseError(answer.data, documentRead));
         const data = schema.safeParse(answer.data.data);
         if (!data.success) {
-          if (changes)
-            changed = {
-              done: `${changed?.done ?? ""} Feishu accepted one more step, but its answer does not read.`,
-              next: "Any step after it was not done. Look at what is there before you change anything more.",
-            };
+          if (changes) changed = unclear("Feishu accepted a step whose answer does not read.");
           return yield* failed("provider_response_invalid");
         }
         if (changes) changed = did?.(data.data) ?? { done: "The last step.", next: "" };
@@ -148,13 +149,10 @@ export function operation<S extends z.ZodType>(
       });
       const failure = ({ reason, retryable }: ProviderOperationError, why = EXPLAINED[reason]) =>
         Effect.succeed(
-          toolError(
-            changed ? `${why} Already done: ${changed.done.trim()} ${changed.next}`.trim() : why,
-            {
-              reason,
-              retryable: retryable && !changed,
-            },
-          ),
+          toolError(changed ? `${why} Already done: ${changed.done} ${changed.next}`.trim() : why, {
+            reason,
+            retryable: retryable && !changed,
+          }),
         );
       const running = Effect.gen(() => run(given, request)).pipe(
         Effect.timeoutOrElse({
@@ -171,6 +169,14 @@ export function operation<S extends z.ZodType>(
         Effect.map(toolData),
         Effect.catch((error) => {
           if (error instanceof ProviderOperationError) return failure(error);
+          // Without this, nobody would learn what the first step created.
+          if (error instanceof NoAnswer && changed) {
+            changed = unclear("The next step got no answer, so it may have been done too.");
+            return failure(
+              new ProviderOperationError("provider_unavailable"),
+              "Feishu did not answer.",
+            );
+          }
           // The account was closed during a read that a write starts with.
           if (error instanceof NoAnswer && writes && !left)
             return failure(

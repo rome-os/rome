@@ -12,7 +12,7 @@ const calendarId = z
 const eventId = z
   .string()
   .regex(/^[a-zA-Z0-9_@-]{1,256}$/)
-  .describe("From calendar.events.list or calendar.events.search.");
+  .describe("From a list or search of the calendar's events.");
 const isoTime = z.iso
   .datetime({ offset: true })
   .refine((value) => Number.isFinite(Date.parse(value)));

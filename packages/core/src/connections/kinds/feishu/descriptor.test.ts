@@ -249,6 +249,14 @@ describe("feishu descriptor shape", () => {
     expect(accountText?.({ appId: "cli_a", domain: "feishu" })).toBe("cli_a");
   });
 
+  it("describes its tools without another tool's name, which an app writes in another way", () => {
+    const tools = makeDescriptor(new FakeLarkChannel()).service!.tools();
+    const said = tools.map(({ description, inputSchema }) =>
+      JSON.stringify([description, inputSchema]),
+    );
+    for (const { name } of tools) expect(said.join()).not.toContain(name);
+  });
+
   it("requests permission to add and remove processing reactions", () => {
     expect(feishuRegistrationAddons().scopes.tenant).toContain("im:message.reactions:write_only");
   });
