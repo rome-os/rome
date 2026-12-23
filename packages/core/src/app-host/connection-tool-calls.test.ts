@@ -486,7 +486,7 @@ it("a worker reaches an account's tool while the account is connected, by its na
   expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject(done);
   expect(await rome.actionEngine.run(ACCOUNT_TOOL_ACTION, byService)).toMatchObject(done);
   expect(callTool).toHaveBeenCalledTimes(2);
-  expect(callTool).toHaveBeenCalledWith("call", args);
+  expect(callTool).toHaveBeenCalledWith("call", args, undefined);
 
   // Main runs a detached call.
   await rome.actionEngine.dispatch("shopify:call", args);

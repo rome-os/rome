@@ -370,10 +370,12 @@ function placeholderView(
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
-  const capStatus = (declared: unknown): CapabilityStatus =>
-    declared
-      ? { state: "needs-auth", missingGrants: [descriptor.grant] }
-      : { state: "unsupported" };
+  const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
+    const cap =
+      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.service : undefined);
+    if (!cap) return { state: "unsupported" };
+    return { state: "needs-auth", missingGrants: [descriptor.grant] };
+  };
 
   return {
     id: null,
@@ -384,8 +386,8 @@ function placeholderView(
     grants,
     display,
     capabilities: wireCapabilities({
-      chat: capStatus(descriptor.capabilities.talker),
-      act: capStatus(descriptor.service ?? descriptor.capabilities.actor),
+      chat: capStatus("talker"),
+      act: capStatus("actor"),
     }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
