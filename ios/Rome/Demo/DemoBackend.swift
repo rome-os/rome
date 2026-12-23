@@ -554,13 +554,27 @@ final class DemoBackend: RomeBackend {
         }
     }
 
-    func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink {
+    func shareChat(sessionId: String, turnIds: [String], files: [String], agentName: String?) async throws -> ChatShareLink {
         try await pause(0.4)
         guard !turnIds.isEmpty else { throw APIError.server(status: 400, message: nil) }
         let chatName = topicChats.first { $0.id == sessionId }?.name ?? String(localized: "Chat")
         let link = ChatShareLink(id: "share-\(nextID())", url: "/share/demo\(nextID())", title: chatName, createdAt: RomeDate.string(.now), chatId: sessionId, chatName: chatName)
         shares[sessionId, default: []].insert(link, at: 0)
         return link
+    }
+
+    /// The demo's files, one of each case: a link carries it, or says why not.
+    private static let shareableFiles = [
+        ChatShareFile(id: "hotel", name: "hotel.jpg", fileKind: "image", size: 184_320),
+        ChatShareFile(id: "plan", name: "kyoto plan.md", fileKind: "text", size: 2_048),
+        ChatShareFile(id: "budget", name: "budget.csv", fileKind: "text", size: 640),
+        ChatShareFile(id: "log", name: "run.log", fileKind: "text", reason: "not_on_rome"),
+    ]
+
+    func shareFiles(sessionId: String, turnIds: [String]) async throws -> [ChatShareFile] {
+        try await pause(0.2)
+        let text = Self.withTurns(messages[sessionId] ?? []).filter { turnIds.contains($0.turnId ?? "") }.map(\.content).joined()
+        return Self.shareableFiles.filter { text.contains($0.name) }
     }
 
     func allShares() async throws -> [ChatShareLink] {

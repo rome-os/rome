@@ -329,11 +329,14 @@
     <string name="settings">Settings</string>
     <string name="pin_failed">Could not pin chat</string>
     <string name="unpin_failed">Could not unpin chat</string>
+    <string name="rename_failed">Could not rename chat</string>
     <string name="archive_failed">Could not archive chat</string>
     <string name="unarchive_failed">Could not unarchive chat</string>
     <string name="delete_chat_failed">Could not delete chat</string>
     <string name="pin">Pin</string>
     <string name="unpin">Unpin</string>
+    <string name="rename">Rename</string>
+    <string name="rename_chat_title">Rename chat</string>
     <string name="archive">Archive</string>
     <string name="unarchive">Unarchive</string>
     <string name="delete">Delete</string>

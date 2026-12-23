@@ -88,7 +88,7 @@ internal val ROW_SHAPE = RoundedCornerShape(14.dp)
  * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, the
  * app's icon or a chat on a connection's platform mark, those two with a small pin on their
  * corner) and its unread count at its end. Channels, Older and Archived open in place under the
- * list. A long press on a row offers Settings, Pin or Unpin, Archive and Delete (an app's main
+ * list. A long press on a row offers Settings, Pin or Unpin, Rename, Archive and Delete (an app's main
  * chat and a chat on a connection Settings and Pin); on an archived one Unarchive and Delete.
  * The account row is last.
  */
@@ -439,8 +439,9 @@ private fun TopicRow(
 }
 
 /**
- * As the chat's header menu holds them: an app's main chat and a chat on a connection, which
- * stays while its platform has it, only Settings and Pin; an archived chat Unarchive and Delete.
+ * As the chat's header menu holds them, and Rename: an app's main chat and a chat on a connection,
+ * which keeps its platform's name and stays while its platform has it, only Settings and Pin; an
+ * archived chat Unarchive and Delete.
  */
 @Composable
 private fun rowActions(
@@ -460,7 +461,13 @@ private fun rowActions(
     }
     val settings = MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = onSettings)
     if (chat.appMain || chat.connection != null) return listOf(settings, pin)
-    return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }, delete)
+    return listOf(
+        settings,
+        pin,
+        MenuAction(stringResource(R.string.rename), RomeIcons.Edit, enabled = enabled) { actions.rename(chat) },
+        MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) },
+        delete,
+    )
 }
 
 /** A topic chat's mark in the icon column: `#`, a pin, or its app's or platform's icon, with a small pin on its corner. */
@@ -599,6 +606,7 @@ internal class TopicActions(
         data class Delete(override val chat: ConciergeChat, val work: ConciergeChatWork?) : Ask
         data class Archive(override val chat: ConciergeChat, val work: ConciergeChatWork) : Ask
         data class Restore(override val chat: ConciergeChat, val moved: List<ConciergeChatWork.Follow>) : Ask
+        data class Rename(override val chat: ConciergeChat) : Ask
     }
 
     var asking by mutableStateOf<Ask?>(null)
@@ -608,6 +616,10 @@ internal class TopicActions(
     fun pin(chat: ConciergeChat) = run {
         val pinning = chat.pinnedAt == null
         if (!workspace.pinTopic(chat.id, pinning)) failed(if (pinning) R.string.pin_failed else R.string.unpin_failed)
+    }
+
+    fun rename(chat: ConciergeChat) {
+        if (enabled) asking = Ask.Rename(chat)
     }
 
     fun archive(chat: ConciergeChat) = run {
@@ -636,6 +648,7 @@ internal class TopicActions(
             is Ask.Delete -> R.string.delete_chat_failed
             is Ask.Archive -> R.string.archive_failed
             is Ask.Restore -> R.string.unarchive_failed
+            is Ask.Rename -> R.string.rename_failed
         }
         asking = null
         run { if (!action()) failed(message) }
@@ -699,6 +712,16 @@ internal fun TopicActionDialogs(actions: TopicActions) {
         ) {
             TextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = false) }) { Text(stringResource(R.string.keep_in_chat)) }
             TextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = true) }) { Text(stringResource(R.string.move_them_back)) }
+        }
+        is TopicActions.Ask.Rename -> NameDialog(
+            title = stringResource(R.string.rename_chat_title),
+            label = stringResource(R.string.settings_name),
+            confirm = stringResource(R.string.rename),
+            initial = ask.chat.name,
+            onDismiss = close,
+        ) { name ->
+            // An unchanged name changes nothing.
+            if (name == ask.chat.name) close() else actions.confirm { workspace.renameTopic(ask.chat.id, name) }
         }
     }
 }

@@ -1,7 +1,10 @@
-// The card that asks a member, before their first commit, whether it carries
-// their GitHub name: Link GitHub opens the page Settings → Team opens, and
-// Rome answers the card once the member is back from it, so the agent goes on
-// by itself. Rule: docs/adrs/commit-author-follows-who-asked.md.
+// The card that asks a member, before a commit of their work, whether it
+// carries their GitHub name: Link GitHub opens the page Settings → Team opens,
+// and Rome answers the card once the member is back from it, so the agent goes
+// on by itself. Not this time signs this work as Rome; Never says their name
+// never goes on commits, so Rome stops asking. A member who took their account
+// away is asked again, and the card says so. Rule:
+// docs/adrs/commit-author-follows-who-asked.md.
 
 import type { WidgetUi } from "@rome-os/app-runtime";
 
@@ -29,33 +32,45 @@ export interface CommitCreditCardPort {
   settings(personId: string, widgetId: string): string | null;
   /** Whether member `personId` has shown their account. */
   linked(personId: string): Promise<boolean>;
+  /** Records that member `personId` said their name never goes on commits. */
+  decline(personId: string): Promise<void>;
 }
 
 /** The answers the agent reads when the turn after the card starts. */
 export const LINKED_ANSWER = { github: "linked" } as const;
 export const NOT_THIS_TIME_ANSWER = { github: "not_this_time" } as const;
+export const NEVER_ANSWER = { github: "never" } as const;
 
-/** The card described as data. Core builds it, so no tool can supply one. */
-export function commitCreditCardUi(): WidgetUi {
+/** Whether the card asks a member who took their GitHub account away. */
+function removedIn(props: unknown): boolean {
+  return (props as { removed?: unknown } | null | undefined)?.removed === true;
+}
+
+/** The card described as data, from the props core stored with it. Core
+ *  builds it, so no tool can supply one. */
+export function commitCreditCardUi(props?: unknown): WidgetUi {
+  const removed = removedIn(props);
   return {
     components: [
       { id: "root", component: "Column", children: ["title", "note", "actions"] },
       {
         id: "title",
         component: "Text",
-        text: "Put your GitHub name on this work?",
+        text: removed
+          ? "You removed your GitHub account. How should this work's commits be signed?"
+          : "Put your GitHub name on this work?",
         variant: "h4",
       },
       {
         id: "note",
         component: "Text",
-        text: "Commits Rome makes for you carry your name once you link your GitHub account. Rome only reads which account is yours.",
+        text: "Commits Rome makes for you carry your name once you link your GitHub account; Rome only reads which account is yours. Not this time asks again next time. Never stops asking until you change it in Settings → Team.",
         variant: "caption",
       },
       {
         id: "actions",
         component: "Row",
-        children: ["dismiss", "check", "connect"],
+        children: ["never", "dismiss", "connect"],
         justify: "end",
       },
       {
@@ -67,12 +82,13 @@ export function commitCreditCardUi(): WidgetUi {
       },
       { id: "dismiss-label", component: "Text", text: "Not this time" },
       {
-        id: "check",
+        id: "never",
         component: "Button",
-        child: "check-label",
-        action: { event: { name: "check", context: {} } },
+        child: "never-label",
+        variant: "borderless",
+        action: { event: { name: "never", context: {} } },
       },
-      { id: "check-label", component: "Text", text: "I've linked it" },
+      { id: "never-label", component: "Text", text: "Never use my name" },
       {
         id: "connect",
         component: "Button",
@@ -80,25 +96,30 @@ export function commitCreditCardUi(): WidgetUi {
         variant: "primary",
         action: { event: { name: "connect", context: {} } },
       },
-      { id: "connect-label", component: "Text", text: "Link GitHub" },
+      {
+        id: "connect-label",
+        component: "Text",
+        text: removed ? "Link GitHub again" : "Link GitHub",
+      },
     ],
   };
 }
 
-/** The tool result that parks the turn on the card that asks member `personId`. */
-export function commitCreditCardOutput(personId: string): string {
+/** The tool result that parks the turn on the card that asks member
+ *  `personId`, who `removed` their GitHub account or never chose. */
+export function commitCreditCardOutput(personId: string, removed: boolean): string {
   return JSON.stringify({
     pendingInteraction: true,
     appId: "core",
     render: {
       kind: "inline",
       componentId: COMMIT_CREDIT_CARD_ID,
-      props: { personId },
+      props: removed ? { personId, removed: true } : { personId },
       builtin: true,
     },
     message:
       "The card has been shown. Their answer arrives as the next turn's prompt: do not call any further tools or send another message until then. " +
       `${JSON.stringify(LINKED_ANSWER)}: call commit_credit again, then commit. ` +
-      `${JSON.stringify(NOT_THIS_TIME_ANSWER)}: commit now; Rome is the author.`,
+      `${JSON.stringify(NOT_THIS_TIME_ANSWER)} or ${JSON.stringify(NEVER_ANSWER)}: commit now; Rome is the author.`,
   });
 }

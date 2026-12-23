@@ -12,8 +12,8 @@ import type { DrizzleDb } from "../db/index.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { romeSessions, type StoredChatInstructions } from "../db/schema/system.js";
 import { createLogger } from "../logger.js";
-import { getProfileMemoryDir } from "../paths.js";
-import { CHAT_MEMORY_DIR, chatMemoryPath } from "./chat-memory.js";
+import { CHAT_MEMORY_DIR, getProfileMemoryDir } from "../paths.js";
+import { chatMemoryPath } from "./chat-memory.js";
 import { isMainConciergeChat, MAIN_CHAT_NAME } from "./main-chat.js";
 import { connectionChatName } from "./service.js";
 

@@ -19,6 +19,12 @@ struct DrawerView: View {
     @State private var retiring: TopicRetireRequest?
     /// Unarchive from an archived row's menu, while it is read and asked.
     @State private var restoring: TopicRestoreRequest?
+    /// Rename from a row's menu, while its alert asks for the name.
+    @State private var renaming: ConciergeChat?
+    @State private var newName = ""
+    @State private var renameFailed = false
+    /// One rename at a time, so an older answer never lands over a newer name.
+    @State private var savingName = false
     /// Settings from a row's menu, while its sheet is up.
     @State private var settings: ChatSettingsRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,6 +56,17 @@ struct DrawerView: View {
     private func restore(_ chat: ConciergeChat) {
         guard retiring == nil, restoring == nil else { return }
         restoring = TopicRestoreRequest(chatId: chat.id, name: TopicChatsStore.title(chat))
+    }
+
+    /// An empty or unchanged name changes nothing.
+    private func rename(_ chat: ConciergeChat) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != chat.name else { return }
+        savingName = true
+        Task {
+            defer { savingName = false }
+            renameFailed = !(await workspace.renameTopic(chat.id, to: name))
+        }
     }
 
     private func toggle(_ change: () -> Void) {
@@ -86,19 +103,25 @@ struct DrawerView: View {
         .contextMenu { topicMenu(chat, pinned: false, archived: true) }
     }
 
-    /// The same items as the chat's header "…" (`TopicHeaderMenu`): Settings,
-    /// which renames it too, Pin, Archive and Delete; an archived chat only
+    /// The same items as the chat's header "…" (`TopicHeaderMenu`), and
+    /// Rename: Settings, Pin, Rename, Archive and Delete; an archived chat only
     /// Unarchive and Delete; an app's main chat and a chat on a connection
     /// only Settings and Pin. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {
-        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true, onConnection: chat.connection != nil).items, id: \.self) { item in
+        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true, onConnection: chat.connection != nil, row: true).items, id: \.self) { item in
             switch item {
             case .settings:
                 Button { settings = ChatSettingsRequest(chatId: chat.id, appMain: chat.appMain == true, connection: chat.connection) } label: { Label("Settings", systemImage: "gearshape") }
             case .pin:
                 TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
+            case .rename:
+                Button {
+                    newName = chat.name
+                    renaming = chat
+                } label: { Label("Rename", systemImage: "pencil") }
+                .disabled(savingName)
             case .archive:
                 Button { retire(.archive, chat) } label: { Label("Archive", systemImage: "archivebox") }
             case .unarchive:
@@ -299,6 +322,18 @@ struct DrawerView: View {
             .frame(maxHeight: .infinity)
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
+            .alert(
+                "Rename chat",
+                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                presenting: renaming
+            ) { chat in
+                TextField("Name", text: $newName)
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") { rename(chat) }
+            }
+            .alert("Could not rename chat", isPresented: $renameFailed) {
+                Button("OK", role: .cancel) {}
+            }
             .sheet(item: $settings) { asked in
                 ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
             }

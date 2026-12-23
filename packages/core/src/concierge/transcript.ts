@@ -84,9 +84,12 @@ export function openQuestion(rows: StoredRow[]): OpenQuestion | null {
         continue;
       }
       if (part.render.componentId === COMMIT_CREDIT_CARD_ID) {
+        const removed = (part.render.props as { removed?: unknown } | undefined)?.removed === true;
         return {
           messageId: row.id,
-          line: "Put the requester's GitHub name on this work's commits? (Link GitHub | Not this time)",
+          line: removed
+            ? "The requester removed their GitHub account: how should this work's commits be signed? (Link GitHub again | Not this time | Never use my name)"
+            : "Put the requester's GitHub name on this work's commits? (Link GitHub | Not this time | Never use my name)",
           kind: "connect",
         };
       }

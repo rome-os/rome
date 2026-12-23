@@ -11,6 +11,7 @@ import cc.romeos.mobile.apps.AppPage
 import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatSession
+import cc.romeos.mobile.net.ChatSettingsUpdate
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
 import cc.romeos.mobile.net.InstalledApp
@@ -863,6 +864,15 @@ class Workspace(
             delay(1_000)
             refreshChats()
         }
+        return true
+    }
+
+    /** Renames a topic chat; its row shows the new name now. Returns whether the server took it. */
+    suspend fun renameTopic(chatId: String, name: String): Boolean {
+        if (!changeTopic { api.updateChatSettings(chatId, ChatSettingsUpdate(name = name)) }) return false
+        listChanged += 1
+        _chats.value = _chats.value.map { if (it.id == chatId) it.copy(name = name) else it }
+        refreshChats()
         return true
     }
 

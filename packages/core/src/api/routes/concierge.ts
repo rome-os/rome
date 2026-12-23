@@ -12,6 +12,7 @@ import {
   fixedName,
   unreadOfChats,
 } from "../../concierge/service.js";
+import type { OwnerProfile } from "../../concierge/owners.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -147,14 +148,18 @@ export function conciergeRoutes(
           ]),
       ...archived,
     ];
-    const ownerNames = new Map<string, Promise<string>>();
-    const ownerName = (key: string) => {
-      let name = ownerNames.get(key);
-      if (!name) {
-        name = ownerLabel(concierge, key);
-        ownerNames.set(key, name);
+    const ownerProfiles = new Map<string, Promise<OwnerProfile>>();
+    const otherOwner = async (key: string) => {
+      let read = ownerProfiles.get(key);
+      if (!read) {
+        read = concierge.owners.profileOf(key);
+        ownerProfiles.set(key, read);
       }
-      return name;
+      const profile = await read;
+      return {
+        owner: labelOf(profile, key),
+        ...(profile.avatarUrl ? { ownerAvatarUrl: profile.avatarUrl } : {}),
+      };
     };
     const chats = await Promise.all(
       listed.map(async (chat) => {
@@ -162,9 +167,7 @@ export function conciergeRoutes(
         return {
           id: chat.id,
           name: chat.name,
-          ...(chat.ownerKey && chat.ownerKey !== owner
-            ? { owner: await ownerName(chat.ownerKey) }
-            : {}),
+          ...(chat.ownerKey && chat.ownerKey !== owner ? await otherOwner(chat.ownerKey) : {}),
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
           ...(chat.appMain ? { appMain: true as const } : {}),
@@ -275,8 +278,9 @@ export function conciergeRoutes(
 
   // Another owner's name, as All chats labels their chats and Settings name
   // whose chat it is.
-  const ownerLabel = (concierge: NonNullable<ApiDeps["concierge"]>, key: string) =>
-    concierge.owners.profileOf(key).then((profile) => profile.name || profile.email || key);
+  const labelOf = (profile: OwnerProfile, key: string) => profile.name || profile.email || key;
+  const ownerLabel = async (concierge: NonNullable<ApiDeps["concierge"]>, key: string) =>
+    labelOf(await concierge.owners.profileOf(key), key);
 
   // Who edits a chat's Settings, every one of them alike: everyone on the
   // team who opens the chat, the guardian and every member, whoever owns it,
