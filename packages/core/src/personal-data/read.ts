@@ -16,14 +16,6 @@ import {
 import type { SourceSpec, TypeSpec } from "./domain/source.js";
 import { isoInZone } from "./domain/zoned-time.js";
 import type { PersonalDataRepository } from "./repository.js";
-import {
-  type ConnectionLookup,
-  type ConnectionPointer,
-  connectionPointer,
-  withNextStep,
-  NO_CONNECTIONS,
-} from "./connection-pointer.js";
-import type { LiveTurn } from "../connections/device/live-route.js";
 
 export interface Freshness {
   syncedThrough?: string;
@@ -46,11 +38,10 @@ export interface QueryAnswer {
   results: (TypeResult | ListedRecords)[];
   freshness: Record<string, Freshness>;
   /**
-   * When the store does not cover the window for some type: the device
-   * connection that can read the rest live, or that none can, and, when it
-   * cannot now, the step the Agent takes in the same reply.
+   * Set when the store does not cover the window for some type: how far behind
+   * it is, for the most stale of them. Infinity when nothing bounds it.
    */
-  connection?: ConnectionPointer & { next?: string };
+  gapMs?: number;
 }
 
 interface ListedRecords {
@@ -67,17 +58,11 @@ export function queryPersonalData(
   source: SourceSpec,
   input: QueryInput,
   defaults: { tz: string; now: number },
-  connections: ConnectionLookup = NO_CONNECTIONS,
-  turn: LiveTurn = {},
 ): QueryAnswer | { error: string } {
   const plan = planQuery(source, input, defaults);
   if ("error" in plan) return plan;
   const freshness: Record<string, Freshness> = {};
-  // The origin of the first type the store does not cover, or null when that
-  // type has no origin at all.
-  let gapOrigin: string | null | undefined;
-  // How far behind the store is, for the most stale type the window lacks.
-  let gapMs = 0;
+  let gapMs: number | undefined;
   const results = plan.types.map((spec) => {
     // Each type reads the origin that covers the window, so a second device
     // or a new origin after a sign-in takes over once it has caught up.
@@ -138,12 +123,11 @@ export function queryPersonalData(
             : {}),
     };
     if (!freshness[spec.type].coversWindow) {
-      if (gapOrigin === undefined) gapOrigin = reading?.origin ?? null;
       // How stale the store is, not how much of the window it lacks: a short
       // window over a store days behind is still a wide gap. History that
       // does not reach back, or no sync at all, has no bound.
       gapMs = Math.max(
-        gapMs,
+        gapMs ?? 0,
         at === undefined || !reachesBack || !reachesAhead
           ? Number.POSITIVE_INFINITY
           : windowEnd - at,
@@ -158,14 +142,7 @@ export function queryPersonalData(
     interval: plan.interval,
     results,
     freshness,
-    ...(gapOrigin !== undefined
-      ? {
-          connection: withNextStep(
-            connectionPointer(source.source, turn, connections, gapOrigin),
-            gapMs,
-          ),
-        }
-      : {}),
+    ...(gapMs !== undefined ? { gapMs } : {}),
   };
 }
 

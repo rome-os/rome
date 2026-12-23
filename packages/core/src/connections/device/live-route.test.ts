@@ -25,16 +25,8 @@ describe("the live route", () => {
   let testDb: TestDb;
   let devices: DeviceConnectionsRepository;
   const routes = () => createLiveRoutes(devices, () => NOW);
-  const report = (
-    id: string,
-    connections: DeviceReport["connections"],
-    at = NOW,
-    originId?: string,
-  ) =>
-    devices.report(
-      { version: 1, device: { id, name: id, platform: "ios", originId }, connections },
-      at,
-    );
+  const report = (id: string, connections: DeviceReport["connections"], at = NOW) =>
+    devices.report({ version: 1, device: { id, name: id, platform: "ios" }, connections }, at);
 
   beforeEach(() => {
     testDb = createTestDb();
@@ -47,7 +39,7 @@ describe("the live route", () => {
     // phone reports it working but is not running.
     report("dev-asking", [health(false)]);
     report("dev-other", [health(true)]);
-    const pointer = routes().forSource("apple_health", { askingDeviceId: "dev-asking" });
+    const pointer = routes().forKind("apple_health", { askingDeviceId: "dev-asking" });
     expect(pointer).toMatchObject({ id: "dev-asking:apple_health", state: "off" });
     expect(connectStep(pointer)).toContain('connect_service and kind "apple_health"');
     expect(routes().forOperation("health.stats", { askingDeviceId: "dev-asking" })).toMatchObject({
@@ -58,7 +50,7 @@ describe("the live route", () => {
   it("never falls back from an asking device that has no such connection", () => {
     report("dev-asking", []);
     report("dev-other", [health(true)]);
-    const pointer = routes().forSource("apple_health", { askingDeviceId: "dev-asking" });
+    const pointer = routes().forKind("apple_health", { askingDeviceId: "dev-asking" });
     expect(pointer).toEqual({
       state: "not_connected",
       connect: expect.stringContaining("asking from"),
@@ -73,31 +65,24 @@ describe("the live route", () => {
 
   it("without an asking device, never chooses a device whose report is over 7 days old", () => {
     report("dev-stale", [health(true)], NOW - STALE_AFTER_MS - 1);
-    expect(routes().forSource("apple_health", {})).toMatchObject({ state: "not_connected" });
+    expect(routes().forKind("apple_health", {})).toMatchObject({ state: "not_connected" });
     report("dev-fresh", [health(false)], NOW - 60_000);
-    expect(routes().forSource("apple_health", {})).toMatchObject({
+    expect(routes().forKind("apple_health", {})).toMatchObject({
       device: { id: "dev-fresh" },
       state: "off",
     });
   });
 
-  it("without an asking device, prefers a working one, the install that holds the data first", () => {
-    report("dev-a", [health(true)], NOW, "origin-a");
-    report("dev-b", [health(true)], NOW - 60_000, "origin-b");
-    report("dev-c", [health(false)], NOW, "origin-c");
-    expect(routes().forSource("apple_health", {})).toMatchObject({ device: { id: "dev-a" } });
-    expect(routes().forSource("apple_health", {}, { originId: "origin-b" })).toMatchObject({
-      device: { id: "dev-b" },
-    });
-    expect(routes().forSource("apple_health", {}, { originId: "origin-c" })).toMatchObject({
-      device: { id: "dev-a" },
-      state: "working",
-    });
+  it("without an asking device, prefers a working one, then the one heard from last", () => {
+    report("dev-a", [health(true)], NOW - 60_000);
+    report("dev-b", [health(true)], NOW - 30_000);
+    report("dev-c", [health(false)], NOW);
+    expect(routes().forKind("apple_health", {})).toMatchObject({ device: { id: "dev-b" } });
   });
 
   it("marks a stale asking device's connection, which it still asks", () => {
     report("dev-asking", [health(true)], NOW - STALE_AFTER_MS - 1);
-    expect(routes().forSource("apple_health", { askingDeviceId: "dev-asking" })).toMatchObject({
+    expect(routes().forKind("apple_health", { askingDeviceId: "dev-asking" })).toMatchObject({
       device: { id: "dev-asking" },
       stale: true,
     });

@@ -2,15 +2,15 @@
 // the step to turn it on. The personal-data pointer and `core:device_run`
 // give the same words. Concept: docs/design/connections.md.
 
-import type { DeviceConnectionState } from "../devices/report.js";
-
 export type ConnectStepTarget =
   | {
       /** The connection's capability, the kind `connect_service` takes for it. */
       kind: string;
       title: string;
       device: { name: string | null };
-      state: DeviceConnectionState;
+      state: "working" | "off" | "broken";
+      /** `off` may also mean that the device's system does not allow it. */
+      orNotAllowed?: boolean;
     }
   | { state: "not_connected"; kind?: string; device?: { id: string } };
 
@@ -32,7 +32,7 @@ export function connectStep(target: ConnectStepTarget, before?: string): string 
   const on = target.device.name ? `${target.title} on ${target.device.name}` : target.title;
   if (target.state === "off") {
     return (
-      `Live access to ${on} is off. ${then("offer")} to turn it on: show the card with ` +
+      `Live access to ${on} is off${target.orNotAllowed ? ": it is switched off there, or the device's system does not allow it" : ""}. ${then("offer")} to turn it on: show the card with ` +
       `connect_service and kind "${target.kind}" when connect_service lists it, otherwise ` +
       "ask the guardian to turn on Live access in the Rome app on their device."
     );

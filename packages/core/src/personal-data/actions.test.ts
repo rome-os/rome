@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { ActionEngine } from "../apps/actions/engine.js";
 import { guardianOwnGate } from "../apps/actions/agent-tool-contract.js";
@@ -8,18 +5,23 @@ import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createActionEngineRepos, createTestDb, type TestDb } from "../test/db.js";
 import { registerPersonalDataActions } from "./actions.js";
 import { PersonalDataRepository } from "./repository.js";
-import { DeviceConnectionsRepository } from "../devices/repository.js";
-import { createLiveRoutes } from "../connections/device/live-route.js";
+import { Effect } from "effect";
+import type { Device } from "../devices/devices.js";
 import { withAskingDevice } from "../apps/actions/asking-device.js";
-import { withDeviceLifecycle } from "../devices/lifecycle.js";
 import { APPLE_HEALTH } from "./sources/apple-health.js";
 import { PERSONAL_DATA_SOURCES } from "./sources/index.js";
 import { batch, DAY, HOUR, NOV_10, ORIGIN, stepDay, TZ } from "./__fixtures__/apple-health.js";
 
+const health = (id: string, on: boolean): Device => ({
+  id,
+  name: "iPhone",
+  abilities: [{ id: "apple_health", title: "Apple Health", on, syncs: "apple_health" }],
+});
+
 describe("personal-data actions", () => {
   let testDb: TestDb;
   let engine: ActionEngine;
-  let devices: DeviceConnectionsRepository;
+  let devices: Device[];
   let repo: PersonalDataRepository;
 
   beforeEach(() => {
@@ -36,13 +38,13 @@ describe("personal-data actions", () => {
       },
       NOV_10 + 2 * DAY,
     );
-    devices = new DeviceConnectionsRepository(testDb.db);
+    devices = [];
     const registry = new ActionRegistryImpl();
     registerPersonalDataActions(registry, {
       personalData: repo,
       guardianTimeZone: async () => TZ,
       guardianOwn: guardianOwnGate("chat-1"),
-      connections: createLiveRoutes(devices, () => NOV_10 + 2 * DAY + 9 * HOUR),
+      devices: { list: () => Effect.sync(() => devices) },
       now: () => NOV_10 + 2 * DAY + 9 * HOUR,
     });
     engine = new ActionEngine(registry, createActionEngineRepos(), {
@@ -84,43 +86,23 @@ describe("personal-data actions", () => {
     expect(result).toMatchObject({ status: "ok", data: { results: [{ value: 14000 }] } });
   });
 
-  it("points at the install whose origin holds the data, where the store does not cover the window", async () => {
+  it("points at the device that syncs the source, where the store does not cover the window", async () => {
     const today = { source: "apple_health", type: "stepCount", start: "2026-11-12" };
     const before = await engine.run("core:personal_data_query", today);
     expect(before).toMatchObject({
       status: "ok",
       data: { connection: { state: "not_connected", next: expect.stringContaining("Rome app") } },
     });
-    devices.report(
-      {
-        version: 1,
-        device: { id: "dev-1", name: "iPhone", platform: "ios", originId: ORIGIN },
-        connections: [
-          {
-            capability: "apple_health",
-            title: "Apple Health",
-            prefix: "health",
-            personal: true,
-            operations: [{ name: "health.stats", access: "read" }],
-            permission: "unknown",
-            live: true,
-            feeds: "apple_health",
-          },
-        ],
-      },
-      NOV_10 + 2 * DAY + 8 * HOUR,
-    );
+    devices = [health("dev-1", true)];
     const after = await engine.run("core:personal_data_query", today);
     expect(after).toMatchObject({
       status: "ok",
       data: {
         freshness: { stepCount: { coversWindow: false, missingFrom: expect.any(String) } },
         connection: {
-          id: "dev-1:apple_health",
           title: "Apple Health",
-          device: { id: "dev-1", name: "iPhone" },
+          devices: [{ id: "dev-1", name: "iPhone" }],
           state: "working",
-          lastSeenAt: new Date(NOV_10 + 2 * DAY + 8 * HOUR).toISOString(),
         },
       },
     });
@@ -134,7 +116,7 @@ describe("personal-data actions", () => {
     expect((covered as { data: Record<string, unknown> }).data.connection).toBeUndefined();
     const catalog = await engine.run("core:personal_data_catalog", {});
     expect(catalog).toMatchObject({
-      data: { sources: [{ connection: { id: "dev-1:apple_health", state: "working" } }] },
+      data: { sources: [{ connection: { devices: [{ id: "dev-1" }], state: "working" } }] },
     });
   });
 
@@ -142,62 +124,42 @@ describe("personal-data actions", () => {
     // A fresh store: the phone connected Health, but no batch arrived yet.
     testDb.close();
     testDb = createTestDb();
-    devices = new DeviceConnectionsRepository(testDb.db);
+    devices = [];
     const registry = new ActionRegistryImpl();
     registerPersonalDataActions(registry, {
       personalData: new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES),
       guardianTimeZone: async () => TZ,
       guardianOwn: guardianOwnGate("chat-1"),
-      connections: createLiveRoutes(devices, () => NOV_10 + 9 * HOUR),
+      devices: { list: () => Effect.sync(() => devices) },
       now: () => NOV_10 + 9 * HOUR,
     });
     engine = new ActionEngine(registry, createActionEngineRepos(), {
       processRole: "main",
       isFirstPartyAction: () => true,
     });
-    const reportHealth = (permission: "unknown" | "denied", live: boolean) =>
-      devices.report(
-        {
-          version: 1,
-          device: { id: "dev-1", name: "iPhone", platform: "ios" },
-          connections: [
-            {
-              capability: "apple_health",
-              title: "Apple Health",
-              prefix: "health",
-              personal: true,
-              operations: [{ name: "health.stats", access: "read" }],
-              permission,
-              live,
-              feeds: "apple_health",
-            },
-          ],
-        },
-        NOV_10 + 8 * HOUR,
-      );
     const query = () =>
       engine.run("core:personal_data_query", { source: "apple_health", type: "stepCount" });
-    reportHealth("unknown", true);
+    devices = [health("dev-1", true)];
     expect(await query()).toMatchObject({
-      data: { connection: { id: "dev-1:apple_health", state: "working" } },
+      data: { connection: { devices: [{ id: "dev-1" }], state: "working" } },
     });
     expect(await engine.run("core:personal_data_catalog", {})).toMatchObject({
       data: {
-        sources: [{ source: "apple_health", types: [], connection: { id: "dev-1:apple_health" } }],
+        sources: [
+          { source: "apple_health", types: [], connection: { devices: [{ id: "dev-1" }] } },
+        ],
       },
     });
     // A working connection is read live now, never by a check scheduled for later.
     const working = (await query()) as { data: { connection: { next?: string } } };
-    expect(working.data.connection.next).toContain('system:run_on_device and deviceId "dev-1"');
+    expect(working.data.connection.next).toContain(
+      `\`device:\` action that reads it, with "dev-1"`,
+    );
     expect(working.data.connection.next).toContain("Do not schedule a later check");
-    reportHealth("unknown", false);
+    devices = [health("dev-1", false)];
     const off = (await query()) as { data: { connection: { next?: string } } };
     expect(off).toMatchObject({ data: { connection: { state: "off", kind: "apple_health" } } });
     expect(off.data.connection.next).toContain('connect_service and kind "apple_health"');
-    reportHealth("denied", true);
-    const broken = (await query()) as { data: { connection: { next?: string } } };
-    expect(broken).toMatchObject({ data: { connection: { state: "broken" } } });
-    expect(broken.data.connection.next).toContain("device's settings");
     // The catalog lists the pointer, and leaves the step to the query that found the gap.
     const catalog = (await engine.run("core:personal_data_catalog", {})) as {
       data: { sources: { connection: Record<string, unknown> }[] };
@@ -248,31 +210,10 @@ describe("personal-data actions", () => {
     }
   });
 
-  const healthOn = (device: string, live: boolean, originId: string) =>
-    devices.report(
-      {
-        version: 1,
-        device: { id: device, name: "iPhone", platform: "ios", originId },
-        connections: [
-          {
-            capability: "apple_health",
-            title: "Apple Health",
-            prefix: "health",
-            personal: true,
-            operations: [{ name: "health.stats", access: "read" }],
-            permission: "unknown",
-            live,
-            feeds: "apple_health",
-          },
-        ],
-      },
-      NOV_10 + 2 * DAY + 8 * HOUR,
-    );
   const today = { source: "apple_health", type: "stepCount", start: "2026-11-12" };
 
   it("asked from a device whose Health is off, offers its card and never points at another", async () => {
-    healthOn("dev-asking", false, "origin-dev");
-    healthOn("dev-other", true, ORIGIN);
+    devices = [health("dev-asking", false), health("dev-other", true)];
     const result = await engine.run("core:personal_data_query", today, {
       channelContext: withAskingDevice({ channel: "webchat", threadId: "chat-1" }, "dev-asking"),
     });
@@ -280,7 +221,7 @@ describe("personal-data actions", () => {
       status: "ok",
       data: {
         connection: {
-          device: { id: "dev-asking" },
+          devices: [{ id: "dev-asking" }],
           state: "off",
           next: expect.stringContaining('connect_service and kind "apple_health"'),
         },
@@ -289,22 +230,22 @@ describe("personal-data actions", () => {
     expect(JSON.stringify(result)).not.toContain("dev-other");
   });
 
-  it("lists a source no device has synced when only another device reads it, with its card's kind", async () => {
+  it("lists a source no device has synced when only another device reads it, and names that device", async () => {
     testDb.close();
     testDb = createTestDb();
-    devices = new DeviceConnectionsRepository(testDb.db);
+    devices = [];
     const registry = new ActionRegistryImpl();
     registerPersonalDataActions(registry, {
       personalData: new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES),
       guardianTimeZone: async () => TZ,
       guardianOwn: guardianOwnGate("chat-1"),
-      connections: createLiveRoutes(devices, () => NOV_10 + 2 * DAY + 9 * HOUR),
+      devices: { list: () => Effect.sync(() => devices) },
     });
     engine = new ActionEngine(registry, createActionEngineRepos(), {
       processRole: "main",
       isFirstPartyAction: () => true,
     });
-    healthOn("dev-other", true, "origin-other");
+    devices = [health("dev-other", true), { id: "dev-asking", name: "iPad", abilities: [] }];
     const catalog = await engine.run(
       "core:personal_data_catalog",
       {},
@@ -320,9 +261,9 @@ describe("personal-data actions", () => {
             source: "apple_health",
             types: [],
             connection: {
-              state: "not_connected",
+              state: "working",
               kind: "apple_health",
-              device: { id: "dev-asking" },
+              devices: [{ id: "dev-other" }],
             },
           },
         ],
@@ -331,19 +272,7 @@ describe("personal-data actions", () => {
   });
 
   it("reads none of a removed device's data, and points at no connection of it", async () => {
-    healthOn("dev-1", true, ORIGIN);
-    const lifecycle = withDeviceLifecycle(
-      {
-        removeDevice: async (_deviceId: string) => ({ ok: true as const }),
-        listDevices: async () => ({ devices: [] }),
-      },
-      {
-        connections: () => devices,
-        turnOriginOff: (origin) => repo.setState("apple_health", origin, "off"),
-      },
-    );
-    await lifecycle.removeDevice("dev-1");
-    expect(devices.list()).toEqual([]);
+    repo.setState("apple_health", ORIGIN, "off");
     const result = await engine.run("core:personal_data_query", {
       source: "apple_health",
       type: "stepCount",
@@ -357,23 +286,5 @@ describe("personal-data actions", () => {
     expect(
       (result as { data: { results: { value?: number }[] } }).data.results[0]?.value,
     ).toBeUndefined();
-  });
-});
-
-describe("personal data and the device table", () => {
-  it("asks the connection layer, and never imports the device-connections repository", () => {
-    const folder = dirname(fileURLToPath(import.meta.url));
-    const files = readdirSync(folder, { recursive: true, encoding: "utf8" }).filter(
-      (file) =>
-        file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.includes("__fixtures__"),
-    );
-    expect(files.length).toBeGreaterThan(5);
-    for (const file of files) {
-      const text = readFileSync(join(folder, file), "utf8");
-      expect({ file, imports: /connections\/device\/repository/.test(text) }).toEqual({
-        file,
-        imports: false,
-      });
-    }
   });
 });

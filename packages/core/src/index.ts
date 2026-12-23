@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
@@ -298,6 +299,7 @@ import { routineCreationService } from "./routines/create.js";
 import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
+import type { Devices } from "./devices/devices.js";
 import { createDevices } from "./devices/index.js";
 import { DeviceConnectionsRepository } from "./devices/repository.js";
 import { registerMailActions } from "./connections/mail-search.js";
@@ -345,10 +347,9 @@ import { COMPOSIO_SERVICES, ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
-import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./devices/lifecycle.js";
 import { connectableKinds } from "./connections/connect-card.js";
-import { deviceKinds, deviceKindState } from "./device-abilities/connect-card.js";
+import { describedDevices } from "./device-abilities/described-devices.js";
 import { PERSONAL_DATA_SOURCES } from "./personal-data/sources/index.js";
 import { ConciergeService, GUARDIAN_LANGUAGE_SETTING_KEY } from "./concierge/service.js";
 import { chatsTaskChatMessages } from "./concierge/task-chat.js";
@@ -724,10 +725,26 @@ async function main() {
   // A device removed from the account through this Rome loses its connection
   // rows; an origin the removal leaves with no install is turned off.
   const nodeDevices = withDeviceLifecycle(createNodeDevicesService(), {
-    connections: () => deviceConnectionsRepo,
+    connections: () => ({
+      removeDevice: (id) => {
+        const removed = deviceConnectionsRepo.removeDevice(id);
+        described.readAgain();
+        return removed;
+      },
+    }),
     turnOriginOff,
   });
-  const devices = createDevices({ db, turnOffSyncedData: turnOriginOff });
+  const deviceModule = createDevices({ db, turnOffSyncedData: turnOriginOff });
+  const described = describedDevices(deviceModule, (error) =>
+    log.warn("Could not read the devices for connect_service", { error: String(error) }),
+  );
+  const readDescribedAgain = Effect.sync(described.readAgain);
+  const devices: Devices = {
+    ...deviceModule,
+    remove: (device) => Effect.tap(deviceModule.remove(device), () => readDescribedAgain),
+    receiveReport: (report) =>
+      Effect.tap(deviceModule.receiveReport(report), () => readDescribedAgain),
+  };
   const provisionNodeCaller = createNodeCallerProvisioner();
 
   // App keys: guardian-entered values go live in process.env before any app
@@ -810,9 +827,6 @@ async function main() {
   const routinesRepo = new RoutinesRepository(db);
   const personalDataRepo = new PersonalDataRepository(db, PERSONAL_DATA_SOURCES);
   const deviceConnectionsRepo = new DeviceConnectionsRepository(db);
-  // Which device connection answers a live read for a turn: one choice for
-  // device_run, the personal-data pointer and the connect card.
-  const deviceLiveRoutes = createLiveRoutes(deviceConnectionsRepo);
   const routineRunsRepo = new RoutineRunsRepository(db);
   // Runs before the action engine, routine engine, and ingress below exist, so
   // every `running` row it ends belongs to the stopped process.
@@ -1902,12 +1916,11 @@ async function main() {
           const owner = ownerKey ?? GUARDIAN_OWNER;
           return { tzid: await ownerTimezone(owner), floating: owner === GUARDIAN_OWNER };
         },
-        deviceKinds: () => deviceKinds(deviceConnectionsRepo.list()),
+        devices: { described: described.current, now: () => Effect.runPromise(devices.list()) },
         guardianLanguage: async () => {
           const stored = await settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
           return typeof stored === "string" ? stored : null;
         },
-        deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
         connected: (kind) =>
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
         kindState: (kind) => {
@@ -2344,7 +2357,7 @@ async function main() {
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
     guardianTimeZone: () => resolveGuardianTimezone(settingsRepo),
-    connections: deviceLiveRoutes,
+    devices,
     guardianOwn,
   });
   registerDeviceActions(actionRegistry, {
@@ -3580,6 +3593,7 @@ async function main() {
       personalData: personalDataRepo,
       devices,
       deviceConnections: deviceConnectionsRepo,
+      deviceReported: described.readAgain,
       concierge,
       connectOrigins,
       ...(connectionIntros ? { connectionIntros } : {}),

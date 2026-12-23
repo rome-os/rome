@@ -196,6 +196,9 @@ export interface ApiDeps {
   devices: Devices;
   /** What each of the guardian's devices lets Agents reach live. */
   deviceConnections: DeviceConnectionsRepository;
+  /** Called after a report is stored in `deviceConnections`. One that goes
+   *  through `devices` needs no call. */
+  deviceReported?: () => void;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */
