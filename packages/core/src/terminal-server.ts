@@ -52,6 +52,18 @@ interface TerminalSession {
 
 const sessions = new Set<TerminalSession>();
 
+// Best effort: a folder left behind costs nothing, but a throw here would
+// reach the process-wide uncaughtException handler, which exits Rome.
+function removeEmptyCwd(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (err) {
+    log.warn("could not remove the login folder", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 function cleanup(session: TerminalSession) {
   sessions.delete(session);
   clearTimeout(session.timer);
@@ -70,7 +82,7 @@ function cleanup(session: TerminalSession) {
     session.ws.close();
   }
   if (session.emptyCwd !== undefined) {
-    rmSync(session.emptyCwd, { recursive: true, force: true });
+    removeEmptyCwd(session.emptyCwd);
     session.emptyCwd = undefined;
   }
 }
@@ -142,7 +154,7 @@ export function attachTerminalServer(
         env: process.env as Record<string, string>,
       });
     } catch (err) {
-      if (emptyCwd !== undefined) rmSync(emptyCwd, { recursive: true, force: true });
+      if (emptyCwd !== undefined) removeEmptyCwd(emptyCwd);
       log.error("failed to spawn PTY", {
         preset,
         error: err instanceof Error ? err.message : String(err),
