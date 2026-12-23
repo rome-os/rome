@@ -37,7 +37,11 @@ export class Mailbox {
   readonly usage = new GmailUsage();
   #closed = false;
 
-  constructor(readonly token: string) {}
+  constructor(
+    readonly token: string,
+    /** The account's address, which an approval card shows as the sender. */
+    readonly address?: unknown,
+  ) {}
 
   /** Nothing more is sent once this ran. A send already on its way finishes. */
   readonly close = Effect.sync(() => {

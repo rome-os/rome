@@ -27,7 +27,9 @@ export const gmailMessageSchema = z
       .optional(),
   })
   .strict()
-  .refine((input) => input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) <= 50);
+  .refine((input) => input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) <= 50, {
+    error: "more than 50 recipients across to, cc and bcc. Nothing was sent",
+  });
 export type GmailMessage = z.infer<typeof gmailMessageSchema>;
 
 function foldedBase64(bytes: Buffer): string {

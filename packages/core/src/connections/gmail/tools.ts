@@ -131,6 +131,10 @@ function sendCard(args: Record<string, unknown>, account: string) {
   };
 }
 
+/** Google writes one mailbox either way in some countries. */
+const sameAddress = (address: string) =>
+  address.toLowerCase().replace(/@googlemail\.com$/, "@gmail.com");
+
 const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailMessage) {
   // No answer here leaves nothing unknown: the message has not gone yet.
   const profile = yield* mailbox
@@ -146,6 +150,11 @@ const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailM
   if (profile.status !== 200 || typeof from !== "string")
     return toolError(
       `Gmail did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
+    );
+  // The guardian approved the address on the card, and Google can rename an account.
+  if (sameAddress(from) !== sameAddress(String(mailbox.address ?? "")))
+    return toolError(
+      `Gmail now sends from ${from}, not from the approved ${mailbox.address ?? "account"}. ${NOTHING_SENT} Ask the guardian to reconnect Gmail in Settings → Connections, then request fresh approval.`,
     );
   const files = yield* Effect.forEach(input.attachments ?? [], approvedBytes);
   const { path, ...request } = sendRequest(from, input, files);

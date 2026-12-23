@@ -120,6 +120,24 @@ describe("Gmail tools", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("sends nothing when Gmail's address is no longer the one on the card", async () => {
+    await connect();
+    fetch.mockImplementation(async () => Response.json({ emailAddress: "renamed@example.com" }));
+    const error = errorOf(await account.approved("send", message));
+    expect(error).toContain("renamed@example.com");
+    expect(error).toContain("Nothing was sent.");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says which limit a message is over, and that nothing was sent", async () => {
+    await connect();
+    const to = Array(50).fill("a@example.org");
+    const error = errorOf(await account.approved("send", { ...message, to, cc: to }));
+    expect(error).toContain("more than 50 recipients");
+    expect(error).toContain("Nothing was sent");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("gives an upload the time it takes before a worker stops waiting", async () => {
     await connect();
     // The profile read may take 30 seconds and the upload 150.

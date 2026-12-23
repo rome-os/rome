@@ -1,4 +1,4 @@
-import type { ServiceCase } from "../connectors/test-services.js";
+import type { ServiceCase } from "../../test/connector-services.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 
 const address = (which: string) => `${which}@example.com`;

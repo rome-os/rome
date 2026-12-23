@@ -10,7 +10,7 @@ import { gmailMessageSchema } from "./message.js";
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
 const digest = createHash("sha256").update(bytes).digest("hex");
-const FROM = "me@example.org";
+const FROM = "guardian@example.com";
 const download = { messageId: "m1", partId: "1.2" };
 const message = {
   to: ["you@example.org"],

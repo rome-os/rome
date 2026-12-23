@@ -21,6 +21,7 @@ const filename = z
       name !== ".." &&
       Buffer.byteLength(name) <= 255 &&
       !/\p{Cs}/u.test(name),
+    { error: "is not a file name that can be sent. Nothing was sent" },
   );
 
 export const gmailAttachments = z
@@ -31,14 +32,16 @@ export const gmailAttachments = z
         .string()
         .max(4096)
         .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u)
-        .refine(isAbsolute),
+        .refine(isAbsolute, { error: "must be an absolute path. Nothing was sent" }),
       size: z.int().min(0).max(MAX_BYTES),
       sha256: z.string().regex(/^[a-f0-9]{64}$/),
     }),
   )
   .min(1)
   .max(10)
-  .refine((files) => files.reduce((sum, file) => sum + file.size, 0) <= MAX_BYTES);
+  .refine((files) => files.reduce((sum, file) => sum + file.size, 0) <= MAX_BYTES, {
+    error: "the files are over 10 MiB together. Nothing was sent",
+  });
 
 /** A file to send was refused, is gone, or is not what the guardian approved. */
 export class AttachmentChanged extends Data.TaggedError("AttachmentChanged")<{
@@ -69,7 +72,8 @@ export const approvedBytes = (
         if (bytesRead !== size || sha256(bytes) !== file.sha256) throw new Error("other bytes");
         return bytes;
       }),
-    ({ handle }) => Effect.promise(() => handle.close()),
+    // The bytes are read and checked by now, so a file that will not close costs nothing.
+    ({ handle }) => Effect.ignore(Effect.tryPromise(() => handle.close())),
   ).pipe(Effect.mapError((cause) => new AttachmentChanged({ cause })));
 
 export const gmailDownloadSchema = z.strictObject({
