@@ -292,6 +292,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
         label: "Shopify",
         connectionKind: "shopify",
         reviveProfile: ({ login }: typeof profile) => ({ handle: login }),
+        serviceId: "shopify",
         service: { tools: () => [tool, send] },
       }),
     } as unknown as ConnectionRegistry),

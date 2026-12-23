@@ -54,6 +54,7 @@ export const outlookKind: OAuthKind = {
     avatarUrl: undefined,
   })),
   complete: withAddress,
+  serviceId: "outlook",
   service: outlook,
   address: OUTLOOK_ADDRESS,
   oldCalls: {

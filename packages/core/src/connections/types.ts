@@ -533,6 +533,10 @@ export type ConnectionDescriptor = KindDeclaration &
         /** The outside service the kind connects, for a kind whose accounts have
          *  tools. It says how to connect and renew, so the kind has no `auth`. */
         service: Service;
+        /** The service's id, which leads the name of each of its tools: `gmail`.
+         *  Never changes, as routines store it. Two kinds that reach one service
+         *  have the same one, as GitHub's do. */
+        serviceId: string;
         /** Where that service is reached, or how the stored profile says it. */
         address: string | ((profile: ProfileRecord) => string);
         auth?: undefined;
@@ -542,6 +546,7 @@ export type ConnectionDescriptor = KindDeclaration &
          *  (docs/design/connections.md). Read it through `signInOf`. */
         auth: AuthScheme;
         service?: undefined;
+        serviceId?: undefined;
         address?: undefined;
       }
   );

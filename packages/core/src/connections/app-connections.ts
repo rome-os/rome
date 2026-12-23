@@ -17,7 +17,6 @@ import type { AppConnectionsContextFactory } from "../apps/app-connections-port.
 import type { GrantValue } from "./grant.js";
 import type { ToolFailure } from "./built-in-tool.js";
 import { NotRun, type RomeConnectors } from "./connectors/connectors.js";
-import { serviceIdOf } from "./signed-in-accounts.js";
 import type { ConnectionRegistry } from "./registry.js";
 import { NoAnswer, type ToolResult } from "./service.js";
 import type { Connection, OperationDescriptor, ProfileDisplay } from "./types.js";
@@ -468,7 +467,7 @@ export function appAccessibleOperations(
       ...tool,
       // On this path an app names a tool with its service, as `feishu.document.read`.
       // It goes with the path, in milestone 5 of rome-os/rome#4034.
-      name: `${serviceIdOf(descriptor)}.${tool.name}`,
+      name: `${descriptor.serviceId}.${tool.name}`,
       description,
       appAccess: rome?.appAccess,
     })) ?? [];

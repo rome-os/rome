@@ -82,6 +82,7 @@ export const shopifyKind: OAuthKind = {
     },
   },
   asksFirst: askStore,
+  serviceId: "shopify",
   service: shopify,
   // A record without its store has no address, and the service says to reconnect.
   address: ({ login }) => (typeof login === "string" ? `https://${login}` : ""),

@@ -36,6 +36,7 @@ export const gmailKind: OAuthKind = {
     email: profile.email,
     avatarUrl: profile.avatarUrl,
   })),
+  serviceId: "gmail",
   service: gmail,
   address: "https://gmail.googleapis.com",
   oldCalls: {

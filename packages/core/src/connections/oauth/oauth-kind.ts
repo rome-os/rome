@@ -19,6 +19,7 @@ export interface OAuthKind {
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
+  serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
   /** The service its accounts' tools are of. */
   service(signIn: Pick<Service, "connect" | "renew">): Service;
   /** Where it is reached (`ConnectionDescriptor.address`). */

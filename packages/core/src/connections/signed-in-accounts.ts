@@ -11,19 +11,6 @@ const log = createLogger("connectors");
 
 const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descriptor.connectionKind;
 
-/** A service's id from its label, in an app id's grammar, which action names
- *  already follow. What a label says in brackets is how it is connected:
- *  "GitHub (by repository)". */
-const idOf = (label: string): string =>
-  label
-    .replace(/\s*\(.*\)$/, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^[^a-z]+|-+$/g, "");
-
-/** The id of the service that connections of a kind reach. */
-export const serviceIdOf = (descriptor: ConnectionDescriptor): string => idOf(labelOf(descriptor));
-
 /** The account as a person reads it, or its service where it has no name. */
 function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): string {
   try {
@@ -53,13 +40,12 @@ export function signedInAccounts(
         const descriptor = registry.getDescriptor(connection.connectionKind);
         if (!descriptor?.service || connection.state() === null) return [];
         const { profile } = connection;
-        const label = labelOf(descriptor);
         return [
           {
             connectionId: connection.id,
             kind: connection.connectionKind,
-            service: idOf(label),
-            label,
+            service: descriptor.serviceId,
+            label: labelOf(descriptor),
             account: accountOf(descriptor, profile),
             scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
             tools: descriptor.service.tools(),
@@ -71,8 +57,7 @@ export function signedInAccounts(
       registry.registeredKinds().flatMap((kind) => {
         const descriptor = registry.getDescriptor(kind);
         if (!descriptor?.service) return [];
-        const label = labelOf(descriptor);
-        return [{ id: idOf(label), label, kind }];
+        return [{ id: descriptor.serviceId, label: labelOf(descriptor), kind }];
       }),
   };
 }
