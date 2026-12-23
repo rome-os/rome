@@ -73,6 +73,11 @@ import UIKit
         short.begin(at: down) { true }
         await waitUntil { short.target != nil }
         #expect(short.end(at: down.addingTimeInterval(0.01)) == .tap)
+        let swiped = HoldPress(delay: .milliseconds(50))
+        swiped.begin(at: down) { true }
+        await waitUntil { swiped.target != nil }
+        swiped.move(to: CGSize(width: 60, height: 10))
+        #expect(swiped.end(at: down.addingTimeInterval(0.01)) == .hold(.cancel))
         // The stop tap has no hold, however long it stays.
         let stop = HoldPress(delay: .milliseconds(1))
         stop.begin(at: down)

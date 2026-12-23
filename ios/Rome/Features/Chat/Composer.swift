@@ -413,8 +413,12 @@ struct Composer: View {
 
     private func stopAndSend(needsWords: Bool) {
         tapDictated = false
+        // A draft restored while the last words arrive may bring photos the
+        // guardian has not seen: the message then waits in the field.
+        let photos = attachments?.images.map(\.id)
         voice.stopAndSend(needsWords: needsWords) {
-            guard !(attachments?.isPreparing ?? false),
+            guard attachments?.images.map(\.id) == photos,
+                  !(attachments?.isPreparing ?? false),
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)

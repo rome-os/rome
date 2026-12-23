@@ -104,10 +104,10 @@ final class HoldPress {
         if stayed { startHold() }
         switch phase {
         case .up, .dropped: return nil
-        case .down:
-            let slidOff = hold != nil && ReleaseTarget.reached(by: motion.travel, from: .send) != .send
+        case .held where stayed: return .hold(target ?? .send)
+        case .down, .held:
+            let slidOff = hold != nil && hypot(motion.travel.width, motion.travel.height) > 52
             return slidOff ? .hold(.cancel) : .tap
-        case .held: return stayed ? .hold(target ?? .send) : .tap
         }
     }
 
