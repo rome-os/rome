@@ -239,9 +239,14 @@ describe("computer actions over binary frames", () => {
       { id: "commands_and_files", title: "Commands and files", on: true },
     ]);
     const { tools } = result.abilities[0];
-    expect(tools.map(({ name }) => name)).toEqual(
+    // Files travel by the transfer protocol, so they are no actions.
+    expect(tools.filter(({ bytes }) => !bytes).map(({ name }) => name)).toEqual(
       result.actions.filter((action) => action !== "system.info"),
     );
+    expect(tools.flatMap(({ name, bytes }) => (bytes ? [[name, bytes]] : []))).toEqual([
+      ["fs.read", { by: "copy", direction: "pull", path: "path" }],
+      ["fs.write", { by: "copy", direction: "push", file: "file", path: "path" }],
+    ]);
     for (const tool of tools)
       expect(tool).toMatchObject({
         description: expect.stringMatching(/./),

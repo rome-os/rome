@@ -112,9 +112,22 @@ need no update. App windows are on when the `computer_use` capability has the st
 `on`. A Mac app from before version 1.1.273 gives the same action names other
 arguments, so it gets no app window tools until it is updated.
 
-The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
-`fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents
-use the `rome-node` command. The chat's device folders, and the state and start of
+Bytes never pass through a call's arguments or an answer's text. They are files on
+Rome's disk, and the description of a tool says how they travel:
+
+- `fs.read` and `fs.write` copy one file of any size, as `rome-node cp` does, with
+  the same checks of size and SHA-256. No computer names them as actions: an older one has them
+  when `system.info` reports `transferVersion: 1`.
+- `computer.refresh` and `computer.act` go as binary frames, and the PNG that
+  `screenshot: true` asks for is the answer's body.
+
+A file that comes back is in a new folder under the system's temporary folder, which
+only Rome's user can open. The result names it in a `resource_link` block, and agents
+get its path in `files`. Rome does not delete it. A copy has no time limit while bytes
+move, but an app stops waiting for it after an hour. One that loses the computer has an unknown outcome, because the file can be in
+place before the last message is lost.
+
+The chat's device folders, and the state and start of
 the service in Settings, use the client of Rome Node beside `Devices`.
 
 ## Device status in Settings

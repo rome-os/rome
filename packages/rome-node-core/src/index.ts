@@ -43,6 +43,7 @@ export {
   abilitiesOf,
   COMPUTER_ABILITIES,
   type ComputerAbility,
+  type ComputerBytes,
   type ComputerTool,
   type DescribedAbility,
 } from "./computer-abilities.js";

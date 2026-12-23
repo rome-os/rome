@@ -6,7 +6,7 @@ import { FilterChipGroup } from "@rome-os/ui/filter-chip-group";
 import { IconButton } from "@rome-os/ui/icon-button";
 import { Input } from "@rome-os/ui/input";
 import { List, ListRow } from "@rome-os/ui/list-row";
-import { PageActions, PageHeader, PageHeaderNav, PageHeading, PageTitle } from "@rome-os/ui/page";
+import { PageActions, PageHeader, PageHeading, PageTitle } from "@rome-os/ui/page";
 import { Sheet, SheetDescription, SheetTitle } from "@rome-os/ui/sheet";
 import { Search, X } from "lucide-react";
 import {
@@ -103,7 +103,6 @@ export interface NodeActivityViewProps {
   title?: string;
   /** Replaces the platform and status line under the title. */
   subtitle?: string;
-  nav?: ReactNode;
   /** The header's "…" menu. */
   actions?: ReactNode;
   /** A line or alert under the header, such as a lost connection. */
@@ -147,7 +146,6 @@ export function NodeActivityView({
   device,
   title,
   subtitle,
-  nav,
   actions,
   notice,
   hideActivity,
@@ -223,7 +221,6 @@ export function NodeActivityView({
   return (
     <div ref={frame} className="flex min-w-0 flex-col gap-6">
       <PageHeader>
-        {nav && <PageHeaderNav>{nav}</PageHeaderNav>}
         <div className="flex min-w-0 items-center gap-3">
           <DeviceIcon platform={device.platform} status={device.status} className="size-10" />
           <PageHeading className="min-w-0">

@@ -70,8 +70,13 @@ struct ChatScreen: View {
         // out, under the other sections.
         .holdsTaskLinks(visible ? workspace.taskLinks(forChat: store.sessionId) : nil)
         .providerFailurePrompts(store, workspace: workspace)
-        // Whether the chat follows the default, read each time it opens.
-        .task(id: "\(store.sessionId)|\(visible)") { if visible { await store.readChatSession() } }
+        // The chat's model and the ones to pick, read each time it opens.
+        .task(id: "\(store.sessionId)|\(visible)") {
+            guard visible else { return }
+            async let options: Void = workspace.modelOptions.refresh()
+            await store.readChatSession()
+            await options
+        }
         // Also when the main chat's store is replaced by the one with its own id.
         .onChange(of: "\(store.sessionId)|\(visible)", initial: true) {
             store.onScreen = visible
@@ -101,7 +106,7 @@ struct ChatScreen: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     CommentChips(store: store)
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
@@ -172,19 +177,12 @@ struct ChatScreen: View {
         case .ready:
             if BlankChatPage.shows(loaded: store.readOnce, empty: store.rowsEmpty) {
                 // The blank page a new topic chat has, with the main chat's headline.
-                VStack(alignment: .leading, spacing: 0) {
-                    BlankChatGreeting(headline: BlankChatCopy.mainHeadline, name: workspace.accountLabel)
-                    // A pinned chat always says so, an empty one too: its
-                    // last row, as the transcript would have it.
-                    if let hint = PinnedHintLine.footer(store) {
-                        hint
-                    }
-                }
+                BlankChatGreeting(headline: BlankChatCopy.mainHeadline, name: workspace.accountLabel)
                 .readableColumn()
                 .contentShape(Rectangle())
                 .onTapGesture { composerFocused = false }
             } else {
-                TranscriptList(store: store, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, footer: PinnedHintLine.footer(store), latestRequest: workspace.latestRequest) { row, previous in
+                TranscriptList(store: store, showsBackToBottom: false, scrollState: transcriptScroll, composerFocused: composerFocused, latestRequest: workspace.latestRequest) { row, previous in
                     ConciergeListRow(row: row, info: store.info(for: row), store: store, tasks: workspace.taskChats, top: TranscriptSpacing.top(row, after: previous), tinted: store.tinted != nil && row.ownMessageId == store.tinted)
                 }
                 .overlay(alignment: .top) { if store.threadFocus == nil { UnreadPillButton(store: store) } }
@@ -818,7 +816,7 @@ struct ChatHeaderButtons: View {
     let title: String
     let tasks: TaskListStore?
     let onAgent: (AgentTab?) -> Void
-    /// The chat's Settings: its working folders and instructions, and a topic chat's name.
+    /// The chat's Settings: its working folders, and a topic chat's name.
     var onSettings: (() -> Void)? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil

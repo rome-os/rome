@@ -117,7 +117,7 @@
   },
   "deviceConnect": {
     "title": "Connect {{title}}",
-    "onDevice": "Connect {{title}} on {{device}}: open the Rome app there and turn it on under Settings › Connections. Then go back to the chat and say it's done.",
+    "onDevice": "On {{device}}, open Rome and let it use {{title}}. Then go back to the chat and say it's done.",
     "connected": "{{title}} is connected on {{device}}. Go back to the chat and say it's done.",
     "yourDevice": "your device",
     "retry": "Try again",
@@ -1314,7 +1314,6 @@
     "tagline": "Svmmvs · Civitatis"
   },
   "devices": {
-    "title": "Devices",
     "loadFailed": "Failed to load devices",
     "connectionLabel": "Rome connection",
     "connection": {

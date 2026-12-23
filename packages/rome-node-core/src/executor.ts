@@ -217,6 +217,7 @@ export function createExecutor(
   const info = async (): Promise<ActionResponse> => {
     const { capability, actions: windowActions, usage } = await computer.info();
     const actions = [...(canExecute ? Object.keys(handlers) : ["system.info"]), ...windowActions];
+    const files = canExecute ? { transferVersion: TRANSFER_VERSION } : {};
     return {
       type: "response",
       ok: true,
@@ -226,10 +227,10 @@ export function createExecutor(
           platform() === "darwin" ? "macos" : platform() === "win32" ? "windows" : platform(),
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
         actions,
-        abilities: abilitiesOf({ actions, capabilities: [capability] }),
+        abilities: abilitiesOf({ actions, ...files, capabilities: [capability] }),
         ...(windowActions.length ? { usage } : {}),
         frameVersion: 1,
-        ...(canExecute ? { transferVersion: TRANSFER_VERSION } : {}),
+        ...files,
         capabilities: [capability],
         audit: await audit.status(),
       },

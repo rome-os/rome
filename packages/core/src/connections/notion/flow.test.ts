@@ -27,6 +27,7 @@ import { hashArgs } from "../../apps/actions/replay.js";
 import { ConnectionActions } from "../connection-actions.js";
 import { RomeConnections } from "../connection-layer/connections.js";
 import { heldConnections } from "../held-connections.js";
+import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 const CALL = "notion:call";
 const WRITE = "notion:write";
@@ -153,11 +154,15 @@ async function connectedRome() {
     repository: new DrizzleConnectionsRepository(db),
   });
   registry.register(
-    makeOAuthProviderDescriptor("notion", {
-      beginRedirect: async () => "https://cloud.test/authorize",
-      redeem: async () => ({ credential: credential("unused", "unused") }),
-      refresh: refreshThroughCloud,
-    }),
+    makeOAuthProviderDescriptor(
+      "notion",
+      {
+        beginRedirect: async () => "https://cloud.test/authorize",
+        redeem: async () => ({ credential: credential("unused", "unused") }),
+        refresh: refreshThroughCloud,
+      },
+      NO_POSTED_EVENTS,
+    ),
   );
   const connection = await registry.connect("notion");
   notion.validTokens.add("ntn_first");

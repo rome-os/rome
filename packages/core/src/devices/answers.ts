@@ -5,12 +5,33 @@
 
 import { abilitiesOf, COMPUTER_ABILITIES } from "@rome-os/node-core";
 import { z } from "zod";
-import type { DeviceReport } from "./devices.js";
-import type { ReportedAbility } from "./reports.js";
+import type { KnownReport, ReportedAbility } from "./reports.js";
 
 const words = { title: z.string().min(1), summary: z.string().optional() };
 
-/** What a computer says of itself. Later versions may add fields. */
+const bytes = z.union([
+  z.object({
+    by: z.literal("copy"),
+    direction: z.literal("push"),
+    file: z.string(),
+    path: z.string(),
+  }),
+  z.object({ by: z.literal("copy"), direction: z.literal("pull"), path: z.string() }),
+  z.object({ by: z.literal("frame"), type: z.string().regex(/^[a-z]+\/[\w.+-]+$/) }),
+]);
+
+const toolSchema = z.object({
+  // Part of an action's name, and of the name of a file it answers with.
+  name: z.string().regex(/^[\w.-]+$/),
+  description: z.string(),
+  readOnly: z.boolean(),
+  inputSchema: z.record(z.string(), z.unknown()),
+  bytes: bytes.optional(),
+});
+
+/** What a computer says of itself. Later versions may add fields. A tool that
+ *  Rome cannot read, as one whose bytes travel in a later way, is left out: sent
+ *  as a plain call it would fail. */
 const described = z
   .array(
     z.object({
@@ -20,12 +41,10 @@ const described = z
       labels: z.record(z.string(), z.object(words)).optional(),
       icon: z.string().optional(),
       syncs: z.string().optional(),
-      tools: z.array(
-        z.object({
-          name: z.string().min(1),
-          description: z.string(),
-          readOnly: z.boolean(),
-          inputSchema: z.record(z.string(), z.unknown()),
+      tools: z.array(z.unknown()).transform((tools) =>
+        tools.flatMap((tool) => {
+          const read = toolSchema.safeParse(tool);
+          return read.success ? [read.data] : [];
         }),
       ),
     }),
@@ -36,6 +55,8 @@ const answerSchema = z.object({
   /** Absent for a version that names its actions only. */
   abilities: described.optional().catch(undefined),
   actions: z.array(z.string()),
+  /** The version of the file transfers it has. One whose switch is off says none. */
+  transferVersion: z.number().optional().catch(undefined),
   /** What needs more than the computer's switch, such as a permission of its system. */
   capabilities: z
     .array(z.object({ id: z.string(), state: z.string(), sessionApi: z.number().optional() }))
@@ -49,7 +70,7 @@ export function reportOfAnswer(
   device: string,
   info: unknown,
   before: readonly ReportedAbility[],
-): DeviceReport | undefined {
+): KnownReport | undefined {
   const answer = answerSchema.safeParse(info);
   if (!answer.success) return undefined;
   const now: readonly ReportedAbility[] = answer.data.abilities ?? abilitiesOf(answer.data);

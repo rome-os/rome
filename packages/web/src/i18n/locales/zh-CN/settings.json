@@ -117,7 +117,7 @@
   },
   "deviceConnect": {
     "title": "连接 {{title}}",
-    "onDevice": "请在{{device}}上连接 {{title}}：打开那台设备上的 Rome App，在“设置 › 连接”里打开它。然后回到聊天，告诉 Agent 已连接。",
+    "onDevice": "请在{{device}}上打开 Rome，允许它使用 {{title}}。然后回到聊天，告诉 Agent 已连接。",
     "connected": "{{title}} 已在{{device}}上连接。回到聊天，告诉 Agent 已连接。",
     "yourDevice": "你的设备",
     "retry": "重试",
@@ -1314,7 +1314,6 @@
     "tagline": "Svmmvs · Civitatis"
   },
   "devices": {
-    "title": "设备",
     "loadFailed": "设备加载失败",
     "connectionLabel": "Rome 连接",
     "connection": {
