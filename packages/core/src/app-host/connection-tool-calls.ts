@@ -15,7 +15,7 @@ import {
   type Connectors,
   LONGEST_CALL_MS,
   registerAccountToolCall,
-} from "../connections/connectors/connectors.js";
+} from "../connections/connectors/old-connectors.js";
 import { GMAIL_SEND_ACTION } from "../connections/gmail/actions.js";
 import { GMAIL_UPLOAD_TIMEOUT_MS } from "../connections/gmail/attachments.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";

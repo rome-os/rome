@@ -2,7 +2,7 @@ import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../errors.js";
-import { actionResultOf } from "../connectors/connectors.js";
+import { actionResultOf } from "../connectors/old-connectors.js";
 import { acting } from "../test-fixtures.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 

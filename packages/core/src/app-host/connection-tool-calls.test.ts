@@ -31,13 +31,13 @@ import {
   NOTION_WRITE_ACTION,
 } from "../connections/notion/actions.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import { signedInAccounts } from "../connections/signed-in-accounts.js";
+import { signedInAccounts } from "../connections/old-signed-in-accounts.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
 import {
   ACCOUNT_TOOL_ACTION,
   Connectors,
   registerAccountToolCall,
-} from "../connections/connectors/connectors.js";
+} from "../connections/connectors/old-connectors.js";
 import { toolData } from "../connections/built-in-tool.js";
 import {
   connectionToolWorkerCalls,

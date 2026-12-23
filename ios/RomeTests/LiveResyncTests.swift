@@ -428,9 +428,14 @@ private final class TopicSocket: @unchecked Sendable {
     }
 
     private func receive(_ connection: NWConnection) {
-        connection.receiveMessage { [weak self] data, _, _, error in
+        connection.receiveMessage { [weak self] data, context, _, error in
             guard let self, error == nil, let data else { return }
-            lock.withLock { messages.append(String(decoding: data, as: UTF8.self)) }
+            // Only text frames are the client's. A test that a busy runner
+            // holds past 25 s also gets the socket's keep-alive ping here.
+            let frame = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if frame?.opcode == .text {
+                lock.withLock { messages.append(String(decoding: data, as: UTF8.self)) }
+            }
             receive(connection)
         }
     }

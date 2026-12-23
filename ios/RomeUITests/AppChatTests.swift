@@ -20,10 +20,15 @@ final class AppChatTests: XCTestCase {
         // Open from the left edge, clear of system banners that can intercept
         // the header tap on a fresh simulator.
         let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
         let apps = app.buttons["Apps"].firstMatch
-        XCTAssertTrue(waitHittable(apps), "the drawer never opened")
+        // Only the way in here, which DrawerEdgeTests checks, so it tries again
+        // when a busy runner loses the swipe.
+        for _ in 0..<3 {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+            if app.waitToTap(apps) { break }
+        }
+        XCTAssertTrue(app.canTap(apps), "the drawer never opened")
         apps.tap()
         let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Habit tracker'")).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 15))
@@ -45,7 +50,7 @@ final class AppChatTests: XCTestCase {
 
         // Back: the app, with its chat button, as it was.
         back.tap()
-        XCTAssertTrue(waitHittable(chatButton), "Back never returned to the app")
+        XCTAssertTrue(app.waitToTap(chatButton), "Back never returned to the app")
         keep("back-to-app")
 
         // Listed now, it opens again at once; a swipe from the edge goes back.
@@ -54,7 +59,7 @@ final class AppChatTests: XCTestCase {
         let window = app.windows.firstMatch
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-        XCTAssertTrue(waitHittable(chatButton), "the edge swipe never returned to the app")
+        XCTAssertTrue(app.waitToTap(chatButton), "the edge swipe never returned to the app")
     }
 
     /// A tap on an app chat's avatar opens its app: from the chat pushed
@@ -71,14 +76,14 @@ final class AppChatTests: XCTestCase {
         guard let fromPushed = identity(app, timeout: 15) else { return XCTFail("the pushed app chat has no avatar") }
         keep("app-chat-pushed")
         fromPushed.tap()
-        XCTAssertTrue(waitHittable(chatButton), "the avatar never returned to the app")
+        XCTAssertTrue(app.waitToTap(chatButton), "the avatar never returned to the app")
 
         // From the drawer: the chat in front, then its app over it.
-        guard let close = app.buttons.matching(identifier: "Close").allElementsBoundByIndex.first(where: { $0.isHittable }) else { return XCTFail("the app sheet has no Close") }
+        guard let close = app.buttons.matching(identifier: "Close").allElementsBoundByIndex.first(where: { app.canTap($0) }) else { return XCTFail("the app sheet has no Close") }
         close.tap()
         let drawerMenu = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
-            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
-        XCTAssertTrue(waitHittable(drawerMenu))
+            .first { app.canTap($0) && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
+        XCTAssertTrue(app.waitToTap(drawerMenu))
         drawerMenu.tap()
         let row = app.buttons.matching(identifier: "topic-chat").matching(NSPredicate(format: "label BEGINSWITH 'Habit tracker'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the app main chat is not in the drawer")
@@ -86,7 +91,7 @@ final class AppChatTests: XCTestCase {
         guard let fromDrawer = identity(app, timeout: 15) else { return XCTFail("the app chat from the drawer has no avatar") }
         keep("app-chat-from-drawer")
         fromDrawer.tap()
-        XCTAssertTrue(waitHittable(chatButton), "the avatar never opened the app")
+        XCTAssertTrue(app.waitToTap(chatButton), "the avatar never opened the app")
         keep("app-over-chat")
 
         // The app's chat button closes the sheet onto the same chat, nothing pushed.
@@ -100,7 +105,7 @@ final class AppChatTests: XCTestCase {
     private func identity(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElement? {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
-            if let found = app.descendants(matching: .any).matching(identifier: "chat-identity").allElementsBoundByIndex.first(where: { $0.isHittable }) { return found }
+            if let found = app.descendants(matching: .any).matching(identifier: "chat-identity").allElementsBoundByIndex.first(where: { app.canTap($0) }) { return found }
             Thread.sleep(forTimeInterval: 0.2)
         } while Date() < deadline
         return nil
@@ -111,20 +116,10 @@ final class AppChatTests: XCTestCase {
     private func backButton(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElement? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if let back = app.buttons.matching(identifier: "Back").allElementsBoundByIndex.first(where: { $0.isHittable }) { return back }
+            if let back = app.buttons.matching(identifier: "Back").allElementsBoundByIndex.first(where: { app.canTap($0) }) { return back }
             Thread.sleep(forTimeInterval: 0.2)
         }
         return nil
-    }
-
-    @MainActor
-    private func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if element.exists && element.isHittable { return true }
-            Thread.sleep(forTimeInterval: 0.2)
-        }
-        return false
     }
 
     @MainActor
