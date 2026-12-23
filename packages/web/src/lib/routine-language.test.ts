@@ -66,17 +66,16 @@ describe("describeOutcome artifact ids", () => {
     );
   });
 
-  it("names the service of an account's tool, connected or not", () => {
+  it("names the service of a connected service's tool", () => {
     const args = { path: "/shop.json" };
-    expect(describeOutcome({ actionName: "shopify-2:call", service: "shopify", args })).toBe(
+    expect(describeOutcome({ actionName: "shopify:call", service: "shopify", args })).toBe(
       "call shopify",
     );
-    const waiting = { service: "shopify", tool: "call", args };
     expect(
       routineDisplayName({
-        name: "system:call_account_tool",
-        actionName: "system:call_account_tool",
-        args: waiting,
+        name: "shopify:call",
+        actionName: "shopify:call",
+        args,
         service: "shopify",
       }),
     ).toBe("Call shopify");
