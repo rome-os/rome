@@ -63,8 +63,8 @@ export interface Connector {
 export const accountToolCallSchema = z.strictObject({
   /** The platform, such as `github`, whichever kind of connection reaches it. */
   service: z.string().min(1),
-  /** The platform's own id for the account the caller means. Absent, the one
-   *  account that is connected. */
+  /** The account the caller means: the platform's own id for it, or the address
+   *  it is shown by. Absent, the one account that is connected. */
   account: z.string().optional(),
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
@@ -73,7 +73,7 @@ type AccountToolCall = z.infer<typeof accountToolCallSchema>;
 
 export interface ConnectorsDeps {
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">;
-  names: Pick<ConnectorNames, "all">;
+  names: Pick<ConnectorNames, "all" | "platformOf">;
   /** Spends an approval on one exact call. False when it covers no such call or is spent. */
   claimApproval(approvalId: string, action: string, argsHash: string): Promise<boolean>;
   /** Whether the agent tool `connect_service` connects accounts of the kind. */
@@ -112,6 +112,10 @@ const named = (
  *  an action's name keeps for its prefix. */
 const actionNameOf = ({ prefix }: Connector, { name }: Pick<ServiceTool, "name">) =>
   `${prefix}:${name.replaceAll(":", "_")}`;
+
+/** The tools that are actions. One that only apps call is no action: agents and
+ *  routines never see it, and the App SDK reaches it through `callTool`. */
+const actedOn = ({ tools }: Connector) => tools.filter((tool) => !tool.rome?.appAccess);
 
 /** What the service and the account of a connection are called. */
 function identityOf(descriptor: ConnectionDescriptor, profile: ProfileRecord) {
@@ -220,15 +224,18 @@ export class Connectors implements ActionSource {
   /** The connector of a connection with tools an agent may call. */
   ofAgents(connectionId: string): Connector | undefined {
     const connector = this.of(connectionId);
-    return connector?.tools.some((tool) => !tool.rome?.appAccess) ? connector : undefined;
+    return connector && actedOn(connector).length > 0 ? connector : undefined;
   }
 
-  /** The accounts of a platform a caller may mean: the one with `accountId`, or
-   *  every one. */
-  meant(platform: string, accountId?: string): Connector[] {
+  /** The accounts of a platform a caller may mean: the one that `account` names by
+   *  its id or its address, or every one. */
+  meant(platform: string, account?: string): Connector[] {
     return this.accounts().filter(
       (each) =>
-        each.platform === platform && (accountId === undefined || each.accountId === accountId),
+        each.platform === platform &&
+        (account === undefined ||
+          each.accountId === account ||
+          each.account.toLowerCase() === account.toLowerCase()),
     );
   }
 
@@ -238,13 +245,53 @@ export class Connectors implements ActionSource {
 
   list(): Action[] {
     return this.accounts().flatMap((connector) =>
-      connector.tools.map((tool) => this.#actionOf(connector, tool)),
+      actedOn(connector).map((tool) => this.#actionOf(connector, tool)),
     );
   }
 
   get(name: string): Action | undefined {
     const found = this.#find(name);
-    return found && this.#actionOf(found.connector, found.tool);
+    return found ? this.#actionOf(found.connector, found.tool) : this.#disconnected(name);
+  }
+
+  /** What stands for the tools of an account that is no longer connected, for a
+   *  routine or an app that still names one. No agent is offered it: it has no
+   *  `inputSchema`. */
+  #disconnected(name: string): Action | undefined {
+    const [prefix] = name.split(":");
+    if (this.accounts().some((each) => each.prefix === prefix)) return undefined;
+    const platform = this.deps.names.platformOf(prefix);
+    if (!platform) return undefined;
+    return {
+      config: {
+        name,
+        type: "system",
+        description: "A tool of an account that is not connected.",
+        complexity: "simple",
+        speed: "fast",
+        reliability: "high",
+        sideEffects: "write",
+      },
+      execute: async () =>
+        failure(
+          this.#notConnected(platform, `The account that ${prefix} stands for was disconnected.`),
+        ),
+    };
+  }
+
+  /** Says that no account of `platform` is connected, and what connects one. */
+  #notConnected(platform: string, detail?: string): string {
+    const kind = this.#kindOf(platform);
+    const service = this.#labelOf(kind) ?? platform;
+    return connectionRequiredError(
+      codeOf(service, "not_connected"),
+      { kind, service, state: "not_connected", connect: this.#connects(kind) },
+      detail,
+    );
+  }
+
+  #labelOf(kind: string): string | undefined {
+    return this.deps.registry.getDescriptor(kind)?.label;
   }
 
   /** The connector whose tool action `name` is. */
@@ -259,7 +306,7 @@ export class Connectors implements ActionSource {
 
   #find(name: string) {
     for (const connector of this.accounts()) {
-      const tool = connector.tools.find((each) => actionNameOf(connector, each) === name);
+      const tool = actedOn(connector).find((each) => actionNameOf(connector, each) === name);
       if (tool) return { connector, tool };
     }
     return undefined;
@@ -269,17 +316,8 @@ export class Connectors implements ActionSource {
    *  service it needs and not the account's prefix. */
   async callOf({ service, account, tool: name, args }: AccountToolCall): Promise<ActionResult> {
     const connected = this.meant(service);
-    const kind = this.#kindOf(service);
-    const label = this.deps.registry.getDescriptor(kind)?.label ?? service;
-    if (connected.length === 0)
-      return failure(
-        connectionRequiredError(codeOf(label, "not_connected"), {
-          kind,
-          service: label,
-          state: "not_connected",
-          connect: this.#connects(kind),
-        }),
-      );
+    if (connected.length === 0) return failure(this.#notConnected(service));
+    const label = this.#labelOf(this.#kindOf(service)) ?? service;
     const meant = this.meant(service, account);
     if (meant.length === 0)
       return failure(
@@ -292,7 +330,7 @@ export class Connectors implements ActionSource {
           .join(", ")}.`,
       );
     const [connector] = meant;
-    const tool = connector.tools.find((each) => each.name === name);
+    const tool = actedOn(connector).find((each) => each.name === name);
     if (!tool) return failure(`${label} has no tool "${name}".`);
     // Its approval names the action the guardian saw, which is the account's own.
     if (tool.rome?.approval)
@@ -319,7 +357,7 @@ export class Connectors implements ActionSource {
   }
 
   #actionOf(connector: Connector, tool: ServiceTool): Action {
-    const { approval, secretArgs, appAccess } = tool.rome ?? {};
+    const { approval, secretArgs } = tool.rome ?? {};
     const config: ActionConfig & SecretArgsConfig = {
       name: actionNameOf(connector, tool),
       type: "system",
@@ -329,8 +367,6 @@ export class Connectors implements ActionSource {
       speed: "moderate",
       reliability: "high",
       sideEffects: tool.annotations?.readOnlyHint ? "read-only" : "write",
-      // Only apps call it, through the App SDK.
-      ...(appAccess ? { visibility: "explicit" as const } : {}),
       ...(approval ? { requiresApproval: true } : {}),
       ...(secretArgs ? { secretArgs } : {}),
     };
@@ -462,7 +498,7 @@ export function registerAccountToolCall(
     name: ACCOUNT_TOOL_ACTION,
     type: "system",
     description:
-      "Call a tool of the one connected account of a service, for code that knows the service and not the account. service is its platform, such as github, and account the platform's own id for the account, when you know it. A tool that needs approval is refused: call the account's own action.",
+      "Call a tool of the one connected account of a service, for code that knows the service and not the account. service is its platform, such as github, and account the platform's own id or the address of the account, when you know it. A tool that needs approval is refused: call the account's own action.",
     complexity: "simple",
     speed: "moderate",
     reliability: "high",

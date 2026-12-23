@@ -627,10 +627,7 @@ export class ActionEngine {
     actionEventObserver?: ActionInvocationObserver,
     onRootAccepted?: () => void,
   ): Promise<ActionResult> {
-    const action = this.registry.get(name) ?? (await this.findAction?.(name));
-    if (!action) {
-      throw new ActionNotFoundError(name);
-    }
+    const action = await this.actionNamed(name);
     const runContext = withCurrentHookInvocationContext(context);
 
     const inheritedObserver = observer ?? actionExecutionContext.getStore()?.runtimeObserver;
@@ -657,15 +654,18 @@ export class ActionEngine {
     );
   }
 
+  private async actionNamed(name: string): Promise<Action> {
+    const action = this.registry.get(name) ?? (await this.findAction?.(name));
+    if (!action) throw new ActionNotFoundError(name);
+    return action;
+  }
+
   async dispatch(
     name: string,
     args: Record<string, unknown>,
     context?: ActionRunContext,
   ): Promise<ActionDispatchReceipt> {
-    const action = this.registry.get(name);
-    if (!action) {
-      throw new ActionNotFoundError(name);
-    }
+    const action = await this.actionNamed(name);
     const store = replayContext.getStore();
     if (store?.coordinationRoot) {
       throw new Error(
