@@ -3255,7 +3255,8 @@ async function main() {
   // A grant from before grants named their account learns it now, so the next
   // connect of that account is refused.
   await recordGrantAccounts(connectionRegistry);
-  // Routines saved under a tool's old global name move to the service's own tool.
+  // Routines saved under a tool's old global name move to the service's own tool,
+  // once Rome can tell the account they are for.
   const recalledRoutines = await routinesRepo.deprecatedRewriteCalls((name, args) =>
     currentCallOf(signedIn, (kind) => connectionRegistry.getDescriptor(kind)?.oldCalls, name, args),
   );

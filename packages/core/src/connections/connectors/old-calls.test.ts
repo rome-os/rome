@@ -1,14 +1,19 @@
 import { expect, it } from "@rstest/core";
 import type { SignedInAccount } from "./connectors.js";
-import { currentCallOf, DISCONNECTED_ACCOUNT } from "./old-calls.js";
+import { currentCallOf } from "./old-calls.js";
 
-const accounts = {
-  all: () => [{ connectionId: "c1", account: "ann@x.com" } as SignedInAccount],
-  services: () => [{ id: "mail", label: "Mail", kind: "google" }],
-};
-const current = (saved: Record<string, unknown>, name = "core:mail_send") =>
+const connected = (connectionId: string, account: string) =>
+  ({ connectionId, account, service: "mail" }) as SignedInAccount;
+const ann = connected("c1", "ann@x.com");
+const bob = connected("c2", "bob@x.com");
+
+const current = (
+  saved: Record<string, unknown>,
+  all: SignedInAccount[] = [ann, bob],
+  name = "core:mail_send",
+) =>
   currentCallOf(
-    accounts,
+    { all: () => all, services: () => [{ id: "mail", label: "Mail", kind: "google" }] },
     () => ({
       "core:mail_send": ({ from, connectionId, ...args }) => ({
         tool: "send",
@@ -21,16 +26,20 @@ const current = (saved: Record<string, unknown>, name = "core:mail_send") =>
     saved,
   );
 
+const args = { to: "cy@x.com" };
+const now = (account: string) => ({ actionName: "mail:send", account, args });
+
 it("carries an old call to the account or the connection it names", () => {
-  const args = { to: "bob@x.com" };
-  const now = { actionName: "mail:send", args };
-  expect(current({ ...args, connectionId: "c1" })).toEqual({ ...now, account: "ann@x.com" });
-  expect(current({ ...args, from: "zoe@x.com" })).toEqual({ ...now, account: "zoe@x.com" });
-  expect(current(args)).toEqual({ ...now, account: undefined });
-  // The connection is gone, so the call must not run on another account.
-  expect(current({ ...args, connectionId: "c9" })).toEqual({
-    ...now,
-    account: DISCONNECTED_ACCOUNT,
-  });
-  expect(current(args, "system:send_message")).toBeUndefined();
+  expect(current({ ...args, from: "zoe@x.com" })).toEqual(now("zoe@x.com"));
+  expect(current({ ...args, connectionId: "c2" })).toEqual(now("bob@x.com"));
+  expect(current(args, [ann])).toEqual(now("ann@x.com"));
+});
+
+it("leaves a call as it is when Rome cannot tell its account", () => {
+  // The connection is gone, whoever else is connected.
+  expect(current({ ...args, connectionId: "c9" }, [ann])).toBeUndefined();
+  expect(current({ ...args, connectionId: "c9", from: "ann@x.com" }, [ann])).toBeUndefined();
+  expect(current(args)).toBeUndefined();
+  expect(current(args, [])).toBeUndefined();
+  expect(current(args, [ann], "system:send_message")).toBeUndefined();
 });

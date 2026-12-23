@@ -4,7 +4,7 @@
 
 import { afterEach, expect, it } from "@rstest/core";
 import { Effect } from "effect";
-import { hashArgs } from "../apps/actions/replay.js";
+import { hashArgs, type JournalEntry } from "../apps/actions/replay.js";
 import type { PreviewPayload } from "../apps/actions/types.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { createRoutine } from "../routines/create.js";
@@ -158,6 +158,48 @@ it("asks for approval on a card that names the account, and runs on that account
     error: expect.stringContaining("Nothing was sent."),
   });
   expect(calls).toHaveLength(1);
+});
+
+it("the card says which account it runs on, also when its text says that name", async () => {
+  const { approve, accounts } = await bank();
+  const card = { title: "Send", summary: "To ann" };
+  accounts[0].tools = [
+    { ...send, rome: { approval: { untouched: "Nothing was sent.", card: () => card } } },
+  ];
+  const { payload } = await approve({ account: "77" }, "ann");
+  expect(payload.preview).toMatchObject({ fields: [{ label: "Account", value: "ann" }] });
+});
+
+it("an approval that waited through the upgrade does not run again what came before it", async () => {
+  const { calls, run } = await bank();
+  // Two calls of one app action, the second of which asks, as a Rome from before
+  // calls named their account recorded them.
+  const earlier = { id: "1" };
+  const row = (sequence: number, over: Partial<JournalEntry>): JournalEntry => ({
+    sequence,
+    actionName: "bank:read",
+    argsHash: hashArgs(earlier),
+    args: earlier,
+    result: { status: "ok", data: "done before" },
+    status: "completed",
+    ...over,
+  });
+  rome.actionRegistry.register({
+    config: {
+      name: "parent",
+      type: "system",
+      description: "",
+      complexity: "simple",
+      speed: "fast",
+      reliability: "high",
+      sideEffects: "write",
+    },
+    execute: () => run("bank:read", earlier, "ann"),
+  });
+  expect(await rome.actionEngine.run("parent", {}, { replayJournal: [row(0, {})] })).toMatchObject({
+    data: "done before",
+  });
+  expect(calls).toEqual([]);
 });
 
 it("an approval given for one account does not run on another", async () => {

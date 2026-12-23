@@ -16,7 +16,6 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Settings2,
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -27,7 +26,6 @@ import { z } from "zod";
 import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import {
   DropdownMenu,
@@ -501,7 +499,6 @@ function ConciergeTopicEntry({
       });
     },
   });
-  const [settingsOpen, setSettingsOpen] = useState(false);
   // `choice` stops the follows and open tasks of a delete or an archive, and
   // moves an unarchived chat's follows back.
   const retire = async (how: "archive" | "unarchive" | "delete", choice = false) => {
@@ -526,6 +523,8 @@ function ConciergeTopicEntry({
     onUnarchive: (moveBack) => void retire("unarchive", moveBack),
   });
   const clock = useRowClock();
+  // A chat that stays and keeps its name offers only its pin, and only to its owner.
+  const hasMenu = !((chat.appMain || connection) && chat.owner);
   return (
     <div
       className="group/topic relative mb-[var(--row-gap)] flex items-center"
@@ -617,80 +616,75 @@ function ConciergeTopicEntry({
         active={active}
         className="right-[calc(0.25rem+var(--control-h-sm))]"
       />
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton
-            size="sm"
-            label={t("recentChats.topicChatActions", { name: nameWithOwner })}
-            icon={<Ellipsis aria-hidden />}
-            // Filled with the row's own fill, so it hides the name under it.
-            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
-          />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="bottom"
-          align="end"
-          className="min-w-[180px]"
-          {...rename.menuContentProps}
-        >
-          {chat.archived || chat.owner ? null : (
-            <DropdownMenuItem onSelect={() => void togglePin()}>
-              {pinned ? (
-                <PinOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              ) : (
-                <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              )}
-              {pinned ? t("recentChats.unpin") : t("recentChats.pin")}
-            </DropdownMenuItem>
-          )}
-          {pinned ? (
-            <>
-              <DropdownMenuItem disabled={firstPin} onSelect={() => void move("up")}>
-                <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {t("recentChats.moveUp")}
+      {hasMenu ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton
+              size="sm"
+              label={t("recentChats.topicChatActions", { name: nameWithOwner })}
+              icon={<Ellipsis aria-hidden />}
+              // Filled with the row's own fill, so it hides the name under it.
+              className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            side="bottom"
+            align="end"
+            className="min-w-[180px]"
+            {...rename.menuContentProps}
+          >
+            {chat.archived || chat.owner ? null : (
+              <DropdownMenuItem onSelect={() => void togglePin()}>
+                {pinned ? (
+                  <PinOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                ) : (
+                  <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                )}
+                {pinned ? t("recentChats.unpin") : t("recentChats.pin")}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={lastPin} onSelect={() => void move("down")}>
-                <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {t("recentChats.moveDown")}
-              </DropdownMenuItem>
-            </>
-          ) : null}
-          {/* An app main chat keeps its app's name, a chat on a connection its
+            )}
+            {pinned ? (
+              <>
+                <DropdownMenuItem disabled={firstPin} onSelect={() => void move("up")}>
+                  <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  {t("recentChats.moveUp")}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={lastPin} onSelect={() => void move("down")}>
+                  <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  {t("recentChats.moveDown")}
+                </DropdownMenuItem>
+              </>
+            ) : null}
+            {/* An app main chat keeps its app's name, a chat on a connection its
               platform's, and an archived one its own until it is unarchived. */}
-          {chat.archived || chat.appMain || connection ? null : (
-            <DropdownMenuItem onSelect={() => rename.start(chat.id, ownName)}>
-              <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.rename")}
-            </DropdownMenuItem>
-          )}
-          {/* An archived topic chat's settings change once it is unarchived. */}
-          {chat.archived ? null : (
-            <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-              <Settings2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.topicSettings")}
-            </DropdownMenuItem>
-          )}
-          {/* An app main chat stays, as the main chat does, and a chat on a
+            {chat.archived || chat.appMain || connection ? null : (
+              <DropdownMenuItem onSelect={() => rename.start(chat.id, ownName)}>
+                <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("recentChats.rename")}
+              </DropdownMenuItem>
+            )}
+            {/* An app main chat stays, as the main chat does, and a chat on a
               connection stays while its platform has it. */}
-          {chat.appMain || connection ? null : chat.archived ? (
-            <DropdownMenuItem onSelect={() => void archiving.unarchive()}>
-              <ArchiveRestore className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.unarchive")}
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onSelect={() => void archiving.archive()}>
-              <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.archive")}
-            </DropdownMenuItem>
-          )}
-          {chat.appMain || connection ? null : (
-            <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
-              <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t("recentChats.delete")}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            {chat.appMain || connection ? null : chat.archived ? (
+              <DropdownMenuItem onSelect={() => void archiving.unarchive()}>
+                <ArchiveRestore className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("recentChats.unarchive")}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onSelect={() => void archiving.archive()}>
+                <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("recentChats.archive")}
+              </DropdownMenuItem>
+            )}
+            {chat.appMain || connection ? null : (
+              <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("recentChats.delete")}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
       {rename.editingId === null ? null : (
         // Over the name, from where it starts to the row's end, the menu button included.
         <input
@@ -700,16 +694,6 @@ function ConciergeTopicEntry({
           className="absolute right-1 left-[calc(var(--row-link-px)+1rem+var(--row-icon-gap)-0.25rem)] z-10 h-[var(--control-h-sm)] rounded-4 border border-foreground/20 bg-background px-1 text-ui text-foreground outline-none outline-1 outline-offset-0 outline-transparent focus-visible:outline-solid focus-visible:outline-ring/50"
         />
       )}
-      <ChatSettingsDialog
-        open={settingsOpen}
-        chatId={chat.id}
-        {...(chat.appMain ? { appName: nameWithOwner } : {})}
-        {...(connection ? { connectionPlatform: connection.platform ?? "" } : {})}
-        onClose={() => {
-          setSettingsOpen(false);
-          onChanged();
-        }}
-      />
       <TopicChatDeleteDialog
         open={confirmDelete}
         chatId={chat.id}
