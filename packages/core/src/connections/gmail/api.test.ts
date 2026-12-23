@@ -76,7 +76,7 @@ describe("Gmail API boundary", () => {
       actor()
         .operations()
         .map((operation) => operation.name),
-    ).toEqual(["read", "download", "send", "watch"]);
+    ).toEqual(["read", "download", "send"]);
     expect(
       actor()
         .operations()
@@ -154,14 +154,10 @@ describe("Gmail API boundary", () => {
       )
       .mockResolvedValueOnce(Response.json({ historyId: "4321", expiration: "1765900000000" }));
     rs.stubGlobal("fetch", fetch);
-    const result = await actor().invoke({
-      operation: "watch",
-      input: {
-        gatewayUrl: "https://google.gateway.test",
-        instanceToken: "instance-jwt",
-        depositUrl: "https://relay.test/h/mailbox.signature",
-        depositSecret: "s".repeat(64),
-      },
+    const result = await actor().watch!.start({
+      gatewayUrl: "https://google.gateway.test",
+      instanceToken: "instance-jwt",
+      deposit: { url: "https://relay.test/h/mailbox.signature", secret: "s".repeat(64) },
     });
     expect(result).toEqual({
       ok: true,
@@ -172,7 +168,7 @@ describe("Gmail API boundary", () => {
     });
     const [gatewayUrl, gateway] = fetch.mock.calls[0];
     expect(String(gatewayUrl)).toBe("https://google.gateway.test/v1/watch");
-    expect(gateway.headers.Authorization).toBe("Bearer instance-jwt");
+    expect(gateway.headers.get("Authorization")).toBe("Bearer instance-jwt");
     expect(JSON.parse(gateway.body)).toEqual({
       depositUrl: "https://relay.test/h/mailbox.signature",
       depositSecret: "s".repeat(64),
@@ -200,9 +196,8 @@ describe("Gmail API boundary", () => {
     const input = {
       gatewayUrl: "https://google.gateway.test",
       instanceToken: "instance-jwt",
-      dryRun: true,
     };
-    await expect(actor().invoke({ operation: "watch", input })).resolves.toEqual({
+    await expect(actor().watch!.start(input)).resolves.toEqual({
       ok: true,
       emailAddress: "mei@example.com",
       topicName: "projects/p/topics/gmail",
@@ -211,7 +206,7 @@ describe("Gmail API boundary", () => {
       userToken: "test-token",
       dryRun: true,
     });
-    await expect(actor().invoke({ operation: "watch", input })).resolves.toEqual({
+    await expect(actor().watch!.start(input)).resolves.toEqual({
       ok: false,
       status: 503,
       body: { error: "gateway_unconfigured" },
@@ -227,14 +222,10 @@ describe("Gmail API boundary", () => {
       )
       .mockResolvedValueOnce(Response.json({ error: { code: 403 } }, { status: 403 }));
     rs.stubGlobal("fetch", fetch);
-    const result = await actor().invoke({
-      operation: "watch",
-      input: {
-        gatewayUrl: "https://google.gateway.test",
-        instanceToken: "instance-jwt",
-        depositUrl: "https://relay.test/h/mailbox.signature",
-        depositSecret: "s".repeat(64),
-      },
+    const result = await actor().watch!.start({
+      gatewayUrl: "https://google.gateway.test",
+      instanceToken: "instance-jwt",
+      deposit: { url: "https://relay.test/h/mailbox.signature", secret: "s".repeat(64) },
     });
     expect(result).toMatchObject({
       ok: false,

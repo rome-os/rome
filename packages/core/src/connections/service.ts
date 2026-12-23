@@ -3,6 +3,7 @@
 
 import { Data, type Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
+import type { MailWatcher } from "./mail-watch.js";
 import type { Puller } from "./pull.js";
 import type { SetupFn } from "./setup/types.js";
 import type { ConnectionId, Credential, OperationDescriptor, ProfileRecord } from "./types.js";
@@ -17,6 +18,9 @@ export interface Service {
   disconnect?(account: AccountRecord, credential: Credential): Effect.Effect<void, NotTakenBack>;
   /** What an account can do. Answered also while it needs a new sign-in. */
   tools(account: AccountRecord): readonly ServiceTool[];
+  /** Whether Rome may read an account's mail for its own copy, known also while
+   *  it needs a new sign-in. Goes with `AccountSession.pull`. */
+  readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
   /** What can happen in an account. */
   readonly events: readonly ServiceEventType[];
   /** Opens an account with the credential it uses until it is closed. */
@@ -32,6 +36,9 @@ export interface AccountSession {
   /** Reads the account's mail for Rome's own copy. Only Gmail and Outlook have
    *  it, and milestone 3 replaces it with events. */
   readonly pull?: Puller;
+  /** Has the service announce the account's new mail, and reads what is new.
+   *  Goes with `pull`. */
+  readonly watch?: MailWatcher;
   readonly close: Effect.Effect<void>;
 }
 
