@@ -26,9 +26,9 @@ afterEach(() => {
 });
 
 const call = (args: Record<string, unknown>) => {
-  const { credential, profile } = discordAppCase.account("first");
+  const { credential } = discordAppCase.account("first");
   const { service } = discordAppCase.descriptor();
-  return service!.open({ connectionId: "c1", profile }, credential).callTool("call", args);
+  return service!.open({ address: "https://discord.romeos.io", credential }).callTool("call", args);
 };
 const MESSAGES = "/channels/444444444444444444/messages";
 

@@ -28,7 +28,7 @@ import {
 } from "./adapter.js";
 import { discordAppService } from "./api.js";
 import { DiscordAppCredentialRefused } from "./errors.js";
-import type { DiscordAppCloud } from "./worker.js";
+import { DISCORD_WORKER_ORIGIN, type DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
 
@@ -171,11 +171,12 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     // An official app offers no chat rules: every chat runs at the defaults.
     chatRules: { offers: [] },
     grant: "bot",
+    address: DISCORD_WORKER_ORIGIN,
     service: discordAppService(
       {
         connect: makeDiscordAppSetup(deps),
         // Access comes through the setup only. A refused token needs the setup again.
-        renew: guardianOnly,
+        renew: ({ credential }) => guardianOnly(credential),
         // Every binding of this instance goes at the Worker, and the bot leaves
         // servers no other Rome uses.
         disconnect: () =>

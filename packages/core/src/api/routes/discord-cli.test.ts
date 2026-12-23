@@ -377,9 +377,9 @@ describe("Discord CLI loopback broker routes", () => {
         urls.push(url.toString());
         return answer();
       });
-      const { credential, profile } = discordAppCase.account("first");
+      const { credential } = discordAppCase.account("first");
       const { service } = discordAppCase.descriptor();
-      const session = service!.open({ connectionId: "app-1", profile }, credential);
+      const session = service!.open({ address: "https://discord.romeos.io", credential });
       const routes = discordCliRoutes(
         {
           connectors: { callTool: (_id, name, args) => settled(session.callTool(name, args)) },

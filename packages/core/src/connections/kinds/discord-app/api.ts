@@ -14,7 +14,7 @@ import { z } from "zod";
 import { callerOf, defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
 import { httpCallSchema } from "../../http-call.js";
-import type { Service } from "../../service.js";
+import type { Link, Service } from "../../service.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
@@ -36,7 +36,10 @@ const call = defineTool({
     timeoutMs: z.number().int().min(DISCORD_MIN_TIMEOUT_MS).max(DISCORD_MAX_TIMEOUT_MS).optional(),
   }),
   rome: { timeoutMs: DISCORD_MAX_TIMEOUT_MS },
-  run: Effect.fnUntraced(function* (cloud: Pick<DiscordAppCloud, "api">, input) {
+  run: Effect.fnUntraced(function* (
+    { address, api }: Pick<DiscordAppCloud, "api"> & Pick<Link, "address">,
+    input,
+  ) {
     // Keeps the path inside Discord's API: this Rome's token also opens the
     // Worker's own routes.
     const request = yield* Effect.try({
@@ -58,7 +61,7 @@ const call = defineTool({
     }).pipe(Effect.catch((invalid) => Effect.succeed({ invalid })));
     if ("invalid" in request)
       return toolError(`Invalid arguments. ${request.invalid}.`, { reason: "invalid_input" });
-    return yield* cloud.api(request).pipe(
+    return yield* api(address, request).pipe(
       Effect.map((answer) =>
         answer.status >= 200 && answer.status < 300
           ? toolData(answer)
@@ -90,5 +93,8 @@ export const discordAppService = (
   ...signIn,
   tools: () => tools,
   events: [],
-  open: () => ({ callTool: callerOf(tools, cloud), close: Effect.void }),
+  open: ({ address }) => ({
+    callTool: callerOf(tools, { address, api: cloud.api }),
+    close: Effect.void,
+  }),
 });

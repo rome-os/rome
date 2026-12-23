@@ -138,10 +138,7 @@ describe("Rome's Discord bot connection", () => {
     });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
     await Effect.runPromise(
-      signInOf(descriptor).disconnect!(
-        { connectionId: "c1", profile: {} },
-        { material: {}, expiresAt: "never" },
-      ),
+      signInOf(descriptor).disconnect!({ material: {}, expiresAt: "never" }, {}),
     );
     expect(disconnect).toHaveBeenCalled();
   });
