@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { getChatSettings } from "@/lib/chat-api";
 import { fetchJson } from "@/lib/fetch-json";
+import { holdReload } from "@/lib/reload-holds";
 import { joinMemory, splitMemory } from "./memory-text";
 import { QuickListNote, QuickListSkeleton } from "./QuickListParts";
 
@@ -22,6 +23,20 @@ interface Draft {
 
 /** What was typed and not saved, by chat: a layer closed by a stray press opens on it again. */
 const drafts = new Map<string, Draft>();
+let releaseReload: (() => void) | null = null;
+
+/** Keeps a chat's draft, or drops it with null. A newer Rome does not load itself in over one. */
+function keepDraft(chatId: string, draft: Draft | null) {
+  if (draft) drafts.set(chatId, draft);
+  else drafts.delete(chatId);
+  if (drafts.size > 0) {
+    releaseReload ??= holdReload();
+  } else {
+    releaseReload?.();
+    releaseReload = null;
+  }
+}
+
 /** The save still running for a chat, also after its layer closed. */
 const saving = new Map<string, Promise<void>>();
 
@@ -42,20 +57,16 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
 
   useEffect(() => {
     mounted.current = true;
-    // A save begun before the layer closed decides whether its draft is left.
+    // A save begun before the layer closed decides whether its draft is left. The
+    // draft shows once the read is done, so no later answer replaces what it saves.
+    const show = (settings: ConciergeChatSettings | "failed") => {
+      if (!mounted.current) return;
+      setRead(settings);
+      setDraft(drafts.get(chatId) ?? null);
+    };
     Promise.resolve(saving.get(chatId))
-      .then(() => {
-        if (mounted.current) setDraft(drafts.get(chatId) ?? null);
-        return getChatSettings(chatId);
-      })
-      .then(
-        (settings) => {
-          if (mounted.current) setRead(settings);
-        },
-        () => {
-          if (mounted.current) setRead("failed");
-        },
-      );
+      .then(() => getChatSettings(chatId))
+      .then(show, () => show("failed"));
     return () => {
       mounted.current = false;
     };
@@ -80,7 +91,7 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
       const { title, text } = splitMemory(settings.memory.content);
       setDraft({
         path: settings.memory.path,
-        title: settings.memory.content ? title : `# ${settings.name}`,
+        title: title || `# ${settings.name}`,
         before: text,
         text,
       });
@@ -94,13 +105,12 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
   const type = (text: string) => {
     if (!draft) return;
     const next = { ...draft, text };
-    if (text === draft.before) drafts.delete(chatId);
-    else drafts.set(chatId, next);
+    keepDraft(chatId, text === draft.before ? null : next);
     setDraft(next);
   };
 
   const cancel = () => {
-    drafts.delete(chatId);
+    keepDraft(chatId, null);
     setError(null);
     setDraft(null);
   };
@@ -119,13 +129,13 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
           json: { path: draft.path, content, commit: false },
           fallback: t("concierge.quickBar.memorySaveFailed"),
         });
-        drafts.delete(chatId);
+        keepDraft(chatId, null);
         if (!mounted.current) return;
-        setRead((current) =>
-          current && current !== "failed"
-            ? { ...current, memory: { path: draft.path, content } }
-            : current,
-        );
+        setRead((current) => ({
+          // The read that opened the layer may have failed.
+          ...(current && current !== "failed" ? current : { name: "", workingFolders: [] }),
+          memory: { path: draft.path, content },
+        }));
         setDraft(null);
         setSaved(true);
       } catch (failure) {

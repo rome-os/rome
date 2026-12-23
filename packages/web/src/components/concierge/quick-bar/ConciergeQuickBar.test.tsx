@@ -14,7 +14,9 @@ import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-ap
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as taskListModule from "../TaskList" with { rstest: "importActual" };
 import { ChatSettingsDialog } from "../ChatSettingsDialog";
+import { isReloadHeld } from "@/lib/reload-holds";
 import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
+import { joinMemory, splitMemory } from "./memory-text";
 import { quickTasks } from "./quick-tasks";
 
 rs.mock("@/lib/chat-api", () => ({
@@ -265,15 +267,49 @@ describe("ConciergeQuickBar", () => {
       await user.type(await editor(), " always");
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("textbox")).toBeNull();
+      expect(isReloadHeld()).toBe(true);
       await openMemory(user);
       expect(((await editor()) as HTMLTextAreaElement).value).toBe("Use metric units always");
       await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(isReloadHeld()).toBe(false);
       expect(await screen.findByText("Use metric units")).toBeTruthy();
       await openMemory(user);
       await openMemory(user);
       expect(await screen.findByText("Use metric units")).toBeTruthy();
       expect(screen.queryByRole("textbox")).toBeNull();
       expect(puts).toEqual([]);
+    });
+
+    it("saves a draft it opens on again after the read failed", async () => {
+      const user = userEvent.setup();
+      show();
+      await openMemory(user);
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(await editor(), " always");
+      await user.keyboard("{Escape}");
+      rs.mocked(getChatSettings).mockRejectedValue(new Error("offline"));
+      await openMemory(user);
+      await editor();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Use metric units always")).toBeTruthy();
+      expect(isReloadHeld()).toBe(false);
+    });
+
+    it("titles a file that has no title line, so a heading typed first stays shown", async () => {
+      const user = userEvent.setup();
+      show();
+      await openMemory(user);
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.clear(await editor());
+      await user.type(await editor(), "# Ask first");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("heading", { name: "Ask first" })).toBeTruthy();
+    });
+
+    it("keeps the first line's indent", () => {
+      const { title, text } = splitMemory("# Trip\n\n    first\n    second\n");
+      expect(text).toBe("    first\n    second");
+      expect(joinMemory({ title, text })).toBe("# Trip\n\n    first\n    second\n");
     });
 
     it("keeps what was typed when the save fails", async () => {
