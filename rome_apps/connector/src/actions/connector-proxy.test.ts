@@ -475,7 +475,7 @@ describe("Rome-managed Outlook routing", () => {
         "system:call_account_tool",
         expect.objectContaining({
           service: "microsoft",
-          args: expect.objectContaining({ path: path.trim() }),
+          args: expect.objectContaining({ path }),
         }),
       );
     }
