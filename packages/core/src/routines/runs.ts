@@ -74,6 +74,8 @@ interface ActionExecutionRowLike {
 export interface ActionTraceNode {
   id: string;
   actionName: string;
+  /** The connected service whose tool it is; set by the web route. */
+  service?: string;
   status: string;
   durationMs: number | null;
   error: string | null;

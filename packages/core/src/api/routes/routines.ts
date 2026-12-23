@@ -17,7 +17,7 @@ import type { Trigger } from "../../routines/types.js";
 import { serviceOfAction } from "../../connections/connector-actions.js";
 import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
-import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
+import { type ActionTraceNode, listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
 import { systemRoutineOf, systemRoutineRefusal } from "../../routines/system-routine.js";
 
@@ -59,6 +59,8 @@ function routineOwnerKey(row: { args?: unknown; createdBy?: unknown }): string |
 
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
+  const serviceOf = (actionName: string) =>
+    deps.connectors && serviceOfAction(deps.connectors, actionName);
 
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line
@@ -77,7 +79,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
         // Each person sees only their own briefs. A routine kept with no
         // creator is the guardian's.
         if (system && routineOwnerKey(row) !== viewer) return [];
-        const service = deps.connectors && serviceOfAction(deps.connectors, row.actionName);
+        const service = serviceOf(row.actionName);
         return [
           {
             ...publicRoutineRow(row),
@@ -296,7 +298,11 @@ export function routinesRoutes(deps: ApiDeps): Hono {
       c.req.param("runId"),
     );
     if (!detail) return c.json({ error: "Run not found" }, 404);
-    return c.json(detail);
+    const withService = (node: ActionTraceNode): ActionTraceNode => {
+      const service = serviceOf(node.actionName);
+      return { ...node, ...(service ? { service } : {}), children: node.children.map(withService) };
+    };
+    return c.json({ ...detail, roots: detail.roots.map(withService) });
   });
 
   return app;
