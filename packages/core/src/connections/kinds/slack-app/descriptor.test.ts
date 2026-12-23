@@ -676,7 +676,9 @@ describe("the Slack app's channels in chat settings", () => {
 
 describe("disconnecting the Slack app in Rome (R8)", () => {
   const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
-    Effect.runPromise(descriptor(overrides).onDisconnect!({ material, profile: {} }));
+    Effect.runPromise(
+      descriptor(overrides).service!.disconnect!({ profile: {} }, { material, expiresAt: "never" }),
+    );
 
   it("asks the Worker to revoke the token at Slack and let go of the workspace", async () => {
     const c = cloud();

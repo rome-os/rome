@@ -14,7 +14,7 @@
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { Deferred, Effect, Schedule } from "effect";
+import { Context, Deferred, Effect, Exit, Schedule, Scope } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
@@ -32,11 +32,13 @@ import {
 import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
-import type { SlackAppWebApi } from "./web-api.js";
+import { SlackChats, type SlackReadGates, slackReadGates } from "./chats.js";
+import { slackTools } from "./tools.js";
+import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
+import { callerOf } from "../../built-in-tool.js";
+import type { Service } from "../../service.js";
 import type { SetupFn } from "../../setup/types.js";
-import { directoryPage } from "../../directory-page.js";
 import type {
-  AuthScheme,
   ConnectionDescriptor,
   Credential,
   ProfileDisplay,
@@ -234,14 +236,6 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
   });
 }
 
-/** Give access through the setup only. Without the guardian the grant cannot
- *  be renewed: a workspace the Worker let go needs the same sign-in again. */
-function slackAppScheme(): AuthScheme {
-  return {
-    renew: guardianOnly,
-  };
-}
-
 export interface SlackAppDescriptorDeps {
   api: SlackAppWebApi;
   cloud: SlackAppCloud;
@@ -262,37 +256,28 @@ export interface SlackAppDescriptorDeps {
   revokeLegacyToken?: (token: string, signal: AbortSignal) => Promise<string | null>;
 }
 
-export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): ConnectionDescriptor {
-  const scheme = slackAppScheme();
-  scheme.setup = makeSlackAppSetup(deps);
-  return {
-    connectionKind: SLACK_APP_KIND,
-    needsRomeCloud: true,
-    label: "Slack",
-    // Phase 1 connects one workspace. Adding another goes through a setup
-    // that waits for whichever workspace is approved next.
-    reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
-    accountIdOf: (record) => slackAppAccountId(record),
-    link: "own_account",
-    // A new workspace answers as the guardian's Concierge from its first
-    // message (docs/adrs/channels-and-connectors-are-one-connection.md).
-    startsWithConcierge: true,
-    // An official app offers no chat rules: every chat runs at the defaults.
-    chatRules: { offers: [] },
-    // A task chat sends, reads and searches Slack through the connector's
-    // proxy, which makes its calls through this connection's talker with the
-    // bot grant.
-    actsWithGrant: true,
+/** What a grant from before the Worker, which held Slack's token on the
+ *  instance, answers: nothing here can use it, so the connection says it needs
+ *  approving again. */
+const needsApproval = () =>
+  new CredentialRejected({
     grant: "bot",
-    auth: scheme,
+    cause: new SlackCredentialRefused({ code: "not_authed", message: REAPPROVE_FOR_GATEWAY }),
+  });
+
+function slackService(deps: SlackAppDescriptorDeps, gates: SlackReadGates): Service {
+  return {
+    connect: makeSlackAppSetup(deps),
+    // A workspace the Worker let go needs the same sign-in again.
+    renew: guardianOnly,
     // The Worker revokes each of this instance's tokens at Slack and lets go
     // of its workspaces, so another Rome may connect them. Removing the app in
     // Slack does neither on the instance's side, so a fix through the same
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    onDisconnect: Effect.fnUntraced(function* (grant) {
-      const legacy = legacyBotToken(grant.material);
+    disconnect: Effect.fnUntraced(function* (_account, { material }) {
+      const legacy = legacyBotToken(material);
       if (legacy) {
         const failed = yield* Effect.promise((signal) =>
           (deps.revokeLegacyToken ?? revokeLegacyBotToken)(legacy, signal),
@@ -308,6 +293,48 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
         ),
       );
     }),
+    tools: () => slackTools,
+    events: [],
+    open(_account, credential) {
+      const material = materialOf(credential.material);
+      if (!material) return { callTool: () => Effect.fail(needsApproval()), close: Effect.void };
+      const { teamId, botUserId } = material;
+      const scope = Scope.makeUnsafe();
+      return {
+        callTool: callerOf(slackTools, {
+          chats: new SlackChats({ channel: SLACK_APP_KIND, teamId, botUserId, gates }),
+          services: Context.make(SlackWorkspace, inWorkspace(deps.api, teamId)).pipe(
+            Context.add(Scope.Scope, scope),
+          ),
+        }),
+        // Ends the name lookups a read left running. A call runs in its
+        // caller's fiber, so one already sent still finishes.
+        close: Scope.close(scope, Exit.void),
+      };
+    },
+  };
+}
+
+export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): ConnectionDescriptor {
+  // The talker and the account's tools read the same workspace, for which Slack
+  // allows one read a minute, so they take turns at the same gates.
+  const gates = slackReadGates();
+  return {
+    connectionKind: SLACK_APP_KIND,
+    needsRomeCloud: true,
+    label: "Slack",
+    // Phase 1 connects one workspace. Adding another goes through a setup
+    // that waits for whichever workspace is approved next.
+    reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
+    accountIdOf: (record) => slackAppAccountId(record),
+    link: "own_account",
+    // A new workspace answers as the guardian's Concierge from its first
+    // message (docs/adrs/channels-and-connectors-are-one-connection.md).
+    startsWithConcierge: true,
+    // An official app offers no chat rules: every chat runs at the defaults.
+    chatRules: { offers: [] },
+    grant: "bot",
+    service: slackService(deps, gates),
     capabilities: {
       talker: {
         // Every read asks Slack (slack-app/timeline.ts).
@@ -315,16 +342,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
         build(cred, kit): Talker {
           const material = materialOf(cred.material);
           if (!material) {
-            // A grant from before the Worker held Slack's token on the
-            // instance. Nothing here can use it: the connection says it needs
-            // approving again.
-            const refused = new CredentialRejected({
-              grant: "bot",
-              cause: new SlackCredentialRefused({
-                code: "not_authed",
-                message: REAPPROVE_FOR_GATEWAY,
-              }),
-            });
+            const refused = needsApproval();
             return {
               run: () => Effect.fail(refused),
               send: () => Effect.fail(refused),
@@ -346,6 +364,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             depositKey,
             api: deps.api,
             cloud: deps.cloud,
+            gates,
             ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             onFault: (fault) => onFault?.(fault),
           });
@@ -483,14 +502,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             directory: {
               listConversations: (input) =>
                 Effect.gen(function* () {
-                  const query = input.query?.replace(/^#/, "").toLocaleLowerCase();
-                  const channels = yield* promised(() => adapter.channels());
-                  const page = directoryPage(
-                    channels.filter(
-                      (channel) => !query || channel.name.toLocaleLowerCase().includes(query),
-                    ),
-                    input,
-                  );
+                  const page = yield* promised(() => adapter.channels(input));
                   return {
                     conversations: page.items.map((channel) => ({
                       ref: { connectionId: kit.connectionId, chatId: channel.id as ChatId },

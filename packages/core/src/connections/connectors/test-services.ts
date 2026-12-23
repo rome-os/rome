@@ -1,6 +1,7 @@
 // The services whose accounts have tools, each with what the contract tests
 // need to know of it. A service that moves here adds its own entry.
 
+import { slackCase } from "../kinds/slack-app/test-case.js";
 import { shopifyCase } from "../shopify/test-case.js";
 import type { Credential, ConnectionDescriptor, ProfileRecord } from "../types.js";
 
@@ -24,4 +25,4 @@ export interface ServiceCase {
   isFrom(request: { url: URL; headers: Headers }, which: "first" | "second"): boolean;
 }
 
-export const SERVICE_CASES: readonly ServiceCase[] = [shopifyCase];
+export const SERVICE_CASES: readonly ServiceCase[] = [shopifyCase, slackCase];

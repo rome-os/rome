@@ -1,0 +1,222 @@
+// What an agent, a routine or an app can do as Rome's Slack app in its
+// workspace. The answers are spelled as Slack's own Web API spells them.
+
+import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
+import { type Context, Effect, type Scope } from "effect";
+import { z } from "zod";
+import { defineTool, toolData, toolError } from "../../built-in-tool.js";
+import { CredentialRejected } from "../../errors.js";
+import { neverSent } from "../../http-call.js";
+import { NoAnswer, type ToolResult } from "../../service.js";
+import type { SlackChats } from "./chats.js";
+import type { SlackWorkspace } from "./web-api.js";
+
+/** A read waits up to a minute for its turn, then for Slack's answer. */
+const TIMEOUT_MS = 90_000;
+const DEFAULT_LIMIT = 100;
+const MAX_LISTED = 200;
+
+/** The app's account while it is open. */
+export interface OpenSlack {
+  chats: SlackChats;
+  services: Context.Context<SlackWorkspace | Scope.Scope>;
+}
+
+/** Codes that leave open whether Slack did what it was asked. */
+const OUTCOME_UNKNOWN = /^(http_5\d\d|internal_error|fatal_error|missing_message_id)$/;
+
+type SlackFailure =
+  | Effect.Error<ReturnType<SlackChats["send"]>>
+  | Effect.Error<ReturnType<SlackChats["read"]>>
+  | Effect.Error<ReturnType<SlackChats["channels"]>>;
+
+function outcomeOf(error: SlackFailure): Effect.Effect<ToolResult, CredentialRejected | NoAnswer> {
+  const failed = (text: string) => Effect.succeed(toolError(text));
+  if (!("_tag" in error)) return failed(error.message);
+  switch (error._tag) {
+    case "SlackCredentialRefused":
+      return Effect.fail(new CredentialRejected({ grant: "bot", cause: error }));
+    case "SlackUnreachable":
+      return neverSent(error)
+        ? failed(`The call was not sent to Slack. ${error.message}`)
+        : Effect.fail(new NoAnswer({ cause: error }));
+    case "SlackCutShort":
+      return failed(
+        `Slack took the first ${error.sentParts} of this message's ${error.parts} parts, so do not send it whole again. The rest failed: ${error.cause.message}`,
+      );
+    case "SlackRefused":
+      return OUTCOME_UNKNOWN.test(error.code)
+        ? Effect.fail(new NoAnswer({ cause: error }))
+        : failed(error.message);
+    default:
+      return failed(error.message);
+  }
+}
+
+/** `call` made in the account `slack` is, answered as a tool answers. */
+const answer = <A, E extends SlackFailure>(
+  slack: OpenSlack,
+  call: Effect.Effect<A, E, SlackWorkspace | Scope.Scope>,
+) =>
+  call.pipe(Effect.map(toolData), Effect.catch(outcomeOf), Effect.provideContext(slack.services));
+
+const channel = z
+  .string()
+  .trim()
+  .min(1)
+  .describe("A channel or direct message by its id, or a channel the app is in as #name.");
+const time = z
+  .string()
+  .regex(/^\d+(\.\d{1,6})?$/, "It is a Unix time such as 1700000000.000100, as a message's ts is.");
+const limit = z.number().int().positive().default(DEFAULT_LIMIT);
+
+/** A Slack `ts` in microseconds, exact where a Date keeps only milliseconds. */
+function microsOf(ts: string): bigint {
+  const [seconds, micros = ""] = ts.split(".");
+  return BigInt(seconds) * 1_000_000n + BigInt(micros.padEnd(6, "0"));
+}
+
+/** `ts` spelled as a message's own, `<seconds>.<6 digits>`. */
+function messageTime(ts: string): string {
+  const [seconds, micros = ""] = ts.split(".");
+  return `${seconds}.${micros.padEnd(6, "0")}`;
+}
+
+/** The message's own `ts`: a reply's id names its thread first. */
+const tsOf = ({ messageId }: { messageId: string }) =>
+  messageId.slice(messageId.lastIndexOf(":") + 1);
+
+function wireOf(message: ChannelMessage) {
+  const threadTs = message.replyTo?.messageId;
+  return {
+    type: "message",
+    ts: tsOf(message),
+    user: message.senderId.slice(message.senderId.indexOf("/") + 1),
+    text: message.text,
+    ...(threadTs ? { thread_ts: threadTs } : {}),
+    ...(message.senderDisplayName ? { user_name: message.senderDisplayName } : {}),
+    ...(message.direction === "outbound" ? { from_rome: true } : {}),
+  };
+}
+
+const sendMessage = defineTool({
+  name: "send_message",
+  description:
+    "Send a message in Slack as Rome's Slack app, at the top of a channel or direct message, or in a thread with thread_ts. Answers the message's ts.",
+  annotations: { readOnlyHint: false },
+  rome: { timeoutMs: TIMEOUT_MS },
+  input: z.strictObject({
+    channel,
+    text: z.string().trim().min(1).describe("The message, in Markdown."),
+    thread_ts: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("The ts of the thread's first message."),
+  }),
+  run: (slack: OpenSlack, { channel, text, thread_ts }) =>
+    answer(
+      slack,
+      slack.chats.send(thread_ts ? `${channel}:${thread_ts}` : channel, { text }).pipe(
+        Effect.map(({ messageId }) => ({
+          channel,
+          ts: messageId ? tsOf({ messageId }) : null,
+        })),
+      ),
+    ),
+});
+
+const readChannel = defineTool({
+  name: "read_channel",
+  description:
+    "Read a channel's or direct message's messages from Slack, newest first, without the replies inside threads. Slack lets Rome read about 15 messages a minute, so a call can wait up to a minute and answer fewer than limit. While has_more is true, read on with latest set to the oldest ts.",
+  annotations: { readOnlyHint: true },
+  rome: { timeoutMs: TIMEOUT_MS },
+  input: z.strictObject({
+    channel,
+    limit,
+    latest: time.optional().describe("Only messages before this ts."),
+    oldest: time.optional().describe("Only messages after this ts."),
+  }),
+  run: (slack: OpenSlack, { channel, limit, latest, oldest }) =>
+    answer(
+      slack,
+      slack.chats
+        .read(channel as ChatId, {
+          limit,
+          ...(latest ? { olderThan: messageTime(latest) } : {}),
+          ...(oldest ? { since: new Date(Number(oldest) * 1_000) } : {}),
+        })
+        .pipe(
+          Effect.map((page) => {
+            // `since` holds milliseconds and includes its bound, while `oldest`
+            // is exact to the microsecond and excludes its own.
+            const messages = page.filter(
+              (message) => !oldest || microsOf(tsOf(message)) > microsOf(oldest),
+            );
+            return {
+              messages: messages.map(wireOf),
+              // A page can hold fewer than `limit` with more before it. Only an
+              // empty one, or one that reached `oldest`, says nothing is left.
+              has_more: messages.length > 0 && messages.length === page.length,
+            };
+          }),
+        ),
+    ),
+});
+
+const readThread = defineTool({
+  name: "read_thread",
+  description:
+    "Read a thread from Slack, oldest first, its first message included. Slack lets Rome read about 15 messages a minute, so a call can wait up to a minute and answer fewer than limit. Read on with cursor set to response_metadata.next_cursor until a page comes back empty.",
+  annotations: { readOnlyHint: true },
+  rome: { timeoutMs: TIMEOUT_MS },
+  input: z.strictObject({
+    channel,
+    ts: z.string().trim().min(1).describe("The ts of the thread's first message."),
+    limit,
+    cursor: time.optional().describe("Only messages after this ts."),
+  }),
+  run: (slack: OpenSlack, { channel, ts, limit, cursor }) =>
+    answer(
+      slack,
+      slack.chats
+        .read(`${channel}:${ts}` as ChatId, {
+          limit,
+          ...(cursor ? { newerThan: messageTime(cursor) } : {}),
+        })
+        .pipe(
+          Effect.map((page) => ({
+            messages: page.map(wireOf).reverse(),
+            has_more: page.length > 0,
+            response_metadata: { next_cursor: page[0] ? tsOf(page[0]) : "" },
+          })),
+        ),
+    ),
+});
+
+const listChannels = defineTool({
+  name: "list_channels",
+  description:
+    "List the channels Rome's Slack app is a member of, public and private, by name. Someone in Slack adds it to another with /invite.",
+  annotations: { readOnlyHint: true },
+  rome: { timeoutMs: TIMEOUT_MS },
+  input: z.strictObject({
+    query: z.string().trim().optional().describe("Only channels whose name holds this."),
+    limit: limit.describe(`At most ${MAX_LISTED}.`),
+    cursor: z.string().optional().describe("The next_cursor of the page before."),
+  }),
+  run: (slack: OpenSlack, { limit, ...input }) =>
+    answer(
+      slack,
+      slack.chats.channels({ ...input, limit: Math.min(limit, MAX_LISTED) }).pipe(
+        Effect.map(({ items, nextCursor }) => ({
+          channels: items.map(({ id, name }) => ({ id, name, is_member: true })),
+          response_metadata: { next_cursor: nextCursor ?? "" },
+        })),
+      ),
+    ),
+});
+
+export const slackTools = [sendMessage, readChannel, readThread, listChannels];
