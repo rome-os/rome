@@ -18,8 +18,12 @@ import {
 import type { RomeTool } from "../domain/rome-tools.js";
 import type { RomeToolRunner } from "./rome-tool-runner.js";
 
-function requireAction(actions: AgentActions, turn: TurnFacts, actionName: string): AgentAction {
-  const action = actions.find(turn, actionName);
+async function requireAction(
+  actions: AgentActions,
+  turn: TurnFacts,
+  actionName: string,
+): Promise<AgentAction> {
+  const action = await actions.find(turn, actionName);
   if (!action) {
     throw new Error(`Unknown action: ${actionName}`);
   }
@@ -46,7 +50,8 @@ export function actionTools(
       name: "list_actions",
       description: "List the actions available to this agent.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler: (input) => run("list_actions", input, async () => listActions(actions.list(turn))),
+      handler: (input) =>
+        run("list_actions", input, async () => listActions(await actions.list(turn))),
     },
     {
       name: "read_action",
@@ -62,7 +67,7 @@ export function actionTools(
       },
       handler: (input) =>
         run("read_action", input, async (args) =>
-          describeAction(requireAction(actions, turn, String(args.action_name))),
+          describeAction(await requireAction(actions, turn, String(args.action_name))),
         ),
     },
     {
@@ -91,7 +96,7 @@ export function actionTools(
       handler: (input) =>
         run("search_actions", input, async (args) =>
           searchActions(
-            actions.list(turn),
+            await actions.list(turn),
             String(args.query ?? ""),
             typeof args.limit === "number" ? args.limit : undefined,
           ),

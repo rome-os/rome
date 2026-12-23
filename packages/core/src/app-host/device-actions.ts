@@ -12,6 +12,7 @@ import {
   GUARDIAN_OWN_REFUSED,
   type GuardianOwnGate,
   runningTurn,
+  type ToolTurn,
 } from "../apps/actions/agent-tool.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import {
@@ -60,6 +61,12 @@ export class DeviceActions implements ActionSource {
       : withMissingTool(this.#actionOf(name.slice(PREFIX.length)));
   }
 
+  /** Whether a turn is shown action `name`: which devices there are, and what
+   *  each lets Rome do, is for the guardian alone. */
+  async offeredTo(name: string, turn: ToolTurn): Promise<boolean> {
+    return !name.startsWith(PREFIX) || (await this.guardianOwn(turn));
+  }
+
   /** The devices that have the tool of action `name`, as an agent's list of
    *  actions shows them, with the one the turn's guardian writes from. */
   connectedServiceOf(name: string, turn?: Parameters<typeof askingDeviceOf>[0]) {
@@ -70,7 +77,11 @@ export class DeviceActions implements ActionSource {
       service: SERVICE,
       label: "The guardian's devices",
       accounts: accountsOf(tool),
-      ...(asking ? { note: `The guardian writes from the device ${asking}.` } : {}),
+      note: [
+        `As account, one of ${tool.devices.map(({ device }) => device).join(" | ")}.`,
+        ...(asking ? [`The guardian writes from the device ${asking}.`] : []),
+        "system:read_devices says which device is which.",
+      ].join(" "),
     };
   }
 
@@ -144,7 +155,9 @@ export class DeviceActions implements ActionSource {
     if (!tool) return NONE_HAS_IT;
     const called = (id: string) => (names.has(id) ? `${names.get(id)} (${id})` : id);
     return [
-      nameOne(tool, called),
+      `${NAME_ONE} These have ${tool.name} on: ${tool.devices
+        .map(({ device }) => called(device))
+        .join(", ")}.`,
       ...(asking ? [`The guardian writes from ${called(asking)}.`] : []),
     ].join(" ");
   }
@@ -157,9 +170,8 @@ const accountsOf = (tool: DeviceTool | undefined) =>
   }));
 
 function describe(tool: DeviceTool): string {
-  const ids = tool.devices.map(({ device }) => device).join(" | ");
   return [
-    `[The guardian's devices, account: ${ids}]`,
+    "[A tool of the guardian's devices]",
     tool.description,
     ...(tool.readOnly
       ? []
@@ -171,17 +183,14 @@ function describe(tool: DeviceTool): string {
     .join(" ");
 }
 
-const nameOne = (tool: DeviceTool, called = (id: string) => id) =>
-  `The call names no device, so nothing ran. Call it again with the device's id as account, beside the arguments. These have ${tool.name} on: ${tool.devices
-    .map(({ device }) => called(device))
-    .join(", ")}.`;
+const NAME_ONE =
+  "The call names no device, so nothing ran. Call it again with the device's id as account, beside the arguments.";
 
-/** Why a call cannot be saved as it is, or undefined. */
+/** Why a call cannot be saved as it is, or undefined. It names no device that
+ *  the call does not, since it is told whoever asks. */
 function refusalOf(tool: DeviceTool | undefined, device: string | undefined): string | undefined {
   if (!tool) return NONE_HAS_IT;
-  if (device === undefined) return `${nameOne(tool)} system:read_devices says which is which.`;
+  if (device === undefined) return `${NAME_ONE} system:read_devices lists the devices.`;
   if (tool.devices.some((each) => each.device === device)) return undefined;
-  return `The device ${device} does not have ${tool.name} on now. These do: ${tool.devices
-    .map((each) => each.device)
-    .join(", ")}.`;
+  return `The device ${device} does not have ${tool.name} on now. system:read_devices says which do.`;
 }

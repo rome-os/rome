@@ -1886,6 +1886,7 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
+        offeredTo: (name, turn) => deviceActions.offeredTo(name, turn),
         connectedServiceOf: (name, thread) =>
           connectionActions.connectedServiceOf(name) ??
           deviceActions.connectedServiceOf(name, thread),

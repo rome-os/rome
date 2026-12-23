@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import type { SessionActor } from "../access/session-actor.js";
 import { withAskingDevice } from "../apps/actions/asking-device.js";
-import { GUARDIAN_OWN_REFUSED } from "../apps/actions/agent-tool.js";
+import type { TurnFacts } from "../agent/index.js";
+import { romeToolPorts } from "../core/rome-tool-ports.js";
+import { GUARDIAN_OWN_REFUSED, type ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ThreadContext } from "../core/types.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import type { DeviceReport, Devices } from "../devices/devices.js";
@@ -70,6 +72,7 @@ const report = (device: TestDevice, on = true, inputSchema: object = schemaOf("l
 
 const DRAW = "device:sketch.draw";
 const GUARDIAN = { kind: "guardian" } as SessionActor;
+const VISITOR = { kind: "visitor", accountId: "v" } as SessionActor;
 const chat = { channel: "webchat", threadId: "chat-1" } as ThreadContext;
 const draw = (device?: string, over: Record<string, unknown> = {}, args: object = { length: 3 }) =>
   rome.actionEngine.run(DRAW, args as Record<string, unknown>, {
@@ -169,10 +172,31 @@ it("answers why a call did not run, or that its outcome is unknown, and calls on
 it("runs for the guardian alone, and tells no one else which devices there are", async () => {
   const phone = node.signIn();
   report(phone);
-  for (const over of [{ actor: { kind: "visitor", accountId: "v" } }, { actor: undefined }])
+  for (const over of [{ actor: VISITOR }, { actor: undefined }])
     for (const device of [phone.id, undefined])
       expect(await errorOf(draw(device, over))).toBe(GUARDIAN_OWN_REFUSED);
   expect(phone.received).toEqual([]);
+  const { inputSchema: _, ...seen } = rome.actionRegistry.get(DRAW)!;
+  expect(JSON.stringify([seen, rome.actionRegistry.accountFor(DRAW)])).not.toContain(phone.id);
+  const shown = (turn: ToolTurn) => {
+    const { actions: agentActions } = romeToolPorts({
+      actionRegistry: rome.actionRegistry,
+      actionEngine: rome.actionEngine,
+      offeredTo: (name, of) => actions.offeredTo(name, of),
+    });
+    return agentActions.find(
+      {
+        actions: ["*"],
+        actor: () => turn.actor,
+        threadContext: () => turn.channelContext,
+        tier: () => undefined,
+      } as unknown as TurnFacts,
+      DRAW,
+    );
+  };
+  expect(await shown({ actor: GUARDIAN, channelContext: chat })).toBeDefined();
+  expect(await shown({ actor: VISITOR, channelContext: chat })).toBeUndefined();
+  expect(await shown({ channelContext: chat })).toBeUndefined();
   // A routine of the guardian's, which no chat is behind.
   const fired = { length: 3, __triggerPayload: { at: "now" } };
   await draw(phone.id, { actor: undefined, channelContext: undefined }, fired);
@@ -195,7 +219,7 @@ it("saves a routine only with a device that has the tool", async () => {
       },
       { kind: "person" },
     );
-  expect(await save()).toMatchObject({ error: expect.stringContaining(phone.id) });
+  expect(await save()).toMatchObject({ error: expect.stringContaining("names no device") });
   expect(await save(off.id)).toMatchObject({ error: expect.stringContaining("does not have") });
   expect(await save(phone.id)).toMatchObject({ status: "ok" });
   expect(await routinesRepo.findAll()).toMatchObject([{ actionName: DRAW, account: phone.id }]);

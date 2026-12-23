@@ -29,7 +29,7 @@ export interface AgentAction {
     /** The service's name as a person reads it. */
     label: string;
     accounts: readonly { account: string; inputSchema: Record<string, unknown> }[];
-    /** What helps this turn to choose an account. */
+    /** What helps this turn to choose an account, told after the description. */
     note?: string;
   };
 }
@@ -37,12 +37,12 @@ export interface AgentAction {
 /** Port. What an agent may call, for the turn that calls it. */
 export interface AgentActions {
   /** Read on every call, so an action installed mid-session shows at once. */
-  list(turn: TurnFacts): readonly AgentAction[];
+  list(turn: TurnFacts): readonly AgentAction[] | Promise<readonly AgentAction[]>;
   /** Whether the turn's agent may call action `name`, under any of its names. */
   permits(turn: TurnFacts, name: string): boolean;
   /** The action the turn's agent may call by `name`, under any of its names,
    *  or undefined for a name it may not call. */
-  find(turn: TurnFacts, name: string): AgentAction | undefined;
+  find(turn: TurnFacts, name: string): AgentAction | undefined | Promise<AgentAction | undefined>;
   /**
    * Runs an action the turn's agent may call, attributed to the turn. Resolves
    * with the action's result, its domain rejections included. Throws
@@ -99,7 +99,7 @@ export function listActions(actions: readonly AgentAction[]) {
       rows.set(action.name, toActionSummary(action));
       continue;
     }
-    const { service, label, note } = connectedService;
+    const { service, label } = connectedService;
     const name = `${service}:*`;
     if (rows.has(name)) continue;
     const tools = actions.filter((each) => each.connectedService?.service === service);
@@ -108,7 +108,7 @@ export function listActions(actions: readonly AgentAction[]) {
     );
     rows.set(name, {
       name,
-      description: `${label}, account: ${[...accounts].join(" | ")}. ${tools.length} actions. search_actions with ^${service}: lists them.${note ? ` ${note}` : ""}`,
+      description: `${label}, account: ${[...accounts].join(" | ")}. ${tools.length} actions. search_actions with ^${service}: lists them.`,
     });
   }
   return [...rows.values()].sort((left, right) => left.name.localeCompare(right.name));
