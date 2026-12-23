@@ -33,12 +33,12 @@ import {
   isFeishuAuthError,
 } from "./feishu.js";
 import { z } from "zod";
-import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import { feishuAppAccessGuidance } from "./documents.js";
-import type { FeishuDocumentRequest, FeishuRequest } from "./transport.js";
+import { feishuService } from "./service.js";
+import { addressOf, type createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
-import { pasted } from "../../schemes.js";
+import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import type { ChatId, TalkActivity, TalkDirectory, TalkFeatures } from "../../types.js";
@@ -144,8 +144,8 @@ export interface FeishuDescriptorDeps {
   /** Whether an agent is loaded, aliases included. */
   hasAgent?: (name: string) => boolean;
   createChannel?: CreateLarkChannel;
-  documentRequest?: FeishuDocumentRequest;
-  request?: FeishuRequest;
+  /** How the tools ask Feishu as one app. */
+  requestAs?: typeof createFeishuRequest;
   /** Injectable setup seams so tests drive the ceremony without the
    *  network / SDK long connection. Production uses the defaults below. */
   probeCredentials?: FeishuSetupDeps["probeCredentials"];
@@ -518,7 +518,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   // The Feishu setup: mode + domain prompt, then either the manual credential
   // probe or the agent-ready registerApp QR dance, before the single terminal
   // write of credential and profile.
-  const appScheme = pasted(makeFeishuSetup({ probeCredentials, registerAgentApp, fetchBotName }));
+  const connect = makeFeishuSetup({ probeCredentials, registerAgentApp, fetchBotName });
 
   return {
     connectionKind: "feishu",
@@ -529,23 +529,22 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.
     mentionedBy: "displayName",
+    // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
+    accountText: (record) => {
+      const { appId, botName } = feishuGrantProfileSchema.parse(record);
+      return appId && botName ? `${botName} (${appId})` : appId;
+    },
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
     link: "own_account",
     grant: "app",
     appAccessGuidance: feishuAppAccessGuidance,
     chatRules: FEISHU_CHAT_RULES,
-    auth: appScheme,
+    service: feishuService(
+      { connect, renew: ({ credential }) => guardianOnly(credential) },
+      deps.requestAs,
+    ),
+    address: ({ domain }) => addressOf(domain),
     capabilities: {
-      actor: {
-        operations: FEISHU_OPERATIONS,
-        build(credential) {
-          return createFeishuActor(
-            credential.material as unknown as FeishuAppMaterial,
-            deps.documentRequest,
-            deps.request,
-          );
-        },
-      },
       talker: {
         build(cred, kit): Talker {
           // Inline material for the `app` grant (never an external resolver for
