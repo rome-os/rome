@@ -274,8 +274,9 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
           renewed = false;
         }
       }
-      // Only what was announced before has something to catch up on.
-      if (!before || !watch) return { ...nothing, data: { secret, watch } };
+      // Mail that came before the service began to announce is read a little later: a read
+      // that fails now would say that nothing was subscribed to.
+      if (!before || !watch) return { ...nothing, data: { secret, watch }, syncBy: Date.now() };
 
       const { mails, place, next } = yield* readOn(watch.place);
       const { mailbox, emailAddress, renewBy } = watch;

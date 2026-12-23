@@ -172,7 +172,9 @@ describe("a connected mailbox", () => {
 
   it("asks nothing when only its token is renewed or Rome restarts, and renews every six hours", async () => {
     const s = await started();
-    s.asked();
+    // The read that follows the first announcement.
+    await pass(60_000);
+    expect(s.asked()).toEqual([...RENEW, HISTORY]);
     await s.connect({ id: s.id });
     expect(s.asked()).toEqual([]);
     await s.stop();

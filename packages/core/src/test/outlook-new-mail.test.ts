@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { newMailOf } from "../concierge/new-mail.js";
 import { type OldMailWatch, takeOverMailWatch } from "../db/repositories/old-mail-watches.js";
 import { settings, watchState } from "../db/schema.js";
-import { mailWorld, ME, RELAY, settle } from "./mail-world.js";
+import { mailWorld, ME, pass, RELAY, settle } from "./mail-world.js";
 
 rs.mock("../instance/instance-identity.js", () => ({ cloudBearer: async () => "instance" }));
 
@@ -98,6 +98,16 @@ it("tells each new mail once, and renews the subscription when Microsoft asks fo
     `GET graph.microsoft.com${DELTA}`,
   ]);
   expect(s.ids()).toEqual(["m1", "m2"]);
+});
+
+it("tells the mail that came while Microsoft was not announcing yet", async () => {
+  const s = rome();
+  const booted = await s.boot();
+  await booted.start();
+  await booted.connect();
+  s.graph.mails.push("during");
+  await pass(61_000);
+  expect(s.ids()).toEqual(["during"]);
 });
 
 /** Rome after an upgrade from a version that kept `keep` of the connected mailbox. */
