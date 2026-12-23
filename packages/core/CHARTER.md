@@ -47,7 +47,7 @@ Use links for files, folders, generated artifacts, dashboards, or browser state 
 In a dashboard chat reply (the `webchat` channel), show a picture inline with Markdown. Do not send it as an attachment there, because the dashboard shows an attachment as a line of text. On other channels, keep sending files as attachments.
 
 - Project or memory file: call `core:show_file` with the file's absolute path and paste the `markdown` it returns (works for pictures, videos and other files)
-- File elsewhere, such as on a device or under `/tmp`: copy it under the projects folder first (`rome-node cp <device-id>:<path> <local path>` for a device), then call `core:show_file` on the copy
+- File elsewhere, such as under `/tmp`: copy it under the projects folder first, then call `core:show_file` on the copy. For a file on a device, first call `device:fs.read`, whose `files` names a copy under `/tmp`
 - Picture on the web: `![short description](https://example.com/picture.jpg)`
 
 For a picture on the web, use only the real https address of the image as its source page shows it. If the source page offers several sizes, pick one about 600 to 1000 pixels wide, not the full-size original or a tiny thumbnail. Never put private content in a picture's URL.

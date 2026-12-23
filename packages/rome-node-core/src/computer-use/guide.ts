@@ -49,4 +49,4 @@ Follow the refusal message and check details.code.
 After action_outcome_unknown, call computer.refresh with full: true before deciding whether to send more input. SwiftUI buttons that rebuild their view return it even when the press landed, so check the state before you retry. For a fast run of such buttons, click {x,y} instead.
 After exec launches an app or opens a URL, if bind returns only a toolbar or empty groups, wait briefly and call computer.refresh with full: true.
 For a field in a web page, click it, send key_press cmd+a to replace existing text, then type_text. Use set_value mainly for native desktop controls.
-For needs_system_permission, ask the person to open the Rome app on the Mac and choose Grant access next to Let Rome use this Mac in the account menu, and name the permissions in error.details.missing when it lists them. Do not show a connect_service card or ask for an external computer_use connection.`;
+For needs_system_permission, ask the person to open the Rome app on the Mac and choose Grant access next to Let Rome use this Mac in the account menu, and name the permissions in error.details.missing when it lists them.`;

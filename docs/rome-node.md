@@ -350,17 +350,17 @@ session response returns `deviceFolder`, or `null`.
 
 The agent still runs on Rome, in `projects/default`. Every user message of the
 chat starts with a `<device_folder>` block that names the folder and the device,
-and tells the agent to run programs there with `rome-node device run <id> exec`
-and `cwd` set to the folder. The block repeats on every turn so that it stays in
+and tells the agent to work there with the `device:` actions: `device:exec` with
+`cwd` set to the folder, `device:fs.read` and `device:fs.write`. The block repeats on every turn so that it stays in
 context after compaction. Subagents get it from the turn's thread context. A
 fork chat copies the folder into its own session, and
 a deferred continuation reads it from its chat, so their later turns keep it.
 
 Limits:
 
-- The agent reaches the folder only through `exec`, so only agents with Bash can
-  use it. The caller waits 60 seconds at most, and a local timeout does not cancel
-  the remote program. Output is not streamed.
+- The agent reaches the folder only through `device:` actions, which run for the
+  guardian's own turns and for work that no person started. A program has about 60
+  seconds to answer, and a timeout does not cancel it. Output is not streamed.
 - The folder is the default `cwd` for the agent's commands, not a sandbox. `exec`
   runs as the device's OS user.
 - Only webchat chats and their fork chats store a device folder.
@@ -1398,8 +1398,8 @@ Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,
 `guide`, the agent's instructions for window control, and `system.info` carries
 `usage` for each `computer.*` action. Both come from
 `packages/rome-node-core/src/computer-use/guide.ts`, which `rome-node help
-device run` also prints. Core's system prompt only points the agent to
-`rome-node device describe`. The capability reports `not_set_up` until the
+device run` also prints. Agents in Rome read the descriptions of the
+`device:computer.*` actions instead. The capability reports `not_set_up` until the
 person turns Computer Use on in the app, and the app checks no grant before
 that. It then reports `on` when Rome has both grants and `needs_permission`
 when one is missing. It reports `off` on a Mac that cannot run the helper, such
