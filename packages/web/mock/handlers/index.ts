@@ -1,5 +1,5 @@
 import { MODEL_CATALOG, readModelSelectionInput } from "@rome/api-types/models";
-import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { movePinnedChat, orderTopicChats, placePinnedChat } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -2173,17 +2173,23 @@ export const handlers = [
   ),
   // Moves a pinned chat among the pinned ones, kept in memory like the pin.
   http.post("/api/concierge/chats/:chatId/move-pin", async ({ params, request }) => {
-    const { direction } = (await request.json()) as ConciergePinMoveRequest;
+    const move = (await request.json()) as ConciergePinMoveRequest;
     const chats = [...chatSessions, ...mockConnectionChats];
     const pins = chats
       .flatMap((s) =>
         s.pinnedAt && !s.archivedAt ? [{ id: s.id, pinnedAt: Date.parse(s.pinnedAt) }] : [],
       )
       .sort((a, b) => b.pinnedAt - a.pinnedAt);
-    if (!pins.some((pin) => pin.id === params.chatId)) {
+    const id = String(params.chatId);
+    const named = !("direction" in move) && move.after !== null ? [id, move.after] : [id];
+    if (!named.every((chat) => pins.some((pin) => pin.id === chat))) {
       return HttpResponse.json({ error: "No such pinned chat" }, { status: 404 });
     }
-    for (const pin of movePinnedChat(pins, String(params.chatId), direction)) {
+    const placed =
+      "direction" in move
+        ? movePinnedChat(pins, id, move.direction)
+        : placePinnedChat(pins, id, move.after);
+    for (const pin of placed) {
       const moved = chats.find((s) => s.id === pin.id);
       if (moved) moved.pinnedAt = new Date(pin.pinnedAt).toISOString();
     }
