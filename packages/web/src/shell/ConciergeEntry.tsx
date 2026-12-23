@@ -72,6 +72,7 @@ export const TOPIC_CHATS_PAGE = 30;
 
 const OLDER_TOPICS_OPEN_KEY = "rome-older-topic-chats-open";
 const CHANNEL_CHATS_OPEN_KEY = "rome-channel-chats-open";
+const ARCHIVED_TOPICS_OPEN_KEY = "rome-archived-topic-chats-open";
 
 /**
  * A row's unread count, on the bottom right corner of its icon, so the icon
@@ -195,12 +196,12 @@ export function ConciergeEntry({
 }
 
 /**
- * A collapsible group at the end of the topic list, Channels or Older: a row
- * with a chevron, its name and how many chats it holds, and nothing else, so
- * no unread or running state shows on it. It starts collapsed, each device
- * remembers whether it is open, and it pages its rows as the list does.
- * The open chat, when it is one of the group's, opens the group and shows in
- * its place there, past the page too.
+ * A collapsible group at the end of the topic list, Channels, Older or
+ * Archived: a row with a chevron, its name and how many chats it holds, and
+ * nothing else, so no unread or running state shows on it. It starts collapsed,
+ * each device remembers whether it is open, and it pages its rows as the list
+ * does. The open chat, when it is one of the group's, opens the group and shows
+ * in its place there, past the page too.
  */
 function TopicChatGroup({
   label,
@@ -217,7 +218,7 @@ function TopicChatGroup({
   /** Where the device remembers whether the group is open. */
   openKey: string;
   /** The data attribute on the group's toggle; its end marker adds `-end`. */
-  marker: "data-older-topic-chats" | "data-channel-chats";
+  marker: "data-older-topic-chats" | "data-channel-chats" | "data-archived-topic-chats";
   renderTopic: (chat: ConciergeChatDto) => ReactNode;
 }) {
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
@@ -267,9 +268,9 @@ function TopicChatGroup({
 
 /**
  * The dashboard's topic list, in the order the server lists it, with the
- * chats it marks `channels` in the Channels group and those it marks `older`
- * in the Older group. Grouping rules: docs/domains/chats.md#topic-chat and
- * docs/domains/chats.md#chat-list.
+ * chats it marks `channels` in the Channels group, those it marks `older` in
+ * the Older group and, under "all", the archived ones in the Archived group.
+ * Grouping rules: docs/domains/chats.md#topic-chat and #chat-list.
  */
 export function ConciergeChats({
   mainChatId,
@@ -311,9 +312,11 @@ export function ConciergeChats({
   const heldInChannels = held.id === activeSessionId && held.place === "channels";
   const channels: ConciergeChatDto[] = [];
   const older: ConciergeChatDto[] = [];
+  const archived: ConciergeChatDto[] = [];
   const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
-    if (heldOutside && chat.id === activeSessionId) current.push(chat);
+    if (statusFilter === "all" && chat.archived) archived.push(chat);
+    else if (heldOutside && chat.id === activeSessionId) current.push(chat);
     else if (chat.channels || (heldInChannels && chat.id === activeSessionId && chat.older))
       channels.push(chat);
     else if (chat.older) older.push(chat);
@@ -327,18 +330,12 @@ export function ConciergeChats({
       index < limit || chat.id === activeSessionId || chat.unread > 0 || Boolean(chat.pinnedAt),
   );
   const hasMore = current.length > visible.length;
-  // Under "all" the archived chats come last, after both groups too.
-  const visibleActive = visible.filter((chat) => !chat.archived);
-  const visibleArchived = visible.filter((chat) => chat.archived);
   const end = useListEnd({
     enabled: hasMore,
     page: limit,
     onReached: () => setLimit(limit + TOPIC_CHATS_PAGE),
     rootMargin: "0px 0px 160px 0px",
   });
-  const endMarker = hasMore ? (
-    <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end />
-  ) : null;
   const pins = topics.filter((chat) => chat.pinnedAt && !chat.archived);
   const renderTopic = (chat: ConciergeChatDto) => (
     <ConciergeTopicEntry
@@ -362,8 +359,8 @@ export function ConciergeChats({
           activityAt={mainChat?.activityAt}
         />
       )}
-      {visibleActive.map((chat) => renderTopic(chat))}
-      {visibleArchived.length === 0 ? endMarker : null}
+      {visible.map((chat) => renderTopic(chat))}
+      {hasMore ? <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end /> : null}
       <TopicChatGroup
         label={t("recentChats.channelChats", { count: channels.length })}
         chats={channels}
@@ -380,8 +377,14 @@ export function ConciergeChats({
         marker="data-older-topic-chats"
         renderTopic={renderTopic}
       />
-      {visibleArchived.map((chat) => renderTopic(chat))}
-      {visibleArchived.length > 0 ? endMarker : null}
+      <TopicChatGroup
+        label={t("recentChats.archivedTopics", { count: archived.length })}
+        chats={archived}
+        activeId={activeIn(archived)}
+        openKey={ARCHIVED_TOPICS_OPEN_KEY}
+        marker="data-archived-topic-chats"
+        renderTopic={renderTopic}
+      />
     </section>
   );
 }

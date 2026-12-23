@@ -43,6 +43,7 @@
     "mainChat": "主對話",
     "olderTopics": "更早 · {{count}}",
     "channelChats": "頻道 · {{count}}",
+    "archivedTopics": "已封存 · {{count}}",
     "conciergeSection": "主對話和話題對話",
     "mainChatUnavailable": "無法載入主對話",
     "conciergeUnread_one": "{{name}}，{{label}} 則未讀訊息",
