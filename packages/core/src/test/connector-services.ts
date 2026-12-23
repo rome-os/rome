@@ -1,9 +1,9 @@
 // The services whose accounts have tools, each with what the contract tests
 // need to know of it. A service that moves here adds its own entry.
 
-import { notionCase } from "../notion/test-case.js";
-import { shopifyCase } from "../shopify/test-case.js";
-import type { Credential, ConnectionDescriptor, ProfileRecord } from "../types.js";
+import { notionCase } from "../connections/notion/test-case.js";
+import { shopifyCase } from "../connections/shopify/test-case.js";
+import type { Credential, ConnectionDescriptor, ProfileRecord } from "../connections/types.js";
 
 interface SampleCall {
   tool: string;
