@@ -147,6 +147,11 @@ describe("delegated task approval binding", () => {
         prompt: expect.stringMatching(/core:old_send.*nothing ran.*asks for approval again/),
       }),
     ]);
+    expect(s.approvals.markExecuted).not.toHaveBeenCalled();
+    expect(s.approvals.markExecutionFailed).toHaveBeenCalledWith(
+      "approval-1",
+      expect.stringContaining("core:old_send"),
+    );
   });
 
   it("claims an approval only once under concurrent replay attempts", async () => {

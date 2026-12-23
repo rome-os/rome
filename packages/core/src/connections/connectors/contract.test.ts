@@ -290,6 +290,18 @@ describe.each(
     await expect(direct()).rejects.toMatchObject({ reason: "not_connected" });
   });
 
+  acts("an app of the same name keeps its own actions", async () => {
+    const connected = rome();
+    const { registry, connectors, actions } = connected;
+    const name = `${await prefix(connected)}:${call.tool}`;
+    const ofApp = { config: { ...actions.get(name)!.config, description: "the app's" } };
+    actions.register({ ...ofApp, execute: async () => ({ status: "ok", data: "the app" }) });
+    const run = () => actions.get(name)!.execute({}, {} as never);
+    expect(await run()).toMatchObject({ data: "the app" });
+    await registry.disconnect(connectors.accounts()[0].connectionId);
+    expect(await run()).toMatchObject({ data: "the app" });
+  });
+
   it("Rome's own code reaches the account of the connection it names", async () => {
     const { connect, connectors } = rome();
     const ids = { first: await connect("first"), second: await connect("second") };
@@ -342,6 +354,19 @@ describe.each(
     expect(asked).toEqual([]);
     await connect("second");
     expect(current()).toEqual({ actionName: `${prefixes()[1]}:${call.tool}`, args: call.args });
+  });
+
+  acts("a routine saved for a connection never reaches an account connected later", async () => {
+    const { connect, registry, connectors, prefixes } = rome();
+    const id = await connect("first");
+    const saved = { service: platform, connection: id, tool: call.tool, args: call.args };
+    const current = () => currentCallOf(registry, connectors, ACCOUNT_TOOL_ACTION, saved);
+    expect(current()).toEqual({ actionName: `${prefixes()[0]}:${call.tool}`, args: call.args });
+    await registry.disconnect(id);
+    await connect("second");
+    expect(current()).toBeNull();
+    expect(errorOf(await connectors.callOf(saved))).toContain("is no longer connected");
+    expect(asked).toEqual([]);
   });
 
   it.each(service.old ?? [])("a routine saved as $saved.name runs the account's tool", async ({

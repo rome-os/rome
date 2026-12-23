@@ -241,7 +241,11 @@ export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
   /** Runs one of the tools its service names (service.ts). */
-  readonly callTool?: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+  readonly callTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
   /** Present when the kind's new mail can be watched. */

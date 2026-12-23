@@ -20,7 +20,9 @@ export function actOf(
           actor.invoke?.(call) ?? Effect.fail(new Error(`Unknown operation "${call.operation}".`)),
         ),
       ),
-    ...(callTool ? { callTool: (...call) => guard(() => settled(callTool(...call))) } : {}),
+    ...(callTool
+      ? { callTool: (name, args, signal) => guard(() => settled(callTool(name, args), signal)) }
+      : {}),
     ...(pull
       ? {
           pull: {
