@@ -8,7 +8,6 @@ import {
   type DeviceConnectionState,
   type DeviceLabel,
   type DeviceOperation,
-  deviceConnectionId,
   deviceConnectionState,
   type Permission,
   type StoredReport,
@@ -16,7 +15,6 @@ import {
 
 /** A device connection as Rome lists it, its state computed on read. */
 export interface DeviceConnection {
-  id: string;
   device: { id: string; name: string | null; platform: string | null };
   /** The personal-data origin of the app install that reports it, or null. */
   originId: string | null;
@@ -128,29 +126,10 @@ export class DeviceConnectionsRepository {
       .all()
       .map(toConnection);
   }
-
-  /** The connection with id `<deviceId>:<capability>`, or undefined. */
-  byId(id: string): DeviceConnection | undefined {
-    // A capability holds no colon, so the last one splits the id.
-    const at = id.lastIndexOf(":");
-    if (at <= 0) return undefined;
-    const row = this.db
-      .select()
-      .from(deviceConnections)
-      .where(
-        and(
-          eq(deviceConnections.deviceId, id.slice(0, at)),
-          eq(deviceConnections.capability, id.slice(at + 1)),
-        ),
-      )
-      .get();
-    return row ? toConnection(row) : undefined;
-  }
 }
 
 function toConnection(row: Row): DeviceConnection {
   return {
-    id: deviceConnectionId(row.deviceId, row.capability),
     device: { id: row.deviceId, name: row.deviceName, platform: row.platform },
     originId: row.originId,
     capability: row.capability,

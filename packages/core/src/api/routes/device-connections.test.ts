@@ -254,6 +254,14 @@ describe("/device-connections routes", () => {
     ]);
   });
 
+  it("keeps which app install reports, and the icon it names", async () => {
+    const body = report("dev-1", [{ ...health, icon: "heart" }]);
+    const res = await put({ ...body, device: { ...body.device, originId: "install-1" } });
+    const said = { originId: "install-1", icon: "heart" };
+    expect(await res.json()).toEqual({ connections: [expect.objectContaining(said)] });
+    expect(await list()).toEqual([expect.objectContaining(said)]);
+  });
+
   it("keeps the words a device declares for its card, in each language it has them", async () => {
     const labels = { en: { title: "Apple Health" }, "zh-CN": { title: "Apple 健康" } };
     await put(

@@ -51,8 +51,3 @@ export function deviceConnectionState(row: {
   if (row.permission === "denied") return "broken";
   return row.live ? "working" : "off";
 }
-
-/** A device connection's id: `<deviceId>:<capability>`. */
-export function deviceConnectionId(deviceId: string, capability: string): string {
-  return `${deviceId}:${capability}`;
-}
