@@ -15,6 +15,8 @@
 		A10000000000000000000621 /* ChatLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000622 /* ChatLayout */; };
 		A10000000000000000000631 /* MermaidRender in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000632 /* MermaidRender */; };
 		A10000000000000000000633 /* MermaidLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000634 /* MermaidLayout */; };
+		A10000000000000000000076 /* RomeShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* RomeShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000077 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ShareInbox.swift */; };
 		A10000000000000000000074 /* colors.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* colors.json */; };
 		A10000000000000000000075 /* colors.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* colors.json */; };
 /* End PBXBuildFile section */
@@ -41,6 +43,13 @@
 			remoteGlobalIDString = A10000000000000000000101;
 			remoteInfo = Rome;
 		};
+		A10000000000000000000304 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000105;
+			remoteInfo = RomeShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -51,6 +60,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A10000000000000000000071 /* RomeWidget.appex in Embed Foundation Extensions */,
+				A10000000000000000000076 /* RomeShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -65,6 +75,8 @@
 		A10000000000000000000014 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Base.xcconfig; path = Config/Base.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000015 /* RomeWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RomeWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000016 /* RomeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RomeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000020 /* RomeShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RomeShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000019 /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/ShareInbox.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000018 /* colors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = colors.json; path = ../design/colors.json; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -82,6 +94,13 @@
 				Info.plist,
 			);
 			target = A10000000000000000000103 /* RomeWidget */;
+		};
+		A10000000000000000000029 /* Exceptions for "RomeShare" folder in "RomeShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A10000000000000000000105 /* RomeShare */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -115,6 +134,14 @@
 				A10000000000000000000026 /* Exceptions for "RomeWidget" folder in "RomeWidget" target */,
 			);
 			path = RomeWidget;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000028 /* RomeShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A10000000000000000000029 /* Exceptions for "RomeShare" folder in "RomeShare" target */,
+			);
+			path = RomeShare;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -154,6 +181,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000035 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -162,10 +196,12 @@
 			children = (
 				A10000000000000000000014 /* Base.xcconfig */,
 				A10000000000000000000017 /* Typography.swift */,
+				A10000000000000000000019 /* ShareInbox.swift */,
 				A10000000000000000000018 /* colors.json */,
 				A10000000000000000000021 /* Rome */,
 				A10000000000000000000024 /* Shared */,
 				A10000000000000000000025 /* RomeWidget */,
+				A10000000000000000000028 /* RomeShare */,
 				A10000000000000000000022 /* RomeTests */,
 				A10000000000000000000027 /* RomeUITests */,
 				A10000000000000000000003 /* Products */,
@@ -179,6 +215,7 @@
 				A10000000000000000000012 /* RomeTests.xctest */,
 				A10000000000000000000016 /* RomeUITests.xctest */,
 				A10000000000000000000015 /* RomeWidget.appex */,
+				A10000000000000000000020 /* RomeShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -200,6 +237,7 @@
 			);
 			dependencies = (
 				A10000000000000000000202 /* PBXTargetDependency */,
+				A10000000000000000000204 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000021 /* Rome */,
@@ -287,6 +325,28 @@
 			productReference = A10000000000000000000015 /* RomeWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A10000000000000000000105 /* RomeShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000405 /* Build configuration list for PBXNativeTarget "RomeShare" */;
+			buildPhases = (
+				A10000000000000000000045 /* Sources */,
+				A10000000000000000000035 /* Frameworks */,
+				A10000000000000000000055 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000028 /* RomeShare */,
+			);
+			name = RomeShare;
+			packageProductDependencies = (
+			);
+			productName = RomeShare;
+			productReference = A10000000000000000000020 /* RomeShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -309,6 +369,9 @@
 						TestTargetID = A10000000000000000000101;
 					};
 					A10000000000000000000103 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					A10000000000000000000105 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -336,6 +399,7 @@
 				A10000000000000000000101 /* Rome */,
 				A10000000000000000000102 /* RomeTests */,
 				A10000000000000000000103 /* RomeWidget */,
+				A10000000000000000000105 /* RomeShare */,
 				A10000000000000000000104 /* RomeUITests */,
 			);
 		};
@@ -369,6 +433,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000075 /* colors.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000055 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -429,6 +500,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000045 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000077 /* ShareInbox.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -447,6 +526,12 @@
 			platformFilter = ios;
 			target = A10000000000000000000103 /* RomeWidget */;
 			targetProxy = A10000000000000000000302 /* PBXContainerItemProxy */;
+		};
+		A10000000000000000000204 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = A10000000000000000000105 /* RomeShare */;
+			targetProxy = A10000000000000000000304 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -657,6 +742,54 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000551 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Config/RomeShare.entitlements;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RomeShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(ROME_DISPLAY_NAME)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ROME_BUNDLE_IDENTIFIER).share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10000000000000000000552 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Config/RomeShare.entitlements;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RomeShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(ROME_DISPLAY_NAME)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ROME_BUNDLE_IDENTIFIER).share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -701,6 +834,15 @@
 			buildConfigurations = (
 				A10000000000000000000531 /* Debug */,
 				A10000000000000000000532 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000405 /* Build configuration list for PBXNativeTarget "RomeShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000551 /* Debug */,
+				A10000000000000000000552 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
