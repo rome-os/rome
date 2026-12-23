@@ -47,7 +47,7 @@ describe("routines saved under an action's old bare name", () => {
       name === "system:call_shop" ? { actionName: "shop:call", args } : null,
     );
 
-    expect(rewritten).toBe(1);
+    expect(rewritten).toEqual([old]);
     expect(await repo.findById(old)).toMatchObject({
       actionName: "shop:call",
       args: { path: "/" },
