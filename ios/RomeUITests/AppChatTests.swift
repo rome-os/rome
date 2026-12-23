@@ -52,9 +52,11 @@ final class AppChatTests: XCTestCase {
         chatButton.tap()
         XCTAssertNotNil(backButton(app, timeout: 5), "the listed chat did not open again")
         let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-        XCTAssertTrue(waitHittable(chatButton), "the edge swipe never returned to the app")
+        let returned = act(until: { chatButton.exists && chatButton.isHittable }) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        }
+        XCTAssertTrue(returned, "the edge swipe never returned to the app")
     }
 
     /// A tap on an app chat's avatar opens its app: from the chat pushed
@@ -65,10 +67,10 @@ final class AppChatTests: XCTestCase {
         let app = openHabitTracker()
         let chatButton = app.buttons["app-chat"].firstMatch
         XCTAssertTrue(chatButton.waitForExistence(timeout: 15))
-        chatButton.tap()
+        XCTAssertTrue(act(until: { identity(app, timeout: 0) != nil }) { chatButton.tapIfShown() }, "the pushed app chat has no avatar")
 
         // Over its app: the avatar returns to the app, as Back does.
-        guard let fromPushed = identity(app, timeout: 15) else { return XCTFail("the pushed app chat has no avatar") }
+        guard let fromPushed = identity(app, timeout: 5) else { return XCTFail("the avatar went away") }
         keep("app-chat-pushed")
         fromPushed.tap()
         XCTAssertTrue(waitHittable(chatButton), "the avatar never returned to the app")

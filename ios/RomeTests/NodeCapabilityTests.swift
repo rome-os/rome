@@ -286,22 +286,25 @@ extension NodeHostTests {
         let connections = DeviceConnections(node: rig.host, defaults: rig.defaults)
         connections.device = { ("dev-1", "iPhone") }
         var reports: [DeviceConnectionReport] = []
-        // An unreachable Rome: the send hangs well past the limit.
+        // An unreachable Rome: the send hangs until the test lets it go, so
+        // only the limit can release sign-out, however long a busy runner takes.
+        var letGo: CheckedContinuation<Void, Never>?
         connections.send = { report in
             reports.append(report)
-            try? await Task.sleep(for: .seconds(30))
+            await withCheckedContinuation { letGo = $0 }
             return false
         }
-        let started = ContinuousClock.now
         await connections.reportNone(for: connections.device?(), limit: .milliseconds(200))
-        #expect(ContinuousClock.now - started < .seconds(5), "the limit releases sign-out")
+        #expect(letGo != nil, "the send still hangs as sign-out goes on")
+        letGo?.resume()
         #expect(reports.count == 1 && reports[0].connections.isEmpty, "an empty report was sent")
     }
 
     @Test func aWaitEndsWithItsWorkWhenTheWorkIsFirst() async {
+        // Far apart: a busy runner can stop the tests for tens of seconds.
         let started = ContinuousClock.now
-        await DeviceConnections.wait(atMost: .seconds(30)) {}
-        #expect(ContinuousClock.now - started < .seconds(5))
+        await DeviceConnections.wait(atMost: .seconds(600)) {}
+        #expect(ContinuousClock.now - started < .seconds(300))
     }
 
     @Test func connectingMarksItTurnsLiveOnAndReports() async {

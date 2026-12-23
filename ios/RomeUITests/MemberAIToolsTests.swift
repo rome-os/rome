@@ -19,15 +19,16 @@ final class MemberAIToolsTests: XCTestCase {
             let ready = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: settings)
             wait(for: [ready], timeout: 15)
         }
-        settings.tap()
         let row = app.buttons["ai-model-row"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(act(until: { row.exists }) { settings.tapIfShown() }, "Settings never opened")
         XCTAssertFalse(app.descendants(matching: .any)["settings-notifications"].exists)
-        row.tap()
+        // The row shows the usage too, so the page is told by its own button.
+        let setDefault = app.buttons["ai-set-default-claude"]
+        XCTAssertTrue(act(until: { setDefault.exists }) { row.tapIfShown() }, "AI Tools never opened")
 
         let usage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "12% of 5h used")).firstMatch
         XCTAssertTrue(usage.waitForExistence(timeout: 10))
-        app.buttons["ai-set-default-claude"].tap()
+        setDefault.tap()
         app.alerts.buttons["Only new chats"].tap()
         XCTAssertTrue(app.buttons["ai-set-default-chatgpt"].waitForExistence(timeout: 10))
 

@@ -33,7 +33,9 @@ final class DrawerSwipeTests: XCTestCase {
             .first { $0.isHittable && $0.frame.width <= 60 }
             ?? app.buttons["Open navigation"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 15))
-        button.tap()
+        // A closed drawer lies under the page, its rows inside the window. An
+        // open one has pushed the page and its button aside.
+        XCTAssertTrue(act(until: { button.frame.minX > 100 }) { button.tapIfShown() }, "the drawer never opened")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         waitOnScreen(app, row)
         // A cold simulator on a busy runner takes a while to settle the drawer.

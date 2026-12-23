@@ -27,8 +27,7 @@ final class OutputsTabTests: XCTestCase {
             if outputs.waitForExistence(timeout: 10) { break }
         }
         XCTAssertTrue(outputs.exists, "the menu never showed Outputs")
-        outputs.tap()
-        XCTAssertTrue(app.staticTexts["Hotel.jpg"].waitForExistence(timeout: 15))
+        XCTAssertTrue(act(until: { app.staticTexts["Hotel.jpg"].exists }) { outputs.tapIfShown() }, "Outputs never opened")
         return app
     }
 

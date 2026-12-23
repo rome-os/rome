@@ -35,10 +35,11 @@ final class MainChatSettingsTests: XCTestCase {
         XCTAssertFalse(app.buttons["Archive"].exists)
         XCTAssertFalse(app.buttons["Delete"].exists)
         keep("main-chat-menu")
-        app.buttons["Settings"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Chat"].waitForExistence(timeout: 15))
+        // The page's own text: "Chat" is also on the page under it.
+        let folders = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Working folders")).firstMatch
+        XCTAssertTrue(act(until: { folders.exists }) { app.buttons["Settings"].firstMatch.tapIfShown() }, "Settings never opened")
+        XCTAssertTrue(app.staticTexts["Chat"].exists)
         XCTAssertFalse(app.textFields["Name"].exists, "the main chat's name is not a field")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Working folders")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Memory")).firstMatch.exists)
         keep("main-chat-settings")
     }
@@ -46,8 +47,7 @@ final class MainChatSettingsTests: XCTestCase {
     @MainActor
     func testMainChatKeepsItsNameInSimplifiedChinese() {
         let app = openMenu(language: "zh-Hans", locale: "zh_CN", moreLabel: "更多", settingsLabel: "设置")
-        app.buttons["设置"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["工作目录"].waitForExistence(timeout: 15))
+        XCTAssertTrue(act(until: { app.staticTexts["工作目录"].exists }) { app.buttons["设置"].firstMatch.tapIfShown() }, "Settings never opened")
         XCTAssertTrue(app.staticTexts["Chat"].exists)
         XCTAssertFalse(app.textFields["名称"].exists)
         keep("main-chat-settings-zh")

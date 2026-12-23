@@ -70,7 +70,8 @@ final class ComposerLibraryPickerTests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 5), "picking the photo did not select it:\n\(app.debugDescription)")
         tapInPlace(done)
-        XCTAssertTrue(app.buttons["Remove photo"].firstMatch.waitForExistence(timeout: 15), "the picked photo is not in the field:\n\(app.debugDescription)")
+        // iOS prepares a picked photo in its own process, which took over 15 s on CI.
+        XCTAssertTrue(app.buttons["Remove photo"].firstMatch.waitForExistence(timeout: 60), "the picked photo is not in the field:\n\(app.debugDescription)")
         removePhotos(app)
     }
 
@@ -134,10 +135,12 @@ private func chooseFromLibrary(_ app: XCUIApplication) {
     XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 10))
     let plus = buttons.allElementsBoundByIndex.first { $0.isHittable && $0.frame.width <= 60 }
     XCTAssertNotNil(plus, "no + on screen:\n\(app.debugDescription)")
-    (plus ?? buttons.firstMatch).tap()
     let choose = app.buttons["Choose from library"].firstMatch
     // The menu can enter the accessibility tree behind the keyboard.
-    XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 10), "the + menu never became tappable:\n\(app.debugDescription)")
+    let opened = act(until: { choose.exists && choose.isHittable }) {
+        if !choose.exists { plus?.tapIfShown() }
+    }
+    XCTAssertTrue(opened, "the + menu never became tappable:\n\(app.debugDescription)")
     choose.tap()
 }
 

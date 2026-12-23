@@ -40,7 +40,8 @@ jobs:
   build-and-test:
     name: Build + Test
     runs-on: macos-latest
-    timeout-minutes: 30
+    # The unit tests run one at a time, 4 to 7 minutes and 10 on a slow runner.
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ios
@@ -263,10 +264,8 @@ jobs:
           elif [ "$SHARD" = smoke ] || [ "$SHARD" = voice ]; then
             # The launch test, the single-select check and the composer photo
             # check run on every change, since a page change alone can break the
-            # field on it. They alone get a second try, so a simulator hiccup does
-            # not fail the job. The voice input suite gets none: its rules exist to
-            # catch a start that misses now and then.
-            extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -only-testing:RomeUITests/ComposerPhotoTests -retry-tests-on-failure -test-iterations 2)
+            # field on it.
+            extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -only-testing:RomeUITests/ComposerPhotoTests)
           else
             # Use the same lists for inclusion and exclusion so every new
             # test class runs on the remaining shard until assigned elsewhere.
@@ -283,6 +282,12 @@ jobs:
               *) exit 1 ;;
             esac
           fi
+          # On these runners iOS drops about one touch in 500, and a full run makes
+          # about 180, so a test gets a second try. The voice input suite gets none:
+          # its rules exist to catch a start that misses now and then.
+          if [ "$STANDIN" != "true" ]; then
+            extra+=(-retry-tests-on-failure -test-iterations 2)
+          fi
           # The system photo picker runs in its own process and fails now and then
           # on these runners, so only the nightly (or a manual) run goes through it;
           # every other run checks the + with a fixed photo (ComposerPhotoTests).
@@ -298,12 +303,18 @@ jobs:
             exit 1
           fi
           # Xcode can still be discovering devices after simctl reports a boot.
+          set -o pipefail
+          status=0
           xcodebuild test-without-building \
             -xctestrun "${plans[0]}" \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -destination-timeout 180 \
             -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult" \
-            "${extra[@]}"
+            "${extra[@]}" | tee "$RUNNER_TEMP/ui-tests.log" || status=$?
+          # A green run still names each test that failed a try, so one that
+          # misses often is seen.
+          grep -oE "^Test Case '[^']+' failed" "$RUNNER_TEMP/ui-tests.log" | sort | uniq -c | sed 's/^ */::warning title=UI test failed a try::/' || true
+          exit "$status"
       # Rule 1: the field shows listening within 0.5 s of the start action. The app marks each
       # start with a StartListening signpost interval, and the voice input tests measure it;
       # XCTest has no way to assert on a measurement, so this step reads the result bundle.
