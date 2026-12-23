@@ -306,6 +306,10 @@ describe("ConciergeQuickBar", () => {
       expect(await screen.findByRole("heading", { name: "Ask first" })).toBeTruthy();
     });
 
+    it("reads line endings as a text field does", () => {
+      expect(splitMemory("# Trip\r\n\r\none\r\ntwo\r\n").text).toBe("one\ntwo");
+    });
+
     it("keeps the first line's indent", () => {
       const { title, text } = splitMemory("# Trip\n\n    first\n    second\n");
       expect(text).toBe("    first\n    second");

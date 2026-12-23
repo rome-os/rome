@@ -56,11 +56,12 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
   const editButton = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     mounted.current = true;
     // A save begun before the layer closed decides whether its draft is left. The
     // draft shows once the read is done, so no later answer replaces what it saves.
     const show = (settings: ConciergeChatSettings | "failed") => {
-      if (!mounted.current) return;
+      if (cancelled) return;
       setRead(settings);
       setDraft(drafts.get(chatId) ?? null);
     };
@@ -68,6 +69,7 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
       .then(() => getChatSettings(chatId))
       .then(show, () => show("failed"));
     return () => {
+      cancelled = true;
       mounted.current = false;
     };
   }, [chatId]);

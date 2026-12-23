@@ -7,7 +7,8 @@ const withoutBlankStart = (text: string) => text.replace(/^(?:[^\S\n]*\n)+/, "")
  * heading. docs/domains/chats.md#chat-memory
  */
 export function splitMemory(content: string): { title: string; text: string } {
-  const whole = content.trimEnd();
+  // A text field answers with bare line feeds, so the text to compare has them too.
+  const whole = content.replace(/\r\n?/g, "\n").trimEnd();
   const title = /^# .*/.exec(whole)?.[0] ?? "";
   return { title: title.trimEnd(), text: withoutBlankStart(whole.slice(title.length)) };
 }
