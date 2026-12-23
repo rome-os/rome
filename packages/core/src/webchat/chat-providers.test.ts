@@ -393,6 +393,16 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
   });
 
+  it("Auto takes a kept chat back to the default", async () => {
+    const { providers, row, webchatRepo } = await setup();
+    await providers.beforeDefaultChange(unchecked);
+    expect((await row("fast")).by).toBe("kept");
+    expect(providers.heldProvider("webchat:fast")).toBe("anthropic");
+    await providers.pick("fast", null);
+    const chat = (await webchatRepo.getSession("fast"))!;
+    expect(pinnedModelOf(chat, providers.heldProvider("webchat:fast"))).toBeNull();
+  });
+
   it("Auto in a chat Rome picks a model for stores that model as Rome's choice", async () => {
     const { providers, row, selected } = await setup({
       romeModel: { fast: "anthropic/claude-opus-5-5[1m]" },
