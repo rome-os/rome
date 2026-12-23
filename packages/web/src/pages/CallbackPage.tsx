@@ -39,12 +39,11 @@ type ReturnOutcome =
   | { error: string }
   | { delivered: true }
   | { cancelled: true }
-  /** A setup this browser owns came back failed, and the browser has no
-   *  dashboard session — the desktop shell's system browser. The generic error
-   *  view offers "Return to login", which is the wrong instruction for someone
-   *  who was connecting an account, not signing in. Scoped to a MATCHED setup:
-   *  an ambiguous return still cannot tell a connect from a sign-in, so it keeps
-   *  the existing handling rather than guessing. */
+  /** The leg belongs to a connect, not a sign-in, so the page offers no
+   *  "Return to login": a setup that failed in a browser with no dashboard
+   *  session (the desktop shell's system browser), or a `code` that no setup
+   *  waits for. An ambiguous return cannot tell the two apart and keeps the
+   *  generic error. */
   | { connectionFailed: string };
 
 /**
@@ -193,8 +192,7 @@ export default function CallbackPage() {
   const providerError = searchParams.get("error");
   const [error, setError] = useState<string | null>(providerError);
   const [setupCancelled, setSetupCancelled] = useState(false);
-  // A failed connection reported to a browser with no dashboard session: the
-  // reason to show, with no login link under it.
+  // Why a connect failed, shown with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
   // The leg reached its setup: the Rome tab that started it shows the rest.
   const [delivered, setDelivered] = useState(false);
@@ -296,8 +294,7 @@ export default function CallbackPage() {
                 : t("callback.title")}
         </h1>
         {displayConnectionFailure ? (
-          // No login link: this browser was connecting an account, not signing
-          // in, and it has no session to return to anyway.
+          // No login link: this browser was connecting an account, not signing in.
           <>
             <p className="mt-3 text-ui text-destructive-fg">{displayConnectionFailure}</p>
             <p className="mt-3 text-ui text-muted-foreground">
