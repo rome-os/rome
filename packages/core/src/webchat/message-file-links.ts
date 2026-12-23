@@ -27,12 +27,13 @@ export function fileLinksIn(
     for (const token of tokens) {
       if (token.type === "link" || token.type === "image") {
         const link = token as Tokens.Link | Tokens.Image;
-        // The chat ends an address written bare at the first of these marks.
-        const end =
-          link.text === link.href && WEB.test(link.href) ? link.href.search(CJK_MARK) : -1;
-        if (end > 0) {
-          add("", decodeReferences(link.href.slice(0, end)));
-          read(link.href.slice(end));
+        if (link.text === link.href && WEB.test(link.href)) {
+          // The chat reads an address written bare as it is, ends it at the
+          // first of these marks, and draws the rest as text and bare addresses.
+          for (const piece of link.href.split(CJK_MARK)) {
+            const address = WEB.exec(piece);
+            if (address) add("", piece.slice(address.index));
+          }
           continue;
         }
         add(decodeReferences(link.text), decodeReferences(link.href));
@@ -65,7 +66,7 @@ export function fileLinksIn(
   return found;
 }
 
-const WEB = /^https?:\/\//i;
+const WEB = /https?:\/\//i;
 /** The marks `@streamdown/cjk` ends a bare address at. */
 const CJK_MARK = /[。．，、？！：；（）【】「」『』〈〉《》]/;
 
