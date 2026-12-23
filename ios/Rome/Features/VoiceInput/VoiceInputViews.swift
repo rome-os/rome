@@ -1,10 +1,26 @@
 import SwiftUI
 import UIKit
 
-/// The microphone beside the message field: one tap starts listening, one stops it.
+/// The microphone beside the message field: one tap starts listening, one
+/// stops it, and a hold talks until the finger lifts. It hands on each touch
+/// as it happens, because listening starts as the finger goes down.
 struct VoiceInputButton: View {
+    enum Touch {
+        /// The finger is down, this far from where it went down.
+        case at(CGSize, Date)
+        case lifted(Date)
+        /// The system took the touch. Also comes after `lifted`, when it says nothing new.
+        case cancelled
+    }
+
     let state: VoiceInputController.State
-    let action: () -> Void
+    /// A hold is on: `HoldDrop` draws the microphone instead.
+    var held = false
+    let onTouch: (Touch) -> Void
+    /// VoiceOver's activation, which is always a tap.
+    let onActivate: () -> Void
+
+    @GestureState private var touching = false
 
     private var label: LocalizedStringKey {
         switch state {
@@ -15,19 +31,29 @@ struct VoiceInputButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: state == .listening ? "stop.circle.fill" : "mic")
-                .romeFont(17, .medium)
-                .foregroundStyle(Palette.sub)
-                .opacity(state == .finishing ? 0.5 : 1)
-                .frame(width: 36, height: 36)
-                .contentShape(Circle())
-        }
-        .buttonStyle(PressScaleStyle(scale: 0.9))
-        .disabled(state == .finishing)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(state == .listening ? .isSelected : [])
-        .accessibilityIdentifier("voice-input")
+        Image(systemName: state == .listening ? "stop.circle.fill" : "mic")
+            .romeFont(17, .medium)
+            .foregroundStyle(Palette.sub)
+            .opacity(held ? 0 : state == .finishing ? 0.5 : 1)
+            .scaleEffect(touching ? 0.9 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: touching)
+            .frame(width: 36, height: 36)
+            .contentShape(Circle())
+            // Read in screen space: the field grows under the finger.
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($touching) { _, touching, _ in touching = true }
+                    .onChanged { onTouch(.at($0.translation, $0.time)) }
+                    .onEnded { onTouch(.lifted($0.time)) }
+            )
+            // `onEnded` never runs for a touch the system takes; this does.
+            .onChange(of: touching) { _, now in if !now { onTouch(.cancelled) } }
+            .disabled(state == .finishing)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(state == .listening ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, onActivate)
+            .accessibilityIdentifier("voice-input")
     }
 }
 

@@ -168,6 +168,8 @@ struct VoiceInputMarks {
 @MainActor
 final class ComposerTextHandle {
     weak var view: PastingTextView?
+    /// True while `type` puts text in, which a field that takes no keys lets through.
+    private(set) var typing = false
     /// Where the guardian last left the cursor or selection. The view's own
     /// `selectedRange` is not that once the field has lost focus.
     var caret: NSRange?
@@ -183,6 +185,8 @@ final class ComposerTextHandle {
     /// field's change handler sees typed text, and one undo removes it.
     func type(_ text: String, replacing range: NSRange, in original: String) -> Bool {
         guard let view else { return false }
+        typing = true
+        defer { typing = false }
         view.isEditable = true
         view.text = original
         view.selectedRange = range
@@ -219,19 +223,19 @@ final class VoiceInputController {
     @ObservationIgnored private var revealer: SpokenTextRevealer?
     /// Set by `stopAndSend`: the send waits for the last words.
     @ObservationIgnored private var sendWhenDone: (() -> Void)?
+    @ObservationIgnored private var sendNeedsWords = false
+    /// Whether a hold is on, which `SpokenTextRevealer.holding` draws differently.
+    @ObservationIgnored var holding = false {
+        didSet { revealer?.holding = holding }
+    }
 
     var active: Bool { state != .idle }
 
-    init(noticeTimer: VoiceNoticeTimer = VoiceNoticeTimer()) {
-        self.noticeTimer = noticeTimer
-    }
+    @ObservationIgnored private let makeSource: @MainActor () -> VoiceAudioSource
 
-    func toggle(service: VoiceInputService, chat: String?, field: VoiceInputField, text: Binding<String>, handle: ComposerTextHandle) {
-        switch state {
-        case .idle: start(service: service, chat: chat, field: field, text: text, handle: handle)
-        case .listening: stop()
-        case .finishing: break
-        }
+    init(noticeTimer: VoiceNoticeTimer = VoiceNoticeTimer(), source: @escaping @MainActor () -> VoiceAudioSource = VoiceAudioSources.make) {
+        self.noticeTimer = noticeTimer
+        makeSource = source
     }
 
     func start(service: VoiceInputService, chat: String?, field: VoiceInputField, text: Binding<String>, handle: ComposerTextHandle) {
@@ -244,6 +248,7 @@ final class VoiceInputController {
         noticeTimer.cancel()
         if let chat { service.listening(in: chat) }
         meter = VoiceLevelMeter()
+        holding = false
         state = .listening
         // The screen locking would send the app to the background and end listening.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -251,7 +256,7 @@ final class VoiceInputController {
         let after = (original as NSString).substring(from: NSMaxRange(range))
         let dictation = VoiceDictation(
             request: request,
-            source: MeteredAudioSource(VoiceAudioSources.make(), meter: meter),
+            source: MeteredAudioSource(makeSource(), meter: meter),
             handlers: .init(
                 onText: { [weak self] heard in
                     let insertion = SpokenText.insertion(before: before, heard: heard, after: after)
@@ -287,11 +292,28 @@ final class VoiceInputController {
 
     /// Stops listening as `stop` does, then calls `send` once the last words
     /// are in the field. Listening that stops on its own, with a notice, sends
-    /// nothing: the guardian reads why first. Does nothing while idle.
-    func stopAndSend(_ send: @escaping () -> Void) {
+    /// nothing: the guardian reads why first. With `needsWords`, nothing heard
+    /// sends nothing either, though the field may hold a draft. Does nothing
+    /// while idle.
+    func stopAndSend(needsWords: Bool = false, _ send: @escaping () -> Void) {
         guard dictation != nil else { return }
         sendWhenDone = send
+        sendNeedsWords = needsWords
         stop()
+    }
+
+    /// Stops listening at once and drops the words heard: the field is back to
+    /// what it held before. Does nothing while idle.
+    func discard(service: VoiceInputService, chat: String?, text: Binding<String>, handle: ComposerTextHandle) {
+        guard let dictation, let anchor else { return }
+        sendWhenDone = nil
+        dictation.cancel()
+        finishListening()
+        self.anchor = nil
+        handle.view?.text = anchor.original
+        handle.caret = anchor.range
+        text.wrappedValue = anchor.original
+        if let chat { service.stopped(in: chat, nil) }
     }
 
     /// Listening ended: the last words go in the field, and the notice shown
@@ -348,8 +370,10 @@ final class VoiceInputController {
 
     /// Puts the last words in the field, and returns the notice it shows.
     private func done(heard: String, stop: VoiceInputStop?, service: VoiceInputService?, chat: String?, text: Binding<String>, handle: ComposerTextHandle) -> VoiceInputStop? {
-        let send = sendWhenDone
+        let heardNothing = heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let send = sendNeedsWords && heardNothing ? nil : sendWhenDone
         sendWhenDone = nil
+        sendNeedsWords = false
         defer {
             // A turn later, so the field's text binding has the last words.
             if stop == nil, let send { DispatchQueue.main.async(execute: send) }
@@ -395,6 +419,7 @@ final class VoiceInputController {
         let revealer = revealer ?? SpokenTextRevealer(view: view, before: before, after: after) { [weak self] words in
             self?.draftSync.offer(words, to: text)
         }
+        revealer.holding = holding
         self.revealer = revealer
         revealer.show(insertion)
     }

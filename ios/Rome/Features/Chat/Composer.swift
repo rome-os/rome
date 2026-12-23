@@ -1,3 +1,4 @@
+import AVFAudio
 import PhotosUI
 import SwiftUI
 
@@ -53,6 +54,14 @@ struct Composer: View {
     @State private var editorHeight: CGFloat?
     @State private var overflows = false
     @State private var voice = VoiceInputController()
+    @State private var press = HoldPress()
+    /// The touch on the microphone went down while it listened: it stops it.
+    @State private var pressStops = false
+    /// The keyboard was up as listening began, or Edit asked for it.
+    @State private var keepsKeyboard = false
+    /// Listening ended by a tap, and nothing was sent since: see `HoldHint`.
+    @State private var tapDictated = false
+    @State private var hint: LocalizedStringKey?
     @State private var textHandle = ComposerTextHandle()
     @State private var failedImport = false
     @State private var choosingPhotos = false
@@ -89,6 +98,13 @@ struct Composer: View {
     private var usesRows: Bool {
         focused || multiline || text.contains("\n") || expanded || hasMedia || voice.active || callHere || dynamicTypeSize.isAccessibilitySize
     }
+
+    /// The microphone is held: the field is a panel with room for Cancel and Edit.
+    private var holding: Bool { press.target != nil }
+    /// The microphone's center from the field's right edge.
+    private var microphoneInset: CGFloat { 7 + 18 + (slotRoom ? 44 : 0) }
+    /// Below the text: the controls' row, or a hold's circles and status.
+    private var roomBelowText: CGFloat { holding ? 144 : usesRows ? 44 : 0 }
 
     private var shapeAnimation: Animation? {
         reduceMotion ? nil : .smooth(duration: 0.32, extraBounce: 0)
@@ -170,6 +186,14 @@ struct Composer: View {
                 VoiceConversationNotice(reason: stop)
                     .padding(.top, 10)
                     .padding(.horizontal, 18)
+            } else if let hint {
+                HoldHintLine(text: hint) {
+                    HoldHint().learned()
+                    self.hint = nil
+                }
+                .padding(.top, 4)
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
             }
             if let attachments, !attachments.images.isEmpty || attachments.preparing > 0 {
                 ComposerThumbnails(attachments: attachments)
@@ -189,12 +213,16 @@ struct Composer: View {
                 committedText: $committedText,
                 handle: textHandle,
                 editable: !voice.active,
+                keepsKeyboard: voice.active && keepsKeyboard,
+                // Above the keyboard, a hold leaves the chat some room.
+                lineCap: holding && keepsKeyboard ? 3 : nil,
                 onReturn: returnSends,
                 onEdit: {
                     voice.edited(service: voiceInput, chat: voiceKey)
                     call?.edited(in: conversationKey)
+                    hint = nil
                 },
-                expanded: expanded,
+                expanded: expanded && !holding,
                 compactWidth: compactWidth,
                 onMeasure: { multiple, height, overflow in
                     var transaction = Transaction()
@@ -210,10 +238,12 @@ struct Composer: View {
             .frame(height: editorHeight)
             .padding(.leading, leadingInset(rows: usesRows))
             .padding(.trailing, trailingInset(rows: usesRows))
-            .padding(.bottom, usesRows ? 44 : 0)
+            .opacity(press.target == .cancel ? 0.35 : 1)
+            .padding(.bottom, roomBelowText)
             .overlay(alignment: .bottomLeading) {
                 if let attachments {
                     plusMenu(attachments)
+                        .opacity(holding ? 0 : 1)
                         .padding(.leading, 7)
                         .padding(.bottom, usesRows ? 7 : controlPadding)
                 }
@@ -221,9 +251,21 @@ struct Composer: View {
             .overlay(alignment: .bottom) {
                 if voice.state == .listening {
                     VoiceInputWaveform(meter: voice.meter)
-                        .padding(.horizontal, 96)
+                        .opacity(press.target == .cancel ? 0.35 : 1)
+                        .padding(.leading, holding ? 18 : 96)
+                        .padding(.trailing, holding ? microphoneInset + 48 : 96)
                         .padding(.bottom, 7 + (36 - VoiceInputWaveform.height) / 2)
                         .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let target = press.target {
+                    HoldStatus(target: target)
+                        // Up to the Cancel circle.
+                        .frame(width: max(60, composerWidth - 18 - microphoneInset + HoldTarget.cancelSpot.x - 30), alignment: .leading)
+                        .padding(.leading, 18)
+                        .padding(.bottom, 102)
+                        .transition(.opacity)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -251,15 +293,27 @@ struct Composer: View {
         }
         .frame(minHeight: ComposerTextView.minHeight)
         .onChange(of: text.isEmpty) { _, empty in if empty { expanded = false } }
+        // Solid during a hold: Cancel and Edit must not mix with the chat behind.
+        .background {
+            RoundedRectangle(cornerRadius: 25, style: .continuous).fill(Palette.holdPanel).opacity(holding ? 1 : 0)
+        }
         // Frosted glass: the transcript behind blurs out so the placeholder
         // reads. In light the glass alone barely parts from the page, so it
         // keeps an edge. Not interactive: a tall field opens the + menu over
         // itself, and interactive glass takes the tap meant for the menu.
         .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), frost: Frost.composer)
         .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
-        .shadow(color: Palette.softShadow, radius: 7, x: 0, y: 4)
+        .shadow(color: holding ? Palette.cardShadow : Palette.softShadow, radius: holding ? 18 : 7, x: 0, y: 4)
+        .overlay(alignment: .bottomTrailing) {
+            if let target = press.target {
+                HoldDrop(motion: press.motion, target: target)
+                    .offset(x: HoldDrop.inset - microphoneInset, y: HoldDrop.inset - 25)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
         .animation(shapeAnimation, value: usesRows)
+        .animation(shapeAnimation, value: holding)
         .animation(shapeAnimation, value: showsExpansion)
         .animation(shapeAnimation, value: expanded)
         .animation(shapeAnimation, value: editorHeight)
@@ -278,7 +332,17 @@ struct Composer: View {
             voice.leave(service: voiceInput, chat: voiceKey)
             call?.left(conversationKey)
         }
-        .onChange(of: voice.state) { voice.stateShown() }
+        .onChange(of: voice.state) { _, state in
+            voice.stateShown()
+            guard state == .idle else { return }
+            // Listening may stop by itself with the finger still down.
+            press.drop()
+            keepsKeyboard = false
+        }
+        .sensoryFeedback(trigger: press.target) { _, target in
+            guard target != nil else { return nil }
+            return .impact(weight: .light)
+        }
         .onChange(of: stopVisible) { _, shows in if shows { sentAt = nil } }
         .task(id: sentAt) {
             guard let sent = sentAt else { return }
@@ -293,6 +357,7 @@ struct Composer: View {
                 voice.leave(service: voiceInput, chat: voiceKey)
                 call?.left(conversationKey)
                 expanded = false
+                hint = nil
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: canSend)
@@ -340,8 +405,11 @@ struct Composer: View {
         return sendWhenHeard
     }
 
-    private func sendWhenHeard() {
-        voice.stopAndSend {
+    private func sendWhenHeard() { stopAndSend(needsWords: false) }
+
+    private func stopAndSend(needsWords: Bool) {
+        tapDictated = false
+        voice.stopAndSend(needsWords: needsWords) {
             guard !(attachments?.isPreparing ?? false),
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
             else { return }
@@ -368,19 +436,104 @@ struct Composer: View {
             .transition(.scale.combined(with: .opacity))
         } else {
             if let voiceInput, showsVoiceInput {
-                VoiceInputButton(state: voice.state) {
-                    let toggle = {
-                        // A conversation's old notice would hide what listening says.
-                        call?.edited(in: conversationKey)
-                        if !voice.active { slotRoomListening = slotRoom }
-                        voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
-                    }
-                    // An empty Send's place folds away as Stop ends a task chat's turn,
-                    // which can bring voice input under the second tap of a double tap.
-                    if slotRoom { toggle() } else { tapSlot(.listen, toggle) }
+                VoiceInputButton(state: voice.state, held: holding) { touch in
+                    touched(touch, voiceInput)
+                } onActivate: {
+                    if voice.state == .idle { listen(voiceInput) } else { stopByTap() }
                 }
             }
             slot
+                .opacity(holding ? 0 : 1)
+        }
+    }
+
+    /// Starts listening, unless the tap is the second one of a double tap.
+    private func listen(_ voiceInput: VoiceInputService) {
+        let start = {
+            // A conversation's old notice would hide what listening says.
+            call?.edited(in: conversationKey)
+            hint = nil
+            slotRoomListening = slotRoom
+            voice.start(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
+        }
+        // An empty Send's place folds away as Stop ends a task chat's turn,
+        // which can bring voice input under the second tap of a double tap.
+        if slotRoom { start() } else { tapSlot(.listen, start) }
+    }
+
+    private func stopByTap() {
+        tapDictated = true
+        voice.stop()
+    }
+
+    /// The microphone's touches. Listening starts as the finger goes down, so
+    /// a hold keeps its first words; what the touch was shows once it ends.
+    private func touched(_ touch: VoiceInputButton.Touch, _ voiceInput: VoiceInputService) {
+        switch touch {
+        case .at(let travel, let time):
+            if press.isUp { pressed(at: time, voiceInput) }
+            press.move(to: travel)
+        case .lifted(let time):
+            guard let release = press.end(at: time) else { return }
+            released(release, voiceInput)
+        case .cancelled:
+            // The words so far stay in the field, unsent.
+            if press.end() != nil, !pressStops { voice.stop() }
+        }
+    }
+
+    private func pressed(at time: Date, _ voiceInput: VoiceInputService) {
+        pressStops = voice.active
+        guard !pressStops else { return press.begin(at: time) }
+        // The system's question takes the touch, so a first tap asks as it
+        // lifts, and a first hold asks instead of listening.
+        let asks = VoiceAudioSources.asksFirst
+        if !asks {
+            keepsKeyboard = focused
+            listen(voiceInput)
+            // A dropped second tap, or no socket to listen on.
+            guard voice.active else {
+                press.begin()
+                return press.drop()
+            }
+        }
+        press.begin(at: time) {
+            if asks { Task { await askForMicrophone(voiceInput) } }
+            guard voice.state == .listening else { return false }
+            voice.holding = true
+            MicrophoneChoice.allowHaptics()
+            return true
+        }
+    }
+
+    private func released(_ release: HoldPress.Release, _ voiceInput: VoiceInputService) {
+        switch release {
+        case .tap:
+            keepsKeyboard = false
+            voice.holding = false
+            if pressStops { stopByTap() } else if !voice.active { listen(voiceInput) }
+        case .hold(let target):
+            HoldHint().learned()
+            switch target {
+            case .send:
+                stopAndSend(needsWords: true)
+            case .cancel:
+                voice.discard(service: voiceInput, chat: voiceKey, text: $text, handle: textHandle)
+            case .edit:
+                keepsKeyboard = true
+                focused = true
+                voice.stop()
+            }
+        }
+    }
+
+    /// A first hold: the finger has left by the time the guardian answers, so
+    /// an allowed microphone waits for the next one. A refused one says why.
+    private func askForMicrophone(_ voiceInput: VoiceInputService) async {
+        if await AVAudioApplication.requestRecordPermission() {
+            hint = "The microphone is allowed. Hold it again to talk."
+        } else {
+            listen(voiceInput)
         }
     }
 
@@ -484,6 +637,10 @@ struct Composer: View {
                 call?.edited(in: conversationKey)
                 sentAt = .now
                 onSend()
+                if tapDictated, !UIAccessibility.isVoiceOverRunning, HoldHint().take() {
+                    hint = "Next time, hold the microphone while you talk and release to send."
+                }
+                tapDictated = false
             }
         } label: {
             Image(systemName: "arrow.up")

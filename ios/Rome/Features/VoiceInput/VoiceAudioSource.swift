@@ -28,6 +28,16 @@ enum VoiceAudioSources {
         #endif
         return MicrophoneSource()
     }
+
+    /// Whether starting now would first show the system's question about the
+    /// microphone, which takes the finger's touch.
+    @MainActor
+    static var asksFirst: Bool {
+        #if DEBUG
+        if RecordingAudioSource.fromLaunchArguments() != nil { return false }
+        #endif
+        return AVAudioApplication.shared.recordPermission == .undetermined
+    }
 }
 
 /// The microphone through `AVAudioEngine`, brought down to 16 kHz mono.
