@@ -30,8 +30,7 @@ const call = defineTool({
     query: z.record(z.string(), z.union([queryValue, z.array(queryValue)])).optional(),
     timeoutMs: z.number().int().min(DISCORD_MIN_TIMEOUT_MS).max(DISCORD_MAX_TIMEOUT_MS).optional(),
   }),
-  // Longer than the longest wait a call may ask for, so the call's own ends first.
-  rome: { timeoutMs: DISCORD_MAX_TIMEOUT_MS + 5_000 },
+  rome: { timeoutMs: DISCORD_MAX_TIMEOUT_MS },
   run: Effect.fnUntraced(function* (cloud: Pick<DiscordAppCloud, "api">, input) {
     // Keeps the path inside Discord's API: this Rome's token also opens the
     // Worker's own routes.
@@ -50,7 +49,8 @@ const call = defineTool({
         }),
       catch: (error) => (error as Error).message,
     }).pipe(Effect.catch((invalid) => Effect.succeed({ invalid })));
-    if ("invalid" in request) return toolError(`Invalid arguments. ${request.invalid}.`);
+    if ("invalid" in request)
+      return toolError(`Invalid arguments. ${request.invalid}.`, { reason: "invalid_input" });
     return yield* cloud.api(request).pipe(
       Effect.map((answer) =>
         answer.status >= 200 && answer.status < 300

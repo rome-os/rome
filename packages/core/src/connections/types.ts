@@ -28,8 +28,10 @@ import type {
   RenewalUnavailable,
 } from "./errors.js";
 import type { AccountRecord, Service, ToolResult } from "./service.js";
+import type { OldCalls } from "./connectors/old-calls.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
+import type { LiveMailWatcher, MailWatcher } from "./mail-watch.js";
 import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
@@ -242,6 +244,8 @@ export interface Act {
   readonly callTool?: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
+  /** Present when the kind's new mail can be watched. */
+  readonly watch?: LiveMailWatcher;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -509,6 +513,7 @@ export interface Actor {
    *  An interrupt ends the wait, and a request already sent may still finish. */
   invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
   readonly pull?: Puller;
+  readonly watch?: MailWatcher;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
   readonly close?: Effect.Effect<void>;
@@ -671,6 +676,10 @@ interface KindDeclaration {
   /** What Rome follows for the person by itself once they connect a new
    *  account of the kind, such as Gmail's new mail. */
   autoFollow?: AutoFollow;
+  /** @deprecated The names the service's tools had while one connection of a
+   *  kind was assumed, each with the call it is now. Routines saved under them
+   *  are rewritten at boot (connectors/old-calls.ts). */
+  oldCalls?: OldCalls;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;

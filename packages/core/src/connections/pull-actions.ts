@@ -54,11 +54,17 @@ export interface PullReadAnswer {
   overLimit?: true;
 }
 
+/** What reading an account of `kind` takes, or nothing when the kind has no pull. */
+const pullsOf = (connections: Connections, kind: string) => {
+  const descriptor = connections.getDescriptor(kind);
+  return descriptor?.service?.pulls ?? descriptor?.capabilities.actor?.pulls;
+};
+
 /** A connection's pull, or null while it is gone, broken or lacks the permission to read. */
 export async function pullOf(connections: Connections, id: string): Promise<Pull | null> {
   const connection = connections.all().find((each) => each.id === id);
   if (!connection) return null;
-  const { pulls } = connections.getDescriptor(connection.connectionKind)?.capabilities.actor ?? {};
+  const pulls = pullsOf(connections, connection.connectionKind);
   const scopes = (await connections.grantOf(connection.id))?.profile?.scopes;
   return Array.isArray(scopes) && pulls?.granted(scopes) ? (connection.act?.pull ?? null) : null;
 }
@@ -68,12 +74,12 @@ export async function sourcesOf(connections: Connections): Promise<PullSource[]>
   const sources: PullSource[] = [];
   for (const connection of connections.all()) {
     const descriptor = connections.getDescriptor(connection.connectionKind);
-    if (!descriptor?.capabilities.actor?.pulls || !connection.state()) continue;
+    if (!pullsOf(connections, connection.connectionKind) || !connection.state()) continue;
     const email = (await connections.grantOf(connection.id))?.profile?.email;
     sources.push({
       connectionId: connection.id,
       kind: connection.connectionKind,
-      label: descriptor.label ?? connection.connectionKind,
+      label: descriptor?.label ?? connection.connectionKind,
       ...(typeof email === "string" ? { account: email.toLowerCase() } : {}),
       working: (await pullOf(connections, connection.id)) !== null,
     });

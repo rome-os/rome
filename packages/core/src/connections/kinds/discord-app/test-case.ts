@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { setInstanceTokenInMemory } from "../../../instance/instance-identity.js";
-import type { ServiceCase } from "../../connectors/test-services.js";
+import type { ServiceCase } from "../../../test/connector-services.js";
 import { createDiscordAppDescriptor } from "./descriptor.js";
 import { romeCloudDiscordApp } from "./worker.js";
 
@@ -35,6 +35,7 @@ export const discordAppCase: ServiceCase = {
     tool: "call",
     args: { path: "/channels/4/messages", method: "POST", body: { content: "hi" } },
   },
+  connectWith: "connect_service",
   answers: () => Response.json({ id: "9" }),
   refusesSignIn: () => Response.json({ error: "invalid_token" }, { status: 401 }),
   // Rome has one Discord bot, and calls it with this Rome's token whichever

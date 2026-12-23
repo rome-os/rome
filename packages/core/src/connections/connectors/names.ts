@@ -9,12 +9,17 @@ import { connectorNames } from "../../db/schema.js";
 import type { ConnectionId } from "../types.js";
 
 export interface NamedAccount {
-  kind: string;
+  /** Where the account lives, whichever kind of connection reaches it. */
+  platform: string;
   /** The platform's own id for the account, or null when the service does not say. */
   accountId: string | null;
   service: string;
   account: string;
 }
+
+/** A service's name from its label. What a label says in brackets is how it is
+ *  connected: "GitHub (by repository)". */
+export const serviceSlug = (label: string): string => slug(label.replace(/\s*\(.*\)$/, ""));
 
 /** Text as a prefix: an app id's grammar, which action names already follow. */
 function slug(text: string): string {
@@ -50,14 +55,14 @@ export class ConnectorNames {
   claim(
     tx: DrizzleTx,
     connectionId: ConnectionId,
-    { kind, accountId, service, account }: NamedAccount,
+    { platform, accountId, service, account }: NamedAccount,
   ): void {
     const rowOf = (where: ReturnType<typeof eq> | undefined) =>
       tx.select().from(connectorNames).where(where).get();
     const held =
       rowOf(eq(connectorNames.connectionId, connectionId)) ??
       (accountId
-        ? rowOf(and(eq(connectorNames.kind, kind), eq(connectorNames.accountId, accountId)))
+        ? rowOf(and(eq(connectorNames.platform, platform), eq(connectorNames.accountId, accountId)))
         : undefined);
     if (held) {
       tx.update(connectorNames)
@@ -68,9 +73,9 @@ export class ConnectorNames {
     }
     const free = (prefix: string) =>
       isValidAppId(prefix) && !this.taken(prefix) && !rowOf(eq(connectorNames.prefix, prefix));
-    const first = slug(service) || slug(kind) || "connector";
-    let prefix = [first, slug(`${service} ${account}`)].find((each) => each && free(each));
+    const first = serviceSlug(service) || slug(platform) || "connector";
+    let prefix = [first, slug(`${first} ${account}`)].find((each) => each && free(each));
     for (let n = 2; !prefix; n++) if (free(`${first}-${n}`)) prefix = `${first}-${n}`;
-    tx.insert(connectorNames).values({ prefix, kind, accountId, connectionId }).run();
+    tx.insert(connectorNames).values({ prefix, platform, accountId, connectionId }).run();
   }
 }

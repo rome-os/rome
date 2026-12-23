@@ -3,6 +3,7 @@ import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import { settled } from "../../connections/actor/talker.js";
+import { CallRefused } from "../../connections/connectors/connectors.js";
 import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
@@ -406,6 +407,31 @@ describe("Discord CLI loopback broker routes", () => {
       });
       return { urls, status: response.status, body: await response.json() };
     }
+
+    it.each([
+      ["broken", "credential_rejected"],
+      ["not_connected", "not_authenticated"],
+    ] as const)("a bot that turns out %s is reported as %s", async (reason, type) => {
+      const routes = discordCliRoutes(
+        {
+          connectors: {
+            callTool: async () => {
+              throw new CallRefused(reason, "refused");
+            },
+          },
+          connectionRegistry: {
+            find: (kind: string) =>
+              kind === "discord_app"
+                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true, act: {} }]
+                : [],
+          } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
+        },
+        "127.0.0.1",
+      );
+      const response = await routes.request("/_internal/discord/auth");
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { type } });
+    });
 
     it("passes the call on, with repeated parameters, and Discord's answer back", async () => {
       const read = await ask(

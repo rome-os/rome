@@ -20,6 +20,7 @@ import {
   type DiscordBrokerError,
   type DiscordBrokerRequest,
 } from "@rome/api-types/discord-broker";
+import { CallRefused } from "../../connections/connectors/connectors.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import type { HttpResponse } from "../../connections/http-call.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
@@ -148,6 +149,9 @@ async function execute(
     return { status: 200, body: responseEnvelope };
   } catch (error) {
     if (error instanceof CredentialRejected) return credentialRejected();
+    // It was disconnected, or broke, after it was picked.
+    if (error instanceof CallRefused && error.reason === "broken") return credentialRejected();
+    if (error instanceof CallRefused && error.reason === "not_connected") return notAuthenticated();
     log.error("discord broker request failed", {
       method: request.method,
       endpoint: request.path,
@@ -192,7 +196,11 @@ async function callRomesBot(
       query,
     });
     // Discord's answer, also one that is an error.
-    if (structuredContent) {
+    if (
+      structuredContent &&
+      typeof structuredContent === "object" &&
+      "status" in structuredContent
+    ) {
       const { status, headers, data } = structuredContent as HttpResponse;
       return { response: { status, headers, body: data } };
     }

@@ -956,12 +956,12 @@ class ConnectionImpl implements Connection {
    *  capability and fire onUnlocked, as the table's boot says. Runs at
    *  connect() (no grant held) and at load(). */
   hydrate(rec: GrantValue): void {
+    this.account = { connectionId: this.id, profile: rec.profile ?? {} };
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
       this.cred = fromPersisted(rec.credential);
       this.grantEpoch = rec.grantEpoch ?? null;
-      this.account = { connectionId: this.id, profile: rec.profile ?? {} };
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
       this.machine = { phase: "unauthorized" };

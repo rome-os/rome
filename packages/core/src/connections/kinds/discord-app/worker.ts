@@ -341,7 +341,10 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       const token = yield* Effect.tryPromise({
         try: () => cloudBearer(),
         catch: (error) =>
-          new NotSent({ message: `no token for Rome Cloud (${(error as Error).message})` }),
+          new NotSent({
+            message: `no token for Rome Cloud (${(error as Error).message})`,
+            cause: error,
+          }),
       });
       if (!token) return yield* credentialRefusal("not_enrolled", 0);
       const url = new URL(`/v1/discord${call.endpoint}`, DISCORD_WORKER_ORIGIN);
