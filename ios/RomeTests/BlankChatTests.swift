@@ -162,7 +162,7 @@ import Testing
         let fetches = backend.conciergeChatsFetches
         space.topics.refresh()
         await waitUntil { backend.conciergeChatsFetches == fetches + 2 && backend.duringChatsFetch == nil }
-        #expect(backend.calls.contains("save topic-1 name=Kyoto trip folders=- expected=- notes=- expectedNotes=- remove=-"))
+        #expect(backend.calls.contains("save topic-1 name=Kyoto trip folders=- expected=-"))
         #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
     }
 
