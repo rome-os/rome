@@ -309,7 +309,7 @@ final class FakeBackend: RomeBackend {
 
     /// Share links: what each create asked for, the answer it gets, the
     /// chat's links, and the revokes, in order.
-    var shareRequests: [(sessionId: String, turnIds: [String], agentName: String?)] = []
+    var shareRequests: [(sessionId: String, turnIds: [String], files: [String], agentName: String?)] = []
     var shareAnswer: Result<ChatShareLink, APIError> = .success(ChatShareLink(id: "s1", url: "/share/tok1", title: "Trip"))
     var shareLinks: [ChatShareLink] = []
     var revoked: [String] = []
@@ -318,8 +318,17 @@ final class FakeBackend: RomeBackend {
     /// Runs inside a share, after the instance took it.
     var duringShare: (() async -> Void)?
 
-    func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink {
-        shareRequests.append((sessionId, turnIds, agentName))
+    /// What each list of a chat's files answers.
+    var shareFilesAnswer: Result<[ChatShareFile], APIError> = .failure(.notFound)
+    var shareFilesListed: [[String]] = []
+
+    func shareFiles(sessionId: String, turnIds: [String]) async throws -> [ChatShareFile] {
+        shareFilesListed.append(turnIds)
+        return try shareFilesAnswer.get()
+    }
+
+    func shareChat(sessionId: String, turnIds: [String], files: [String], agentName: String?) async throws -> ChatShareLink {
+        shareRequests.append((sessionId, turnIds, files, agentName))
         await duringShare?()
         return try shareAnswer.get()
     }
