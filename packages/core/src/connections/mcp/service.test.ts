@@ -1,3 +1,6 @@
+import { context, propagation, trace } from "@opentelemetry/api";
+import { isTracingSuppressed } from "@opentelemetry/core";
+import { node } from "@opentelemetry/sdk-node";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Fiber, Result } from "effect";
 import { CredentialRejected } from "../errors.js";
@@ -72,6 +75,26 @@ describe("a call", () => {
     expect(await resultOf(call())).toMatchObject(errorText("bad q"));
   });
 
+  it("leaves no trace, which would hold the whole address", async () => {
+    new node.NodeTracerProvider().register();
+    const suppressed: boolean[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (...request) => {
+      suppressed.push(isTracingSuppressed(context.active()));
+      return real(...request);
+    };
+    try {
+      await call();
+    } finally {
+      globalThis.fetch = real;
+      context.disable();
+      trace.disable();
+      propagation.disable();
+    }
+    expect(suppressed.length).toBeGreaterThan(1);
+    expect(new Set(suppressed)).toEqual(new Set([true]));
+  });
+
   it("is refused with a 401", async () => {
     server.instead = ({ method }) => (method === "tools/call" ? { status: 401 } : undefined);
     expect(await failureOf(call())).toBeInstanceOf(CredentialRejected);
@@ -99,8 +122,37 @@ describe("a call", () => {
     expect(opened()).toBe(2);
   });
 
-  it("did not run when the server cannot be reached", async () => {
+  it("did not run when the server forgets each session at once", async () => {
+    server.instead = ({ method }) => (method === "tools/call" ? { status: 404 } : undefined);
+    expect(await resultOf(call())).toMatchObject(errorText(expect.stringContaining("did not run")));
+  });
+
+  it("opens again after an HTTP error that carries an answer", async () => {
+    server.instead = ({ method }) =>
+      method === "tools/call"
+        ? {
+            status: 400,
+            body: {
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32000, message: "No valid session" },
+            },
+          }
+        : undefined;
+    expect(await resultOf(call())).toMatchObject(errorText("No valid session"));
+    server.instead = () => undefined;
+    await call();
+    expect(opened()).toBe(2);
+  });
+
+  it.each([
+    "before",
+    "after",
+  ])("did not run when the server goes down %s it opened", async (when) => {
+    if (when === "after") await call();
     await server.close();
+    // The client must see its idle connection end, or a call could go out on it.
+    await new Promise((done) => setTimeout(done, 50));
     expect(await resultOf(call())).toMatchObject(
       errorText(expect.stringContaining("could not be reached, so the tool did not run")),
     );
@@ -141,6 +193,14 @@ describe("a caller that stops waiting", () => {
     await stopped("search");
     await expect.poll(() => server.requests.at(-1)?.method).toBe("notifications/cancelled");
     release();
+  });
+
+  it("leaves no connection when it stops at once", async () => {
+    await call();
+    await expect.poll(() => server.listeners).toBe(1);
+    await Effect.runPromise(Fiber.interrupt(Effect.runFork(session.callTool("search", {}))));
+    await Effect.runPromise(session.close);
+    await expect.poll(() => server.listeners).toBe(0);
   });
 
   it("leaves a write to finish, also when the session closes", async () => {

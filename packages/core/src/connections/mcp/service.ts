@@ -4,11 +4,13 @@
 import {
   InsufficientScopeError,
   isInputRequiredResult,
+  ProtocolError,
   SdkHttpError,
 } from "@modelcontextprotocol/client";
 import { Data, Deferred, Duration, Effect, Exit, Fiber, RcRef, Scope } from "effect";
 import { toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
+import { neverSent } from "../http-call.js";
 import { type Link, NoAnswer, type Service, type Session, type ToolResult } from "../service.js";
 import { renew, tokenOf } from "./credential.js";
 import {
@@ -31,15 +33,16 @@ export const remoteMcp = (its: Pick<Service, "connect" | "tools">): Service => (
 /** A request that came to nothing. */
 class Failed extends Data.TaggedError("Failed")<{
   readonly error: unknown;
-  /** The request itself went out, and not only those that open the server. */
+  /** The server may have run the request. */
   readonly sent: boolean;
   /** The server no longer knew the session, so it did not run the request. */
   readonly forgotten?: boolean;
 }> {}
 
-/** Whether the server answered the request itself, which leaves the client good. */
-const isAnswer = (error: unknown) =>
-  error instanceof InsufficientScopeError || rpcErrorOf(error) !== null;
+/** Whether the client is still good. Another HTTP error may mean that the server
+ *  forgot the session, even when it comes with an answer. */
+const staysOpen = (error: unknown) =>
+  error instanceof InsufficientScopeError || error instanceof ProtocolError;
 
 function openSession({ address, credential }: Link, tools: Service["tools"]): Session {
   const { host } = new URL(address);
@@ -84,21 +87,18 @@ function openSession({ address, credential }: Link, tools: Service["tools"]): Se
         );
         const sent = yield* Effect.tryPromise({
           try: (signal) => ask(open, signal),
-          catch: (error) =>
-            new Failed({
-              error,
-              sent: true,
-              forgotten:
-                error instanceof SdkHttpError &&
-                error.status === 404 &&
-                open.transport.sessionId !== undefined,
-            }),
+          catch: (error) => {
+            const forgotten =
+              error instanceof SdkHttpError &&
+              error.status === 404 &&
+              open.transport.sessionId !== undefined;
+            return new Failed({ error, forgotten, sent: !forgotten && !neverSent(error) });
+          },
         }).pipe(
-          Effect.tapError(({ error, forgotten }) =>
-            forgotten || !isAnswer(error) ? drop : Effect.void,
-          ),
+          Effect.tapError(({ error }) => (staysOpen(error) ? Effect.void : drop)),
           Effect.ensuring(letGo),
-          Effect.forkDetach,
+          // At once: an interrupt before the fiber starts would skip `letGo`.
+          Effect.forkDetach({ startImmediately: true }),
         );
         return yield* reads
           ? restore(Effect.raceFirst(Fiber.join(sent), Deferred.await(closed))).pipe(

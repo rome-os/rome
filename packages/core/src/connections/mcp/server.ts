@@ -138,7 +138,8 @@ export function rpcErrorOf(error: unknown): string | null {
   const text = error instanceof SdkHttpError ? error.data.text : undefined;
   if (typeof text !== "string") return null;
   try {
-    const answer: unknown = JSON.parse(text);
+    // Its id is null when the server could not read the request's.
+    const answer: unknown = { ...JSON.parse(text), id: 0 };
     return isJSONRPCErrorResponse(answer) ? answer.error.message : null;
   } catch {
     return null;
