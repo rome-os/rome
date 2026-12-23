@@ -161,6 +161,19 @@ it("goes by the last reports while Rome Cloud is out of reach", async () => {
   expect((await saved(id)).account).toBe(phone.id);
 });
 
+it("decides nothing without a list of devices, and carries only calls that name one", async () => {
+  const phone = node.signIn();
+  report(phone);
+  const named = await save("core:device_run", { operation: "sketch.draw", device: "phone-1" });
+  const id = await save("core:device_run", { operation: "sketch.draw" });
+  await carry({ startRomeNode: () => Promise.reject(new Error("no Rome Node")) });
+  expect((await saved(named)).account).toBe("phone-1");
+  expect((await saved(id)).actionName).toBe("core:device_run");
+  expect(asked).toEqual([]);
+  await carry();
+  expect((await saved(id)).account).toBe(phone.id);
+});
+
 it("starts Rome Node only for a call that names no device", async () => {
   let started = 0;
   const startRomeNode = async () => void started++;
