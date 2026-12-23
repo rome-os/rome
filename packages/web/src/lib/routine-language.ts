@@ -277,7 +277,7 @@ const KNOWN_OUTCOMES: Record<string, string> = {
 function humanizeActionName(actionName: string): string {
   const localName = artifactLocalName(actionName);
   const words = localName
-    .replace(/[._-]+/g, " ")
+    .replace(/[.:_-]+/g, " ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .trim()
     .toLowerCase();
@@ -295,8 +295,15 @@ function pickMessageArg(args: Record<string, unknown>): string | null {
   return null;
 }
 
-export function describeOutcome(actionName: string, args: Record<string, unknown>): string {
-  const localName = artifactLocalName(actionName);
+/** The action a routine calls. A call saved for an account that is not connected
+ * goes by its service, and reads as that service's tool. */
+export function calledAction({ actionName, args }: Pick<Routine, "actionName" | "args">): string {
+  return actionName === "system:call_account_tool" ? `${args.service}:${args.tool}` : actionName;
+}
+
+export function describeOutcome(routine: Pick<Routine, "actionName" | "args">): string {
+  const { args } = routine;
+  const localName = artifactLocalName(calledAction(routine));
   const base = KNOWN_OUTCOMES[localName] ?? humanizeActionName(localName);
   const msg = pickMessageArg(args);
   // Only fold in a message arg for message-shaped actions, where quoting it
@@ -322,7 +329,7 @@ export function hasOwnName(routine: Pick<Routine, "name" | "actionName">): boole
  * surfaces the snake_case action id. */
 export function routineDisplayName(routine: Pick<Routine, "name" | "actionName" | "args">): string {
   if (hasOwnName(routine)) return routine.name.trim();
-  const outcome = describeOutcome(routine.actionName, routine.args);
+  const outcome = describeOutcome(routine);
   return outcome.charAt(0).toUpperCase() + outcome.slice(1);
 }
 

@@ -6,7 +6,6 @@ import { and, eq } from "drizzle-orm";
 import { isValidAppId } from "../../apps/packaging/app-id.js";
 import type { DrizzleDb, DrizzleTx } from "../../db/index.js";
 import { connectorNames } from "../../db/schema.js";
-import type { ConnectionId } from "../types.js";
 
 export interface NamedAccount {
   /** Where the account lives, whichever kind of connection reaches it. */
@@ -38,7 +37,7 @@ export class ConnectorNames {
   ) {}
 
   /** The prefix of each connection that has one. */
-  all(): Map<ConnectionId, string> {
+  all(): Map<string, string> {
     return new Map(
       this.db
         .select()
@@ -60,7 +59,7 @@ export class ConnectorNames {
    *  account had before, or a new one. */
   claim(
     tx: DrizzleTx,
-    connectionId: ConnectionId,
+    connectionId: string,
     { platform, accountId, service, account }: NamedAccount,
   ): void {
     const rowOf = (where: ReturnType<typeof eq> | undefined) =>

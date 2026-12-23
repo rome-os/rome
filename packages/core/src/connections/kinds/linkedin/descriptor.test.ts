@@ -137,7 +137,7 @@ describe("renewing the LinkedIn session", () => {
           maxIntervalMs: 60_000,
           run: fakeOpencli(async () => answer),
         }),
-      ).renew(cred),
+      ).renew(cred, {}),
     );
 
   it("needs a new sign-in only when the browser is signed out", async () => {

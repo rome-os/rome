@@ -36,8 +36,8 @@ export class ActionRegistryImpl implements ActionRegistry {
     this.metadata.set(artifactId, metadata ?? coreAction(action.config.name));
   }
 
-  /** Offers the actions of `source` as core's own. They come before a registered
-   *  action of the same name, so no app can stand in for one. */
+  /** Offers the actions of `source` as core's own. A registered action of the same
+   *  name comes first, so an app keeps its actions whatever is connected later. */
   provide(source: ActionSource): void {
     this.sources.push(source);
   }
@@ -75,7 +75,7 @@ export class ActionRegistryImpl implements ActionRegistry {
   }
 
   get(name: string): Action | undefined {
-    return this.provided(name) ?? this.actions.get(this.resolveName(name));
+    return this.actions.get(this.resolveName(name)) ?? this.provided(name);
   }
 
   has(name: string): boolean {
@@ -109,7 +109,10 @@ export class ActionRegistryImpl implements ActionRegistry {
   }
 
   getMetadata(name: string): ArtifactMetadata | undefined {
-    return this.provided(name) ? coreAction(name) : this.metadata.get(this.resolveName(name));
+    return (
+      this.metadata.get(this.resolveName(name)) ??
+      (this.provided(name) ? coreAction(name) : undefined)
+    );
   }
 
   listMetadata(): ArtifactMetadata[] {
@@ -130,7 +133,7 @@ export class ActionRegistryImpl implements ActionRegistry {
 
     if (names.includes("*")) {
       const provided = this.sources.flatMap((source) => source.list());
-      for (const action of [...provided, ...this.actions.values()]) {
+      for (const action of [...this.actions.values(), ...provided]) {
         if (
           action.inputSchema &&
           action.config.visibility !== "explicit" &&
