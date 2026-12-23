@@ -301,6 +301,34 @@ describe("ConciergeQuickBar", () => {
     expect(server.name).toBe("Trip 2");
   });
 
+  it("saves in order when the layer is closed and opened again during a save", async () => {
+    const server = serve(["rome"]);
+    const user = userEvent.setup();
+    show();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const patch = rs.mocked(updateChatSettings).getMockImplementation()!;
+    rs.mocked(updateChatSettings).mockImplementationOnce(async (id, update) => {
+      await held;
+      return patch(id, update);
+    });
+    const name = await openChat(user);
+    await user.click(await screen.findByRole("button", { name: "Remove rome" }));
+    await user.clear(name);
+    await user.type(name, "Lisbon");
+    await user.click(document.body);
+    const again = await openChat(user);
+    expect(again.value).toBe("");
+    release();
+    await waitFor(() => expect(again.value).toBe("Lisbon"));
+    await user.clear(again);
+    await user.type(again, "Porto{Enter}");
+    await screen.findByText("Saved");
+    expect([server.name, server.paths]).toEqual(["Porto", []]);
+    await user.type(again, " draft");
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
   it("puts a folder back when its removal fails, and says why", async () => {
     const user = userEvent.setup();
     show();

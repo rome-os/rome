@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useRef, useState } from "react";
 import { Brain, ChevronDown, Cpu, FileOutput, Info, ListChecks } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
@@ -52,6 +52,7 @@ export function ConciergeQuickBar({
   // The one layer that is open. Another entry's press replaces it, even over
   // the folder picker, which stops the press from closing its own layer.
   const [openLayer, setOpenLayer] = useState<LayerKey | null>(null);
+  const infoSaves = useRef(Promise.resolve());
   const layer = (key: LayerKey) => ({
     open: openLayer === key,
     onOpenChange: (next: boolean) =>
@@ -76,7 +77,7 @@ export function ConciergeQuickBar({
           iconOnlyWhenNarrow
           className="shrink-0"
         >
-          {() => <ChatInfoLayer chatId={chatId} keptName={keptName} />}
+          {() => <ChatInfoLayer chatId={chatId} keptName={keptName} queue={infoSaves} />}
         </QuickLayer>
         {model ? <ModelChip {...layer("model")} model={model} /> : null}
         <QuickLayer

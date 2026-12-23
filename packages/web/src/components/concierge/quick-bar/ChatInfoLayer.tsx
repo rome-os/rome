@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -23,10 +23,17 @@ const EDIT_TRIES = 3;
 export function ChatInfoLayer({
   chatId,
   keptName,
+  queue,
 }: {
   chatId: string;
   /** The name of a chat that keeps it: the main chat or an app main chat. */
   keptName?: string;
+  /**
+   * The chat's saves, which run one after another, each on what the one before
+   * it stored. The host holds it, so a save left running as the layer closed
+   * still comes before those of the next one.
+   */
+  queue: RefObject<Promise<void>>;
 }) {
   const { t } = useTranslation("chat");
   const nameId = useId();
@@ -47,8 +54,6 @@ export function ChatInfoLayer({
     saved: false,
   });
   const mounted = useRef(true);
-  // Saves run one after another, each on what the one before it stored.
-  const queue = useRef(Promise.resolve());
   // The name last sent, or as read. Leaving the field and closing the layer
   // both save, and the second finds nothing new.
   const askedName = useRef<string | null>(null);
@@ -58,21 +63,23 @@ export function ChatInfoLayer({
 
   useEffect(() => {
     let cancelled = false;
-    getChatSettings(chatId).then(
-      (read) => {
-        if (cancelled) return;
-        showStored(read);
-        askedName.current = read.name;
-        setName(read.name);
-      },
-      () => {
-        if (!cancelled) setError(t("chatSettings.loadFailed"));
-      },
-    );
+    queue.current
+      .then(() => getChatSettings(chatId))
+      .then(
+        (read) => {
+          if (cancelled) return;
+          showStored(read);
+          askedName.current = read.name;
+          setName(read.name);
+        },
+        () => {
+          if (!cancelled) setError(t("chatSettings.loadFailed"));
+        },
+      );
     return () => {
       cancelled = true;
     };
-  }, [chatId, t, showStored]);
+  }, [chatId, t, queue, showStored]);
 
   /** Runs `store` after the saves before it, and shows how it went. */
   const save = (store: () => Promise<void>, onFailed?: () => void) => {
@@ -196,7 +203,7 @@ export function ChatInfoLayer({
           <span role="status" className="flex items-center gap-1 text-aux text-muted-foreground">
             {saves.pending > 0 ? (
               t("concierge.quickBar.saving")
-            ) : saves.saved ? (
+            ) : saves.saved && (keepsName || name.trim() === settings?.name) ? (
               <>
                 <Check className="size-3.5" aria-hidden />
                 {t("concierge.quickBar.saved")}
