@@ -1,7 +1,7 @@
 // Gmail's API, as one open mailbox. Each call to it goes through `Mailbox`, which
 // alone holds the token.
 
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
 import { NoAnswer } from "../service.js";
@@ -21,7 +21,7 @@ export interface GmailResponse {
   headers: Record<string, string>;
 }
 
-export type GmailQuery = Record<string, string | number | boolean | string[] | undefined>;
+type GmailQuery = Record<string, string | number | boolean | string[] | undefined>;
 
 export interface GmailPost {
   /** Text goes as it is, and anything else as JSON. */
@@ -30,12 +30,12 @@ export interface GmailPost {
   timeoutMs?: number;
 }
 
-export type GmailFailure = CredentialRejected | NoAnswer | NotSent;
+type GmailFailure = CredentialRejected | NoAnswer | NotSent;
 
 export class Mailbox {
   /** How much of the mailbox's limit this session used. */
   readonly usage = new GmailUsage();
-  #closed = false;
+  readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 
   constructor(
     readonly token: string,
@@ -43,10 +43,11 @@ export class Mailbox {
     readonly address?: unknown,
   ) {}
 
-  /** Nothing more is sent once this ran. A send already on its way finishes. */
-  readonly close = Effect.sync(() => {
-    this.#closed = true;
-  });
+  /** Nothing more is sent once this ran. It ends a read that waits for its
+   *  answer, so no mail arrives after a disconnect. A send on its way finishes. */
+  readonly close = Effect.asVoid(
+    Deferred.fail(this.#closed, new NoAnswer({ cause: new Error("Rome closed the mailbox.") })),
+  );
 
   /** One GET of {@link GMAIL_READ_PATH}, answered whatever its status. */
   read(
@@ -66,7 +67,7 @@ export class Mailbox {
     { query = {}, post, counted }: { query?: GmailQuery; post?: GmailPost; counted?: boolean } = {},
   ): Effect.Effect<GmailResponse, GmailFailure> {
     return Effect.gen({ self: this }, function* () {
-      if (this.#closed || !this.token)
+      if (Deferred.isDoneUnsafe(this.#closed) || !this.token)
         return yield* Effect.fail(
           new NotSent({
             message: "Rome renewed or ended Gmail's sign-in before the call",
@@ -81,7 +82,7 @@ export class Mailbox {
         }
       }
       if (!counted) this.usage.add(gmailUnits(path, query.format));
-      const { status, data } = yield* exchange(
+      const asked = exchange(
         url,
         { path, method: post ? "POST" : "GET", ...(post ? { body: post.body } : {}) },
         {
@@ -91,6 +92,9 @@ export class Mailbox {
           redirect: "manual",
         },
       );
+      const { status, data } = yield* post
+        ? asked
+        : Effect.raceFirst(asked, Deferred.await(this.#closed));
       if (status === 401)
         return yield* Effect.fail(
           new CredentialRejected({ cause: new Error("Google refused the access token.") }),

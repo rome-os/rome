@@ -44,7 +44,8 @@ const read = defineTool({
   annotations: { readOnlyHint: true },
   rome: { permission: canRead },
   input: z.strictObject({
-    path: z.string().regex(GMAIL_READ_PATH, {
+    // Not a pattern, which the caller would be shown in place of the error here.
+    path: z.string().refine((path) => GMAIL_READ_PATH.test(path), {
       error:
         "must be /gmail/v1/users/me/profile, /history, /messages, /messages/{id}, /threads or /threads/{id}",
     }),
@@ -75,7 +76,7 @@ const read = defineTool({
     mailbox.read(path, query).pipe(
       Effect.map(answerOf),
       Effect.catchTag("NotSent", ({ message }) =>
-        Effect.succeed(toolError(`The read was not sent to Gmail: ${message}.`)),
+        Effect.succeed(toolError(`The read was not sent to Gmail: ${message}. Call it again.`)),
       ),
     ),
 });
@@ -100,7 +101,9 @@ const download = defineTool({
       Effect.catchTags({
         NotSaved: () => Effect.succeed(toolError("Gmail attachment download failed.")),
         NotSent: ({ message }) =>
-          Effect.succeed(toolError(`The download was not sent to Gmail: ${message}.`)),
+          Effect.succeed(
+            toolError(`The download was not sent to Gmail: ${message}. Call it again.`),
+          ),
       }),
     ),
 });
