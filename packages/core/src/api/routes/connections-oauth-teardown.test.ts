@@ -49,7 +49,7 @@ import { createTestDb, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { importProviderBundle } from "../../connections/providers-import.js";
-import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
+import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 
@@ -69,7 +69,7 @@ function makeLedger(): DrizzleConnectionsRepository {
 async function makeAuthorizedRegistry(provider: "github" | "google"): Promise<ConnectionRegistry> {
   const registry = new ConnectionRegistry({ repository: makeLedger() });
   for (const p of ["github", "google"] as const) {
-    registry.register(makeOAuthProviderDescriptor(p));
+    registry.register(oauthDescriptor(p));
   }
   await importProviderBundle(registry, provider, { accessToken: "tok_live" });
   return registry;

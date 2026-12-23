@@ -3,8 +3,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../errors.js";
 import { actionResultOf } from "../connectors/connectors.js";
-import { acting, fakeKit } from "../test-fixtures.js";
-import { shopify } from "./api.js";
+import { acting } from "../test-fixtures.js";
+import { oauthDescriptor } from "../oauth/test-descriptor.js";
 
 const STORE = "acme.myshopify.com";
 const PATH = "/admin/api/2026-10/graphql.json";
@@ -21,9 +21,9 @@ function setup(answer: (url: URL, init: RequestInit) => Promise<Response>) {
   const fetch = rs.fn(answer);
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    shopify.build(
+    oauthDescriptor("shopify").service!.open(
+      { connectionId: "shopify-1", profile: { login: STORE } },
       { material: { accessToken: "shpat_x" }, expiresAt: "never" },
-      fakeKit({ account: { login: STORE } }).kit,
     ),
   );
   const call = async (args: Record<string, unknown>) =>

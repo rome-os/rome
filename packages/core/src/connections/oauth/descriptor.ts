@@ -9,7 +9,7 @@
 // Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
 // Outlook) so shell tools and apps cannot bypass send approval with a raw token.
 // Notion's Core-only Actor does the same for trashing and comments, and
-// Shopify's keeps a call to the store its token opens. GitHub's
+// Shopify's service keeps a call to the store its token opens. GitHub's
 // token also goes to a file, for `gh` and `git`. All providers share the
 // registry's grant lifecycle.
 //
@@ -23,6 +23,7 @@ import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
+import type { Service } from "../service.js";
 import { shopify } from "../shopify/api.js";
 import { hasScope } from "../outlook/actions.js";
 import { createOutlookActor } from "../outlook/api.js";
@@ -41,7 +42,6 @@ import { promised } from "../promised.js";
 import { askUntil } from "../setup/ask-until.js";
 import type { SetupFn, SetupInteraction } from "../setup/types.js";
 import type {
-  ActorCapability,
   ConnectionDescriptor,
   Credential,
   GrantCustody,
@@ -245,11 +245,16 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
-/** How each provider's account acts: a Core-only Actor, so approval-gated
- *  operations (mail sends, Notion trash and comments) and each service's call
- *  rules can't be bypassed. GitHub's token also goes to its token file, for
- *  `gh` and `git`. */
-const ACTORS: Record<OAuthProvider, ActorCapability> = {
+/** What each provider's account does. A `service` has tools of its own, and the
+ *  others move to one in rome-os/rome#4034. Either way the credential stays in
+ *  Core, so approval-gated operations (mail sends, Notion trash and comments)
+ *  and each service's call rules can't be bypassed. GitHub's token also goes to
+ *  its token file, for `gh` and `git`. */
+const PROVIDERS: Record<
+  OAuthProvider,
+  | ((signIn: Pick<Service, "connect" | "renew">) => Service)
+  | NonNullable<ConnectionDescriptor["capabilities"]["actor"]>
+> = {
   github: { build: createGithubActor },
   github_app: { build: createGithubActor },
   google: {
@@ -402,22 +407,20 @@ export function makeOAuthProviderSetup(
  * Build one Rome Cloud-OAuth grant. Each uses a Core-only Actor;
  * GitHub also keeps grant-state-driven token-file and shell custody.
  *
- * `setupDeps` attaches the setup (the redirect cutover) to the
- * grant's scheme. Omitted in tests that exercise connection state only;
- * threaded from index.ts at boot so the setup can reach the DB.
+ * `setupDeps` lets the setup reach the DB, from index.ts at boot.
  */
 export function makeOAuthProviderDescriptor(
   provider: OAuthProvider,
-  setupDeps?: OAuthProviderSetupDeps,
+  setupDeps: OAuthProviderSetupDeps,
 ): ConnectionDescriptor {
-  const scheme = romeCloudOAuth({ refresh: setupDeps?.refresh });
+  const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
+  const setup = makeOAuthProviderSetup(provider, setupDeps);
+  const does = PROVIDERS[provider];
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
-  if (setupDeps) scheme.setup = makeOAuthProviderSetup(provider, setupDeps);
   return {
     connectionKind: provider,
     label: OAUTH_PROVIDER_DESCRIPTORS[provider].label,
     grant: OAUTH_PROVIDER_GRANTS[provider],
-    auth: scheme,
     reviveProfile: (record) => OAUTH_PROVIDER_REVIVERS[provider](record),
     // The provider's own id for the signed-in identity: the user, or for
     // Shopify the store.
@@ -427,8 +430,8 @@ export function makeOAuthProviderDescriptor(
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    capabilities: {
-      actor: ACTORS[provider],
-    },
+    ...(typeof does === "function"
+      ? { service: does({ connect: setup, renew }), capabilities: {} }
+      : { auth: { setup, renew }, capabilities: { actor: does } }),
   };
 }

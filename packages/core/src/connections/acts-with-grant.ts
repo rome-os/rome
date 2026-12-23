@@ -15,7 +15,8 @@ export function actStatusOf(
   act: CapabilityStatus,
   grants: Record<GrantName, GrantState>,
 ): CapabilityStatus {
-  if (descriptor?.actsWithGrant !== true || descriptor.capabilities.actor) return act;
+  if (descriptor?.actsWithGrant !== true || descriptor.service || descriptor.capabilities.actor)
+    return act;
   const missing = Object.keys(grants).filter((name) => grants[name] !== "authorized");
   return missing.length === 0
     ? { state: "unlocked" }

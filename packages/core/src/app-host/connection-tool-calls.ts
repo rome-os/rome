@@ -11,10 +11,10 @@ import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import { approvedSendId, withForwardedApprovalId } from "../connections/approved-send.js";
 import {
   ACCOUNT_TOOL_ACTION,
+  CALL_TIMEOUT_MS,
   type Connectors,
   registerAccountToolCall,
 } from "../connections/connectors/connectors.js";
-import { CALL_TIMEOUT_MS } from "../connections/connectors/tool.js";
 import { GMAIL_SEND_ACTION } from "../connections/gmail/actions.js";
 import { GMAIL_UPLOAD_TIMEOUT_MS } from "../connections/gmail/attachments.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";

@@ -343,7 +343,7 @@ export function createOutlookActor(credential: Credential): Actor {
         return request(parsed.path, parsed.query, undefined, "GET", signal);
       }, outlookSenderAddress),
     ),
-    stop: Effect.sync(() => lifetime.abort()),
+    close: Effect.sync(() => lifetime.abort()),
     invoke: ({ operation, input }) =>
       promised(async () => {
         if (operation === "read") {

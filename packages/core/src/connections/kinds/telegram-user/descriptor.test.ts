@@ -15,6 +15,7 @@
 // transport seam (see telegram-user.test.ts), so we mock the adapter module and
 // pin the descriptor's own mapping arithmetic here.
 
+import { signInOf } from "../../sign-in.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
@@ -167,7 +168,7 @@ describe("telegram_user material round-trip", () => {
 
 describe("telegram_user descriptor shape", () => {
   it("session scheme: only the guardian renews it", async () => {
-    const scheme = makeTelegramUserDescriptor().auth;
+    const scheme = signInOf(makeTelegramUserDescriptor());
     await expect(
       Effect.runPromise(scheme.renew({ material: {}, expiresAt: "never" })),
     ).rejects.toBeInstanceOf(CredentialRejected);

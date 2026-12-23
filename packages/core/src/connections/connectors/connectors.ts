@@ -25,11 +25,15 @@ import { approvedSendId } from "../approved-send.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
+import type { ServiceTool, ToolResult } from "../service.js";
 import type { Connection, ConnectionDescriptor, ProfileRecord } from "../types.js";
 import type { ConnectorNames } from "./names.js";
-import { CALL_TIMEOUT_MS, type ConnectorTool, type ToolResult } from "./tool.js";
 
 const log = createLogger("connectors");
+
+/** How long a call may take when its tool does not say. A tool may read before
+ *  it writes: two 30-second requests. */
+export const CALL_TIMEOUT_MS = 65_000;
 
 export const ACCOUNT_TOOL_ACTION = "system:call_account_tool";
 
@@ -45,7 +49,7 @@ export interface Connector {
   account: string;
   /** The platform's own id for the account, or null when the service does not say. */
   accountId: string | null;
-  tools: readonly ConnectorTool[];
+  tools: readonly ServiceTool[];
 }
 
 /** A call that names a service in place of an account's own tool. */
@@ -75,7 +79,7 @@ const named = (
 
 /** The action of one tool. A server may put a colon in a tool's name, which
  *  an action's name keeps for its prefix. */
-const actionNameOf = ({ prefix }: Connector, { name }: ConnectorTool) =>
+const actionNameOf = ({ prefix }: Connector, { name }: ServiceTool) =>
   `${prefix}:${name.replaceAll(":", "_")}`;
 
 /** What the service and the account of a connection are called. */
@@ -92,7 +96,7 @@ function identityOf(descriptor: ConnectionDescriptor, profile: ProfileRecord) {
   return { service, account, accountId: descriptor.accountIdOf?.(profile) ?? null };
 }
 
-/** Gives a connection whose kind has tools the prefix of its account, in the
+/** Gives a connection whose kind has a service the prefix of its account, in the
  *  transaction that saves the connection. */
 export function nameConnector(
   names: Pick<ConnectorNames, "claim">,
@@ -102,7 +106,7 @@ export function nameConnector(
   profile: ProfileRecord = {},
 ): void {
   const descriptor = registry.getDescriptor(connectionKind);
-  if (!descriptor?.capabilities.actor?.tools) return;
+  if (!descriptor?.service) return;
   names.claim(tx, id, { kind: connectionKind, ...identityOf(descriptor, profile) });
 }
 
@@ -127,15 +131,15 @@ function ownArgs(args: Record<string, unknown>): Record<string, unknown> {
 /** The approval card of a call. */
 function cardOf(
   connector: Connector,
-  tool: ConnectorTool,
+  tool: ServiceTool,
   given: Record<string, unknown>,
 ): PreviewPayload {
   const args = ownArgs(given);
   const valid = !validateActionArgs(tool.name, args, tool.inputSchema);
   return {
     kind: "generic",
-    ...(valid && tool.approval
-      ? tool.approval.card(args, connector.account)
+    ...(valid && tool.rome?.approval
+      ? tool.rome.approval.card(args, connector.account)
       : {
           title: `${connector.service}: ${tool.name}`,
           summary: "Invalid; nothing will happen.",
@@ -153,16 +157,15 @@ export class Connectors implements ActionSource {
     const prefixes = names.all();
     return registry.all().flatMap((connection) => {
       const descriptor = registry.getDescriptor(connection.connectionKind);
-      const tools = descriptor?.capabilities.actor?.tools;
       const prefix = prefixes.get(connection.id);
-      if (!descriptor || !tools || !prefix || connection.state() === null) return [];
+      if (!descriptor?.service || !prefix || connection.state() === null) return [];
       return [
         {
           connectionId: connection.id,
           kind: connection.connectionKind,
           prefix,
-          ...identityOf(descriptor, connection.account),
-          tools,
+          ...identityOf(descriptor, connection.account.profile),
+          tools: descriptor.service.tools(connection.account),
         },
       ];
     });
@@ -190,7 +193,7 @@ export class Connectors implements ActionSource {
 
   /** How long a caller waits for action `name`. */
   callMs(name: string): number {
-    return this.#find(name)?.tool.timeoutMs ?? CALL_TIMEOUT_MS;
+    return this.#find(name)?.tool.rome?.timeoutMs ?? CALL_TIMEOUT_MS;
   }
 
   #find(name: string) {
@@ -230,15 +233,15 @@ export class Connectors implements ActionSource {
     const tool = connector.tools.find((each) => each.name === name);
     if (!tool) return failure(`${label} has no tool "${name}".`);
     // Its approval names the action the guardian saw, which is the account's own.
-    if (tool.approval)
+    if (tool.rome?.approval)
       return failure(
         `${name} needs the guardian's approval. Call ${actionNameOf(connector, tool)}.`,
       );
     return this.#call(connector, tool, args);
   }
 
-  #actionOf(connector: Connector, tool: ConnectorTool): Action {
-    const { approval, secretArgs } = tool;
+  #actionOf(connector: Connector, tool: ServiceTool): Action {
+    const { approval, secretArgs } = tool.rome ?? {};
     const config: ActionConfig & SecretArgsConfig = {
       name: actionNameOf(connector, tool),
       type: "system",
@@ -263,13 +266,14 @@ export class Connectors implements ActionSource {
 
   async #call(
     connector: Connector,
-    tool: ConnectorTool,
+    tool: ServiceTool,
     given: Record<string, unknown>,
   ): Promise<ActionResult> {
     const { kind, service, connectionId } = connector;
     const args = ownArgs(given);
     const name = actionNameOf(connector, tool);
-    const untouched = tool.approval?.untouched;
+    const { permission, approval } = tool.rome ?? {};
+    const untouched = approval?.untouched;
     const refuse = (error: string) => failure([error, untouched].filter(Boolean).join(" "));
     const required = (
       code: string,
@@ -301,10 +305,10 @@ export class Connectors implements ActionSource {
 
     const found = reach();
     if (found.refusal) return found.refusal;
-    const { scopes } = found.connection.account;
-    if (tool.permission && !(Array.isArray(scopes) && tool.permission.granted(scopes)))
-      return required("permission_missing", "missing_scope", tool.permission.detail);
-    if (tool.approval) {
+    const { scopes } = found.connection.account.profile;
+    if (permission && !(Array.isArray(scopes) && permission.granted(scopes)))
+      return required("permission_missing", "missing_scope", permission.detail);
+    if (approval) {
       // The service words what is wrong with a call. One that waits for approval
       // is checked here, before the approval is spent.
       const invalid = validateActionArgs(name, args, tool.inputSchema);

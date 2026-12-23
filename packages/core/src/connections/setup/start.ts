@@ -2,6 +2,7 @@
 // Connect does (`POST /api/connections/:id/grants/:name/setup`) and as core's
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
+import { signInOf } from "../sign-in.js";
 import type { ConnectionRegistry } from "../registry.js";
 import {
   NoSetupError,
@@ -57,7 +58,7 @@ export async function startConnectionSetup(
   // Checked before anything below touches the account, so a start for a
   // grant with no setup changes nothing.
   const descriptor = registry.getDescriptor(target.connectionKind);
-  if (descriptor?.grant !== grant || !descriptor.auth.setup) {
+  if (descriptor?.grant !== grant || !signInOf(descriptor).connect) {
     return { status: "refused", code: 404, error: "No setup for this grant." };
   }
   // A deprecated kind connects no new account. The grant write refuses one

@@ -34,7 +34,7 @@ import {
   Connectors,
   registerAccountToolCall,
 } from "../connections/connectors/connectors.js";
-import { toolData } from "../connections/connectors/tool.js";
+import { toolData } from "../connections/built-in-tool.js";
 import {
   connectionToolWorkerCalls,
   findConnectorTool,
@@ -434,14 +434,14 @@ it("answers a lost reply instead of throwing, which a routine would run again", 
 it("a worker reaches an account's tool while the account is connected, by its name or its service", async () => {
   const callTool = rs.fn().mockResolvedValue(toolData({ status: 200 }));
   let connected = true;
-  const account = { login: "acme.myshopify.com" };
+  const account = { connectionId: "shopify-1", profile: { login: "acme.myshopify.com" } };
   const store = { id: "shopify-1", connectionKind: "shopify", account, act: { callTool } };
   const mainActions = new ActionRegistryImpl();
   const tool = { name: "call", description: "Call the store.", inputSchema: { type: "object" } };
   const connectors = new Connectors({
     registry: {
       all: () => (connected ? [{ ...store, state: () => "working" }] : []),
-      getDescriptor: () => ({ label: "Shopify", capabilities: { actor: { tools: [tool] } } }),
+      getDescriptor: () => ({ label: "Shopify", service: { tools: () => [tool] } }),
     } as unknown as ConnectionRegistry,
     names: { all: () => new Map([["shopify-1", "shopify"]]) },
     claimApproval: async () => false,

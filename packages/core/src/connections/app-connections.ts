@@ -431,13 +431,13 @@ export function appAccessibleOperations(
   identity: string,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
   const descriptor = registry.getDescriptor(connection.connectionKind);
-  if (!descriptor?.capabilities.actor) {
+  if (!descriptor?.service && !descriptor?.capabilities.actor) {
     return failure("capability_unavailable", "This connection cannot act.");
   }
   if (descriptor.grant !== identity) {
     return failure("identity_not_found", "The identity cannot be isolated for App access.");
   }
-  const operations = (descriptor.capabilities.actor.operations ?? []).filter(
+  const operations = (descriptor.capabilities.actor?.operations ?? []).filter(
     (operation) => operation.appAccess !== undefined,
   );
   if (operations.length === 0) {

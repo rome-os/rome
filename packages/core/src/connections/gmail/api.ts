@@ -346,7 +346,7 @@ export function createGmailActor(
         return request(parsed.path, parsed.query, undefined, undefined, signal, counted);
       }, usage),
     ),
-    stop: Effect.sync(() => lifetime.abort()),
+    close: Effect.sync(() => lifetime.abort()),
     invoke: ({ operation, input }) =>
       promised(async () => {
         if (operation === "read") {

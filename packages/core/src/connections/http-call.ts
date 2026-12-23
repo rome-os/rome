@@ -2,7 +2,7 @@
 
 import { Data, Effect } from "effect";
 import { z } from "zod";
-import { NoAnswer } from "./errors.js";
+import { NoAnswer } from "./service.js";
 
 export const httpCallSchema = z
   .object({

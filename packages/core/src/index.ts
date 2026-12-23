@@ -3250,7 +3250,7 @@ async function main() {
   // Connections made before accounts had tools of their own get their names now.
   db.transaction((tx) => {
     for (const connection of connectionRegistry.all())
-      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.account);
+      nameConnector(connectorNames, connectionRegistry, tx, connection, connection.account.profile);
   });
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants

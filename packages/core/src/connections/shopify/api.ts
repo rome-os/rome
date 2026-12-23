@@ -1,9 +1,9 @@
 import { Effect } from "effect";
-import { callerOf, defineTool, toolData, toolError } from "../connectors/tool.js";
+import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { exchange, httpCallSchema } from "../http-call.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
-import type { ActorCapability } from "../types.js";
+import type { Service } from "../service.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -90,12 +90,15 @@ const call = defineTool({
 const tools = [call];
 
 /** A store's token stays in Core and goes only to that store's GraphQL Admin API. */
-export const shopify: ActorCapability = {
-  tools,
-  build: ({ material }, { account }) => ({
+export const shopify = (signIn: Pick<Service, "connect" | "renew">): Service => ({
+  ...signIn,
+  tools: () => tools,
+  events: [],
+  open: ({ profile }, { material }) => ({
     callTool: callerOf(tools, {
-      domain: String(account.login ?? ""),
+      domain: String(profile.login ?? ""),
       token: material.accessToken?.trim() ?? "",
     }),
+    close: Effect.void,
   }),
-};
+});

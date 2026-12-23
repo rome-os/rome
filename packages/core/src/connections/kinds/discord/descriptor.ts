@@ -433,7 +433,7 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                 }
                 return result;
               }),
-            stop: Effect.promise(() => adapter.stop()),
+            close: Effect.promise(() => adapter.stop()),
           };
         },
       },

@@ -60,6 +60,9 @@ export function makeRecordingSleep(): RecordingSleep {
   };
 }
 
+/** A kind that connects by its own `auth`, with no service. */
+type OwnKind = ConnectionDescriptor & { auth: AuthScheme };
+
 // Fake Talker
 
 export interface FakeTalkerState {
@@ -233,7 +236,7 @@ function answering<T extends object>(target: T): Answering<T> {
 
 /** `actor` as its callers use it, with its stop, for a test without a registry. */
 export function acting(actor: Actor): Act & { stop(): Promise<void> } {
-  return { ...actOf(actor, (call) => call()), stop: async () => settled(actor.stop) };
+  return { ...actOf(actor, (call) => call()), stop: async () => settled(actor.close) };
 }
 
 // Fake Actor
@@ -274,7 +277,7 @@ export function makeFakeActor(cred: Credential): FakeActor {
       list: () => Effect.as(actor.invoke!({ operation: "pull" }), { refs: [] }),
       read: () => Effect.succeed([]),
     },
-    stop: Effect.sync(() => {
+    close: Effect.sync(() => {
       state.stopCount++;
     }),
   };
@@ -482,7 +485,7 @@ export function legacyMessage(
 // One pasted grant "bot" → Talker.
 
 export interface PasteTalkFixture {
-  descriptor: ConnectionDescriptor;
+  descriptor: OwnKind;
   talkerFactory: FakeTalkerFactory;
   /** A valid credential for the "bot" grant. */
   validCredential: () => Credential;
@@ -491,7 +494,7 @@ export interface PasteTalkFixture {
 export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
   const talkerFactory = makeFakeTalkerFactory(opts);
 
-  const descriptor: ConnectionDescriptor = {
+  const descriptor: OwnKind = {
     connectionKind: "fake-telegram",
     // Names its account by the profile's `botId`, as Telegram does.
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
@@ -520,7 +523,7 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
 // One pasted grant "bot" → talker + actor.
 
 export interface BotAllFixture {
-  descriptor: ConnectionDescriptor;
+  descriptor: OwnKind;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
   botScheme: AuthScheme; // pasted — only the guardian renews it
@@ -534,7 +537,7 @@ export function makeBotAll(): BotAllFixture {
 
   const botScheme = pasted();
 
-  const descriptor: ConnectionDescriptor = {
+  const descriptor: OwnKind = {
     connectionKind: "fake-discord",
     grant: "bot",
     auth: botScheme,
@@ -566,7 +569,7 @@ export function makeBotAll(): BotAllFixture {
 // Used to test: renew-once-then-degrade, and re-authorize after degrade.
 
 export interface RenewableActFixture {
-  descriptor: ConnectionDescriptor;
+  descriptor: OwnKind;
   actorFactory: FakeActorFactory;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -579,7 +582,7 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
     successCount: opts?.successCount ?? 1,
   });
 
-  const descriptor: ConnectionDescriptor = {
+  const descriptor: OwnKind = {
     connectionKind: "fake-github",
     grant: "user",
     auth: userScheme,
@@ -636,7 +639,7 @@ export function makeCustodyRecorder(): CustodyRecorder {
 }
 
 export interface CustodyGrantFixture {
-  descriptor: ConnectionDescriptor;
+  descriptor: OwnKind;
   custody: CustodyRecorder;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -649,7 +652,7 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
     successCount: opts?.successCount ?? 0,
   });
 
-  const descriptor: ConnectionDescriptor = {
+  const descriptor: OwnKind = {
     connectionKind: "fake-oauth-provider",
     grant: "user",
     auth: userScheme,
@@ -722,7 +725,6 @@ export function fakeKit({
   return {
     kit: {
       connectionId: "conn-1",
-      account: {},
       privateState: {
         load: Effect.succeed(kept),
         save: (state) => Effect.sync(() => void saved.push(state)),

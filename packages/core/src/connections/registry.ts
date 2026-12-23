@@ -9,6 +9,8 @@ import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
+import { signInOf } from "./sign-in.js";
+import type { AccountRecord, AccountSession } from "./service.js";
 import { runTalker, type Settled, settled } from "./actor/talker.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
@@ -156,7 +158,7 @@ interface Epoch {
   /** The kit it was built with, which a backoff rebuild gets again. */
   readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: Talker | Actor;
+  instance: Talker | Actor | AccountSession;
   /** Stops the running talker; absent for an actor. */
   stopTalker?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
@@ -880,8 +882,8 @@ class ConnectionImpl implements Connection {
   private cred: Credential | undefined;
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
-  /** The profile given with that grant. */
-  account: ProfileRecord = {};
+  /** The account that grant reaches. */
+  account: AccountRecord;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -905,13 +907,13 @@ class ConnectionImpl implements Connection {
     private readonly registry: ConnectionRegistry,
   ) {
     this.id = record.id;
+    this.account = { connectionId: record.id, profile: {} };
     this.connectionKind = record.connectionKind;
     this.label = record.label;
     this.createdAt = record.createdAt;
     for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
-      const capDef = descriptor.capabilities[kind];
-      if (!capDef) continue;
+      if (!descriptor.capabilities[kind] && !(kind === "actor" && descriptor.service)) continue;
       this.slots.set(cap, {
         cap,
         kind,
@@ -959,7 +961,7 @@ class ConnectionImpl implements Connection {
       // the renewal pass that starts at boot renews it.
       this.cred = fromPersisted(rec.credential);
       this.grantEpoch = rec.grantEpoch ?? null;
-      this.account = rec.profile ?? {};
+      this.account = { connectionId: this.id, profile: rec.profile ?? {} };
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
       this.machine = { phase: "unauthorized" };
@@ -1059,7 +1061,7 @@ class ConnectionImpl implements Connection {
           save();
           this.cred = credential;
           this.grantEpoch = grantEpoch ?? null;
-          this.account = profile ?? {};
+          this.account = { connectionId: this.id, profile: profile ?? {} };
         },
       },
     );
@@ -1104,7 +1106,7 @@ class ConnectionImpl implements Connection {
    *  with `ticket`. Settles once the answer's turn has run. */
   private startRenewal(ticket: number): Promise<void> {
     const cred = this.cred;
-    const scheme = this.descriptor.auth;
+    const signIn = signInOf(this.descriptor);
     if (!cred) throw new Error("renewal started with no credential in use");
     const answer = (outcome: RenewalOutcome) =>
       this.registry
@@ -1120,7 +1122,7 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.flatMap(
           renewal(
-            () => scheme.renew(cred),
+            () => signIn.renew(cred),
             this.registry.getBackoff().baseMs,
             () => this.machine.renewal === ticket,
           ),
@@ -1230,8 +1232,8 @@ class ConnectionImpl implements Connection {
    *  business: a gateway lets go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
-    const { onDisconnect } = this.descriptor;
-    if (!onDisconnect) return Effect.succeed(null);
+    const signIn = signInOf(this.descriptor);
+    if (!signIn.disconnect) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
       if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
@@ -1242,8 +1244,8 @@ class ConnectionImpl implements Connection {
     const takeBack = Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.store.grantOf(this.id));
       if (!held?.credential) return;
-      const { material } = fromPersisted(held.credential);
-      yield* onDisconnect({ material, profile: held.profile ?? {} });
+      const account = { connectionId: this.id, profile: held.profile ?? {} };
+      yield* signIn.disconnect!(account, fromPersisted(held.credential));
     });
     return Effect.andThen(
       drained,
@@ -1378,9 +1380,7 @@ class ConnectionImpl implements Connection {
       return;
     }
     const kit = this.makeKit(this.grantEpoch);
-    const capDef = this.descriptor.capabilities[slot.kind];
-    if (!capDef) return;
-    const instance = capDef.build(cred, kit);
+    const instance = this.build(slot, cred, kit);
     const epoch: Epoch = {
       token: ticket,
       credential: cred,
@@ -1398,6 +1398,15 @@ class ConnectionImpl implements Connection {
     // instance exists, so send-before-start works.
     if (fire) this.registry.fireUnlock(slot.cap, this);
     this.startInstance(slot, epoch);
+  }
+
+  /** The capability of `slot`, on `credential`. A kind with a service acts
+   *  through the account that service opens. */
+  private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
+    const { service, capabilities } = this.descriptor;
+    return kind === "actor" && service
+      ? service.open(this.account, credential)
+      : capabilities[kind]!.build(credential, kit);
   }
 
   /** Hands `msg` to every handler of the chat slot. Settles once every
@@ -1523,7 +1532,7 @@ class ConnectionImpl implements Connection {
   private async stopInstanceAwaiting(slot: CapabilitySlot, epoch: Epoch): Promise<void> {
     try {
       await (slot.kind === "actor"
-        ? settled((epoch.instance as Actor).stop)
+        ? settled((epoch.instance as Actor).close)
         : epoch.stopTalker?.());
     } catch (err) {
       this.warnStopThrew(slot, err);
@@ -1583,7 +1592,6 @@ class ConnectionImpl implements Connection {
   private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
-      account: this.account,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {
@@ -1648,9 +1656,7 @@ class ConnectionImpl implements Connection {
     if (epoch.dead || epoch.backoffGen !== gen) return; // superseded/relocked
     if (this.registry.isStopping()) return;
     try {
-      const capDef = this.descriptor.capabilities[slot.kind];
-      if (!capDef) return;
-      const instance = capDef.build(epoch.credential, epoch.kit);
+      const instance = this.build(slot, epoch.credential, epoch.kit);
       epoch.instance = instance;
       this.startInstance(slot, epoch);
     } catch (err) {

@@ -64,7 +64,7 @@ Two halves: (a) obtain consent + exchange the token (the broker, in Pantheon + c
 ### 4b. Consume the token for API calls
 
 - **Mark it Rome-managed**: add `"<provider>"` to `ROME_MANAGED_TOOLKITS` in `rome_apps/connector/src/shared.ts`, set `romeManaged: true` in `rome_apps/connector/src/web/lib/connections.ts`, and ensure the toolkit exists in the SDK `SUPPORTED_CONNECTORS` (`packages/app-runtime-sdk`) with a `TOOLKIT_API_HOSTS` entry (`shared.ts`).
-- **Call it from core**: `packages/core/src/connections/<provider>/api.ts` holds the Actor and its tools. The tools are a list in the shape of MCP's (`connectors/tool.ts`), and `callTool` is an Effect that sends each call with the grant's token to the provider's own hosts only. Fail with `CredentialRejected` when the provider refuses the token. Add the Actor to `CORE_ONLY_ACTORS` and the list to `TOOLS` (`oauth/descriptor.ts`). Each connected account then has the tools as actions named `<prefix>:<tool>`. Then add a branch in `rome_apps/connector/src/actions/connector-proxy/index.ts` that calls the tool through `system:call_account_tool`. Copy `connections/shopify/`.
+- **Call it from core**: `packages/core/src/connections/<provider>/api.ts` holds the provider's `Service` (`connections/service.ts`). Write each tool with `defineTool` (`built-in-tool.ts`), which sends the call with the account's token to the provider's own hosts only and fails with `CredentialRejected` when the provider refuses the token. Add the service to `PROVIDERS` (`oauth/descriptor.ts`). Each connected account then has the tools as actions named `<prefix>:<tool>`. Add a case to `connectors/test-services.ts`, so the tests every service passes run on it. Then add a branch in `rome_apps/connector/src/actions/connector-proxy/index.ts` that calls the tool through `system:call_account_tool`. Copy `connections/shopify/`.
 - **Connect card**: `rome_apps/connector/src/web/<provider>-connect-card.tsx` (drives core's `/api/integrations` OAuth inline), side-effect-imported in `rome_apps/connector/src/web/App.tsx`, listed under `components:` in `rome_apps/connector/app.yaml`, and rendered from a branch in `rome_apps/connector/src/actions/connector-connect/index.ts`. The card is currently copy-pasted per provider — **if you're adding the 3rd one, generalize it** into one `<RomeManagedConnectCard provider>` instead.
 - `connector_tool_execute` already short-circuits any Rome-managed toolkit to a "use connector_proxy" hint — no change needed.
 
@@ -76,8 +76,8 @@ packages/pantheon/src/lib/oauth-providers.ts             +    OAUTH_PROVIDERS
 packages/pantheon/src/lib/oauth/providers.ts             +    adapter map
 packages/pantheon/.env.example                           +    <PROVIDER>_OAUTH_CLIENT_ID/SECRET
 packages/core/src/connections/oauth/oauth-providers.ts                 +    provider + descriptor
-packages/core/src/connections/<provider>/api.ts          NEW  Actor + its tools
-packages/core/src/connections/oauth/descriptor.ts        +    CORE_ONLY_ACTORS, TOOLS
+packages/core/src/connections/<provider>/api.ts          NEW  its Service and tools
+packages/core/src/connections/oauth/descriptor.ts        +    PROVIDERS
 rome_apps/connector/src/shared.ts                        +    ROME_MANAGED_TOOLKITS (+ TOOLKIT_API_HOSTS if missing)
 rome_apps/connector/src/actions/connector-proxy/index.ts +    provider branch
 rome_apps/connector/src/actions/connector-connect/index.ts +  provider branch → connect card

@@ -27,7 +27,7 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
-import type { CallFailure, ConnectorTool, ToolResult } from "./connectors/tool.js";
+import type { AccountRecord, Service, ToolResult } from "./service.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
 import type { Pull, Puller } from "./pull.js";
@@ -238,7 +238,7 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
-  /** Runs one of the account's tools (connectors/tool.ts), the one its kind names. */
+  /** Runs one of the tools its service names (service.ts). */
   readonly callTool?: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
@@ -324,8 +324,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
-  /** The account it reaches: the profile its grant came with, kept while broken. */
-  readonly account: ProfileRecord;
+  /** The account it reaches, with the profile its grant came with. Kept while broken. */
+  readonly account: AccountRecord;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -397,8 +397,6 @@ export interface PrivateState {
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
-  /** The account the credential reaches: the profile its grant came with. */
-  readonly account: ProfileRecord;
   /** What the capabilities keep for themselves while they run, such as
    *  WhatsApp's session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts
@@ -503,20 +501,17 @@ export interface Talker extends TalkFeatures {
 /** A talker as `Connection.withTalker` shows it: running it is the registry's. */
 export type LiveTalker = Omit<Talker, "run">;
 
-/** Builder-side Act implementation. */
+/** Builder-side Act implementation of a kind that has no `service` yet. */
 export interface Actor {
-  /** The operations `invoke` runs, for a kind whose calls are not tools yet. */
+  /** The operations `invoke` runs. */
   operations?(): readonly OperationDescriptor[];
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
   invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
-  /** Runs one of the tools the kind declares (`actor.tools`). A tool's own
-   *  failure is a result, and so is a call that never left Rome. */
-  callTool?(name: string, args: Record<string, unknown>): Effect.Effect<ToolResult, CallFailure>;
   readonly pull?: Puller;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
-  readonly stop?: Effect.Effect<void>;
+  readonly close?: Effect.Effect<void>;
 }
 
 export type StreamFault = CredentialRejected | Disconnected;
@@ -542,11 +537,24 @@ export type ChatSettingsPort = ChatSettingsControl & {
   observe?(descriptor: ChatDescriptor): void;
 };
 
-/** What a kind declares to act on its external system. */
-export type ActorCapability = NonNullable<ConnectionDescriptor["capabilities"]["actor"]>;
-
 /** A connection kind declaration. */
-export interface ConnectionDescriptor {
+export type ConnectionDescriptor = KindDeclaration &
+  (
+    | {
+        /** The outside service the kind connects, for a kind whose accounts have
+         *  tools. It says how to connect and renew, so the kind has no `auth`. */
+        service: Service;
+        auth?: undefined;
+      }
+    | {
+        /** How the guardian gives access. A connection holds one grant
+         *  (docs/design/connections.md). Read it through `signInOf`. */
+        auth: AuthScheme;
+        service?: undefined;
+      }
+  );
+
+interface KindDeclaration {
   connectionKind: string;
   /** The kind's display name, as a person reads it ("GitHub"). A connection's
    *  own `label` is the kind id until someone renames it, so surfaces that name
@@ -558,9 +566,6 @@ export interface ConnectionDescriptor {
   appAccessGuidance?(
     profile?: ProfileRecord,
   ): import("@rome/api-types/app-connection-access").AppAccessProviderGuidance;
-  /** How the guardian gives access. A connection holds one grant
-   *  (docs/design/connections.md). */
-  auth: AuthScheme;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
    *  function. Fail-closed — a record that no longer matches the schema throws
@@ -696,9 +701,6 @@ export interface ConnectionDescriptor {
       promptContext?: boolean;
     };
     actor: {
-      /** The account's tools, answered also while the account is broken. An
-       *  account whose kind declares them is a connector (connectors/). */
-      tools?: readonly ConnectorTool[];
       /** Static discovery contract for App SDK operations. Required when any
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];
