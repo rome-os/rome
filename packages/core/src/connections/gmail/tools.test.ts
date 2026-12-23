@@ -191,7 +191,8 @@ describe("Gmail tools", () => {
     expect(saved(connection.id)).toEqual({ actionName: "gmail:send", args: message });
     const gone = saved("gone");
     expect(gone.actionName).toBe(ACCOUNT_TOOL_ACTION);
-    expect(errorOf(await connectors.callOf(gone.args as never))).toContain("no longer connected");
+    const error = errorOf(await connectors.callOf(gone.args as never));
+    expect(error).toContain("alias@example.com, is no longer connected");
     // A download names its mailbox the same way.
     const file = { messageId: "m", partId: "0" };
     const download = (connectionId: string) =>

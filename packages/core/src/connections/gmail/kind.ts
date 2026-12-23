@@ -23,11 +23,8 @@ const to =
   (tool: string) =>
   ({ connectionId, from, host: _host, ...args }: Record<string, unknown>) => ({
     tool,
-    ...(typeof connectionId === "string"
-      ? { connection: connectionId }
-      : typeof from === "string"
-        ? { account: from }
-        : {}),
+    ...(typeof connectionId === "string" ? { connection: connectionId } : {}),
+    ...(typeof from === "string" ? { account: from } : {}),
     args,
   });
 
