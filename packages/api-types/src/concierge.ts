@@ -119,6 +119,8 @@ export interface ConciergeChatConnection {
 export interface ConciergeChatDto extends ConciergeChatRef {
   /** The other owner's name or email on an All chats row. */
   owner?: string;
+  /** That owner's picture. Absent when they have none, and from servers before it. */
+  ownerAvatarUrl?: string;
   /**
    * Agent messages since the guardian last read the chat, at most the server's
    * cap. Always 0 for a chat on a connection, which is read on its platform.

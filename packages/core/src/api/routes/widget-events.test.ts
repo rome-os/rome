@@ -1163,7 +1163,7 @@ describe("an event on a suggestion card an older Rome posted", () => {
   });
 });
 
-describe("an event on the card that asks before a member's first commit", () => {
+describe("an event on the card that asks before a member's commit", () => {
   const card = {
     type: "pending_interaction",
     toolUseId: "k1",
@@ -1177,6 +1177,7 @@ describe("an event on the card that asks before a member's first commit", () => 
   };
   function port(linked = false, presser: string | null = "mei") {
     const started: string[] = [];
+    const declined: string[] = [];
     const credit: CommitCreditCardPort = {
       presser: async () => presser,
       start: async (personId, widgetId) => {
@@ -1188,8 +1189,11 @@ describe("an event on the card that asks before a member's first commit", () => 
         started.push(`settings ${personId}:${widgetId}`);
         return "https://lab.romeos.cc/settings/team";
       },
+      decline: async (personId) => {
+        declined.push(personId);
+      },
     };
-    return { credit, started };
+    return { credit, started, declined };
   }
   const withCard = (credit: CommitCreditCardPort) =>
     setup(
@@ -1225,6 +1229,14 @@ describe("an event on the card that asks before a member's first commit", () => 
     expect(started).toEqual(["settings mei:m"]);
   });
 
+  it("answers Link GitHub at once for a member already linked, as after a restart", async () => {
+    const { credit, started } = port(true);
+    const { fire, forwarded } = withCard(credit);
+    await fire("m", { name: "connect" });
+    expect(started).toEqual([]);
+    expect(forwarded[0]?.body).toMatchObject({ parts: [{ output: { github: "linked" } }] });
+  });
+
   it("answers the agent once the member's account is linked, and on Not this time", async () => {
     const notYet = withCard(port().credit);
     expect((await notYet.fire("m", { name: "check" })).status).toBe(409);
@@ -1243,16 +1255,32 @@ describe("an event on the card that asks before a member's first commit", () => 
     });
   });
 
-  it("refuses Not this time once the member's account is linked, since commits carry their name", async () => {
-    const { fire, forwarded } = withCard(port(true).credit);
-    expect((await fire("m", { name: "dismiss" })).status).toBe(409);
-    expect(forwarded).toEqual([]);
+  it("records Never and answers the agent", async () => {
+    const { credit, declined } = port();
+    const { fire, forwarded } = withCard(credit);
+    expect((await fire("m", { name: "never" }, { "sec-fetch-site": "cross-site" })).status).toBe(
+      403,
+    );
+    expect(declined).toEqual([]);
+    await fire("m", { name: "never" });
+    expect(declined).toEqual(["mei"]);
+    expect(forwarded[0]?.body).toMatchObject({ parts: [{ output: { github: "never" } }] });
+  });
+
+  it("refuses Not this time and Never once the member's account is linked, since commits carry their name", async () => {
+    for (const name of ["dismiss", "never"]) {
+      const { credit, declined } = port(true);
+      const { fire, forwarded } = withCard(credit);
+      expect((await fire("m", { name })).status).toBe(409);
+      expect(forwarded).toEqual([]);
+      expect(declined).toEqual([]);
+    }
   });
 
   it("takes no answer from anyone but the member the card asks", async () => {
     const { credit, started } = port(true, "bob");
     const { fire, forwarded } = withCard(credit);
-    for (const name of ["connect", "check", "dismiss"]) {
+    for (const name of ["connect", "check", "dismiss", "never"]) {
       expect((await fire("m", { name })).status).toBe(403);
     }
     expect(started).toEqual([]);

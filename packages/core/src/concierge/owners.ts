@@ -17,6 +17,7 @@ export interface OwnerProfile {
   role: "guardian" | "visitor" | "app-visitor";
   name?: string;
   email?: string;
+  avatarUrl?: string;
 }
 
 export interface ConciergeOwners {
@@ -31,24 +32,29 @@ export const OWNERS_BY_ROLE: ConciergeOwners = {
 export function createConciergeOwners(deps: {
   settingsRepo: Pick<SettingsRepository, "get">;
   visitorProfiles: Pick<VisitorProfilesRepository, "getMany">;
-  /** The email the guardian signs in with, which names them until they set a name. */
-  guardianEmail?: () => Promise<string | null | undefined>;
+  /** The guardian's sign-in: its email, which names them until they set a name, and its picture. */
+  guardianSeat?: () => Promise<{ email: string | null; avatarUrl: string | null } | undefined>;
 }): ConciergeOwners {
-  const emailOf = async (owner: ConciergeOwner): Promise<string | undefined> => {
-    if (!owner.startsWith(VISITOR_PREFIX)) return undefined;
-    const accountId = owner.slice(VISITOR_PREFIX.length);
-    return (await deps.visitorProfiles.getMany([accountId])).get(accountId)?.email;
+  const visitorOf = async (owner: ConciergeOwner) => {
+    const accountId = recipientOf(owner);
+    if (accountId === undefined) return undefined;
+    return (await deps.visitorProfiles.getMany([accountId])).get(accountId);
   };
   return {
     async profileOf(owner) {
       if (owner === GUARDIAN_OWNER) {
         const name = await deps.settingsRepo.get("guardianName");
-        if (typeof name === "string" && name) return { role: "guardian", name };
-        const email = await deps.guardianEmail?.();
-        return { role: "guardian", ...(email ? { email } : {}) };
+        const seat = await deps.guardianSeat?.();
+        const picture = seat?.avatarUrl ? { avatarUrl: seat.avatarUrl } : {};
+        if (typeof name === "string" && name) return { role: "guardian", name, ...picture };
+        return { role: "guardian", ...(seat?.email ? { email: seat.email } : {}), ...picture };
       }
-      const email = await emailOf(owner);
-      return { role: "visitor", ...(email ? { email } : {}) };
+      const visitor = await visitorOf(owner);
+      return {
+        role: "visitor",
+        ...(visitor?.email ? { email: visitor.email } : {}),
+        ...(visitor?.avatarUrl ? { avatarUrl: visitor.avatarUrl } : {}),
+      };
     },
   };
 }

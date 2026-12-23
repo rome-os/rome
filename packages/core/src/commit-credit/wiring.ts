@@ -61,7 +61,7 @@ export interface CommitCredit {
   }) => Promise<Record<string, string | undefined>>;
   routes: Hono;
   tools: (context: SessionToolContext) => Promise<RomeTool[]>;
-  /** What the chat card that asks before a member's first commit reads. */
+  /** What the chat card that asks before a member's commit reads. */
   card: CommitCreditCardPort;
   /** Where a card answered for a member back from GitHub goes: Rome's own
    *  API, bound once it is built. */
@@ -127,6 +127,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     async linked(personId) {
       return !!(await deps.accounts.of(personId));
     },
+    decline: (personId) => deps.choices.decline(personId),
     settings(personId, widgetId) {
       const origin = deps.origin();
       if (!origin) return null;
@@ -135,7 +136,12 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       return new URL(TEAM_SETTINGS_PATH, origin).toString();
     },
   };
+  // The chats each member's card asked in, so "Not this time" holds for the
+  // rest of the chat. A link, or a Never taken back, forgets them, so a later
+  // removal asks again. Lost on a restart, when the next commit asks again.
+  const askedInChats = new Map<string, Set<string>>();
   const linkedBack = async (personId: string, request: Request, env: unknown) => {
+    askedInChats.delete(personId);
     const widgetId = waiting.get(personId);
     if (!widgetId || !forward) return;
     waiting.delete(personId);
@@ -193,7 +199,13 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     routes: teamGitHubRoutes({
       cloud: deps.cloud,
       accounts: deps.accounts,
-      choices: deps.choices,
+      choices: {
+        ...deps.choices,
+        undecline: async (personId) => {
+          askedInChats.delete(personId);
+          await deps.choices.undecline(personId);
+        },
+      },
       member: deps.member,
       requester: deps.requester,
       origin: deps.origin,
@@ -206,6 +218,15 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
           named.get(identities.configPath(context.channelThreadKey)) ??
           authorOf(context.getTurnActor?.() as TurnActor | undefined, false),
         choices: deps.choices,
+        askedHere: {
+          has: (personId) => !!askedInChats.get(personId)?.has(context.channelThreadKey),
+          add: (personId) => {
+            if (askedInChats.size >= 1_000) askedInChats.clear();
+            const chats = askedInChats.get(personId) ?? new Set<string>();
+            if (chats.size >= 1_000) chats.clear();
+            askedInChats.set(personId, chats.add(context.channelThreadKey));
+          },
+        },
         participants: async () => {
           const turnId = context.getTurnId();
           return turnId ? deps.participants(context.sessionId, turnId) : [];

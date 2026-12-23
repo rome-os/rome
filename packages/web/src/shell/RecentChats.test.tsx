@@ -2319,10 +2319,12 @@ describe("RecentChats", () => {
 
     it("shows the main chat and every topic chat under all", async () => {
       localStorage.setItem("rome-recent-chats-status-filter", "all");
+      const user = userEvent.setup();
       renderRecentChats();
-      await within(conciergeSection()).findByRole("link", { name: "Old topic" });
+      await within(conciergeSection()).findByRole("link", { name: "Live topic" });
       expect(within(conciergeSection()).getByRole("link", { name: "Main chat" })).toBeTruthy();
-      expect(within(conciergeSection()).getByRole("link", { name: "Live topic" })).toBeTruthy();
+      await user.click(within(conciergeSection()).getByRole("button", { name: "Archived · 1" }));
+      expect(within(conciergeSection()).getByRole("link", { name: "Old topic" })).toBeTruthy();
     });
   });
 

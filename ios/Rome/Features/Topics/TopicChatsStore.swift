@@ -41,6 +41,9 @@ final class TopicChatsStore {
     @ObservationIgnored private var movingWork: Task<Void, Never>?
     private var refreshWork: Task<Void, Never>?
     private var refreshAgain = false
+    /// A chat was renamed while the list was being read: that read may hold
+    /// the old name, so it is dropped and the list read again.
+    @ObservationIgnored private var renamedDuringRead = false
     /// Whether the drawer or the iPad sidebar shows the list. Only a list on
     /// screen follows every turn; it is read again each time it shows.
     /// Hidden, the drawer button marks unread replies in its place.
@@ -211,10 +214,11 @@ final class TopicChatsStore {
             await Task.yield()
             repeat {
                 refreshAgain = false
+                renamedDuringRead = false
                 let asked = Date.now
                 // Off or unreachable: keep what is held.
                 let all = try? await backend.conciergeChats()
-                if let all {
+                if let all, !renamedDuringRead {
                     setPins(all)
                     let main = all.first { $0.main }
                     if main?.id != mainChatId { mainChatId = main?.id }
@@ -226,7 +230,7 @@ final class TopicChatsStore {
                     }
                     apply(Self.topics(in: all))
                 }
-            } while refreshAgain
+            } while refreshAgain || renamedDuringRead
             refreshWork = nil
         }
     }
@@ -332,7 +336,9 @@ final class TopicChatsStore {
     /// A rename this app made, shown ahead of its `session_name` event, or
     /// the open chat's event.
     func rename(_ id: String, to name: String) {
-        if let index = chats.firstIndex(where: { $0.id == id }) { chats[index].name = name }
+        guard let index = chats.firstIndex(where: { $0.id == id }), chats[index].name != name else { return }
+        chats[index].name = name
+        renamedDuringRead = refreshWork != nil
     }
 
     /// An archived chat leaves the list.

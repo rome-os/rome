@@ -47,6 +47,8 @@ export interface Routine {
   enabled: boolean;
   trigger: Trigger;
   actionName: string;
+  // The service, such as `gmail`, when the action is a tool of a connected account.
+  service?: string;
   args: Record<string, unknown>;
   createdAt: string;
   lastFiredAt: string | null;
@@ -277,7 +279,7 @@ const KNOWN_OUTCOMES: Record<string, string> = {
 function humanizeActionName(actionName: string): string {
   const localName = artifactLocalName(actionName);
   const words = localName
-    .replace(/[.:_-]+/g, " ")
+    .replace(/[._-]+/g, " ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .trim()
     .toLowerCase();
@@ -295,15 +297,18 @@ function pickMessageArg(args: Record<string, unknown>): string | null {
   return null;
 }
 
-/** The action a routine calls. A call saved for an account that is not connected
- * goes by its service, and reads as that service's tool. */
-export function calledAction({ actionName, args }: Pick<Routine, "actionName" | "args">): string {
-  return actionName === "system:call_account_tool" ? `${args.service}:${args.tool}` : actionName;
-}
-
-export function describeOutcome(routine: Pick<Routine, "actionName" | "args">): string {
-  const { args } = routine;
-  const localName = artifactLocalName(calledAction(routine));
+export function describeOutcome({
+  actionName,
+  args,
+  service,
+}: Pick<Routine, "actionName" | "args" | "service">): string {
+  const localName = artifactLocalName(actionName);
+  // A tool of an account has a short name, such as `call`, which reads only with
+  // its service. While no account is connected the call names the tool itself.
+  if (service) {
+    const tool = actionName === "system:call_account_tool" ? String(args.tool) : localName;
+    return `${humanizeActionName(tool)} ${service}`;
+  }
   const base = KNOWN_OUTCOMES[localName] ?? humanizeActionName(localName);
   const msg = pickMessageArg(args);
   // Only fold in a message arg for message-shaped actions, where quoting it
@@ -312,6 +317,11 @@ export function describeOutcome(routine: Pick<Routine, "actionName" | "args">): 
     return `${base}: "${msg}"`;
   }
   return base;
+}
+
+/** The action a routine runs, in the short form a list has room for. */
+export function actionLabel(routine: Pick<Routine, "actionName" | "args" | "service">): string {
+  return routine.service ? describeOutcome(routine) : artifactLocalName(routine.actionName);
 }
 
 // Agent-created routines often name themselves after the action they run,
@@ -327,7 +337,9 @@ export function hasOwnName(routine: Pick<Routine, "name" | "actionName">): boole
 
 /** What the routine is called: its own name, else the humanized outcome. Never
  * surfaces the snake_case action id. */
-export function routineDisplayName(routine: Pick<Routine, "name" | "actionName" | "args">): string {
+export function routineDisplayName(
+  routine: Pick<Routine, "name" | "actionName" | "args" | "service">,
+): string {
   if (hasOwnName(routine)) return routine.name.trim();
   const outcome = describeOutcome(routine);
   return outcome.charAt(0).toUpperCase() + outcome.slice(1);

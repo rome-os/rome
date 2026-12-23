@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { z } from "zod";
+import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
@@ -59,10 +60,18 @@ import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { formatChatActivityTime } from "@/lib/chat-activity-time";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged, useSessionsChanged } from "@/lib/session-events";
+import {
+  type ChatOwner,
+  ChatOwnerAvatar,
+  ChatOwnerTooltip,
+  chatOwner,
+  ownerHues,
+} from "./chat-owner";
 import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
 import { useRenameInPlace } from "@/hooks/use-rename-in-place";
 import { useListEnd } from "@/hooks/use-list-end";
 import { useAppsList } from "@/hooks/use-apps";
+import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { appDisplayName } from "@/lib/app-display-name";
 
 const anyEvent = z.unknown();
@@ -72,6 +81,7 @@ export const TOPIC_CHATS_PAGE = 30;
 
 const OLDER_TOPICS_OPEN_KEY = "rome-older-topic-chats-open";
 const CHANNEL_CHATS_OPEN_KEY = "rome-channel-chats-open";
+const ARCHIVED_TOPICS_OPEN_KEY = "rome-archived-topic-chats-open";
 
 /**
  * A row's unread count, on the bottom right corner of its icon, so the icon
@@ -195,12 +205,12 @@ export function ConciergeEntry({
 }
 
 /**
- * A collapsible group at the end of the topic list, Channels or Older: a row
- * with a chevron, its name and how many chats it holds, and nothing else, so
- * no unread or running state shows on it. It starts collapsed, each device
- * remembers whether it is open, and it pages its rows as the list does.
- * The open chat, when it is one of the group's, opens the group and shows in
- * its place there, past the page too.
+ * A collapsible group at the end of the topic list, Channels, Older or
+ * Archived: a row with a chevron, its name and how many chats it holds, and
+ * nothing else, so no unread or running state shows on it. It starts collapsed,
+ * each device remembers whether it is open, and it pages its rows as the list
+ * does. The open chat, when it is one of the group's, opens the group and shows
+ * in its place there, past the page too.
  */
 function TopicChatGroup({
   label,
@@ -217,7 +227,7 @@ function TopicChatGroup({
   /** Where the device remembers whether the group is open. */
   openKey: string;
   /** The data attribute on the group's toggle; its end marker adds `-end`. */
-  marker: "data-older-topic-chats" | "data-channel-chats";
+  marker: "data-older-topic-chats" | "data-channel-chats" | "data-archived-topic-chats";
   renderTopic: (chat: ConciergeChatDto) => ReactNode;
 }) {
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
@@ -267,9 +277,9 @@ function TopicChatGroup({
 
 /**
  * The dashboard's topic list, in the order the server lists it, with the
- * chats it marks `channels` in the Channels group and those it marks `older`
- * in the Older group. Grouping rules: docs/domains/chats.md#topic-chat and
- * docs/domains/chats.md#chat-list.
+ * chats it marks `channels` in the Channels group, those it marks `older` in
+ * the Older group and, under "all", the archived ones in the Archived group.
+ * Grouping rules: docs/domains/chats.md#topic-chat and #chat-list.
  */
 export function ConciergeChats({
   mainChatId,
@@ -286,6 +296,23 @@ export function ConciergeChats({
   const navigate = useNavigate();
   const topics = useTopicChats(statusFilter, scope);
   const mainChat = useConciergeChats().find((chat) => chat.main);
+  const { data: viewer } = useDashboardIdentity();
+  // Only All chats says whose each chat is: under My chats they are all the viewer's.
+  const owners = useMemo(
+    () => new Map(scope === "all" ? topics.map((chat) => [chat.id, chatOwner(chat, viewer)]) : []),
+    [scope, topics, viewer],
+  );
+  // Only the people whose initial shows take a hue.
+  const hues = useMemo(
+    () =>
+      ownerHues(
+        topics.flatMap((chat) => {
+          const owner = owners.get(chat.id);
+          return owner?.name && !owner.avatarUrl && !chat.connection ? [owner.name] : [];
+        }),
+      ),
+    [topics, owners],
+  );
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
   // A reply in any topic chat, shown or not yet scrolled to, refetches the
   // list from the chat list's status stream, so no row subscribes on its own.
@@ -311,9 +338,11 @@ export function ConciergeChats({
   const heldInChannels = held.id === activeSessionId && held.place === "channels";
   const channels: ConciergeChatDto[] = [];
   const older: ConciergeChatDto[] = [];
+  const archived: ConciergeChatDto[] = [];
   const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
-    if (heldOutside && chat.id === activeSessionId) current.push(chat);
+    if (statusFilter === "all" && chat.archived) archived.push(chat);
+    else if (heldOutside && chat.id === activeSessionId) current.push(chat);
     else if (chat.channels || (heldInChannels && chat.id === activeSessionId && chat.older))
       channels.push(chat);
     else if (chat.older) older.push(chat);
@@ -327,23 +356,19 @@ export function ConciergeChats({
       index < limit || chat.id === activeSessionId || chat.unread > 0 || Boolean(chat.pinnedAt),
   );
   const hasMore = current.length > visible.length;
-  // Under "all" the archived chats come last, after both groups too.
-  const visibleActive = visible.filter((chat) => !chat.archived);
-  const visibleArchived = visible.filter((chat) => chat.archived);
   const end = useListEnd({
     enabled: hasMore,
     page: limit,
     onReached: () => setLimit(limit + TOPIC_CHATS_PAGE),
     rootMargin: "0px 0px 160px 0px",
   });
-  const endMarker = hasMore ? (
-    <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end />
-  ) : null;
   const pins = topics.filter((chat) => chat.pinnedAt && !chat.archived);
   const renderTopic = (chat: ConciergeChatDto) => (
     <ConciergeTopicEntry
       key={chat.id}
       chat={chat}
+      owner={owners.get(chat.id)}
+      ownerHue={hues.get(owners.get(chat.id)?.name ?? "")}
       firstPin={pins[0]?.id === chat.id}
       lastPin={pins.at(-1)?.id === chat.id}
       active={activeSessionId === chat.id}
@@ -362,8 +387,8 @@ export function ConciergeChats({
           activityAt={mainChat?.activityAt}
         />
       )}
-      {visibleActive.map((chat) => renderTopic(chat))}
-      {visibleArchived.length === 0 ? endMarker : null}
+      {visible.map((chat) => renderTopic(chat))}
+      {hasMore ? <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end /> : null}
       <TopicChatGroup
         label={t("recentChats.channelChats", { count: channels.length })}
         chats={channels}
@@ -380,14 +405,22 @@ export function ConciergeChats({
         marker="data-older-topic-chats"
         renderTopic={renderTopic}
       />
-      {visibleArchived.map((chat) => renderTopic(chat))}
-      {visibleArchived.length > 0 ? endMarker : null}
+      <TopicChatGroup
+        label={t("recentChats.archivedTopics", { count: archived.length })}
+        chats={archived}
+        activeId={activeIn(archived)}
+        openKey={ARCHIVED_TOPICS_OPEN_KEY}
+        marker="data-archived-topic-chats"
+        renderTopic={renderTopic}
+      />
     </section>
   );
 }
 
 function ConciergeTopicEntry({
   chat,
+  owner,
+  ownerHue,
   firstPin,
   lastPin,
   active,
@@ -395,6 +428,9 @@ function ConciergeTopicEntry({
   onGone,
 }: {
   chat: ConciergeChatDto;
+  /** Whose the chat is, where the list says so. */
+  owner: ChatOwner | undefined;
+  ownerHue: number | undefined;
   /** The first of the pinned chats, which cannot move up. */
   firstPin: boolean;
   /** The last of the pinned chats, which cannot move down. */
@@ -416,11 +452,15 @@ function ConciergeTopicEntry({
   const title =
     (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : ownName) ||
     t("recentChats.newChat");
-  const name = chat.owner ? `${title} · ${chat.owner}` : title;
+  // Another owner is named wherever their avatar does not say it: to a screen
+  // reader, and in the dialogs that act on the chat.
+  const nameWithOwner = chat.owner ? `${title} · ${chat.owner}` : title;
   // A chat on a connection is read here and spoken in on its platform: it
   // keeps its platform's mark, and has no archive or delete
   // (docs/domains/chats.md#chat-on-a-connection).
   const connection = chat.connection;
+  // Its owner started none of it, so their avatar would say the wrong thing.
+  const avatarOwner = connection ? undefined : owner;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = unreadLabel(count);
@@ -444,15 +484,21 @@ function ConciergeTopicEntry({
     emitSessionsChanged();
   };
   const rename = useRenameInPlace({
-    onCommit: async (id, to) => {
+    onCommit: (id, to) => {
       setRenamed({ from: chat.name, to });
-      try {
-        await updateChatSettings(id, { name: to });
-      } catch {
-        setRenamed(null);
-        toast.error(t("recentChats.renameFailed"));
-      }
-      emitSessionsChanged();
+      // After a name the quick bar is still saving, so the later one stays.
+      queueSave(id, "name", async () => {
+        const stored = await updateChatSettings(id, { name: to }).then(
+          () => true,
+          () => false,
+        );
+        if (!stored) {
+          setRenamed(null);
+          toast.error(t("recentChats.renameFailed"));
+        }
+        emitSessionsChanged();
+        return stored;
+      });
     },
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -474,7 +520,7 @@ function ConciergeTopicEntry({
   };
   const archiving = useTopicChatArchive({
     chatId: chat.id,
-    name,
+    name: nameWithOwner,
     topic: true,
     onArchive: (stopWork) => void retire("archive", stopWork),
     onUnarchive: (moveBack) => void retire("unarchive", moveBack),
@@ -486,77 +532,85 @@ function ConciergeTopicEntry({
       data-concierge-topic={chat.id}
       {...clock.rowProps}
     >
-      <Link
-        to={`/chat/${chat.id}`}
-        // The menu button lies over the link, so the row fills by its own hover.
-        className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : `${IDLE_CLASS} group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface`}`}
-        aria-current={active ? "page" : undefined}
-        aria-label={
-          count > 0 ? t("recentChats.topicChatUnread", { name, count, label }) : undefined
-        }
-      >
-        <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          {/* A pinned app chat keeps its app's icon, with a small pin on
-              its top right corner. */}
-          {connection?.markUrl ? (
-            // The platform's logo alone, in the color of a topic chat's `#`.
-            <span
-              aria-hidden
-              data-topic-connection-mark
-              className="size-4 shrink-0"
-              style={{
-                backgroundColor: "currentColor",
-                maskImage: `url("${connection.markUrl}")`,
-                maskSize: "contain",
-                maskRepeat: "no-repeat",
-                maskPosition: "center",
-              }}
-            />
-          ) : connection ? (
-            <ServiceMark
-              iconUrl={connection.iconUrl}
-              iconDarkUrl={connection.iconDarkUrl}
-              className="size-4 rounded-4"
-              fallback={<MessagesSquare aria-hidden className="size-4 shrink-0" />}
-            />
-          ) : chat.appId ? (
-            app?.iconUrl ? (
-              <img
-                src={app.iconUrl}
-                alt=""
-                aria-hidden
-                data-topic-app-icon
-                className="size-4 shrink-0 rounded-4 object-cover"
-              />
-            ) : (
-              <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />
-            )
-          ) : pinned ? (
-            <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
-          ) : (
-            <Hash aria-hidden className="size-4 shrink-0" />
-          )}
-          {pinned && (chat.appId || connection) ? (
-            // On a disc in the row's fill, as the unread count's corner.
-            <span
-              aria-hidden
-              data-topic-pinned
-              className={`absolute -top-1.5 -right-1.5 flex size-3 items-center justify-center rounded-full text-subtle-foreground ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover:bg-surface-hover dark:group-hover:bg-surface"}`}
-            >
-              <Pin className="size-2 fill-current" />
-            </span>
-          ) : null}
-          {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
-        </span>
-        {/* The name runs to the row's end, and the menu button covers it there
-            while it shows. Only where the button always shows does the name
-            keep clear of it. */}
-        <span
-          className={`flex-1 truncate [@media(hover:none)]:pr-[var(--control-h-sm)] ${chat.archived || connection?.reachable === false ? "text-subtle-foreground" : ""}`}
+      <ChatOwnerTooltip title={title} owner={owner} connection={connection !== undefined}>
+        <Link
+          to={`/chat/${chat.id}`}
+          // The menu button lies over the link, so the row fills by its own hover.
+          className={`${LINK_CLASS} ${active ? ACTIVE_CLASS : `${IDLE_CLASS} group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface`}`}
+          aria-current={active ? "page" : undefined}
+          aria-label={
+            count > 0
+              ? t("recentChats.topicChatUnread", { name: nameWithOwner, count, label })
+              : chat.owner
+                ? nameWithOwner
+                : undefined
+          }
         >
-          {name}
-        </span>
-      </Link>
+          <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
+            {/* A pinned app chat keeps its app's icon, with a small pin on
+              its top right corner. */}
+            {connection?.markUrl ? (
+              // The platform's logo alone, in the color of a topic chat's `#`.
+              <span
+                aria-hidden
+                data-topic-connection-mark
+                className="size-4 shrink-0"
+                style={{
+                  backgroundColor: "currentColor",
+                  maskImage: `url("${connection.markUrl}")`,
+                  maskSize: "contain",
+                  maskRepeat: "no-repeat",
+                  maskPosition: "center",
+                }}
+              />
+            ) : connection ? (
+              <ServiceMark
+                iconUrl={connection.iconUrl}
+                iconDarkUrl={connection.iconDarkUrl}
+                className="size-4 rounded-4"
+                fallback={<MessagesSquare aria-hidden className="size-4 shrink-0" />}
+              />
+            ) : chat.appId ? (
+              app?.iconUrl ? (
+                <img
+                  src={app.iconUrl}
+                  alt=""
+                  aria-hidden
+                  data-topic-app-icon
+                  className="size-4 shrink-0 rounded-4 object-cover"
+                />
+              ) : (
+                <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />
+              )
+            ) : pinned ? (
+              <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
+            ) : (
+              <Hash aria-hidden className="size-4 shrink-0" />
+            )}
+            {pinned && (chat.appId || connection) ? (
+              // On a disc in the row's fill, as the unread count's corner.
+              <span
+                aria-hidden
+                data-topic-pinned
+                className={`absolute -top-1.5 -right-1.5 flex size-3 items-center justify-center rounded-full text-subtle-foreground ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover:bg-surface-hover dark:group-hover:bg-surface"}`}
+              >
+                <Pin className="size-2 fill-current" />
+              </span>
+            ) : null}
+            {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
+          </span>
+          {/* The name runs to the row's end, and the menu button covers it there
+            while it shows. Only where the button always shows does the name
+            keep clear of it. With an avatar it always does, so it never moves
+            as the button takes the avatar's place. */}
+          <span
+            className={`flex-1 truncate ${avatarOwner ? "pr-6 [@media(hover:none)]:pr-[calc(var(--control-h-sm)+1.25rem)]" : "[@media(hover:none)]:pr-[var(--control-h-sm)]"} ${chat.archived || connection?.reachable === false ? "text-subtle-foreground" : ""}`}
+          >
+            {title}
+          </span>
+        </Link>
+      </ChatOwnerTooltip>
+      {avatarOwner ? <ChatOwnerAvatar owner={avatarOwner} hue={ownerHue} /> : null}
       <RowActivityTime
         activityAt={chat.activityAt}
         now={clock.now}
@@ -567,7 +621,7 @@ function ConciergeTopicEntry({
         <DropdownMenuTrigger asChild>
           <IconButton
             size="sm"
-            label={t("recentChats.topicChatActions", { name })}
+            label={t("recentChats.topicChatActions", { name: nameWithOwner })}
             icon={<Ellipsis aria-hidden />}
             // Filled with the row's own fill, so it hides the name under it.
             className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 group-has-[:focus-visible]/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
@@ -649,7 +703,7 @@ function ConciergeTopicEntry({
       <ChatSettingsDialog
         open={settingsOpen}
         chatId={chat.id}
-        {...(chat.appMain ? { appName: name } : {})}
+        {...(chat.appMain ? { appName: nameWithOwner } : {})}
         {...(connection ? { connectionPlatform: connection.platform ?? "" } : {})}
         onClose={() => {
           setSettingsOpen(false);
@@ -659,7 +713,7 @@ function ConciergeTopicEntry({
       <TopicChatDeleteDialog
         open={confirmDelete}
         chatId={chat.id}
-        name={name}
+        name={nameWithOwner}
         archived={chat.archived === true}
         onCancel={() => setConfirmDelete(false)}
         onConfirm={(stopWork) => {

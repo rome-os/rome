@@ -73,7 +73,7 @@ import { cn } from "@/lib/utils";
 import { artifactLocalName } from "@/lib/artifact-name";
 import { PageShell, PageBody, PageHeader } from "@/shell/PageShell";
 import {
-  calledAction,
+  actionLabel,
   describeOutcome,
   describeTrigger,
   hasOwnName,
@@ -176,7 +176,8 @@ function filterRoutines(routines: Routine[], filter: TableFilter, search: string
     list = list.filter(
       (r) =>
         r.name.toLowerCase().includes(q) ||
-        calledAction(r).toLowerCase().includes(q) ||
+        r.actionName.toLowerCase().includes(q) ||
+        actionLabel(r).toLowerCase().includes(q) ||
         r.trigger.type.includes(q),
     );
   }
@@ -459,7 +460,7 @@ function TimelineView({
                           : t("routine.noNextRun")}
                       </span>
                       <span className="hidden sm:inline">·</span>
-                      <span>{artifactLocalName(calledAction(routine))}</span>
+                      <span>{actionLabel(routine)}</span>
                     </div>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-1 self-end sm:self-auto">
@@ -726,8 +727,7 @@ function CalendarView({ routines }: { routines: Routine[] }) {
                         </span>
                       </div>
                       <div className="text-aux text-muted-foreground">
-                        {trigger.localTime} · {scheduleSubtypeLabel(t, trigger)} ·{" "}
-                        {artifactLocalName(calledAction(r))}
+                        {trigger.localTime} · {scheduleSubtypeLabel(t, trigger)} · {actionLabel(r)}
                       </div>
                     </div>
                   );

@@ -65,18 +65,21 @@ describe("describeOutcome artifact ids", () => {
       "spin up an agent to help",
     );
   });
-});
 
-describe("a routine on an account's tool", () => {
-  const args = { path: "/shop.json" };
-  it("names the service, connected or not", () => {
-    expect(describeOutcome({ actionName: "shopify:call", args })).toBe("shopify call");
-    const waiting = {
-      name: "system:call_account_tool",
-      actionName: "system:call_account_tool",
-      args: { service: "shopify", tool: "call", args },
-    };
-    expect(routineDisplayName(waiting)).toBe("Shopify call");
+  it("names the service of an account's tool, connected or not", () => {
+    const args = { path: "/shop.json" };
+    expect(describeOutcome({ actionName: "shopify-2:call", service: "shopify", args })).toBe(
+      "call shopify",
+    );
+    const waiting = { service: "shopify", tool: "call", args };
+    expect(
+      routineDisplayName({
+        name: "system:call_account_tool",
+        actionName: "system:call_account_tool",
+        args: waiting,
+        service: "shopify",
+      }),
+    ).toBe("Call shopify");
   });
 });
 
