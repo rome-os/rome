@@ -349,6 +349,48 @@ describe("new device folder", () => {
   });
 });
 
+describe("device list for the folder picker", () => {
+  it("reads Cloud's list without probing any device", async () => {
+    const getDevicesStatus = rs.fn();
+    const service = createNodeDevicesService(() => ({
+      disconnect() {},
+      getDevicesStatus,
+      run: rs.fn(),
+      renameDevice: rs.fn(),
+      removeDevice: rs.fn(),
+      listDevices: async () => ({
+        items: [
+          { id: "mac", device_name: "macbook", platform: "macos", token: "secret" },
+          { id: "pc", platform: 3 },
+        ],
+      }),
+    }));
+    expect(await service.listDevices()).toEqual({
+      devices: [
+        { id: "mac", name: "macbook", platform: "macos" },
+        { id: "pc", name: "pc", platform: null },
+      ],
+    });
+    expect(getDevicesStatus).not.toHaveBeenCalled();
+    service.close();
+  });
+
+  it("answers null when the caller cannot reach the list", async () => {
+    const service = createNodeDevicesService(() => ({
+      disconnect() {},
+      getDevicesStatus: rs.fn(),
+      run: rs.fn(),
+      renameDevice: rs.fn(),
+      removeDevice: rs.fn(),
+      listDevices: async () => {
+        throw new CallerConfigurationError("not_configured", "secret");
+      },
+    }));
+    expect(await service.listDevices()).toBeNull();
+    service.close();
+  });
+});
+
 describe("device list, rename and remove", () => {
   let node: TestRomeNode;
   let testDb: TestDb;

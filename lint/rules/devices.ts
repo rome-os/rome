@@ -97,3 +97,22 @@ export const deviceCrossings: ListedCrossing[] = [
     why: "It makes the node client's service, which chats' device folders and Settings still use.",
   },
 ];
+
+/** A platform that code in `file` names, allowed until its ticket lands. */
+export interface ListedPlatform {
+  file: string;
+  platform: string;
+  ticket: string;
+  why: string;
+}
+
+/** Every device is treated the same, so no code that uses one asks for its
+ * platform. `pnpm lint:devices` checks it. */
+export const listedPlatforms: ListedPlatform[] = ["macos", "windows", "linux", "win32"].map(
+  (platform) => ({
+    file: "webchat/device-folder.ts",
+    platform,
+    ticket: STEP_2,
+    why: "Only computers have folders, and Rome Cloud's list does not say what a device can do, so a chat goes by the platform.",
+  }),
+);
