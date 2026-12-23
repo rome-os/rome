@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import { settled } from "../../connections/actor/talker.js";
-import { CallRefused } from "../../connections/connectors/old-connectors.js";
+import { NotRun, RomeConnectors, type ToolCall } from "../../connections/connectors/connectors.js";
 import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
@@ -291,9 +292,12 @@ describe("Discord CLI loopback broker routes", () => {
     it("acts as Rome's own bot when it is the only one, and for its own channels", async () => {
       const invoked: string[] = [];
       const connectors = {
-        callTool: async (id: string) => {
-          invoked.push(id);
-          return { content: [], structuredContent: { status: 200, headers: {}, data: null } };
+        callTool: ({ service }: ToolCall) => {
+          invoked.push(service);
+          return Effect.succeed({
+            content: [],
+            structuredContent: { status: 200, headers: {}, data: null },
+          });
         },
       };
       const app = bot("app-1", invoked, "discord_app");
@@ -316,7 +320,7 @@ describe("Discord CLI loopback broker routes", () => {
       await routes.request("/_internal/discord/auth", {
         headers: { "x-rome-channel": "app-chat" },
       });
-      expect(invoked).toEqual(["app-1"]);
+      expect(invoked).toEqual(["discord"]);
 
       const response = await discordCliRoutes(
         {
@@ -328,7 +332,7 @@ describe("Discord CLI loopback broker routes", () => {
         "127.0.0.1",
       ).request("/_internal/discord/auth");
       expect(response.status).toBe(200);
-      expect(invoked).toEqual(["app-1", "app-1"]);
+      expect(invoked).toEqual(["discord", "discord"]);
     });
 
     it("never acts as another bot for a Discord channel whose bot is gone", async () => {
@@ -377,12 +381,30 @@ describe("Discord CLI loopback broker routes", () => {
         urls.push(url.toString());
         return answer();
       });
-      const { credential } = discordAppCase.account("first");
+      const { credential, name } = discordAppCase.account("first");
       const { service } = discordAppCase.descriptor();
       const session = service!.open({ address: "https://discord.romeos.io", credential });
       const routes = discordCliRoutes(
         {
-          connectors: { callTool: (_id, name, args) => settled(session.callTool(name, args)) },
+          connectors: new RomeConnectors({
+            accounts: {
+              all: () => [
+                {
+                  connectionId: "app-1",
+                  kind: "discord_app",
+                  service: discordAppCase.id,
+                  label: "Discord",
+                  account: name,
+                  scopes: [],
+                  tools: service!.tools(),
+                  callTool: (tool, args) => settled(session.callTool(tool, args)),
+                },
+              ],
+              services: () => [],
+            },
+            claimApproval: async () => false,
+            offersCard: () => false,
+          }),
           connectionRegistry: {
             find: (kind: string) =>
               kind === "discord_app"
@@ -409,15 +431,13 @@ describe("Discord CLI loopback broker routes", () => {
     }
 
     it.each([
-      ["broken", "credential_rejected"],
+      ["needs_sign_in", "credential_rejected"],
       ["not_connected", "not_authenticated"],
     ] as const)("a bot that turns out %s is reported as %s", async (reason, type) => {
       const routes = discordCliRoutes(
         {
           connectors: {
-            callTool: async () => {
-              throw new CallRefused(reason, "refused");
-            },
+            callTool: () => Effect.fail(new NotRun({ reason, message: "refused" })),
           },
           connectionRegistry: {
             find: (kind: string) =>
