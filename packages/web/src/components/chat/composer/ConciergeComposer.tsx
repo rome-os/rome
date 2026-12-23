@@ -7,15 +7,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Paperclip, Plus, X } from "lucide-react";
+import { ArrowUp, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import type {
   ChatComposerHandle,
   ChatComposerSendControls,
@@ -477,29 +471,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             )}
           >
             {textOnly ? null : (
-              <div className="flex">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={uploadInFlight}
-                      aria-label={t("concierge.composerMenu")}
-                      title={t("concierge.composerMenu")}
-                      className="touch-target"
-                    >
-                      <Plus aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-44">
-                    <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
-                      <Paperclip aria-hidden />
-                      {t("composer.uploadFiles")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={uploadInFlight}
+                aria-label={t("concierge.addFiles")}
+                title={t("concierge.addFiles")}
+                className="touch-target"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Plus aria-hidden />
+              </Button>
             )}
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.

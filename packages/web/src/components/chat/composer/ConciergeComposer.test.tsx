@@ -241,14 +241,16 @@ describe("ConciergeComposer", () => {
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("holds only file upload: the quick bar has the model", async () => {
+  it("opens the file picker straight from the +, and adds what is picked", async () => {
     renderComposer();
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    screen.getByRole("button", { name: "Add files" }).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(await screen.findByRole("menuitem", { name: /Upload files/ })).toBeTruthy();
-    // No folder: a topic chat's working folders are in the quick bar's Info.
-    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    const opened = rs.spyOn(input, "click");
+    await userEvent.click(screen.getByRole("button", { name: "Add files" }));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.change(input, { target: { files: [new File(["x"], "plan.txt")] } });
+    expect(await screen.findByText("plan.txt")).toBeTruthy();
   });
 });
 

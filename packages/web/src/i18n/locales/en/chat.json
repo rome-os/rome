@@ -79,7 +79,7 @@
     "messageDetails": "Message details",
     "draftFolders": "Topic working folders",
     "addWorkingFolder": "Add working folder",
-    "composerMenu": "Add files",
+    "addFiles": "Add files",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
     "activity": {
