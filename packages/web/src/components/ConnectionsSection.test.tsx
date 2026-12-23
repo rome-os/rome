@@ -710,6 +710,14 @@ describe("Services added by URL", () => {
     expect(within(page).queryByText(/Sign in to the same account/)).toBeNull();
   });
 
+  it("leaves out an account named as the service", () => {
+    render(section([added("authorized", "Company docs")]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    const page = screen.getByRole("dialog", { name: "Company docs" });
+    expect(within(page).getAllByText("Company docs")).toHaveLength(1);
+    expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
   it("says which account to sign in to again, unless the service has no sign-in", () => {
     const { unmount } = render(section([added("degraded")]));
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
