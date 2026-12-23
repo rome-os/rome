@@ -6,7 +6,8 @@ import type { ConnectionRegistry } from "../registry.js";
 import { ACCOUNT_TOOL_ACTION, accountToolCallSchema, type Connectors } from "./connectors.js";
 
 /** Each old action name, with the same call of the account's tool. `account` is
- *  the platform's own id for the account, when the old call named one. */
+ *  the platform's own id for the account or the address it is shown by, when the
+ *  old call named one. */
 export type OldCalls = Readonly<
   Record<
     string,

@@ -65,13 +65,26 @@ const NEVER_SENT = new Set([
   "INVALID_CA",
   "INVALID_PURPOSE",
 ]);
+/** OpenSSL's reasons for a handshake that did not finish. Their codes differ in
+ *  what comes before the reason from one version to the next. */
+const NO_HANDSHAKE =
+  /^ERR_SSL_.*(WRONG_VERSION_NUMBER|HANDSHAKE_FAILURE|PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL|UNRECOGNIZED_NAME)$/;
+/** Node's words when the connection closes during the handshake. Its code,
+ *  `ECONNRESET`, is also that of a connection cut after the request was sent. */
+const CLOSED_IN_HANDSHAKE = "before secure TLS connection was established";
 
 /** Why a failed request never left, from the error or what caused it, or null
  *  when the service may have received it. */
 export function neverSent(error: unknown): string | null {
   for (let each = error; each instanceof Error; each = each.cause) {
     const { code } = each as { code?: unknown };
-    if (typeof code === "string" && NEVER_SENT.has(code)) return `${each.message} (${code})`;
+    if (typeof code !== "string") continue;
+    if (
+      NEVER_SENT.has(code) ||
+      NO_HANDSHAKE.test(code) ||
+      each.message.includes(CLOSED_IN_HANDSHAKE)
+    )
+      return `${each.message} (${code})`;
   }
   return null;
 }
