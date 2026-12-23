@@ -3874,6 +3874,15 @@ describe("Chat Concierge empty state", () => {
     expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
     topic.unmount();
 
+    // A fork's bar has no model entry, so the last row keeps the way back.
+    mockUseSessionIdentity.mockReturnValue({ ...identity, isForkChat: true });
+    const fork = renderChat(
+      <Chat sessionId="fork-1" variant="concierge" conciergeMainChatId="concierge" />,
+    );
+    expect(await screen.findByTestId("pinned-model-hint")).toBeTruthy();
+    expect(dot()).toBeNull();
+    fork.unmount();
+
     // A platform thread has its channel's chat as its parent, and is no fork.
     mockUseSessionIdentity.mockReturnValue({ ...identity, isForkChat: true });
     renderChat(

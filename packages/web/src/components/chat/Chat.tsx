@@ -2800,10 +2800,12 @@ export function Chat({
   // The row under a Concierge chat's composer, once the chat exists and can be
   // changed. Share mode puts it away with the composer.
   const hasQuickBar = concierge && Boolean(mainSessionId) && !isArchived;
-  // A pinned chat with no quick bar, whose model entry says so, says it in its
-  // last row, with one way back, an empty one too.
+  // A fork's bar has no model entry: its model cannot be picked.
+  const barHasModel = hasQuickBar && (!isForkChat || onConnection);
+  // The bar's model entry says a chat is pinned. A pinned chat without one says
+  // it in its last row, with one way back, an empty one too.
   const pinnedHint =
-    mainSessionId && shownPin && !hasQuickBar ? (
+    mainSessionId && shownPin && !barHasModel ? (
       <PinnedModelHint
         sessionId={mainSessionId}
         pinnedModel={shownPin}
@@ -3208,7 +3210,7 @@ export function Chat({
     sections: [opens, actions],
     // As the model menu's Auto names it.
     caption:
-      nextModel && !hasQuickBar ? (
+      nextModel && !barHasModel ? (
         <span
           className="flex min-w-0 items-center gap-2"
           title={t("chatHeader.nextModel", { model: modelDisplayName(nextModel) })}
@@ -3293,7 +3295,8 @@ export function Chat({
                 value: chatModelValue,
                 onChange: pickChatModel,
                 autoModel,
-                // A pick not answered yet, such as Auto, already replaces it.
+                // A pick not answered yet, such as Auto, already replaces both.
+                nextModel: pickedModel?.sessionId === mainSessionId ? null : nextModel,
                 keptOn:
                   shownPin?.by === "kept" &&
                   shownPin.selection === null &&

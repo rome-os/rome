@@ -355,6 +355,13 @@ describe("ConciergeQuickBar", () => {
       screen.getByRole("button", { name: /^Model: Sonnet 5.5, not your default$/ }),
     ).toBeTruthy();
     cleanup();
+    // On Rome credits a Claude pick runs a GPT model.
+    const sonnet = { value: "anthropic/claude-sonnet-5-5", onChange: rs.fn() };
+    show({ model: { ...sonnet, nextModel: "gpt-6-luna" } });
+    expect(
+      screen.getByRole("button", { name: /^Model: Sonnet 5.5 · GPT-6 Luna, not your default$/ }),
+    ).toBeTruthy();
+    cleanup();
     // Kept on a provider with no model stored: its pick reads Auto.
     const user = userEvent.setup();
     const onChange = rs.fn();

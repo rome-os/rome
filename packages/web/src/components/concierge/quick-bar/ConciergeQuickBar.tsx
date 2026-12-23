@@ -5,6 +5,7 @@ import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { DEFAULT_LARGE_MODEL_SELECTION, LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
+import { modelDisplayName } from "@/lib/model-display";
 import { modelOptionLabel } from "@/lib/model-options";
 import { cn } from "@/lib/utils";
 import { ChatInfoLayer } from "./ChatInfoLayer";
@@ -22,6 +23,8 @@ export interface ConciergeQuickBarProps {
     value: string;
     onChange: (next: string) => void;
     autoModel?: string | null;
+    /** The model the chat's next turn runs, which can differ from its pick, as on Rome credits. */
+    nextModel?: string | null;
     /**
      * Where a chat kept off the default provider with no model of its own runs,
      * such as "On ChatGPT". It shows in place of `value`, which may name a
@@ -292,8 +295,10 @@ function ModelChip({
   const kept = model.keptOn;
   const offDefault = !auto || kept !== undefined;
   const picked = option ? modelOptionLabel(option, t("modelSelector.options.auto")) : model.value;
-  // On Auto the chip names the model that runs, and says it is Auto's choice where there is room.
-  const running = auto && !kept && autoModelName ? autoModelName : null;
+  // Where the model that runs is not the pick, as on Auto, the chip names it, and the pick
+  // where there is room.
+  const next = auto ? autoModelName : model.nextModel && modelDisplayName(model.nextModel);
+  const running = !kept && next && next !== picked ? next : null;
   return (
     <ModelSelectorMenu
       open={open}
