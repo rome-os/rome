@@ -117,7 +117,7 @@
   },
   "deviceConnect": {
     "title": "連線 {{title}}",
-    "onDevice": "請在{{device}}上連線 {{title}}：開啟那臺裝置上的 Rome App，在「設定 › 連線」裡開啟它。然後回到聊天，告訴 Agent 已連線。",
+    "onDevice": "請在{{device}}上開啟 Rome，允許它使用 {{title}}。然後回到聊天，告訴 Agent 已連線。",
     "connected": "{{title}} 已在{{device}}上連線。回到聊天，告訴 Agent 已連線。",
     "yourDevice": "你的裝置",
     "retry": "重試",

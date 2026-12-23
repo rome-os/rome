@@ -60,7 +60,7 @@ describe("DeviceConnectPage", () => {
     renderAt("device", listing([phoneDevice]));
     expect(await screen.findByRole("heading", { name: "Connect Device" })).toBeTruthy();
     expect(screen.getByText("Your Rome reads this phone's battery and network.")).toBeTruthy();
-    expect(screen.getByText(/Connect Device on iPhone: open the Rome app there/)).toBeTruthy();
+    expect(screen.getByText(/On iPhone, open Rome and let it use Device\./)).toBeTruthy();
     expect(screen.getByText(/It doesn't add a computer/)).toBeTruthy();
     expect(
       screen
