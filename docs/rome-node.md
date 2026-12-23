@@ -47,7 +47,8 @@ Cloud account. An **ability** is one thing a device lets Rome do, such as
 Calendar, with one switch on the device and one or more tools. The Rome app
 labels the switch **Live access**. An ability is on when it is switched on there
 and the device does not report that its system denies it. Apple Health cannot tell,
-so it counts as allowed.
+so it counts as allowed. A computer has two abilities under its one switch:
+**Commands and files**, and **App windows**, which macOS must allow too.
 
 Core reaches devices through one module, `Devices`
 ([`devices/devices.ts`](../packages/core/src/devices/devices.ts)): list them, list
@@ -86,14 +87,29 @@ checks that.
   `system:read_devices` does. A routine on one of the first two is saved as one on
   `device:<tool>`, and must name its device. At its start Rome moves the routines
   saved before. Such a routine without a device gets the only device that has
-  the tool and reported in the last 7 days. With none or several it does nothing,
+  the tool and reached Rome or Rome Cloud in the last 7 days. With none or several it does nothing,
   and for an enabled routine of the guardian Rome asks which device to use. When the
   list of devices does not come in time, such a routine waits for the next start.
 - **Rome sends one intro for an ability,** once it first works on any device.
 
-Computers report no abilities yet, so agents reach them through the `rome-node`
-command. The chat's device folders, and the state and start of the service in
-Settings, use the client of Rome Node beside `Devices`.
+### What a computer lets Rome do
+
+A phone reports its abilities by itself. A computer does not know which Rome to
+report to, so `Devices` asks it with `system.info` and keeps the answer as its
+report. It asks when Rome starts, each time the devices are listed, behind an agent's
+turn when the last list is older than five minutes, and before a call for a tool that
+the computer is not known to have on.
+
+The answer names actions only. Their descriptions and schemas are in
+[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so a
+computer needs no update. A computer whose switch is off names none, and its known
+abilities then stay, turned off. App windows are on when the `computer_use`
+capability has the state `on`.
+
+The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
+`fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents
+use the `rome-node` command. The chat's device folders, and the state and start of
+the service in Settings, use the client of Rome Node beside `Devices`.
 
 ## Device status in Settings
 

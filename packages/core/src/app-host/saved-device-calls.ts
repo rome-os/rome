@@ -17,7 +17,7 @@ type Row = Awaited<ReturnType<RoutinesRepository["findAll"]>>[number];
 interface Having {
   id: string;
   name: string;
-  /** It has not reported for a week, so it may lie in a drawer. */
+  /** It has not reached Rome or Rome Cloud for a week, so it may lie in a drawer. */
   silent: boolean;
 }
 type DevicesByTool = ReadonlyMap<string, readonly Having[]>;
@@ -108,8 +108,8 @@ async function devicesByTool({
       tool.name,
       tool.devices.map(({ device: id }) => {
         const device = known.get(id);
-        const reported = Date.parse(device?.lastReportAt ?? "");
-        return { id, name: device?.name ?? id, silent: !(Date.now() - reported < SILENT_AFTER_MS) };
+        const seen = Date.parse(device?.lastSeenAt ?? "");
+        return { id, name: device?.name ?? id, silent: !(Date.now() - seen < SILENT_AFTER_MS) };
       }),
     ]),
   );

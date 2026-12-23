@@ -31,7 +31,7 @@ export function resultOf(value: unknown): ToolResult {
 
 /** How a call that Rome Node or the device answered with an error code ended. */
 export function failureOf(
-  { code, message }: { code: string; message: string },
+  { code, message, details }: { code: string; message: string; details?: Record<string, unknown> },
   { device, tool }: { device: string; tool: string },
 ): ToolResult | NotRunError | NoAnswerError {
   switch (code) {
@@ -45,6 +45,8 @@ export function failureOf(
     // to turn the ability on.
     case "live_off":
     case "not_connected":
+    case "computer_use_off":
+    case "needs_system_permission":
       return notRun("off", message);
     case "unsupported_action":
       return notRun("unknown_tool", `${device} does not know ${tool}. ${message}`);
@@ -56,17 +58,25 @@ export function failureOf(
     case "message_too_large":
       return notRun("bad_arguments", message);
     // Rome Node has no connection to the gateway, or its queue is full; or the
-    // device has no room for the call, or could not log it. None ran it.
+    // device has no room for the call, could not log it, or got a new connection
+    // first. None ran it.
     case "gateway_unavailable":
     case "busy":
+    case "connection_replaced":
     case "audit_unavailable":
       return notRun("unavailable", `${message} ${tool} did not run on ${device}.`);
-    case "unknown_outcome":
+    // The device answered, and cannot tell itself.
     case "action_outcome_unknown":
+      return new NoAnswerError({
+        message: `${device} was asked to run ${tool} and does not know whether it happened. ${message}`,
+      });
+    case "unknown_outcome":
       return new NoAnswerError({
         message: `${device} was asked to run ${tool}, and no answer came. It may have run. Check before you call it again.`,
       });
-    default:
-      return { content: [{ type: "text", text: `${code}: ${message}` }], isError: true };
+    default: {
+      const text = `${code}: ${message}${details ? ` ${JSON.stringify(details)}` : ""}`;
+      return { content: [{ type: "text", text }], isError: true };
+    }
   }
 }

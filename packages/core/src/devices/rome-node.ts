@@ -29,6 +29,8 @@ export interface ListedDevice {
   readonly id: string;
   readonly name: string;
   readonly platform?: string;
+  /** When its sign-in last reached Rome Cloud, in milliseconds. */
+  readonly lastUsedAt?: number;
 }
 
 /** Rome Cloud's list could not be read. */
@@ -40,6 +42,12 @@ const FRESH_MS = 10_000;
 const CHECK_WAIT = "3 seconds";
 /** An older check says nothing about now. */
 const TOO_OLD_MS = 60_000;
+
+/** How long a device has to say what it lets Rome do. Rome Node may have to
+ *  connect first. */
+const INFO_WAIT = "15 seconds";
+
+const silent = (name: string) => unavailable(`${name} did not say what it lets Rome do.`);
 
 const checkedAgo = (status: DevicesStatus) =>
   Effect.map(Clock.currentTimeMillis, (now) => now - Date.parse(status.checkedAt));
@@ -75,11 +83,15 @@ export class RomeNode {
     catch: (cause) => new NotListed({ cause }),
   }).pipe(
     Effect.map(({ items }) =>
-      items.map(({ id, device_name: name, platform }) => ({
-        id,
-        name: typeof name === "string" ? name : id,
-        ...(typeof platform === "string" ? { platform } : {}),
-      })),
+      items.map(({ id, device_name: name, platform, last_used_at: used }) => {
+        const lastUsedAt = typeof used === "string" ? Date.parse(used) : Number.NaN;
+        return {
+          id,
+          name: typeof name === "string" ? name : id,
+          ...(typeof platform === "string" ? { platform } : {}),
+          ...(Number.isNaN(lastUsedAt) ? {} : { lastUsedAt }),
+        };
+      }),
     ),
   );
 
@@ -123,6 +135,18 @@ export class RomeNode {
         return failure instanceof NotRunError || failure instanceof NoAnswerError
           ? Effect.fail(failure)
           : Effect.succeed(failure);
+      }),
+    );
+  }
+
+  /** What the device says of itself, `system.info`. Changes nothing there. */
+  info(device: string, name: string): Effect.Effect<unknown, NotRunError> {
+    return this.run({ device, tool: "system.info", args: {} }, name).pipe(
+      Effect.map(({ structuredContent }) => structuredContent),
+      Effect.timeout(INFO_WAIT),
+      Effect.catchTags({
+        NoAnswer: () => Effect.fail(silent(name)),
+        TimeoutError: () => Effect.fail(silent(name)),
       }),
     );
   }

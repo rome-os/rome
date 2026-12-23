@@ -1,5 +1,6 @@
-// The interface of Rome's devices module, fixed 2026-12-23. One addition since:
-// `formerIds`, the same day.
+// The interface of Rome's devices module, fixed 2026-12-23. Changed since,
+// the same day: `formerIds` added; for step 2, `lastReportAt` became
+// `lastSeenAt`, and bytes became files.
 //
 // A device is a phone or a computer the person signed in to their Rome Cloud
 // account. Devices are a source of tools beside connections and apps. The
@@ -32,7 +33,8 @@ export interface Devices {
    *  is then a new device, and nothing saved for this one follows it. */
   remove(device: string): Effect.Effect<void, NotRun | NoAnswer>;
 
-  /** A device says what it lets Rome do: all of it, whenever it changes. It
+  /** A device says what it lets Rome do: all of it, whenever it changes. The
+   *  module asks a device that does not say so by itself, such as a computer. It
    *  replaces what the device said before, under a former id too. */
   receiveReport(report: DeviceReport): Effect.Effect<void>;
 }
@@ -45,7 +47,8 @@ export interface Device {
   readonly platform?: string;
   /** As last checked. Absent while not known: only a call finds out for sure. */
   readonly online?: boolean;
-  readonly lastReportAt?: string;
+  /** When it last reached Rome or Rome Cloud. */
+  readonly lastSeenAt?: string;
   /** Why it runs nothing now, though it is online. */
   readonly problem?: string;
   /** The phone itself, the same after a new sign-in. Synced data is kept by it. */
@@ -86,7 +89,8 @@ export interface DeviceCall {
   /** Always named. The module never picks a device. */
   readonly device: string;
   readonly tool: string;
-  /** Goes to the device as it is. */
+  /** Goes to the device as it is. A property whose schema has `format: "file"`
+   *  is a file on Rome's disk, given by its path, and the device gets its bytes. */
   readonly args: Record<string, unknown>;
 }
 
@@ -111,8 +115,9 @@ export interface NoAnswer {
   readonly message: string;
 }
 
-/** MCP's `CallToolResult`. Bytes, such as a screenshot or a file, are its image
- *  and resource blocks. In arguments, bytes are base64, as the schema says. */
+/** MCP's `CallToolResult`. Bytes, such as a screenshot or a file of any size, are
+ *  a file on Rome's disk, named by a `resource_link` block with a `file:` URI. It
+ *  is the caller's to move or delete. */
 export interface ToolResult {
   readonly content: readonly { type: string; [key: string]: unknown }[];
   readonly structuredContent?: Record<string, unknown>;
