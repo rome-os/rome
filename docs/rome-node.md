@@ -953,6 +953,7 @@ also writes, and its write operations are reported with access `write`:
   it. Calendar asks iOS for full access to calendars.
 
 ```sh
+# From a shell. An agent calls `device:health.stats` with the same arguments.
 rome-node device run <iphone> health.stats --args '{"types":["stepCount","sleep","restingHeartRate","workouts"]}'
 rome-node device run <iphone> health.stats --args '{"type":"stepCount","start":"2026-11-03","end":"2026-11-09","interval":"day"}'
 rome-node device run <iphone> health.samples --args '{"type":"heartRate","limit":50}'

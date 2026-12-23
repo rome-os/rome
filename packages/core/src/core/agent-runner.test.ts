@@ -7561,7 +7561,7 @@ describe("AgentRunner", () => {
               (await startAfter(session, { prompt }, { threadContext: withFolder })).events(),
             ),
           );
-          expect(userPrompt).toContain('Work in folder "/w" on Rome node device "macbook"');
+          expect(userPrompt).toContain('Work in folder "/w" on the device "macbook"');
           expect(userPrompt.indexOf("<device_folder>")).toBeLessThan(userPrompt.indexOf(prompt));
         }
         await manager.shutdown();
