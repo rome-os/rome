@@ -31,6 +31,15 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     var followsDefault: Bool?
     /// The model it is pinned to while it does not follow the default.
     var pinnedModel: PinnedModel?
+    /// The model its next turn runs; nil in a list, from an older server, or
+    /// when Rome cannot name it.
+    var nextModel: String?
+    /// Its name; absent from an older server.
+    var nextModelName: String?
+    /// The model it would run on Auto while its owner's pick runs; nil on Auto,
+    /// where `nextModel` is Auto's.
+    var autoModel: String?
+    var autoModelName: String?
 
     /// What a chat that does not follow the default is pinned to, and who
     /// pinned it (docs/domains/agents.md#pinned-chat).
@@ -1402,13 +1411,6 @@ struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
 struct ChatSettings: Codable, Equatable, Sendable {
     var name: String
     var workingFolders: [WorkingFolder]
-    /// The chat's memory file, to read (docs/domains/chats.md#chat-memory).
-    /// Absent from older instances, which keep `notes` and `decisions`.
-    var memory: ChatMemory? = nil
-    /// An older instance's notes for the chat's work.
-    var notes: String? = nil
-    /// What an older instance recorded in the chat, oldest first.
-    var decisions: [ChatDecision]? = nil
     /// Whether the caller edits these settings, every one of them alike
     /// (docs/domains/chats.md#chat-settings). Absent from older instances.
     var canEdit: Bool? = nil
@@ -1420,27 +1422,6 @@ struct ChatSettings: Codable, Equatable, Sendable {
     var fixedName: Bool? = nil
 
     var editsAll: Bool { canEdit ?? true }
-    /// What the chat keeps for its work: the memory file, or an older
-    /// instance's notes and decisions, a line each.
-    var memoryText: String {
-        if let memory { return memory.content }
-        let lines = (decisions ?? []).map { "- \($0.text)" }.joined(separator: "\n")
-        return [notes ?? "", lines].filter { !$0.isEmpty }.joined(separator: "\n\n")
-    }
-}
-
-/// A chat's memory file.
-struct ChatMemory: Codable, Equatable, Sendable {
-    /// From the memory folder's root, such as `memory/chats/concierge.md`.
-    var path: String
-    /// Empty when there is no file.
-    var content: String
-}
-
-/// A decision an older instance recorded in a chat.
-struct ChatDecision: Codable, Equatable, Sendable {
-    /// What was decided, in one line.
-    var text: String
 }
 
 /// What a settings save sends: a nil field stays as it is.

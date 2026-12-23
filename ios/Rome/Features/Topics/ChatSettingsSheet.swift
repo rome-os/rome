@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings asked for a Concierge chat: a topic chat's, from its header's
-/// "…" or its row in the drawer, or the main Chat's, from its header's "…".
+/// Settings asked for a Concierge chat: a topic chat's or the
+/// main Chat's, from its header's "…".
 struct ChatSettingsRequest: Identifiable, Equatable {
     let chatId: String
     /// The main Chat, whose name never changes.
@@ -13,9 +13,8 @@ struct ChatSettingsRequest: Identifiable, Equatable {
     var id: String { chatId }
 }
 
-/// A Concierge chat's Settings: its name, its working folders, and its memory
-/// file, to read: asking Rome or the dashboard's Memory page changes it
-/// (docs/domains/chats.md#chat-memory). The main Chat keeps its name. Changes
+/// A Concierge chat's Settings: its name and its working folders. The main
+/// Chat keeps its name. Changes
 /// wait for Save, which sends only what changed; when the folders changed
 /// elsewhere meanwhile, they are read again and the guardian is told. One rule covers every setting
 /// (docs/domains/chats.md#chat-settings): the instance's `canEdit` says
@@ -65,7 +64,6 @@ struct ChatSettingsSheet: View {
                         }
                     }
                     foldersSection
-                    memorySection(loaded.memoryText)
                     if let notice {
                         Section { Text(verbatim: notice).foregroundStyle(Palette.destructive) }
                     }
@@ -155,23 +153,6 @@ struct ChatSettingsSheet: View {
             Text("Working folders")
         } footer: {
             Text("Rome starts this chat's tasks in one of these folders.")
-        }
-    }
-
-    /// What the chat's memory file holds, read only.
-    private func memorySection(_ text: String) -> some View {
-        Section {
-            if text.isEmpty {
-                Text("Nothing saved for this chat yet.").foregroundStyle(Palette.sub)
-            } else {
-                Text(verbatim: text)
-                    .foregroundStyle(Palette.fg)
-                    .textSelection(.enabled)
-            }
-        } header: {
-            Text("Memory")
-        } footer: {
-            Text("Rome follows this in this chat and its tasks. To change it, tell Rome in the chat.")
         }
     }
 
