@@ -288,4 +288,13 @@ describe("a change to the account's list", () => {
     expect(await endOf(devices.remove(phone.id))).toBe("done");
     expect(turnedOff).toEqual(["install-1"]);
   });
+
+  it("turns off the synced data of a device that Rome Cloud removed before", async () => {
+    const phone = node.signIn();
+    report(phone, [sketchpad], "install-1");
+    node.devices.delete(phone.id);
+    expect(await endOf(devices.remove(phone.id))).toBe("done");
+    expect(turnedOff).toEqual(["install-1"]);
+    expect(await endOf(devices.remove(phone.id))).toBe("no_such_device");
+  });
 });

@@ -63,8 +63,10 @@ function toolOf(operation: DeviceConnection["operations"][number]): ReportedTool
   };
 }
 
-/** A report as the table keeps it. The columns that a report no longer fills
- *  keep what `rows` has for them, as code outside this folder still reads them. */
+/** A report as the table keeps it. Its name, platform, prefix and `personal`,
+ *  which a report does not say, come from the list or stay as `rows` has them.
+ *  Why an ability is off is not kept: one that the system denies reads as
+ *  switched off. */
 export function storedReportOf(
   report: DeviceReport,
   listed: { name?: string; platform?: string } | undefined,

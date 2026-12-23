@@ -138,6 +138,13 @@ export function createDevices(deps: DevicesDeps): Devices {
                 if (Result.isFailure(after) || after.success) return yield* failure;
               }),
             ),
+            // It was removed before, unconfirmed or in another place. What Rome
+            // still keeps of it goes now.
+            Effect.catchTag("NotRun", (failure) =>
+              failure.reason === "no_such_device" && reportsOf(store.list()).has(id)
+                ? Effect.void
+                : Effect.fail(failure),
+            ),
           );
           const at = yield* Clock.currentTimeMillis;
           if (known) known = { at, devices: known.devices.filter((device) => device.id !== id) };
