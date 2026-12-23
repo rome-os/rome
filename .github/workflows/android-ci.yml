@@ -11,6 +11,7 @@ on:
     paths:
       - "android/**"
       - "design/colors.json"
+      - "design/themes.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
       - "tests/fixtures/vault-grants.json"
@@ -20,6 +21,7 @@ on:
     paths:
       - "android/**"
       - "design/colors.json"
+      - "design/themes.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
       - "tests/fixtures/vault-grants.json"

@@ -62,10 +62,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -90,6 +93,7 @@ import cc.romeos.mobile.chat.TopicFold
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.settings.Appearance
+import cc.romeos.mobile.settings.ColorTheme
 import cc.romeos.mobile.settings.ConnectBrowser
 import cc.romeos.mobile.settings.SettingsPage
 import cc.romeos.mobile.update.UpdateCheck
@@ -100,7 +104,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * The app's Settings, as iOS's `SettingsScreen`: the account, which switches the Rome; General
- * (Appearance, Language); Data & privacy; About; then Sign out and Delete account. It rises over
+ * (Appearance, Theme, Language); Data & privacy; About; then Sign out and Delete account. It rises over
  * the chat in a sheet of its own ([FullScreenSheet]), and the pages it opens come in on its own
  * back stack, which the workspace keeps ([Workspace.settings]), so turning the phone or a new
  * appearance keeps them. › opens a page here; ↗ leaves the app.
@@ -186,6 +190,8 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
         }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()
+            FormDivider(start = RowTextStart)
+            ThemeRow()
             FormDivider(start = RowTextStart)
             val language = LocalConfiguration.current.locales[0]?.language
             SettingsRow(RomeIcons.Language, stringResource(R.string.settings_language), value = languageName(language), outside = true) {
@@ -417,6 +423,41 @@ private fun AppearanceRow() {
                     MenuAction(names.getValue(option), checked = option == current) {
                         if (option != current) {
                             Appearance.save(context, option)
+                            activity?.recreate()
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** The dashboard's themes by name, each beside its accent, from a menu at the row's end. A new one starts the screen again in it, as a new appearance does. */
+@Composable
+private fun ThemeRow() {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val resources = LocalResources.current
+    val current = remember { ColorTheme.read(context) }
+    val themes = remember(resources) { ColorTheme.all(resources) }
+    var menu by remember { mutableStateOf(false) }
+    val accent = colorResource(R.color.primary)
+    Box {
+        SettingsRow(
+            RomeIcons.Palette,
+            stringResource(R.string.settings_theme),
+            value = current.name,
+            trailing = { Icon(RomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+            onClick = { menu = true },
+        )
+        Box(Modifier.align(Alignment.BottomEnd)) {
+            RomeMenu(
+                expanded = menu,
+                onDismiss = { menu = false },
+                actions = themes.map { option ->
+                    MenuAction(option.name, icon = RomeIcons.CircleFilled, iconTint = option.color(R.color.primary)?.let(::Color) ?: accent, checked = option.id == current.id) {
+                        if (option.id != current.id) {
+                            ColorTheme.save(context, option)
                             activity?.recreate()
                         }
                     }

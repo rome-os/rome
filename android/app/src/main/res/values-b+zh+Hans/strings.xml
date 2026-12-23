@@ -415,6 +415,7 @@
     <string name="appearance_automatic">自动</string>
     <string name="appearance_light">浅色</string>
     <string name="appearance_dark">深色</string>
+    <string name="settings_theme">主题</string>
     <string name="settings_language">语言</string>
     <string name="settings_data_privacy">数据与隐私</string>
     <string name="privacy_policy">隐私政策</string>

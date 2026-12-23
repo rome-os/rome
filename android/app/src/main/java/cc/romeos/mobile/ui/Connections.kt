@@ -375,7 +375,7 @@ private fun ActionBlock(store: ServiceConnections, state: ServiceConnections.Sta
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
             if (phase == ConnectPhase.Connecting) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Text(title)
             }

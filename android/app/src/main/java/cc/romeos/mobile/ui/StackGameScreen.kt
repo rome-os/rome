@@ -149,7 +149,7 @@ private class StackColors(
 private fun stackColors() = StackColors(
     action = colorResource(R.color.stackAction),
     skill = colorResource(R.color.stackSkill),
-    app = MaterialTheme.colorScheme.primary,
+    app = colorResource(R.color.stackApp),
     stone = colorResource(R.color.stackStone),
     ground = colorResource(R.color.stackGround),
     dusk = colorResource(R.color.stackDusk),

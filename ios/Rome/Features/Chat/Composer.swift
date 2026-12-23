@@ -488,7 +488,7 @@ struct Composer: View {
         } label: {
             Image(systemName: "arrow.up")
                 .romeFont(16, .bold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.onPrimary)
                 .frame(width: 36, height: 36)
                 .background(Palette.primary, in: Circle())
                 .opacity(canSend ? 1 : 0.35)

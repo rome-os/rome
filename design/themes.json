@@ -1,0 +1,406 @@
+[
+  {
+    "id": "ember",
+    "name": "Ember",
+    "colors": {}
+  },
+  {
+    "id": "ash",
+    "name": "Ash",
+    "colors": {
+      "bg": { "light": "#FBFAF7", "dark": "#0B0907" },
+      "sheet": { "light": "#FBFAF7", "dark": "#120F0D" },
+      "bubble": { "light": "#EDECE9", "dark": "#1C1916" },
+      "fill": { "light": "#F2F1EE", "dark": "#272320" },
+      "fillStrong": { "light": "#EAE9E6", "dark": "#2A2523" },
+      "pressed": { "light": "#F5F4F1", "dark": "#221E1C" },
+      "drawer": { "light": "#F0EFEC", "dark": "#050404" },
+      "drawerField": { "light": "#E6E4E0", "dark": "#1E1A17" },
+      "secondaryPage": { "light": "#F1EFEC", "dark": "#1C1916" },
+      "secondaryFill": { "light": "#F2F1EE", "dark": "#3A3430" },
+      "drawerPage": { "light": "#E7E5E2", "dark": "#151210" },
+      "chartBar": { "light": "#E5E3DF", "dark": "#45403B" },
+      "fg": { "light": "#1A130F", "dark": "#FBFAF7" },
+      "faint": { "light": "#8A7868", "dark": "#80756B" },
+      "cardShadow": {
+        "light": { "hex": "#312C29", "alpha": 0.16 },
+        "dark": { "hex": "#000000", "alpha": 0.5 }
+      },
+      "avatarShadow": {
+        "light": { "hex": "#312C29", "alpha": 0.18 },
+        "dark": { "hex": "#000000", "alpha": 0.35 }
+      }
+    }
+  },
+  {
+    "id": "slate",
+    "name": "Slate",
+    "colors": {
+      "bg": { "light": "#FAFAFA", "dark": "#0A0A0A" },
+      "sheet": { "light": "#FAFAFA", "dark": "#121212" },
+      "elevated": { "light": "#FFFFFF", "dark": "#171717" },
+      "markFill": { "light": "#FFFFFF", "dark": "#454545" },
+      "bubble": { "light": "#ECECEC", "dark": "#1A1A1A" },
+      "fill": { "light": "#F1F1F1", "dark": "#252525" },
+      "fillStrong": { "light": "#E9E9E9", "dark": "#272727" },
+      "pressed": { "light": "#F4F4F4", "dark": "#202020" },
+      "drawer": { "light": "#EFEFEF", "dark": "#050505" },
+      "drawerField": { "light": "#E4E4E4", "dark": "#1C1C1C" },
+      "secondaryPage": { "light": "#EFEFEF", "dark": "#1A1A1A" },
+      "secondaryFill": { "light": "#F1F1F1", "dark": "#363636" },
+      "drawerPage": { "light": "#E6E6E6", "dark": "#131313" },
+      "chartBar": { "light": "#E3E3E3", "dark": "#424242" },
+      "secondaryCard": { "light": "#FFFFFF", "dark": "#282828" },
+      "segmentThumb": { "light": "#FFFFFF", "dark": "#545454" },
+      "taskChip": {
+        "light": { "hex": "#0A0A0A", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.12 }
+      },
+      "fg": { "light": "#0A0A0A", "dark": "#FAFAFA" },
+      "sub": { "light": "#737373", "dark": "#A1A1A1" },
+      "faint": { "light": "#A1A1A1", "dark": "#737373" },
+      "hair": {
+        "light": { "hex": "#0A0A0A", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.08 }
+      },
+      "glass": {
+        "light": { "hex": "#FFFFFF", "alpha": 0.78 },
+        "dark": { "hex": "#1C1C1C", "alpha": 0.8 }
+      },
+      "grabber": {
+        "light": { "hex": "#0A0A0A", "alpha": 0.18 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.22 }
+      },
+      "scrim": {
+        "light": { "hex": "#0A0A0A", "alpha": 0.25 },
+        "dark": { "hex": "#000000", "alpha": 0.55 }
+      },
+      "cardShadow": {
+        "light": { "hex": "#2D2D2D", "alpha": 0.16 },
+        "dark": { "hex": "#000000", "alpha": 0.5 }
+      },
+      "softShadow": {
+        "light": { "hex": "#0A0A0A", "alpha": 0.06 },
+        "dark": { "hex": "#000000", "alpha": 0.3 }
+      },
+      "avatarShadow": {
+        "light": { "hex": "#2D2D2D", "alpha": 0.18 },
+        "dark": { "hex": "#000000", "alpha": 0.35 }
+      },
+      "primary": { "light": "#121212", "dark": "#FAFAFA" },
+      "onPrimary": { "light": "#FAFAFA", "dark": "#0A0A0A" },
+      "primaryIcon": { "light": "#121212", "dark": "#FAFAFA" },
+      "primarySoft": {
+        "light": { "hex": "#121212", "alpha": 0.09 },
+        "dark": { "hex": "#FAFAFA", "alpha": 0.14 }
+      },
+      "primaryText": { "light": "#121212", "dark": "#FAFAFA" },
+      "primaryContainer": { "light": "#E4E4E4", "dark": "#2E2E2E" },
+      "onPrimaryContainer": { "light": "#0A0A0A", "dark": "#FAFAFA" },
+      "switchOn": { "light": "#121212", "dark": "#737373" },
+      "success": { "light": "#136F36", "dark": "#4AC06C" },
+      "successSoft": {
+        "light": { "hex": "#136F36", "alpha": 0.12 },
+        "dark": { "hex": "#4AC06C", "alpha": 0.14 }
+      }
+    }
+  },
+  {
+    "id": "sky",
+    "name": "Sky",
+    "colors": {
+      "bg": { "light": "#F9FAFD", "dark": "#08090B" },
+      "sheet": { "light": "#F9FAFD", "dark": "#111213" },
+      "elevated": { "light": "#FFFFFF", "dark": "#151618" },
+      "markFill": { "light": "#FFFFFF", "dark": "#424446" },
+      "bubble": { "light": "#EBECEF", "dark": "#18191B" },
+      "fill": { "light": "#F0F1F4", "dark": "#222325" },
+      "fillStrong": { "light": "#E8E9EC", "dark": "#252628" },
+      "pressed": { "light": "#F3F4F7", "dark": "#1D1E20" },
+      "drawer": { "light": "#EEEFF2", "dark": "#030405" },
+      "drawerField": { "light": "#E3E4E7", "dark": "#191A1C" },
+      "secondaryPage": { "light": "#EEEFF2", "dark": "#18191B" },
+      "secondaryFill": { "light": "#F0F1F4", "dark": "#343537" },
+      "drawerPage": { "light": "#E5E6E9", "dark": "#111213" },
+      "chartBar": { "light": "#E2E3E6", "dark": "#3F4143" },
+      "secondaryCard": { "light": "#FFFFFF", "dark": "#252628" },
+      "segmentThumb": { "light": "#FFFFFF", "dark": "#525355" },
+      "taskChip": {
+        "light": { "hex": "#131416", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.12 }
+      },
+      "fg": { "light": "#131416", "dark": "#F9FAFD" },
+      "sub": { "light": "#626366", "dark": "#B7B9BB" },
+      "faint": { "light": "#707274", "dark": "#A3A5A7" },
+      "hair": {
+        "light": { "hex": "#131416", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.08 }
+      },
+      "glass": {
+        "light": { "hex": "#FFFFFF", "alpha": 0.78 },
+        "dark": { "hex": "#191A1C", "alpha": 0.8 }
+      },
+      "grabber": {
+        "light": { "hex": "#131416", "alpha": 0.18 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.22 }
+      },
+      "scrim": {
+        "light": { "hex": "#131416", "alpha": 0.25 },
+        "dark": { "hex": "#000000", "alpha": 0.55 }
+      },
+      "cardShadow": {
+        "light": { "hex": "#2C2D2F", "alpha": 0.16 },
+        "dark": { "hex": "#000000", "alpha": 0.5 }
+      },
+      "softShadow": {
+        "light": { "hex": "#131416", "alpha": 0.06 },
+        "dark": { "hex": "#000000", "alpha": 0.3 }
+      },
+      "avatarShadow": {
+        "light": { "hex": "#2C2D2F", "alpha": 0.18 },
+        "dark": { "hex": "#000000", "alpha": 0.35 }
+      },
+      "primary": { "light": "#41779E", "dark": "#B0DCFE" },
+      "onPrimary": { "light": "#FFFFFF", "dark": "#08090B" },
+      "primaryIcon": { "light": "#41779E", "dark": "#B0DCFE" },
+      "primarySoft": {
+        "light": { "hex": "#41779E", "alpha": 0.14 },
+        "dark": { "hex": "#B0DCFE", "alpha": 0.2 }
+      },
+      "primaryText": { "light": "#41779E", "dark": "#B0DCFE" },
+      "primaryContainer": { "light": "#B0DCFE", "dark": "#08273B" },
+      "onPrimaryContainer": { "light": "#08273B", "dark": "#B0DCFE" },
+      "switchOn": { "light": "#41779E", "dark": "#3E7EAB" },
+      "success": { "light": "#0A7035", "dark": "#4AC06C" },
+      "successSoft": {
+        "light": { "hex": "#0A7035", "alpha": 0.12 },
+        "dark": { "hex": "#4AC06C", "alpha": 0.14 }
+      },
+      "running": { "light": "#5E7BF1", "dark": "#7795FF" },
+      "runningText": { "light": "#465FCC", "dark": "#87A4FF" },
+      "runningSoft": {
+        "light": { "hex": "#5E7BF1", "alpha": 0.1 },
+        "dark": { "hex": "#7795FF", "alpha": 0.16 }
+      }
+    }
+  },
+  {
+    "id": "mint",
+    "name": "Mint",
+    "colors": {
+      "bg": { "light": "#F7FBFC", "dark": "#070A0A" },
+      "sheet": { "light": "#F7FBFC", "dark": "#101213" },
+      "elevated": { "light": "#FFFFFF", "dark": "#141617" },
+      "markFill": { "light": "#FFFFFF", "dark": "#424546" },
+      "bubble": { "light": "#E9EDED", "dark": "#171A1A" },
+      "fill": { "light": "#EEF2F2", "dark": "#212424" },
+      "fillStrong": { "light": "#E7EAEB", "dark": "#242727" },
+      "pressed": { "light": "#F1F5F5", "dark": "#1D2020" },
+      "drawer": { "light": "#ECF0F0", "dark": "#030505" },
+      "drawerField": { "light": "#E1E5E6", "dark": "#181B1B" },
+      "secondaryPage": { "light": "#EDF0F1", "dark": "#171A1A" },
+      "secondaryFill": { "light": "#EEF2F2", "dark": "#333637" },
+      "drawerPage": { "light": "#E3E6E7", "dark": "#111314" },
+      "chartBar": { "light": "#E1E4E5", "dark": "#3F4142" },
+      "secondaryCard": { "light": "#FFFFFF", "dark": "#242727" },
+      "segmentThumb": { "light": "#FFFFFF", "dark": "#515454" },
+      "taskChip": {
+        "light": { "hex": "#121415", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.12 }
+      },
+      "fg": { "light": "#121415", "dark": "#F7FBFC" },
+      "sub": { "light": "#616464", "dark": "#B6B9BA" },
+      "faint": { "light": "#6F7273", "dark": "#A2A5A6" },
+      "hair": {
+        "light": { "hex": "#121415", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.08 }
+      },
+      "glass": {
+        "light": { "hex": "#FFFFFF", "alpha": 0.78 },
+        "dark": { "hex": "#181B1B", "alpha": 0.8 }
+      },
+      "grabber": {
+        "light": { "hex": "#121415", "alpha": 0.18 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.22 }
+      },
+      "scrim": {
+        "light": { "hex": "#121415", "alpha": 0.25 },
+        "dark": { "hex": "#000000", "alpha": 0.55 }
+      },
+      "cardShadow": {
+        "light": { "hex": "#2B2D2E", "alpha": 0.16 },
+        "dark": { "hex": "#000000", "alpha": 0.5 }
+      },
+      "softShadow": {
+        "light": { "hex": "#121415", "alpha": 0.06 },
+        "dark": { "hex": "#000000", "alpha": 0.3 }
+      },
+      "avatarShadow": {
+        "light": { "hex": "#2B2D2E", "alpha": 0.18 },
+        "dark": { "hex": "#000000", "alpha": 0.35 }
+      },
+      "primary": { "light": "#417C6C", "dark": "#A2E7D2" },
+      "onPrimary": { "light": "#FFFFFF", "dark": "#070A0A" },
+      "primaryIcon": { "light": "#417C6C", "dark": "#A2E7D2" },
+      "primarySoft": {
+        "light": { "hex": "#417C6C", "alpha": 0.14 },
+        "dark": { "hex": "#A2E7D2", "alpha": 0.2 }
+      },
+      "primaryText": { "light": "#417C6C", "dark": "#A2E7D2" },
+      "primaryContainer": { "light": "#A2E7D2", "dark": "#092A22" },
+      "onPrimaryContainer": { "light": "#092A22", "dark": "#A2E7D2" },
+      "switchOn": { "light": "#417C6C", "dark": "#408674" },
+      "success": { "light": "#3D6D16", "dark": "#76BA4B" },
+      "successSoft": {
+        "light": { "hex": "#3D6D16", "alpha": 0.12 },
+        "dark": { "hex": "#76BA4B", "alpha": 0.14 }
+      }
+    }
+  },
+  {
+    "id": "lavender",
+    "name": "Lavender",
+    "colors": {
+      "bg": { "light": "#F9FAFD", "dark": "#09090B" },
+      "sheet": { "light": "#F9FAFD", "dark": "#111113" },
+      "elevated": { "light": "#FFFFFF", "dark": "#151618" },
+      "markFill": { "light": "#FFFFFF", "dark": "#444447" },
+      "bubble": { "light": "#EBECEF", "dark": "#19191B" },
+      "fill": { "light": "#F0F1F4", "dark": "#232325" },
+      "fillStrong": { "light": "#E8E9EC", "dark": "#262628" },
+      "pressed": { "light": "#F3F4F7", "dark": "#1F1F21" },
+      "drawer": { "light": "#EEEFF2", "dark": "#040405" },
+      "drawerField": { "light": "#E4E4E7", "dark": "#1A1A1C" },
+      "secondaryPage": { "light": "#EFEFF2", "dark": "#19191B" },
+      "secondaryFill": { "light": "#F0F1F4", "dark": "#343537" },
+      "drawerPage": { "light": "#E5E5E8", "dark": "#121214" },
+      "chartBar": { "light": "#E3E3E6", "dark": "#404043" },
+      "secondaryCard": { "light": "#FFFFFF", "dark": "#262628" },
+      "segmentThumb": { "light": "#FFFFFF", "dark": "#535355" },
+      "taskChip": {
+        "light": { "hex": "#131416", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.12 }
+      },
+      "fg": { "light": "#131416", "dark": "#F9FAFD" },
+      "sub": { "light": "#636365", "dark": "#B8B8BB" },
+      "faint": { "light": "#717174", "dark": "#A4A4A7" },
+      "hair": {
+        "light": { "hex": "#131416", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.08 }
+      },
+      "glass": {
+        "light": { "hex": "#FFFFFF", "alpha": 0.78 },
+        "dark": { "hex": "#1A1A1C", "alpha": 0.8 }
+      },
+      "grabber": {
+        "light": { "hex": "#131416", "alpha": 0.18 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.22 }
+      },
+      "scrim": {
+        "light": { "hex": "#131416", "alpha": 0.25 },
+        "dark": { "hex": "#000000", "alpha": 0.55 }
+      },
+      "cardShadow": {
+        "light": { "hex": "#2C2D2F", "alpha": 0.16 },
+        "dark": { "hex": "#000000", "alpha": 0.5 }
+      },
+      "softShadow": {
+        "light": { "hex": "#131416", "alpha": 0.06 },
+        "dark": { "hex": "#000000", "alpha": 0.3 }
+      },
+      "avatarShadow": {
+        "light": { "hex": "#2C2D2F", "alpha": 0.18 },
+        "dark": { "hex": "#000000", "alpha": 0.35 }
+      },
+      "primary": { "light": "#6D68A9", "dark": "#D9D8FE" },
+      "onPrimary": { "light": "#FFFFFF", "dark": "#09090B" },
+      "primaryIcon": { "light": "#6D68A9", "dark": "#D9D8FE" },
+      "primarySoft": {
+        "light": { "hex": "#6D68A9", "alpha": 0.14 },
+        "dark": { "hex": "#D9D8FE", "alpha": 0.2 }
+      },
+      "primaryText": { "light": "#6D68A9", "dark": "#D9D8FE" },
+      "primaryContainer": { "light": "#D9D8FE", "dark": "#221E40" },
+      "onPrimaryContainer": { "light": "#221E40", "dark": "#D9D8FE" },
+      "switchOn": { "light": "#6D68A9", "dark": "#7872BE" },
+      "success": { "light": "#0A7035", "dark": "#4AC06C" },
+      "successSoft": {
+        "light": { "hex": "#0A7035", "alpha": 0.12 },
+        "dark": { "hex": "#4AC06C", "alpha": 0.14 }
+      }
+    }
+  },
+  {
+    "id": "blossom",
+    "name": "Blossom",
+    "colors": {
+      "bg": { "light": "#F9FAFD", "dark": "#09090B" },
+      "sheet": { "light": "#F9FAFD", "dark": "#111113" },
+      "elevated": { "light": "#FFFFFF", "dark": "#151618" },
+      "markFill": { "light": "#FFFFFF", "dark": "#444447" },
+      "bubble": { "light": "#EBECEF", "dark": "#19191B" },
+      "fill": { "light": "#F0F1F4", "dark": "#232325" },
+      "fillStrong": { "light": "#E8E9EC", "dark": "#262628" },
+      "pressed": { "light": "#F3F4F7", "dark": "#1F1F21" },
+      "drawer": { "light": "#EEEFF2", "dark": "#040405" },
+      "drawerField": { "light": "#E4E4E7", "dark": "#1A1A1C" },
+      "secondaryPage": { "light": "#EFEFF2", "dark": "#19191B" },
+      "secondaryFill": { "light": "#F0F1F4", "dark": "#343537" },
+      "drawerPage": { "light": "#E5E5E8", "dark": "#121214" },
+      "chartBar": { "light": "#E3E3E6", "dark": "#404043" },
+      "secondaryCard": { "light": "#FFFFFF", "dark": "#262628" },
+      "segmentThumb": { "light": "#FFFFFF", "dark": "#535355" },
+      "taskChip": {
+        "light": { "hex": "#131416", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.12 }
+      },
+      "fg": { "light": "#131416", "dark": "#F9FAFD" },
+      "sub": { "light": "#636365", "dark": "#B8B8BB" },
+      "faint": { "light": "#717174", "dark": "#A4A4A7" },
+      "hair": {
+        "light": { "hex": "#131416", "alpha": 0.09 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.08 }
+      },
+      "glass": {
+        "light": { "hex": "#FFFFFF", "alpha": 0.78 },
+        "dark": { "hex": "#1A1A1C", "alpha": 0.8 }
+      },
+      "grabber": {
+        "light": { "hex": "#131416", "alpha": 0.18 },
+        "dark": { "hex": "#FFFFFF", "alpha": 0.22 }
+      },
+      "scrim": {
+        "light": { "hex": "#131416", "alpha": 0.25 },
+        "dark": { "hex": "#000000", "alpha": 0.55 }
+      },
+      "cardShadow": {
+        "light": { "hex": "#2C2D2F", "alpha": 0.16 },
+        "dark": { "hex": "#000000", "alpha": 0.5 }
+      },
+      "softShadow": {
+        "light": { "hex": "#131416", "alpha": 0.06 },
+        "dark": { "hex": "#000000", "alpha": 0.3 }
+      },
+      "avatarShadow": {
+        "light": { "hex": "#2C2D2F", "alpha": 0.18 },
+        "dark": { "hex": "#000000", "alpha": 0.35 }
+      },
+      "primary": { "light": "#985C77", "dark": "#FECCE1" },
+      "onPrimary": { "light": "#FFFFFF", "dark": "#09090B" },
+      "primaryIcon": { "light": "#985C77", "dark": "#FECCE1" },
+      "primarySoft": {
+        "light": { "hex": "#985C77", "alpha": 0.14 },
+        "dark": { "hex": "#FECCE1", "alpha": 0.2 }
+      },
+      "primaryText": { "light": "#985C77", "dark": "#FECCE1" },
+      "primaryContainer": { "light": "#FECCE1", "dark": "#371827" },
+      "onPrimaryContainer": { "light": "#371827", "dark": "#FECCE1" },
+      "switchOn": { "light": "#985C77", "dark": "#AA6483" },
+      "success": { "light": "#0A7035", "dark": "#4AC06C" },
+      "successSoft": {
+        "light": { "hex": "#0A7035", "alpha": 0.12 },
+        "dark": { "hex": "#4AC06C", "alpha": 0.14 }
+      }
+    }
+  }
+]

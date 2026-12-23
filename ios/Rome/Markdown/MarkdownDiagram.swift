@@ -17,7 +17,7 @@ struct MarkdownDiagram<Fallback: View>: View {
     @State private var opened = false
 
     private var key: DiagramDrawing.Key {
-        DiagramDrawing.Key(source: source, dark: colorScheme == .dark, textScale: DiagramDrawing.textScale(dynamicTypeSize))
+        DiagramDrawing.Key(source: source, dark: colorScheme == .dark, theme: SharedColors.themeID, textScale: DiagramDrawing.textScale(dynamicTypeSize))
     }
 
     var body: some View {
@@ -74,7 +74,7 @@ private struct DiagramViewer: View {
     }
 }
 
-/// A diagram as drawn for one appearance and text size, or the failure to
+/// A diagram as drawn for one appearance, theme and text size, or the failure to
 /// draw it. The newest few are kept, so rows scrolled back to do not draw
 /// again; the system empties the cache under memory pressure.
 @MainActor
@@ -82,6 +82,7 @@ final class DiagramDrawing {
     struct Key: Hashable {
         let source: String
         let dark: Bool
+        var theme = "ember"
         let textScale: CGFloat
     }
 
@@ -103,7 +104,7 @@ final class DiagramDrawing {
     }()
 
     private static func name(_ key: Key) -> NSString {
-        "\(key.dark ? "d" : "l")|\(key.textScale)|\(key.source)" as NSString
+        "\(key.dark ? "d" : "l")|\(key.theme)|\(key.textScale)|\(key.source)" as NSString
     }
 
     static func cached(_ key: Key) -> DiagramDrawing? {

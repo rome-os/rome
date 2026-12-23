@@ -92,12 +92,19 @@ android {
 
 /**
  * Writes the colors both native apps share (design/colors.json) as Android
- * color resources, light in values/ and dark in values-night/.
+ * color resources, light in values/ and dark in values-night/. Each theme of
+ * design/themes.json becomes an array of its id, its name, then a pair for
+ * each color it changes: the color resource and its value in the theme.
+ * `R.array.color_themes` lists the arrays in the file's order.
  */
 abstract class SharedColorsTask : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val source: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val themes: RegularFileProperty
 
     @get:OutputDirectory
     abstract val output: DirectoryProperty
@@ -105,14 +112,26 @@ abstract class SharedColorsTask : DefaultTask() {
     @TaskAction
     fun write() {
         val colors = JsonSlurper().parse(source.get().asFile) as Map<*, *>
+        val themes = (JsonSlurper().parse(themes.get().asFile) as List<*>).map { it as Map<*, *> }
         for ((mode, folder) in listOf("light" to "values", "dark" to "values-night")) {
             val lines = colors.map { (name, pair) ->
                 "    <color name=\"$name\">${argb("$name.$mode", (pair as Map<*, *>)[mode])}</color>"
             }
             output.file("$folder/colors.xml").get().asFile.apply { parentFile.mkdirs() }
                 .writeText(lines.joinToString("\n", "<resources>\n", "\n</resources>\n"))
+            val arrays = themes.map { theme ->
+                val changed = (theme["colors"] as Map<*, *>).flatMap { (name, pair) ->
+                    listOf("@color/$name", argb("${theme["id"]}.$name.$mode", (pair as Map<*, *>)[mode]))
+                }
+                array("color_theme_${theme["id"]}", listOf(theme["id"], theme["name"]) + changed)
+            }
+            output.file("$folder/color_themes.xml").get().asFile
+                .writeText((arrays + array("color_themes", themes.map { "@array/color_theme_${it["id"]}" })).joinToString("\n", "<resources>\n", "\n</resources>\n"))
         }
     }
+
+    private fun array(name: String, items: List<Any?>) =
+        items.joinToString("\n", "    <array name=\"$name\">\n", "\n    </array>") { "        <item>$it</item>" }
 
     /** `"#F4F3EF"`, or `{ "hex": "#FFFFFF", "alpha": 0.78 }`, as Android's #AARRGGBB. */
     private fun argb(at: String, shade: Any?): String {
@@ -120,7 +139,7 @@ abstract class SharedColorsTask : DefaultTask() {
         val hex = fields["hex"] as? String
         val alpha = (fields["alpha"] as? Number)?.toDouble()
         require(hex != null && Regex("#[0-9A-Fa-f]{6}").matches(hex) && alpha != null && alpha in 0.0..1.0) {
-            "colors.json: $at must be \"#RRGGBB\" or { hex, alpha }, got $shade"
+            "design/: $at must be \"#RRGGBB\" or { hex, alpha }, got $shade"
         }
         return "#%02X%s".format((alpha * 255 + 0.5).toInt(), hex.drop(1))
     }
@@ -128,6 +147,7 @@ abstract class SharedColorsTask : DefaultTask() {
 
 val sharedColors = tasks.register<SharedColorsTask>("sharedColors") {
     source = rootProject.layout.projectDirectory.file("../design/colors.json")
+    themes = rootProject.layout.projectDirectory.file("../design/themes.json")
 }
 
 androidComponents {

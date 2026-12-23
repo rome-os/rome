@@ -87,14 +87,14 @@ struct RoutineDraftCardView: View {
                         Button(action: onTurnOn) {
                             Group {
                                 if turningOn {
-                                    Spinner(size: 16, lineWidth: 2.2, color: .white, trackOpacity: 0.35)
+                                    Spinner(size: 16, lineWidth: 2.2, color: Palette.onPrimary, trackOpacity: 0.35)
                                         .accessibilityLabel(Text("Turning it on…"))
                                 } else {
                                     Text("Turn it on")
                                 }
                             }
                             .romeFont(CardScale.actionFont, .semibold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Palette.onPrimary)
                             .padding(.horizontal, 16)
                             .frame(minWidth: 88, minHeight: CardScale.actionHeight)
                             .background(Palette.primary, in: Capsule())

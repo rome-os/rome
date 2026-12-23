@@ -39,7 +39,7 @@ struct PushPromptCard: View {
                 Button(action: onTurnOn) {
                     Text("Turn on")
                         .romeFont(15, .medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                         .padding(.horizontal, 16)
                         .frame(minHeight: 36)
                         .background(Palette.primary, in: Capsule())

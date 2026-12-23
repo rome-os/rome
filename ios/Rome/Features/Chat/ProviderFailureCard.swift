@@ -108,7 +108,7 @@ struct ProviderFailureCardView: View {
                 } label: {
                     Text(verbatim: action.title(in: part))
                         .romeFont(CardScale.actionFont, primary ? .semibold : .medium)
-                        .foregroundStyle(primary ? Color.white : action == .retry ? Palette.primaryText : Palette.fg)
+                        .foregroundStyle(primary ? Palette.onPrimary : action == .retry ? Palette.primaryText : Palette.fg)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14)

@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -125,7 +124,7 @@ fun chatMarkdownTypography(color: Color = Color.Unspecified): MarkdownTypography
         ordered = text,
         bullet = text,
         list = text,
-        textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.tertiary)),
+        textLink = TextLinkStyles(linkStyle(MaterialTheme.colorScheme.tertiary)),
         table = text.copy(fontSize = 15.sp, lineHeight = 21.sp),
     )
 }

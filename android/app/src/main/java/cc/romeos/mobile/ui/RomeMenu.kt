@@ -13,6 +13,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,6 +52,8 @@ import kotlin.math.roundToInt
 class MenuAction(
     val label: String,
     val icon: ImageVector? = null,
+    /** The icon's own color, where the color is the choice; the menu's otherwise. */
+    val iconTint: Color? = null,
     val destructive: Boolean = false,
     val checked: Boolean? = null,
     /** Off when it cannot be done now, such as a photo when four are picked: shown dimmed. */
@@ -135,7 +139,7 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
             }
         },
         // No tint of its own: the item's colors dim it with the label when the item is off.
-        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
+        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = action.iconTint ?: LocalContentColor.current) } },
         trailingContent = if (action.checked == true) {
             { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
         } else {

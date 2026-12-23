@@ -489,13 +489,13 @@ struct PrimaryButton: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 if loading {
-                    Spinner(size: 18, lineWidth: 2.4, color: .white, trackOpacity: 0.35)
+                    Spinner(size: 18, lineWidth: 2.4, color: Palette.onPrimary, trackOpacity: 0.35)
                 }
                 Text(loading ? (loadingTitle ?? title) : title)
                     .romeFont(inCard ? CardScale.buttonFont : 17, inCard ? .medium : .semibold)
                     .tracking(-0.3)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Palette.onPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: inCard ? CardScale.buttonHeight : 54)
             .background(Palette.primary, in: Capsule())

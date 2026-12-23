@@ -158,11 +158,11 @@ struct CommentQuotes: View {
                 Text(verbatim: CommentCopy.quoteLine(quote))
                     .romeFont(13)
                     .lineLimit(lines)
-                    .foregroundStyle(tone == .sent ? Color.white.opacity(0.82) : Palette.sub)
+                    .foregroundStyle(tone == .sent ? Palette.onPrimary.opacity(0.82) : Palette.sub)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) {
                         Rectangle()
-                            .fill(tone == .sent ? Color.white.opacity(0.4) : Palette.sub.opacity(0.4))
+                            .fill(tone == .sent ? Palette.onPrimary.opacity(0.4) : Palette.sub.opacity(0.4))
                             .frame(width: 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -191,7 +191,7 @@ struct SentComments: View {
                                 .romeFont(15)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                     }
                 }
             }

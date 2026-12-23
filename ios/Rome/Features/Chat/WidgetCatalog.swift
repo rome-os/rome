@@ -682,7 +682,7 @@ private struct WidgetButton: View {
             node.action(for: "action", userActivation: true)?()
         } label: {
             HStack(spacing: 6) {
-                if busy { Spinner(size: 12, color: primary ? .white : Palette.sub) }
+                if busy { Spinner(size: 12, color: primary ? Palette.onPrimary : Palette.sub) }
                 if let child = node.child(for: "child") {
                     ComponentNodeView(node: child).environment(\.widgetInButton, true)
                 }
@@ -690,7 +690,7 @@ private struct WidgetButton: View {
             // A label never breaks mid-word: the row stacks instead.
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(primary ? Color.white : borderless ? Palette.sub : Palette.primaryText)
+            .foregroundStyle(primary ? Palette.onPrimary : borderless ? Palette.sub : Palette.primaryText)
             .padding(.horizontal, 14)
             .frame(minHeight: CardScale.actionHeight)
             .background(primary ? Palette.primary : borderless ? Color.clear : Palette.primarySoft, in: Capsule())

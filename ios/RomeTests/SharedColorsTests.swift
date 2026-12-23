@@ -16,6 +16,27 @@ struct SharedColorsTests {
         #expect(names.filter { SharedColors.all[$0] == nil } == [])
     }
 
+    @Test func theDashboardsThemesAreAllThereInItsOrder() {
+        #expect(SharedColors.themes.map(\.name) == ["Ember", "Ash", "Slate", "Sky", "Mint", "Lavender", "Blossom"])
+        #expect(SharedColors.themes[0].colors.isEmpty)
+    }
+
+    /// A misspelled name would leave Ember's color in the theme.
+    @Test func aThemeChangesOnlyColorsTheFileHas() {
+        for theme in SharedColors.themes {
+            #expect(theme.colors.keys.filter { SharedColors.all[$0] == nil } == [], "\(theme.id)")
+        }
+    }
+
+    /// Slate's links are the text's own black or white, so a line marks them.
+    @Test func onlySlateUnderlinesLinks() throws {
+        for theme in SharedColors.themes {
+            let link = try #require(theme.pair("primaryText"))
+            #expect(link.light.isGray == (theme.id == "slate"), "\(theme.id)")
+            #expect(link.dark.isGray == (theme.id == "slate"), "\(theme.id)")
+        }
+    }
+
     @Test func aColorFollowsLightAndDark() {
         let glass = UIColor(Palette.glass)
         #expect(rgba(glass, .light) == [255, 255, 255, 78])

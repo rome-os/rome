@@ -27,12 +27,14 @@
  * documented in `docs/ui/primitive-token/color-primitives.md`.
  *
  * The native apps read their copy of the Ember theme's colors from
- * `design/colors.json`, and nothing checks that the two agree. A change to
- * Ember's palette or mapping changes the matching color there in the same PR,
- * unless the PR says why they differ.
+ * `design/colors.json`, and of the other themes from `design/themes.json`, and
+ * nothing checks that they agree. A change to a theme's palette or mapping
+ * changes the matching color there in the same PR, unless the PR says why they
+ * differ.
  *
- * To add a theme, append a definition here. Nothing else changes: the picker,
- * the CSS injection, and the no-flash bootstrap are all data-driven.
+ * To add a theme, append a definition here. Nothing else changes on the web: the
+ * picker, the CSS injection, and the no-flash bootstrap are all data-driven. The
+ * native apps get it from an entry in `design/themes.json`.
  *
  * B-ready seam: `getThemeDefinitions()` in lib/theme.ts returns this array
  * today. When themes become backend-served, that function merges fetched

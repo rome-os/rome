@@ -451,7 +451,7 @@ internal fun ClaudeLoginPage(workspace: Workspace) {
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                 ) {
                     if (submitting) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         Text(stringResource(R.string.connection_connect))
                     }

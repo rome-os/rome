@@ -87,6 +87,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.settings.Appearance
+import cc.romeos.mobile.settings.ColorTheme
 import cc.romeos.mobile.settings.LanguageSync
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -414,14 +415,14 @@ internal class AppWebView(context: Context) : WebView(context) {
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         settings.userAgentString = InstancePages.userAgent(settings.userAgentString, BuildConfig.VERSION_NAME)
-        val theme = when (Appearance.read(context)) {
+        val mode = when (Appearance.read(context)) {
             Appearance.Automatic -> "system"
             Appearance.Light -> "light"
             Appearance.Dark -> "dark"
         }
         val rules = setOf(origin)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(this, AppScripts.settings(theme, language), rules)
+            WebViewCompat.addDocumentStartJavaScript(this, AppScripts.settings(mode, ColorTheme.read(context).id, language), rules)
             // Only an app's page waits for its app, and only when the page can say it shows.
             if (web.page.app != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 web.waitsForApp = true
@@ -596,9 +597,10 @@ internal object AppScripts {
     const val LONGEST_WAIT = 10_000L
 
     /** Set before the page runs, so it opens in the app's look and language. */
-    fun settings(theme: String, language: String) = """
+    fun settings(mode: String, theme: String, language: String) = """
         try {
-          localStorage.setItem("rome-theme", "$theme");
+          localStorage.setItem("rome-theme", "$mode");
+          localStorage.setItem("rome-theme-name", "$theme");
           localStorage.setItem("rome.lang", "$language");
         } catch (e) {}
     """.trimIndent()

@@ -9991,6 +9991,16 @@
         }
       }
     },
+    "Theme" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主题"
+          }
+        }
+      }
+    },
     "Report" : {
       "localizations" : {
         "zh-Hans" : {

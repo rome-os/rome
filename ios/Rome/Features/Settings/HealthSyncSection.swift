@@ -81,7 +81,7 @@ struct SourceSyncSection: View {
                     PlainRow(title: "Sync with Rome", last: false) {
                         Toggle("Sync with Rome", isOn: Binding(get: { sync.isEnabled }, set: { on in sync.setEnabled(on) }))
                             .labelsHidden()
-                            .tint(Palette.primary)
+                            .tint(Palette.switchOn)
                             .disabled(!sync.canSync)
                     }
                     .accessibilityElement(children: .combine)

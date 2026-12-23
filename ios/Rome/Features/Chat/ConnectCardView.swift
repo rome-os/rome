@@ -76,7 +76,7 @@ struct ConnectCardView: View {
                 Button(action: onConnect) {
                     Text(phase == .idle ? "Connect" : "Try again")
                         .romeFont(CardScale.actionFont, .medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                         .padding(.horizontal, 14)
                         .frame(minHeight: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())

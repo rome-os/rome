@@ -207,7 +207,7 @@ private struct LiveAccessSection: View {
                 PlainRow(title: "Live access", last: false) {
                     Toggle("Live access", isOn: Binding(get: { on }, set: { value in node.setLive(capability.id, on: value) }))
                         .labelsHidden()
-                        .tint(Palette.primary)
+                        .tint(Palette.switchOn)
                 }
                 .accessibilityElement(children: .combine)
                 Button(action: onActivity) {

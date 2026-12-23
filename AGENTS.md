@@ -12,6 +12,7 @@ A pnpm monorepo. All TypeScript code lives under `packages/*` and `rome_apps/*`;
 - `ios/` — native iOS app (SwiftUI, Xcode project). Not a pnpm workspace member; read [`ios/AGENTS.md`](ios/AGENTS.md) before working in it.
 - `android/` — native Android app (Kotlin, Jetpack Compose, Gradle project). Not a pnpm workspace member; read [`android/AGENTS.md`](android/AGENTS.md) before working in it.
 - `design/colors.json` — the colors both native apps draw with. Each entry has a `light` and a `dark` value, `"#RRGGBB"` or `{ "hex", "alpha" }`.
+- `design/themes.json` — the dashboard's themes for both native apps, in the picker's order. Each lists only the colors it changes from `design/colors.json`, which is Ember.
 
 ## Playbook
 

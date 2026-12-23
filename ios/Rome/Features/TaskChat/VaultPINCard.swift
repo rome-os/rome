@@ -52,7 +52,7 @@ struct VaultPINCard: View {
                 .accessibilityIdentifier("vault-reject")
                 Button(action: submit) {
                     Text("Allow for \(request.ttlMinutes) min")
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                         .padding(.horizontal, 16)
                         .frame(minHeight: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())
