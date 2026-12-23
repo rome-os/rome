@@ -143,7 +143,7 @@ export const documentOperations = [
         {
           did: ({ document }) => ({
             done: `Document ${document.document_id} was created.`,
-            next: "It is still empty. Do not create it again: add its text with feishu.document.update.",
+            next: "It is still empty. Do not create it again: add its text with document.update.",
           }),
         },
       );
@@ -154,7 +154,7 @@ export const documentOperations = [
             id,
             blocks,
             document.revision_id,
-            "Do not create it again: add the rest with feishu.document.update.",
+            "Do not create it again: add the rest with document.update.",
           )
         : document.revision_id;
       return { documentId: id, title: document.title, revisionId, blockCount: blocks.length };

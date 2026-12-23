@@ -42,7 +42,7 @@ export const documentId = z
   .string()
   .regex(/^[a-zA-Z0-9]{1,128}$/)
   .describe(
-    "The part of the document's link after /docx/. For a /wiki/ link, the objToken that feishu.wiki.node.get answers.",
+    "The part of the document's link after /docx/. For a /wiki/ link, the objToken that wiki.node.get answers.",
   );
 export const text = z.string().optional();
 export const number = z.number().optional();
@@ -79,7 +79,7 @@ const envelope = z.object({ code: z.number(), data: z.unknown().optional() });
 
 const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
   provider_scope_required:
-    "The Feishu app lacks a permission this needs. feishu.scopes.list tells which it has. The person adds the missing one in the Feishu developer console and publishes the app.",
+    "The Feishu app lacks a permission this needs. scopes.list tells which it has. The person adds the missing one in the Feishu developer console and publishes the app.",
   provider_resource_denied:
     "The Feishu app may not open this. The person shares the item with the app in Feishu, or adds the app to the chat.",
   provider_not_found: "Feishu has no such item. Check the id or token.",
@@ -90,7 +90,7 @@ const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
   provider_unavailable: "Feishu could not do this. Check the arguments, or try again later.",
 };
 
-/** A tool of the Feishu app. Its name is the operation apps call. */
+/** A tool of the Feishu app. */
 export function operation<S extends z.ZodType>(
   name: string,
   description: string,
@@ -101,7 +101,7 @@ export function operation<S extends z.ZodType>(
   const appAccess = { sideEffects: "read-only" as const, ...access };
   const writes = appAccess.sideEffects === "write";
   return defineTool({
-    name: `feishu.${name}`,
+    name,
     description,
     annotations: { readOnlyHint: !writes },
     rome: { appAccess },

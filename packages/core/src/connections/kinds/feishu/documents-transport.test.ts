@@ -7,7 +7,7 @@ import { CredentialRejected } from "../../errors.js";
 import { openFeishu } from "./test-fakes.js";
 import { addressOf, createFeishuRequest } from "./transport.js";
 
-const call = ["feishu.document.read", { documentId: "DocumentA" }] as const;
+const call = ["document.read", { documentId: "DocumentA" }] as const;
 const material = {
   appId: "cli_cold_fixture",
   appSecret: "synthetic-only",
@@ -239,7 +239,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
     const actor = openFeishu(material);
     try {
       const rejected = expect(
-        actor.invoke("feishu.calendar.events.search", { query: "standup" }),
+        actor.invoke("calendar.events.search", { query: "standup" }),
       ).rejects.toThrow();
       await ready;
       await actor.close();

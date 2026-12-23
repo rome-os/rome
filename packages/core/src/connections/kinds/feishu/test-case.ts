@@ -59,7 +59,7 @@ export const feishuCase: ServiceCase = {
   }),
   id: "feishu",
   call: {
-    tool: "feishu.document.update",
+    tool: "document.update",
     args: { documentId: "DocumentA", mode: "append", content: "x" },
   },
   connectWith: "settings",

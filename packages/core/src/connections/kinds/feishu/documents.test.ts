@@ -29,7 +29,7 @@ rs.mock("@larksuiteoapi/node-sdk", () => ({
   },
 }));
 const material = { appId: "cli_fixture", appSecret: "synthetic-only", domain: "feishu" as const };
-const DOCUMENT_READ = "feishu.document.read";
+const DOCUMENT_READ = "document.read";
 const call = [DOCUMENT_READ, { documentId: "DocumentA" }] as const;
 describe("Feishu app access guidance", () => {
   it("uses only valid public profile fields and never exposes secrets or untrusted app IDs", () => {

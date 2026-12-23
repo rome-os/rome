@@ -19,10 +19,8 @@ function fixture(...responses: unknown[]) {
   );
   return {
     calls,
-    invoke: (name: string, input: Record<string, unknown>) =>
-      account.invoke("feishu." + name, input),
-    callTool: (name: string, input: Record<string, unknown>) =>
-      account.callTool("feishu." + name, input),
+    invoke: (name: string, input: Record<string, unknown>) => account.invoke(name, input),
+    callTool: (name: string, input: Record<string, unknown>) => account.callTool(name, input),
   };
 }
 
@@ -385,7 +383,7 @@ describe("Feishu writes", () => {
       endTime: "1970-01-01T00:01:00Z",
       attendeeOpenIds: ["ou_demo-1"],
     };
-    const tool = TOOLS.find(({ name }) => name === "feishu.calendar.event.create")!;
+    const tool = TOOLS.find(({ name }) => name === "calendar.event.create")!;
     expect(tool.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
       label: "Description",
       inputPointer: "/description",
@@ -435,18 +433,18 @@ it("keeps the bot usable after a missing scope or denied resource", async () => 
   ] as const) {
     let response: unknown = raw;
     const actor = openFeishu(material, () => Effect.sync(() => response));
-    await expect(
-      actor.invoke("feishu.drive.inspect", { token: "D", type: "docx" }),
-    ).rejects.toMatchObject({ reason });
+    await expect(actor.invoke("drive.inspect", { token: "D", type: "docx" })).rejects.toMatchObject(
+      { reason },
+    );
     response = { code: 0, data: { scopes: [] } };
-    expect(await actor.invoke("feishu.scopes.list", {})).toMatchObject({
+    expect(await actor.invoke("scopes.list", {})).toMatchObject({
       scopes: [],
     });
   }
 });
 
 describe("How a Feishu call ends", () => {
-  const append = ["feishu.document.update", { documentId: "D", mode: "append" }] as const;
+  const append = ["document.update", { documentId: "D", mode: "append" }] as const;
   const written = { code: 0, data: { document_revision_id: 5 } };
   const textOf = ({ content: [block] }: ToolResult) => (block as { text: string }).text;
 
@@ -504,7 +502,7 @@ describe("How a Feishu call ends", () => {
     const refused = { code: 99991663 };
     const answers: unknown[] = [created, refused, refused];
     const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
-    const create = ["feishu.document.create", { title: "T", content: "x" }] as const;
+    const create = ["document.create", { title: "T", content: "x" }] as const;
     const result = await account.callTool(...create);
     expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
     expect(textOf(result)).toMatch(/refused the app's sign-in.*Document NewDoc was created/);
@@ -531,7 +529,7 @@ describe("How a Feishu call ends", () => {
     const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
     const answers: unknown[] = [created, { code: 0, data: {} }];
     const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
-    const result = await account.callTool("feishu.document.create", { title: "T", content: "x" });
+    const result = await account.callTool("document.create", { title: "T", content: "x" });
     expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted one more step/);
     // The text may be in the document, so no advice to add it.
     expect(textOf(result)).not.toMatch(/empty|add its text/);
@@ -561,7 +559,7 @@ describe("How a Feishu call ends", () => {
       await expect(
         account.callTool(append[0], { ...append[1], content: "x" }),
       ).rejects.toBeInstanceOf(NoAnswer);
-      expect(await account.callTool("feishu.document.read", { documentId: "D" })).toMatchObject({
+      expect(await account.callTool("document.read", { documentId: "D" })).toMatchObject({
         isError: true,
       });
     }

@@ -197,31 +197,31 @@ describe("feishu descriptor shape", () => {
     expect(desc.connectionKind).toBe("feishu");
     expect(desc.grant).toBe("app");
     expect(tools.map((tool) => tool.name)).toEqual([
-      "feishu.scopes.list",
-      "feishu.document.read",
-      "feishu.document.create",
-      "feishu.document.update",
-      "feishu.drive.inspect",
-      "feishu.wiki.spaces",
-      "feishu.wiki.node.get",
-      "feishu.wiki.nodes.list",
-      "feishu.base.get",
-      "feishu.base.tables.list",
-      "feishu.base.fields.list",
-      "feishu.base.records.list",
-      "feishu.sheets.info",
-      "feishu.sheets.cells.read",
-      "feishu.calendar.events.list",
-      "feishu.calendar.event.get",
-      "feishu.calendar.events.search",
-      "feishu.calendar.event.create",
-      "feishu.im.messages.list",
+      "scopes.list",
+      "document.read",
+      "document.create",
+      "document.update",
+      "drive.inspect",
+      "wiki.spaces",
+      "wiki.node.get",
+      "wiki.nodes.list",
+      "base.get",
+      "base.tables.list",
+      "base.fields.list",
+      "base.records.list",
+      "sheets.info",
+      "sheets.cells.read",
+      "calendar.events.list",
+      "calendar.event.get",
+      "calendar.events.search",
+      "calendar.event.create",
+      "im.messages.list",
     ]);
     expect(
       tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name),
-    ).toEqual(["feishu.document.create", "feishu.document.update", "feishu.calendar.event.create"]);
-    const docCreate = tools.find((op) => op.name === "feishu.document.create");
-    const docUpdate = tools.find((op) => op.name === "feishu.document.update");
+    ).toEqual(["document.create", "document.update", "calendar.event.create"]);
+    const docCreate = tools.find((op) => op.name === "document.create");
+    const docUpdate = tools.find((op) => op.name === "document.update");
     expect(docCreate?.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
       label: "Content",
       inputPointer: "/content",
