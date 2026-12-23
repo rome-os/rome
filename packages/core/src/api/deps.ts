@@ -12,7 +12,6 @@ import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
 import type { Devices } from "../devices/devices.js";
-import type { DeviceConnectionsRepository } from "../devices/repository.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
 import type { CloudProfileService } from "../instance/cloud-profile.js";
@@ -191,14 +190,8 @@ export interface ApiDeps {
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
   personalData: PersonalDataRepository;
-  /** The guardian's phones and computers. A phone's report still
-   *  goes to `deviceConnections` (rome-os/rome#4082). */
+  /** The guardian's phones and computers. */
   devices: Devices;
-  /** Where a phone's report is stored. */
-  deviceConnections: DeviceConnectionsRepository;
-  /** Called after a report is stored in `deviceConnections`. One that goes
-   *  through `devices` needs no call. */
-  deviceReported?: () => void;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */

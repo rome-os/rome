@@ -128,7 +128,6 @@ describe("a device of any kind", () => {
     const phone = node.signIn();
     new DeviceConnectionsRepository(testDb.db).report(
       {
-        version: 1,
         device: { id: phone.id },
         connections: [
           {

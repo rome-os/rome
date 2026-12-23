@@ -1,7 +1,7 @@
 // What devices last reported, between the table's rows and the module's form.
 
 import type { Ability, DeviceReport, ReportedTool } from "./devices.js";
-import type { DeviceReport as StoredReport } from "./report.js";
+import type { StoredReport } from "./report.js";
 import type { DeviceConnection } from "./repository.js";
 
 export type ReportedAbility = DeviceReport["abilities"][number];
@@ -76,7 +76,6 @@ export function storedReportOf(
   const name = listed?.name ?? before[0]?.device.name;
   const platform = listed?.platform ?? before[0]?.device.platform;
   return {
-    version: 1,
     device: {
       id: report.device,
       ...(name ? { name } : {}),
