@@ -215,8 +215,7 @@ describe("Outlook watch", () => {
   const WATCH = {
     gatewayUrl: GATEWAY,
     instanceToken: "instance-jwt",
-    depositUrl: "https://relay.test/h/mailbox.signature",
-    depositSecret: "s".repeat(64),
+    deposit: { url: "https://relay.test/h/mailbox.signature", secret: "s".repeat(64) },
   };
   type Route = (init: RequestInit) => Response;
 
@@ -253,10 +252,7 @@ describe("Outlook watch", () => {
       "POST /v1.0/subscriptions": created,
     });
     const before = Date.now();
-    const result = (await actor().invoke({ operation: "watch", input: WATCH })) as Record<
-      string,
-      unknown
-    >;
+    const result = (await actor().watch!.start(WATCH)) as Record<string, unknown>;
     expect(result).toMatchObject({
       ok: true,
       mailboxId: MAILBOX_ID,
@@ -266,8 +262,8 @@ describe("Outlook watch", () => {
     });
     const [gatewayCall, subscription] = calls();
     expect(gatewayCall.body).toEqual({
-      depositUrl: WATCH.depositUrl,
-      depositSecret: WATCH.depositSecret,
+      depositUrl: WATCH.deposit.url,
+      depositSecret: WATCH.deposit.secret,
       userToken: "test-token",
     });
     expect(new Headers(fetch.mock.calls[0][1]?.headers).get("authorization")).toBe(
@@ -290,9 +286,9 @@ describe("Outlook watch", () => {
 
   it("only asks the gateway on a dry run", async () => {
     const { calls } = stub({ "POST gateway/v1/watch": gateway });
-    const result = await actor().invoke({
-      operation: "watch",
-      input: { gatewayUrl: GATEWAY, instanceToken: "instance-jwt", dryRun: true },
+    const result = await actor().watch!.start({
+      gatewayUrl: GATEWAY,
+      instanceToken: "instance-jwt",
     });
     expect(result).toEqual({ ok: true, mailboxId: MAILBOX_ID, emailAddress: "mei@contoso.com" });
     expect(calls()).toHaveLength(1);
@@ -304,8 +300,11 @@ describe("Outlook watch", () => {
       "POST gateway/v1/watch": gateway,
       "PATCH /v1.0/subscriptions/sub-1": () => Response.json({ id: "sub-1" }),
     });
-    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: STATE, notificationUrl: NOTIFY };
-    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+    const kept = {
+      ...WATCH,
+      kept: { subscriptionId: "sub-1", clientState: STATE, notificationUrl: NOTIFY },
+    };
+    expect(await actor().watch!.start(kept)).toMatchObject({
       subscriptionId: "sub-1",
     });
     expect(calls().map((c) => c.key)).toEqual([
@@ -319,7 +318,7 @@ describe("Outlook watch", () => {
       "PATCH /v1.0/subscriptions/sub-1": () => Response.json({}, { status: 404 }),
       "POST /v1.0/subscriptions": created,
     }));
-    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+    expect(await actor().watch!.start(kept)).toMatchObject({
       subscriptionId: "sub-new",
     });
   });
@@ -334,8 +333,8 @@ describe("Outlook watch", () => {
         "DELETE /v1.0/subscriptions/sub-1": () => new Response(null, { status: 204 }),
         "POST /v1.0/subscriptions": created,
       });
-      const kept = { ...WATCH, subscriptionId: "sub-1", ...changed };
-      expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+      const kept = { ...WATCH, kept: { subscriptionId: "sub-1", ...changed } };
+      expect(await actor().watch!.start(kept)).toMatchObject({
         subscriptionId: "sub-new",
         notificationUrl: NOTIFY,
       });
@@ -366,7 +365,7 @@ describe("Outlook watch", () => {
         }),
       "PATCH /v1.0/subscriptions/shared": () => Response.json({ id: "shared" }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toMatchObject({
+    expect(await actor().watch!.start(WATCH)).toMatchObject({
       subscriptionId: "shared",
     });
     expect(
@@ -394,7 +393,7 @@ describe("Outlook watch", () => {
         }),
       "DELETE /v1.0/subscriptions/stale": () => new Response(null, { status: 204 }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toMatchObject({
+    expect(await actor().watch!.start(WATCH)).toMatchObject({
       subscriptionId: "sub-new",
     });
     expect(calls().map((c) => c.key)).toEqual([
@@ -410,7 +409,7 @@ describe("Outlook watch", () => {
     stub({
       "POST gateway/v1/watch": () => Response.json({ error: "bad_user_token" }, { status: 401 }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toEqual({
+    expect(await actor().watch!.start(WATCH)).toEqual({
       ok: false,
       status: 401,
       body: { error: "bad_user_token" },
@@ -420,7 +419,7 @@ describe("Outlook watch", () => {
       "POST /v1.0/subscriptions": () =>
         Response.json({ error: { code: "ExtensionError" } }, { status: 400 }),
     });
-    expect(await actor().invoke({ operation: "watch", input: WATCH })).toEqual({
+    expect(await actor().watch!.start(WATCH)).toEqual({
       ok: false,
       status: 400,
       body: { error: "graph_subscription_refused", graph: { error: { code: "ExtensionError" } } },

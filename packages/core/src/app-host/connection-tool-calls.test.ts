@@ -445,6 +445,7 @@ it("a worker reaches an account's tool while the account is connected, by its na
     } as unknown as ConnectionRegistry,
     names: { all: () => new Map([["shopify-1", "shopify"]]) },
     claimApproval: async () => false,
+    offersCard: () => true,
   });
   registerAccountToolCall(mainActions, (input) => connectors.callOf(input));
   mainActions.provide(connectors);

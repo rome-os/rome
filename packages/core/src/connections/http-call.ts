@@ -33,17 +33,48 @@ export interface SendOptions {
 }
 
 /** A call that never reached the service, so nothing happened there. */
-export class NotSent extends Data.TaggedError("NotSent")<{ readonly message: string }> {}
+export class NotSent extends Data.TaggedError("NotSent")<{
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
 
-/** What `fetch` fails with before any connection to the service stands. */
-const UNREACHED = new Set([
+/** What `fetch` fails with before it sends a request: it could not connect, did
+ *  not trust the service's certificate, or refused to build the request. */
+const NEVER_SENT = new Set([
   "ENOTFOUND",
   "EAI_AGAIN",
   "ECONNREFUSED",
   "EHOSTUNREACH",
   "ENETUNREACH",
   "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_INVALID_ARG",
+  "UND_ERR_NOT_SUPPORTED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_REVOKED",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_CHAIN_TOO_LONG",
+  "INVALID_CA",
+  "INVALID_PURPOSE",
 ]);
+
+/** Why a failed request never left, from the error or what caused it, or null
+ *  when the service may have received it. */
+export function neverSent(error: unknown): string | null {
+  for (let each = error; each instanceof Error; each = each.cause) {
+    const { code } = each as { code?: unknown };
+    if (typeof code === "string" && NEVER_SENT.has(code)) return `${each.message} (${code})`;
+  }
+  return null;
+}
 
 /** Send `call` to `url` and read the whole answer, whatever its status. The
  *  caller has checked that the credential in the headers may go to that host. */
@@ -55,15 +86,15 @@ export function exchange(
   return Effect.gen(function* () {
     const request = yield* Effect.try({
       try: () => requestOf(url, call, options),
-      catch: (error) => new NotSent({ message: (error as Error).message }),
+      catch: (cause) => new NotSent({ message: (cause as Error).message, cause }),
     });
     return yield* Effect.tryPromise({
-      try: () => answerTo(request, options),
-      catch: (error) => {
-        const { code } = ((error as Error).cause ?? {}) as { code?: string };
-        return code && UNREACHED.has(code)
-          ? new NotSent({ message: `could not reach ${url.host} (${code})` })
-          : new NoAnswer({ cause: error });
+      try: (interrupted) => answerTo(request, options, interrupted),
+      catch: (cause) => {
+        const why = neverSent(cause);
+        return why
+          ? new NotSent({ message: `could not reach ${url.host}: ${why}`, cause })
+          : new NoAnswer({ cause });
       },
     });
   });
@@ -103,12 +134,16 @@ function requestOf(target: URL, call: HttpCall, { defaults, fixed }: SendOptions
 async function answerTo(
   { url, ...request }: ReturnType<typeof requestOf>,
   { timeoutMs, redirect }: SendOptions,
+  interrupted?: AbortSignal,
 ): Promise<HttpResponse> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const reads = request.method === "GET" || request.method === "HEAD";
   const response = await fetch(url, {
     ...request,
     redirect,
-    // A call already sent finishes across a credential renewal: it may be a write.
-    signal: AbortSignal.timeout(timeoutMs),
+    // An interrupt, such as a renewed credential, ends a read. Any other call may
+    // be a write, so once sent it finishes.
+    signal: reads && interrupted ? AbortSignal.any([interrupted, timeout]) : timeout,
   });
   const text = await response.text();
   let data: unknown = text;
