@@ -27,13 +27,6 @@ export const notionCase: ServiceCase = {
       },
       now: { tool: "call", args: { path: "/v1/search", method: "POST" } },
     },
-    {
-      saved: {
-        name: "core:notion_write",
-        args: { operation: "trash", connectionId: "old", blockId: "b", text: "Old plan" },
-      },
-      now: { tool: "write", args: { operation: "trash", blockId: "b", text: "Old plan" } },
-    },
   ],
   answers: () => Response.json({ object: "page" }),
   refusesSignIn: () => Response.json({ code: "unauthorized" }, { status: 401 }),

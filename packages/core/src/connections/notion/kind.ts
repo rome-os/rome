@@ -30,6 +30,10 @@ export const notionKind: OAuthKind = {
   service: notion,
   oldCalls: {
     "core:notion_call": ({ host: _host, ...args }) => ({ tool: "call", args }),
-    "core:notion_write": ({ connectionId: _connection, ...args }) => ({ tool: "write", args }),
+    "core:notion_write": ({ connectionId, ...args }) => ({
+      tool: "write",
+      connection: String(connectionId),
+      args,
+    }),
   },
 };

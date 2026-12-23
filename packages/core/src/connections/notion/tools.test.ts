@@ -472,6 +472,16 @@ describe("Notion tools", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the connection a saved write named, and drops it from the arguments", () => {
+    const { oldCalls } = oauthDescriptor("notion");
+    const args = { operation: "trash", blockId: ID, text: "Old plan" };
+    expect(oldCalls?.["core:notion_write"]({ connectionId: "notion-1", ...args })).toEqual({
+      tool: "write",
+      connection: "notion-1",
+      args,
+    });
+  });
+
   it("refuses unknown tools and write fields", async () => {
     const fetch = rs.fn();
     rs.stubGlobal("fetch", fetch);
