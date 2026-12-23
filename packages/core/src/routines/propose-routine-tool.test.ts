@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@rstest/core";
+import { describe, it, expect, rs } from "@rstest/core";
 import type { ActionResult } from "@rome-os/app-runtime";
 import {
   normalizeRoutineDraftForCard,
@@ -215,6 +215,7 @@ describe("normalizeRoutineDraftForCard", () => {
   const gate: RoutineActivationGate = {
     canCallAction: () => "permitted",
     validateArgs: () => null,
+    accountToName: () => null,
     routineKeyFor: () => undefined,
   };
   const runAction = async (): Promise<ActionResult> => ({ status: "ok" });
@@ -249,6 +250,26 @@ describe("normalizeRoutineDraftForCard", () => {
     });
   });
 
+  // No click on such a card could turn the routine on.
+  it.each([
+    false,
+    true,
+  ])("refuses a draft that must name an account (activate: %s)", async (activate) => {
+    const ran = rs.fn(runAction);
+    const [tool] = proposeRoutineTools({
+      widgets: "card",
+      hasSpeaker: true,
+      gate: { ...gate, accountToName: () => "Say which one: ann, bob." },
+      runAction: ran,
+    });
+    const refused = await tool.handler({ ...validInput, activate });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("Say which one: ann, bob.");
+    expect(ran).not.toHaveBeenCalled();
+    const named = await tool.handler({ ...validInput, account: "ann" });
+    expect(named.isError).toBeUndefined();
+  });
+
   // `activate: true` creates the routine on the guardian's explicit
   // instruction, but only through the agent's own create_routine and only for
   // a target the agent may call — otherwise the click stays the gate.
@@ -269,6 +290,7 @@ describe("normalizeRoutineDraftForCard", () => {
         gate: {
           canCallAction: (name) => permissions[name] ?? "permitted",
           validateArgs: () => opts.argsError ?? null,
+          accountToName: () => null,
           routineKeyFor: (toolUseId) => `chat-routine:turn-1:${toolUseId}`,
         },
         runAction: async (name, input) => {
@@ -424,6 +446,7 @@ describe("propose_routine's input schema", () => {
     gate: {
       canCallAction: () => "permitted",
       validateArgs: () => null,
+      accountToName: () => null,
       routineKeyFor: () => undefined,
     },
     runAction: async (): Promise<ActionResult> => ({ status: "ok" }),

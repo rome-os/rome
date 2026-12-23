@@ -36,6 +36,8 @@ export interface AccountAction extends Action {
   readonly asked?: string;
   /** Why it reaches no account, or no tool there. It then answers this and does nothing. */
   readonly refused?: string;
+  /** Set when it is refused because the call must name an account and does not. */
+  readonly unnamed?: true;
 }
 
 const MISSING_TOOL = Symbol("missing-tool");

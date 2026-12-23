@@ -10,6 +10,7 @@ import { RoutinesRepository } from "../db/repositories/routines.js";
 import { createRoutine } from "../routines/create.js";
 import { createTestDb } from "../test/db.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
+import { proposeRoutine } from "../test/propose-routine.js";
 import { ConnectionActions, serviceOfAction } from "../connections/connection-actions.js";
 import {
   RomeConnections,
@@ -314,6 +315,19 @@ it("a routine is saved with the account it means, or not at all", async () => {
     { actionName: "bank:read", account: "ann", args: { id: "1" } },
   ]);
   testDb.close();
+});
+
+it("shows no card for a routine that must say which account, and lists them", async () => {
+  const { accounts } = await bank();
+  const { refused, text } = await proposeRoutine(rome, "bank:read");
+  expect(refused).toBe(true);
+  expect(text).toContain("ann, bob");
+  expect((await proposeRoutine(rome, "bank:read", "bob")).refused).toBe(false);
+  // One account goes without saying, and a service may be connected after the card is made.
+  accounts.pop();
+  expect((await proposeRoutine(rome, "bank:read")).refused).toBe(false);
+  accounts.pop();
+  expect((await proposeRoutine(rome, "bank:read")).refused).toBe(false);
 });
 
 it("a call to a service that is not connected says what to connect", async () => {
