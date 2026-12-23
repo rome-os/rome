@@ -41,7 +41,7 @@ import { skillsRoutes } from "./routes/skills.js";
 import { discordCliRoutes } from "./routes/discord-cli.js";
 import { chatSettingsRoutes } from "./routes/chat-settings.js";
 import { connectionsRoutes } from "./routes/connections.js";
-import { requestRomeCloudAccount, setupsRoutes } from "./routes/setups.js";
+import { requestRomeCloudAccount, setupStartDeps, setupsRoutes } from "./routes/setups.js";
 import { approvalsRoutes } from "./routes/approvals.js";
 import { appApiDashboardRoutes, appApiPublicRoutes } from "./routes/app-api.js";
 import { webhookRoutes } from "./routes/webhooks.js";
@@ -99,8 +99,6 @@ import { accountLinkOf, connectionKindOf } from "../chats/connected-accounts/acc
 import { byChannel, readAccountAgent } from "../chats/connected-accounts/account-agents.js";
 import { SessionQueryService } from "../sessions/query-service.js";
 import type { ApiConfig, ApiDeps, ApiHandle } from "./deps.js";
-import { requireConnectionRegistry, requireSetupManager } from "./helpers.js";
-import { kindOffered } from "./kinds-on-trial.js";
 import { startConnectionSetup } from "../connections/index.js";
 
 const log = createLogger("api");
@@ -280,18 +278,11 @@ export function buildApp(
       // connect card's Connect is the Connections page's.
       startSetup: async (request) => {
         const startedBy = await requestRomeCloudAccount();
-        return startConnectionSetup(
-          {
-            registry: requireConnectionRegistry(deps),
-            manager: requireSetupManager(deps),
-            offered: kindOffered,
-          },
-          {
-            ...request,
-            ...(startedBy ? { startedBy } : {}),
-            owner: await currentChatOwner().catch(() => null),
-          },
-        );
+        return startConnectionSetup(setupStartDeps(deps), {
+          ...request,
+          ...(startedBy ? { startedBy } : {}),
+          owner: await currentChatOwner().catch(() => null),
+        });
       },
       language: async () => (deps.concierge ? deps.concierge.language() : null),
       ...(deps.commitCreditCard ? { commitCredit: deps.commitCreditCard.card } : {}),

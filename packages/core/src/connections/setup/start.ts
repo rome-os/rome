@@ -2,7 +2,7 @@
 // Connect does (`POST /api/connections/:id/grants/:name/setup`) and as core's
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
-import { type AddedServices, alreadyConnectedAs } from "../added-services.js";
+import { ADDED_SERVICE_GRANT, type AddedServices, alreadyConnectedAs } from "../added-services.js";
 import { signInOf } from "../sign-in.js";
 import type { ConnectionRegistry } from "../registry.js";
 import {
@@ -19,6 +19,66 @@ export type SetupStartOutcome =
   | { status: "started"; started: SetupStart }
   | { status: "refused"; code: 400 | 404 | 409; error: string };
 
+/** What a start works with. */
+export interface SetupStartDeps {
+  registry: ConnectionRegistry;
+  manager: SetupManager;
+  /** Whether Rome offers a kind of connection here. A start named by a kind
+   *  it does not offer is refused; a reconnect by connection id is not. */
+  offered: (connectionKind: string) => Promise<boolean>;
+  /** Judges the address a start gives a service. */
+  addedServices?: Pick<AddedServices, "prepare" | "newAddress"> | undefined;
+  /** Whether Rome offers to add a service by its address here. */
+  addByUrlOffered?: () => Promise<boolean>;
+}
+
+/** Who starts a setup, and from where. */
+export interface SetupStarter {
+  /** The Rome Cloud account of the person who pressed Connect. */
+  startedBy?: string;
+  /** The dashboard origin Connect was pressed on, where the OAuth callback
+   *  sends the guardian back when it lands on another origin. */
+  returnOrigin?: string;
+  /** The person who pressed Connect, as an owner key, when known. */
+  owner?: string | null;
+  /** The chat Connect was pressed in, when it was pressed in one. */
+  fromChat?: string;
+}
+
+const refused = (code: 400 | 404 | 409, error: string): SetupStartOutcome => ({
+  status: "refused",
+  code,
+  error,
+});
+
+type JudgedAddress = ReturnType<AddedServices["prepare" | "newAddress"]>;
+
+const refusedAddress = (why: Exclude<JudgedAddress, { status: "ready" }>): SetupStartOutcome =>
+  why.status === "not_an_address"
+    ? refused(400, why.message)
+    : refused(409, alreadyConnectedAs(why.name));
+
+/** Starts connecting the service at `address`, which becomes a kind of its own.
+ *  No outcome says the address, as it may hold a key. */
+export async function startAddedServiceSetup(
+  deps: SetupStartDeps,
+  { address, ...starter }: SetupStarter & { address: string },
+): Promise<SetupStartOutcome> {
+  if (!deps.addedServices || !(await deps.addByUrlOffered?.()))
+    return refused(404, "Unknown connection.");
+  const prepared = deps.addedServices.prepare(address);
+  if (prepared.status !== "ready") return refusedAddress(prepared);
+  try {
+    return await startConnectionSetup(deps, {
+      ...starter,
+      idOrKind: prepared.id,
+      grant: ADDED_SERVICE_GRANT,
+    });
+  } finally {
+    prepared.release();
+  }
+}
+
 /**
  * Starts the setup for `grant` of what `idOrKind` addresses, or re-attaches to
  * the one running there. `idOrKind` is a connection id, to fix that
@@ -27,66 +87,43 @@ export type SetupStartOutcome =
  * is removed first and refused, so no setup connects into its old account.
  */
 export async function startConnectionSetup(
-  deps: {
-    registry: ConnectionRegistry;
-    manager: SetupManager;
-    /** Whether Rome offers a kind of connection here. A start named by a kind
-     *  it does not offer is refused; a reconnect by connection id is not. */
-    offered: (connectionKind: string) => Promise<boolean>;
-    /** Judges the new address a reconnect gives an added service. */
-    addedServices?: Pick<AddedServices, "newAddress">;
-  },
-  request: {
+  deps: SetupStartDeps,
+  request: SetupStarter & {
     idOrKind: string;
     grant: string;
     force?: boolean;
     /** The new address of an added service, for a reconnect that changes it. */
     address?: string;
-    /** The Rome Cloud account of the person who pressed Connect. */
-    startedBy?: string;
-    /** The dashboard origin Connect was pressed on, where the OAuth callback
-     *  sends the guardian back when it lands on another origin. */
-    returnOrigin?: string;
-    /** The person who pressed Connect, as an owner key, when known. */
-    owner?: string | null;
-    /** The chat Connect was pressed in, when it was pressed in one. */
-    fromChat?: string;
   },
 ): Promise<SetupStartOutcome> {
   const { registry, manager } = deps;
   const { idOrKind, grant, force = false, startedBy, returnOrigin } = request;
   const target = resolveTarget(registry, idOrKind);
-  if (!target) return { status: "refused", code: 404, error: "Unknown connection." };
+  if (!target) return refused(404, "Unknown connection.");
   if (!target.connectionId && !(await deps.offered(target.connectionKind))) {
-    return { status: "refused", code: 404, error: "This kind of connection is not offered yet." };
+    return refused(404, "This kind of connection is not offered yet.");
   }
   // Checked before anything below touches the account, so a start for a
   // grant with no setup changes nothing.
   const descriptor = registry.getDescriptor(target.connectionKind);
   if (descriptor?.grant !== grant || !signInOf(descriptor).connect) {
-    return { status: "refused", code: 404, error: "No setup for this grant." };
+    return refused(404, "No setup for this grant.");
   }
   // A deprecated kind connects no new account. The grant write refuses one
   // too; this answers before the guardian gives anything.
   if (descriptor.deprecated && !target.connectionId) {
-    return {
-      status: "refused",
-      code: 409,
-      error: `${descriptor.label ?? target.connectionKind} is deprecated, so Rome connects no new one.`,
-    };
+    return refused(
+      409,
+      `${descriptor.label ?? target.connectionKind} is deprecated, so Rome connects no new one.`,
+    );
   }
   let address: string | undefined;
   if (request.address !== undefined) {
     if (!target.connectionId || !descriptor.added || !deps.addedServices) {
-      return { status: "refused", code: 400, error: "This connection has no address to change." };
+      return refused(400, "This connection has no address to change.");
     }
     const judged = deps.addedServices.newAddress(target.connectionKind, request.address);
-    if (judged.status === "not_an_address") {
-      return { status: "refused", code: 400, error: judged.message };
-    }
-    if (judged.status === "already_added") {
-      return { status: "refused", code: 409, error: alreadyConnectedAs(judged.name) };
-    }
+    if (judged.status !== "ready") return refusedAddress(judged);
     address = judged.address;
   }
   try {
@@ -103,13 +140,13 @@ export async function startConnectionSetup(
     return { status: "started", started };
   } catch (err) {
     if (err instanceof NoSetupError) {
-      return { status: "refused", code: 404, error: "No setup for this grant." };
+      return refused(404, "No setup for this grant.");
     }
     // An account that connects again starts fresh, so the card of a
     // disconnected account offers no setup into it. Its card goes on the next
     // refresh, and the connection kind's own Connect starts the new account.
     if (err instanceof SetupRefusedError) {
-      return { status: "refused", code: 409, error: err.message };
+      return refused(409, err.message);
     }
     throw err;
   }
