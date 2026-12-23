@@ -1262,7 +1262,7 @@ export interface ThreadContext {
   projectPath?: string;
   /**
    * Folder on a connected rome-node device that a chat works in. The agent
-   * still runs on Rome; it reaches the folder with `rome-node device run`.
+   * still runs on Rome; it reaches the folder with the `device:` actions.
    * `deviceName` and `platform` are a snapshot from when the chat was created.
    */
   deviceFolder?: {
