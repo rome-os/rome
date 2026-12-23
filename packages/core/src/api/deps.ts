@@ -21,7 +21,7 @@ import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
-import type { GithubWatch } from "../connections/github/watch.js";
+import type { GithubFormerUrls } from "../connections/github/former-urls.js";
 import type { NotionPages } from "../connections/notion/pages.js";
 import type { ConnectionSource } from "./connection-source.js";
 import type { Person } from "../identity/identity.js";
@@ -360,7 +360,7 @@ export interface ApiDeps {
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
   /** Takes GitHub's deliveries to this Rome's public address. */
-  githubWatch?: Pick<GithubWatch, "receive">;
+  githubFormerUrls?: Pick<GithubFormerUrls, "receive">;
   /** The pages shared with a working Notion connection, shown on its view
    *  in Settings. Agents read Notion themselves, so only the dashboard's
    *  list is given it. */

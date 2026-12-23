@@ -1,0 +1,242 @@
+// How a GitHub connection has its events posted to Rome: a repository's through Rome's
+// GitHub App when it is connected by repository, and otherwise through a webhook that Rome
+// keeps on the repository or organization. Contract: docs/architecture/github-watch.md.
+
+import { randomBytes } from "node:crypto";
+import { Effect } from "effect";
+import type { CredentialRejected } from "../errors.js";
+import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
+import type { NotSent } from "../http-call.js";
+import { headerOf } from "../mailbox.js";
+import type { PostingService } from "../posted-events.js";
+import { type EventSource, NoAnswer, type Progress } from "../service-adapter.js";
+import {
+  EVERY_EVENT,
+  type GithubTarget,
+  keyOf,
+  nameOf,
+  readDelivery,
+  targetOf,
+  targetOfKey,
+} from "./events.js";
+import {
+  type AskGithub,
+  GithubRefused,
+  keepHook,
+  type KnownHook,
+  removeAllHooks,
+  removeHook,
+  unionEvents,
+} from "./webhooks.js";
+
+/** How often each target is compared with GitHub: four times within the day the gateway
+ *  keeps a follow. */
+const CHECK_EVERY_MS = 6 * 60 * 60_000;
+/** Targets that are due within this of each other are compared in one round. */
+const TOGETHER_MS = 60_000;
+/** How long until it asks again about a target GitHub did not answer about. */
+const AGAIN_MS = 60_000;
+const AT_ONCE = 4;
+
+/** What GitHub was told of one repository or organization. */
+interface Followed {
+  /** What Rome wants of it. */
+  events: string[];
+  /** False when an answer was lost, so GitHub may have more or less than this. */
+  sure: boolean;
+  checkedAt: number;
+  /** Absent for one that is followed through the GitHub App. */
+  hook?: KnownHook;
+}
+
+export interface GithubKept {
+  /** Signs every delivery, whichever way it comes. */
+  secret: string;
+  /** Where the deliveries go. */
+  url: string;
+  /** By `keyOf`. */
+  targets: Record<string, Followed>;
+}
+
+/** How one target came out of a round. */
+interface Settled {
+  followed?: Followed;
+  refused: Progress["refused"];
+  /** It has to be asked about again soon. */
+  unanswered?: boolean;
+}
+
+const covers = (events: readonly string[], event: string) =>
+  events.includes(event) || events.includes(EVERY_EVENT);
+
+const why = (error: GithubRefused | NoAnswer | NotSent) =>
+  error._tag === "GithubRefused"
+    ? error.message
+    : error._tag === "NotSent"
+      ? error.message
+      : "no answer came";
+
+export function followGithub(
+  ask: AskGithub<CredentialRejected | NoAnswer | NotSent>,
+  /** Present when GitHub is connected by repository. */
+  gateway?: GithubGateway,
+): PostingService<GithubKept> {
+  const gatewayFor = (target: GithubTarget) =>
+    gateway && "repo" in target ? { gateway, repo: target.repo } : null;
+
+  /** Has nothing of the target posted any more. */
+  const end = (key: string, before: Followed, url: string) => {
+    const target = targetOfKey(key);
+    const app = gatewayFor(target);
+    const ended = app
+      ? app.gateway.stop(app.repo)
+      : before.hook && before.sure
+        ? removeHook(ask, target, before.hook.id)
+        : removeAllHooks(ask, target, url);
+    const unanswered: Settled = {
+      followed: { ...before, sure: false },
+      refused: [],
+      unanswered: true,
+    };
+    return ended.pipe(
+      Effect.as<Settled>({ refused: [] }),
+      Effect.catchTags({
+        // Refused for good, the account has no access left to end it with.
+        GithubRefused: ({ passing }) =>
+          Effect.succeed<Settled>(passing ? unanswered : { refused: [] }),
+        NoAnswer: () => Effect.succeed(unanswered),
+        NotSent: () => Effect.succeed(unanswered),
+      }),
+    );
+  };
+
+  /** Has what `sources` name of one target posted, and nothing else but what a webhook from
+   *  before delivered. */
+  const keep = (
+    sources: readonly EventSource[],
+    before: Followed | undefined,
+    { secret, url }: GithubKept,
+    moved: boolean,
+  ): Effect.Effect<Settled, CredentialRejected> =>
+    Effect.suspend(() => {
+      const now = Date.now();
+      const target = targetOf(sources[0]);
+      const events = unionEvents(sources.map(({ event }) => event));
+      const stands = before?.sure === true && !moved;
+      const same = stands && before.events.join() === events.join();
+      if (same && now - before.checkedAt < CHECK_EVERY_MS - TOGETHER_MS)
+        return Effect.succeed({ followed: before, refused: [] });
+
+      const app = gatewayFor(target);
+      const asked: Effect.Effect<
+        Followed,
+        CredentialRejected | GithubRefused | NoAnswer | NotSent
+      > = app
+        ? Effect.as(app.gateway.follow(app.repo, url, secret), {
+            events,
+            sure: true,
+            checkedAt: now,
+          })
+        : Effect.map(
+            keepHook(ask, target, { events, url, secret, known: before?.hook, rewrite: !stands }),
+            (hook) => ({ events, sure: true, checkedAt: now, hook }),
+          );
+
+      const added = sources.filter(({ event }) => !stands || !covers(before.events, event));
+      const refuse = (message: string) => added.map((source) => ({ source, message }));
+      const unanswered = (error: GithubRefused | NoAnswer | NotSent): Settled => ({
+        followed: same
+          ? before
+          : { events, sure: false, checkedAt: 0, ...(before?.hook ? { hook: before.hook } : {}) },
+        refused: refuse(
+          `${nameOf(target)} cannot be followed now: ${why(error)}. Try again in a minute.`,
+        ),
+        unanswered: true,
+      });
+      return asked.pipe(
+        Effect.map((followed): Settled => ({ followed, refused: [] })),
+        Effect.catchTags({
+          NoAnswer: (error) => Effect.succeed(unanswered(error)),
+          NotSent: (error) => Effect.succeed(unanswered(error)),
+          GithubRefused: (error): Effect.Effect<Settled, CredentialRejected> => {
+            if (error.passing) return Effect.succeed(unanswered(error));
+            const message =
+              app || ![403, 404].includes(error.status)
+                ? error.message
+                : `a webhook on ${nameOf(target)} needs admin access, or it does not exist (HTTP ${error.status}: ${error.message})`;
+            const others = sources.filter((source) => !added.includes(source));
+            // What was there before goes on without the new.
+            if (added.length > 0 && others.length > 0)
+              return Effect.map(
+                keep(others, before, { secret, url, targets: {} }, moved),
+                (settled) => ({
+                  ...settled,
+                  refused: [...refuse(message), ...settled.refused],
+                }),
+              );
+            return Effect.succeed({
+              ...(before ? { followed: { ...before, sure: stands, checkedAt: now } } : {}),
+              refused: sources.map((source) => ({ source, message })),
+            });
+          },
+        }),
+      );
+    });
+
+  return {
+    read(request, { data, syncBy }) {
+      const event = readDelivery(request, data.secret);
+      if (!event) return null;
+      if (event === "ping") return { data, syncBy, events: [] };
+      // The app sends every event of a repository. One that was renamed is not found here,
+      // and the gateway goes on with it, so its events pass.
+      if (headerOf(request.headers, GATEWAY_HEADER) !== undefined) {
+        const { repository } = event.data as { repository?: { full_name?: unknown } };
+        const followed = data.targets[keyOf({ repo: String(repository?.full_name) })];
+        if (followed && !covers(followed.events, event.name)) return { data, syncBy, events: [] };
+      }
+      return { data, syncBy, events: [event] };
+    },
+
+    sync: ({ wanted, url, known }) =>
+      Effect.gen(function* () {
+        const before = known?.data;
+        const kept: GithubKept = {
+          secret: before?.secret ?? randomBytes(32).toString("hex"),
+          url,
+          targets: {},
+        };
+        const moved = before !== undefined && before.url !== url;
+        const sources = new Map<string, EventSource[]>();
+        for (const source of wanted) {
+          const key = keyOf(targetOf(source));
+          sources.set(key, [...(sources.get(key) ?? []), source]);
+        }
+        const settled = yield* Effect.forEach(
+          new Set([...Object.keys(before?.targets ?? {}), ...sources.keys()]),
+          (key) => {
+            const followed = before?.targets[key];
+            const mine = sources.get(key);
+            return Effect.map(
+              mine ? keep(mine, followed, kept, moved) : end(key, followed as Followed, url),
+              (each) => ({ key, ...each }),
+            );
+          },
+          { concurrency: AT_ONCE },
+        );
+        for (const { key, followed } of settled) if (followed) kept.targets[key] = followed;
+        const unanswered = settled.some((each) => each.unanswered);
+        // Told that everything has ended, Rome would forget what is left.
+        if (wanted.length === 0 && unanswered) return yield* new NoAnswer({});
+        const checked = Object.values(kept.targets).map(({ checkedAt }) => checkedAt);
+        return {
+          events: [],
+          refused: settled.flatMap(({ refused }) => refused),
+          data: kept,
+          syncBy: unanswered
+            ? Date.now() + AGAIN_MS
+            : Math.min(Date.now(), ...checked) + CHECK_EVERY_MS,
+        };
+      }),
+  };
+}

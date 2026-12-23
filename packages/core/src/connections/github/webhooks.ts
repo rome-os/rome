@@ -1,11 +1,10 @@
-// Rome's own webhook on a GitHub repository or organization: one per target,
-// which every subscriber's events are merged into.
+// Rome's own webhook on a GitHub repository or organization: one per target, which
+// delivers what everyone in Rome wants of it.
 
-import type { ActionResult } from "../../apps/actions/types.js";
+import { Data, Effect } from "effect";
+import { getConfiguredInstanceOrigin } from "../../instance/rome-cloud-origin.js";
 import type { HttpCall, HttpResponse } from "../http-call.js";
-
-/** A repository as `owner/name`, or an organization's login. */
-export type GithubTarget = { repo: string } | { org: string };
+import { EVERY_EVENT, type GithubTarget } from "./events.js";
 
 interface GithubHook {
   id: number;
@@ -14,51 +13,43 @@ interface GithubHook {
   config?: { url?: string };
 }
 
-/** Where Rome's webhooks post, now and before. */
-export interface GithubHookUrls {
-  /** The GitHub connection's own endpoint in the relay mailbox. */
-  url: string;
-  /** Endpoints in the mailbox that webhooks made earlier still post to. */
-  former: readonly string[];
-  /** This Rome's public address, which webhooks posted to before it had a mailbox. */
-  direct: string | null;
-}
-
-/** Calls GitHub as the connected account with its `call` tool. */
-export type CallGithub = (call: HttpCall) => Promise<ActionResult>;
-
-/** GitHub was not asked: no connection works, or no answer came. */
-export class GithubNotReached extends Error {}
+/** Calls GitHub as the connected account, and fails when no answer came. */
+export type AskGithub<E> = (call: HttpCall) => Effect.Effect<HttpResponse, E>;
 
 /** GitHub refused the call. */
-export class GithubRefused extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class GithubRefused extends Data.TaggedError("GithubRefused")<{
+  readonly status: number;
+  readonly message: string;
+  /** It says nothing of the call itself: GitHub is down or has had too many calls. */
+  readonly passing: boolean;
+}> {}
 
 const PAGE = 100;
 
 /** GitHub's own words, with what it found wrong in each field. */
-function refusalWords({ status, data }: HttpResponse): string {
+function refusalOf({ status, data, headers }: HttpResponse): GithubRefused {
   const { message, errors } = (data ?? {}) as { message?: unknown; errors?: unknown };
-  if (typeof message !== "string") return `HTTP ${status}`;
-  return Array.isArray(errors)
-    ? `${message}: ${errors.map((error) => JSON.stringify(error)).join(", ")}`
-    : message;
+  const words = typeof message === "string" ? message : `HTTP ${status}`;
+  const tooMany =
+    headers["x-ratelimit-remaining"] === "0" ||
+    headers["retry-after"] !== undefined ||
+    /rate limit/i.test(words);
+  return new GithubRefused({
+    status,
+    message: Array.isArray(errors)
+      ? `${words}: ${errors.map((error) => JSON.stringify(error)).join(", ")}`
+      : words,
+    passing: status >= 500 || status === 429 || (status === 403 && tooMany),
+  });
 }
 
-async function ask(call: CallGithub, request: HttpCall): Promise<unknown> {
-  const result = await call(request);
-  if (result.status !== "ok")
-    throw new GithubNotReached(result.status === "error" ? result.error : "GitHub did not answer.");
-  const response = result.data as HttpResponse;
-  if (response.status >= 400) throw new GithubRefused(response.status, refusalWords(response));
-  return response.data;
-}
+const answerTo = <E>(
+  ask: AskGithub<E>,
+  call: HttpCall,
+): Effect.Effect<unknown, E | GithubRefused> =>
+  Effect.flatMap(ask(call), (answer) =>
+    answer.status >= 400 ? Effect.fail(refusalOf(answer)) : Effect.succeed(answer.data),
+  );
 
 const pathOf = (target: GithubTarget) =>
   "repo" in target
@@ -66,129 +57,149 @@ const pathOf = (target: GithubTarget) =>
     : `/orgs/${encodeURIComponent(target.org)}`;
 
 /** GitHub's own spelling of the target, which its events carry. */
-export async function canonicalName(call: CallGithub, target: GithubTarget): Promise<string> {
-  const data = (await ask(call, { method: "GET", path: pathOf(target) })) as {
-    full_name: string;
-    login: string;
-  };
-  return "repo" in target ? data.full_name : data.login;
-}
+export const canonicalName = <E>(ask: AskGithub<E>, target: GithubTarget) =>
+  Effect.map(answerTo(ask, { method: "GET", path: pathOf(target) }), (data) => {
+    const { full_name, login } = data as { full_name: string; login: string };
+    return "repo" in target ? full_name : login;
+  });
 
-async function listHooks(call: CallGithub, target: GithubTarget): Promise<GithubHook[]> {
-  const hooks: GithubHook[] = [];
-  for (let page = 1; ; page++) {
-    const path = `${pathOf(target)}/hooks?per_page=${PAGE}&page=${page}`;
-    const found = (await ask(call, { method: "GET", path })) as GithubHook[];
-    hooks.push(...found);
-    if (found.length < PAGE) return hooks;
-  }
-}
+const hooksOf = <E>(ask: AskGithub<E>, target: GithubTarget) =>
+  Effect.gen(function* () {
+    const hooks: GithubHook[] = [];
+    for (let page = 1; ; page++) {
+      const path = `${pathOf(target)}/hooks?per_page=${PAGE}&page=${page}`;
+      const found = (yield* answerTo(ask, { method: "GET", path })) as GithubHook[];
+      hooks.push(...found);
+      if (found.length < PAGE) return hooks;
+    }
+  });
 
-/** Whether one of Rome's webhooks in the mailbox already delivers `event`. */
-export async function delivers(
-  call: CallGithub,
-  target: GithubTarget,
-  { url, former }: GithubHookUrls,
-  event: string,
-): Promise<boolean> {
-  return (await listHooks(call, target)).some(
-    ({ active, events, config }) =>
-      active !== false &&
-      [url, ...former].includes(config?.url ?? "") &&
-      (events?.includes(event) || events?.includes("*")),
+/** Where webhooks posted that an older Rome made and nobody recorded: at the mailbox
+ *  itself, below it without a connection, and at this Rome's own address. */
+export function isFormerUrl(url: string | undefined, mailbox: string): boolean {
+  const origin = getConfiguredInstanceOrigin();
+  return (
+    url !== undefined &&
+    [
+      mailbox,
+      `${mailbox}/github`,
+      `${mailbox}/apps/connector/github`,
+      ...(origin ? [`${origin}/api/app-api/connector/webhook`] : []),
+    ].includes(url)
   );
 }
 
-function unionEvents(...lists: (readonly string[] | undefined)[]): string[] {
-  const all = new Set(lists.flatMap((events) => events ?? []));
-  return all.has("*") ? ["*"] : [...all];
+/** Tells Rome's webhooks by their URLs, from the `…/github/<connection id>` of one
+ *  connection. A webhook of a connection that is gone counts too: Rome has one at a time. */
+function urlsBeside(url: string) {
+  const service = url.slice(0, url.lastIndexOf("/"));
+  const mailbox = service.slice(0, service.lastIndexOf("/"));
+  return {
+    isFormer: (each: string | undefined) => isFormerUrl(each, mailbox),
+    isOurs: (each: string | undefined) =>
+      each?.startsWith(`${service}/`) === true || isFormerUrl(each, mailbox),
+  };
 }
 
-export interface HookSubscription {
-  hookId: number;
-  /** Every event the webhook now delivers. */
-  events: string[];
-  created: boolean;
-  /** One of Rome's webhooks posted to an earlier URL. */
-  migrated: boolean;
-  deletedDuplicates: number;
+/** All of `lists`, in one order. */
+export const unionEvents = (...lists: (readonly string[])[]): string[] => {
+  const all = new Set(lists.flat());
+  return all.has(EVERY_EVENT) ? [EVERY_EVENT] : [...all].sort();
+};
+
+/** What Rome knows of its webhook on a target. */
+export interface KnownHook {
+  id: number;
+  /** The events a webhook from before had, which stay as nobody recorded who wants them. */
+  earlier: readonly string[];
 }
 
 /**
- * Has Rome's webhook on the target deliver `events` too, at its URL of now. One
- * at an earlier URL moves, and several become one that delivers what each did.
+ * Has Rome's one webhook on the target deliver `events`, and answers it. One an older Rome
+ * made moves to `url` and keeps its events. Any other of Rome's is deleted, but only after
+ * the one that stays delivers, so none is ever missing.
  */
-export async function subscribeHook(
-  call: CallGithub,
+export const keepHook = <E>(
+  ask: AskGithub<E>,
   target: GithubTarget,
-  { url, former, direct }: GithubHookUrls,
-  events: string[],
-  secret: string,
-): Promise<HookSubscription> {
-  const hooksPath = `${pathOf(target)}/hooks`;
-  const hooks = await listHooks(call, target);
-  const [kept, ...others] = [url, ...former, ...(direct ? [direct] : [])].flatMap((ours) =>
-    hooks.filter(({ config }) => config?.url === ours),
-  );
-  const next = unionEvents(
-    kept?.events,
-    ...others.filter(({ active }) => active !== false).map((hook) => hook.events),
-    events,
-  );
-  const body = {
-    active: true,
-    events: next,
-    config: { url, content_type: "json", secret, insecure_ssl: "0" },
-  };
-  const create = async () =>
-    (await ask(call, {
-      method: "POST",
-      path: hooksPath,
-      body: { name: "web", ...body },
-    })) as GithubHook;
-  const remove = (id: number) => ask(call, { method: "DELETE", path: `${hooksPath}/${id}` });
+  wanted: {
+    events: readonly string[];
+    /** `…/github/<connection id>` in the relay mailbox. */
+    url: string;
+    secret: string;
+    known?: KnownHook;
+    /** The webhook may have another secret, as GitHub does not tell. */
+    rewrite: boolean;
+  },
+): Effect.Effect<KnownHook, E | GithubRefused> =>
+  Effect.gen(function* () {
+    const { url, secret, known } = wanted;
+    const hooksPath = `${pathOf(target)}/hooks`;
+    const { isFormer, isOurs } = urlsBeside(url);
+    const rank = ({ id, config }: GithubHook) =>
+      id === known?.id ? 0 : config?.url === url ? 1 : 2;
 
-  if (!kept) {
-    const { id: hookId } = await create();
-    return { hookId, events: next, created: true, migrated: false, deletedDuplicates: 0 };
-  }
-  let hookId = kept.id;
-  let created = false;
-  try {
-    await ask(call, { method: "PATCH", path: `${hooksPath}/${kept.id}`, body });
-  } catch (error) {
-    // Only a webhook that is gone is replaced. A new one would be refused for
-    // the same reason, such as an event GitHub does not know.
-    if (!(error instanceof GithubRefused && [404, 410].includes(error.status))) throw error;
-    try {
-      ({ id: hookId } = await create());
-      created = true;
-    } catch (createError) {
-      throw new Error(
-        `Webhook ${kept.id} is gone, and its replacement failed: ${createError instanceof Error ? createError.message : String(createError)}`,
-      );
-    }
-  }
-  for (const { id } of others) await remove(id);
-  return {
-    hookId,
-    events: next,
-    created,
-    migrated: [kept, ...others].some(({ config }) => config?.url !== url),
-    deletedDuplicates: others.length,
-  };
-}
+    const ours = (yield* hooksOf(ask, target))
+      .filter(({ id, config }) => id === known?.id || isOurs(config?.url))
+      .sort((a, b) => rank(a) - rank(b));
+    const earlier = unionEvents(
+      known?.earlier ?? [],
+      ...ours
+        .filter(({ active, config }) => active !== false && isFormer(config?.url))
+        .map(({ events }) => events ?? []),
+    );
+    const events = unionEvents(wanted.events, earlier);
+    const body = {
+      active: true,
+      events,
+      config: { url, content_type: "json", secret, insecure_ssl: "0" },
+    };
+    const create = Effect.map(
+      answerTo(ask, { method: "POST", path: hooksPath, body: { name: "web", ...body } }),
+      (made) => (made as GithubHook).id,
+    );
 
-/** Deletes Rome's webhooks on the target, told by their exact URL, and answers how many. */
-export async function unsubscribeHooks(
-  call: CallGithub,
+    const [kept, ...others] = ours;
+    if (!kept) return { id: yield* create, earlier };
+    const same =
+      !wanted.rewrite &&
+      kept.active !== false &&
+      kept.config?.url === url &&
+      unionEvents(kept.events ?? []).join() === events.join();
+    const id = same
+      ? kept.id
+      : yield* answerTo(ask, { method: "PATCH", path: `${hooksPath}/${kept.id}`, body }).pipe(
+          Effect.as(kept.id),
+          // Only a webhook that is gone is replaced. A new one would be refused for the same
+          // reason, such as an event GitHub does not know.
+          Effect.catchIf(isGone, () => create),
+        );
+    for (const other of others) yield* removeHook(ask, target, other.id);
+    return { id, earlier };
+  });
+
+const isGone = (error: unknown): error is GithubRefused =>
+  error instanceof GithubRefused && [404, 410].includes(error.status);
+
+/** Deletes the webhook. One that is gone already is a success. */
+export const removeHook = <E>(ask: AskGithub<E>, target: GithubTarget, id: number) =>
+  answerTo(ask, { method: "DELETE", path: `${pathOf(target)}/hooks/${id}` }).pipe(
+    Effect.asVoid,
+    Effect.catchIf(isGone, () => Effect.void),
+  );
+
+/** Deletes the target's webhooks that post to a URL `isOurs`, and answers how many. */
+export const removeHooks = <E>(
+  ask: AskGithub<E>,
   target: GithubTarget,
-  urls: readonly string[],
-): Promise<number> {
-  const ours = (await listHooks(call, target)).filter(({ config }) =>
-    urls.includes(config?.url ?? ""),
-  );
-  for (const { id } of ours)
-    await ask(call, { method: "DELETE", path: `${pathOf(target)}/hooks/${id}` });
-  return ours.length;
-}
+  isOurs: (url: string | undefined) => boolean,
+) =>
+  Effect.gen(function* () {
+    const ours = (yield* hooksOf(ask, target)).filter(({ config }) => isOurs(config?.url));
+    for (const { id } of ours) yield* removeHook(ask, target, id);
+    return ours.length;
+  });
+
+/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`. */
+export const removeAllHooks = <E>(ask: AskGithub<E>, target: GithubTarget, url: string) =>
+  Effect.asVoid(removeHooks(ask, target, urlsBeside(url).isOurs));

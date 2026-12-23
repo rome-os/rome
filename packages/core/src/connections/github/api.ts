@@ -1,14 +1,27 @@
 import { Effect } from "effect";
 import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
-import { exchange, type HttpCall, type HttpResponse, httpCallSchema } from "../http-call.js";
-import { followNothing, type ServiceAdapter } from "../service-adapter.js";
+import {
+  exchange,
+  type HttpCall,
+  type HttpResponse,
+  httpCallSchema,
+  type NotSent,
+} from "../http-call.js";
+import { githubGateway } from "../github-app/gateway.js";
+import type { PostedEvents } from "../posted-events.js";
+import type { NoAnswer, ServiceAdapter } from "../service-adapter.js";
 import type { Credential } from "../types.js";
+import { GITHUB_EVENTS } from "./events.js";
+import { followGithub } from "./follow.js";
+import type { AskGithub } from "./webhooks.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
 const REQUEST_TIMEOUT_MS = 60_000;
 // Under the 30 seconds a renewal has (ANSWER_LIMIT_MS).
 const CONFIRM_TIMEOUT_MS = 10_000;
+// A subscribe waits 30 seconds, and lists the webhooks before it changes one.
+const WEBHOOK_TIMEOUT_MS = 10_000;
 
 /** GitHub's API, and the token of the account that uses it. */
 interface Api {
@@ -106,10 +119,23 @@ const call = defineTool({
 
 const tools = [call];
 
+/** Calls GitHub about its webhooks. */
+const askWith =
+  (api: Api) =>
+  (call: HttpCall): ReturnType<AskGithub<CredentialRejected | NoAnswer | NotSent>> =>
+    send(new URL(call.path, api.address), call, api, WEBHOOK_TIMEOUT_MS).pipe(
+      Effect.flatMap((answer) =>
+        refusesToken(answer) ? Effect.fail(rejected(answer)) : Effect.succeed(answer),
+      ),
+    );
+
 /** Both GitHub connections: the whole account, and by repository. Their tokens
- *  act for the same user. */
+ *  act for the same user. Only the second has a `gatewayUrl`, that of Rome's
+ *  GitHub App. */
 export const github = (
   access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
+  posted: PostedEvents,
+  gatewayUrl?: string,
 ): ServiceAdapter => ({
   ...access,
   renewAccess: (address, credential) =>
@@ -117,10 +143,17 @@ export const github = (
       ? confirm(address, credential)
       : access.renewAccess(address, credential),
   tools: () => tools,
-  events: () => [],
-  createClient: (address, credential) => ({
-    callTool: callerOf(tools, apiOf(address, credential)),
-    followEvents: followNothing,
-    close: Effect.void,
-  }),
+  events: () => GITHUB_EVENTS,
+  createClient(address, credential, connectionId) {
+    const api = apiOf(address, credential);
+    return {
+      callTool: callerOf(tools, api),
+      followEvents: posted.follow(
+        "github",
+        connectionId,
+        followGithub(askWith(api), gatewayUrl ? githubGateway(gatewayUrl, api.token) : undefined),
+      ),
+      close: Effect.void,
+    };
+  },
 });
