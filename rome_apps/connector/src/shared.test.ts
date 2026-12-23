@@ -82,6 +82,9 @@ describe("connector_proxy endpoint validation", () => {
   });
 
   it("rejects an off-provider host (credential exfiltration)", () => {
+    expect(validateProxyEndpoint("notion", "https://www.notion.com/v1/users/me")).toMatchObject({
+      code: "host_not_allowed",
+    });
     expect(validateProxyEndpoint("linear", "https://evil.example.com/graphql")).toMatchObject({
       code: "host_not_allowed",
     });

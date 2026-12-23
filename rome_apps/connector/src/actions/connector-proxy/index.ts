@@ -227,10 +227,9 @@ export function createAction(
         const url = new URL(endpoint);
         const merged = { ...Object.fromEntries(url.searchParams), ...query };
         const notionCallHeaders = notionHeaders(headers);
-        return await deps.appContext.runAction("core:notion_call", {
+        return await deps.appContext.runAction(`${NOTION_TOOLKIT}:call`, {
           path: url.pathname,
           method,
-          host: url.host,
           ...(Object.keys(merged).length > 0 ? { query: merged } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(notionCallHeaders ? { headers: notionCallHeaders } : {}),

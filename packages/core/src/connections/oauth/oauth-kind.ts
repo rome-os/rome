@@ -11,6 +11,7 @@ interface OAuthKindBase {
   /** What the one credential is for: a `user`, a `store`, a `workspace`. */
   grant: GrantName;
   profile: AccountProfile;
+  accountText?: ConnectionDescriptor["accountText"];
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
