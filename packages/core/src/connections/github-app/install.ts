@@ -5,7 +5,7 @@
 // GitHub, a separate step. Contract of the gateway's `GET /v1/app`: rome-cloud
 // docs/github-gateway.md.
 
-import type { Connectors } from "../connectors/connectors.js";
+import type { Connectors } from "../connectors/old-connectors.js";
 import type { HttpResponse } from "../http-call.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { NeededSetting } from "../status.js";

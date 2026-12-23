@@ -9,10 +9,9 @@ const githubCase = (kind: "github" | "github_app"): ServiceCase => ({
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
     profile: { subject: `id-${which}`, login: which, email: `${which}@example.com` },
-    accountId: `id-${which}`,
     name: which,
   }),
-  secondPrefix: "github-second",
+  id: "github",
   call: {
     tool: "call",
     args: { path: "/repos/acme/widgets/issues", method: "POST", body: { title: "x" } },

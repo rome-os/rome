@@ -308,9 +308,9 @@ import {
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { registerConnectionTools } from "./connections/tool.js";
-import { Connectors, registerAccountToolCall } from "./connections/connectors/connectors.js";
+import { Connectors, registerAccountToolCall } from "./connections/connectors/old-connectors.js";
 import { ConnectorNames } from "./connections/connectors/names.js";
-import { nameConnector, signedInAccounts } from "./connections/signed-in-accounts.js";
+import { nameConnector, signedInAccounts } from "./connections/old-signed-in-accounts.js";
 import { currentCallOf } from "./connections/connectors/old-calls.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {

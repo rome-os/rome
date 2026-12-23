@@ -8,7 +8,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { EventFilterCondition } from "@rome-os/app-runtime";
 import type { ActionResult } from "../../apps/actions/types.js";
 import { createLogger } from "../../logger.js";
-import type { Connectors } from "../connectors/connectors.js";
+import type { Connectors } from "../connectors/old-connectors.js";
 import { type GithubAppWatches, notByRepository } from "../github-app/watch.js";
 import { headerOf, type MailboxAnswer, type MailboxDelivery } from "../mailbox.js";
 import {
