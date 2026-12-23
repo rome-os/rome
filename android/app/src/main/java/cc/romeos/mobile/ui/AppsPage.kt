@@ -117,6 +117,7 @@ fun AppsPage(workspace: Workspace, onMenu: () -> Unit, menuDot: Boolean) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
             PageHeader(onMenu, menuDot, stringResource(R.string.apps))
+            VoiceReturnBanner(workspace, chat = null, Modifier.align(Alignment.CenterHorizontally).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp))
             val list = all?.let(AppLinks::mine)
             when {
                 list == null && failed -> Centered {

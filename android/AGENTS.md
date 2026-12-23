@@ -47,4 +47,6 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **A reply's Markdown is parsed a few frames after its bubble first composes.** Until then the bubble draws empty and short, and grows when the words come. A chat's first rows and a reply chain's rows pass `parseNow`, which parses at once, so neither opens on empty bubbles that then push the rows apart.
 
+**A voice conversation's service starts while the app is in front, with a plain `startService`.** Android refuses a microphone service started from behind, and crashes an app whose `startForegroundService` stops before it showed its notification, as a conversation that fails at once would (`voice/ConversationService.kt`). Its channel keeps the default importance without a sound: the lock screen leaves out a quieter one.
+
 **Release builds go through R8.** It drops code nothing calls and resources nothing names, and keeps class names. Code reached only by name (reflection, `ServiceLoader`, a resource looked up with `getIdentifier`) needs a rule in `app/proguard-rules.pro`; CI builds the release APK on each PR, so a missing class fails there.

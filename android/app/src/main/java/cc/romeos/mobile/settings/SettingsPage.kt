@@ -28,6 +28,9 @@ sealed interface SettingsPage {
     /** Team: who else uses this Rome. */
     data object Team : SettingsPage
 
+    /** Voice: the microphone, and the voice and speed Rome speaks with in a voice conversation. */
+    data object Voice : SettingsPage
+
     /** Shared links: every link the guardian shared from a chat. */
     data object SharedLinks : SettingsPage
 

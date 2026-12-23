@@ -26,6 +26,10 @@ import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
+import cc.romeos.mobile.voice.ConversationController
+import cc.romeos.mobile.voice.ConversationPhone
+import cc.romeos.mobile.voice.ConversationVoice
+import cc.romeos.mobile.voice.SamplePlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -63,6 +67,10 @@ class Workspace(
     private val transcripts: TranscriptCache? = null,
     /** The app is in front: the app's own state, which the workspace follows from the moment it is made. */
     private val front: StateFlow<Boolean> = MutableStateFlow(true),
+    /** The parts of the phone a voice conversation uses; null offers none. */
+    phone: ConversationPhone? = null,
+    /** Plays the voices' samples in Settings. */
+    samples: SamplePlayer? = null,
 ) {
     val live = LiveEvents(api, scope)
 
@@ -98,6 +106,20 @@ class Workspace(
     private val _voiceInput = MutableStateFlow(false)
     /** Whether this Rome takes dictation: the composer shows its microphone. */
     val voiceInput: StateFlow<Boolean> = _voiceInput.asStateFlow()
+
+    private val _voiceProblem = MutableStateFlow<String?>(null)
+    /** Why Rome Cloud cannot serve voice input right now, for Settings; null while it can. */
+    val voiceProblem: StateFlow<String?> = _voiceProblem.asStateFlow()
+
+    private val _voiceConversation = MutableStateFlow(false)
+    /** Whether this Rome offers a voice conversation: an empty message field shows its button. */
+    val voiceConversation: StateFlow<Boolean> = _voiceConversation.asStateFlow()
+
+    /** The Rome's one voice conversation, which goes on whatever is on screen. */
+    val calls: ConversationController? = phone?.let { ConversationController(api, scope, it, front, ::shownChat) }
+
+    /** The voice a conversation speaks in, for Settings' row and its Voice page. */
+    val conversationVoice: ConversationVoice? = samples?.let { ConversationVoice(scope, api::voiceSpeaking, api::saveVoiceSpeaking, api::voiceSample, it) }
 
     private val _chats = MutableStateFlow<List<ConciergeChat>>(emptyList())
     /** The main Chat first, then the topic chats in the order Rome lists them, pinned first. */
@@ -227,7 +249,7 @@ class Workspace(
 
     /**
      * Shows what this phone kept from the Rome's last open (its chats, its agent's name, whether it
-     * takes dictation), before anything is read. Returns the main Chat's id; null when nothing was kept.
+     * takes dictation and voice conversations), before anything is read. Returns the main Chat's id; null when nothing was kept.
      */
     suspend fun restore(): String? {
         // The folders a new topic chat's blank page picked, before a first send can start one.
@@ -237,6 +259,7 @@ class Workspace(
         if (_chats.value.isEmpty()) setChats(kept.chats)
         if (_agentName.value == null) _agentName.value = kept.agentName
         _voiceInput.value = kept.voiceInput
+        _voiceConversation.value = kept.voiceConversation
         return kept.mainChat
     }
 
@@ -347,10 +370,18 @@ class Workspace(
         voiceRead = scope.launch {
             do {
                 retryVoiceRead = false
-                val available = runCatching { api.voiceInput().available }.getOrNull()
+                val input = runCatching { api.voiceInput() }.getOrNull()
                 currentCoroutineContext().ensureActive()
-                if (available != null) {
-                    _voiceInput.value = available
+                if (input != null) {
+                    _voiceInput.value = input.available
+                    _voiceProblem.value = input.placeUnknown.takeIf { input.place == null }
+                    keepLaunch()
+                }
+                // Kept as it was when the Rome cannot say now; one older than voice conversations never can.
+                val conversation = runCatching { api.voiceConversation().available }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (conversation != null) {
+                    _voiceConversation.value = conversation
                     keepLaunch()
                 }
             } while (retryVoiceRead)
@@ -360,7 +391,7 @@ class Workspace(
     /** Keeps what was read, for the next launch to show before it reads again. Only a workspace that showed chats keeps. */
     private fun keepLaunch() {
         if (!loaded && !restored) return
-        transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value))
+        transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value, _voiceConversation.value))
     }
 
     private fun onRead(chatId: String) {
@@ -368,6 +399,24 @@ class Workspace(
         // A request started before the read mark can still carry the old count.
         listChanged += 1
         refreshChats()
+    }
+
+    /** The Concierge chat with this id on this phone's screens, on top or under another page. */
+    private fun shownChat(chatId: String): ChatStore? =
+        (listOfNotNull(_current.value) + _pages.value.mapNotNull { it.chat }).firstOrNull { it.concierge && it.sessionId == chatId }
+
+    /** Starts a voice conversation in `store`'s chat; on a blank page, in the chat it then makes. */
+    fun startConversation(store: ChatStore) {
+        calls?.start(store.sessionId, if (store.blank) store::makeForVoice else null)
+    }
+
+    /** The line on another page while a voice conversation runs: its chat in front, as from the drawer. */
+    fun returnToConversation() {
+        val call = calls?.call?.value ?: return
+        val chatId = call.chatId ?: return
+        if (!call.active || call.makingChat) return
+        _current.value?.takeIf { it.sessionId == chatId }?.closeThread()
+        open(chatId)
     }
 
     fun open(chatId: String) {
@@ -510,6 +559,7 @@ class Workspace(
         _tasks.value = if (store.blank) null else TaskListStore(store.sessionId, api, live, scope).also { it.start() }
         _taskLinks.value?.stop()
         _taskLinks.value = if (store.blank) null else TaskLinkStore(store.sessionId, api, live, scope).also { it.start() }
+        calls?.chatShown()
     }
 
     /** Opens the Search page over the chat on screen. */
@@ -652,6 +702,9 @@ class Workspace(
 
     fun openSettings() {
         setSettings(listOf(SettingsPage.Main))
+        // Rome Cloud can move voice input, or turn it off, at any time.
+        readVoiceInput()
+        if (_voiceConversation.value) conversationVoice?.load()
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
         aiModel.refreshSoon()
     }
@@ -718,6 +771,7 @@ class Workspace(
     /** A login whose page left the stack stops, on the server too. */
     private fun setSettings(pages: List<SettingsPage>) {
         _settings.value = pages
+        if (SettingsPage.Voice !in pages) conversationVoice?.stopSample()
         if (SettingsPage.ChatGptLogin !in pages) {
             _chatGptLogin.value?.cancel()
             _chatGptLogin.value = null
@@ -911,6 +965,7 @@ class Workspace(
             // Back from a connect's page in the browser.
             connections.returned()
             cards.returned()
+            calls?.cameToFront()
             live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
@@ -1063,6 +1118,8 @@ class Workspace(
 
     /** A topic chat archived or deleted: it leaves the list, and when it is on screen, the main Chat shows. */
     private fun dropTopic(chatId: String) {
+        // A voice conversation there has nowhere to send its turns.
+        if (calls?.call?.value?.runsIn(chatId) == true) calls.end()
         listChanged += 1
         _chats.value = _chats.value.filter { it.id != chatId }
         // The next launch, offline too, no longer lists it.
@@ -1079,6 +1136,8 @@ class Workspace(
 
     fun close() {
         closed = true
+        calls?.end()
+        conversationVoice?.stopSample()
         watchFront.cancel()
         watchDefault.cancel()
         listRead?.cancel()

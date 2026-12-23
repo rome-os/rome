@@ -1,6 +1,7 @@
 package cc.romeos.mobile.voice
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -29,8 +30,8 @@ internal class Dictation(
     private val onWords: (String) -> Unit,
     private val onEnd: (VoiceStop?) -> Unit,
 ) {
-    constructor(api: InstanceApi, scope: CoroutineScope, onWords: (String) -> Unit, onEnd: (VoiceStop?) -> Unit) :
-        this(scope, AndroidMicrophone(scope), { listener ->
+    constructor(context: Context, api: InstanceApi, scope: CoroutineScope, onWords: (String) -> Unit, onEnd: (VoiceStop?) -> Unit) :
+        this(scope, AndroidMicrophone(scope, MicrophoneChoice(context)), { listener ->
             val url = api.url("").newBuilder().encodedPath("/ws/voice-input").build()
             api.http.newWebSocket(api.signed(Request.Builder().url(url)).build(), listener)
         }, onWords, onEnd)
@@ -148,7 +149,7 @@ internal interface Microphone {
     fun stop()
 }
 
-private class AndroidMicrophone(private val scope: CoroutineScope) : Microphone {
+private class AndroidMicrophone(private val scope: CoroutineScope, private val choice: MicrophoneChoice) : Microphone {
     private var recorder: AudioRecord? = null
 
     @SuppressLint("MissingPermission") // The composer asks for the microphone before it starts one.
@@ -156,6 +157,7 @@ private class AndroidMicrophone(private val scope: CoroutineScope) : Microphone 
         val minimum = AudioRecord.getMinBufferSize(VoiceWire.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val record = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, VoiceWire.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, VoiceWire.CHUNK_BYTES * 4))
         recorder = record
+        choice.open(record)
         record.startRecording()
         check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         scope.launch {
@@ -175,5 +177,6 @@ private class AndroidMicrophone(private val scope: CoroutineScope) : Microphone 
     override fun stop() {
         recorder?.let { runCatching { it.stop() }; it.release() }
         recorder = null
+        choice.close()
     }
 }

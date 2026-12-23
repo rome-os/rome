@@ -36,6 +36,8 @@ import cc.romeos.mobile.ui.DiagramRenderer
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
+import cc.romeos.mobile.voice.AndroidConversationPhone
+import cc.romeos.mobile.voice.WavPlayer
 import coil3.SingletonImageLoader
 import java.io.File
 import java.io.IOException
@@ -592,6 +594,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Debug builds only: signs in to a local Rome with its test guardian, past Rome Cloud. */
     fun openLocal(login: LocalLogin, keepUpdate: Boolean = false) {
         if (!BuildConfig.DEBUG) return
+        closeWorkspace()
         if (!keepUpdate) romeUpdate.reset()
         local = login
         if (!keepUpdate) aiConsent.assume(!login.askConsent)
@@ -636,7 +639,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
         // It follows the app in and out of the front from now on, before any open picks it.
-        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true, front = front)
+        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true, front = front,
+            phone = AndroidConversationPhone(app), samples = WavPlayer(app.cacheDir, viewModelScope))
     }
 
     /**

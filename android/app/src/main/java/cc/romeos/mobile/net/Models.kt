@@ -298,11 +298,17 @@ data class VoiceInputInfo(
     val available: Boolean,
     /** Where speech becomes text; null while Rome cannot name it, or from an older instance. */
     val place: Place? = null,
+    /** Why it cannot name one: Rome Cloud cannot serve voice input right now. */
+    val placeUnknown: String? = null,
 ) {
     /** The speech provider, such as "Soniox", and the host Rome sends the audio to. */
     @Serializable
     data class Place(val provider: String = "", val host: String = "")
 }
+
+/** `GET /voice-conversation`: true only for the guardian, where Rome Cloud lets their account use it. */
+@Serializable
+data class VoiceConversationInfo(val available: Boolean = false)
 
 /** A file the guardian sends with a message. */
 class OutgoingFile(val name: String, val mimeType: String, val content: File) {
