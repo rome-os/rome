@@ -47,6 +47,9 @@ export interface Session {
   readonly pull?: Puller;
   /** Has the service announce new mail, and reads what is new. Goes with `pull`. */
   readonly watch?: MailWatcher;
+  /** Reads what the connection can do now. Only a service that changes its
+   *  tools by itself has it: `Service.tools()` then answers the list last read. */
+  listTools?(): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer>;
   readonly close: Effect.Effect<void>;
 }
 
@@ -63,7 +66,7 @@ export interface ServiceTool {
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   annotations?: { readOnlyHint?: boolean };
-  /** Left out by a remote server. */
+  /** A remote server gives none of it. Rome sets only `timeoutMs` there. */
   rome?: {
     permission?: { granted(scopes: readonly unknown[]): boolean; detail?: string };
     /** Present, each call needs the person's approval of its exact arguments. */
