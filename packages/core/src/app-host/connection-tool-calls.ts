@@ -120,10 +120,9 @@ export async function findConnectorTool(
 /** Only an action's own body reaches its credential-bearing main implementation. */
 export function connectionToolWorkerCalls(
   actions: Pick<ActionRegistry, "get">,
-  connectors?: Pick<Connectors, "actionNames" | "callMs">,
+  connectors?: Pick<Connectors, "get" | "callMs">,
 ): Record<string, WorkerRpcHandler> {
-  const connectorAction = (name: string) =>
-    connectors?.actionNames.has(name) ? actions.get(name) : undefined;
+  const connectorAction = (name: string) => connectors?.get(name);
   return {
     [FIND]: async (params): Promise<FoundTool | null> => {
       const { name } = parseWorkerCallParams(FIND, findSchema, params);

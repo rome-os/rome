@@ -27,7 +27,7 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
-import type { ConnectorTool, ToolResult } from "./connectors/tool.js";
+import type { CallFailure, ConnectorTool, ToolResult } from "./connectors/tool.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
 import type { Pull, Puller } from "./pull.js";
@@ -239,11 +239,7 @@ export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
   /** Runs one of the account's tools (connectors/tool.ts), the one its kind names. */
-  readonly callTool?: (
-    name: string,
-    args: Record<string, unknown>,
-    account: ProfileRecord,
-  ) => Promise<ToolResult>;
+  readonly callTool?: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
 }
@@ -328,6 +324,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
+  /** The account it reaches: the profile its grant came with, kept while broken. */
+  readonly account: ProfileRecord;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -399,6 +397,8 @@ export interface PrivateState {
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
+  /** The account the credential reaches: the profile its grant came with. */
+  readonly account: ProfileRecord;
   /** What the capabilities keep for themselves while they run, such as
    *  WhatsApp's session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts
@@ -505,18 +505,14 @@ export type LiveTalker = Omit<Talker, "run">;
 
 /** Builder-side Act implementation. */
 export interface Actor {
-  operations(): readonly OperationDescriptor[];
+  /** The operations `invoke` runs, for a kind whose calls are not tools yet. */
+  operations?(): readonly OperationDescriptor[];
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
-  invoke(call: OperationCall): Effect.Effect<OperationResult, Error>;
-  /** Runs one of the tools the kind declares (`actor.tools`). Fails with
-   *  `CredentialRejected` when the service refused the credential, so the call
-   *  did not run. Any other failure leaves its outcome unknown. */
-  callTool?(
-    name: string,
-    args: Record<string, unknown>,
-    account: ProfileRecord,
-  ): Effect.Effect<ToolResult, Error>;
+  invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
+  /** Runs one of the tools the kind declares (`actor.tools`). A tool's own
+   *  failure is a result, and so is a call that never left Rome. */
+  callTool?(name: string, args: Record<string, unknown>): Effect.Effect<ToolResult, CallFailure>;
   readonly pull?: Puller;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
@@ -545,6 +541,9 @@ export interface GrantCustody {
 export type ChatSettingsPort = ChatSettingsControl & {
   observe?(descriptor: ChatDescriptor): void;
 };
+
+/** What a kind declares to act on its external system. */
+export type ActorCapability = NonNullable<ConnectionDescriptor["capabilities"]["actor"]>;
 
 /** A connection kind declaration. */
 export interface ConnectionDescriptor {

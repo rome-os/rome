@@ -3,6 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   actionToolOutput,
   describeAction,
+  listActions,
   searchActions,
   type AgentAction,
 } from "./agent-action.js";
@@ -52,6 +53,22 @@ describe("describeAction", () => {
       { name: "tags", type: "array", required: false, items: { type: "string" } },
     ]);
     expect(described).not.toHaveProperty("inputSchema");
+  });
+});
+
+describe("listActions", () => {
+  it("gives a connected account one row, which says how to list its tools", () => {
+    const connector = { prefix: "shop", service: "Shopify", account: "acme.myshopify.com" };
+    const rows = listActions([
+      action({ name: "zeta" }),
+      action({ name: "shop:call", connector }),
+      action({ name: "shop:read", connector }),
+      action({ name: "alpha" }),
+    ]);
+    expect(rows.map(({ name }) => name)).toEqual(["alpha", "shop:*", "zeta"]);
+    expect(rows[1].description).toBe(
+      "Shopify, acme.myshopify.com: 2 actions. search_actions with ^shop: lists them.",
+    );
   });
 });
 

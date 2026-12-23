@@ -687,9 +687,7 @@ export class ConnectionRegistry {
     if (minting) this.connections.set(id, target);
     let reply: Reply;
     try {
-      reply = await target.grant(credential, grantValue.grantEpoch ?? null, () =>
-        this.store.transaction(write),
-      );
+      reply = await target.grant(credential, grantValue, () => this.store.transaction(write));
     } catch (err) {
       if (minting) this.connections.delete(id);
       throw err;
@@ -882,6 +880,8 @@ class ConnectionImpl implements Connection {
   private cred: Credential | undefined;
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
+  /** The profile given with that grant. */
+  account: ProfileRecord = {};
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -959,6 +959,7 @@ class ConnectionImpl implements Connection {
       // the renewal pass that starts at boot renews it.
       this.cred = fromPersisted(rec.credential);
       this.grantEpoch = rec.grantEpoch ?? null;
+      this.account = rec.profile ?? {};
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
       this.machine = { phase: "unauthorized" };
@@ -1044,16 +1045,21 @@ class ConnectionImpl implements Connection {
     return renewing;
   }
 
-  /** In a turn: grant `credential` as the grant `grantEpoch`, saved by
+  /** In a turn: grant `credential` as the given grant, saved by
    *  `save`. */
-  async grant(credential: Credential, grantEpoch: string | null, save: () => void): Promise<Reply> {
+  async grant(
+    credential: Credential,
+    { grantEpoch, profile }: GrantValue,
+    save: () => void,
+  ): Promise<Reply> {
     const { reply } = await this.handle(
       { type: "grant" },
       {
         "save-credential": () => {
           save();
           this.cred = credential;
-          this.grantEpoch = grantEpoch;
+          this.grantEpoch = grantEpoch ?? null;
+          this.account = profile ?? {};
         },
       },
     );
@@ -1577,6 +1583,7 @@ class ConnectionImpl implements Connection {
   private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
+      account: this.account,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {

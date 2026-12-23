@@ -1,6 +1,8 @@
-// The raw HTTP call the Shopify and GitHub tools take, and how an Actor sends it.
+// The raw HTTP call a service's tool may take, and how an Actor sends it.
 
+import { Data, Effect } from "effect";
 import { z } from "zod";
+import { NoAnswer } from "./errors.js";
 
 export const httpCallSchema = z
   .object({
@@ -30,13 +32,54 @@ export interface SendOptions {
   redirect?: RequestRedirect;
 }
 
+/** A call that never reached the service, so nothing happened there. */
+export class NotSent extends Data.TaggedError("NotSent")<{ readonly message: string }> {}
+
+/** What `fetch` fails with before any connection to the service stands. */
+const UNREACHED = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
 /** Send `call` to `url` and read the whole answer, whatever its status. The
  *  caller has checked that the credential in the headers may go to that host. */
+export function exchange(
+  url: URL,
+  call: HttpCall,
+  options: SendOptions,
+): Effect.Effect<HttpResponse, NotSent | NoAnswer> {
+  return Effect.gen(function* () {
+    const request = yield* Effect.try({
+      try: () => requestOf(url, call, options),
+      catch: (error) => new NotSent({ message: (error as Error).message }),
+    });
+    return yield* Effect.tryPromise({
+      try: () => answerTo(request, options),
+      catch: (error) => {
+        const { code } = ((error as Error).cause ?? {}) as { code?: string };
+        return code && UNREACHED.has(code)
+          ? new NotSent({ message: `could not reach ${url.host} (${code})` })
+          : new NoAnswer({ cause: error });
+      },
+    });
+  });
+}
+
+/** {@link exchange} for a caller outside Effect. */
 export async function sendHttpCall(
   url: URL,
   call: HttpCall,
-  { defaults, fixed, timeoutMs, redirect }: SendOptions,
+  options: SendOptions,
 ): Promise<HttpResponse> {
+  return answerTo(requestOf(url, call, options), options);
+}
+
+function requestOf(target: URL, call: HttpCall, { defaults, fixed }: SendOptions) {
+  const url = new URL(target);
   for (const [name, value] of Object.entries(call.query ?? {})) {
     url.searchParams.set(name, String(value));
   }
@@ -54,11 +97,15 @@ export async function sendHttpCall(
     if (value === null) headers.delete(name);
     else headers.set(name, value);
   }
+  return { url, method: call.method, headers, body };
+}
 
+async function answerTo(
+  { url, ...request }: ReturnType<typeof requestOf>,
+  { timeoutMs, redirect }: SendOptions,
+): Promise<HttpResponse> {
   const response = await fetch(url, {
-    method: call.method,
-    headers,
-    body,
+    ...request,
     redirect,
     // A call already sent finishes across a credential renewal: it may be a write.
     signal: AbortSignal.timeout(timeoutMs),

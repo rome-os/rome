@@ -136,15 +136,23 @@ export function createAction(
     config,
     schema: inputSchema,
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
-      // Core holds the store's token, knows which store it opens, and checks the call.
+      // Core holds the store's token and checks the call. A host names the store meant.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
         return deps.appContext.runAction("system:call_account_tool", {
           service: SHOPIFY_TOOLKIT,
+          ...(host !== undefined
+            ? {
+                account: host
+                  .trim()
+                  .replace(/^https?:\/\//i, "")
+                  .replace(/\/+$/, "")
+                  .toLowerCase(),
+              }
+            : {}),
           tool: "call",
           args: {
             path,
             method,
-            ...(host !== undefined ? { host } : {}),
             ...(query ? { query } : {}),
             ...(body !== undefined ? { body } : {}),
             ...(headers ? { headers } : {}),

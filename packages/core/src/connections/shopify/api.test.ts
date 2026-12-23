@@ -1,14 +1,10 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { ActionRegistryImpl } from "../../apps/actions/registry.js";
-import { parseConnectionRequired } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
-import type { ConnectionRegistry } from "../registry.js";
-import { registerConnectionTools } from "../tool.js";
-import { SHOPIFY_CALL_ACTION, SHOPIFY_TOOLS } from "./actions.js";
-import { createShopifyActor } from "./api.js";
-import { acting } from "../test-fixtures.js";
+import { actionResultOf } from "../connectors/connectors.js";
+import { acting, fakeKit } from "../test-fixtures.js";
+import { shopify } from "./api.js";
 
 const STORE = "acme.myshopify.com";
 const PATH = "/admin/api/2026-10/graphql.json";
@@ -21,19 +17,18 @@ const json = (data: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-function setup(answer: (url: URL, init: RequestInit) => Promise<Response>, entries?: unknown[]) {
+function setup(answer: (url: URL, init: RequestInit) => Promise<Response>) {
   const fetch = rs.fn(answer);
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" }),
+    shopify.build(
+      { material: { accessToken: "shpat_x" }, expiresAt: "never" },
+      fakeKit({ account: { login: STORE } }).kit,
+    ),
   );
-  const actions = new ActionRegistryImpl();
-  registerConnectionTools(actions, SHOPIFY_TOOLS, {
-    find: () => entries ?? [{ id: "shopify-1", state: () => "working", act }],
-    grantOf: async () => ({ profile: { login: STORE } }),
-  } as unknown as ConnectionRegistry);
-  const call = (args: Record<string, unknown>) => actions.get(SHOPIFY_CALL_ACTION)!.execute(args);
-  return { actions, fetch, call };
+  const call = async (args: Record<string, unknown>) =>
+    actionResultOf(await act.callTool!("call", args));
+  return { fetch, call };
 }
 
 const ok = async () => json({ data: { shop: { name: "Acme" } } });
@@ -43,11 +38,6 @@ afterEach(() => {
 });
 
 describe("Shopify call", () => {
-  it("stays out of what agents are offered", () => {
-    const { actions } = setup(ok);
-    expect(actions.getForAgent(["*"])).toEqual([]);
-  });
-
   it("calls the connected store with its token, whatever headers the caller sends", async () => {
     const { fetch, call } = setup(ok);
     const result = await call({
@@ -57,7 +47,7 @@ describe("Shopify call", () => {
     });
     expect(result).toMatchObject({
       status: "ok",
-      data: { status: 200, data: { data: { shop: { name: "Acme" } } }, connectionId: "shopify-1" },
+      data: { status: 200, data: { data: { shop: { name: "Acme" } } } },
     });
     const [url, init] = fetch.mock.calls[0];
     const headers = init.headers as Headers;
@@ -69,22 +59,16 @@ describe("Shopify call", () => {
     expect(JSON.parse(init.body as string)).toEqual(query.body);
   });
 
-  it("accepts the connected store as host, and a body that is already text", async () => {
+  it("sends a body that is already text as it is", async () => {
     const { fetch, call } = setup(ok);
-    expect(
-      await call({ ...query, host: `https://${STORE.toUpperCase()}/`, body: "raw" }),
-    ).toMatchObject({ status: "ok" });
+    expect(await call({ ...query, body: "raw" })).toMatchObject({ status: "ok" });
     expect(fetch.mock.calls[0][1].body).toBe("raw");
   });
 
-  it("refuses another host, another path and another method before the token is used", async () => {
+  it("refuses a host, another path and another method before the token is used", async () => {
     const { fetch, call } = setup(ok);
     for (const args of [
       { ...query, host: "other.myshopify.com" },
-      { ...query, host: "evil.example.com" },
-      { ...query, host: "" },
-      { ...query, host: "https://" },
-      { ...query, host: `${STORE}@evil.example.com` },
       { ...query, path: `https://${STORE}${PATH}` },
       { ...query, path: "admin/api/2026-10/graphql.json" },
       { ...query, path: "/admin/api/2026-10/products.json" },
@@ -98,35 +82,17 @@ describe("Shopify call", () => {
     ]) {
       expect(await call(args)).toMatchObject({
         status: "error",
-        error: expect.stringMatching(/^Refusing to proxy: /),
+        error: expect.stringMatching(/^(Refusing to proxy: |Invalid arguments\. )/),
       });
     }
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("tells a missing connection from a broken one", async () => {
-    const error = async (entries: unknown[]) => {
-      const result = await setup(ok, entries).call(query);
-      if (result.status !== "error") throw new Error("expected an error");
-      return result.error;
-    };
-    const missing = await error([]);
-    expect(missing).toMatch(/^shopify_not_connected: /);
-    expect(parseConnectionRequired(missing)).toMatchObject({
-      kind: "shopify",
-      state: "not_connected",
-      connect: "connect_service",
-    });
-    const broken = await error([{ id: "shopify-1", state: () => "broken", act: null }]);
-    expect(broken).toMatch(/^shopify_connection_broken: /);
-    expect(parseConnectionRequired(broken)).toMatchObject({ state: "broken", connect: "settings" });
-  });
-
   it("reports a refusal, including one Shopify sends inside a 200", async () => {
     const failing = async (response: Response) => setup(async () => response).call(query);
-    expect(await failing(json({ errors: "Invalid API key" }, 401))).toEqual({
+    expect(await failing(json({ errors: "Down" }, 503))).toEqual({
       status: "error",
-      error: `shopify API returned 401 for POST ${ENDPOINT}: {"errors":"Invalid API key"}`,
+      error: `shopify API returned 503 for POST ${ENDPOINT}: {"errors":"Down"}`,
     });
     expect(await failing(json({ errors: [{ message: "Throttled" }] }))).toEqual({
       status: "error",
@@ -142,23 +108,8 @@ describe("Shopify call", () => {
   });
 
   it("hands a refused token to the connection, which renews it", async () => {
-    setup(async () => json({ errors: "Invalid API key" }, 401));
-    const act = acting(
-      createShopifyActor({ material: { accessToken: "shpat_x" }, expiresAt: "never" }),
-    );
-    await expect(
-      act.invoke({ operation: "call", input: { ...query, host: STORE } }),
-    ).rejects.toBeInstanceOf(CredentialRejected);
-  });
-
-  it("says a mutation's outcome is unknown when the store does not answer", async () => {
-    const { call } = setup(async () => {
-      throw new DOMException("timed out", "TimeoutError");
-    });
-    expect(await call(query)).toMatchObject({
-      status: "error",
-      error: expect.stringMatching(/^Shopify proxy call failed: .*outcome is unknown/),
-    });
+    const { call } = setup(async () => json({ errors: "Invalid API key" }, 401));
+    await expect(call(query)).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("never follows a redirect, so the token can't reach another host", async () => {

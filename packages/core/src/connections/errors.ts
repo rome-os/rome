@@ -86,6 +86,10 @@ export class CredentialRejected extends Error {
   }
 }
 
+/** A call the service gave no answer to. It may have run, so its outcome is
+ *  unknown and nothing calls it again by itself. */
+export class NoAnswer extends Data.TaggedError("NoAnswer")<{ readonly cause?: unknown }> {}
+
 /** A renewal the platform gave no answer to, which says nothing about the
  *  credential. */
 export class RenewalUnavailable extends Data.TaggedError("RenewalUnavailable")<{

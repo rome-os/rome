@@ -23,8 +23,7 @@ import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
-import type { ConnectorTool } from "../connectors/tool.js";
-import { createShopifyActor, SHOPIFY_TOOLS } from "../shopify/api.js";
+import { shopify } from "../shopify/api.js";
 import { hasScope } from "../outlook/actions.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
@@ -42,14 +41,13 @@ import { promised } from "../promised.js";
 import { askUntil } from "../setup/ask-until.js";
 import type { SetupFn, SetupInteraction } from "../setup/types.js";
 import type {
-  Actor,
+  ActorCapability,
   ConnectionDescriptor,
   Credential,
   GrantCustody,
   GrantName,
   ProfileDisplay,
   ProfileRecord,
-  RuntimeKit,
 } from "../types.js";
 
 // Per-kind grant-profile schemas. Rome Cloud's redeem hands over a RAW JSON
@@ -247,32 +245,23 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
-/** Each provider's Core-only Actor, so approval-gated operations (mail sends,
- *  Notion trash and comments) and each service's call rules can't be bypassed.
- *  GitHub's token also goes to its token file, for `gh` and `git`. */
-const CORE_ONLY_ACTORS: Record<
-  OAuthProvider,
-  (credential: Credential, kit: Pick<RuntimeKit, "connectionId">) => Actor
-> = {
-  github: createGithubActor,
-  github_app: createGithubActor,
-  google: createGmailActor,
-  microsoft: createOutlookActor,
-  notion: createNotionActor,
-  shopify: createShopifyActor,
-};
-
-/** The providers whose accounts are connectors, and the tools each account has. */
-const TOOLS: Partial<Record<OAuthProvider, readonly ConnectorTool[]>> = {
-  shopify: SHOPIFY_TOOLS,
-};
-
-/** The providers whose Actor can pull. */
-const PULLS: Partial<
-  Record<OAuthProvider, NonNullable<ConnectionDescriptor["capabilities"]["actor"]>["pulls"]>
-> = {
-  google: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
-  microsoft: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
+/** How each provider's account acts: a Core-only Actor, so approval-gated
+ *  operations (mail sends, Notion trash and comments) and each service's call
+ *  rules can't be bypassed. GitHub's token also goes to its token file, for
+ *  `gh` and `git`. */
+const ACTORS: Record<OAuthProvider, ActorCapability> = {
+  github: { build: createGithubActor },
+  github_app: { build: createGithubActor },
+  google: {
+    build: createGmailActor,
+    pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
+  },
+  microsoft: {
+    build: createOutlookActor,
+    pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
+  },
+  notion: { build: createNotionActor },
+  shopify,
 };
 
 /** Human-facing provider labels for the setup's success view. */
@@ -439,11 +428,7 @@ export function makeOAuthProviderDescriptor(
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     capabilities: {
-      actor: {
-        build: CORE_ONLY_ACTORS[provider],
-        pulls: PULLS[provider],
-        tools: TOOLS[provider],
-      },
+      actor: ACTORS[provider],
     },
   };
 }

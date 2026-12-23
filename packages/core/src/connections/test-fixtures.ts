@@ -270,8 +270,8 @@ export function makeFakeActor(cred: Credential): FakeActor {
         return Effect.succeed({ ok: true });
       }),
     pull: {
-      address: () => Effect.as(actor.invoke({ operation: "pull" }), "me@x.io"),
-      list: () => Effect.as(actor.invoke({ operation: "pull" }), { refs: [] }),
+      address: () => Effect.as(actor.invoke!({ operation: "pull" }), "me@x.io"),
+      list: () => Effect.as(actor.invoke!({ operation: "pull" }), { refs: [] }),
       read: () => Effect.succeed([]),
     },
     stop: Effect.sync(() => {
@@ -722,6 +722,7 @@ export function fakeKit({
   return {
     kit: {
       connectionId: "conn-1",
+      account: {},
       privateState: {
         load: Effect.succeed(kept),
         save: (state) => Effect.sync(() => void saved.push(state)),

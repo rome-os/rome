@@ -339,22 +339,23 @@ describe("Shopify through core", () => {
     body: { query: "{ shop { name } }" },
   };
 
-  it("hands the call to core and returns its reply in the proxy's shape", async () => {
+  it("hands the call to the connected store's tool and returns its reply", async () => {
     const reply = { status: 200, data: { data: { shop: { name: "Acme" } } }, headers: { a: "b" } };
-    runAction.mockResolvedValueOnce({
-      status: "ok",
-      data: { ...reply, connectionId: "shopify-1" },
-    });
-    expect(await run({ ...input, host: "acme.myshopify.com", query: { a: 1 } })).toEqual({
+    runAction.mockResolvedValueOnce({ status: "ok", data: reply });
+    expect(await run({ ...input, host: "https://ACME.myshopify.com/", query: { a: 1 } })).toEqual({
       status: "ok",
       data: reply,
     });
-    expect(runAction).toHaveBeenCalledWith("system:call_shopify", {
-      path: input.path,
-      method: "POST",
-      body: input.body,
-      host: "acme.myshopify.com",
-      query: { a: 1 },
+    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
+      service: "shopify",
+      account: "acme.myshopify.com",
+      tool: "call",
+      args: {
+        path: input.path,
+        method: "POST",
+        body: input.body,
+        query: { a: 1 },
+      },
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });

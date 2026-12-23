@@ -2,10 +2,11 @@
 // when it is connected again it gets the same one, and no other account ever
 // takes it, so a routine that names a tool never reaches someone else's account.
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { isValidAppId } from "../../apps/packaging/app-id.js";
-import type { DrizzleDb } from "../../db/index.js";
+import type { DrizzleDb, DrizzleTx } from "../../db/index.js";
 import { connectorNames } from "../../db/schema.js";
+import type { ConnectionId } from "../types.js";
 
 export interface NamedAccount {
   kind: string;
@@ -31,59 +32,45 @@ export class ConnectorNames {
     private readonly taken: (prefix: string) => boolean = () => false,
   ) {}
 
-  /** The prefix of the account `connectionId` reaches, given out once. */
-  claim(connectionId: string, { kind, accountId, service, account }: NamedAccount): string {
-    return this.db.transaction((tx) => {
-      const own = tx
+  /** The prefix of each connection that has one. */
+  all(): Map<ConnectionId, string> {
+    return new Map(
+      this.db
         .select()
         .from(connectorNames)
-        .where(eq(connectorNames.connectionId, connectionId))
-        .get();
-      if (own) return own.prefix;
-      const before = accountId
-        ? tx
-            .select()
-            .from(connectorNames)
-            .where(
-              and(
-                eq(connectorNames.kind, kind),
-                eq(connectorNames.accountId, accountId),
-                isNull(connectorNames.connectionId),
-              ),
-            )
-            .get()
-        : undefined;
-      if (before) {
-        tx.update(connectorNames)
-          .set({ connectionId })
-          .where(eq(connectorNames.prefix, before.prefix))
-          .run();
-        return before.prefix;
-      }
-      const free = (prefix: string) =>
-        isValidAppId(prefix) &&
-        !this.taken(prefix) &&
-        !tx.select().from(connectorNames).where(eq(connectorNames.prefix, prefix)).get();
-      const first = slug(accountId ? service : account) || slug(kind) || "connector";
-      const full = slug(`${service} ${account}`);
-      const prefix =
-        (accountId ? [first, full] : [first]).find((each) => each && free(each)) ??
-        (() => {
-          for (let n = 2; ; n++) if (free(`${first}-${n}`)) return `${first}-${n}`;
-        })();
-      tx.insert(connectorNames).values({ prefix, kind, accountId, connectionId }).run();
-      return prefix;
-    });
+        .all()
+        .flatMap(({ connectionId, prefix }) =>
+          connectionId ? [[connectionId, prefix] as const] : [],
+        ),
+    );
   }
 
-  /** Forgets which connection holds each prefix, except those of `connectionIds`. */
-  releaseExcept(connectionIds: readonly string[]): void {
-    for (const { prefix, connectionId } of this.db.select().from(connectorNames).all())
-      if (connectionId && !connectionIds.includes(connectionId))
-        this.db
-          .update(connectorNames)
-          .set({ connectionId: null })
-          .where(eq(connectorNames.prefix, prefix))
-          .run();
+  /** Gives `connectionId` the prefix of the account it reaches: the one that
+   *  account had before, or a new one. */
+  claim(
+    tx: DrizzleTx,
+    connectionId: ConnectionId,
+    { kind, accountId, service, account }: NamedAccount,
+  ): void {
+    const rowOf = (where: ReturnType<typeof eq> | undefined) =>
+      tx.select().from(connectorNames).where(where).get();
+    const held =
+      rowOf(eq(connectorNames.connectionId, connectionId)) ??
+      (accountId
+        ? rowOf(and(eq(connectorNames.kind, kind), eq(connectorNames.accountId, accountId)))
+        : undefined);
+    if (held) {
+      tx.update(connectorNames)
+        .set({ connectionId, accountId: held.accountId ?? accountId })
+        .where(eq(connectorNames.prefix, held.prefix))
+        .run();
+      return;
+    }
+    const free = (prefix: string) =>
+      isValidAppId(prefix) && !this.taken(prefix) && !rowOf(eq(connectorNames.prefix, prefix));
+    const first = slug(service) || slug(kind) || "connector";
+    let prefix = [first, slug(`${service} ${account}`)].find((each) => each && free(each));
+    for (let n = 2; !prefix; n++) if (free(`${first}-${n}`)) prefix = `${first}-${n}`;
+    tx.insert(connectorNames).values({ prefix, kind, accountId, connectionId }).run();
   }
 }

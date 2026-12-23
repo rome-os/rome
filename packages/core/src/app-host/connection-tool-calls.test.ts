@@ -30,7 +30,14 @@ import {
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
 import {
+  ACCOUNT_TOOL_ACTION,
+  Connectors,
+  registerAccountToolCall,
+} from "../connections/connectors/connectors.js";
+import { toolData } from "../connections/connectors/tool.js";
+import {
   connectionToolWorkerCalls,
+  findConnectorTool,
   registerConnectionToolProxies,
 } from "./connection-tool-calls.js";
 import { registerConnectionTools } from "../connections/tool.js";
@@ -414,8 +421,55 @@ it("answers a lost reply instead of throwing, which a routine would run again", 
   registerConnectionToolProxies(actions, async (method) => {
     throw new IpcRpcTimeoutError(method, 65_000);
   });
-  expect(await actions.get("system:call_shopify")!.execute({})).toMatchObject({
+  expect(
+    await actions
+      .get("system:call_account_tool")!
+      .execute({ service: "shopify", tool: "call", args: {} }),
+  ).toMatchObject({
     status: "error",
     error: expect.stringContaining("outcome is unknown"),
+  });
+});
+
+it("a worker reaches an account's tool while the account is connected, by its name or its service", async () => {
+  const callTool = rs.fn().mockResolvedValue(toolData({ status: 200 }));
+  let connected = true;
+  const account = { login: "acme.myshopify.com" };
+  const store = { id: "shopify-1", connectionKind: "shopify", account, act: { callTool } };
+  const mainActions = new ActionRegistryImpl();
+  const tool = { name: "call", description: "Call the store.", inputSchema: { type: "object" } };
+  const connectors = new Connectors({
+    registry: {
+      all: () => (connected ? [{ ...store, state: () => "working" }] : []),
+      getDescriptor: () => ({ label: "Shopify", capabilities: { actor: { tools: [tool] } } }),
+    } as unknown as ConnectionRegistry,
+    names: { all: () => new Map([["shopify-1", "shopify"]]) },
+    claimApproval: async () => false,
+  });
+  registerAccountToolCall(mainActions, (input) => connectors.callOf(input));
+  mainActions.provide(connectors);
+  const worker = peers(
+    new WorkerRpcServer(
+      {} as WorkerRpcServices,
+      connectionToolWorkerCalls(mainActions, connectors),
+    ),
+  );
+  const call = (method: string, params: unknown) => worker.call<unknown, unknown>(method, params);
+  rome = await createTestRome({ engine: { findAction: (name) => findConnectorTool(name, call) } });
+  registerConnectionToolProxies(rome.actionRegistry, call);
+
+  const args = { path: "/x" };
+  const byService = { service: "shopify", tool: "call", args };
+  const done = { status: "ok", data: { status: 200 } };
+  expect(await rome.actionEngine.run("shopify:call", args)).toMatchObject(done);
+  expect(await rome.actionEngine.run(ACCOUNT_TOOL_ACTION, byService)).toMatchObject(done);
+  expect(callTool).toHaveBeenCalledTimes(2);
+  expect(callTool).toHaveBeenCalledWith("call", args);
+
+  connected = false;
+  await expect(rome.actionEngine.run("shopify:call", args)).rejects.toThrow("not found");
+  expect(await rome.actionEngine.run(ACCOUNT_TOOL_ACTION, byService)).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("shopify_not_connected"),
   });
 });

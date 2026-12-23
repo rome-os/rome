@@ -1,5 +1,6 @@
 // Where an actor's Effects meet callers outside Effect.
 
+import { Effect } from "effect";
 import type { Act, Actor } from "../types.js";
 import { settled } from "./talker.js";
 
@@ -8,11 +9,14 @@ import { settled } from "./talker.js";
 export function actOf(actor: Actor, guard: <A>(call: () => Promise<A>) => Promise<A>): Act {
   const { pull, callTool } = actor;
   return {
-    operations: () => actor.operations(),
-    invoke: (call) => guard(() => settled(actor.invoke(call))),
-    ...(callTool
-      ? { callTool: (...call) => guard(() => settled(callTool.apply(actor, call))) }
-      : {}),
+    operations: () => actor.operations?.() ?? [],
+    invoke: (call) =>
+      guard(() =>
+        settled(
+          actor.invoke?.(call) ?? Effect.fail(new Error(`Unknown operation "${call.operation}".`)),
+        ),
+      ),
+    ...(callTool ? { callTool: (...call) => guard(() => settled(callTool(...call))) } : {}),
     ...(pull
       ? {
           pull: {
