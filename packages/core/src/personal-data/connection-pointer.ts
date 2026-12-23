@@ -2,7 +2,7 @@
 // the connection layer chooses. The store points; it never says how to run the device.
 // Contract: docs/personal-data.md#live.
 
-import { connectStep } from "../connections/device/connect-step.js";
+import { connectStep } from "../device-abilities/connect-step.js";
 import {
   READ_DEVICES_TOOL,
   RUN_ON_DEVICE_TOOL,

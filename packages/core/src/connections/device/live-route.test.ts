@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { createTestDb, type TestDb } from "../../test/db.js";
-import { connectStep } from "./connect-step.js";
+import { connectStep } from "../../device-abilities/connect-step.js";
 import { createLiveRoutes, STALE_AFTER_MS } from "./live-route.js";
 import { askingDeviceOf, withAskingDevice } from "../../apps/actions/asking-device.js";
 import type { DeviceReport } from "../../devices/report.js";
