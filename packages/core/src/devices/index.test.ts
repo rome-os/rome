@@ -616,6 +616,13 @@ describe("the list", () => {
     expect((await list()).map(({ id }) => id)).toEqual([phone.id, late.id]);
   });
 
+  it("says who is online while another device does not answer", async () => {
+    node.signIn();
+    node.signIn({ silent: true });
+    const listed = await Effect.runPromise(devices.list());
+    expect(listed.map(({ online }) => online)).toEqual([true, undefined]);
+  });
+
   it("says who is offline, and why an online device runs nothing", async () => {
     node.signIn({ online: false });
     node.signIn({ info: { audit: { state: "unavailable" } } });

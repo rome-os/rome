@@ -13,7 +13,7 @@ rs.mock("@rome-os/node-core/auth", () => auth);
 rs.mock("@rome-os/node-core/client", () => daemon);
 
 import { createNodeCallerProvisioner } from "./rome-node-provisioning.js";
-import { createNodeDevicesService } from "../devices/node-devices.js";
+import { createRomeNodeService } from "./rome-node-service.js";
 import { hydrateInstanceToken, setInstanceTokenInMemory } from "../instance/instance-identity.js";
 
 const originalEnv = { ...process.env };
@@ -188,8 +188,8 @@ describe("Rome Node caller daemon tracing", () => {
     expect(startSuppressed).toEqual([true]);
   });
 
-  it("starts the caller daemon untraced from the devices service", async () => {
-    await createNodeDevicesService().start();
+  it("starts the caller daemon untraced from Settings", async () => {
+    expect(await createRomeNodeService().start()).toBeNull();
     expect(startSuppressed).toEqual([true]);
   });
 });

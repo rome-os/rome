@@ -3252,10 +3252,6 @@ describe("Webchat API", () => {
         listDevices: async () => ({
           devices: [{ id: "mac-1", name: "macbook", platform: "macos" }],
         }),
-        // Creating a chat must not probe every device.
-        getStatus: rs.fn(async () => {
-          throw new Error("getStatus probes every device");
-        }),
       };
       return deps.nodeDevices.listFiles;
     };
@@ -3309,7 +3305,6 @@ describe("Webchat API", () => {
       expect(session.deviceFolder).toEqual(expected);
       expect(session.projectPath).toBe("default");
       expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder).toEqual(expected);
-      expect(deps.nodeDevices.getStatus).not.toHaveBeenCalled();
 
       const sendRes = await app.request(`/chat/sessions/${session.id}/turns`, {
         method: "POST",

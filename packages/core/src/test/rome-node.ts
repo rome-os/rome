@@ -28,6 +28,8 @@ export interface TestDevice {
   platform: string;
   /** Whether its app is in front, so that the gateway can pass calls to it. */
   online: boolean;
+  /** It gets what is sent to it and never answers. */
+  silent?: boolean;
   /** Each call that reached it, in order. Checks of who is online are not calls. */
   readonly received: { tool: string; args: unknown }[];
   /** What it does with a call: a value is the tool's result. */
@@ -126,13 +128,14 @@ export async function startRomeNode(): Promise<TestRomeNode> {
   const gateway = new WebSocketServer({ server: cloudServer });
   // The connections of Rome and of the real computers, by id.
   const sockets = new Map<string, WebSocket>();
-  /** Has a device of the test's answer a call. Undefined: the line was cut. */
+  /** Has a device of the test's answer a call. Undefined: it gives none. */
   const answerOf = async (
     device: TestDevice,
     { action, args }: { action: string; args: unknown },
     socket: WebSocket,
   ) => {
     if (action !== "system.info") device.received.push({ tool: action, args });
+    if (device.silent) return;
     const answered = action === "system.info" ? device.info : await device.answer(action, args);
     if (answered === CUT_LINE) return void socket.terminate();
     if (answered instanceof DeviceError)

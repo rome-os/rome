@@ -186,22 +186,22 @@ describe("NodeDevices", () => {
       <NodeDevices
         url="ws://rome.test/ws/node"
         devices={[
-          { ...devices[0]!, lastUsedAt: ago(60_000) },
+          { ...devices[0]!, lastSeenAt: ago(60_000) },
           {
             id: "p-1",
             name: "iPhone",
             platform: "ios",
             status: "not_connected",
-            lastUsedAt: ago(3 * 3_600_000),
+            lastSeenAt: ago(3 * 3_600_000),
           },
           {
             id: "p-2",
             name: "iPhone",
             platform: "ios",
             status: "not_connected",
-            lastUsedAt: ago(3 * 86_400_000),
+            lastSeenAt: ago(3 * 86_400_000),
           },
-          { id: "p-3", name: "iPhone", platform: "ios", status: "not_connected", lastUsedAt: null },
+          { id: "p-3", name: "iPhone", platform: "ios", status: "not_connected" },
         ]}
         navigation={navigation()}
       />,
@@ -221,10 +221,7 @@ describe("NodeDevices", () => {
     render(
       <NodeDevices
         url="ws://rome.test/ws/node"
-        devices={[
-          { ...devices[0]!, audit: { state: "unavailable", message: "read-only" } },
-          { ...devices[1]!, audit: { state: "ok" } },
-        ]}
+        devices={[{ ...devices[0]!, problem: "read-only" }, devices[1]!]}
         navigation={navigation()}
       />,
     );

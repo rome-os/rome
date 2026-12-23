@@ -127,16 +127,16 @@ get its path in `files`. Rome does not delete it. A copy has no time limit while
 move, but an app stops waiting for it after an hour. One that loses the computer has an unknown outcome, because the file can be in
 place before the last message is lost.
 
-The chat's device folders, and the state and start of
-the service in Settings, use the client of Rome Node beside `Devices`.
+The chat's device folders use the client of Rome Node beside `Devices`.
 
 ## Device status in Settings
 
 Settings → Devices shows the caller connection, connected device count, and each
 device's name, platform, and status. The status is the dot on the device's icon,
 with no words beside it. A device that is not connected also shows when it was
-last active, from the `last_used_at` of Cloud's device list, which moves each
-time the device signs in to Cloud. It tells apart devices with the same name.
+last active: the later of its last report to Rome and the `last_used_at` of Cloud's
+device list, which moves each time the device signs in to Cloud. It tells apart
+devices with the same name.
 **Link device** sits under the cards and opens a menu of platforms. macOS, iOS
 and Windows open the Rome download page, Linux opens the
 [Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Android
@@ -144,13 +144,14 @@ shows as coming soon. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
-refreshes every 15 seconds while open. `client.getDevicesStatus()` returns the
-same daemon-owned checks.
+refreshes every 15 seconds while open.
 
-It only connects to an existing daemon and returns `null` if none is running.
-Opening the page, polling, and refreshing never start or restart the daemon.
-The HTTP API reports `not_running` in that case, and the page shows an unknown
-device count. **Start service** explicitly starts the daemon on the Rome instance
+The devices come from `Devices.list()`. Whether the service itself works, and
+**Start service**, are about no device, so they are in
+[`rome-node-service.ts`](../packages/core/src/desktops/rome-node-service.ts).
+Reading either connects only to an existing daemon. Opening the page, polling, and
+refreshing never start or restart it. Without one, the HTTP API reports
+`not_running`, and the page says so in place of the devices. **Start service** explicitly starts the daemon on the Rome instance
 through `POST /api/devices/start`. It does not authorize a computer, replace
 credentials, or restart an incompatible service. Device commands can also start it.
 Rome starts the daemon at instance startup or enrollment when caller credentials
@@ -660,8 +661,8 @@ The daemon listens on loopback with a private local credential in `daemon.json`.
 Its port is derived from the configuration directory. The OS allows one listener,
 so concurrent launches cannot establish competing Gateway connections. Set
 `ROME_NODE_DAEMON_PORT` consistently for the caller and daemon if the port is occupied.
-The daemon owns this local interface. Rome Core exposes a sanitized
-`GET /api/devices` snapshot for Settings → Devices through the shared JS client.
+The daemon owns this local interface. Rome Core exposes the devices and
+the state of this service to Settings → Devices as `GET /api/devices`.
 
 On the target computer, `connect` defaults to the `rome-computer` PKCE flow with
 a temporary loopback callback listener. Over SSH or on a headless computer, run:
