@@ -82,7 +82,7 @@ export class NotRun extends Data.TaggedError("NotRun")<{
 }> {}
 
 export interface Connectors {
-  /** The built-in services. Any other is connected by its address. */
+  /** The built-in services, connected or not, and those the person added. */
   services(): readonly { id: string; label: string }[];
   /** Every connector, as it is now. */
   list(): readonly Connector[];
@@ -118,7 +118,7 @@ export interface SignedInAccount extends ConnectorRef {
 export interface SignedInAccounts {
   /** Each account as it is now. */
   all(): SignedInAccount[];
-  /** Every built-in service, with the kind that connects it. */
+  /** Every built-in service and every one the person added, with its kind. */
   services(): readonly { id: string; label: string; kind: string }[];
 }
 

@@ -16,6 +16,7 @@
 
 import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
+import type { ServiceTool } from "../service.js";
 import type { Credential, ProfileRecord } from "../types.js";
 
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
@@ -130,6 +131,15 @@ export interface SetupGrant {
    *  guardian's only when its id equals `accountIdOf(profile)`, as for a
    *  connection signed in as the guardian's own account. */
   connectedBy?: ConnectedBy;
+  /** What Rome keeps of a service the person added, written in the same
+   *  transaction as the credential. */
+  added?: {
+    /** May hold a key, so no error, log or view carries it. */
+    address: string;
+    /** Left out by a reconnect, which keeps the name. */
+    name?: string;
+    tools: readonly ServiceTool[];
+  };
   /** The success view the standard "done" renderer presents. */
   summary?: SetupView;
 }

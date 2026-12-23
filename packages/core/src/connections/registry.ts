@@ -254,8 +254,9 @@ export class ConnectionRegistry {
     this.raise = deps.onEvent ?? (() => {});
   }
 
-  /** Declare a connection kind. Boot-time only. Validates that the connection
-   *  kind is unique. */
+  /** Declare a connection kind, before {@link load}. Only the kind of a service
+   *  the person added may come later, as it has no connection to load. Validates
+   *  that the connection kind is unique. */
   register(desc: ConnectionDescriptor): void {
     if (this.descriptors.has(desc.connectionKind)) {
       throw new Error(
@@ -263,6 +264,16 @@ export class ConnectionRegistry {
       );
     }
     this.descriptors.set(desc.connectionKind, { descriptor: desc });
+  }
+
+  /** Forget a connection kind that has no connection. Its caller makes sure that
+   *  no setup of it is running, whose grant would find no kind. The kind's
+   *  mailbox stays, so one registered again keeps its order of changes. */
+  unregister(connectionKind: string): void {
+    if (this.find(connectionKind).length > 0) {
+      throw new Error(`connection kind "${connectionKind}" still has a connection`);
+    }
+    this.descriptors.delete(connectionKind);
   }
 
   /** True iff a descriptor has been registered for `connectionKind`. Lets callers

@@ -25,6 +25,7 @@
 
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
+import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
 import { signInOf } from "../sign-in.js";
@@ -58,6 +59,8 @@ export interface SetupManagerDeps {
   registry: SetupRegistry;
   /** Joins each connect signed in as the account that gave the access. */
   participant?: ConnectParticipant;
+  /** Saves what a grant keeps of a service the person added. */
+  addedServices?: Pick<AddedServices, "save">;
 }
 
 /** What a setup addresses: the connection id of the connection it fixes, or
@@ -221,6 +224,11 @@ export class SetupManager {
       const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
       throw new SetupRefusedError(admission.why, descriptor?.label ?? target.connectionKind);
     }
+    // Read before a live setup ends: the kind of a service being added is
+    // registered only while a setup of it runs.
+    const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
+    const fn = descriptor?.grant === grant ? signInOf(descriptor).connect : undefined;
+    if (!fn) throw new NoSetupError(target.connectionKind, grant);
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
@@ -235,10 +243,6 @@ export class SetupManager {
         return { managed: existing, reattached: true };
       }
     }
-
-    const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
-    const fn = descriptor?.grant === grant ? signInOf(descriptor).connect : undefined;
-    if (!fn) throw new NoSetupError(target.connectionKind, grant);
 
     const cid = randomUUID();
     const session = new SetupSession({
@@ -459,6 +463,9 @@ export class SetupManager {
             accountId: ownAccount,
           })
         : undefined;
+    const { added } = given;
+    const { addedServices } = this.#deps;
+    if (added && !addedServices) throw new Error("This Rome keeps no added services.");
     const connection = await this.#deps.registry.giveGrant(
       target.connectionKind,
       target.connectionId,
@@ -466,7 +473,10 @@ export class SetupManager {
       given.credential,
       given.profile,
       {
-        ...(joined ? { inTx: joined } : {}),
+        inTx: (tx) => {
+          joined?.(tx);
+          if (added) addedServices?.save(tx, target.connectionKind, added);
+        },
         ...(target.connectionId ? {} : { newConnection: true }),
         wanted: () => managed.session.takeGrant(),
         origin: () => managed.origin,

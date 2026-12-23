@@ -1,0 +1,335 @@
+// The services the person adds by their address. Each is a connection kind of
+// its own, registered while Rome runs and again from its record at each start.
+// Vocabulary: docs/design/connections.md.
+//
+// A record is written with the service's connection and deleted with it. Until
+// then a try keeps the kind registered, and the last one to end lets it go.
+
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { Effect, type Scope } from "effect";
+import { z } from "zod";
+import type { DrizzleDb, DrizzleTx } from "../db/index.js";
+import { addedServices } from "../db/schema/system.js";
+import { createLogger } from "../logger.js";
+import type { ConnectionRegistry } from "./registry.js";
+import type { Service, ServiceTool } from "./service.js";
+import { askUntil } from "./setup/ask-until.js";
+import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
+import type { ConnectionDescriptor, Credential } from "./types.js";
+
+const log = createLogger("connections");
+
+/** The name of the one grant of every added service. */
+export const ADDED_SERVICE_GRANT = "access";
+
+/** How Rome reaches an added service. It knows no name, no account and nothing
+ *  of what Rome keeps. */
+export interface AddedServiceAccess {
+  /** Fails with a message the guardian reads, which leaves out the address. */
+  signIn(
+    address: string,
+    interact: SetupInteraction,
+    ctx: SetupContext,
+  ): Effect.Effect<
+    {
+      credential: Credential;
+      tools: readonly ServiceTool[];
+      /** The service's name for itself. Nobody checks it, so it only fills in a form. */
+      reportedName?: string;
+    },
+    Error,
+    Scope.Scope
+  >;
+  /** The service that connects so and has these tools. */
+  serviceOf(its: Pick<Service, "connect" | "tools">): Service;
+}
+
+export interface AddedServices {
+  /** Registers the kind of each. Call once, before the registry loads. */
+  registerAll(): void;
+  /** Gets ready to connect to `address`. `ready` registers the kind, which no
+   *  list shows until it is connected. Call `release` once the setup has
+   *  started, or did not: a running setup keeps the kind by itself, and the
+   *  kind goes with the last try that ends without a connection. */
+  prepare(
+    address: string,
+  ):
+    | { status: "ready"; id: string; release: () => void }
+    | { status: "already_added"; id: string; name: string }
+    | { status: "not_an_address"; message: string };
+  /** Joins the transaction that writes the credential. Throws when the name is
+   *  taken by then. */
+  save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void;
+  /** Joins the transaction that deletes the service's last connection. The kind
+   *  goes once it commits. Does nothing for the id of a built-in kind. */
+  remove(tx: DrizzleTx, id: string): void;
+}
+
+interface AddedService {
+  id: string;
+  name: string;
+  address: string;
+  tools: readonly ServiceTool[];
+}
+
+const storedTools = z.array(
+  z.object({
+    name: z.string(),
+    description: z.string().optional(),
+    inputSchema: z.record(z.string(), z.unknown()),
+    outputSchema: z.record(z.string(), z.unknown()).optional(),
+    annotations: z.object({ readOnlyHint: z.boolean().optional() }).optional(),
+    rome: z.object({ timeoutMs: z.number().optional() }).optional(),
+  }),
+);
+
+const profileSchema = z.object({ account: z.string() });
+
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+/** The URL that `text` is, or why Rome does not connect to it. */
+function parseAddress(text: string): URL | string {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return "Enter the full address, starting with https://.";
+  }
+  if (
+    url.protocol !== "https:" &&
+    !(url.protocol === "http:" && LOCAL_HOSTS.includes(url.hostname))
+  )
+    return "The address must start with https://. Only a service on this computer can use http://.";
+  if (url.username || url.password) return "Remove the user name and password from the address.";
+  url.hash = "";
+  return url;
+}
+
+/** The id for the address `href`. A `turn` above 1 gives another, for when a
+ *  service at another address holds the first. */
+function idOf(url: URL, turn: number): string {
+  const digest = createHash("sha256")
+    .update(turn === 1 ? url.href : `${url.href}#${turn}`)
+    .digest("hex");
+  const host = url.hostname.replace(/[^a-z0-9.-]/g, "");
+  return `${host}_${BigInt(`0x${digest}`).toString(36).slice(0, 6)}`;
+}
+
+const MAX_NAME = 40;
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+
+export class RomeAddedServices implements AddedServices {
+  /** Records as they are kept, null for none. A change drops its entry. */
+  readonly #records = new Map<string, AddedService | null>();
+  /** What the tries that run now connect to, and how many there are. */
+  readonly #trying = new Map<string, { url: URL; tries: number }>();
+
+  constructor(
+    private readonly deps: {
+      db: DrizzleDb;
+      registry: Pick<
+        ConnectionRegistry,
+        "register" | "unregister" | "isRegistered" | "registeredKinds" | "getDescriptor" | "find"
+      >;
+      access: AddedServiceAccess;
+    },
+  ) {}
+
+  registerAll(): void {
+    const { id, address } = addedServices;
+    for (const each of this.deps.db.select({ id, address }).from(addedServices).all())
+      this.deps.registry.register(this.#describe(each.id, new URL(each.address)));
+  }
+
+  prepare(address: string): ReturnType<AddedServices["prepare"]> {
+    const url = parseAddress(address);
+    if (typeof url === "string") return { status: "not_an_address", message: url };
+    const added = this.deps.db
+      .select({ id: addedServices.id, name: addedServices.name })
+      .from(addedServices)
+      .where(eq(addedServices.address, url.href))
+      .get();
+    if (added) return { status: "already_added", ...added };
+    let turn = 1;
+    while (![undefined, url.href].includes(this.#addressOf(idOf(url, turn)))) turn++;
+    const id = idOf(url, turn);
+    return { status: "ready", id, release: this.#try(id, url) };
+  }
+
+  save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void {
+    const name = added.name ?? this.#read(tx, id)?.name;
+    if (name === undefined) throw new Error("This service was removed. Add it again.");
+    // A name kept from before stays, even when Rome now has a service named so.
+    const refused = added.name === undefined ? null : this.#refusal(name, id, tx);
+    if (refused) throw new Error(refused);
+    const { address } = added;
+    const tools = storedTools.parse(added.tools);
+    const row = { name, address, tools, toolsReadAt: new Date() };
+    try {
+      tx.insert(addedServices)
+        .values({ id, ...row })
+        .onConflictDoUpdate({ target: addedServices.id, set: row })
+        .run();
+    } catch (error) {
+      // The database's own error quotes the row, and so the address.
+      log.error("could not save an added service", { id, code: (error as { code?: string }).code });
+      throw new Error("Rome could not save this service. Try again.");
+    }
+    this.#changed(id);
+  }
+
+  remove(tx: DrizzleTx, id: string): void {
+    if (!this.deps.registry.getDescriptor(id)?.added) return;
+    tx.delete(addedServices).where(eq(addedServices.id, id)).run();
+    this.#changed(id);
+  }
+
+  /** Called inside the transaction that changed the record of `id`. */
+  #changed(id: string): void {
+    this.#records.delete(id);
+    // Transactions are synchronous, so by then it has committed or rolled back,
+    // and a read made inside it is dropped.
+    queueMicrotask(() => {
+      this.#records.delete(id);
+      this.#letGo(id);
+    });
+  }
+
+  /** Keeps the kind of `id` registered until what it answers is called. */
+  #try(id: string, url: URL): () => void {
+    const trying = this.#trying.get(id) ?? { url, tries: 0 };
+    trying.tries++;
+    this.#trying.set(id, trying);
+    if (!this.deps.registry.isRegistered(id)) this.deps.registry.register(this.#describe(id, url));
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--trying.tries > 0) return;
+      this.#trying.delete(id);
+      this.#letGo(id);
+    };
+  }
+
+  /** Unregisters the kind of `id` when nothing needs it. */
+  #letGo(id: string): void {
+    const { registry } = this.deps;
+    if (this.#trying.has(id) || this.#record(id) || registry.find(id).length > 0) return;
+    registry.unregister(id);
+  }
+
+  #record(id: string): AddedService | null {
+    let record = this.#records.get(id);
+    if (record === undefined) {
+      record = this.#read(this.deps.db, id);
+      this.#records.set(id, record);
+    }
+    return record;
+  }
+
+  #read(exec: DrizzleDb | DrizzleTx, id: string): AddedService | null {
+    const row = exec.select().from(addedServices).where(eq(addedServices.id, id)).get();
+    if (!row) return null;
+    const tools = storedTools.safeParse(row.tools);
+    if (!tools.success) log.warn("the stored tools of an added service do not read", { id });
+    return { id, name: row.name, address: row.address, tools: tools.data ?? [] };
+  }
+
+  #addressOf(id: string): string | undefined {
+    return this.#record(id)?.address ?? this.#trying.get(id)?.url.href;
+  }
+
+  /** Why `name` cannot be the name of the service `id`, or null. */
+  #refusal(name: string, id: string, exec: DrizzleDb | DrizzleTx): string | null {
+    const length = [...name].length;
+    if (length === 0) return "Enter a name.";
+    if (length > MAX_NAME) return `Use at most ${MAX_NAME} characters.`;
+    if (UNSEEN.test(name)) return "Remove line breaks and invisible characters from the name.";
+    const { registry } = this.deps;
+    const builtIn = registry.registeredKinds().flatMap((kind) => {
+      const descriptor = registry.getDescriptor(kind);
+      return descriptor?.added ? [] : [descriptor?.label ?? kind];
+    });
+    const others = exec
+      .select({ id: addedServices.id, name: addedServices.name })
+      .from(addedServices)
+      .all()
+      .filter((each) => each.id !== id);
+    const taken = [...builtIn, ...others.map((each) => each.name)];
+    return taken.some((each) => nameKey(each) === nameKey(name))
+      ? `Another service is already named ${name}. Choose another name.`
+      : null;
+  }
+
+  /** Asks what to call the service, starting from what it calls itself. */
+  #askName(interact: SetupInteraction, id: string, host: string, reported = "") {
+    const refusal = (name: string) => this.#refusal(name, id, this.deps.db);
+    const value = [reported.trim(), host].find((name) => refusal(name) === null);
+    return askUntil(
+      interact,
+      {
+        id: "added_service_name",
+        fields: [{ name: "name", label: "Name", secret: false, ...(value ? { value } : {}) }],
+      },
+      (answers) => {
+        const name = String(answers.name ?? "").trim();
+        const refused = refusal(name);
+        return refused ? Effect.fail(new Error(refused)) : Effect.succeed(name);
+      },
+    );
+  }
+
+  /** The kind of `id`, which reaches `url` until its record says otherwise. */
+  #describe(id: string, url: URL): ConnectionDescriptor {
+    const { access, registry } = this.deps;
+    const record = () => this.#record(id);
+    const addressOf = () => record()?.address ?? url.href;
+    const connect = Effect.fnUntraced(
+      { self: this },
+      function* (interact: SetupInteraction, ctx: SetupContext) {
+        const address = addressOf();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => this.#try(id, new URL(address))),
+          (release) => Effect.sync(release),
+        );
+        const { credential, tools, reportedName } = yield* access.signIn(address, interact, ctx);
+        const kept = record();
+        const grant = (account: string, name?: string): SetupGrant => ({
+          credential,
+          profile: { account },
+          added: { address, tools, ...(name === undefined ? {} : { name }) },
+          summary: { title: `${name ?? kept?.name} connected` },
+        });
+        const connected = registry.find(id)[0];
+        if (kept && connected) return grant(profileSchema.parse(connected.profile).account);
+        const name = yield* this.#askName(interact, id, new URL(address).host, reportedName);
+        return grant(name, name);
+      },
+    );
+    return {
+      connectionKind: id,
+      serviceId: id,
+      added: {
+        get host() {
+          return new URL(addressOf()).host;
+        },
+      },
+      get label() {
+        return record()?.name ?? url.host;
+      },
+      grant: ADDED_SERVICE_GRANT,
+      finishesOn: "web",
+      reviveProfile: (profile) => ({
+        displayName: profileSchema.parse(profile).account,
+        handle: undefined,
+        email: undefined,
+        avatarUrl: undefined,
+      }),
+      address: addressOf,
+      service: access.serviceOf({ connect, tools: () => record()?.tools ?? [] }),
+      capabilities: {},
+    };
+  }
+}

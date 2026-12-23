@@ -1359,6 +1359,13 @@
       "when": 1798012387210,
       "tag": "0194_drop_calendar_follow",
       "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "6",
+      "when": 1798020935222,
+      "tag": "0195_added_services",
+      "breakpoints": true
     }
   ]
 }
