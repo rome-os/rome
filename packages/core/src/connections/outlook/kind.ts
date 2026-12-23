@@ -14,13 +14,14 @@ const schema = z
   })
   .strict();
 
-/** The old calls named a connection, which may be gone, and might name Graph's own
- *  host. A send also said in `from` whose mailbox it meant. */
+/** An old call that depended on the mailbox named its connection, which only ever
+ *  reaches one account. The address in `from` said no more, and Graph's own host
+ *  is the only one a call may reach. */
 const to =
   (tool: string) =>
-  ({ connectionId: _connection, from, host: _host, ...args }: Record<string, unknown>) => ({
+  ({ connectionId, from: _from, host: _host, ...args }: Record<string, unknown>) => ({
     tool,
-    ...(typeof from === "string" ? { account: from } : {}),
+    ...(typeof connectionId === "string" ? { connection: connectionId } : {}),
     args,
   });
 

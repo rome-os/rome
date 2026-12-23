@@ -57,23 +57,20 @@ describe("Outlook tools", () => {
     }
   });
 
-  it("keeps a saved send with the mailbox it named, never the one that is connected", async () => {
+  it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     const account = await connect();
-    const { registry, connectors } = account;
-    const saved = (from: string) =>
+    const { registry, connectors, connection } = account;
+    const saved = (connectionId: string) =>
       currentCallOf(registry, connectors, "core:outlook_send", {
-        connectionId: "c",
-        from,
+        connectionId,
+        from: "alias@example.com",
         ...message,
-      });
-    expect(saved("Guardian@Example.com")).toEqual({
-      actionName: "outlook:send",
-      args: message,
-    });
-    expect(saved("other@example.com")).toMatchObject({
-      actionName: ACCOUNT_TOOL_ACTION,
-      args: { service: "microsoft", account: "other@example.com" },
-    });
+      })!;
+    expect(saved(connection.id)).toEqual({ actionName: "outlook:send", args: message });
+    const gone = saved("gone");
+    expect(gone.actionName).toBe(ACCOUNT_TOOL_ACTION);
+    expect(errorOf(await connectors.callOf(gone.args as never))).toContain("no longer connected");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("takes a page that is no answer of Graph's for no answer, not for an empty mailbox", async () => {

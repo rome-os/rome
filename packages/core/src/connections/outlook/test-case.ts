@@ -23,6 +23,7 @@ export const outlookCase: ServiceCase = {
     invalid: { to: [], subject: "s", body: "hi" },
   },
   connectWith: "connect_service",
+  // Those that named a connection are in tools.test.ts.
   old: [
     {
       saved: {
@@ -30,19 +31,6 @@ export const outlookCase: ServiceCase = {
         args: { host: "graph.microsoft.com", path: "/v1.0/me/messages", query: { $top: 5 } },
       },
       now: { tool: "read", args: { path: "/v1.0/me/messages", query: { $top: 5 } } },
-    },
-    {
-      saved: {
-        name: "core:outlook_send",
-        args: {
-          connectionId: "c1",
-          from: address("first"),
-          to: ["a@example.com"],
-          subject: "s",
-          body: "hi",
-        },
-      },
-      now: { tool: "send", args: { to: ["a@example.com"], subject: "s", body: "hi" } },
     },
   ],
   answers: () => Response.json({ mail: address("first"), value: [] }),
