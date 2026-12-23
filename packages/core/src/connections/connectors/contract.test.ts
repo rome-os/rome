@@ -13,10 +13,10 @@ import {
   CallRefused,
   Connectors,
   LONGEST_CALL_MS,
-  nameConnector,
   registerAccountToolCall,
 } from "./connectors.js";
 import { currentCallOf } from "./old-calls.js";
+import { nameConnector, signedInAccounts } from "../signed-in-accounts.js";
 import { platformOf } from "../platform.js";
 import { hashArgs } from "../../apps/actions/replay.js";
 import { withForwardedApprovalId } from "../approved-send.js";
@@ -87,17 +87,18 @@ describe.each(
         },
       });
       registry.register(descriptor);
+      const accounts = signedInAccounts(registry);
       const connectors = new Connectors({
-        registry,
+        accounts,
         names,
-        claimApproval: async (id, action, argsHash) =>
-          approvals.delete([id, action, argsHash].join()),
+        claimApproval: async (id, action, argsHash, card) =>
+          approvals.delete([id, action, argsHash, JSON.stringify(card)].join()),
         offersCard: () => service.connectWith === "connect_service",
       });
-      return { registry, connectors };
+      return { registry, accounts, connectors };
     };
     const approvals = new Set<string>();
-    const { registry, connectors } = start();
+    const { registry, accounts, connectors } = start();
     const actions = new ActionRegistryImpl();
     actions.provide(connectors);
     registerAccountToolCall(actions, (input) => connectors.callOf(input));
@@ -127,6 +128,7 @@ describe.each(
     return {
       start,
       registry,
+      accounts,
       connectors,
       approvals,
       actions,
@@ -259,6 +261,20 @@ describe.each(
     expect(asked).toHaveLength(1);
   });
 
+  it("no host address that could be reached is a failure, not an unknown outcome", async () => {
+    const { connect, connectors } = rome();
+    const id = await connect("first");
+    const tried = (code: string) => Object.assign(new Error(code), { code, syscall: "connect" });
+    const errors = [tried("ETIMEDOUT"), tried("EAFNOSUPPORT")];
+    answer = () => {
+      const cause = Object.assign(new AggregateError(errors), { code: "ETIMEDOUT" });
+      throw new TypeError("fetch failed", { cause });
+    };
+    const { isError, content } = await connectors.callTool(id, call.tool, call.args);
+    expect(isError).toBe(true);
+    expect(JSON.stringify(content)).toContain("not sent");
+  });
+
   it.each([
     "ENOTFOUND",
     "DEPTH_ZERO_SELF_SIGNED_CERT",
@@ -344,10 +360,10 @@ describe.each(
   });
 
   acts("a routine that names another account never reaches the one connected", async () => {
-    const { connect, registry, connectors, prefixes } = rome();
+    const { connect, accounts, connectors, prefixes } = rome();
     const { name } = service.account("second");
     const saved = { service: platform, account: name, tool: call.tool, args: call.args };
-    const current = () => currentCallOf(registry, connectors, ACCOUNT_TOOL_ACTION, saved);
+    const current = () => currentCallOf(accounts, connectors, ACCOUNT_TOOL_ACTION, saved);
     await connect("first");
     expect(current()).toBeNull();
     expect(errorOf(await connectors.callOf(saved))).toContain(`not "${name}"`);
@@ -357,10 +373,10 @@ describe.each(
   });
 
   acts("a routine saved for a connection never reaches an account connected later", async () => {
-    const { connect, registry, connectors, prefixes } = rome();
+    const { connect, registry, accounts, connectors, prefixes } = rome();
     const id = await connect("first");
     const saved = { service: platform, connection: id, tool: call.tool, args: call.args };
-    const current = () => currentCallOf(registry, connectors, ACCOUNT_TOOL_ACTION, saved);
+    const current = () => currentCallOf(accounts, connectors, ACCOUNT_TOOL_ACTION, saved);
     expect(current()).toEqual({ actionName: `${prefixes()[0]}:${call.tool}`, args: call.args });
     await registry.disconnect(id);
     await connect("second");
@@ -373,20 +389,20 @@ describe.each(
     saved,
     now,
   }) => {
-    const { connect, registry, connectors, prefixes } = rome();
-    const current = () => currentCallOf(registry, connectors, saved.name, saved.args);
+    const { connect, accounts, connectors, prefixes } = rome();
+    const current = () => currentCallOf(accounts, connectors, saved.name, saved.args);
     // Not connected: it goes by service, which says what to connect.
     const waiting = current()!;
     expect(waiting).toMatchObject({
       actionName: ACCOUNT_TOOL_ACTION,
       args: { service: platform, ...now },
     });
-    const again = () => currentCallOf(registry, connectors, waiting.actionName, waiting.args);
+    const again = () => currentCallOf(accounts, connectors, waiting.actionName, waiting.args);
     expect(again()).toBeNull();
     await connect("first");
     expect(again()).toEqual(current());
     expect(current()).toEqual({ actionName: `${prefixes()[0]}:${now.tool}`, args: now.args });
-    expect(currentCallOf(registry, connectors, "system:other", {})).toBeNull();
+    expect(currentCallOf(accounts, connectors, "system:other", {})).toBeNull();
   });
 
   it.runIf(service.approved !== undefined)(
@@ -399,8 +415,9 @@ describe.each(
       const { untouched } = connectors.accounts()[0].tools.find((each) => each.name === tool)!.rome!
         .approval!;
       const action = actions.get(name)!;
-      const approved = (given: Record<string, unknown>) => {
-        approvals.add(["approval-1", name, hashArgs(given)].join());
+      const approved = async (given: Record<string, unknown>) => {
+        const card = await action.preview!(given);
+        approvals.add(["approval-1", name, hashArgs(given), JSON.stringify(card)].join());
         return withForwardedApprovalId("approval-1", () => action.execute(given, {} as never));
       };
       expect(action.config.requiresApproval).toBe(true);
