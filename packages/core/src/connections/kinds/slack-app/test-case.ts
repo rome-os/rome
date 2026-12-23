@@ -29,11 +29,10 @@ export const slackCase: ServiceCase = {
     return {
       credential: { material: { teamId, botUserId, depositKey: "key" }, expiresAt: "never" },
       profile: { teamId, botUserId, workspaceName },
-      accountId: `${teamId}/${botUserId}`,
       name: `Rome (${which})`,
     };
   },
-  secondPrefix: "slack-rome-second",
+  id: "slack",
   call: { tool: "send_message", args: { channel: "C1", text: "hi" } },
   connectWith: "settings",
   answers: () => Response.json({ ok: true, ts: "1700000000.000100" }),
