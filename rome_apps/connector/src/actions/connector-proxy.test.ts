@@ -492,7 +492,7 @@ describe("Rome-managed Outlook routing", () => {
 describe("Notion routing", () => {
   const PAGE = "0123456789abcdef0123456789abcdef";
   it("uses core without Composio, keeps the version header's name and drops Content-Type", async () => {
-    const managed = { status: "ok", data: { status: 200, data: {}, connectionId: "notion-1" } };
+    const managed = { status: "ok", data: { status: 200, data: {} } };
     runAction.mockResolvedValueOnce(managed);
     expect(
       await run({
@@ -503,12 +503,15 @@ describe("Notion routing", () => {
         headers: { "notion-version": "2022-06-28", "Content-Type": "application/json" },
       }),
     ).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:notion_call", {
-      path: `/v1/blocks/${PAGE}/children`,
-      method: "GET",
-      host: "api.notion.com",
-      query: { page_size: "50", start_cursor: "c1" },
-      headers: { "Notion-Version": "2022-06-28" },
+    expect(runAction).toHaveBeenCalledWith("system:call_account_tool", {
+      service: "notion",
+      tool: "call",
+      args: {
+        path: `/v1/blocks/${PAGE}/children`,
+        method: "GET",
+        query: { page_size: "50", start_cursor: "c1" },
+        headers: { "Notion-Version": "2022-06-28" },
+      },
     });
     expect(composioProxy).not.toHaveBeenCalled();
   });
@@ -522,13 +525,13 @@ describe("Notion routing", () => {
       body: {},
       headers: { "content-type": "application/json" },
     });
-    expect(runAction.mock.calls.at(-1)?.[1]).not.toHaveProperty("headers");
+    expect(runAction.mock.calls.at(-1)?.[1]).not.toHaveProperty("args.headers");
   });
 
   it("does not switch to Composio on a broken grant or an approval-gated call", async () => {
     for (const error of [
       "notion_connection_broken: The Notion connection is unavailable.",
-      "notion_approval_required: Use core:notion_write.",
+      "notion_approval_required: Use notion:write.",
     ]) {
       runAction.mockResolvedValueOnce({ status: "error", error });
       expect(

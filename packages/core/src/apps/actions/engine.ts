@@ -181,9 +181,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // holds the GitHub connection, the signing secret and the turns.
   "core:github_subscribe",
   "core:github_unsubscribe",
-  // The Notion actions (connections/notion). Only main holds the Notion credential.
-  "core:notion_call",
-  "core:notion_write",
   // Calls a connected account's tool (connections/connectors). Only main holds
   // the credentials.
   "system:call_account_tool",

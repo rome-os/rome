@@ -43,6 +43,8 @@ const FRESH_MS = 15_000;
 const bareId = (id: unknown) =>
   typeof id === "string" ? id.replace(/-/g, "").toLowerCase() : null;
 
+type CallTool = NonNullable<Act["callTool"]>;
+
 interface Found {
   id: string;
   parent: string | null;
@@ -85,25 +87,22 @@ function shared(all: Found[]): Found[] {
   return roots.length > 0 ? roots : all.filter((page) => page.inBlock);
 }
 
-async function listShared(act: Act): Promise<NotionPages | null> {
+async function listShared(callTool: CallTool): Promise<NotionPages | null> {
   const all: Found[] = [];
   let cursor: string | undefined;
   for (let request = 0; request < MAX_REQUESTS; request++) {
-    const reply = (await act.invoke({
-      operation: "call",
-      input: {
-        method: "POST",
-        path: "/v1/search",
-        body: {
-          page_size: PAGE_SIZE,
-          // A steady order, so the names shown don't change between looks.
-          sort: { direction: "descending", timestamp: "last_edited_time" },
-          ...(cursor ? { start_cursor: cursor } : {}),
-        },
+    const reply = await callTool("call", {
+      method: "POST",
+      path: "/v1/search",
+      body: {
+        page_size: PAGE_SIZE,
+        // A steady order, so the names shown don't change between looks.
+        sort: { direction: "descending", timestamp: "last_edited_time" },
+        ...(cursor ? { start_cursor: cursor } : {}),
       },
-    })) as NotionResponse;
-    if (reply.status !== 200) return null;
-    const body = reply.data as {
+    });
+    if (reply.isError) return null;
+    const body = (reply.structuredContent as NotionResponse).data as {
       results?: unknown;
       has_more?: unknown;
       next_cursor?: unknown;
@@ -127,7 +126,7 @@ async function listShared(act: Act): Promise<NotionPages | null> {
 
 /**
  * Returns a reader of a Notion connection's shared pages, asked of Notion
- * through the connection's own actor and kept 15 seconds per connection. A
+ * through the connection's own tool and kept 15 seconds per connection. A
  * listing waits at most 2 seconds; when Notion is slow or fails, it answers
  * the connection's last answer. A failed read is not kept, so the next look
  * asks again. A
@@ -142,10 +141,10 @@ export function notionPages(
   // Each connection's last answer, shown while a newer read is slow or fails.
   const last = new Map<string, NotionPages>();
 
-  function read(id: string, act: Act): Promise<NotionPages | null> {
+  function read(id: string, callTool: CallTool): Promise<NotionPages | null> {
     const entry = kept.get(id);
     if (entry) return entry.pages;
-    const pages = listShared(act).catch(() => null);
+    const pages = listShared(callTool).catch(() => null);
     const fresh = { at: now(), pages };
     kept.set(id, fresh);
     void pages.then((answer) => {
@@ -159,13 +158,13 @@ export function notionPages(
 
   return async ({ id, act }) => {
     for (const [key, entry] of kept) if (now() - entry.at >= FRESH_MS) kept.delete(key);
-    if (!act) return null;
+    if (!act?.callTool) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), waitMs);
     });
     try {
-      return (await Promise.race([read(id, act), late])) ?? last.get(id) ?? null;
+      return (await Promise.race([read(id, act.callTool), late])) ?? last.get(id) ?? null;
     } finally {
       clearTimeout(timer);
     }

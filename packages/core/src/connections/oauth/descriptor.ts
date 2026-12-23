@@ -8,7 +8,7 @@
 //
 // Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
 // Outlook) so shell tools and apps cannot bypass send approval with a raw token.
-// Notion's Core-only Actor does the same for trashing and comments, and
+// Notion's service does the same for trashing and comments, and
 // Shopify's service keeps a call to the store its token opens. GitHub's
 // token also goes to a file, for `gh` and `git`. All providers share the
 // registry's grant lifecycle.
@@ -22,7 +22,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
-import { createNotionActor } from "../notion/api.js";
+import { notion } from "../notion/service.js";
 import type { Service } from "../service.js";
 import { shopify } from "../shopify/api.js";
 import { hasScope } from "../outlook/actions.js";
@@ -265,7 +265,7 @@ const PROVIDERS: Record<
     build: createOutlookActor,
     pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
   },
-  notion: { build: createNotionActor },
+  notion,
   shopify,
 };
 

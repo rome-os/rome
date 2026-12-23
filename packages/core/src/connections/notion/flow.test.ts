@@ -1,5 +1,5 @@
 // Rome's own Notion connection end to end inside Core: a REAL ConnectionRegistry
-// and drizzle grant ledger, the real Notion descriptor and Actor, the real action
+// and drizzle grant ledger, the real Notion service, the real action
 // engine with its approval cards, Rome's real Rome Cloud refresh client, and a
 // fake Notion API and Rome Cloud token endpoint behind `fetch`. What the user
 // sees is covered:
@@ -22,9 +22,11 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
-import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, NOTION_TOOLS } from "./actions.js";
-import { registerConnectionTools } from "../tool.js";
+import { Connectors, nameConnector } from "../connectors/connectors.js";
+import { ConnectorNames } from "../connectors/names.js";
 
+const CALL = "notion:call";
+const WRITE = "notion:write";
 const CLOUD = "https://rome-cloud.example";
 const PAGE = "0123456789abcdef0123456789abcdef";
 const BLOCK = "fedcba9876543210fedcba9876543210";
@@ -144,7 +146,14 @@ async function connectedRome() {
   });
   const { db, close } = createTestDb();
   closers.push(close);
-  const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+  const names = new ConnectorNames(db);
+  const registry: ConnectionRegistry = new ConnectionRegistry({
+    repository: new DrizzleConnectionsRepository(db),
+    onEvent: (tx, event) => {
+      if (event.kind === "connected" || event.kind === "fixed")
+        nameConnector(names, registry, tx, event.connection, event.profile);
+    },
+  });
   registry.register(
     makeOAuthProviderDescriptor("notion", {
       beginRedirect: async () => "https://cloud.test/authorize",
@@ -155,12 +164,16 @@ async function connectedRome() {
   const connection = await registry.connect("notion");
   notion.validTokens.add("ntn_first");
   await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
-  registerConnectionTools(rome.actionRegistry, NOTION_TOOLS, registry, {
-    claimApproval: (id, action, argsHash) =>
-      rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
-  });
+  rome.actionRegistry.provide(
+    new Connectors({
+      registry,
+      names,
+      claimApproval: (id, action, argsHash) =>
+        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
+    }),
+  );
   const run = (name: string, args: Record<string, unknown>) => rome.actionEngine.run(name, args);
-  return { registry, connection, cards, run };
+  return { registry, cards, run };
 }
 
 /** Let the fault-driven renewal, which runs beside the failed call, finish. */
@@ -168,16 +181,16 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 describe("Rome's own Notion connection, end to end in Core", () => {
   it("reads and edits shared pages, and keeps every other call inside Rome", async () => {
-    const { connection, run } = await connectedRome();
+    const { run } = await connectedRome();
 
-    const search = await run(NOTION_CALL_ACTION, { method: "POST", path: "/v1/search", body: {} });
+    const search = await run(CALL, { method: "POST", path: "/v1/search", body: {} });
     expect(search).toMatchObject({
       status: "ok",
-      data: { status: 200, connectionId: connection.id },
+      data: { status: 200 },
     });
-    const page = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    const page = await run(CALL, { path: `/v1/pages/${PAGE}` });
     expect(page).toMatchObject({ status: "ok", data: { data: { id: PAGE } } });
-    const append = await run(NOTION_CALL_ACTION, {
+    const append = await run(CALL, {
       method: "PATCH",
       path: `/v1/blocks/${PAGE}/children`,
       body: { children: [{ type: "paragraph", paragraph: { rich_text: [] } }] },
@@ -193,7 +206,7 @@ describe("Rome's own Notion connection, end to end in Core", () => {
       { method: "PATCH", path: `/v1/pages/${PAGE}`, body: { in_trash: true } },
       { path: `/v1/pages/${PAGE}`, host: "evil.example.com" },
     ]) {
-      const result = await run(NOTION_CALL_ACTION, refused);
+      const result = await run(CALL, refused);
       expect(result.status).toBe("error");
     }
     expect(notion.calls.length).toBe(before);
@@ -214,13 +227,13 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     const { registry, run } = await connectedRome();
     notion.validTokens.delete("ntn_first");
 
-    const refused = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    const refused = await run(CALL, { path: `/v1/pages/${PAGE}` });
     expect(refused).toMatchObject({ status: "error", error: expect.stringContaining("renewing") });
     await settle();
 
     expect(refreshed).toEqual(["r1"]);
     expect(registry.find("notion")[0].auth.grants().workspace).toBe("authorized");
-    const retry = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    const retry = await run(CALL, { path: `/v1/pages/${PAGE}` });
     expect(retry.status).toBe("ok");
   });
 
@@ -234,11 +247,11 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     const { registry, run } = await connectedRome();
     notion.validTokens.clear();
 
-    await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    await run(CALL, { path: `/v1/pages/${PAGE}` });
     await settle();
 
     expect(registry.find("notion")[0].auth.grants().workspace).toBe("degraded");
-    const next = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    const next = await run(CALL, { path: `/v1/pages/${PAGE}` });
     expect(next).toMatchObject({
       status: "error",
       error: expect.stringContaining("notion_connection_broken"),
@@ -246,19 +259,18 @@ describe("Rome's own Notion connection, end to end in Core", () => {
   });
 
   it("trashes only after one approval of that exact block, and never twice", async () => {
-    const { connection, cards, run } = await connectedRome();
+    const { cards, run } = await connectedRome();
     const trash = {
       operation: "trash",
-      connectionId: connection.id,
       blockId: BLOCK,
       text: "Old plan",
     };
 
-    const pending = await run(NOTION_WRITE_ACTION, trash);
+    const pending = await run(WRITE, trash);
     expect(pending.status).toBe("pending_approval");
     expect(notion.trashed).toBe(false);
     expect(cards[0]).toMatchObject({
-      actionName: NOTION_WRITE_ACTION,
+      actionName: WRITE,
       args: trash,
       preview: { title: "Move to Notion trash" },
     });
@@ -271,9 +283,9 @@ describe("Rome's own Notion connection, end to end in Core", () => {
   });
 
   it("adds a column at once, and removes one only after approval", async () => {
-    const { connection, cards, run } = await connectedRome();
+    const { cards, run } = await connectedRome();
     const edit = (properties: unknown) =>
-      run(NOTION_CALL_ACTION, {
+      run(CALL, {
         method: "PATCH",
         path: `/v1/databases/${DATABASE}`,
         body: { properties },
@@ -285,9 +297,8 @@ describe("Rome's own Notion connection, end to end in Core", () => {
       status: "error",
       error: expect.stringMatching(/^notion_approval_required: /),
     });
-    const removal = await run(NOTION_WRITE_ACTION, {
+    const removal = await run(WRITE, {
       operation: "change_columns",
-      connectionId: connection.id,
       target: "database",
       targetId: DATABASE,
       title: "Tasks",
@@ -302,10 +313,9 @@ describe("Rome's own Notion connection, end to end in Core", () => {
   });
 
   it("makes a routine's column change after its approval, whatever fired it", async () => {
-    const { connection, cards, run } = await connectedRome();
-    const pending = await run(NOTION_WRITE_ACTION, {
+    const { cards, run } = await connectedRome();
+    const pending = await run(WRITE, {
       operation: "change_columns",
-      connectionId: connection.id,
       target: "database",
       targetId: DATABASE,
       title: "Tasks",
@@ -322,23 +332,22 @@ describe("Rome's own Notion connection, end to end in Core", () => {
   });
 
   it("refuses an approved comment once the page it named has changed", async () => {
-    const { connection, cards, run } = await connectedRome();
+    const { cards, run } = await connectedRome();
     const comment = {
       operation: "comment",
-      connectionId: connection.id,
       pageId: PAGE,
       pageTitle: "Roadmap",
       comment: "Shipped.",
     };
 
-    expect((await run(NOTION_WRITE_ACTION, comment)).status).toBe("pending_approval");
+    expect((await run(WRITE, comment)).status).toBe("pending_approval");
     notion.title = "Someone else's page";
     await rome.repos.approvals.resolvePending(cards[0].approvalId, "approve", "guardian");
     await rome.approvalHandler.onApproved(cards[0].approvalId);
     expect(notion.comments).toEqual([]);
 
     notion.title = "Roadmap";
-    expect((await run(NOTION_WRITE_ACTION, comment)).status).toBe("pending_approval");
+    expect((await run(WRITE, comment)).status).toBe("pending_approval");
     await rome.repos.approvals.resolvePending(cards[1].approvalId, "approve", "guardian");
     await rome.approvalHandler.onApproved(cards[1].approvalId);
     expect(notion.comments).toEqual(["Shipped."]);

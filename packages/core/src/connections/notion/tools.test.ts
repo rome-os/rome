@@ -1,24 +1,38 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { CredentialRejected } from "../errors.js";
-import {
-  checkNotionCall,
-  createNotionActor,
-  NotionApprovalNeeded,
-  NotionPrecheckFailed,
-  NOTION_DEFAULT_VERSION,
-  notionBlockText,
-  notionCallSchema,
-  notionPageTitle,
-} from "./api.js";
-import { acting } from "../test-fixtures.js";
+import { NoAnswer } from "../service.js";
+import type { ConnectionId } from "../types.js";
+import { settled } from "../actor/talker.js";
+import { NOTION_DEFAULT_VERSION, notionBlockText, notionPageTitle } from "./api.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
-const actor = () =>
-  acting(createNotionActor({ material: { accessToken: "ntn_test" }, expiresAt: "never" }));
-const check = (input: Record<string, unknown>) => {
-  const parsed = notionCallSchema.safeParse({ method: "GET", ...input });
-  return parsed.success ? checkNotionCall(parsed.data) : { ok: false, reason: "invalid" };
+const service = oauthDescriptor("notion").service!;
+const account = { connectionId: "notion-1" as ConnectionId, profile: {} };
+const run = (tool: "call" | "write", args: Record<string, unknown>) =>
+  settled(
+    service
+      .open(account, { material: { accessToken: "ntn_test" }, expiresAt: "never" })
+      .callTool(tool, args),
+  );
+const textOf = ({ content }: Awaited<ReturnType<typeof run>>) =>
+  content.map((block) => block.text).join("");
+/** What the tool says when it fails without changing anything. */
+const refusal = async (tool: "call" | "write", args: Record<string, unknown>) => {
+  const result = await run(tool, args);
+  expect(result.isError, JSON.stringify(args)).toBe(true);
+  return textOf(result);
+};
+/** Whether `call` sends a call, or why not. */
+const check = async (args: Record<string, unknown>) => {
+  // A database's columns, for an edit that is checked against them first.
+  const fetch = rs.fn(async () => Response.json({ properties: {} }));
+  rs.stubGlobal("fetch", fetch);
+  const result = await run("call", args);
+  if (!result.isError) return "sent";
+  expect(fetch, JSON.stringify(args)).not.toHaveBeenCalled();
+  return textOf(result).startsWith("notion_approval_required: ") ? "approval" : "refused";
 };
 
 afterEach(() => {
@@ -26,35 +40,34 @@ afterEach(() => {
 });
 
 describe("Notion call allowlist", () => {
-  it("allows the listed reads and ordinary edits", () => {
-    for (const [method, path, kind] of [
-      ["POST", "/v1/search", "read"],
-      ["GET", "/v1/users", "read"],
-      ["GET", "/v1/users/me", "read"],
-      ["GET", `/v1/users/${ID}`, "read"],
-      ["GET", `/v1/pages/${DASHED}`, "read"],
-      ["GET", `/v1/pages/${ID}/properties/%3AUPp`, "read"],
-      ["GET", `/v1/blocks/${ID}`, "read"],
-      ["GET", `/v1/blocks/${ID}/children`, "read"],
-      ["GET", `/v1/databases/${ID}`, "read"],
-      ["POST", `/v1/databases/${ID}/query`, "read"],
-      ["GET", `/v1/data_sources/${ID}`, "read"],
-      ["POST", `/v1/data_sources/${ID}/query`, "read"],
-      ["GET", "/v1/comments", "read"],
-      ["POST", "/v1/pages", "edit"],
-      ["PATCH", `/v1/pages/${ID}`, "edit"],
-      ["PATCH", `/v1/blocks/${ID}/children`, "edit"],
-      ["PATCH", `/v1/blocks/${ID}`, "edit"],
+  it("allows the listed reads and ordinary edits", async () => {
+    for (const [method, path] of [
+      ["POST", "/v1/search"],
+      ["GET", "/v1/users"],
+      ["GET", "/v1/users/me"],
+      ["GET", `/v1/users/${ID}`],
+      ["GET", `/v1/pages/${DASHED}`],
+      ["GET", `/v1/pages/${ID}/properties/%3AUPp`],
+      ["GET", `/v1/blocks/${ID}`],
+      ["GET", `/v1/blocks/${ID}/children`],
+      ["GET", `/v1/databases/${ID}`],
+      ["POST", `/v1/databases/${ID}/query`],
+      ["GET", `/v1/data_sources/${ID}`],
+      ["POST", `/v1/data_sources/${ID}/query`],
+      ["GET", "/v1/comments"],
+      ["POST", "/v1/pages"],
+      ["PATCH", `/v1/pages/${ID}`],
+      ["PATCH", `/v1/blocks/${ID}/children`],
+      ["PATCH", `/v1/blocks/${ID}`],
     ] as const) {
-      expect(check({ method, path }), `${method} ${path}`).toEqual({ ok: true, kind });
+      expect(await check({ method, path }), `${method} ${path}`).toBe("sent");
     }
-    expect(check({ method: "PATCH", path: `/v1/pages/${ID}`, body: { in_trash: false } })).toEqual({
-      ok: true,
-      kind: "edit",
-    });
+    expect(
+      await check({ method: "PATCH", path: `/v1/pages/${ID}`, body: { in_trash: false } }),
+    ).toBe("sent");
   });
 
-  it("sends deletes, trash, erase and comments to the approved write", () => {
+  it("sends deletes, trash, erase and comments to the approved write", async () => {
     for (const input of [
       { method: "DELETE", path: `/v1/blocks/${ID}` },
       { method: "POST", path: "/v1/comments", body: { rich_text: [] } },
@@ -64,14 +77,11 @@ describe("Notion call allowlist", () => {
       { method: "PATCH", path: `/v1/pages/${ID}`, body: { erase_content: true } },
       { method: "PATCH", path: `/v1/blocks/${ID}`, body: { archived: true } },
     ]) {
-      expect(check(input), JSON.stringify(input)).toEqual({
-        ok: false,
-        reason: "approval_required",
-      });
+      expect(await check(input), JSON.stringify(input)).toBe("approval");
     }
   });
 
-  it("refuses other endpoints, methods, hosts, headers and query keys", () => {
+  it("refuses other endpoints, methods, hosts, headers and query keys", async () => {
     for (const input of [
       { path: "/v1/file_uploads" },
       { method: "POST", path: `/v1/pages/${ID}/move` },
@@ -92,7 +102,7 @@ describe("Notion call allowlist", () => {
       { path: `/v1/pages/${ID}`, query: { access_token: "x" } },
       { path: `/v1/pages/${ID}`, body: { a: 1 } },
     ]) {
-      expect(check(input).ok, JSON.stringify(input)).toBe(false);
+      expect(await check(input), JSON.stringify(input)).toBe("refused");
     }
   });
 });
@@ -119,7 +129,7 @@ const DATABASE = {
 
 describe("Notion databases", () => {
   const edit = (path: string, body: unknown, headers?: Record<string, string>) =>
-    actor().invoke({ operation: "call", input: { method: "PATCH", path, body, headers } });
+    run("call", { method: "PATCH", path, body, ...(headers ? { headers } : {}) });
   const answering = (...answers: unknown[]) => {
     const fetch = rs.fn();
     for (const answer of answers) fetch.mockResolvedValueOnce(Response.json(answer));
@@ -127,21 +137,24 @@ describe("Notion databases", () => {
     return fetch;
   };
 
-  it("creates and edits a database, but never moves or trashes one", () => {
+  it("creates and edits a database, but never moves or trashes one", async () => {
     const database = `/v1/databases/${ID}`;
     const source = `/v1/data_sources/${ID}`;
-    const edits = { ok: true, kind: "edit" };
-    expect(check({ method: "POST", path: "/v1/databases", body: { parent: {} } })).toEqual(edits);
+    expect(await check({ method: "POST", path: "/v1/databases", body: { parent: {} } })).toBe(
+      "sent",
+    );
     for (const path of [database, source]) {
-      expect(check({ method: "PATCH", path, body: { title: [], properties: {} } })).toEqual(edits);
-      expect(check({ method: "PATCH", path, body: { parent: {} } })).toMatchObject({
-        reason: "not_allowed",
-      });
+      expect(await check({ method: "PATCH", path, body: { title: [], properties: {} } })).toBe(
+        "sent",
+      );
+      expect(await check({ method: "PATCH", path, body: { parent: {} } })).toBe("refused");
     }
-    expect(check({ method: "PATCH", path: database, body: { in_trash: true } })).toMatchObject({
-      reason: "approval_required",
-    });
-    expect(check({ method: "PATCH", path: source, body: { in_trash: true } }).ok).toBe(false);
+    expect(await check({ method: "PATCH", path: database, body: { in_trash: true } })).toBe(
+      "approval",
+    );
+    expect(await check({ method: "PATCH", path: source, body: { in_trash: true } })).toBe(
+      "refused",
+    );
   });
 
   it("sends column changes that keep every value", async () => {
@@ -175,9 +188,13 @@ describe("Notion databases", () => {
       [{ Due: { date: {} }, Estimate: null }, 'removes the column "Estimate"'],
     ] as const) {
       const fetch = answering(DATABASE);
-      const error = await edit(`/v1/databases/${ID}`, { properties }).catch((e: unknown) => e);
-      expect(error, JSON.stringify(properties)).toBeInstanceOf(NotionApprovalNeeded);
-      expect((error as Error).message).toContain(reason);
+      const error = await refusal("call", {
+        method: "PATCH",
+        path: `/v1/databases/${ID}`,
+        body: { properties },
+      });
+      expect(error).toMatch(/^notion_approval_required: .*change_columns.*Nothing was changed\.$/);
+      expect(error).toContain(reason);
       expect(fetch).toHaveBeenCalledTimes(1);
     }
   });
@@ -186,19 +203,21 @@ describe("Notion databases", () => {
     const version = { "Notion-Version": "2025-09-03" };
     const body = { properties: { Due: { date: {} } } };
     let fetch = answering({ object: "database", data_sources: [] });
-    await expect(edit(`/v1/databases/${ID}`, body, version)).rejects.toThrow("/v1/data_sources/");
+    expect(textOf(await edit(`/v1/databases/${ID}`, body, version))).toContain("/v1/data_sources/");
     expect(fetch).toHaveBeenCalledTimes(1);
 
     fetch = rs.fn().mockResolvedValue(Response.json({ message: "no" }, { status: 404 }));
     rs.stubGlobal("fetch", fetch);
-    expect(await edit(`/v1/data_sources/${ID}`, body, version)).toMatchObject({ status: 404 });
+    expect(await edit(`/v1/data_sources/${ID}`, body, version)).toMatchObject({
+      isError: true,
+      content: [{ text: "Notion returned HTTP 404: no" }],
+    });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0][1].headers["Notion-Version"]).toBe("2025-09-03");
+    expect(fetch.mock.calls[0][1].headers.get("Notion-Version")).toBe("2025-09-03");
   });
 
   const approved = {
     operation: "change_columns",
-    connectionId: "notion-1",
     target: "data_source",
     targetId: ID,
     title: "Tasks",
@@ -206,20 +225,17 @@ describe("Notion databases", () => {
 
   it("makes the approved column changes", async () => {
     const fetch = answering(DATABASE, DATABASE);
-    await actor().invoke({
-      operation: "write",
-      input: {
-        ...approved,
-        changes: [
-          { column: "Project", type: "relation", change: "remove" },
-          { column: "Estimate", type: "rich_text", change: "convert", to: { number: {} } },
-          { column: "Priority", type: "select", change: "remove_options", options: ["Low"] },
-        ],
-      },
+    await run("write", {
+      ...approved,
+      changes: [
+        { column: "Project", type: "relation", change: "remove" },
+        { column: "Estimate", type: "rich_text", change: "convert", to: { number: {} } },
+        { column: "Priority", type: "select", change: "remove_options", options: ["Low"] },
+      ],
     });
     const [url, init] = fetch.mock.calls[1];
     expect([init.method, url.pathname]).toEqual(["PATCH", `/v1/data_sources/${ID}`]);
-    expect(init.headers["Notion-Version"]).toBe("2025-09-03");
+    expect(init.headers.get("Notion-Version")).toBe("2025-09-03");
     expect(JSON.parse(init.body)).toEqual({
       properties: {
         Project: null,
@@ -254,9 +270,7 @@ describe("Notion databases", () => {
       },
     ]) {
       const fetch = answering(DATABASE);
-      await expect(actor().invoke({ operation: "write", input })).rejects.toBeInstanceOf(
-        NotionPrecheckFailed,
-      );
+      expect(await refusal("write", input)).toMatch(/Nothing was changed\.$/);
       expect(fetch).toHaveBeenCalledTimes(1);
     }
     for (const changes of [
@@ -265,59 +279,52 @@ describe("Notion databases", () => {
       [{ ...remove, change: "convert", to: { number: {}, name: "X" } }],
     ]) {
       const fetch = answering();
-      await expect(
-        actor().invoke({ operation: "write", input: { ...approved, changes } }),
-      ).rejects.toThrow();
+      await refusal("write", { ...approved, changes });
       expect(fetch).not.toHaveBeenCalled();
     }
   });
 });
 
-describe("Notion Actor", () => {
+describe("Notion tools", () => {
   it("calls Notion with the grant, the chosen version and only allowed query keys", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({ results: [] }));
     rs.stubGlobal("fetch", fetch);
-    await actor().invoke({
-      operation: "call",
-      input: {
-        method: "GET",
-        path: `/v1/blocks/${ID}/children`,
-        query: { page_size: 10, start_cursor: "abc&access_token=evil" },
-        headers: { "Notion-Version": "2025-09-03" },
-      },
+    await run("call", {
+      method: "GET",
+      path: `/v1/blocks/${ID}/children`,
+      query: { page_size: 10, start_cursor: "abc&access_token=evil" },
+      headers: { "Notion-Version": "2025-09-03" },
     });
     const [url, init] = fetch.mock.calls[0];
     expect(url.origin).toBe("https://api.notion.com");
     expect(url.searchParams.get("start_cursor")).toBe("abc&access_token=evil");
     expect(url.searchParams.has("access_token")).toBe(false);
-    expect(init).toMatchObject({
-      method: "GET",
-      redirect: "manual",
-      headers: { Authorization: "Bearer ntn_test", "Notion-Version": "2025-09-03" },
-    });
+    expect(init).toMatchObject({ method: "GET", redirect: "manual" });
+    expect(init.headers.get("Authorization")).toBe("Bearer ntn_test");
+    expect(init.headers.get("Notion-Version")).toBe("2025-09-03");
   });
 
   it("defaults the version and refuses an approval-gated call before fetch", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({}));
     rs.stubGlobal("fetch", fetch);
-    await actor().invoke({ operation: "call", input: { method: "POST", path: "/v1/search" } });
-    expect(fetch.mock.calls[0][1].headers["Notion-Version"]).toBe(NOTION_DEFAULT_VERSION);
+    await run("call", { method: "POST", path: "/v1/search" });
+    expect(fetch.mock.calls[0][1].headers.get("Notion-Version")).toBe(NOTION_DEFAULT_VERSION);
     fetch.mockClear();
     for (const input of [
       { method: "DELETE", path: `/v1/blocks/${ID}` },
       { method: "PATCH", path: `/v1/pages/${ID}`, body: { in_trash: true } },
       { method: "POST", path: "/v1/comments", body: {} },
     ]) {
-      await expect(actor().invoke({ operation: "call", input })).rejects.toThrow();
+      await refusal("call", input);
     }
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("reports a refused token as a credential fault so Rome renews it", async () => {
     rs.stubGlobal("fetch", rs.fn().mockResolvedValue(new Response("{}", { status: 401 })));
-    await expect(
-      actor().invoke({ operation: "call", input: { method: "POST", path: "/v1/search" } }),
-    ).rejects.toBeInstanceOf(CredentialRejected);
+    await expect(run("call", { method: "POST", path: "/v1/search" })).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 
   it("trashes only the block whose text still matches the approval", async () => {
@@ -331,17 +338,17 @@ describe("Notion Actor", () => {
       .mockResolvedValueOnce(Response.json(block))
       .mockResolvedValueOnce(Response.json({ ...block, in_trash: true }));
     rs.stubGlobal("fetch", fetch);
-    const trash = { operation: "trash", connectionId: "notion-1", blockId: ID, text: "Old plan" };
-    await actor().invoke({ operation: "write", input: trash });
+    const trash = { operation: "trash", blockId: ID, text: "Old plan" };
+    await run("write", trash);
     expect(fetch.mock.calls.map(([url, init]) => [init.method, url.pathname])).toEqual([
       ["GET", `/v1/blocks/${ID}`],
       ["DELETE", `/v1/blocks/${ID}`],
     ]);
 
     fetch.mockReset().mockResolvedValueOnce(Response.json(block));
-    await expect(
-      actor().invoke({ operation: "write", input: { ...trash, text: "Another block" } }),
-    ).rejects.toThrow("changed since the approval");
+    expect(await refusal("write", { ...trash, text: "Another block" })).toContain(
+      "changed since the approval",
+    );
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -359,18 +366,15 @@ describe("Notion Actor", () => {
     rs.stubGlobal("fetch", fetch);
     const trash = {
       operation: "trash",
-      connectionId: "notion-1",
       blockId: ID,
       text: long.join(""),
     };
-    await actor().invoke({ operation: "write", input: trash });
+    await run("write", trash);
     expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "DELETE"]);
 
     // Past the most a block can hold, the change is refused before Notion is asked.
     fetch.mockClear();
-    await expect(
-      actor().invoke({ operation: "write", input: { ...trash, text: "a".repeat(200_001) } }),
-    ).rejects.toThrow();
+    await refusal("write", { ...trash, text: "a".repeat(200_001) });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -384,15 +388,11 @@ describe("Notion Actor", () => {
       .mockResolvedValueOnce(Response.json(page))
       .mockResolvedValueOnce(Response.json({ object: "comment" }));
     rs.stubGlobal("fetch", fetch);
-    await actor().invoke({
-      operation: "write",
-      input: {
-        operation: "comment",
-        connectionId: "notion-1",
-        pageId: ID,
-        pageTitle: "Roadmap",
-        comment: "Looks good",
-      },
+    await run("write", {
+      operation: "comment",
+      pageId: ID,
+      pageTitle: "Roadmap",
+      comment: "Looks good",
     });
     const [url, init] = fetch.mock.calls[1];
     expect(url.pathname).toBe("/v1/comments");
@@ -402,33 +402,62 @@ describe("Notion Actor", () => {
     });
 
     fetch.mockReset().mockResolvedValueOnce(Response.json(page));
-    await expect(
-      actor().invoke({
-        operation: "write",
-        input: {
-          operation: "comment",
-          connectionId: "notion-1",
-          pageId: ID,
-          pageTitle: "Budget",
-          comment: "Looks good",
-        },
+    expect(
+      await refusal("write", {
+        operation: "comment",
+        pageId: ID,
+        pageTitle: "Budget",
+        comment: "Looks good",
       }),
-    ).rejects.toThrow("changed since the approval");
+    ).toContain("changed since the approval");
   });
 
-  it("refuses unknown operations and write fields", async () => {
+  it("keeps a call that changed nothing apart from one whose outcome is unknown", async () => {
+    const down = Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+    const slow = new DOMException("timed out", "TimeoutError");
+    const block = { type: "paragraph", paragraph: { rich_text: [{ plain_text: "Old plan" }] } };
+    const trash = { operation: "trash", blockId: ID, text: "Old plan" };
+    const answering = (...answers: (object | Error)[]) => {
+      const fetch = rs.fn();
+      for (const answer of answers)
+        if (answer instanceof Error) fetch.mockRejectedValueOnce(answer);
+        else fetch.mockResolvedValueOnce(Response.json(answer));
+      rs.stubGlobal("fetch", fetch);
+      return fetch;
+    };
+
+    // A read, alone or before a change, leaves no doubt.
+    answering(slow);
+    expect(await refusal("call", { path: `/v1/pages/${ID}` })).toContain("did not answer");
+    let fetch = answering(slow);
+    expect(await refusal("write", trash)).toMatch(/did not answer.*Nothing was changed\.$/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    answering(block, down);
+    expect(await refusal("write", trash)).toMatch(/not sent.*Nothing was changed\.$/);
+    // An answer Rome can't read stops the change that waits on it.
+    fetch = answering({ title: [], properties: { Estimate: null } });
+    const columns = { method: "PATCH", path: `/v1/databases/${ID}`, body: { properties: {} } };
+    expect(await refusal("call", columns)).toMatch(/could not read.*Nothing was changed\.$/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fetch = answering(block, slow);
+    await expect(run("write", trash)).rejects.toBeInstanceOf(NoAnswer);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses unknown tools and write fields", async () => {
     const fetch = rs.fn();
     rs.stubGlobal("fetch", fetch);
     for (const input of [
-      { operation: "trash", connectionId: "n", blockId: "not-an-id", text: "" },
-      { operation: "reply", connectionId: "n", discussionId: ID, comment: "" },
-      { operation: "reply", connectionId: "n", discussionId: ID, comment: "x".repeat(2001) },
-      { operation: "comment", connectionId: "n", pageId: ID, pageTitle: "", comment: "x", cc: 1 },
-      { operation: "erase", connectionId: "n", pageId: ID },
+      { operation: "trash", blockId: "not-an-id", text: "" },
+      { operation: "reply", discussionId: ID, comment: "" },
+      { operation: "reply", discussionId: ID, comment: "x".repeat(2001) },
+      { operation: "comment", pageId: ID, pageTitle: "", comment: "x", cc: 1 },
+      { operation: "erase", pageId: ID },
     ]) {
-      await expect(actor().invoke({ operation: "write", input })).rejects.toThrow();
+      await refusal("write", input);
     }
-    await expect(actor().invoke({ operation: "token", input: {} })).rejects.toThrow();
+    expect(textOf(await run("token" as never, {}))).toContain("no tool");
     expect(fetch).not.toHaveBeenCalled();
   });
 });
@@ -444,5 +473,71 @@ describe("Notion text a guardian recognizes", () => {
       notionPageTitle({ properties: { Title: { type: "title", title: [{ plain_text: "A" }] } } }),
     ).toBe("A");
     expect(notionPageTitle({})).toBe("");
+  });
+});
+
+describe("the approval card of a Notion change", () => {
+  const { approval } = service.tools(account).find(({ name }) => name === "write")!.rome!;
+  const card = (args: Record<string, unknown>) => approval!.card(args, "Acme");
+
+  it("shows the exact change", () => {
+    expect(card({ operation: "trash", blockId: ID, text: "Old plan" })).toMatchObject({
+      title: "Move to Notion trash",
+      fields: [
+        { label: "Title or text", value: "Old plan" },
+        { label: "Page or block ID", value: ID },
+      ],
+    });
+    expect(
+      card({ operation: "comment", pageId: ID, pageTitle: "Roadmap", comment: "Shipped." }),
+    ).toMatchObject({
+      title: "Post a Notion comment",
+      fields: [
+        { label: "Page", value: "Roadmap" },
+        { label: "Page ID", value: ID },
+        { label: "Comment", value: "Shipped." },
+      ],
+    });
+    expect(card({ operation: "reply", discussionId: ID, comment: "Yes." })).toMatchObject({
+      title: "Reply to a Notion discussion",
+    });
+    expect(
+      card({
+        operation: "change_columns",
+        target: "database",
+        targetId: ID,
+        title: "Tasks",
+        changes: [
+          { column: "Estimate", type: "rich_text", change: "convert", to: { number: {} } },
+          { column: "Owner", type: "people", change: "remove" },
+          { column: "Priority", type: "select", change: "remove_options", options: ["Low"] },
+        ],
+      }),
+    ).toMatchObject({
+      title: "Change Notion database columns",
+      fields: [
+        { label: "Database", value: "Tasks" },
+        { label: "Database ID", value: ID },
+        {
+          label: 'Column "Estimate"',
+          value: expect.stringContaining('rich_text column to {"number":{}}'),
+        },
+        { label: 'Column "Owner"', value: expect.stringContaining("Remove this people column") },
+        { label: 'Column "Priority"', value: expect.stringContaining("Low") },
+      ],
+    });
+  });
+
+  it("says that a change it would refuse does nothing", () => {
+    const remove = { column: "Estimate", type: "number", change: "remove" };
+    expect(
+      card({
+        operation: "change_columns",
+        target: "database",
+        targetId: ID,
+        title: "Tasks",
+        changes: [remove, remove],
+      }),
+    ).toEqual({ title: "Change Notion", summary: "Invalid request; nothing will change." });
   });
 });

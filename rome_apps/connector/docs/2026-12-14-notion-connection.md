@@ -23,17 +23,18 @@ without an expiry; Rome then renews when Notion refuses the token. That
 renewal happens once per grant: a token refused again after a renewal needs
 a reconnect.
 
-Core keeps the Notion credential inside its connection Actor, not a token file.
-`core:notion_call` allows only listed calls: search, pages, blocks, databases,
+Core keeps the Notion credential, not a token file. Each connected workspace has
+two tools of its own, `call` and `write`, as actions such as `notion:call`.
+`call` allows only listed calls: search, pages, blocks, databases,
 data sources, comments and users for reading, and creating pages, changing a
 page's properties, appending or changing blocks, creating databases and
 changing a database for editing. Views, file uploads and moving pages are not
 offered. Moving a page
 or block to the trash (a delete, or `archived` / `in_trash` in a change),
 erasing a page's content and posting comments are refused there. They go
-through `core:notion_write`, which needs the guardian's approval of each exact
+through `write`, which needs the guardian's approval of each exact
 change on the approval card. Before it trashes a block or comments on a page,
-the Actor checks that the block's text or the page's title still matches what
+the tool checks that the block's text or the page's title still matches what
 the card showed.
 
 A database change that names columns is compared with the current columns first.
@@ -41,14 +42,16 @@ Adding or renaming a column, or changing settings that keep every value, goes
 through. Removing a column or one of its options, changing its type, or
 changing a relation can lose values on every page, so it needs an approved
 `change_columns` write. The card names the database and each column with its
-type and change. The Actor checks all of them, and that each option to remove
+type and change. The tool checks all of them, and that each option to remove
 still exists, before it sends anything. Someone who edits the columns in Notion
 between that check and the change is not noticed.
 
 Replies in a discussion name the discussion by its id only.
 
-One Notion workspace at a time: with two connected, calls are refused until the
-guardian keeps one.
+Settings connects one Notion workspace at a time. A tool belongs to one
+workspace, so its arguments never name one. `connector:connector_proxy` knows only
+the service, and with two workspaces connected it refuses the call and names the
+tools to use.
 
 Tests use fake credentials and provider replies. No real Notion consent or
 workspace is used.

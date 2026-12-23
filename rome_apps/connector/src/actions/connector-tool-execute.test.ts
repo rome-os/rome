@@ -106,7 +106,7 @@ describe("connector_tool_execute result mapping", () => {
     const result = await run({ toolkit: "notion", slug: "NOTION_ARCHIVE_NOTION_PAGE", args: {} });
     if (result.status !== "error") throw new Error(`got ${result.status}`);
     expect(result.error).toContain("connector_proxy");
-    expect(result.error).toContain("core:notion_write");
+    expect(result.error).toContain("notion:write");
     expect(result.error).toContain('connect_service tool with {"kind":"notion"}');
     expect(composioCalls).toEqual([]);
   });
@@ -115,7 +115,7 @@ describe("connector_tool_execute result mapping", () => {
     const result = await run({ toolkit: "linear", slug: "NOTION_ARCHIVE_NOTION_PAGE", args: {} });
     expect(result).toMatchObject({
       status: "error",
-      error: expect.stringContaining("core:notion_write"),
+      error: expect.stringContaining("notion:write"),
     });
     expect(composioCalls).toEqual([]);
   });
