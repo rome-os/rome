@@ -159,7 +159,7 @@ describe("Outlook tools", () => {
     for (const [args, reason] of [
       [{ path: "/v1.0/me/events" }, "must be /v1.0/me"],
       [{ ...ME, method: "POST" }, "Send with outlook:send"],
-      [{ ...ME, host: "evil.example.com" }, "additional properties"],
+      [{ ...ME, host: "evil.example.com" }, 'the property "host"'],
     ] as const)
       expect(errorOf(await account.call("read", args))).toContain(reason);
     expect(fetch).not.toHaveBeenCalled();
