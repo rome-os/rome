@@ -504,11 +504,15 @@ struct Composer: View {
             }
         }
         // A draft that comes back during a hold would go out unseen, or be lost
-        // to Cancel. Until it is back, any touch is a tap.
-        guard attachments?.draftSettled ?? true else { return press.begin(at: time) }
+        // to Cancel. Until it is back, a hold only stops listening.
+        let settled = attachments?.draftSettled ?? true
         press.begin(at: time) {
             if asks { Task { await askForMicrophone(voiceInput) } }
             guard voice.state == .listening else { return false }
+            guard settled else {
+                voice.stop()
+                return false
+            }
             voice.holding = true
             MicrophoneChoice.allowHaptics()
             return true
