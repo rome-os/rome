@@ -55,6 +55,12 @@ describe("Outlook tools", () => {
     }
   });
 
+  it("takes a page that is no answer of Graph's for no answer, not for an empty mailbox", async () => {
+    const account = await connect();
+    fetch.mockImplementation(async () => new Response("<html>Sign in to the network</html>"));
+    expect(errorOf(await account.call("read", ME))).toContain("did not answer");
+  });
+
   it("accepts Graph scopes with or without the resource prefix", async () => {
     const account = await connect(SCOPES.map((scope) => `https://graph.microsoft.com/${scope}`));
     expect(await account.call("read", ME)).toMatchObject({ status: "ok" });

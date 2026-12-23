@@ -121,7 +121,8 @@ const sendMessage = Effect.fnUntraced(function* (
     return toolError(
       `Outlook did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
-  // The guardian approved the address on the card, and Microsoft can rename an account.
+  // The card shows the address the account was connected with, and Microsoft can
+  // rename an account.
   if (!addresses.includes(String(mailbox.address ?? "").toLowerCase()))
     return toolError(
       `Outlook now sends from ${addresses[0]}, not from the approved ${mailbox.address ?? "account"}. ${NOTHING_SENT} Ask the guardian to reconnect Outlook in Settings → Connections, then request fresh approval.`,

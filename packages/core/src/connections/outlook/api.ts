@@ -4,7 +4,7 @@
 import { Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
-import type { NoAnswer } from "../service.js";
+import { NoAnswer } from "../service.js";
 
 // Graph ids are base64; well-known folder names (inbox, sentitems) match too.
 // An id's `+`, `/` or `=` may come percent-encoded, so it stays one path
@@ -113,6 +113,9 @@ export class Mailbox {
         return yield* Effect.fail(
           new CredentialRejected({ cause: new Error("Microsoft refused the access token.") }),
         );
+      // Text here is no answer of Graph's, and a list would read it as no mail.
+      if (status === 200 && (data === null || typeof data !== "object"))
+        return yield* Effect.fail(new NoAnswer({ cause: new Error("The answer is not JSON.") }));
       // sendMail answers 202 with an empty body.
       return {
         status,
