@@ -1,6 +1,8 @@
 // A device's report as the table keeps it. Concept:
 // docs/rome-node.md#devices-in-rome.
 
+import type { ComputerBytes } from "@rome-os/node-core";
+
 export interface DeviceOperation {
   name: string;
   access: "read" | "write";
@@ -9,6 +11,7 @@ export interface DeviceOperation {
   input?: Record<string, unknown>;
   /** Argument objects that work as they are. */
   examples?: Record<string, unknown>[];
+  bytes?: ComputerBytes;
 }
 
 export interface DeviceLabel {

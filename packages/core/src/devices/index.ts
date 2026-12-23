@@ -7,16 +7,15 @@ import { Clock, Effect, Fiber, Result } from "effect";
 import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
 import { reportOfAnswer } from "./answers.js";
-import type {
-  Device,
-  DeviceCall,
-  DeviceReport,
-  Devices,
-  DeviceTool,
-  ReportedTool,
-} from "./devices.js";
+import type { Device, DeviceCall, Devices, DeviceTool } from "./devices.js";
 import { notRun, unavailable } from "./outcomes.js";
-import { type Reported, reportsOf, storedReportOf, withoutTools } from "./reports.js";
+import {
+  type KnownReport,
+  type Reported,
+  reportsOf,
+  storedReportOf,
+  withoutTools,
+} from "./reports.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 import { type ListedDevice, type RomeNode, withRomeNode } from "./rome-node.js";
 
@@ -79,7 +78,7 @@ export function createDevices(deps: DevicesDeps): Devices {
     return all.filter(({ id }) => !removed.has(id));
   };
 
-  const keep = (report: DeviceReport) =>
+  const keep = (report: KnownReport) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
       // A row of a removed device would keep its install's synced data on.
       if (removed.has(report.device)) return;
@@ -172,7 +171,7 @@ export function createDevices(deps: DevicesDeps): Devices {
         if (wrong)
           return yield* notRun("bad_arguments", `The arguments do not fit ${call.tool}: ${wrong}.`);
 
-        return yield* node.run(call, name).pipe(
+        return yield* node.run(call, name, tool.bytes).pipe(
           Effect.catchTag("NotRun", (failure) =>
             Effect.gen(function* () {
               // Offline may also be a device that was removed elsewhere.
@@ -296,7 +295,7 @@ function toolsOf(reports: readonly Reported[]): readonly DeviceTool[] {
   for (const report of [...reports].sort((a, b) => b.at - a.at)) {
     for (const ability of report.abilities) {
       if (!ability.on) continue;
-      for (const { inputSchema, ...tool } of ability.tools) {
+      for (const { inputSchema, bytes: _bytes, ...tool } of ability.tools) {
         const same = tools.get(tool.name);
         if (same?.devices.some(({ device }) => device === report.device)) continue;
         tools.set(tool.name, {

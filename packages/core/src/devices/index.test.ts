@@ -1,6 +1,11 @@
 // The promises of Devices (devices.ts), against a real Rome Node whose Rome
 // Cloud, gateway and devices are the test's.
 
+import { createHash, randomFillSync } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Result } from "effect";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -10,6 +15,7 @@ import {
   startRomeNode,
   type TestDevice,
   type TestRomeNode,
+  WithBytes,
 } from "../test/rome-node.js";
 import type { DeviceReport, Devices } from "./devices.js";
 import { createDevices } from "./index.js";
@@ -255,9 +261,10 @@ describe("a computer, which is asked", () => {
     expect(await list()).toMatchObject([
       { online: true, abilities: [{ id: "commands_and_files", on: true }] },
     ]);
-    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
+    const all = ["exec", "fs.list", "fs.read", "fs.write", "fs.mkdir"];
+    expect(names()).toEqual(all);
     start();
-    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
+    expect(names()).toEqual(all);
     server.answer = () => ({ exitCode: 1, signal: null, stdout: "", stderr: "no" });
     expect(await call(server.id, ls, "exec")).toMatchObject({
       structuredContent: { exitCode: 1, stderr: "no" },
@@ -293,10 +300,10 @@ describe("a computer, which is asked", () => {
       ["commands_and_files", true],
       ["computer_use", false],
     ]);
-    expect(names()).toEqual(["exec"]);
+    expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
     mac.info = linux({ actions, capabilities: [window("on")] });
     await list();
-    expect(names()).toEqual(["exec", "computer.getApps", "computer.act"]);
+    expect(names()).toEqual(["exec", "fs.read", "fs.write", "computer.getApps", "computer.act"]);
     mac.answer = () => new DeviceError("request_timeout", "Input may have run.", "interrupted");
     expect(await call(mac.id, { session: "s", windowId: 1 }, "computer.act")).toMatchObject({
       _tag: "NoAnswer",
@@ -304,7 +311,7 @@ describe("a computer, which is asked", () => {
     // An older Mac app gives the same names other arguments.
     mac.info = linux({ actions, capabilities: [window("on", 5)] });
     await list();
-    expect(names()).toEqual(["exec"]);
+    expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
   });
 
   it("has no answer for a command whose answer was lost, which is sent once", async () => {
@@ -335,6 +342,113 @@ describe("a computer, which is asked", () => {
     expect(tools().map(({ name, devices }) => [name, devices.length])).toEqual([
       ["sketch.draw", 2],
     ]);
+  });
+});
+
+describe("a file of a device", () => {
+  /** Where Rome puts files in these tests, and the tests their own. */
+  let folder: string;
+  let before: string | undefined;
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "rome-test-files-"));
+    before = process.env.TMPDIR;
+    process.env.TMPDIR = folder;
+  });
+  afterEach(async () => {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  /** The file that a result names, on Rome's disk. */
+  const fileOf = (result: unknown) => {
+    const { content } = result as { content: { type: string; uri: string }[] };
+    const link = content.find(({ type }) => type === "resource_link");
+    return link && fileURLToPath(link.uri);
+  };
+  const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const mac = (more: Partial<TestDevice> = {}) =>
+    node.signIn({
+      info: {
+        actions: ["system.info", "computer.refresh"],
+        transferVersion: 1,
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 8 }],
+      },
+      ...more,
+    });
+
+  it("goes each way whole, larger than one message can be", async () => {
+    const machine = await node.signInThisMachine();
+    const bytes = randomFillSync(Buffer.alloc(40 * 1024 * 1024));
+    const copy = { bytes: bytes.byteLength, sha256: sha256(bytes) };
+    const [here, there] = [join(folder, "here.bin"), join(folder, "报告 1.bin")];
+    await writeFile(here, bytes);
+    expect(await call(machine.id, { file: here, path: there }, "fs.write")).toMatchObject({
+      structuredContent: { path: there, ...copy },
+    });
+    expect(sha256(await readFile(there))).toBe(copy.sha256);
+
+    const read = await call(machine.id, { path: there }, "fs.read");
+    expect(read).toMatchObject({
+      content: [{ type: "resource_link", name: "报告 1.bin", size: copy.bytes }],
+      structuredContent: copy,
+    });
+    const file = fileOf(read) as string;
+    expect(sha256(await readFile(file))).toBe(copy.sha256);
+  });
+
+  it("is not kept when the device cannot give or take it", async () => {
+    const machine = await node.signInThisMachine();
+    const path = join(folder, "missing", "a.txt");
+    const read = await call(machine.id, { path }, "fs.read");
+    expect(read).toMatchObject({ isError: true });
+    expect(JSON.stringify(read)).toContain("not_found");
+    const file = join(folder, "a.txt");
+    await writeFile(file, "a");
+    expect(await call(machine.id, { file, path }, "fs.write")).toMatchObject({ isError: true });
+    expect(await readdir(folder)).toEqual(["a.txt"]);
+  });
+
+  it("is not sent when Rome has none there", async () => {
+    const device = mac();
+    for (const file of ["a.txt", folder, join(folder, "a.txt")])
+      expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+        reason: "bad_arguments",
+      });
+    expect(device.received).toEqual([]);
+  });
+
+  it("may have arrived when the line is cut, and is not sent again", async () => {
+    const device = mac({ answer: () => CUT_LINE });
+    const file = join(folder, "a.txt");
+    await writeFile(file, "a");
+    expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+      _tag: "NoAnswer",
+    });
+    expect(device.received).toHaveLength(1);
+    const away = mac({ online: false });
+    report(away);
+    expect(await call(away.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+      reason: "offline",
+    });
+  });
+
+  it("is a window's picture, beside the answer's text", async () => {
+    const picture = Buffer.from("a picture");
+    const device = mac({ answer: () => new WithBytes({ windowId: 1 }, picture) });
+    const args = { session: "s", windowId: 1, screenshot: true };
+    const result = await call(device.id, args, "computer.refresh");
+    expect(result).toMatchObject({
+      content: [{ type: "text" }, { type: "resource_link", mimeType: "image/png" }],
+      structuredContent: { windowId: 1 },
+    });
+    const file = fileOf(result) as string;
+    expect(await readFile(file)).toEqual(picture);
+
+    device.answer = () => ({ windowId: 1 });
+    const plain = await call(device.id, { session: "s" }, "computer.refresh");
+    expect(fileOf(plain)).toBeUndefined();
+    expect(device.received).toHaveLength(2);
   });
 });
 
