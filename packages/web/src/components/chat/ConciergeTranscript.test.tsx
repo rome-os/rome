@@ -230,32 +230,6 @@ describe("bubble arrival styles", () => {
   });
 });
 
-describe("ConciergeTranscript waiting cards", () => {
-  it("tags a card with its message, so Needs you can tell it is in the current reply", async () => {
-    const question: ChatMessage = {
-      ...agent("a1", "t1"),
-      content: JSON.stringify([
-        {
-          type: "pending_interaction",
-          toolUseId: "q1",
-          appId: "core",
-          render: questionCardRender([{ id: "day", question: "Which day?", type: "text" }]),
-        },
-        { type: "text", content: "Pick a day above." },
-      ]),
-    };
-    const { container } = render(transcript([user("u1", "t1"), question]));
-    const card = await waitFor(() => {
-      const found = container.querySelector<HTMLElement>("[data-chat-pending-card]");
-      if (!found) throw new Error("the card has not drawn yet");
-      return found;
-    });
-    expect(card.closest<HTMLElement>("[data-chat-card-message]")?.dataset.chatCardMessage).toBe(
-      "a1",
-    );
-  });
-});
-
 describe("ConciergeTranscript typing indicator", () => {
   const dots = (container: HTMLElement) =>
     container.querySelector('[role="status"][aria-label="Typing"]');

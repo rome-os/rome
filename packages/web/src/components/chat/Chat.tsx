@@ -77,7 +77,6 @@ import { artifactLocalName } from "@/lib/artifact-name";
 import {
   buildChatView,
   buildRows,
-  currentReplyMessages,
   isAwaitingGuardian,
   isLockedByCard,
   isLastTurnFailed,
@@ -100,7 +99,6 @@ import type {
 } from "@rome/api-types/trace-segments";
 import { useStableMap } from "@/hooks/use-stable-map";
 import { HOLD_STICK_EVENT, useStickToBottom } from "@/hooks/use-stick-to-bottom";
-import { ChatPendingCardJump, ConciergeCardJump } from "@/components/chat/ChatPendingCardJump";
 import {
   CHAT_PAGE_SIZE,
   CONCIERGE_PAGE_SIZE,
@@ -1402,10 +1400,6 @@ export function Chat({
     [view, runningTurnId],
   );
   const lockedByCard = useMemo(() => isLockedByCard(view, runningTurnId), [view, runningTurnId]);
-  const currentReplyMessageIds = useMemo(
-    () => new Set(currentReplyMessages(view, runningTurnId).map((message) => message.id)),
-    [view, runningTurnId],
-  );
 
   const lastTurnFailed = useMemo(() => isLastTurnFailed(view), [view]);
   // The latest assistant text block. The live row follows it (and smooths it
@@ -3644,29 +3638,6 @@ export function Chat({
                   )}
                 />
                 <div className="pointer-events-auto relative mx-auto max-w-5xl">
-                  {/* Sits on the composer's top-right corner, clear of the
-                      centered jump to latest. */}
-                  {mainSessionId && !chain.focus && !transcriptWaits && (
-                    <div className="pointer-events-none absolute right-0 bottom-full mb-2">
-                      {concierge ? (
-                        <ConciergeCardJump
-                          scroller={scrollerEl}
-                          content={contentEl}
-                          floor={floorEl}
-                          currentReplyMessageIds={currentReplyMessageIds}
-                          messages={view.displayMessages}
-                          liveCards={liveCards}
-                        />
-                      ) : (
-                        <ChatPendingCardJump
-                          scroller={scrollerEl}
-                          content={contentEl}
-                          floor={floorEl}
-                          currentReplyMessageIds={currentReplyMessageIds}
-                        />
-                      )}
-                    </div>
-                  )}
                   {/* Pinned messages sit right above the box, where the
                       person types, so they never cover the messages. */}
                   {showPinnedTab && pinnedMessages ? (

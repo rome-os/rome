@@ -157,7 +157,7 @@ const AgentEntry = memo(function AgentEntry({
       );
     }
     if (part.type !== "text") {
-      // The message id tells the Needs you jump which reply a card belongs to.
+      // Marks the card as its own target: a press on it in a reply chain does not close the chain.
       return (
         <div key={key} data-chat-card-message={message.id} className="contents">
           {renderFlatEntries([part], {

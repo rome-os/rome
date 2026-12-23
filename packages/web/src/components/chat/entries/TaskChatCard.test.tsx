@@ -3,8 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { ChatPendingCardJump } from "../ChatPendingCardJump";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import { useTabStatus } from "@/hooks/use-tab-status";
@@ -17,7 +15,6 @@ import { questionCardRender } from "../../../../mock/fixtures/question-card";
 import type { TaskCard } from "@rome/api-types/chat";
 import { useChatSessions } from "@/hooks/use-chat-sessions";
 import { cardKey, LiveTaskCardsProvider } from "./live-task-cards";
-import { waitingTaskCardMessages } from "../waiting-task-cards";
 
 rs.mock("@/hooks/use-live-events", () => ({
   chatStatusTopic: "chat-status",
@@ -410,8 +407,7 @@ describe("TaskChatCard shown as one card or the other", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(screen.queryByText(/Task chat ·/)).toBeNull();
-    // It waits on the guardian: the Needs you jump counts it.
-    expect(document.querySelector("[data-chat-task-waiting]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   });
 
   it("shows an approval the same way", async () => {
@@ -476,9 +472,9 @@ describe("TaskChatCard shown as one card or the other", () => {
       ]),
     ];
     show(true, "ask");
-    const card = await screen.findByRole("button", { name: "Open the task chat to answer" });
-    // It is what the "Needs you" jump lands on.
-    expect(card.closest("[data-chat-task-waiting]")).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Open the task chat to answer" }),
+    ).toBeTruthy();
   });
 
   it("shows a task's connect card to connect here, its events going to the task's own card", async () => {
@@ -514,7 +510,6 @@ describe("TaskChatCard shown as one card or the other", () => {
     show(true, "ask");
     const user = userEvent.setup();
     const check = await screen.findByRole("button", { name: "I've authorized" });
-    // It is what the "Needs you" jump lands on, as a question is.
     expect(check.closest("[data-chat-task-open]")).toBeTruthy();
     // Pressed before authorizing ends: the card says why and stays for the next press.
     postStatus = 409;
@@ -533,7 +528,6 @@ describe("TaskChatCard shown as one card or the other", () => {
     // In a card like any settled one: what it asked, then that it expired.
     const line = await screen.findByText("Expired: no answer within a day");
     expect(line.closest("[data-chat-settled-card]")?.textContent).toContain("Which tone?");
-    expect(document.querySelector("[data-chat-task-waiting]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 
@@ -632,56 +626,6 @@ describe("TaskChatCard shown as one card or the other", () => {
   });
 });
 
-/** A Concierge message holding `block`, as Rome hands it out with its card. */
-function served(id: string, block: Record<string, unknown>): ChatMessage {
-  return {
-    id,
-    sessionId: "concierge",
-    role: "assistant",
-    content: JSON.stringify([{ ...block, card: cardNow() }]),
-    createdAt: "2026-11-10T12:00:00Z",
-  } as ChatMessage;
-}
-
-function TaskJumpHarness() {
-  useChatSessions("all", "all");
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const [content, setContent] = useState<HTMLDivElement | null>(null);
-  const [floor, setFloor] = useState<HTMLDivElement | null>(null);
-  const older = { type: "task_chat", chatId, title: "Started" } as const;
-  const latest = { ...older, title: "Question" };
-  return (
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <LatestTaskChatsContext.Provider value={new Map([[chatId, latest]])}>
-          <div ref={setScroller} data-testid="task-scroller">
-            <div ref={setContent}>
-              <div data-timeline-anchor="m-older">
-                <ServedBlocks blocks={[older]} newest={false} />
-              </div>
-              <div data-timeline-anchor="m-latest">
-                <ServedBlocks blocks={[latest]} />
-              </div>
-            </div>
-            <div ref={setFloor} data-testid="task-floor">
-              <ChatPendingCardJump
-                scroller={scroller}
-                content={content}
-                floor={floor}
-                currentReplyMessageIds={new Set(["unrelated-main-reply"])}
-                waitingTaskMessageIds={waitingTaskCardMessages([
-                  { ...served("m-older", older) },
-                  { ...served("m-latest", latest) },
-                ])}
-              />
-            </div>
-          </div>
-        </LatestTaskChatsContext.Provider>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-}
-
 function posts() {
   return fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
 }
@@ -707,7 +651,7 @@ describe("TaskChatCard width", () => {
       arrange();
       show(true, "ask");
       await screen.findByRole("button", { name: control });
-      const box = document.querySelector("[data-chat-task-waiting]")!.parentElement!;
+      const box = document.querySelector("[data-chat-task-open]")!.parentElement!;
       expect(box.className).toContain(BUBBLE);
       expect(box.className).not.toContain("max-w-md");
     });
@@ -745,12 +689,12 @@ describe("TaskChatCard width", () => {
 });
 
 describe("TaskChatCard", () => {
-  it("keeps older blocks compact without pending targets, tab claims or card requests", async () => {
+  it("keeps older blocks compact without answer controls, tab claims or card requests", async () => {
     show(false);
     await screen.findByText("Draft email");
     expect(screen.getByText("Task chat · Needs you")).toBeTruthy();
     expect(screen.getByRole("link").textContent).toBe("Open");
-    expect(document.querySelector("[data-chat-pending-card]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     expect(rs.mocked(useTabStatus).mock.calls).toHaveLength(0);
     expect(fetchMock.mock.calls.some(([url]) => /messages|approvals/.test(String(url)))).toBe(
       false,
@@ -758,7 +702,7 @@ describe("TaskChatCard", () => {
   });
 
   for (const kind of ["question", "approval"] as const) {
-    it(`mounts ${kind} controls and a pending target only in the newest block`, async () => {
+    it(`mounts ${kind} controls only in the newest block`, async () => {
       if (kind === "approval") {
         messages = [];
         approvals = [approval()];
@@ -779,7 +723,6 @@ describe("TaskChatCard", () => {
       expect(
         screen.getAllByRole("button", { name: kind === "question" ? "Send" : "Approve" }),
       ).toHaveLength(1);
-      expect(document.querySelectorAll("[data-chat-pending-card]")).toHaveLength(1);
       if (kind === "approval") {
         await waitFor(() =>
           expect(
@@ -793,62 +736,6 @@ describe("TaskChatCard", () => {
       ).toHaveLength(0);
     });
   }
-
-  it("jumps to an offscreen task question independently of the main Chat reply", async () => {
-    let cardTop = -200;
-    rs.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
-      const top =
-        this.dataset.testid === "task-scroller"
-          ? 0
-          : this.dataset.testid === "task-floor"
-            ? 500
-            : cardTop;
-      return new DOMRect(0, top, 400, this.dataset.testid === "task-scroller" ? 600 : 100);
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <TaskJumpHarness />
-      </QueryClientProvider>,
-    );
-    const scroller = screen.getByTestId("task-scroller");
-    const scrollTo = rs.fn(() => {
-      cardTop = 0;
-      fireEvent.scroll(scroller);
-    });
-    scroller.scrollTo = scrollTo;
-    await screen.findByText("Which tone?");
-    const pending = document.querySelector<HTMLElement>("[data-chat-pending-card]")!;
-    expect(pending.closest("[data-chat-card-message]")).toBeNull();
-    expect(document.querySelectorAll("[data-chat-pending-card]")).toHaveLength(1);
-    expect(screen.getAllByRole("link")).toHaveLength(2);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Needs you: jump to waiting card" }),
-    );
-    expect(scrollTo).toHaveBeenCalledWith({ top: -200, behavior: "instant" });
-    expect(document.activeElement).toBe(pending);
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Needs you: jump to waiting card" })).toBeNull(),
-    );
-    cardTop = -200;
-    fireEvent.scroll(scroller);
-    await screen.findByRole("button", { name: "Needs you: jump to waiting card" });
-    const handlers = rs
-      .mocked(useLiveEvents)
-      .mock.calls.filter(([, handlers]) => "session_running" in (handlers ?? {}))
-      .at(-1)?.[1];
-    act(() => {
-      handlers?.session_running.fn({ sessionId: chatId, running: true });
-    });
-    // The question was answered in the task chat itself, so its card says so.
-    messages.push(message("answer", [result], "user"));
-    await act(async () => {
-      await client.invalidateQueries({ queryKey: ["chat-sessions"] });
-    });
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Needs you: jump to waiting card" })).toBeNull(),
-    );
-    expect(document.querySelector("[data-chat-pending-card]")).toBeNull();
-  });
 
   it("shows the card its task waits on however far back it is, reading no transcript", async () => {
     messages = [
@@ -1092,7 +979,6 @@ describe("TaskChatCard", () => {
     ];
     show(true, "ask");
     expect(await screen.findByText("Closed: the task ended")).toBeTruthy();
-    expect(document.querySelector("[data-chat-task-waiting]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 

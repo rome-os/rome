@@ -28,13 +28,12 @@ describe("widget entries", () => {
     ]);
     const blocks: ChatEntry[] = parseEntries(stored);
 
-    const { container } = render(
+    render(
       <MemoryRouter>
         <ThemeProvider>{renderFlatEntries(blocks, { sessionId: "s1" })}</ThemeProvider>
       </MemoryRouter>,
     );
 
     expect(String(fetch.mock.calls[0]?.[0])).toContain("/api/apps/meals/manifest");
-    expect(container.querySelector("[data-chat-pending-card]")).toBeNull();
   });
 });

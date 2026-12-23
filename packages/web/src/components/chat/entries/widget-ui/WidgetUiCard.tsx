@@ -405,7 +405,6 @@ export function WidgetUiCard({
   }
   return (
     <div
-      tabIndex={waiting ? -1 : undefined}
       // A card that waits for an answer is a small form and keeps the narrow
       // width. A card that only shows content (a comparison, a report, steps)
       // reads as wide as a text bubble.
@@ -416,7 +415,6 @@ export function WidgetUiCard({
       data-widget-width={waits ? "narrow" : "wide"}
       aria-busy={busy}
       data-widget-app={appId}
-      data-chat-pending-card={waiting && !locked ? "" : undefined}
     >
       {surface ? (
         <WidgetLockedContext.Provider value={locked}>

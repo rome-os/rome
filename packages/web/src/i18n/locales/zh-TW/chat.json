@@ -321,8 +321,6 @@
   "timeline": {
     "label": "提問時間線"
   },
-  "jumpToWaitingCard": "待你處理：跳轉到待處理卡片",
-  "waitingCard": "待你處理",
   "jumpToLatest": "回到最新訊息",
   "roles": {
     "agent": "Rome"
