@@ -54,6 +54,20 @@ import Testing
         #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, quotaExhausted: true), showsUsage: true).count == 2)
     }
 
+    @Test func aChatGPTAPIKeyShowsNoUsage() {
+        let key = Provider(loggedIn: true, usage: Self.usage, authMode: "apikey")
+        #expect(AIUsageBar.of(key, showsUsage: true).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMode: "chatgpt"), showsUsage: true).count == 2)
+        #expect(AIModelSummary.of(status(codex: key, default: .openai), showsUsage: true, credits: nil) == .ready(.openai, usage: nil))
+        // It can still be logged out of.
+        #expect(AIAccountLine.of(key).action == .logOut)
+    }
+
+    @Test func aResetTimeWithAnOffsetReads() {
+        // Claude's own format, which the server passes on.
+        #expect(bars(.init(sevenDay: .init(usedPercent: 20, resetsAt: "2099-05-20T02:50:01.145293+00:00"))).first?.resetsIn != nil)
+    }
+
     @Test func aBarComparesItsUsageWithTheTimePassed() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         // Half of the 7 days have passed.

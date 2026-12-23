@@ -3,6 +3,7 @@ package cc.romeos.mobile.settings
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.AiToolsStatus
 import cc.romeos.mobile.net.ROME_CREDITS
+import cc.romeos.mobile.net.instantOf
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.roundToInt
@@ -58,10 +59,10 @@ data class AiUsageBar(val window: Window, val usedPercent: Double, val elapsedPe
          */
         fun of(provider: AiToolsStatus.Provider?, showsUsage: Boolean, now: Instant): List<AiUsageBar> {
             val usage = provider?.usage ?: return emptyList()
-            if (!showsUsage || provider.loggedIn != true || provider.needsReauth == true || provider.usesApiKey || usage.error != null) return emptyList()
+            if (!showsUsage || provider.loggedIn != true || provider.needsReauth == true || !provider.hasWindows || usage.error != null) return emptyList()
             return listOf(Window.FiveHour to usage.fiveHour, Window.SevenDay to usage.sevenDay).mapNotNull { (window, read) ->
                 val used = read?.usedPercent ?: return@mapNotNull null
-                val left = read.resetsAt?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { Duration.between(now, it) }
+                val left = instantOf(read.resetsAt)?.let { Duration.between(now, it) }
                 AiUsageBar(
                     window = window,
                     usedPercent = used.coerceIn(0.0, 100.0),
@@ -136,7 +137,7 @@ sealed interface AiSummary {
                 account.needsReauth == true -> NeedsLogin(provider, expired = true)
                 account.loggedIn == false -> NeedsLogin(provider, expired = false)
                 account.quotaExhausted == true -> Paused(provider, account.quotaExhaustedUntil)
-                else -> Ready(provider, if (showsUsage && !account.usesApiKey) AiUsed.of(account.usage) else null)
+                else -> Ready(provider, if (showsUsage && account.hasWindows) AiUsed.of(account.usage) else null)
             }
         }
     }

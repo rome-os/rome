@@ -76,6 +76,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ROME_CREDITS
+import cc.romeos.mobile.net.instantOf
 import cc.romeos.mobile.settings.AiAccountLine
 import cc.romeos.mobile.settings.AiDefaultDialog
 import cc.romeos.mobile.settings.AiSummary
@@ -690,7 +691,7 @@ private fun usedText(used: AiUsed): String =
 /** "Quota used up until 14:20", with the date when it is not today. */
 @Composable
 private fun quotaText(until: String?): String {
-    val date = until?.let { runCatching { Instant.parse(it) }.getOrNull() }?.takeIf { it.isAfter(Instant.now()) }
+    val date = instantOf(until)?.takeIf { it.isAfter(Instant.now()) }
         ?: return stringResource(R.string.ai_quota_used_up)
     val locale = LocalConfiguration.current.locales[0]
     val zone = ZoneId.systemDefault()
