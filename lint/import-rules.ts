@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { connectorRules } from "./rules/connectors.js";
 import { contextCrossings, contextEntryRules, contextRules } from "./rules/contexts.js";
 import { featureCrossings, featureRules } from "./rules/features.js";
 import { followingRules } from "./rules/following.js";
@@ -254,6 +255,7 @@ export function runCli(): number {
     ...featureRules,
     ...followingRules,
     ...kindRules,
+    ...connectorRules,
     ...contextRules,
     ...contextEntryRules,
     ...libraryRules,
