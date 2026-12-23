@@ -124,6 +124,7 @@ import {
   type WidgetUi,
 } from "@rome-os/app-runtime";
 import type { ApiDeps } from "../deps.js";
+import { onAccount } from "../../apps/actions/types.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import {
   WEBCHAT_REASONING_EFFORT_SETTING_KEY,
@@ -476,9 +477,9 @@ async function persistRoutineDraftCard(
   // routine is already live and the card is how the guardian reverses it.
   let preview: import("@rome-os/app-runtime").PreviewPayload | undefined;
   try {
-    preview = await actionRegistry
-      .get(normalized.draft.actionName)
-      ?.preview?.(normalized.draft.args);
+    const { actionName, account, args } = normalized.draft;
+    const action = actionRegistry.get(actionName);
+    preview = action && (await onAccount(action, account).preview?.(args));
   } catch (err) {
     log.warn("routine card preview failed; showing the card without it", {
       sessionId,

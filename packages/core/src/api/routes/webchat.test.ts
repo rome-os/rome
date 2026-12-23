@@ -1,3 +1,4 @@
+import { type Action, withAccounts } from "../../apps/actions/types.js";
 import { getProjectsRoot } from "../../paths.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
@@ -7367,6 +7368,25 @@ describe("Webchat API", () => {
           draft: { name: "Feedback triage" },
         });
         expect(cards[0].routineId).toBeUndefined();
+      });
+
+      it("previews a service's tool on the account the draft names", async () => {
+        const action = withAccounts(
+          {
+            config: { name: "bank:send" } as Action["config"],
+            execute: async () => ({ status: "ok" }),
+          },
+          (account) => ({
+            config: { name: "bank:send" } as Action["config"],
+            execute: async () => ({ status: "ok" }),
+            preview: () => ({ kind: "generic", title: `Send from ${account}`, summary: "" }),
+          }),
+        );
+        rs.spyOn(deps.actionRegistry, "get").mockReturnValue(action);
+        const [card] = await runTurn(
+          proposeEvents({ ...routineInput, actionName: "bank:send", account: "ann" }, "delivered"),
+        );
+        expect(card.draft).toMatchObject({ preview: { title: "Send from ann" } });
       });
 
       it("writes an activated card keyed by its tool call", async () => {

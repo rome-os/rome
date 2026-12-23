@@ -687,6 +687,7 @@ authoritative reference):
 | `trigger.date` | `"YYYY-MM-DD"` | one-off | Mutually exclusive with `rrule`. Omit both to fire once at the next `localTime`; the routine stores that date. |
 | `trigger.eventName` | string | event-bus | Watchable event type — find it with `system:search_event_catalog`, which also returns each type's `payloadSchema` (JSON Schema for the fields a `trigger.filter` dot-path can match). |
 | `actionName` | string | yes | Canonical `<app-id>:<local-name>` action id to invoke at trigger time. |
+| `account` | string | no | The account it runs on, when `actionName` is a connected service's tool such as `shopify:call`. With one account you may leave it out. |
 | `args` | `Record<string, unknown>` | no | A single arg object (not an array); defaults to `{}`. To fan out, create one routine per arg set. |
 | `enabled` | boolean | no | Whether the routine is live on creation (default `true`). |
 

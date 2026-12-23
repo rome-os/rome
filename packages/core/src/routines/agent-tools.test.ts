@@ -347,6 +347,26 @@ describe("changing a routine", () => {
     });
   });
 
+  it("keeps the account when the edit names the same action again, and only then", async () => {
+    const connected = "b.example";
+    deps.actionRegistry.accountFor = (_name, account) => ({ account: account ?? connected });
+    const saved = await routines.create({
+      name: "Stock",
+      trigger: { type: "manual" },
+      actionName: "shopify:call",
+      account: "a.example",
+      args: {},
+      enabled: true,
+    });
+    const accountAfter = async (edit: Record<string, unknown>) => {
+      expect(await change({ routineId: saved, ...edit })).toMatchObject({ status: "ok" });
+      return (await routines.findById(saved))?.account;
+    };
+    expect(await accountAfter({ actionName: "shopify:call", args: { id: "1" } })).toBe("a.example");
+    expect(await accountAfter({ args: { id: "2" } })).toBe("a.example");
+    expect(await accountAfter({ actionName: "bank:read" })).toBe(connected);
+  });
+
   it("refuses what a new routine could not run, and keeps the routine as it was", async () => {
     const routineId = await createSendRoutine();
 
