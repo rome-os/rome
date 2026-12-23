@@ -18,6 +18,7 @@ import * as osModule from "node:os" with { rstest: "importActual" };
 import { join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AuditStore } from "./audit.js";
+import type { DescribedAbility } from "./computer-abilities.js";
 import { createExecutor, FS_LIST_LIMIT, redactBytes } from "./executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, MAX_FRAME_BYTES, type Frame } from "./frame.js";
 import type { OutboundEnvelope } from "./protocol.js";
@@ -227,6 +228,31 @@ describe("computer actions over binary frames", () => {
       ok: true,
       result: { stdout: "\uFFFD[redacted]超大\r\n", stderr: "\uFFFD[redacted]超大\r\n" },
     });
+  });
+
+  it("describes its abilities in system.info, each tool once and only what it runs", async () => {
+    const { result } = (await executeFrame("system.info", {})).response as {
+      result: { actions: string[]; abilities: DescribedAbility[] };
+    };
+    // The helper of app windows is missing here.
+    expect(result.abilities).toMatchObject([
+      { id: "commands_and_files", title: "Commands and files", on: true },
+    ]);
+    const { tools } = result.abilities[0];
+    // Files travel by the transfer protocol, so they are no actions.
+    expect(tools.filter(({ bytes }) => !bytes).map(({ name }) => name)).toEqual(
+      result.actions.filter((action) => action !== "system.info"),
+    );
+    expect(tools.flatMap(({ name, bytes }) => (bytes ? [[name, bytes]] : []))).toEqual([
+      ["fs.read", { by: "copy", direction: "pull", path: "path" }],
+      ["fs.write", { by: "copy", direction: "push", file: "file", path: "path" }],
+    ]);
+    for (const tool of tools)
+      expect(tool).toMatchObject({
+        description: expect.stringMatching(/./),
+        readOnly: expect.any(Boolean),
+        inputSchema: { type: "object" },
+      });
   });
 
   it("reports system.info, unsupported actions, and invalid arguments with empty bodies", async () => {

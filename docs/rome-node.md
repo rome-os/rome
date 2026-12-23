@@ -100,16 +100,34 @@ report. It asks when Rome starts, each time the devices are listed, behind an ag
 turn when the last list is older than five minutes, and before a call for a tool that
 the computer is not known to have on.
 
-The answer names actions only. Their descriptions and schemas are in
-[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so a
-computer needs no update. A computer whose switch is off names none, and its known
-abilities then stay, turned off. App windows are on when the `computer_use`
-capability has the state `on`. A Mac app from before version 1.1.273 gives the same
-action names other arguments, so it gets no app window tools until it is updated.
+The answer describes the computer's abilities under `abilities`, each with its state
+and its tools, and `Devices` takes them as they are. A later version can therefore
+bring a new tool without a change to Rome. An ability that the answer leaves out
+stays as last known, turned off, and a computer whose switch is off leaves out all.
 
-The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
-`fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents
-use the `rome-node` command. The chat's device folders, and the state and start of
+Older versions give only the names of their actions. For those Rome uses its own copy
+of the descriptions,
+[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so they
+need no update. App windows are on when the `computer_use` capability has the state
+`on`. A Mac app from before version 1.1.273 gives the same action names other
+arguments, so it gets no app window tools until it is updated.
+
+Bytes never pass through a call's arguments or an answer's text. They are files on
+Rome's disk, and the description of a tool says how they travel:
+
+- `fs.read` and `fs.write` copy one file of any size, as `rome-node cp` does, with
+  the same checks of size and SHA-256. No computer names them as actions: an older one has them
+  when `system.info` reports `transferVersion: 1`.
+- `computer.refresh` and `computer.act` go as binary frames, and the PNG that
+  `screenshot: true` asks for is the answer's body.
+
+A file that comes back is in a new folder under the system's temporary folder, which
+only Rome's user can open. The result names it in a `resource_link` block, and agents
+get its path in `files`. Rome does not delete it. A copy has no time limit while bytes
+move, but an app stops waiting for it after an hour. One that loses the computer has an unknown outcome, because the file can be in
+place before the last message is lost.
+
+The chat's device folders, and the state and start of
 the service in Settings, use the client of Rome Node beside `Devices`.
 
 ## Device status in Settings
@@ -797,7 +815,7 @@ connection, and both persist across restarts.
   active app sessions, signals active remote command process groups, and switches the
   connection to a limited one. That connection is built without the executor, so no
   program, file or window control code is reachable from it. It answers `system.info` with
-  `computerUse: false` and an empty `actions` list. Every other request gets the error
+  `computerUse: false` and empty `actions` and `abilities` lists. Every other request gets the error
   `computer_use_off` as a normal reply, so a caller does not wait for a timeout.
   Binary requests get an error frame, and `system.info` leaves out `transferVersion`, so
   `rome-node cp` stops early. These refusals are not written to the audit log, because

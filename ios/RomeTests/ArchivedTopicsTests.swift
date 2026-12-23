@@ -242,13 +242,13 @@ import Testing
         #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true).items == [.settings, .pin])
     }
 
-    /// As on the web, a row's menu offers Rename only where the chat's name
-    /// is its owner's to change.
+    /// As on the web, a row's menu has no Settings, and offers Rename only
+    /// where the chat's name is its owner's to change.
     @Test func aRowsMenuOffersRenameWhereTheNameCanChange() {
-        #expect(TopicHeaderMenu(blank: false, archived: false, row: true).items == [.settings, .pin, .rename, .archive, .delete])
+        #expect(TopicHeaderMenu(blank: false, archived: false, row: true).items == [.pin, .rename, .archive, .delete])
         #expect(!TopicHeaderMenu(blank: false, archived: true, row: true).has(.rename))
-        #expect(!TopicHeaderMenu(blank: false, archived: false, appMain: true, row: true).has(.rename))
-        #expect(!TopicHeaderMenu(blank: false, archived: false, onConnection: true, row: true).has(.rename))
+        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true, row: true).items == [.pin])
+        #expect(TopicHeaderMenu(blank: false, archived: false, onConnection: true, row: true).items == [.pin])
     }
 
     /// The server marks an app's main chat, whose menus then offer no

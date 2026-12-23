@@ -48,6 +48,7 @@ import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount, setupsRoutes } from "./setups.js";
 import { ApprovalsRepository } from "../../apps/repositories/approvals.js";
 import { connectionsRoutes } from "./connections.js";
+import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 const SAME_ORIGIN = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
 
@@ -715,15 +716,19 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     openDbs.push(close);
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     registry.register(
-      makeOAuthProviderDescriptor("github", {
-        beginRedirect: fakes.beginRedirect ?? (async () => AUTHORIZE_URL),
-        redeem:
-          fakes.redeem ??
-          (async (handoff) => ({
-            credential: { material: { accessToken: `tok-${handoff}` }, expiresAt: "never" },
-            profile: { login: "octocat" },
-          })),
-      }),
+      makeOAuthProviderDescriptor(
+        "github",
+        {
+          beginRedirect: fakes.beginRedirect ?? (async () => AUTHORIZE_URL),
+          redeem:
+            fakes.redeem ??
+            (async (handoff) => ({
+              credential: { material: { accessToken: `tok-${handoff}` }, expiresAt: "never" },
+              profile: { login: "octocat" },
+            })),
+        },
+        NO_POSTED_EVENTS,
+      ),
     );
     const manager = new SetupManager({
       registry,
@@ -1129,7 +1134,7 @@ describe("POST /connections/:idOrKind/start", () => {
 
     it("starts GitHub through the setup, which a client follows by its cid", async () => {
       const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("github", brokered));
+      registry.register(makeOAuthProviderDescriptor("github", brokered, NO_POSTED_EVENTS));
       const { res, json } = await startAt(app, "github");
       expect(res.status).toBe(200);
       expect(json.cid).toBeTruthy();
@@ -1146,10 +1151,14 @@ describe("POST /connections/:idOrKind/start", () => {
     it("keeps GitHub's setup checks, such as the GitHub App being connected", async () => {
       const { app, registry } = harness();
       registry.register(
-        makeOAuthProviderDescriptor("github", {
-          ...brokered,
-          blockedBy: () => "GitHub App is connected.",
-        }),
+        makeOAuthProviderDescriptor(
+          "github",
+          {
+            ...brokered,
+            blockedBy: () => "GitHub App is connected.",
+          },
+          NO_POSTED_EVENTS,
+        ),
       );
       const { json } = await startAt(app, "github");
       await rs.waitFor(async () => {

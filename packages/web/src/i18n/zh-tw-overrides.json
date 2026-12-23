@@ -632,8 +632,8 @@
     "zhTW": "在「設定 › 裝置」裡管理電腦"
   },
   "settings:deviceConnect.onDevice": {
-    "zhCN": "请在{{device}}上连接 {{title}}：打开那台设备上的 Rome App，在“设置 › 连接”里打开它。然后回到聊天，告诉 Agent 已连接。",
-    "zhTW": "請在{{device}}上連線 {{title}}：開啟那臺裝置上的 Rome App，在「設定 › 連線」裡開啟它。然後回到聊天，告訴 Agent 已連線。"
+    "zhCN": "请在{{device}}上打开 Rome，允许它使用 {{title}}。然后回到聊天，告诉 Agent 已连接。",
+    "zhTW": "請在{{device}}上開啟 Rome，允許它使用 {{title}}。然後回到聊天，告訴 Agent 已連線。"
   },
   "settings:devices.connection.stopped": {
     "zhCN": "空闲",

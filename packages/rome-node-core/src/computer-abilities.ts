@@ -3,8 +3,20 @@
 // computer-use/host.ts.
 
 import { SESSION_API } from "./computer-use/protocol.js";
+import { TRANSFER_VERSION } from "./transfer.js";
 
-/** One action of a computer, as a tool. */
+/** How the bytes of a tool travel. They are a file on the caller's disk, never
+ *  part of the arguments or of the answer's text. */
+export type ComputerBytes =
+  /** One file, copied as `rome-node cp` does, any size. `file` and `path` name
+   *  the arguments that hold the caller's path and the computer's. */
+  | { by: "copy"; direction: "push"; file: string; path: string }
+  | { by: "copy"; direction: "pull"; path: string }
+  /** The answer comes as a binary frame, and its body, if any, is of `type`. */
+  | { by: "frame"; type: string };
+
+/** One action of a computer, as a tool. A tool whose bytes are copied is no action:
+ *  a computer has it when it has file transfers. */
 export interface ComputerTool {
   /** The action's name, unique on a computer. */
   name: string;
@@ -13,6 +25,8 @@ export interface ComputerTool {
   readOnly: boolean;
   /** The JSON schema of its arguments. */
   inputSchema: object;
+  /** Absent for a tool that takes and answers text only. */
+  bytes?: ComputerBytes;
 }
 
 /** What one switch on the computer turns on. */
@@ -39,6 +53,11 @@ const input = (properties: Record<string, object>, required: string[] = []) => (
   required,
   additionalProperties: false,
 });
+
+const FILE_PATH = "The file's full path on the computer; ~ is not expanded.";
+/** From the root or a drive. A copy would start any other path where the computer's
+ *  program was started, which no caller knows. */
+const fullPath = { ...text, pattern: "^([/\\\\]|[A-Za-z]:[/\\\\])" };
 
 const commandsAndFiles: ComputerAbility = {
   id: "commands_and_files",
@@ -87,6 +106,32 @@ const commandsAndFiles: ComputerAbility = {
       }),
     },
     {
+      name: "fs.read",
+      description:
+        "Copies one file of the computer, of any size, to Rome's disk and answers with the path of the copy there. Read the copy like any file on Rome's disk. For a folder, call fs.list.",
+      readOnly: true,
+      inputSchema: input({ path: { ...fullPath, description: FILE_PATH } }, ["path"]),
+      bytes: { by: "copy", direction: "pull", path: "path" },
+    },
+    {
+      name: "fs.write",
+      description:
+        "Copies one file on Rome's disk, of any size, to the computer. The folder it goes to must exist. A file there is replaced only once the whole copy arrived.",
+      readOnly: false,
+      inputSchema: input(
+        {
+          file: {
+            ...text,
+            format: "file",
+            description: "The full path of the file on Rome's disk.",
+          },
+          path: { ...fullPath, description: `${FILE_PATH} It ends with the file's name.` },
+        },
+        ["file", "path"],
+      ),
+      bytes: { by: "copy", direction: "push", file: "file", path: "path" },
+    },
+    {
       name: "fs.mkdir",
       description: "Creates one folder on the computer and answers with its real path.",
       readOnly: false,
@@ -112,6 +157,12 @@ const element = {
   type: "integer",
   description: "An element's number in the latest tree of that window.",
 };
+
+const screenshot = {
+  type: "boolean",
+  description: "Also takes a picture of the window, a PNG file on Rome's disk.",
+};
+const png: ComputerBytes = { by: "frame", type: "image/png" };
 
 const appWindows: ComputerAbility = {
   id: "computer_use",
@@ -178,9 +229,11 @@ const appWindows: ComputerAbility = {
           windowId,
           element: { ...element, description: "Reads only below this element. Needs windowId." },
           full: { type: "boolean", description: "The whole tree instead of changes." },
+          screenshot: { ...screenshot, description: `${screenshot.description} Needs windowId.` },
         },
         ["session"],
       ),
+      bytes: png,
     },
     {
       name: "computer.act",
@@ -221,9 +274,11 @@ const appWindows: ComputerAbility = {
             maxItems: 32,
             items: { type: "object", properties: { type: { type: "string" } }, required: ["type"] },
           },
+          screenshot,
         },
         ["session", "windowId"],
       ),
+      bytes: png,
     },
     {
       name: "computer.unbind",
@@ -234,6 +289,36 @@ const appWindows: ComputerAbility = {
   ],
 };
 
-/** Every ability a computer can have. Which of the tools one has depends on its
- *  version and system: `system.info` lists the actions by name. */
+/** Every ability a computer can have, as this version knows them. Which of the
+ *  tools one has depends on its version and system: see {@link abilitiesOf}. */
 export const COMPUTER_ABILITIES: readonly ComputerAbility[] = [commandsAndFiles, appWindows];
+
+/** An ability as `system.info` describes it under `abilities`. A caller relies on
+ *  this shape for computers of later versions, so fields are only added. */
+export interface DescribedAbility extends Omit<ComputerAbility, "sessionApi"> {
+  /** It is switched on, and the computer's system allows it. */
+  on: boolean;
+}
+
+/** The abilities of a computer whose `system.info` says this, each with those of
+ *  its tools that it has. */
+export function abilitiesOf({
+  actions,
+  transferVersion,
+  capabilities,
+}: {
+  actions: readonly string[];
+  /** Absent for a computer without file transfers. */
+  transferVersion?: number;
+  capabilities: readonly { id: string; state: string; sessionApi?: number }[];
+}): DescribedAbility[] {
+  return COMPUTER_ABILITIES.flatMap(({ tools, sessionApi, ...ability }) => {
+    const capability = capabilities.find(({ id }) => id === ability.id);
+    if (sessionApi !== capability?.sessionApi) return [];
+    const having = tools.filter(({ name, bytes }) =>
+      bytes?.by === "copy" ? transferVersion === TRANSFER_VERSION : actions.includes(name),
+    );
+    if (having.length === 0) return [];
+    return [{ ...ability, on: !capability || capability.state === "on", tools: having }];
+  });
+}

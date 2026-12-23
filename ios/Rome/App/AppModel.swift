@@ -217,6 +217,8 @@ final class Workspace {
     let voiceConversation: VoiceConversationController
     /// The guardian's AI accounts and default model.
     let aiModel: AIModelStore
+    /// What a chat's model menu offers.
+    let modelOptions: ModelOptionsStore
     /// The voice and speed a voice conversation speaks with, as Settings'
     /// Voice row and page show them.
     let conversationVoice: ConversationVoiceModel
@@ -238,6 +240,7 @@ final class Workspace {
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
         voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
+        modelOptions = ModelOptionsStore(backend: backend)
         conversationVoice = ConversationVoiceModel(backend: backend)
         release = InstanceRelease(backend: backend, host: host, defaults: defaults)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
@@ -684,6 +687,8 @@ final class Workspace {
                 // The instance may have restarted on another release.
                 self.release.expire()
                 Task { try? await self.release.refresh() }
+                // An updated one may list its models now.
+                Task { await self.modelOptions.refresh() }
             default: break
             }
         }
