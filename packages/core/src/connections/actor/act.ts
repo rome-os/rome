@@ -6,10 +6,13 @@ import { settled } from "./talker.js";
 /** `actor` as its callers use it. `guard` runs each call to the platform and
  *  sees what it fails with. */
 export function actOf(actor: Actor, guard: <A>(call: () => Promise<A>) => Promise<A>): Act {
-  const { pull } = actor;
+  const { pull, callTool } = actor;
   return {
     operations: () => actor.operations(),
     invoke: (call) => guard(() => settled(actor.invoke(call))),
+    ...(callTool
+      ? { callTool: (...call) => guard(() => settled(callTool.apply(actor, call))) }
+      : {}),
     ...(pull
       ? {
           pull: {

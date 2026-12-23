@@ -23,7 +23,8 @@ import { z } from "zod";
 import { createGithubActor } from "../github/api.js";
 import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
-import { createShopifyActor } from "../shopify/api.js";
+import type { ConnectorTool } from "../connectors/tool.js";
+import { createShopifyActor, SHOPIFY_TOOLS } from "../shopify/api.js";
 import { hasScope } from "../outlook/actions.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
@@ -261,6 +262,11 @@ const CORE_ONLY_ACTORS: Record<
   shopify: createShopifyActor,
 };
 
+/** The providers whose accounts are connectors, and the tools each account has. */
+const TOOLS: Partial<Record<OAuthProvider, readonly ConnectorTool[]>> = {
+  shopify: SHOPIFY_TOOLS,
+};
+
 /** The providers whose Actor can pull. */
 const PULLS: Partial<
   Record<OAuthProvider, NonNullable<ConnectionDescriptor["capabilities"]["actor"]>["pulls"]>
@@ -433,7 +439,11 @@ export function makeOAuthProviderDescriptor(
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     capabilities: {
-      actor: { build: CORE_ONLY_ACTORS[provider], pulls: PULLS[provider] },
+      actor: {
+        build: CORE_ONLY_ACTORS[provider],
+        pulls: PULLS[provider],
+        tools: TOOLS[provider],
+      },
     },
   };
 }

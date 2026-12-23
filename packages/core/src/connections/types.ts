@@ -27,6 +27,7 @@ import type {
   NotTakenBack,
   RenewalUnavailable,
 } from "./errors.js";
+import type { ConnectorTool, ToolResult } from "./connectors/tool.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
 import type { Pull, Puller } from "./pull.js";
@@ -237,6 +238,12 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Runs one of the account's tools (connectors/tool.ts), the one its kind names. */
+  readonly callTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    account: ProfileRecord,
+  ) => Promise<ToolResult>;
   /** Present when the kind can list what the account holds and read it by id. */
   readonly pull?: Pull;
 }
@@ -502,6 +509,14 @@ export interface Actor {
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
   invoke(call: OperationCall): Effect.Effect<OperationResult, Error>;
+  /** Runs one of the tools the kind declares (`actor.tools`). Fails with
+   *  `CredentialRejected` when the service refused the credential, so the call
+   *  did not run. Any other failure leaves its outcome unknown. */
+  callTool?(
+    name: string,
+    args: Record<string, unknown>,
+    account: ProfileRecord,
+  ): Effect.Effect<ToolResult, Error>;
   readonly pull?: Puller;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
@@ -682,6 +697,9 @@ export interface ConnectionDescriptor {
       promptContext?: boolean;
     };
     actor: {
+      /** The account's tools, answered also while the account is broken. An
+       *  account whose kind declares them is a connector (connectors/). */
+      tools?: readonly ConnectorTool[];
       /** Static discovery contract for App SDK operations. Required when any
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];

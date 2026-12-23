@@ -308,6 +308,8 @@ import {
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { callConnectionTool, registerConnectionTools } from "./connections/tool.js";
+import { Connectors, registerAccountToolCall } from "./connections/connectors/connectors.js";
+import { ConnectorNames } from "./connections/connectors/names.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
   createMailWatch,
@@ -865,11 +867,13 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
+  let connectionsChanged = async () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
     onEvent: (tx, event) => {
       const { connection } = event;
+      setImmediate(() => void connectionsChanged());
       if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
         if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
           queueMicrotask(() => mailCollectionChanged());
@@ -1236,6 +1240,14 @@ async function main() {
     source: config.actionWorkerMaxProcesses === undefined ? "memory" : "env",
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
+  const connectors = new Connectors({
+    registry: connectionRegistry,
+    actions: actionRegistry,
+    names: new ConnectorNames(db, (prefix) => isResolvedApp(appCatalog.get(prefix))),
+    claimApproval: (id, action, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, action, argsHash),
+  });
+  registerAccountToolCall(actionRegistry, (input) => connectors.callOf(input));
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -1248,7 +1260,9 @@ async function main() {
       // Coordination roots run in main only when the lockfile marks their app
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
-      mainActions: agentToolNames,
+      mainActions: {
+        has: (name) => agentToolNames.has(name) || connectors.actionNames.has(name),
+      },
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
@@ -1833,6 +1847,7 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
+        connectorOf: (name) => connectors.ofAction(name),
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
@@ -1876,7 +1891,8 @@ async function main() {
             agentName === "concierge" ||
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
-                connections: () => registryServices(connectionRegistry),
+                connections: () =>
+                  registryServices(connectionRegistry, (id) => connectors.of(id)?.prefix),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
                     ? concierge.following.connectedServices?.()
@@ -3224,6 +3240,8 @@ async function main() {
   // A grant from before grants named their account learns it now, so the next
   // connect of that account is refused.
   await recordGrantAccounts(connectionRegistry);
+  connectionsChanged = () => connectors.sync();
+  await connectors.sync();
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.
@@ -3366,7 +3384,7 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...connectionToolWorkerCalls(actionRegistry),
+      ...connectionToolWorkerCalls(actionRegistry, connectors),
       ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({

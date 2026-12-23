@@ -136,20 +136,20 @@ export function createAction(
     config,
     schema: inputSchema,
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
-      // Core holds the store's token, knows which store it opens, and checks the
-      // call. Its connectionId is no part of what this action returns.
+      // Core holds the store's token, knows which store it opens, and checks the call.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
-        const result = await deps.appContext.runAction("system:call_shopify", {
-          path,
-          method,
-          ...(host !== undefined ? { host } : {}),
-          ...(query ? { query } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(headers ? { headers } : {}),
+        return deps.appContext.runAction("system:call_account_tool", {
+          service: SHOPIFY_TOOLKIT,
+          tool: "call",
+          args: {
+            path,
+            method,
+            ...(host !== undefined ? { host } : {}),
+            ...(query ? { query } : {}),
+            ...(body !== undefined ? { body } : {}),
+            ...(headers ? { headers } : {}),
+          },
         });
-        if (result.status !== "ok") return result;
-        const { status, data, headers: replied } = result.data as ProxiedResponse;
-        return { status: "ok", data: { status, data, headers: replied } };
       }
 
       // Assemble the absolute endpoint from the relative `path` + (optional)
