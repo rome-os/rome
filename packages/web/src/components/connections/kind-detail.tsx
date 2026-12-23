@@ -233,7 +233,6 @@ function AccountRow({
 export function KindDetailPane({
   view,
   connections,
-  backLabel,
   notice,
   onClose,
   onOpen,
@@ -243,7 +242,6 @@ export function KindDetailPane({
 }: {
   view: ConnectionView;
   connections: readonly ApiConnection[];
-  backLabel: string;
   /** Shown above the detail, such as the Shopify store to finish connecting. */
   notice?: ReactNode;
   onClose: () => void;
@@ -266,7 +264,6 @@ export function KindDetailPane({
   return (
     <DetailPane
       label={card?.label ?? kind.name}
-      backLabel={backLabel}
       onClose={onClose}
       mark={<KindBadge kind={kind} />}
       status={

@@ -34,9 +34,9 @@ The [Activity page](../../packages/web/src/pages/SessionsPage.tsx) uses a title-
 
 Settings is a dialog rather than a routed page, so it opens over the page the guardian came from and closing returns there. `App` keeps rendering that page while a `/settings` address shows, which is why every link and OAuth return lands without knowing about the dialog. A fresh load has no page to return to and shows chat behind it.
 
-A menu of sections sits beside the section. A section holds its own body and carries no title or `PageNav`, because the menu names it.
+A menu of sections sits beside the section. A strip above the section holds its title and the close button, so the section carries no title or `PageNav` of its own. On a phone the strip is gone, because the menu sits right above the section and names it.
 
-What a guardian browses or manages opens as a pane in the section, with a back arrow. One short task they finish and leave, such as connecting a service or confirming a disconnect, may open a dialog on top. A dialog never opens from that dialog.
+What a guardian browses or manages opens as a pane in the section, and calls `useSettingsBack`, which puts a back button in the strip in place of the title. One short task they finish and leave, such as connecting a service or confirming a disconnect, may open a dialog on top. A dialog never opens from that dialog.
 
 ## What the slots are built from
 
