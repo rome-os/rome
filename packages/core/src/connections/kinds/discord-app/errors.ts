@@ -69,11 +69,14 @@ function wordsFor(code: string, status: number): string {
   }
 }
 
+/** This Rome's token was not taken, as `code` says. */
+export const credentialRefusal = (code: string, status: number) =>
+  new DiscordAppCredentialRefused({ code, message: wordsFor(code, status), status });
+
 /** The refusal `code` with `status`. A 401 that Discord itself gave, through
  *  the proxy (`http_401`), is about the bot, not this Rome's token. */
 export function refusal(code: string, status: number): DiscordAppRefusal {
-  const fields = { code, message: wordsFor(code, status), status };
   return (status === 401 && code !== "http_401") || code === "not_enrolled"
-    ? new DiscordAppCredentialRefused(fields)
-    : new DiscordAppRefused(fields);
+    ? credentialRefusal(code, status)
+    : new DiscordAppRefused({ code, message: wordsFor(code, status), status });
 }
