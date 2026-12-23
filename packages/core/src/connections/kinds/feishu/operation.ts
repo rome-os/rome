@@ -23,7 +23,8 @@ export interface FeishuSession {
 
 /** Asks Feishu for `endpoint` and checks the part of the answer that `schema`
  *  names. `documentRead` reads Feishu's codes as they are for a document's text.
- *  `did` says what a write did, for when a later step of the same call fails. */
+ *  `did` says what a write did and how to go on from there, for when a later step
+ *  of the same call fails. */
 export type RequestData = <S extends z.ZodType>(
   endpoint: Endpoint,
   schema: S,
@@ -75,9 +76,10 @@ const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
   provider_scope_required:
     "The Feishu app lacks a permission this needs. feishu.scopes.list tells which it has. The person adds the missing one in the Feishu developer console and publishes the app.",
   provider_resource_denied:
-    "The Feishu app may not open this item. The person shares the item with the app in Feishu.",
+    "The Feishu app may not open this. The person shares the item with the app in Feishu, or adds the app to the chat.",
   provider_not_found: "Feishu has no such item. Check the id or token.",
-  provider_response_too_large: "Feishu's answer is too large to read. Ask for less.",
+  provider_response_too_large:
+    "Feishu's answer is too large to read. Where the tool takes a range or a pageSize, ask for less.",
   provider_response_invalid:
     "Feishu's answer did not have the expected form. Calling again will not help: tell the person.",
   provider_unavailable: "Feishu could not do this. Check the arguments, or try again later.",
@@ -127,15 +129,18 @@ export function operation<S extends z.ZodType>(
             : failed("provider_response_invalid");
         if (answer.data.code !== 0)
           return yield* Effect.fail(responseError(answer.data, documentRead));
-        if (changes) changed = "One step of this call.";
         const data = schema.safeParse(answer.data.data);
-        if (!data.success) return yield* failed("provider_response_invalid");
-        if (did) changed = did(data.data);
+        if (!data.success) {
+          if (changes)
+            changed = `${changed} Feishu accepted the last step, but its answer does not read: check the result.`;
+          return yield* failed("provider_response_invalid");
+        }
+        if (changes) changed = did?.(data.data) ?? "The last step.";
         return data.data;
       });
       const failure = ({ reason, retryable }: ProviderOperationError, why = EXPLAINED[reason]) =>
         Effect.succeed(
-          toolError(changed ? `${why} Already done, so do not repeat it: ${changed}` : why, {
+          toolError(changed ? `${why} Already done: ${changed.trim()}` : why, {
             reason,
             retryable: retryable && !changed,
           }),

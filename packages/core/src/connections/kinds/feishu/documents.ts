@@ -38,7 +38,8 @@ const append = Effect.fnUntraced(function* (
   request: RequestData,
   documentId: string,
   children: ReturnType<typeof paragraphs>,
-  revisionId?: number,
+  revisionId: number | undefined,
+  next: string,
 ) {
   // Feishu accepts at most 50 children in one insertion.
   for (let offset = 0; offset < children.length; offset += 50) {
@@ -52,7 +53,7 @@ const append = Effect.fnUntraced(function* (
       revision,
       {
         did: () =>
-          `${Math.min(offset + 50, children.length)} of ${children.length} paragraphs were added to the end of document ${documentId}.`,
+          `${Math.min(offset + 50, children.length)} of ${children.length} paragraphs were added to the end of document ${documentId}. ${next}`,
       },
     );
     revisionId = result.document_revision_id;
@@ -116,14 +117,14 @@ export const documentOperations = [
   ),
   operation(
     "document.create",
-    "Create a Feishu document (Docx), empty or with plain text, one paragraph for each line. The app owns it: only people it is shared with, or who can open its folder, see it.",
+    "Create a Feishu document (Docx), empty or with plain text, one paragraph for each line, at most 100. Lines past that share the last paragraph. The app owns the document, so nobody else sees it until it is shared with them.",
     z.strictObject({
       title: z.string().min(1).max(200),
       content: content.optional(),
       folderToken: token
         .optional()
         .describe(
-          "The part of a folder's link after /drive/folder/. The app's own root when absent.",
+          "The part of a folder's link after /drive/folder/. Only a folder that the app itself created works. The app's own root when absent.",
         ),
     }),
     function* ({ title, content, folderToken }, request) {
@@ -137,11 +138,20 @@ export const documentOperations = [
             revision_id: z.number().optional(),
           }),
         }),
-        { did: ({ document }) => `Document ${document.document_id} was created, still empty.` },
+        {
+          did: ({ document }) =>
+            `Document ${document.document_id} was created, still empty. Do not create it again: add its text with feishu.document.update.`,
+        },
       );
       const id = document.document_id;
       const revisionId = blocks.length
-        ? yield* append(request, id, blocks, document.revision_id)
+        ? yield* append(
+            request,
+            id,
+            blocks,
+            document.revision_id,
+            "Do not create it again: add the rest with feishu.document.update.",
+          )
         : document.revision_id;
       return { documentId: id, title: document.title, revisionId, blockCount: blocks.length };
     },
@@ -159,7 +169,7 @@ export const documentOperations = [
   ),
   operation(
     "document.update",
-    "Add plain text to the end of a Feishu document (Docx), or replace all it holds, one paragraph for each line.",
+    "Add plain text to the end of a Feishu document (Docx), or replace all it holds, one paragraph for each line, at most 100. Lines past that share the last paragraph.",
     z.strictObject({ documentId, mode: z.enum(["append", "overwrite"]), content: content.min(1) }),
     function* ({ documentId, mode, content }, request) {
       const blocks = paragraphs(content);
@@ -174,7 +184,15 @@ export const documentOperations = [
         currentRevision = document.revision_id;
         existingChildCount = yield* countChildren(request, url, currentRevision);
       }
-      currentRevision = yield* append(request, documentId, blocks, currentRevision);
+      currentRevision = yield* append(
+        request,
+        documentId,
+        blocks,
+        currentRevision,
+        mode === "append"
+          ? "Do not add those again."
+          : "The old text is still there. Overwriting again with the whole new text removes it and what was added.",
+      );
       // Keep the original prefix until every replacement block is present at the pinned revision.
       if (existingChildCount > 0) {
         const result = yield* request(

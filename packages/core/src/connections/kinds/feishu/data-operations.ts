@@ -12,7 +12,7 @@ import {
 
 export const scopesList = operation(
   "scopes.list",
-  "List the permissions (scopes) of the connected Feishu app, each with whether it is granted, in Feishu's own numbers.",
+  "List the permissions (scopes) of the connected Feishu app. grantStatus 1 is granted, 2 is not.",
   z.strictObject({}),
   function* (_, request) {
     const { scopes } = yield* request(

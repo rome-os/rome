@@ -511,6 +511,30 @@ describe("How a Feishu call ends", () => {
     await expect(account.callTool(...create)).rejects.toBeInstanceOf(CredentialRejected);
   });
 
+  it("an overwrite that stops before the old text is gone says that it is still there", async () => {
+    const answers: unknown[] = [
+      { code: 0, data: { document: { revision_id: 4 } } },
+      { code: 0, data: { items: [{}], has_more: false } },
+      written,
+      { code: 99991663 },
+    ];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const result = await account.callTool(append[0], {
+      documentId: "D",
+      mode: "overwrite",
+      content: "x",
+    });
+    expect(textOf(result)).toMatch(/1 of 1 paragraphs were added.*The old text is still there/);
+  });
+
+  it("a later answer that does not read keeps what was already known", async () => {
+    const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
+    const answers: unknown[] = [created, { code: 0, data: {} }];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const result = await account.callTool("feishu.document.create", { title: "T", content: "x" });
+    expect(textOf(result)).toMatch(/Document NewDoc was created.*accepted the last step/);
+  });
+
   it("a write whose second step never left Rome is not to be retried as a whole", async () => {
     let calls = 0;
     const account = openFeishu(material, () =>

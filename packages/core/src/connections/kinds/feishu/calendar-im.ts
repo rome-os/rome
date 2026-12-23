@@ -72,7 +72,7 @@ const eventListItem = event
 export const calendarOperations = [
   operation(
     "calendar.events.list",
-    "List the events of a Feishu calendar.",
+    "List the events of a Feishu calendar. A time window needs startTime and endTime, and gives at most pageSize events with no next page: when hasMore is true, ask for shorter windows. To page through, start with anchorTime or nothing.",
     z
       .strictObject({
         ...list,
@@ -221,7 +221,8 @@ export const calendarOperations = [
         },
         z.object({ event: eventDetails }),
         {
-          did: ({ event }) => `Event ${event.event_id} was created, without the people to invite.`,
+          did: ({ event }) =>
+            `Event ${event.event_id} was created, but the people were not invited. Do not create it again: the person invites them in Feishu.`,
         },
       );
       const ids = input.attendeeOpenIds;

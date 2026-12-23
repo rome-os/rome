@@ -64,7 +64,7 @@ export function createFeishuRequest(
         timeout: 15_000,
         maxContentLength: MAX_RESPONSE_BYTES,
         maxRedirects: 0,
-        signal: changes && !forToken ? undefined : signal,
+        signal: changes && !forToken ? AbortSignal.timeout(15_000) : signal,
       };
     });
     http.interceptors.response.use((response) => {
@@ -116,7 +116,7 @@ export function responseError(
     return new CredentialRejected({ grant: "app" });
   }
   if (!documentRead && code !== undefined) {
-    if ([131006, 191002, 193002, 194001, 970003, 1254302, 1254304, 1310213].includes(code))
+    if ([131006, 191002, 230002, 193002, 194001, 970003, 1254302, 1254304, 1310213].includes(code))
       return new ProviderOperationError("provider_resource_denied");
     if (
       [
