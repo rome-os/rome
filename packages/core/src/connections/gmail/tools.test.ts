@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { parseConnectionRequired } from "../connection-required.js";
+import { ACCOUNT_TOOL_ACTION } from "../connectors/connectors.js";
+import { currentCallOf } from "../connectors/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const READ = "https://www.googleapis.com/auth/gmail.readonly";
@@ -142,6 +144,25 @@ describe("Gmail tools", () => {
     await connect();
     // The profile read may take 30 seconds and the upload 150.
     expect(account.connectors.callMs("gmail:send")).toBeGreaterThan(180_000);
+  });
+
+  it("keeps a saved send with the mailbox it named, never the one that is connected", async () => {
+    await connect();
+    const { registry, connectors } = account;
+    const saved = (from: string) =>
+      currentCallOf(registry, connectors, "core:gmail_send", {
+        connectionId: "c",
+        from,
+        ...message,
+      });
+    expect(saved("Guardian@Example.com")).toEqual({
+      actionName: account.action("send").name,
+      args: message,
+    });
+    expect(saved("other@example.com")).toMatchObject({
+      actionName: ACCOUNT_TOOL_ACTION,
+      args: { service: "google", account: "other@example.com" },
+    });
   });
 
   it("takes a page that is no answer of Gmail's for no answer, not for an empty mailbox", async () => {

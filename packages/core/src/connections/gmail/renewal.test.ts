@@ -65,7 +65,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
     rs.stubGlobal("fetch", fetch);
     const connectors = new Connectors({
       registry,
-      names: { all: () => new Map([[connection.id, "gmail"]]) },
+      names: { all: () => new Map([[connection.id, "gmail"]]), platformOf: () => undefined },
       claimApproval: async () => false,
       offersCard: () => true,
     });
