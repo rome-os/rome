@@ -860,8 +860,6 @@ export async function buildTestDeps(
       listFiles: async () => ({ ok: false, code: "offline" }),
       createFolder: async () => ({ ok: false, code: "offline" }),
       listDevices: async () => ({ devices: [] }),
-      renameDevice: async () => ({ ok: true }),
-      removeDevice: async () => ({ ok: true }),
       runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
       getStatus: async () => ({
         connection: "not_configured",
