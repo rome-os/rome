@@ -232,7 +232,7 @@ export class ApprovalHandler {
     // SDK-issued `toolu_*` ids and makes it queryable back to the approval row.
     const traceId = `approval:${approvalId}`;
 
-    let replaced = false;
+    let replaced: unknown;
     try {
       emit?.({
         type: "tool_use",
@@ -272,7 +272,7 @@ export class ApprovalHandler {
           .run(payload.rootActionName, payload.rootArgs, runContext)
           .catch((error) => {
             const result = replacedResult(error);
-            replaced = true;
+            replaced = error;
             return result;
           });
       });
@@ -351,10 +351,16 @@ export class ApprovalHandler {
         }
       }
 
+      if (replaced) {
+        await this.approvalsRepo.markExecutionFailed(approvalId, (replaced as Error).message);
+        return;
+      }
       await this.approvalsRepo.markExecuted(approvalId);
       log.info("approval executed successfully", { approvalId });
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      // An agent that could not be told does not hide why nothing ran.
+      const cause = replaced ?? err;
+      const errorMsg = cause instanceof Error ? cause.message : String(cause);
       log.error("approval execution failed", { approvalId, error: errorMsg });
       // Don't leak internal stack traces / DB errors / file paths to the
       // chat surface — keep the detailed error in server logs and emit a

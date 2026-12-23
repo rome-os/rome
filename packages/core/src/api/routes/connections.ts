@@ -382,7 +382,8 @@ function placeholderView(
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
   const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
-    const cap = descriptor.capabilities[kind];
+    const cap =
+      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.service : undefined);
     if (!cap) return { state: "unsupported" };
     return { state: "needs-auth", missingGrants: [descriptor.grant] };
   };

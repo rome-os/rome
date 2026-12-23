@@ -7,13 +7,14 @@ import { ACCOUNT_TOOL_ACTION, accountToolCallSchema, type Connectors } from "./c
 
 /** Each old action name, with the same call of the account's tool. `account` is
  *  the platform's own id for the account or the address it is shown by, when the
- *  old call named one. */
+ *  old call named one, and `connection` the id of the connection, when it named that. */
 export type OldCalls = Readonly<
   Record<
     string,
     (args: Record<string, unknown>) => {
       tool: string;
       account?: string;
+      connection?: string;
       args: Record<string, unknown>;
     }
   >
@@ -33,8 +34,8 @@ export function currentCallOf(
     actionName === ACCOUNT_TOOL_ACTION ? saved : renamed(registry, actionName, saved),
   );
   if (!byService.success) return null;
-  const { service, account, tool, args } = byService.data;
-  const meant = connectors.meant(service, account);
+  const { tool, args } = byService.data;
+  const meant = connectors.meant(byService.data);
   if (meant.length === 1) return { actionName: connectors.actionName(meant[0], tool), args };
   return actionName === ACCOUNT_TOOL_ACTION
     ? null

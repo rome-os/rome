@@ -66,6 +66,9 @@ export const accountToolCallSchema = z.strictObject({
   /** The account the caller means: the platform's own id for it, or the address
    *  it is shown by. Absent, the one account that is connected. */
   account: z.string().optional(),
+  /** Rome's id for the connection the caller means, as a routine saved it before
+   *  tools had their account's name. A connection made later has another. */
+  connection: z.string().optional(),
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
 });
@@ -228,11 +231,16 @@ export class Connectors implements ActionSource {
   }
 
   /** The accounts of a platform a caller may mean: the one that `account` names by
-   *  its id or its address, or every one. */
-  meant(platform: string, account?: string): Connector[] {
+   *  its id or its address, the one that `connection` reaches, or every one. */
+  meant({
+    service,
+    account,
+    connection,
+  }: Pick<AccountToolCall, "service" | "account" | "connection">): Connector[] {
     return this.accounts().filter(
       (each) =>
-        each.platform === platform &&
+        each.platform === service &&
+        (connection === undefined || each.connectionId === connection) &&
         (account === undefined ||
           each.accountId === account ||
           each.account.toLowerCase() === account.toLowerCase()),
@@ -314,14 +322,21 @@ export class Connectors implements ActionSource {
 
   /** Runs a tool of a connected account of `service`, for code that knows the
    *  service it needs and not the account's prefix. */
-  async callOf({ service, account, tool: name, args }: AccountToolCall): Promise<ActionResult> {
-    const connected = this.meant(service);
+  async callOf(call: AccountToolCall): Promise<ActionResult> {
+    const { service, account, connection, tool: name, args } = call;
+    const connected = this.meant({ service });
     if (connected.length === 0) return failure(this.#notConnected(service));
     const label = this.#labelOf(this.#kindOf(service)) ?? service;
-    const meant = this.meant(service, account);
+    const meant = this.meant(call);
+    if (meant.length === 0 && connection !== undefined)
+      return failure(
+        `The ${label} account this call was saved for is no longer connected. Save it again with the tool of the account it should use: ${connected
+          .map((each) => `${each.prefix}:${name} (${each.account})`)
+          .join(", ")}.`,
+      );
     if (meant.length === 0)
       return failure(
-        `${label} is connected to ${connected.map((each) => each.account).join(", ")}, not "${account}". Leave the account out to call the one that is connected.`,
+        `${label} is connected to ${connected.map((each) => each.account).join(", ")}, not "${account}". Leave that out to call the one that is connected.`,
       );
     if (meant.length > 1)
       return failure(
