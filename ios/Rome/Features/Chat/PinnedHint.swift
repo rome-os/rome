@@ -40,8 +40,9 @@ extension PinnedHint {
 
 /// The transcript's last row while the chat is pinned, with "Back to
 /// default", which asks first. It scrolls with the chat, and new messages
-/// land above it. A member of the Rome sees it too, in any chat they open,
-/// as on the web.
+/// land above it. A member of the Rome sees it too, as on the web. Only a task
+/// chat shows it: a Concierge chat names its model in its composer, and a chat
+/// on a connection, which has none, names no model.
 struct PinnedHintLine: View {
     let store: TranscriptStore
 

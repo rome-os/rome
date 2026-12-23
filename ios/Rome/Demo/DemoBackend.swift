@@ -391,22 +391,15 @@ final class DemoBackend: RomeBackend {
         if let settings = demoChatSettings[chatId] { return settings }
         if chatId == Self.discordChatID {
             // Kept by another member: Settings name her, and the team edits them.
-            return ChatSettings(name: "plans", workingFolders: [], memory: ChatMemory(path: "memory/chats/channel_discord_app_301.md", content: "# plans\n\n- Keep fares in USD."), canEdit: true, owner: "Ana Silva", fixedName: true)
+            return ChatSettings(name: "plans", workingFolders: [], canEdit: true, owner: "Ana Silva", fixedName: true)
         }
         if chatId == conciergeChatID {
-            return ChatSettings(name: "Main chat", workingFolders: [], memory: ChatMemory(path: "memory/chats/concierge.md", content: ""))
+            return ChatSettings(name: "Main chat", workingFolders: [])
         }
         let name = topicChats.first { $0.id == chatId }?.name ?? ""
         return ChatSettings(
             name: name,
-            workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")],
-            memory: ChatMemory(path: "memory/chats/\(chatId).md", content: """
-            # \(name)
-
-            - Check with me before booking anything. (2026-11-28)
-            - Use metric units. (2026-11-28)
-            - May book hotels under $200 a night. (2026-12-03)
-            """)
+            workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")]
         )
     }
 
@@ -1062,12 +1055,39 @@ final class DemoBackend: RomeBackend {
     }
 
     func chatSession(_ id: String) async throws -> ChatSession {
-        ChatSession(id: id, name: "", followsDefault: pinned[id] == nil, pinnedModel: pinned[id])
+        let pin = pinned[id]
+        return ChatSession(id: id, name: "", followsDefault: pin == nil, pinnedModel: pin, nextModel: pin?.model ?? Self.autoModel, autoModel: pin == nil ? nil : Self.autoModel)
     }
 
     func followDefault(sessionId: String) async throws -> ChatSession {
         try await pause(0.4)
         pinned[sessionId] = nil
+        return try await chatSession(sessionId)
+    }
+
+    private static let autoModel = "gpt-6.3-astra"
+
+    func modelOptions() async throws -> ModelOptions {
+        let signedIn = try await aiTools().defaultProvider?.signedIn
+        let option = { (id: String, name: String, common: Bool) in
+            let available = id.hasPrefix("anthropic") ? signedIn?.anthropic == true : signedIn?.openai == true || signedIn?.romeCredits == true
+            return ModelOptions.Option(id: id, name: name, common: common, available: available)
+        }
+        return ModelOptions(models: [
+            option("anthropic/claude-opus-5-6[1m]", "Opus 5.6", true),
+            option("anthropic/claude-opus-5-5[1m]", "Opus 5.5", false),
+            option("anthropic/claude-sonnet-5-6", "Sonnet 5.6", false),
+            option("anthropic/claude-haiku-5-5", "Haiku 5.5", false),
+            option("openai/gpt-6.3-astra", "GPT-6.3 Astra", true),
+            option("openai/gpt-6.2-sol", "GPT-6.2 Sol", false),
+            option("openai/gpt-6-luna", "GPT-6 Luna", false),
+        ])
+    }
+
+    func setModel(sessionId: String, _ selection: String) async throws -> ChatSession {
+        try await pause(0.4)
+        let option = try await modelOptions().models.first { $0.id == selection }
+        pinned[sessionId] = option.map { .init(by: "owner", providerId: String(selection.prefix { $0 != "/" }), selection: selection, model: $0.model, modelName: $0.name) }
         return try await chatSession(sessionId)
     }
 

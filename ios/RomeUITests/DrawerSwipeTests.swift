@@ -26,8 +26,8 @@ final class DrawerSwipeTests: XCTestCase {
     /// beside the page already. The hidden pages keep their own header
     /// buttons in the tree, so only a visible one is pressed.
     @MainActor
-    private func openDrawer(_ app: XCUIApplication) {
-        let row = self.row(app, topic)
+    private func openDrawer(_ app: XCUIApplication, showing name: String? = nil) {
+        let row = self.row(app, name ?? topic)
         if row.waitForExistence(timeout: 3), onScreen(app, row), row.isHittable { return }
         let button = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
             .first { $0.isHittable && $0.frame.width <= 60 }
@@ -139,12 +139,12 @@ final class DrawerSwipeTests: XCTestCase {
     }
 
     @MainActor
-    func testPressAndHoldOffersSettingsPinRenameArchiveAndDelete() {
+    func testPressAndHoldOffersPinRenameArchiveAndDelete() {
         let app = launch()
         openDrawer(app)
         let row = row(app, topic)
         let pin = openMenu(app, row, showing: "Pin")
-        XCTAssertTrue(app.buttons["Settings"].exists)
+        XCTAssertFalse(app.buttons["Settings"].exists, "Settings are in the chat's header only")
         XCTAssertTrue(app.buttons["Rename"].exists)
         XCTAssertTrue(app.buttons["Archive"].exists)
         XCTAssertTrue(app.buttons["Delete"].exists)
@@ -171,22 +171,32 @@ final class DrawerSwipeTests: XCTestCase {
         keep("renamed-row")
     }
 
-    /// Settings opens the chat's settings, its name filled in, and the row
-    /// shows a new name once it is saved.
+    /// The chat's header "…" opens its settings, its name filled in, and the
+    /// row shows a new name once it is saved.
     @MainActor
-    func testSettingsFromTheMenuRenamesTheChat() {
+    func testSettingsFromTheHeaderRenamesTheChat() {
         let app = launch()
         openDrawer(app)
-        let settings = openMenu(app, row(app, topic), showing: "Settings")
+        row(app, topic).tap()
+        // On an iPad the sidebar stays beside the page.
+        if app.windows.firstMatch.frame.width < 700 { waitFor("isHittable == false", row(app, topic)) }
+        // The hidden main Chat keeps its own header buttons in the tree.
+        let more = app.buttons.matching(identifier: "More").allElementsBoundByIndex.first { $0.isHittable } ?? app.buttons["More"].firstMatch
+        let settings = app.buttons["Settings"].firstMatch
+        for _ in 0..<3 {
+            more.tap()
+            if settings.waitForExistence(timeout: 10) { break }
+        }
         settings.tap()
         let field = app.textFields["Name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         waitFor("value == %@", field, topic)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Memory")).firstMatch.waitForExistence(timeout: 5))
         keep("settings-sheet")
         field.tap()
         field.typeText(" 2")
         app.buttons["Save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 15))
+        openDrawer(app, showing: "\(topic) 2")
         XCTAssertTrue(self.row(app, "\(topic) 2").waitForExistence(timeout: 15))
     }
 

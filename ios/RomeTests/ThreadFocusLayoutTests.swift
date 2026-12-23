@@ -160,10 +160,6 @@ private final class HeldAnimators {
         try await exercise(y: 440, count: 8, width: 390, interrupted: true)
     }
 
-    @Test func pinnedFooterStaysWithTheChatsList() async throws {
-        try await exercise(y: 440, count: 8, width: 390, pinned: true)
-    }
-
     /// The system scales the content of the scroll view under a zoomed cover
     /// with this transform, as while the Agent page is up. The rows are drawn
     /// smaller with it and never laid out again at a smaller width.
@@ -202,12 +198,9 @@ private final class HeldAnimators {
         #expect(sizes() == before)
     }
 
-    private func exercise(y: CGFloat, count: Int, width: CGFloat, reduced: Bool = false, agent: Bool = false, interrupted: Bool = false, longRows: Bool = false, pinned: Bool = false) async throws {
+    private func exercise(y: CGFloat, count: Int, width: CGFloat, reduced: Bool = false, agent: Bool = false, interrupted: Bool = false, longRows: Bool = false) async throws {
         let backend = FakeBackend()
         backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
-        if pinned {
-            backend.chatSessionRead = ChatSession(id: "concierge", name: "", followsDefault: false, pinnedModel: .init(by: "kept", providerId: "openai"))
-        }
         struct Fixture: Decodable {
             let messages: [ChatMessage]
             let short: ThreadPage
@@ -234,7 +227,6 @@ private final class HeldAnimators {
         let chainIDs = Set(fixture.messages.filter { $0.chatThreadId == root }.map(\.id))
         let allIDs = Set(fixture.messages.map(\.id))
         #expect(chainIDs.count == count)
-        if pinned { messages = messages.filter { $0.chatThreadId == root } }
         backend.stored = messages.filter { $0.id != missing }
         // Exact API fixtures from the disposable seeded backend: B7 and C24,
         // including the original anchor±10 flags and a real missing chain row.
@@ -246,7 +238,6 @@ private final class HeldAnimators {
         await workspace.concierge.reload()
         while workspace.concierge.hasOlder { await workspace.concierge.loadOlder() }
         let store = workspace.concierge
-        if pinned { await store.readChatSession() }
         store.focusPosition.reduceMotion = { reduced }
         let animators = HeldAnimators()
         store.focusPosition.runAnimation = { animators.all.append($0) }
@@ -265,9 +256,6 @@ private final class HeldAnimators {
         }
         let mainList = try #require(list(host.view, "transcript"))
         try await settled("the main transcript") { [mainList.contentOffset.y, mainList.contentSize.height] }
-        if pinned {
-            #expect(descendants(mainList).contains { $0.accessibilityIdentifier == "transcript.footer" }, "Require a real main footer cell before testing its visibility")
-        }
         let input = try #require(descendants(host.view).compactMap { $0 as? PastingTextView }.first)
         try await settled("the empty composer") { input.convert(input.bounds, to: nil) }
         let empty = input.convert(input.bounds, to: nil)
@@ -281,13 +269,6 @@ private final class HeldAnimators {
         try await settled("the composer", polls: 60) { input.convert(input.bounds, to: nil) }
         let inputFrame = input.convert(input.bounds, to: nil)
         let row = try #require(store.rows.first { $0.ownMessageId == target })
-        if pinned {
-            // This short fixture keeps its footer on screen. Install the
-            // test's scroll budget before revealing the actual source row.
-            mainList.contentInset.top = 1000
-            mainList.contentInset.bottom = 1000
-            mainList.layoutIfNeeded()
-        }
         store.jump(to: target)
         try await until("the jump to reach the source row") { mainList.visibleCells.contains { $0.accessibilityIdentifier == row.id } }
         try await settled("the jump's scroll") { mainList.contentOffset }
@@ -317,14 +298,6 @@ private final class HeldAnimators {
         let pressedY = try bubbleY(mainList, store: store, row: row.id)
 
         #expect(abs(pressedY - y) < 1, "The actual pointer test must start at the requested Y")
-        let footerFrame: CGRect?
-        if pinned {
-            let footer = try #require(mainList.visibleCells.first { $0.accessibilityIdentifier == "transcript.footer" })
-            let frame = footer.convert(footer.bounds, to: nil)
-            let viewport = mainList.convert(mainList.bounds, to: nil)
-            #expect(frame.minY > viewport.minY && frame.maxY < inputFrame.minY, "Require the actual main footer visibly above the composer at the tapped bubble's position")
-            footerFrame = frame
-        } else { footerFrame = nil }
         let originalOffset = mainList.contentOffset
         var release: CheckedContinuation<Void, Never>?
         backend.duringThreadFetch = { await withCheckedContinuation { release = $0 } }
@@ -345,13 +318,6 @@ private final class HeldAnimators {
         }
         func sample(_ phase: String, picture: Bool = false) throws {
             let focusList = list(host.view, "reply-chain-transcript")
-            if pinned {
-                #expect(!descendants(focusList ?? UIView()).contains { $0.accessibilityIdentifier == "transcript.footer" }, "The chain never shows the chat's pinned hint")
-                let footer = try #require(mainList.visibleCells.first { $0.accessibilityIdentifier == "transcript.footer" })
-                let actualFooter = footer.convert(footer.bounds, to: nil)
-                let expectedFooter = try #require(footerFrame)
-                #expect(abs(actualFooter.minY - expectedFooter.minY) < 0.001 && actualFooter.size == expectedFooter.size, "The chat's footer blurs in place")
-            }
             if store.threadFocus != nil {
                 #expect(!descendants(host.view).contains { $0.accessibilityIdentifier == "transcript-back-to-bottom" && $0.window != nil }, "No button during entry/focused/inverse, not only after settling")
             }
@@ -417,9 +383,6 @@ private final class HeldAnimators {
         let focus = try #require(store.threadFocus)
         let focused = try #require(list(host.view, "reply-chain-transcript"))
         #expect(focus.initial == .loading && focused.alpha == 1)
-        if pinned {
-            #expect(PinnedHint.text(store.chatSession) == "On ChatGPT")
-        }
         let backdropShown = store.focusPosition.backdrop.shown
         #expect(backdropShown && mainList.alpha == 1, "The chat stays behind the chain, blurred")
         #expect(Set(drawn(mainList).keys).isDisjoint(with: focus.transcript.rows.map(\.id)), "The chat hides its copies of the chain's rows")
@@ -455,21 +418,6 @@ private final class HeldAnimators {
         #expect(abs(hydratedY - readingY) < 1, "Hydration preserves CURRENT reading row \(readingRow): \(readingY) → \(hydratedY)")
         #expect(store.focusPosition.handoffs == 1 && !store.focusPosition.transitioning, "Hydration starts no second animation")
         #expect(Set(drawn(mainList).keys).isDisjoint(with: focus.transcript.rows.map(\.id)), "Rows the read added are hidden in the chat too")
-        if pinned {
-            for follows in [true, false] {
-                backend.chatSessionRead = ChatSession(id: "concierge", name: "", followsDefault: follows, pinnedModel: follows ? nil : .init(by: "kept", providerId: "openai"))
-                await store.readChatSession()
-                try await until("the main footer to follow the session") {
-                    mainList.visibleCells.contains { $0.accessibilityIdentifier == "transcript.footer" } != follows
-                }
-                try await settled("the focused list") { [focused.contentOffset.y, focused.contentSize.height] }
-                #expect(focused.alpha == 1)
-                #expect(abs(try bubbleY(focused, store: focus.transcript, row: readingRow) - readingY) < 1, "Changing the main footer cannot move the current focused reading anchor")
-                #expect(mainList.contentOffset == originalOffset)
-                #expect(input.convert(input.bounds, to: nil) == inputFrame)
-                #expect(store.focusPosition.handoffs == 1)
-            }
-        }
         // Return to the entry reading position before testing the inverse pin.
         focused.delegate?.scrollViewWillBeginDragging?(focused)
         focused.contentOffset.y += try bubbleY(focused, store: focus.transcript, row: row.id) - pressedY

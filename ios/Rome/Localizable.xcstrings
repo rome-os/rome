@@ -629,36 +629,6 @@
         }
       }
     },
-    "Memory" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "记忆"
-          }
-        }
-      }
-    },
-    "Nothing saved for this chat yet." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个对话还没有记下内容。"
-          }
-        }
-      }
-    },
-    "Rome follows this in this chat and its tasks. To change it, tell Rome in the chat." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rome 在这个对话和它的任务里照此行事。要修改，直接在对话里告诉 Rome。"
-          }
-        }
-      }
-    },
     "These settings can't be changed from here." : {
       "localizations" : {
         "zh-Hans" : {
@@ -10997,6 +10967,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已允许使用麦克风。请再次按住话筒说话。"
+          }
+        }
+      }
+    },
+    "Auto" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动"
+          }
+        }
+      }
+    },
+    "More models" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多模型"
+          }
+        }
+      }
+    },
+    "Model" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型"
+          }
+        }
+      }
+    },
+    "Could not change the model. Try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没能更换模型，请重试。"
           }
         }
       }

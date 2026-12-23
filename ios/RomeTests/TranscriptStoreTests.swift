@@ -625,6 +625,20 @@ final class FakeBackend: RomeBackend {
         guard let chatSessionRead else { throw APIError.notFound }
         return chatSessionRead
     }
+    /// The models picked, in the order they arrived.
+    var modelsSet: [String] = []
+    var setModelFails = false
+    var duringSetModel: (() -> Void)?
+    /// Set, a pick waits here until the test lets it go.
+    var setModelGate: (() async -> Void)?
+    func setModel(sessionId: String, _ selection: String) async throws -> ChatSession {
+        modelsSet.append(selection)
+        duringSetModel?()
+        await setModelGate?()
+        if setModelFails { throw APIError.server(status: 400, message: "Unknown model") }
+        let pin = selection == "auto" ? nil : ChatSession.PinnedModel(by: "owner", providerId: "anthropic", selection: selection)
+        return ChatSession(id: sessionId, name: "", followsDefault: pin == nil, pinnedModel: pin)
+    }
     /// Set, Back to default fails.
     var followDefaultFails = false
     func followDefault(sessionId: String) async throws -> ChatSession {
