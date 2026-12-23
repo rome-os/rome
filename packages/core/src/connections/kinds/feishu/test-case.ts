@@ -62,7 +62,6 @@ export const feishuCase: ServiceCase = {
     tool: "feishu.document.update",
     args: { documentId: "DocumentA", mode: "append", content: "x" },
   },
-  appOnly: true,
   connectWith: "settings",
   answers: () => Response.json({ code: 0, data: { document_revision_id: 3 } }),
   refusesSignIn: () => Response.json({ code: 99991663, msg: "invalid access token" }),

@@ -159,8 +159,9 @@ it("runs a Feishu write without approval", async () => {
   }
 });
 
-it("a sign-in refused after a write's first step is an unknown outcome, and breaks the connection", async () => {
-  const answers = [{ code: 0, data: { document_revision_id: 3 } }, { code: 99991663 }];
+it("a sign-in refused after a write's first step is an unknown outcome, and the next call breaks the connection", async () => {
+  const refused = { code: 99991663 };
+  const answers: unknown[] = [{ code: 0, data: { document_revision_id: 3 } }, refused, refused];
   const h = harness(() => answers.shift());
   try {
     const connection = await h.connect("cli_writer");
@@ -173,6 +174,10 @@ it("a sign-in refused after a write's first step is an unknown outcome, and brea
       input: { documentId: "Doc1", mode: "append", content },
     });
     expect(written).toMatchObject({ status: "outcome_unknown" });
+    const read = { operation, input: { documentId: "Doc1" }, identity: "app" };
+    await expect(
+      h.broker.forApp("notes").invoke({ ...read, connectionId: connection.id }),
+    ).rejects.toBeDefined();
     await expect.poll(() => connection.state()).toBe("broken");
   } finally {
     await h.registry.stopAll();

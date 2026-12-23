@@ -36,7 +36,7 @@ function paragraphs(content: string) {
 
 const append = Effect.fnUntraced(function* (
   request: RequestData,
-  url: string,
+  documentId: string,
   children: ReturnType<typeof paragraphs>,
   revisionId?: number,
 ) {
@@ -45,11 +45,15 @@ const append = Effect.fnUntraced(function* (
     const result = yield* request(
       {
         method: "POST",
-        url,
+        url: `${docs}/${documentId}/blocks/${documentId}/children`,
         data: { children: children.slice(offset, offset + 50), index: -1 },
         params: { document_revision_id: revisionId },
       },
       revision,
+      {
+        did: () =>
+          `${Math.min(offset + 50, children.length)} of ${children.length} paragraphs were added to the end of document ${documentId}.`,
+      },
     );
     revisionId = result.document_revision_id;
   }
@@ -91,13 +95,13 @@ const countChildren = Effect.fnUntraced(function* (
 export const documentOperations = [
   operation(
     "document.read",
-    "Read the plain text of one Docx document accessible to the connected bot.",
+    "Read the plain text of one Feishu document (Docx) that is shared with the connected app.",
     z.strictObject({ documentId }),
     function* ({ documentId }, request) {
       const { content } = yield* request(
         { method: "GET", url: `${docs}/${documentId}/raw_content` },
         z.object({ content: z.string() }),
-        true,
+        { documentRead: true },
       );
       if (Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES)
         return yield* failed("provider_response_too_large");
@@ -112,11 +116,15 @@ export const documentOperations = [
   ),
   operation(
     "document.create",
-    "Create a Docx document with optional plain-text paragraphs.",
+    "Create a Feishu document (Docx), empty or with plain text, one paragraph for each line. The app owns it: only people it is shared with, or who can open its folder, see it.",
     z.strictObject({
       title: z.string().min(1).max(200),
       content: content.optional(),
-      folderToken: token.optional(),
+      folderToken: token
+        .optional()
+        .describe(
+          "The part of a folder's link after /drive/folder/. The app's own root when absent.",
+        ),
     }),
     function* ({ title, content, folderToken }, request) {
       const blocks = paragraphs(content ?? "");
@@ -129,15 +137,11 @@ export const documentOperations = [
             revision_id: z.number().optional(),
           }),
         }),
+        { did: ({ document }) => `Document ${document.document_id} was created, still empty.` },
       );
       const id = document.document_id;
       const revisionId = blocks.length
-        ? yield* append(
-            request,
-            `${docs}/${id}/blocks/${id}/children`,
-            blocks,
-            document.revision_id,
-          )
+        ? yield* append(request, id, blocks, document.revision_id)
         : document.revision_id;
       return { documentId: id, title: document.title, revisionId, blockCount: blocks.length };
     },
@@ -155,7 +159,7 @@ export const documentOperations = [
   ),
   operation(
     "document.update",
-    "Append or replace plain-text paragraphs in a Docx document.",
+    "Add plain text to the end of a Feishu document (Docx), or replace all it holds, one paragraph for each line.",
     z.strictObject({ documentId, mode: z.enum(["append", "overwrite"]), content: content.min(1) }),
     function* ({ documentId, mode, content }, request) {
       const blocks = paragraphs(content);
@@ -170,7 +174,7 @@ export const documentOperations = [
         currentRevision = document.revision_id;
         existingChildCount = yield* countChildren(request, url, currentRevision);
       }
-      currentRevision = yield* append(request, url, blocks, currentRevision);
+      currentRevision = yield* append(request, documentId, blocks, currentRevision);
       // Keep the original prefix until every replacement block is present at the pinned revision.
       if (existingChildCount > 0) {
         const result = yield* request(

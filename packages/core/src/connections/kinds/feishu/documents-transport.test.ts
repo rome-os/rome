@@ -179,7 +179,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
     try {
       const request = createFeishuRequest(addressOf("feishu"), material);
       const waiting = Effect.runPromise(
-        request({ method: "POST", url: "/open-apis/docx/v1/documents" }, () => {}),
+        request({ method: "POST", url: "/open-apis/docx/v1/documents" }, () => {}, true),
         { signal: stop.signal },
       );
       const back = expect(waiting).rejects.toBeDefined();
@@ -205,7 +205,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
     try {
       const request = createFeishuRequest(addressOf("feishu"), material);
       const waiting = Effect.runPromise(
-        request({ method: "POST", url: "/open-apis/docx/v1/documents" }, () => {}),
+        request({ method: "POST", url: "/open-apis/docx/v1/documents" }, () => {}, true),
         { signal: stop.signal },
       );
       const back = expect(waiting).rejects.toBeDefined();
@@ -214,6 +214,37 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       await back;
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(h.requests).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("closing the account closes the socket of a read that Feishu takes as a POST", async () => {
+    let received!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      received = resolve;
+    });
+    let closed!: () => void;
+    const disconnected = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    const h = await fixture((request, response) => {
+      if (request.url?.includes("tenant_access_token")) {
+        json(response, { code: 0, expire: 7200, tenant_access_token: "t-synthetic-fixture" });
+        return;
+      }
+      response.on("close", closed);
+      received();
+    });
+    const actor = openFeishu(material);
+    try {
+      const rejected = expect(
+        actor.invoke("feishu.calendar.events.search", { query: "standup" }),
+      ).rejects.toThrow();
+      await ready;
+      await actor.close();
+      await rejected;
+      await disconnected;
     } finally {
       await h.close();
     }

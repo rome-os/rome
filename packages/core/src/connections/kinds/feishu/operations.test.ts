@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { Deferred, Effect } from "effect";
 import { settled } from "../../actor/talker.js";
+import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
 import { openFeishu } from "./test-fakes.js";
 import type { Endpoint } from "./transport.js";
@@ -495,7 +496,19 @@ describe("How a Feishu call ends", () => {
       isError: true,
       structuredContent: { reason: "provider_resource_denied", retryable: false },
     });
-    expect(textOf(result)).toContain("already done");
+    expect(textOf(result)).toContain("50 of 51 paragraphs were added to the end of document D.");
+  });
+
+  it("a sign-in refused after a document was created names the document, and the next call is refused", async () => {
+    const created = { code: 0, data: { document: { document_id: "NewDoc", title: "T" } } };
+    const refused = { code: 99991663 };
+    const answers: unknown[] = [created, refused, refused];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const create = ["feishu.document.create", { title: "T", content: "x" }] as const;
+    const result = await account.callTool(...create);
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
+    expect(textOf(result)).toMatch(/refused the app's sign-in.*Document NewDoc was created/);
+    await expect(account.callTool(...create)).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("a write whose second step never left Rome is not to be retried as a whole", async () => {
@@ -508,7 +521,7 @@ describe("How a Feishu call ends", () => {
     const content = Array(51).fill("x").join("\n");
     const result = await account.callTool(append[0], { ...append[1], content });
     expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
-    expect(textOf(result)).toMatch(/next step was not sent.*already done/);
+    expect(textOf(result)).toMatch(/next step was not sent.*50 of 51 paragraphs were added/);
   });
 
   it("a write whose answer does not tell whether it was done is NoAnswer, and a read just fails", async () => {
@@ -542,7 +555,9 @@ describe("How a Feishu call ends", () => {
     });
     await settled(Deferred.await(asked));
     await account.close();
-    await expect(writing).rejects.toBeInstanceOf(NoAnswer);
+    const result = await writing;
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: true } });
+    expect(textOf(result)).toContain("Nothing was changed");
     expect(methods).toEqual(["GET"]);
   });
 

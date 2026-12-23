@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
-import { ProviderOperationError } from "../../errors.js";
+import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import { NotSent } from "../../http-call.js";
 import { NoAnswer } from "../../service.js";
 import type { OperationDescriptor } from "../../types.js";
@@ -22,23 +22,33 @@ export interface FeishuSession {
 }
 
 /** Asks Feishu for `endpoint` and checks the part of the answer that `schema`
- *  names. `documentRead` reads Feishu's codes as they are for a document's text. */
+ *  names. `documentRead` reads Feishu's codes as they are for a document's text.
+ *  `did` says what a write did, for when a later step of the same call fails. */
 export type RequestData = <S extends z.ZodType>(
   endpoint: Endpoint,
   schema: S,
-  documentRead?: boolean,
+  options?: { documentRead?: boolean; did?: (data: z.output<S>) => string },
 ) => Effect.Effect<z.output<S>, FeishuCallError>;
 export const failed = (...failure: ConstructorParameters<typeof ProviderOperationError>) =>
   Effect.fail(new ProviderOperationError(...failure));
 export const token = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
-export const documentId = z.string().regex(/^[a-zA-Z0-9]{1,128}$/);
+export const documentId = z
+  .string()
+  .regex(/^[a-zA-Z0-9]{1,128}$/)
+  .describe(
+    "The part of the document's link after /docx/. For a /wiki/ link, the objToken that feishu.wiki.node.get answers.",
+  );
 export const text = z.string().optional();
 export const number = z.number().optional();
 
 export function pagination(max: number) {
   return {
     pageSize: z.int().min(1).max(max).optional(),
-    pageToken: z.string().max(4000).optional(),
+    pageToken: z
+      .string()
+      .max(4000)
+      .optional()
+      .describe("The pageToken of the answer before, for the next page."),
   };
 }
 
@@ -63,13 +73,14 @@ const envelope = z.object({ code: z.number(), data: z.unknown().optional() });
 
 const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
   provider_scope_required:
-    "The Feishu app lacks a permission this needs. Add it in the Feishu developer console and publish the app.",
+    "The Feishu app lacks a permission this needs. feishu.scopes.list tells which it has. The person adds the missing one in the Feishu developer console and publishes the app.",
   provider_resource_denied:
-    "The Feishu app may not open this item. Share the item with the app in Feishu.",
-  provider_not_found: "Feishu has no such item.",
+    "The Feishu app may not open this item. The person shares the item with the app in Feishu.",
+  provider_not_found: "Feishu has no such item. Check the id or token.",
   provider_response_too_large: "Feishu's answer is too large to read. Ask for less.",
-  provider_response_invalid: "Feishu's answer did not have the expected form.",
-  provider_unavailable: "Feishu could not do this now.",
+  provider_response_invalid:
+    "Feishu's answer did not have the expected form. Calling again will not help: tell the person.",
+  provider_unavailable: "Feishu could not do this. Check the arguments, or try again later.",
 };
 
 /** A tool of the Feishu app. Its name is the operation apps call. */
@@ -92,13 +103,21 @@ export function operation<S extends z.ZodType>(
       // Only this call's fiber and the request it waits for write these. A read that
       // a write starts with does not count as `left`: losing it changed nothing.
       let left = false;
-      let changed = false;
-      const request: RequestData = Effect.fnUntraced(function* (endpoint, schema, documentRead) {
+      let changed = "";
+      const request: RequestData = Effect.fnUntraced(function* (
+        endpoint,
+        schema,
+        { documentRead, did } = {},
+      ) {
         const changes = writes && endpoint.method !== "GET";
         const asking = session
-          .request(endpoint, () => {
-            left ||= changes || !writes;
-          })
+          .request(
+            endpoint,
+            () => {
+              left ||= changes || !writes;
+            },
+            changes,
+          )
           .pipe(Effect.mapError((error) => requestFailure(error, { left, changes, documentRead })));
         const raw = yield* changes ? asking : Effect.raceFirst(session.closed, asking);
         const answer = envelope.safeParse(raw);
@@ -108,17 +127,18 @@ export function operation<S extends z.ZodType>(
             : failed("provider_response_invalid");
         if (answer.data.code !== 0)
           return yield* Effect.fail(responseError(answer.data, documentRead));
-        if (changes) changed = true;
+        if (changes) changed = "One step of this call.";
         const data = schema.safeParse(answer.data.data);
         if (!data.success) return yield* failed("provider_response_invalid");
+        if (did) changed = did(data.data);
         return data.data;
       });
       const failure = ({ reason, retryable }: ProviderOperationError, why = EXPLAINED[reason]) =>
         Effect.succeed(
-          toolError(
-            changed ? `${why} An earlier step was already done: check before retrying.` : why,
-            { reason, retryable: retryable && !changed },
-          ),
+          toolError(changed ? `${why} Already done, so do not repeat it: ${changed}` : why, {
+            reason,
+            retryable: retryable && !changed,
+          }),
         );
       const running = Effect.gen(() => run(given, request)).pipe(
         Effect.timeoutOrElse({
@@ -135,13 +155,24 @@ export function operation<S extends z.ZodType>(
         Effect.map(toolData),
         Effect.catch((error) => {
           if (error instanceof ProviderOperationError) return failure(error);
+          // The account was closed during a read that a write starts with.
+          if (error instanceof NoAnswer && writes && !left)
+            return failure(
+              new ProviderOperationError("provider_unavailable", true),
+              "Nothing was changed: the connection was renewed or closed first. Call it again.",
+            );
           if (error instanceof NotSent)
             return failure(
               new ProviderOperationError("provider_unavailable", true),
               `The ${changed ? "next step" : "call"} was not sent to Feishu: ${error.message}.`,
             );
-          // A refused sign-in passes even after an earlier step, because it is what
-          // breaks the connection. Apps hear of any failed write as an unknown outcome.
+          // `CredentialRejected` says that nothing was done. The next call meets the
+          // refusal first, and that renews or breaks the connection.
+          if (error instanceof CredentialRejected && changed)
+            return failure(
+              new ProviderOperationError("provider_unavailable"),
+              "Feishu refused the app's sign-in.",
+            );
           return Effect.fail(error);
         }),
       );

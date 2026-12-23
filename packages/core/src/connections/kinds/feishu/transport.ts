@@ -16,10 +16,11 @@ export interface Endpoint {
 /** Asks Feishu as one app, and fails with whatever the SDK threw. It calls
  *  `leaving` as the request itself leaves Rome, after any request for the app's
  *  token. Interrupted, it drops the request, unless that is a write that has
- *  left, which finishes. */
+ *  left, which finishes. `changes` says that it is a write. */
 export type FeishuRequest = (
   endpoint: Endpoint,
   leaving: () => void,
+  changes: boolean,
 ) => Effect.Effect<unknown, unknown>;
 
 /** How a request fails: the app's credential refused, Feishu's answer, a
@@ -42,7 +43,12 @@ export function createFeishuRequest(
   adapter?: HttpAdapter,
 ): FeishuRequest {
   let cache: import("@larksuiteoapi/node-sdk").DefaultCache | undefined;
-  const send = async (endpoint: Endpoint, leaving: () => void, signal: AbortSignal) => {
+  const send = async (
+    endpoint: Endpoint,
+    leaving: () => void,
+    changes: boolean,
+    signal: AbortSignal,
+  ) => {
     const { Client, DefaultCache, defaultHttpInstance } = await import("@larksuiteoapi/node-sdk");
     // An open account owns its cache. Concurrent calls need separate cancellation scopes.
     cache ??= new DefaultCache();
@@ -58,7 +64,7 @@ export function createFeishuRequest(
         timeout: 15_000,
         maxContentLength: MAX_RESPONSE_BYTES,
         maxRedirects: 0,
-        signal: forToken || endpoint.method === "GET" ? signal : undefined,
+        signal: changes && !forToken ? undefined : signal,
       };
     });
     http.interceptors.response.use((response) => {
@@ -85,9 +91,9 @@ export function createFeishuRequest(
       maxRedirects: 0,
     });
   };
-  return (endpoint, leaving) =>
+  return (endpoint, leaving, changes) =>
     Effect.tryPromise({
-      try: (signal) => send(endpoint, leaving, signal),
+      try: (signal) => send(endpoint, leaving, changes, signal),
       catch: (error) => error,
     });
 }
