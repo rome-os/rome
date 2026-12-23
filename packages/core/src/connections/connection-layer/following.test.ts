@@ -84,7 +84,7 @@ function rome() {
           description: "Somebody pushed.",
           inputSchema: {
             type: "object",
-            properties: { repo: { type: "string" } },
+            properties: { repo: { type: "string" }, org: { type: "string" } },
             required: ["repo"],
             additionalProperties: false,
           },
@@ -289,7 +289,9 @@ it("tells only the caller whose subscription the service refuses, and forgets it
   const { ask, ids, now, service } = await started();
   await ask("one", push("a/b"));
   service.refuses = ({ args }) => (args.repo === "a/none" ? "No such repository." : undefined);
-  const no = failed(await ask("two", push("a/none")));
+  // An argument that is `undefined` is one that is left out.
+  const none = { ...push("a/none"), args: { repo: "a/none", org: undefined } };
+  const no = failed(await ask("two", none));
   expect(no).toMatchObject({ _tag: "NotRun", reason: "refused" });
   expect(no.message).toContain("No such repository.");
   expect(ids()).toEqual(["one"]);
@@ -405,6 +407,41 @@ it("renews a refused sign-in, and follows again on the new one from the same pla
   expect(now()).toMatchObject([
     { token: "yu+", wanted: [source("a/b"), source("a/c")], syncState: { at: "d1" } },
   ]);
+});
+
+it("does not ask again on a sign-in that was refused while that is being renewed", async () => {
+  const { ask, end, now, runs, service, connections } = await started();
+  await ask("one", push("a/b"));
+  await ask("gone", push("a/x"));
+  const { follow, renew } = service;
+  service.follow = (run) =>
+    run.token === "yu" ? Effect.fail(new CredentialRejected()) : follow(run);
+  service.renew = (credential) => Effect.andThen(Effect.sleep("1 second"), renew(credential));
+  const answer = Effect.runPromise(Effect.result(connections.subscribe("two", push("a/c"))));
+  await settle();
+  const before = runs.length;
+  await end("gone");
+  expect(runs).toHaveLength(before);
+  await rs.advanceTimersByTimeAsync(1_100);
+  await settle();
+  expect(await answer).toMatchObject({ _tag: "Success" });
+  expect(now()).toMatchObject([{ token: "yu+", wanted: [source("a/b"), source("a/c")] }]);
+});
+
+it("ends the events in a disconnect while it leaves a service alone", async () => {
+  const { ask, runs, service, registry, id, steps } = await started();
+  await ask("one", push("a/b"));
+  const { follow } = service;
+  service.follow = (run) =>
+    run.wanted.length ? Effect.fail(new CredentialRejected()) : follow(run);
+  void ask("two", push("a/c"));
+  await settle();
+  const disconnected = registry.disconnect(id);
+  await settle();
+  await rs.advanceTimersByTimeAsync(1);
+  await disconnected;
+  expect(runs.at(-1)).toMatchObject({ wanted: [], over: true });
+  expect(steps).toEqual(["access taken back"]);
 });
 
 it("does not ask a service that refuses each new sign-in without a pause", async () => {

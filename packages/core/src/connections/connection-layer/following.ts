@@ -79,7 +79,8 @@ type Heard = Deferred.Deferred<Progress["refused"], CredentialRejected | NoAnswe
 
 /** Why a connection's fiber starts over. */
 type News =
-  | { what: "changed" }
+  | { what: "client changed" }
+  | { what: "subscriptions changed" }
   /** `heard` waits for the first save that follows it. */
   | { what: "subscribed"; heard: Heard }
   /** `ended` is done when the service sends no more, or when nobody waits for that. */
@@ -106,7 +107,7 @@ export class Following {
     private readonly held: HeldConnections,
     private readonly deps: EventsDeps,
   ) {
-    deps.clients.onClientChange((id) => this.#tell(id, { what: "changed" }));
+    deps.clients.onClientChange((id) => this.#tell(id, { what: "client changed" }));
     deps.clients.onDisconnect((id, followEvents) => this.#endAll(id, followEvents));
   }
 
@@ -123,9 +124,11 @@ export class Following {
   subscribe(
     { connectionId, service, account, label }: HeldConnection,
     id: string,
-    source: EventSource,
+    { event, args }: EventSource,
   ): Effect.Effect<void, SourceRefused | CredentialRejected | NoAnswer> {
     const { store } = this.deps;
+    // As the store gives them back, so that the two compare as equal.
+    const source: EventSource = { event, args: JSON.parse(JSON.stringify(args)) };
     const asked: Subscription = { id, service, account, ...source };
     const attempt = Effect.gen({ self: this }, function* () {
       const before = store.subscription(id);
@@ -177,7 +180,7 @@ export class Following {
   #tellAccount({ service, account }: Subscription): void {
     for (const each of this.held.all()) {
       if (each.service === service && sameAccount(each.account, account))
-        this.#tell(each.connectionId, { what: "changed" });
+        this.#tell(each.connectionId, { what: "subscriptions changed" });
     }
   }
 
@@ -208,9 +211,21 @@ export class Following {
     return Effect.gen({ self: this }, function* () {
       /** Those the next first save answers. */
       const waiting: Heard[] = [];
+      /** News taken from the queue and not yet acted on. */
+      const taken: News[] = [];
+      const take = Effect.uninterruptible(
+        Effect.map(Queue.clear(news), (each) => void taken.push(...each)),
+      );
+      /** Waits for news that `matters`, or a minute. */
+      const pause = (matters: (each: News) => boolean) =>
+        Effect.andThen(Queue.peek(news), take).pipe(
+          Effect.repeat({ until: () => taken.some(matters) }),
+          Effect.timeoutOption(AGAIN_MS),
+        );
       let rejectedAt = Number.NEGATIVE_INFINITY;
       for (;;) {
-        for (const each of yield* Queue.clear(news)) {
+        yield* take;
+        for (const each of taken.splice(0)) {
           if (each.what === "subscribed") waiting.push(each.heard);
           if (each.what === "disconnecting") yield* this.#endFor(connectionId, each);
         }
@@ -222,23 +237,24 @@ export class Following {
           this.#followers.delete(connectionId);
           return;
         }
-        // The news stays in the queue for the next pass.
-        const changed = Effect.asVoid(Queue.peek(news));
         const exit = yield* Effect.exit(
           Effect.raceFirst(
             Latch.await(this.#started).pipe(Effect.andThen(this.#run(connection, waiting))),
-            changed,
+            // It stays in the queue for the next pass.
+            Effect.asVoid(Queue.peek(news)),
           ),
         );
         if (Exit.isSuccess(exit)) continue;
-        const again = Effect.sleep(AGAIN_MS);
         const why = Cause.squash(exit.cause);
         if (why instanceof CredentialRejected) {
-          // The connection renews its credential now, or breaks, and either is news. A
-          // service that refuses each renewed credential too is not asked without a pause.
+          // The connection renews its credential now, or breaks, and either changes the
+          // client. Until then this one is refused again. A service that refuses the
+          // renewed credential too is left alone for a minute.
           const soon = Date.now() - rejectedAt < AGAIN_MS;
           rejectedAt = Date.now();
-          yield* soon ? again : Effect.raceFirst(again, changed);
+          yield* pause(
+            ({ what }) => what === "disconnecting" || (what === "client changed" && !soon),
+          );
           continue;
         }
         // An interrupt from inside is the client being closed.
@@ -247,7 +263,7 @@ export class Following {
           log.error("events are not followed for now", { service, account, error: String(why) });
           yield* answer(waiting, Exit.fail(new NoAnswer({ cause: why })));
         }
-        yield* Effect.raceFirst(again, changed);
+        yield* pause(() => true);
       }
     });
   }
@@ -336,7 +352,10 @@ export class Following {
       if (this.deps.store.syncStateOf(connectionId) === null) return;
       const ended = yield* Deferred.make<void>();
       this.#tell(connectionId, { what: "disconnecting", followEvents, ended });
-      yield* Effect.onInterrupt(Deferred.await(ended), () => Deferred.succeed(ended, undefined));
+      yield* Effect.onInterrupt(Deferred.await(ended), () => {
+        log.warn("a disconnected service did not stop its events in time", { connectionId });
+        return Deferred.succeed(ended, undefined);
+      });
     });
   }
 
