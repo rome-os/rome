@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import { createGithubActor } from "./api.js";
+import { github } from "./api.js";
 
 /** GitHub's grant profile: the authorizing user's identity. `login` and `email`
  *  feed the git committer identity; the summary shows the rest. */
@@ -25,5 +25,7 @@ export const githubKind: OAuthKind = {
     email: profile.email,
     avatarUrl: profile.avatarUrl,
   })),
-  actor: { build: createGithubActor },
+  service: github,
+  address: "https://api.github.com",
+  oldCalls: { "system:call_github": (args) => ({ tool: "call", args }) },
 };
