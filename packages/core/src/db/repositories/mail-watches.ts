@@ -1,7 +1,14 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { MailKind, MailWatchState, MailWatchStore } from "../../connections/mail-watch.js";
+import type { Subscription } from "../../connections/connection-layer/following.js";
 import type { DrizzleDb } from "../index.js";
-import { settings, watchState } from "../schema.js";
+import {
+  connectionSyncStates,
+  events,
+  eventSubscriptions,
+  settings,
+  watchState,
+} from "../schema.js";
 
 /** A kind has one mailbox connected at a time. */
 const KEY = "mailbox";
@@ -73,6 +80,52 @@ export class MailWatches implements MailWatchStore {
               JSON.stringify({ subscriptionId, clientState, notificationUrl }),
             ),
           }),
+    });
+  }
+
+  /**
+   * Hands the watch of `kind` over to Connections, once: `to.subscription` and, as what
+   * `syncStateOf` makes of it, where reading goes on. Without a connection the watch only
+   * goes. Mail told of in the last days gets the event ids it would have now, so that none
+   * is told twice. Call it before Connections follows.
+   */
+  handOver(
+    kind: MailKind,
+    to:
+      | {
+          connectionId: string;
+          subscription: Subscription;
+          syncStateOf(watch: MailWatchState): unknown;
+        }
+      | undefined,
+  ): void {
+    this.adopt(kind);
+    const watch = this.get(kind);
+    this.db.transaction(() => {
+      this.remove(kind);
+      if (!watch || watch.connectionId !== to?.connectionId) return;
+      const { connectionId, subscription, syncStateOf } = to;
+      const state = syncStateOf(watch);
+      this.db
+        .insert(connectionSyncStates)
+        .values({ connectionId, state })
+        .onConflictDoUpdate({ target: connectionSyncStates.connectionId, set: { state } })
+        .run();
+      this.db.insert(eventSubscriptions).values(subscription).onConflictDoNothing().run();
+      const { service, account, event } = subscription;
+      const before = `${kind}:${watch.mailbox}:`;
+      this.db
+        .update(events)
+        .set({
+          eventId: sql`${`${service}:${account}:`} || substr(${events.eventId}, ${before.length + 1})`,
+        })
+        .where(
+          and(
+            eq(events.topic, `provider:event:${service}.${event}`),
+            sql`substr(${events.eventId}, 1, ${before.length}) = ${before}`,
+          ),
+        )
+        .run();
     });
   }
 

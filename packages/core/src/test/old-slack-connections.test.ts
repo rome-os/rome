@@ -113,6 +113,7 @@ async function bootOverOldRows(also?: (sqlite: Database.Database) => void) {
   const registry = new ConnectionRegistry({ repository, logger: logger as unknown as Logger });
   registerBuiltinConnections(registry, {
     listAgents: () => [],
+    gatewayUrls: {},
     slackApp: {
       api: {},
       cloud: {},

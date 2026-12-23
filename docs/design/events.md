@@ -10,7 +10,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 ## Concepts
 
-**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `provider:event:google.gmail_new_message`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
+**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `provider:event:gmail.new_message`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
 
 **Can a failed event delay another?** Each event retries independently. Each mail topic has one active read. When a read fails, the next due message can run while the failed one waits to retry.
 
@@ -20,7 +20,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 | Word | What it is |
 | --- | --- |
-| Topic | One kind of happening, named by a string such as `provider:event:google.gmail_new_message`. |
+| Topic | One kind of happening, named by a string such as `provider:event:gmail.new_message`. |
 | Event | One happening on a topic, with its data, its publisher, the time it was published, and its event id when it has one. |
 | Data | What an event carries: a JSON object. Data over 256 KB is owed to no subscription. |
 | Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |

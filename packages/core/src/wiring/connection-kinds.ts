@@ -60,6 +60,8 @@ export interface BuiltinConnectionDeps {
   slackApp?: SlackAppDescriptorDeps;
   /** The relay side of the services that post their events to Rome. */
   postedEvents: PostedEvents;
+  /** Rome Cloud's gateways, which pass on what the providers announce. */
+  gatewayUrls: Partial<Record<OAuthProvider, string>>;
 }
 
 /**
@@ -161,6 +163,7 @@ export function registerBuiltinConnections(
             : undefined,
         },
         deps.postedEvents,
+        deps.gatewayUrls[provider],
       ),
     );
   }

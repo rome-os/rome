@@ -21,7 +21,7 @@ function deferred<T>() {
   return { resolve, promise };
 }
 
-const topic = "provider:event:google.gmail_new_message";
+const topic = "provider:event:gmail.new_message";
 const wallTime = Date.now;
 const day = 86400000;
 const settle = () => rs.advanceTimersByTimeAsync(10);

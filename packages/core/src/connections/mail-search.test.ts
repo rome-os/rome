@@ -192,7 +192,7 @@ describe("mail search", () => {
   it("does not wait behind background reads that used up their share", async () => {
     // Each full thread costs 120 of the 4,000 units.
     for (let read = 0; read < 34; read++)
-      await gmailAct.watch!.read("/gmail/v1/users/me/threads/t");
+      await gmailAct.callTool!("read", { path: "/gmail/v1/users/me/threads/t" });
     expect(gmailAct.pull!.backgroundWaitMs!(1)).toBeGreaterThan(0);
     const [mailbox] = await search({ connectionId: gmailId, words: "hey" });
     expect(mailbox?.mails).toHaveLength(3);

@@ -315,7 +315,8 @@ import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
-import { gmailWatch } from "./connections/gmail/watch.js";
+import type { GmailPlace } from "./connections/gmail/events.js";
+import { mailStateOf } from "./connections/mail-events.js";
 import {
   createMailWatch,
   MAIL_PUBLISHER,
@@ -380,6 +381,7 @@ import { startFollowing } from "./concierge/following.js";
 import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
+import { NewMail, newMailOf } from "./concierge/new-mail.js";
 import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
@@ -1271,6 +1273,7 @@ async function main() {
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
   const held = heldConnections(connectionRegistry);
+  const eventSubscriptions = new EventSubscriptionsRepository(db);
   const connections = new RomeConnections({
     held,
     claimApproval: (id, { service, account, tool, args }, card) =>
@@ -1281,7 +1284,7 @@ async function main() {
     toolsDoubted: (service) => addedServices.refreshTools(service),
     offersCard: (kind) => connectableKinds().some((each) => each === kind),
     events: {
-      store: new EventSubscriptionsRepository(db),
+      store: eventSubscriptions,
       clients: connectionRegistry,
       transaction: (write) => db.transaction(write),
       publish: (event) => eventService.publishNow(event),
@@ -1485,7 +1488,7 @@ async function main() {
   // and, given `match`, probes them as the system.
   const eventSources = new EventSources({
     listSources: () => [
-      ...mailWatches.map(({ topic, ensure }) => ({
+      ...mailSources.map(({ topic, ensure }) => ({
         appId: MAIL_PUBLISHER,
         events: topic,
         types: [],
@@ -2314,10 +2317,15 @@ async function main() {
       publish: (event) => eventService.publishNow(event),
     });
   };
-  const mailWatches = [
-    watchMail(gmailWatch, config.googleGatewayUrl),
-    watchMail(outlookWatch, config.microsoftGatewayUrl),
-  ];
+  const mailWatches = [watchMail(outlookWatch, config.microsoftGatewayUrl)];
+  const newMail = new NewMail({
+    connections,
+    subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
+    mailboxes: connectionRegistry,
+    relayUrl: () => relayDepositUrl(),
+  });
+  connectionRegistry.onClientChange(() => newMail.changed());
+  const mailSources = [...newMail.sources(), ...mailWatches];
   const githubWebhooks = new GithubWebhooks(db);
   const githubAppWatches = createGithubAppWatches({
     gatewayUrl: config.githubGatewayUrl,
@@ -2481,7 +2489,7 @@ async function main() {
   const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: createWatchSources(mailWatches),
+    sources: createWatchSources(mailSources),
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
@@ -2951,8 +2959,10 @@ async function main() {
     holds: (service, connectionId) =>
       held.all().some((each) => each.service === service && each.connectionId === connectionId),
   });
+  mailboxReceivers.set("gmail", postedEvents.receiver("gmail"));
   registerBuiltinConnections(connectionRegistry, {
     postedEvents,
+    gatewayUrls: { google: config.googleGatewayUrl },
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
     // in this instance's own relay mailbox (drained below).
@@ -3792,7 +3802,27 @@ async function main() {
   // Rome may have stopped between a phone's report and the move.
   described.readAgain();
   for (const watch of [...mailWatches, githubWatch]) watch.start();
+  try {
+    const gmail = held.all().find(({ kind }) => kind === "google");
+    mailWatchStore.handOver(
+      "google",
+      gmail && {
+        connectionId: gmail.connectionId,
+        subscription: newMailOf(gmail),
+        syncStateOf: ({ secret, mailbox, emailAddress, position }) =>
+          mailStateOf<GmailPlace>({
+            secret,
+            mailbox,
+            emailAddress,
+            place: position as GmailPlace,
+          }),
+      },
+    );
+  } catch (error) {
+    log.error("Gmail's place not taken over; new mail starts again from now", { error });
+  }
   connections.start();
+  newMail.start();
 
   favorDispatchRunner.start();
 
@@ -4097,7 +4127,7 @@ async function main() {
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
     for (const watch of [...mailWatches, githubWatch]) watch.stop();
-    const followingStopped = connections.stop();
+    const followingStopped = Promise.all([newMail.stop(), connections.stop()]);
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
