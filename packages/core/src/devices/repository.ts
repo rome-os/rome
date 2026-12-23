@@ -1,19 +1,12 @@
-// The device connections' one way into the database. Concept:
-// docs/design/connections.md.
+// The stored reports' one way into the database. Concept:
+// docs/rome-node.md#devices-in-rome.
 
 import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";
 import { deviceConnections } from "../db/schema/devices.js";
-import {
-  type DeviceConnectionState,
-  type DeviceLabel,
-  type DeviceOperation,
-  deviceConnectionState,
-  type Permission,
-  type StoredReport,
-} from "./report.js";
+import type { DeviceLabel, DeviceOperation, StoredReport } from "./report.js";
 
-/** A device connection as Rome lists it, its state computed on read. */
+/** One ability of one device, as the device last reported it. */
 export interface DeviceConnection {
   device: { id: string; name: string | null; platform: string | null };
   /** The personal-data origin of the app install that reports it, or null. */
@@ -23,8 +16,9 @@ export interface DeviceConnection {
   prefix: string;
   personal: boolean;
   operations: DeviceOperation[];
-  permission: Permission;
-  live: boolean;
+  /** Its Live access switch is on and the device's system does not deny it. A
+   *  permission the device cannot tell, as Apple Health's, counts as given. */
+  on: boolean;
   /** What the capability also syncs to, as the device names it, or null. */
   feeds: string | null;
   /** What it lets Rome do, in English, as its page says, or null. */
@@ -33,7 +27,6 @@ export interface DeviceConnection {
   labels: Record<string, DeviceLabel>;
   /** The icon the device names for its card, or null. */
   icon: string | null;
-  state: DeviceConnectionState;
   lastSeenAt: string;
 }
 
@@ -137,13 +130,11 @@ function toConnection(row: Row): DeviceConnection {
     prefix: row.prefix,
     personal: row.personal,
     operations: row.operations,
-    permission: row.permission as Permission,
-    live: row.live,
+    on: row.live && row.permission !== "denied",
     feeds: row.feeds,
     summary: row.summary,
     labels: row.labels ?? {},
     icon: row.icon,
-    state: deviceConnectionState(row),
     lastSeenAt: new Date(row.lastSeenAt).toISOString(),
   };
 }

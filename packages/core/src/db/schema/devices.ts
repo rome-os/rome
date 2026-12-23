@@ -1,9 +1,8 @@
 import { sqliteTable, text, integer, primaryKey } from "drizzle-orm/sqlite-core";
 
-// Device connections: what each of the guardian's devices lets Agents reach
-// live over rome-node, one row per device and capability, as the device last
-// reported it. Holds nothing of personal data or sync. Concept:
-// docs/design/connections.md. All access goes through
+// What each of the guardian's devices lets Agents reach live over rome-node,
+// one row per device and ability, as the device last reported it. Holds nothing
+// of personal data or sync. Concept: docs/rome-node.md#devices-in-rome. All access goes through
 // packages/core/src/devices/repository.ts.
 export const deviceConnections = sqliteTable(
   "device_connections",
@@ -37,7 +36,7 @@ export const deviceConnections = sqliteTable(
     live: integer("live", { mode: "boolean" }).notNull(),
     // What the capability also syncs to, as the device names it, such as
     // `apple_health`: opaque here, so a reader of that data can find the
-    // connection before the first sync. Null when it syncs nothing.
+    // ability before the first sync. Null when it syncs nothing.
     feeds: text("feeds"),
     // What the capability lets Rome do, in English, as the device's page says.
     // Null for an app that reports none.

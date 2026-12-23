@@ -1,10 +1,11 @@
-// What the Agent tells the guardian when a device connection cannot answer:
+// What the Agent tells the guardian when a device's ability cannot answer:
 // the step to turn it on. The personal-data pointer and
-// `system:read_devices` give the same words. Concept: docs/design/connections.md.
+// `system:read_devices` give the same words. Concept:
+// docs/rome-node.md#devices-in-rome.
 
 export type ConnectStepTarget =
   | {
-      /** The connection's capability, the kind `connect_service` takes for it. */
+      /** The ability's id, the kind `connect_service` takes for it. */
       kind: string;
       title: string;
       device: { name: string | null };
@@ -13,7 +14,7 @@ export type ConnectStepTarget =
   | { state: "not_connected"; kind?: string; device?: { id: string } };
 
 /**
- * The step for a connection that is not working, or undefined for one that
+ * The step for an ability that is not working, or undefined for one that
  * is. `before` is what the Agent does first in the same reply, such as
  * answering from stored data.
  */

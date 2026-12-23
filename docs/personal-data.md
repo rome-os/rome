@@ -2,7 +2,7 @@
 
 The personal-data store: what the guardian's devices push, what Rome keeps, and how an agent reads it. The terms are in [personal data](concepts/data.md#personal-data), and the code is in [`packages/core/src/personal-data/`](../packages/core/src/personal-data/README.md).
 
-How stored data and live reads fit together: [Device connection](design/connections.md).
+How stored data and live reads fit together: [Devices in Rome](rome-node.md#devices-in-rome).
 
 ## Scope
 
