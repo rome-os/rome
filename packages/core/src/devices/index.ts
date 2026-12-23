@@ -33,7 +33,7 @@ export function createDevices(deps: DevicesDeps): Devices {
   let known: { at: number; devices: readonly ListedDevice[] } | undefined;
   // The ids removed here, which are never used again. A list asked for before
   // the removal, or a late report, does not bring one back.
-  const removed = new Set<string>();
+  const removed = new Set(store.removedIds());
 
   const refresh = (node: RomeNode) =>
     Effect.gen(function* () {
@@ -77,6 +77,12 @@ export function createDevices(deps: DevicesDeps): Devices {
   const callTool = (call: DeviceCall) =>
     withNode((node) =>
       Effect.gen(function* () {
+        const present = store.presentIds().get(call.device);
+        if (present)
+          return yield* notRun(
+            "no_such_device",
+            `The device signed in again, so "${call.device}" is no longer its id. It is ${present} now.`,
+          );
         const find = () => current().find(({ id }) => id === call.device);
         let device = find();
         if (!device) {
@@ -145,7 +151,7 @@ export function createDevices(deps: DevicesDeps): Devices {
             // It was removed before, unconfirmed or in another place. What Rome
             // still keeps of it goes now.
             Effect.catchTag("NotRun", (failure) =>
-              failure.reason === "no_such_device" && reportsOf(store.list()).has(id)
+              failure.reason === "no_such_device" && store.holds(id)
                 ? Effect.void
                 : Effect.fail(failure),
             ),
@@ -169,7 +175,11 @@ export function createDevices(deps: DevicesDeps): Devices {
               }))[1]
             : undefined;
           const checks = new Map(status?.devices.map((device) => [device.id, device]));
+          const presentIds = [...store.presentIds()];
           return current().map(({ report, ...device }): Device => {
+            const formerIds = presentIds.flatMap(([former, id]) =>
+              id === device.id ? [former] : [],
+            );
             const check = checks.get(device.id);
             return {
               ...device,
@@ -181,6 +191,7 @@ export function createDevices(deps: DevicesDeps): Devices {
                 : {}),
               ...(report ? { lastReportAt: new Date(report.at).toISOString() } : {}),
               ...(report?.installId ? { installId: report.installId } : {}),
+              ...(formerIds.length > 0 ? { formerIds } : {}),
               abilities: report?.abilities.map(withoutTools) ?? [],
             };
           });
