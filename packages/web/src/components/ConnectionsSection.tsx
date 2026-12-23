@@ -395,7 +395,6 @@ export function ConnectionsSection({
             key={viewRoute(selected)}
             view={selected}
             connections={connections}
-            backLabel={t("tabs.Connections")}
             onClose={() => select(null)}
             onOpen={select}
             // In the background: a foreground refresh swaps the grids for a

@@ -69,13 +69,7 @@ const location = () => read("location");
 
 function Pane({ onClose }: { onClose: () => void }) {
   return (
-    <DetailPane
-      label="Telegram"
-      backLabel="Connections"
-      onClose={onClose}
-      mark={null}
-      status={null}
-    >
+    <DetailPane label="Telegram" onClose={onClose} mark={null} status={null}>
       <p>Detail</p>
     </DetailPane>
   );
@@ -189,7 +183,7 @@ describe("SettingsDialog", () => {
     function View() {
       const [pane, setPane] = useState(false);
       showPane = setPane;
-      useSettingsBack("Devices", back);
+      useSettingsBack(back);
       return pane ? <Pane onClose={back} /> : <p>Loading</p>;
     }
     renderDialog("/apps", <View />);

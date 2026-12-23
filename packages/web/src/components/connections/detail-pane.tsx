@@ -9,14 +9,12 @@ import { useSettingsBack } from "@/hooks/use-settings-back";
  */
 export function DetailPane({
   label,
-  backLabel,
   onClose,
   mark,
   status,
   children,
 }: {
   label: string;
-  backLabel: string;
   onClose: () => void;
   mark: ReactNode;
   status: ReactNode;
@@ -25,7 +23,7 @@ export function DetailPane({
   // The card that opened this has just been hidden, which would drop focus.
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => pane.current?.focus(), []);
-  useSettingsBack(backLabel, onClose);
+  useSettingsBack(onClose);
 
   return (
     <div

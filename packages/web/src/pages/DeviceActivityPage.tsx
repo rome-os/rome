@@ -13,7 +13,7 @@ import { useThisDevice } from "@/hooks/use-this-device";
  * link from the Devices tab opens it and the back button closes it.
  */
 export default function DeviceActivityPage() {
-  const { t, i18n } = useTranslation("settings");
+  const { i18n } = useTranslation();
   const { deviceId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -23,7 +23,7 @@ export default function DeviceActivityPage() {
   const manage = useDeviceManage(
     useCallback(() => navigate(deviceHref(null), { replace: true }), [navigate]),
   );
-  useSettingsBack(t("devices.title"), () => navigate(deviceHref(null)));
+  useSettingsBack(() => navigate(deviceHref(null)));
   const devices = query.data?.devices ?? [];
   const device = devices.find((item) => item.id.toLowerCase() === deviceId.toLowerCase()) ?? {
     id: deviceId,

@@ -47,7 +47,7 @@ export default function SettingsDialog({
         onEscapeKeyDown: (event: Event) => {
           if (!back) return;
           event.preventDefault();
-          back.go();
+          back();
         },
       }}
       // The widest it gets is the menu, a section's 42rem column and that column's
@@ -95,9 +95,9 @@ export default function SettingsDialog({
           )}
         >
           {back ? (
-            <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={back.go}>
+            <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={back}>
               <ArrowLeft data-icon="inline-start" aria-hidden />
-              {back.label}
+              {activeTab && t(`tabs.${activeTab}` as const)}
             </Button>
           ) : (
             activeTab && (
@@ -122,7 +122,7 @@ export default function SettingsDialog({
       <IconButton
         label={t("common.close")}
         size="sm"
-        className="absolute top-1.5 right-0 sm:top-3.5 sm:right-3.5 lg:right-5.5"
+        className="absolute top-7 right-4 -mr-[var(--control-action-offset-sm)] -translate-y-1/2 sm:right-5 lg:right-7"
         onClick={close}
         icon={<X aria-hidden />}
       />

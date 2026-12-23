@@ -54,7 +54,7 @@ export default function ConnectionDetailPage() {
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
-  useSettingsBack("Connections", backToList);
+  useSettingsBack(backToList);
 
   const refresh = () => {
     void connectionsQuery.refetch();
@@ -140,7 +140,6 @@ export default function ConnectionDetailPage() {
         key={route}
         view={view}
         connections={connections}
-        backLabel="Connections"
         notice={
           shopToConnect ? (
             <Alert>
@@ -172,7 +171,6 @@ function DetailSkeleton() {
       <Measure>
         <Section>
           <div className="space-y-4">
-            <Skeleton className="h-5 w-28" />
             <div className="flex items-center gap-3">
               <Skeleton className="size-9 rounded-8" />
               <div className="flex-1 space-y-2">
