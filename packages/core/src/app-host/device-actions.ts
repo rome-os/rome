@@ -7,7 +7,7 @@
 import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 import { actionResultOf, ownArgs } from "../connections/connection-actions.js";
-import type { Devices, DeviceTool, ToolResult } from "../devices/devices.js";
+import type { Devices, DeviceTool, NoAnswer, NotRun, ToolResult } from "../devices/devices.js";
 import { createLogger } from "../logger.js";
 import {
   GUARDIAN_OWN_REFUSED,
@@ -46,6 +46,8 @@ export class DeviceActions implements ActionSource {
     private readonly devices: Pick<Devices, "list" | "tools" | "callTool">,
     /** Whether a turn may reach the guardian's devices. */
     private readonly guardianOwn: GuardianOwnGate,
+    /** A device's name, when it is known without asking. */
+    private readonly nameOf: (device: string) => string | undefined,
   ) {}
 
   list(): Action[] {
@@ -116,12 +118,25 @@ export class DeviceActions implements ActionSource {
       inputSchema: accountsOf(tool).find(({ account }) => account === device)?.inputSchema,
       refused: refusalOf(tool, device),
       ...(device === undefined ? { unnamed: true } : {}),
-      execute: (args) => this.call(toolName, device, args),
+      execute: async (args) => this.#withDevice(await this.call(toolName, device, args), device),
     });
     return {
       ...withAccounts({ config, execute: (args) => on().execute(args) }, on),
       ...(tool ? { inputSchema: accountsOf(tool)[0]?.inputSchema } : {}),
     };
+  }
+
+  /** The device as an answer names it: its id, with its name when known. */
+  called(device: string): { id: string; name?: string } {
+    const name = this.nameOf(device);
+    return { id: device, ...(name === undefined ? {} : { name }) };
+  }
+
+  /** The answer with the device that gave it, unless it has a `device` of its own. */
+  #withDevice(result: ActionResult, device: string | undefined): ActionResult {
+    if (result.status !== "ok" || device === undefined || !isPlainObject(result.data))
+      return result;
+    return { ...result, data: { device: this.called(device), ...result.data } };
   }
 
   /** Runs a tool for the running turn, or says why not. */
@@ -140,7 +155,7 @@ export class DeviceActions implements ActionSource {
       );
       return Result.isSuccess(answer)
         ? withFiles(actionResultOf(answer.success), answer.success)
-        : failure(answer.failure.message);
+        : failure(whyNot(answer.failure));
     } catch (error) {
       // An answer, not a throw: a routine runs a throw again.
       log.error("device call failed in Rome", { tool, device, error });
@@ -166,6 +181,10 @@ export class DeviceActions implements ActionSource {
     ].join(" ");
   }
 }
+
+/** Why a call gave no result: a code that a caller can test for, then the words. */
+const whyNot = (failure: NotRun | NoAnswer): string =>
+  `${failure._tag === "NotRun" ? failure.reason : "no_answer"}: ${failure.message}`;
 
 /** The answer with the paths of the files that came with it, as `files`. */
 function withFiles(result: ActionResult, { content }: ToolResult): ActionResult {

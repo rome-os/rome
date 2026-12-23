@@ -37,7 +37,7 @@ beforeEach(async () => {
   });
   const guardianOwn: DeviceToolDeps["guardianOwn"] = (turn) =>
     reachesGuardianOwn(turn, async () => null);
-  deps = { devices, actions: new DeviceActions(devices, guardianOwn), guardianOwn };
+  deps = { devices, actions: new DeviceActions(devices, guardianOwn, () => "Pad"), guardianOwn };
   for (const tool of deviceTools) rome.actionRegistry.register(tool.action(deps));
   registerOlderDeviceActions(rome.actionRegistry, deps);
 });
@@ -167,11 +167,11 @@ describe.each([
     for (const operation of ["sketch.draw", "device:sketch.draw"])
       expect(await call(name, { operation, [args]: { length: 3 }, [device]: pad.id })).toEqual({
         status: "ok",
-        data: { device: { id: pad.id }, result: { drawn: true } },
+        data: { device: { id: pad.id, name: "Pad" }, result: { drawn: true } },
       });
     pad.online = false;
-    expect(await errorOf(call(name, { operation: "sketch.draw", [device]: pad.id }))).toContain(
-      "offline",
+    expect(await errorOf(call(name, { operation: "sketch.draw", [device]: pad.id }))).toMatch(
+      /^offline: /,
     );
 
     expect(pad.received).toHaveLength(2);

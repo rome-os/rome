@@ -25,7 +25,7 @@ import type { DeviceActions } from "./device-actions.js";
 export interface DeviceToolDeps {
   devices: Pick<Devices, "list" | "tools" | "rename" | "remove">;
   /** Runs a device's tool, for the older names of it. */
-  actions: Pick<DeviceActions, "call">;
+  actions: Pick<DeviceActions, "call" | "called">;
   /** Whether a turn may reach the guardian's devices. */
   guardianOwn: GuardianOwnGate;
 }
@@ -155,10 +155,11 @@ async function runOlder(
   actions: DeviceToolDeps["actions"],
   older: { name: string; slot: string },
   { tool, device, args }: { tool: string; device?: string; args: Record<string, unknown> },
-): Promise<{ device: { id: string }; result: unknown } | { error: string }> {
+): Promise<{ device: { id: string; name?: string }; result: unknown } | { error: string }> {
   const name = tool.replace(/^device:/, "");
   const answer = await actions.call(name, device || undefined, args);
-  if (answer.status === "ok" && device) return { device: { id: device }, result: answer.data };
+  if (answer.status === "ok" && device)
+    return { device: actions.called(device), result: answer.data };
   const error = answer.status === "error" ? answer.error : `${name} did not run.`;
   return {
     error: device

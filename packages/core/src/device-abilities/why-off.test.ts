@@ -56,7 +56,7 @@ async function textsFor(permission: string, live = false) {
   Effect.runSync(devices.receiveReport(deviceReportOf(report)));
 
   const guardianOwn = async () => true;
-  const actions = new DeviceActions(devices, guardianOwn);
+  const actions = new DeviceActions(devices, guardianOwn, () => undefined);
   const called = await actions.call("calendar.events", phone.id, {});
   const deps = { devices, actions, guardianOwn };
   const read = await readDevices.action(deps).execute({});
