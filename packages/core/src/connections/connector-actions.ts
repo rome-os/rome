@@ -1,0 +1,208 @@
+// The tools of the connector layer as actions, for agents, routines and apps.
+// An action is named `service:tool`, whatever accounts the service has, and the
+// account goes beside its arguments. Nothing is decided here: each answer comes
+// from the connector layer.
+
+import { Effect, Result } from "effect";
+import type { SecretArgsConfig } from "../apps/actions/engine.js";
+import {
+  type AccountAction,
+  type Action,
+  type ActionConfig,
+  type ActionResult,
+  type ActionSource,
+  type PreviewPayload,
+  withAccounts,
+  withApprovalPerCall,
+} from "../apps/actions/types.js";
+import { createLogger } from "../logger.js";
+import { approvedSendId } from "./approved-send.js";
+import { type Connectors, NotRun, type Tool } from "./connectors/connectors.js";
+import type { ToolResult } from "./service.js";
+
+const log = createLogger("connectors");
+
+/** How long a call may take when its tool does not say. A tool may read before
+ *  it writes: two 30-second requests. */
+export const CALL_TIMEOUT_MS = 65_000;
+
+/** A service's tool as an agent, a routine and an app write it. */
+const actionNameOf = ({ service, name }: Pick<Tool, "service" | "name">) => `${service}:${name}`;
+
+/** The service of an action's name, and its tool, which may have a colon itself. */
+function partsOf(actionName: string): { service: string; tool: string } {
+  const at = actionName.indexOf(":");
+  return { service: actionName.slice(0, Math.max(at, 0)), tool: actionName.slice(at + 1) };
+}
+
+/** The service whose tool an action is, connected or not. */
+export function serviceOfAction(
+  connectors: Pick<Connectors, "services">,
+  actionName: string,
+): string | undefined {
+  const { service } = partsOf(actionName);
+  return connectors.services().some(({ id }) => id === service) ? service : undefined;
+}
+
+const failure = (error: string): ActionResult => ({ status: "error", error });
+
+/** An MCP result as an action answers it. */
+export function actionResultOf({ content, structuredContent, isError }: ToolResult): ActionResult {
+  const text = content
+    .flatMap((block) => (block.type === "text" ? [String(block.text)] : []))
+    .join("\n");
+  if (isError) return failure(text || "The tool failed and gave no reason.");
+  if (structuredContent !== undefined) return { status: "ok", data: structuredContent };
+  return { status: "ok", data: content.every(({ type }) => type === "text") ? text : content };
+}
+
+/** A call's own arguments, without the payload a routine adds to every fire. */
+function ownArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const { __triggerPayload: _payload, ...own } = args;
+  return own;
+}
+
+export class ConnectorActions implements ActionSource {
+  constructor(private readonly connectors: Connectors) {}
+
+  list(): Action[] {
+    return this.#tools().map((tool) => this.#actionOf(tool));
+  }
+
+  /** Also stands for the tools of a service with no account connected, which a
+   *  routine or an app may still name: a call says what to connect. No agent is
+   *  offered that one, as it has no `inputSchema`. */
+  get(name: string): Action | undefined {
+    const tool = this.#tools().find((each) => actionNameOf(each) === name);
+    if (tool) return this.#actionOf(tool);
+    const { service } = partsOf(name);
+    const label = this.#labelOf(service);
+    if (!label || this.connectors.list().some((each) => each.service === service)) return undefined;
+    const config: ActionConfig & SecretArgsConfig = {
+      name,
+      type: "system",
+      description: `A tool of ${label}, which is not connected.`,
+      complexity: "simple",
+      speed: "fast",
+      reliability: "high",
+      sideEffects: "write",
+      // Which arguments of the tool are secret went with the account.
+      secretArgs: "all",
+    };
+    return this.#withAccounts(config);
+  }
+
+  /** The service whose tool action `name` is, with the accounts that have it. */
+  connectorOf(name: string) {
+    const tool = this.#tools().find((each) => actionNameOf(each) === name);
+    if (!tool) return undefined;
+    const { service, accounts } = tool;
+    return { service, label: this.#labelOf(service) ?? service, accounts };
+  }
+
+  /** How long a caller waits for action `name`. */
+  callMs(name: string): number {
+    const tool = this.#tools().find((each) => actionNameOf(each) === name);
+    return tool?.timeoutMs ?? CALL_TIMEOUT_MS;
+  }
+
+  /** The tools that are actions: those not kept for apps' own code. */
+  #tools(): Tool[] {
+    return this.connectors.tools().filter((tool) => !tool.appAccess);
+  }
+
+  #labelOf(service: string): string | undefined {
+    return this.connectors.services().find(({ id }) => id === service)?.label;
+  }
+
+  #actionOf(tool: Tool): Action {
+    const names = tool.accounts.map(({ account }) => account).join(" | ");
+    const label = this.#labelOf(tool.service) ?? tool.service;
+    const config: ActionConfig & SecretArgsConfig = {
+      name: actionNameOf(tool),
+      type: "system",
+      description: `[${label}, account: ${names}] ${tool.description ?? ""}`.trim(),
+      complexity: "simple",
+      speed: "moderate",
+      reliability: "high",
+      sideEffects: tool.annotations?.readOnlyHint ? "read-only" : "write",
+      ...(tool.needsApproval ? { requiresApproval: true } : {}),
+      ...(tool.secretArgs ? { secretArgs: tool.secretArgs } : {}),
+    };
+    return { ...this.#withAccounts(config, tool), inputSchema: tool.accounts[0]?.inputSchema };
+  }
+
+  #withAccounts(config: ActionConfig, tool?: Tool): Action {
+    const on = (account?: string) => this.#on(config, tool, account);
+    return withAccounts({ config, execute: (args) => on().execute(args) }, on);
+  }
+
+  /** The action on the account a call means. */
+  #on(config: ActionConfig, tool: Tool | undefined, asked: string | undefined): AccountAction {
+    const { service, tool: name } = partsOf(config.name);
+    const meant = Effect.runSync(
+      Effect.result(this.connectors.accountFor({ service, account: asked })),
+    );
+    if (Result.isFailure(meant)) {
+      const { message } = meant.failure;
+      return {
+        // Nothing is approved that cannot run.
+        config: { ...config, requiresApproval: false },
+        account: asked,
+        refused: message,
+        execute: async () => failure(message),
+      };
+    }
+    const account = meant.success;
+    const call = (args: Record<string, unknown>, approval?: string) =>
+      this.connectors.callTool({ service, account, tool: name, args: ownArgs(args), approval });
+    const action: AccountAction = {
+      config,
+      account,
+      inputSchema: tool?.accounts.find((each) => each.account === account)?.inputSchema,
+      execute: (args) =>
+        this.#answer(
+          config.name,
+          tool,
+          call(args, config.requiresApproval ? approvedSendId() : undefined),
+        ),
+    };
+    if (!config.requiresApproval) return action;
+    return withApprovalPerCall({
+      ...action,
+      // A call without its approval never runs: it answers with the card, or
+      // with why it could not run even when approved.
+      preview: async (args): Promise<PreviewPayload | undefined> => {
+        const answer = await Effect.runPromise(Effect.result(call(args)));
+        const card =
+          Result.isFailure(answer) && answer.failure instanceof NotRun && answer.failure.card;
+        return card ? { kind: "generic", ...card } : undefined;
+      },
+    });
+  }
+
+  /** How a call ended, as an agent reads it. */
+  async #answer(
+    name: string,
+    tool: Tool | undefined,
+    call: ReturnType<Connectors["callTool"]>,
+  ): Promise<ActionResult> {
+    try {
+      const answer = await Effect.runPromise(Effect.result(call));
+      if (Result.isSuccess(answer)) return actionResultOf(answer.success);
+      if (answer.failure instanceof NotRun) return failure(answer.failure.message);
+      throw answer.failure;
+    } catch (error) {
+      // `NoAnswer`, or a fault in Rome while the call was out.
+      log.warn("tool call failed", { action: name, error });
+      const { service } = partsOf(name);
+      return failure(
+        `${this.#labelOf(service) ?? service} did not answer ${name}. ${
+          tool?.annotations?.readOnlyHint
+            ? "Call it again. If it keeps failing, check the connection in Settings → Connections."
+            : "Its outcome is unknown: check before retrying."
+        }`,
+      );
+    }
+  }
+}

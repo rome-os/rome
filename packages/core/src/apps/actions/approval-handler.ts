@@ -14,10 +14,13 @@ const log = createLogger("approval-handler");
 interface ApprovalPayload {
   actionName: string;
   args: Record<string, unknown>;
+  /** The account the call is on, when it is a tool of a connected service. */
+  account?: string;
   /** The journal entry this card owns; older payloads derive it from the snapshot. */
   journalSequence?: number;
   rootActionName: string;
   rootArgs: Record<string, unknown>;
+  rootAccount?: string;
   rootExecutionId: string;
   replayJournal: JournalEntry[];
   channelContext?: ThreadContext;
@@ -261,6 +264,7 @@ export class ApprovalHandler {
           replayJournal: live.length >= payload.replayJournal.length ? live : payload.replayJournal,
           replayRootExecutionId: payload.rootExecutionId,
           approvedSequence,
+          account: payload.rootAccount,
           channelContext: payload.channelContext,
           sharedContext: payload.sharedContext,
           sessionId: payload.sessionId,

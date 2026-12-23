@@ -10,6 +10,8 @@ export async function callAction(
   actionName: string,
   args: Record<string, unknown>,
   opts?: {
+    /** The account a connected service's tool runs on. */
+    account?: string;
     /** The app making this call, stamped on the callee's context so it can
      * attribute the work (e.g. create_routine → managedBy). Set only by the
      * app-context `runAction` seam; taken straight from `opts` (never the parent
@@ -27,6 +29,7 @@ export async function callAction(
     actionName,
     args,
     {
+      account: opts?.account,
       rootExecutionId: store.rootExecutionId,
       parentExecutionId: store.executionId,
       parentActionName: store.actionName,

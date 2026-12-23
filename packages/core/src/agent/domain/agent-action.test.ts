@@ -57,8 +57,15 @@ describe("describeAction", () => {
 });
 
 describe("listActions", () => {
-  it("gives a connected account one row, which says how to list its tools", () => {
-    const connector = { prefix: "shop", service: "Shopify", account: "acme.myshopify.com" };
+  it("gives a connected service one row, which says how to list its tools", () => {
+    const connector = {
+      service: "shop",
+      label: "Shopify",
+      accounts: ["acme.myshopify.com", "b.myshopify.com"].map((account) => ({
+        account,
+        inputSchema: {},
+      })),
+    };
     const rows = listActions([
       action({ name: "zeta" }),
       action({ name: "shop:call", connector }),
@@ -67,7 +74,7 @@ describe("listActions", () => {
     ]);
     expect(rows.map(({ name }) => name)).toEqual(["alpha", "shop:*", "zeta"]);
     expect(rows[1].description).toBe(
-      "Shopify, acme.myshopify.com: 2 actions. search_actions with ^shop: lists them.",
+      "Shopify, account: acme.myshopify.com | b.myshopify.com. 2 actions. search_actions with ^shop: lists them.",
     );
   });
 });

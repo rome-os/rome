@@ -13,7 +13,12 @@ import {
   type TurnFacts,
 } from "../agent/index.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
-import type { Action, ActionRegistry, ActionResult } from "../apps/actions/types.js";
+import {
+  type Action,
+  type ActionRegistry,
+  type ActionResult,
+  onAccount,
+} from "../apps/actions/types.js";
 import { validateActionArgs } from "../apps/actions/validate-action-args.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { EventSources } from "../events/event-sources.js";
@@ -46,8 +51,8 @@ import {
 export interface RomeToolPortsDeps {
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
-  /** The connected account whose tool action `name` is. */
-  connectorOf?: (name: string) => { prefix: string; service: string; account: string } | undefined;
+  /** The connected service whose tool action `name` is. */
+  connectorOf?: (name: string) => AgentAction["connector"];
   /** App-declared event sources: an event `defer` subscribes through them.
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
@@ -147,7 +152,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       return metadata?.ownerType === "app" ? metadata.ownerId : undefined;
     },
     permits: (turn, name) => actions.find(turn, name) !== undefined,
-    run: (turn, name, input) =>
+    run: (turn, name, input, account) =>
       turn.inTurn(() =>
         asTurnActor(turn, async (actor) => {
           // Allow-list check is load-bearing for security: an agent yaml that
@@ -163,6 +168,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           }
           return actionEngine.run(action.config.name, input as Record<string, unknown>, {
             initiator: `agent:${turn.agentName}`,
+            account,
             ...(actor ? { actor } : {}),
             channelContext: turn.threadContext(),
             sharedContext: turn.sharedContext(),
@@ -244,9 +250,11 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       if (!actionRegistry.get(name)) return "unknown";
       return findPermittedAction(turn, name) ? "permitted" : "denied";
     },
-    validateArgs: (actionName, args) => {
+    validateArgs: (actionName, args, account) => {
       const action = actionRegistry.get(actionName);
-      return validateActionArgs(action?.config.name ?? actionName, args, action?.inputSchema);
+      if (!action) return null;
+      const { inputSchema, refused } = onAccount(action, account);
+      return refused ?? validateActionArgs(action.config.name, args, inputSchema);
     },
     // The live turn's id is the one the webchat drain sees on its handle.
     routineKeyFor: (toolUseId) => {

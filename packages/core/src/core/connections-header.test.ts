@@ -22,7 +22,7 @@ describe("the connections header", () => {
     );
   });
 
-  it("names the actions of an account that has tools of its own", () => {
+  it("names the actions of a service that has tools", () => {
     expect(
       connectionsBlock([
         {
@@ -30,7 +30,7 @@ describe("the connections header", () => {
           label: "Shopify",
           state: "working",
           account: "acme.myshopify.com",
-          prefix: "shopify",
+          service: "shopify",
         },
       ]),
     ).toContain("- shopify · Shopify · working · acme.myshopify.com · actions shopify:*");
