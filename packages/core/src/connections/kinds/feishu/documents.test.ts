@@ -5,7 +5,6 @@ import { openFeishu } from "./test-fakes.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service.js";
 rs.mock("@larksuiteoapi/node-sdk", () => ({
-  Domain: { Feishu: "https://open.feishu.cn", Lark: "https://open.larksuite.com" },
   DefaultCache: class {},
   defaultHttpInstance: {
     create: () => ({ interceptors: { request: { use: () => {} }, response: { use: () => {} } } }),

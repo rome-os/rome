@@ -16,8 +16,8 @@ import {
 /** An open Feishu account, as its tools use it. */
 export interface FeishuSession {
   request: FeishuRequest;
-  /** Fails once the account is closed, which ends the reads still running. A
-   *  write goes on, so that a renewed credential never leaves one half done. */
+  /** Fails once the account is closed, which ends a request that only reads. One
+   *  that writes goes on, so that a renewal never leaves a write half done. */
   closed: Effect.Effect<never, NoAnswer>;
 }
 
@@ -94,11 +94,12 @@ export function operation<S extends z.ZodType>(
       let changed = false;
       const request: RequestData = Effect.fnUntraced(function* (endpoint, schema, documentRead) {
         const changes = writes && endpoint.method !== "GET";
-        const raw = yield* session
+        const asking = session
           .request(endpoint, () => {
             left = true;
           })
           .pipe(Effect.mapError((error) => requestFailure(error, { left, changes, documentRead })));
+        const raw = yield* changes ? asking : Effect.raceFirst(session.closed, asking);
         const answer = envelope.safeParse(raw);
         if (!answer.success)
           return yield* changes
@@ -129,7 +130,7 @@ export function operation<S extends z.ZodType>(
           },
         }),
       );
-      return yield* (writes ? running : Effect.raceFirst(session.closed, running)).pipe(
+      return yield* running.pipe(
         Effect.map(toolData),
         Effect.catch((error) => {
           if (error instanceof ProviderOperationError) return failure(error);

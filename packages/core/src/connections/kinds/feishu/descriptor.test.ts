@@ -6,6 +6,7 @@
 //   3. inbound/outbound messages map through the Connection's talker.
 
 import { afterEach, describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { settled } from "../../actor/talker.js";
@@ -23,7 +24,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault } from "../../types.js";
+import type { Connection, ProfileRecord, StreamFault } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
@@ -160,10 +161,39 @@ describe("isFeishuAuthError", () => {
   });
 });
 
+describe("where the tools reach an app", () => {
+  it.each([
+    { stored: "lark", kept: "lark", reached: "https://open.larksuite.com" },
+    { stored: "feishu", kept: "feishu", reached: "https://open.feishu.cn" },
+    // A connection from before the profile, or the credential, named the domain.
+    { stored: undefined, kept: "lark", reached: "https://open.larksuite.com" },
+    { stored: "lark", kept: undefined, reached: "https://open.larksuite.com" },
+    { stored: undefined, kept: undefined, reached: "https://open.feishu.cn" },
+  ])("profile $stored, credential $kept: $reached", ({ stored, kept, reached }) => {
+    const asked: string[] = [];
+    const { service, address } = createFeishuDescriptor({
+      chatSettings: {} as never,
+      listAgents: () => [],
+      requestAs: (to) => {
+        asked.push(to);
+        return () => Effect.never;
+      },
+    });
+    service!.open({
+      address: (address as (profile: ProfileRecord) => string)({ domain: stored }),
+      credential: {
+        material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
+        expiresAt: "never",
+      },
+    });
+    expect(asked).toEqual([reached]);
+  });
+});
+
 describe("feishu descriptor shape", () => {
   it("declares one `app` grant and a talker needing it", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
-    const tools = desc.service!.tools({ connectionId: "feishu-1", profile: {} });
+    const tools = desc.service!.tools();
     expect(desc.connectionKind).toBe("feishu");
     expect(desc.grant).toBe("app");
     expect(tools.map((tool) => tool.name)).toEqual([

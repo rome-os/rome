@@ -8,7 +8,7 @@ import { calendarOperations, messagesList } from "./calendar-im.js";
 import { dataOperations, scopesList } from "./data-operations.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
 import { documentOperations } from "./documents.js";
-import { createFeishuRequest } from "./transport.js";
+import { addressOf, createFeishuRequest } from "./transport.js";
 
 const tools = [
   scopesList,
@@ -26,11 +26,16 @@ export function feishuService(
     ...signIn,
     tools: () => tools,
     events: [],
-    open(_account, { material }) {
+    open({ address, credential: { material } }) {
+      const app = material as unknown as FeishuAppMaterial;
       const closed = Deferred.makeUnsafe<never, NoAnswer>();
       return {
         callTool: callerOf(tools, {
-          request: requestAs(material as unknown as FeishuAppMaterial),
+          request: requestAs(
+            // A profile from before Rome stored the domain gives no sure address.
+            app.domain ? addressOf(app.domain) : address,
+            app,
+          ),
           closed: Deferred.await(closed),
         }),
         close: Effect.asVoid(

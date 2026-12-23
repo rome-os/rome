@@ -6,7 +6,7 @@ import type { FeishuAppMaterial } from "./descriptor.js";
 import type { FeishuAdapter } from "./feishu.js";
 import { feishuRuntime } from "./run.js";
 import { feishuService } from "./service.js";
-import type { FeishuRequest } from "./transport.js";
+import { addressOf, type FeishuRequest } from "./transport.js";
 
 /** An open Feishu account. `ask` stands in for Feishu, or the SDK runs for real.
  *  Every request `ask` gets has left Rome. */
@@ -15,7 +15,7 @@ export function openFeishu(
   ask?: (endpoint: Parameters<FeishuRequest>[0]) => ReturnType<FeishuRequest>,
 ) {
   const service = feishuService(
-    { connect: () => Effect.never, renew: Effect.succeed },
+    { connect: () => Effect.never, renew: ({ credential }) => Effect.succeed(credential) },
     ask &&
       (() => (endpoint, leaving) =>
         Effect.suspend(() => {
@@ -23,12 +23,14 @@ export function openFeishu(
           return ask(endpoint);
         })),
   );
-  const account = { connectionId: "feishu-1", profile: {} };
-  const session = service.open(account, { material: { ...material }, expiresAt: "never" });
+  const session = service.open({
+    address: addressOf(material.domain),
+    credential: { material: { ...material }, expiresAt: "never" },
+  });
   const callTool = (name: string, args: Record<string, unknown>) =>
     settled(session.callTool(name, args));
   return {
-    tools: service.tools(account),
+    tools: service.tools(),
     callTool,
     /** The tool's data. A failed result is thrown, with the reason an app gets. */
     async invoke(name: string, args: Record<string, unknown>): Promise<unknown> {

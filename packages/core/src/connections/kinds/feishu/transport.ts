@@ -29,17 +29,20 @@ type HttpAdapter = NonNullable<
   Parameters<typeof import("@larksuiteoapi/node-sdk").defaultHttpInstance.create>[0]
 >["adapter"];
 
+/** Where an app of `domain` is reached. */
+export const addressOf = (domain: unknown) =>
+  domain === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn";
+
 const TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal";
 
 export function createFeishuRequest(
-  material: FeishuAppMaterial,
+  address: string,
+  { appId, appSecret }: Pick<FeishuAppMaterial, "appId" | "appSecret">,
   adapter?: HttpAdapter,
 ): FeishuRequest {
   let cache: import("@larksuiteoapi/node-sdk").DefaultCache | undefined;
   const send = async (endpoint: Endpoint, leaving: () => void, signal: AbortSignal) => {
-    const { Client, Domain, DefaultCache, defaultHttpInstance } = await import(
-      "@larksuiteoapi/node-sdk"
-    );
+    const { Client, DefaultCache, defaultHttpInstance } = await import("@larksuiteoapi/node-sdk");
     // An open account owns its cache. Concurrent calls need separate cancellation scopes.
     cache ??= new DefaultCache();
     const http = defaultHttpInstance.create(adapter && { adapter });
@@ -63,9 +66,9 @@ export function createFeishuRequest(
     });
     const quiet = () => {};
     const client = new Client({
-      appId: material.appId,
-      appSecret: material.appSecret,
-      domain: material.domain === "lark" ? Domain.Lark : Domain.Feishu,
+      appId,
+      appSecret,
+      domain: address,
       cache,
       httpInstance: http,
       logger: { error: quiet, warn: quiet, info: quiet, debug: quiet, trace: quiet },

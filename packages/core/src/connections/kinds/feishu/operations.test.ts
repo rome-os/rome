@@ -514,6 +514,24 @@ describe("How a Feishu call ends", () => {
     }
   });
 
+  it("closing the account while a write still reads keeps it from writing", async () => {
+    const asked = Deferred.makeUnsafe<void>();
+    const methods: string[] = [];
+    const account = openFeishu(material, ({ method }) => {
+      methods.push(method);
+      return Effect.andThen(Deferred.succeed(asked, undefined), Effect.never);
+    });
+    const writing = account.callTool(append[0], {
+      documentId: "D",
+      mode: "overwrite",
+      content: "x",
+    });
+    await settled(Deferred.await(asked));
+    await account.close();
+    await expect(writing).rejects.toBeInstanceOf(NoAnswer);
+    expect(methods).toEqual(["GET"]);
+  });
+
   it("closing the account lets a write finish", async () => {
     const asked = Deferred.makeUnsafe<void>();
     const answer = Deferred.makeUnsafe<unknown>();

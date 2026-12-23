@@ -35,7 +35,7 @@ import {
 import { z } from "zod";
 import { feishuAppAccessGuidance } from "./documents.js";
 import { feishuService } from "./service.js";
-import type { createFeishuRequest } from "./transport.js";
+import { addressOf, type createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
@@ -534,7 +534,11 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     grant: "app",
     appAccessGuidance: feishuAppAccessGuidance,
     chatRules: FEISHU_CHAT_RULES,
-    service: feishuService({ connect, renew: guardianOnly }, deps.requestAs),
+    service: feishuService(
+      { connect, renew: ({ credential }) => guardianOnly(credential) },
+      deps.requestAs,
+    ),
+    address: ({ domain }) => addressOf(domain),
     capabilities: {
       talker: {
         build(cred, kit): Talker {

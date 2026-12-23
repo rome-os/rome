@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Effect } from "effect";
 import type { ProfileRecord } from "../../types.js";
+import { addressOf } from "./transport.js";
 import { documentId, failed, operation, token, type RequestData } from "./operation.js";
 const MAX_CONTENT_BYTES = 128 * 1024;
 /** Only public profile fields may become provider-console links. */
@@ -9,8 +10,7 @@ export function feishuAppAccessGuidance(profile?: ProfileRecord) {
     typeof profile?.appId === "string" && /^cli_[a-zA-Z0-9]+$/.test(profile.appId)
       ? profile.appId
       : null;
-  const origin =
-    profile?.domain === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn";
+  const origin = addressOf(profile?.domain);
   const consoleUrl = `${origin}/app${appId ? `/${encodeURIComponent(appId)}` : ""}`;
   return {
     consoleUrl,

@@ -5,7 +5,7 @@ import { createFeishuRequest } from "./transport.js";
 
 /** The SDK's HTTP over the `fetch` the contract tests watch. It answers the
  *  request for an app's token itself, and fails as Node's HTTP does. */
-const overFetch: Parameters<typeof createFeishuRequest>[1] = async (config) => {
+const overFetch: Parameters<typeof createFeishuRequest>[2] = async (config) => {
   const answer = (data: unknown, status = 200) => ({
     data,
     status,
@@ -26,8 +26,10 @@ const overFetch: Parameters<typeof createFeishuRequest>[1] = async (config) => {
     });
     return answer(await response.json(), response.status);
   } catch (error) {
-    const { code } = ((error as Error).cause ?? {}) as { code?: string };
-    throw Object.assign(new Error("request failed"), { code: code ?? "ECONNABORTED" });
+    const { cause } = error as { cause?: { code?: string } };
+    throw Object.assign(new Error("request failed", { cause }), {
+      code: cause?.code ?? "ECONNABORTED",
+    });
   }
 };
 
@@ -44,7 +46,7 @@ export const feishuCase: ServiceCase = {
           disconnect: async () => {},
         }) as never,
       probeCredentials: () => Effect.void,
-      requestAs: (material) => createFeishuRequest(material, overFetch),
+      requestAs: (address, app) => createFeishuRequest(address, app, overFetch),
     }),
   account: (which) => ({
     credential: {

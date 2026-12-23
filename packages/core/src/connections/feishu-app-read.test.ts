@@ -4,7 +4,8 @@ import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { AppConnectionBroker } from "./app-connections.js";
-import { Connectors, nameConnector } from "./connectors/connectors.js";
+import { Connectors } from "./connectors/connectors.js";
+import { nameConnector, signedInAccounts } from "./signed-in-accounts.js";
 import { ConnectorNames } from "./connectors/names.js";
 import { feishu } from "./kinds/feishu/index.js";
 import type { Endpoint } from "./kinds/feishu/transport.js";
@@ -19,15 +20,17 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
     chatSettings: {} as never,
     pressed: async () => false,
     listAgents: () => [],
-    requestAs: (material) => (endpoint, leaving) =>
-      Effect.promise(async () => {
-        leaving();
-        calls.push({ bot: material.appId, url: endpoint.url });
-        if (answer) return answer(endpoint);
-        entered();
-        await gate;
-        return reply;
-      }),
+    requestAs:
+      (_address, { appId }) =>
+      (endpoint, leaving) =>
+        Effect.promise(async () => {
+          leaving();
+          calls.push({ bot: appId, url: endpoint.url });
+          if (answer) return answer(endpoint);
+          entered();
+          await gate;
+          return reply;
+        }),
   });
   if (!full) throw new Error("Expected Feishu descriptor");
   const names = new ConnectorNames(db);
@@ -40,7 +43,7 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
   });
   registry.register({ ...full, capabilities: {} });
   const connectors = new Connectors({
-    registry,
+    accounts: signedInAccounts(registry),
     names,
     claimApproval: async () => false,
     offersCard: () => false,
