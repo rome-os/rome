@@ -178,13 +178,18 @@ import Testing
         #expect(space.topics.chat("topic-1")?.name == "Trip")
         // The drawer is reading its list, with the old name, as the rename goes through.
         backend.duringChatsFetch = {
-            backend.duringChatsFetch = nil
             #expect(await space.renameTopic("topic-1", to: "Kyoto trip"))
-            #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
             backend.topicChats[0].name = "Kyoto trip"
+            // That read is dropped: the row still holds the new name as the next one starts.
+            backend.duringChatsFetch = {
+                backend.duringChatsFetch = nil
+                #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
+            }
         }
+        let fetches = backend.conciergeChatsFetches
         space.topics.refresh()
         await settle()
+        #expect(backend.conciergeChatsFetches == fetches + 2)
         #expect(backend.calls.contains("save topic-1 name=Kyoto trip folders=- expected=- notes=- expectedNotes=- remove=-"))
         #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
     }
