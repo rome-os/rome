@@ -222,6 +222,26 @@ describe("Routines API", () => {
     expect(JSON.stringify(listed)).not.toContain("v@example.com");
   });
 
+  it("lists a tool of an account with its service", async () => {
+    const row = { name: "x", trigger: { type: "manual" as const }, args: {} };
+    const deps = await buildTestDeps(testDb.db);
+    const tool = await deps.routinesRepo.create({ ...row, actionName: "shopify-2:call" });
+    const own = await deps.routinesRepo.create({ ...row, actionName: "system:send_message" });
+    const listing = new Hono().route(
+      "/",
+      routinesRoutes({
+        ...deps,
+        connectors: {
+          callTool: () => Promise.reject(new Error("not called")),
+          serviceOf: (name) => (name.startsWith("shopify-2:") ? "shopify" : undefined),
+        },
+      }),
+    );
+    const listed = (await (await listing.request("/routines")).json()) as Record<string, unknown>[];
+    expect(listed.find(({ id }) => id === tool)).toMatchObject({ service: "shopify" });
+    expect(listed.find(({ id }) => id === own)).not.toHaveProperty("service");
+  });
+
   it("stores a caller key and answers a repeat create with 409 and the existing id", async () => {
     const create = () =>
       app.request("/routines", {
