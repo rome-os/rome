@@ -32,7 +32,6 @@ export function AddedService({
     onFailed: onFlash,
   });
   const lines = kind.about?.lines ?? [];
-  const signedInAs = accountOf(kind, account);
   const broken = account.status.state === "broken";
   // A broken account takes a new address where it takes its access again.
   const start = account.reconnect ?? account.changeAddress;
@@ -53,11 +52,6 @@ export function AddedService({
       {broken ? (
         <div className="space-y-3 rounded-12 border border-border-subtle p-4">
           <p>{t("connections.addByUrl.broken", { name: kind.name })}</p>
-          {signedInAs ? (
-            <p className="text-muted-foreground wrap-anywhere">
-              {t("connections.addByUrl.signInAs", { account: signedInAs })}
-            </p>
-          ) : null}
           {again ? (
             <div>
               <TileConnect {...again} inDialog prominent />
@@ -107,10 +101,4 @@ export function AddedService({
       </div>
     </div>
   );
-}
-
-/** The account the guardian said they signed in with. Rome keeps the service's
- *  name as the account where they said none. */
-export function accountOf(kind: Kind, account: Account | undefined): string | null {
-  return account && account.name !== kind.name ? account.name : null;
 }

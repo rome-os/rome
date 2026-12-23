@@ -30,8 +30,6 @@ export interface OpenServer {
 
 export interface ServerContents {
   readonly tools: readonly ServiceTool[];
-  /** The server's name for itself, which nobody checks. */
-  readonly reportedName?: string;
 }
 
 /** The server answered 401, to a request with a token or without one. */
@@ -126,9 +124,7 @@ export const readServer = (
         try: (signal) => toolsOf(client, signal),
         catch: (error) => error,
       });
-      const { title, name } = client.getServerVersion() ?? {};
-      const reportedName = title?.trim() || name?.trim();
-      return { tools, ...(reportedName ? { reportedName } : {}) };
+      return { tools };
     }),
   );
 

@@ -8,7 +8,7 @@ import {
   disconnectCost,
   useDisconnect,
 } from "@/components/connections/account-actions";
-import { AddedService, accountOf } from "@/components/connections/added-service";
+import { AddedService } from "@/components/connections/added-service";
 import { AddAccount } from "@/components/connections/account-controls";
 import { AccountGuide } from "@/components/connections/account-guide";
 import {
@@ -260,7 +260,6 @@ export function KindDetailPane({
   const addStart = kind.connect && "start" in kind.connect ? kind.connect.start : null;
   const shown = account ?? (card && kind.accounts.length === 1 ? kind.accounts[0] : null);
   const addedAccount = kind.host === undefined ? undefined : kind.accounts[0];
-  const signedInAs = accountOf(kind, addedAccount);
   return (
     <DetailPane
       label={card?.label ?? kind.name}
@@ -269,9 +268,7 @@ export function KindDetailPane({
       status={
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {kind.host ? (
-            <p className="text-ui text-muted-foreground wrap-anywhere">
-              {signedInAs ? `${kind.host} · ${signedInAs}` : kind.host}
-            </p>
+            <p className="text-ui text-muted-foreground wrap-anywhere">{kind.host}</p>
           ) : null}
           <ConnectionHeaderStatus
             status={account ? account.status : kind.status}

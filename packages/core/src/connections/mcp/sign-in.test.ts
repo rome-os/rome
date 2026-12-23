@@ -78,12 +78,11 @@ const renewed = (credential: Credential) =>
   Effect.runPromise(Effect.result(renewAccess(server.address, credential)));
 
 describe("a server without a sign-in", () => {
-  it("connects at once, with its tools and its own name", async () => {
+  it("connects at once, with its tools", async () => {
     await start({});
     const who = person();
     expect(await signedIn(who)).toMatchObject({
       credential: { material: {}, expiresAt: "never" },
-      reportedName: "stand-in",
       tools: [{ name: "search", annotations: { readOnlyHint: true } }, { name: "write" }],
     });
     expect([...who.forms, ...who.pages]).toEqual([]);
@@ -124,8 +123,7 @@ describe("a server with a sign-in page", () => {
   it("registers Rome, sends the person there and signs in with the code", async () => {
     await start({ signIn: "page" });
     const who = person();
-    const { credential, tools, onPage } = await signedIn(who);
-    expect(onPage).toBe(true);
+    const { credential, tools } = await signedIn(who);
     const asked = new URL(who.pages[0]).searchParams;
     expect(asked.get("redirect_uri")).toBe(RETURN_TO);
     expect(asked.get("resource")).toBe(server.address);

@@ -1,15 +1,15 @@
 import { describe, expect, it } from "@rstest/core";
-import { hostInSearch } from "./service-address";
+import { isAddress } from "./service-address";
 
-describe("hostInSearch", () => {
+describe("isAddress", () => {
   it.each([
-    ["https://mcp.example.com/mcp?key=s3cret", "mcp.example.com"],
-    ["http://localhost:3000/mcp", "localhost:3000"],
-    ["mcp.example.com/mcp", "mcp.example.com"],
-    ["mcp.example.com:8443", "mcp.example.com:8443"],
-    ["mcp.example.com", "mcp.example.com"],
-  ])("reads %s as an address", (search, host) => {
-    expect(hostInSearch(search)).toBe(host);
+    "https://mcp.example.com/mcp?key=s3cret",
+    "http://localhost:3000/mcp",
+    "mcp.example.com/mcp",
+    "mcp.example.com:8443",
+    "mcp.example.com",
+  ])("reads %s as an address", (search) => {
+    expect(isAddress(search)).toBe(true);
   });
 
   it.each([
@@ -21,6 +21,6 @@ describe("hostInSearch", () => {
     "https://",
     "read a.b file",
   ])("reads “%s” as a name", (search) => {
-    expect(hostInSearch(search)).toBeNull();
+    expect(isAddress(search)).toBe(false);
   });
 });

@@ -154,23 +154,22 @@
     "connect": "連線",
     "search": {
       "placeholder": "搜尋連線",
-      "placeholderOrUrl": "搜尋服務或貼上網址",
       "clear": "清除搜尋",
       "noMatch": {
         "all": "沒有符合「{{query}}」的服務。",
-        "byUrl": "要連線它，請在上面貼上它的 MCP server URL。可以在這個服務的幫助頁裡找。"
+        "add": "用網址新增"
       }
     },
     "addByUrl": {
-      "access": "Rome 可以用你登入的帳號使用這個服務的全部功能，每次操作前不會先問你。",
-      "help": "在這個服務的幫助頁裡找“MCP server URL”。有些服務沒有。",
+      "add": "新增",
+      "title": "用網址新增服務",
+      "nameLabel": "名稱",
+      "urlLabel": "網址",
+      "help": "在這個服務的幫助頁裡找“MCP server URL”。",
       "trust": "只連線你信任的服務。惡意的服務可能騙 Rome 洩露或改動你的資料。",
       "changeLabel": "新網址",
       "change": "更換網址",
       "changeOf": "更換{{name}}的網址",
-      "signInAs": "登入時請選原來的帳號：{{account}}",
-      "done": "完成",
-      "nameIt": "給這個服務起個名字",
       "waiting": "正在連線 {{host}}…",
       "signInOpen": "請在開啟的分頁裡登入 {{host}}，然後回到這裡。",
       "signInBlocked": "請先登入 {{host}}。瀏覽器沒有自動開啟登入頁。",
@@ -374,14 +373,6 @@
             }
           }
         },
-        "added_service_name": {
-          "instructions": "Rome 已經連上它了。給它起個你認得的名字。",
-          "fields": {
-            "name": {
-              "label": "名稱"
-            }
-          }
-        },
         "feishu": {
           "mode": {
             "fields": {
@@ -423,17 +414,6 @@
               "appSecret": {
                 "label": "App Secret"
               }
-            }
-          }
-        },
-        "added_service_name_and_account": {
-          "instructions": "Rome 已經連上它了。給它起個你認得的名字。以後需要重新登入時，Rome 會提醒你用的是哪個帳號。",
-          "fields": {
-            "name": {
-              "label": "名稱"
-            },
-            "account": {
-              "label": "你登入的帳號（可不填）"
             }
           }
         }

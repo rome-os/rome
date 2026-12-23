@@ -62,13 +62,15 @@ interface StartBody {
   /** The address of a service to add, or the new one of a service a reconnect
    *  moves. It can hold a key, so no answer repeats it. */
   address?: unknown;
+  /** What to call a service to add. */
+  name?: unknown;
   returnOrigin?: unknown;
   chatId?: unknown;
 }
 
 const startBody = (c: Context) => c.req.json<StartBody>().catch((): StartBody => ({}));
 
-const addressIn = ({ address }: StartBody) => (typeof address === "string" ? address : "");
+const textOf = (given: unknown) => (typeof given === "string" ? given : "");
 
 /** The person this request runs for, as who starts a setup. A client names the
  *  chat its connect card is in; Rome checks it is that person's when it posts. */
@@ -106,7 +108,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       idOrKind,
       grant,
       force: body.force === true,
-      ...(body.address === undefined ? {} : { address: addressIn(body) }),
+      ...(body.address === undefined ? {} : { address: textOf(body.address) }),
     });
     return answerStart(c, outcome);
   };
@@ -158,7 +160,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const body = await startBody(c);
     const outcome = await startAddedServiceSetup(setupStartDeps(deps), {
       ...(await starterOf(c, body)),
-      address: addressIn(body),
+      address: textOf(body.address),
+      name: textOf(body.name),
     });
     return answerStart(c, outcome);
   });

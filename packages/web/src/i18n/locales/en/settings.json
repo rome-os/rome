@@ -154,23 +154,22 @@
     "connect": "Connect",
     "search": {
       "placeholder": "Search connections",
-      "placeholderOrUrl": "Search services or paste a URL",
       "clear": "Clear search",
       "noMatch": {
         "all": "No service matches “{{query}}”.",
-        "byUrl": "To connect it, paste its MCP server URL above. Look for the URL in the service's help pages."
+        "add": "Add by URL"
       }
     },
     "addByUrl": {
-      "access": "Rome can use everything this service offers, with the account you sign in with. It does not ask you before each action.",
-      "help": "Look for “MCP server URL” in the service's help pages. Some services do not have one.",
+      "add": "Add",
+      "title": "Add a service by URL",
+      "nameLabel": "Name",
+      "urlLabel": "URL",
+      "help": "Look for “MCP server URL” in the service's help pages.",
       "trust": "Connect only services you trust. A harmful one can trick Rome into sharing or changing your data.",
       "changeLabel": "New URL",
       "change": "Change URL",
       "changeOf": "Change URL of {{name}}",
-      "signInAs": "Sign in to the same account as before: {{account}}",
-      "done": "Done",
-      "nameIt": "Name this service",
       "waiting": "Connecting to {{host}}…",
       "signInOpen": "Sign in to {{host}} in the tab that opened, then come back here.",
       "signInBlocked": "Sign in to {{host}} to go on. Your browser did not open the page by itself.",
@@ -374,14 +373,6 @@
             }
           }
         },
-        "added_service_name": {
-          "instructions": "Rome can reach it. Choose what to call it here.",
-          "fields": {
-            "name": {
-              "label": "Name"
-            }
-          }
-        },
         "feishu": {
           "mode": {
             "fields": {
@@ -423,17 +414,6 @@
               "appSecret": {
                 "label": "App secret"
               }
-            }
-          }
-        },
-        "added_service_name_and_account": {
-          "instructions": "Rome can reach it. Choose what to call it here. Rome shows the account when you have to sign in again.",
-          "fields": {
-            "name": {
-              "label": "Name"
-            },
-            "account": {
-              "label": "Account you signed in with (optional)"
             }
           }
         }

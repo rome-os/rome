@@ -201,7 +201,7 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
     setValues((prev) => ({ ...prev, [name]: value }));
 
   const fields = form.fields;
-  const complete = fields.every((f) => f.optional || (values[f.name] ?? "").trim().length > 0);
+  const complete = fields.every((f) => (values[f.name] ?? "").trim().length > 0);
   const submit = () => props.onSubmit(values);
   const { plain } = props;
   const instructions =

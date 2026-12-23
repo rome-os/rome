@@ -660,7 +660,7 @@ describe("ConnectionsSection — inside Settings", () => {
 });
 
 describe("Services added by URL", () => {
-  function added(state: GrantState, account = "Acme"): ApiConnection {
+  function added(state: GrantState): ApiConnection {
     return connection({
       connectionKind: "mcp.example.com_3f9a2c",
       id: "conn-docs",
@@ -668,7 +668,7 @@ describe("Services added by URL", () => {
       host: "mcp.example.com",
       connectsThrough: "sign-in",
       grants: { user: state },
-      display: { user: grantDisplay({ displayName: account }) },
+      display: { user: grantDisplay({ displayName: "Company docs" }) },
     });
   }
 
@@ -676,33 +676,37 @@ describe("Services added by URL", () => {
   const search = (text: string) =>
     fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
 
-  it("says to paste a URL where a search finds nothing, only where core takes one", () => {
+  const field = (label: string) =>
+    within(
+      screen.getByRole("dialog", { name: "Add a service by URL" }),
+    ).getByLabelText<HTMLInputElement>(label);
+
+  it("offers Add beside the search and where it finds nothing, only where core adds services", () => {
     const { rerender } = render(section([oauth("google")]));
     search("Acme");
     expect(screen.getByText("No service matches “Acme”.")).toBeTruthy();
-    expect(screen.queryByText(/paste its MCP server URL/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add/ })).toBeNull();
 
     rerender(section([oauth("google")], byUrl));
-    expect(screen.getByText(/paste its MCP server URL/)).toBeTruthy();
-    expect(screen.getByPlaceholderText("Search services or paste a URL")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a service by URL" }).textContent).toBe("Add");
+    expect(screen.getByRole("button", { name: "Add by URL" })).toBeTruthy();
+    search("gmail");
+    expect(screen.queryByRole("button", { name: "Add by URL" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add a service by URL" }));
+    expect([field("Name").value, field("URL").value]).toEqual(["", ""]);
   });
 
-  it("shows a pasted URL as a tile named by its host, after the services from that host", () => {
-    render(section([oauth("google"), added("authorized")], byUrl));
-    search("https://mcp.example.com/mcp?key=s3cret");
-    expect(shownKinds()).toEqual(["mcp.example.com_3f9a2c", "pasted-url"]);
-    expect(list().textContent).not.toContain("s3cret");
-    fireEvent.click(screen.getByRole("button", { name: "Connect mcp.example.com" }));
-    expect(screen.getByRole("dialog", { name: "Connect mcp.example.com" })).toBeTruthy();
+  it.each([
+    ["Acme", "Acme", ""],
+    ["https://mcp.example.com/mcp", "", "https://mcp.example.com/mcp"],
+  ])("starts from %s when a search found nothing", (text, name, address) => {
+    render(section([oauth("google")], byUrl));
+    search(text);
+    fireEvent.click(screen.getByRole("button", { name: "Add by URL" }));
+    expect([field("Name").value, field("URL").value]).toEqual([name, address]);
   });
 
-  it("takes a pasted URL for a name where core does not add services", () => {
-    render(section([oauth("google")]));
-    search("https://mcp.example.com/mcp");
-    expect(screen.getByText("No service matches “https://mcp.example.com/mcp”.")).toBeTruthy();
-  });
-
-  it("lists the service it connected from a pasted address once its page is left", async () => {
+  it("opens the service it added, and lists it once its page is left", async () => {
     const service = added("authorized");
     const google = oauth("google");
     const grant = { connectionId: service.id };
@@ -722,9 +726,10 @@ describe("Services added by URL", () => {
       </MemoryRouter>
     );
     const shown = render(inSettings([google]));
-    search("https://mcp.example.com/mcp");
-    fireEvent.click(screen.getByRole("button", { name: "Connect mcp.example.com" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    search("Acme");
+    fireEvent.click(screen.getByRole("button", { name: "Add by URL" }));
+    fireEvent.change(field("URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    fireEvent.submit(field("URL").form!);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Connect" })).toBeNull());
     shown.rerender(inSettings([google, service]));
 
@@ -733,19 +738,18 @@ describe("Services added by URL", () => {
     expect(screen.getByRole("button", { name: "Open Company docs" })).toBeTruthy();
   });
 
-  it("names the host on the tile, and the account on the service's page", () => {
+  it("names the host on the tile and on the service's page", () => {
     render(section([added("authorized")]));
     const tile = screen.getByRole("button", { name: "Open Company docs" });
     expect(tile.textContent).toContain("mcp.example.com");
 
     fireEvent.click(tile);
     const page = screen.getByRole("dialog", { name: "Company docs" });
-    expect(within(page).getByText("mcp.example.com · Acme")).toBeTruthy();
+    expect(within(page).getByText("mcp.example.com")).toBeTruthy();
     expect(within(page).getAllByText("Connected")).toHaveLength(1);
     expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
     // The account has no page of its own.
     expect(within(page).queryByRole("button", { name: /^Open/ })).toBeNull();
-    expect(within(page).queryByText(/Sign in to the same account/)).toBeNull();
   });
 
   it("moves a service that still works to a new address, which has to be given", async () => {
@@ -814,17 +818,11 @@ describe("Services added by URL", () => {
     expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
-  it("says which account to sign in to again, unless the service has no sign-in", () => {
-    const { unmount } = render(section([added("degraded")]));
+  it("says which service it waits for at a reconnect", () => {
+    render(section([added("degraded")]));
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
-    expect(screen.getByText("Sign in to the same account as before: Acme")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect Company docs" }));
     const dialog = screen.getByRole("dialog", { name: "Reconnect Company docs" });
     expect(within(dialog).getByText("Connecting to mcp.example.com…")).toBeTruthy();
-    unmount();
-
-    render(section([added("degraded", "Company docs")]));
-    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
-    expect(screen.queryByText(/Sign in to the same account/)).toBeNull();
   });
 });

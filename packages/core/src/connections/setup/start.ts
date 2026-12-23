@@ -26,7 +26,7 @@ export interface SetupStartDeps {
   /** Whether Rome offers a kind of connection here. A start named by a kind
    *  it does not offer is refused; a reconnect by connection id is not. */
   offered: (connectionKind: string) => Promise<boolean>;
-  /** Judges the address a start gives a service. */
+  /** Judges the address and the name a start gives a service. */
   addedServices?: Pick<AddedServices, "prepare" | "newAddress"> | undefined;
   /** Whether Rome offers to add a service by its address here. */
   addByUrlOffered?: () => Promise<boolean>;
@@ -54,19 +54,19 @@ const refused = (code: 400 | 404 | 409, error: string): SetupStartOutcome => ({
 type JudgedAddress = ReturnType<AddedServices["prepare" | "newAddress"]>;
 
 const refusedAddress = (why: Exclude<JudgedAddress, { status: "ready" }>): SetupStartOutcome =>
-  why.status === "not_an_address"
-    ? refused(400, why.message)
-    : refused(409, alreadyConnectedAs(why.name));
+  why.status === "already_added"
+    ? refused(409, alreadyConnectedAs(why.name))
+    : refused(400, why.message);
 
-/** Starts connecting the service at `address`, which becomes a kind of its own.
+/** Starts connecting the service at `address` as `name`, which becomes a kind of its own.
  *  No outcome says the address, as it may hold a key. */
 export async function startAddedServiceSetup(
   deps: SetupStartDeps,
-  { address, ...starter }: SetupStarter & { address: string },
+  { address, name, ...starter }: SetupStarter & { address: string; name: string },
 ): Promise<SetupStartOutcome> {
   if (!deps.addedServices || !(await deps.addByUrlOffered?.()))
     return refused(404, "Unknown connection.");
-  const prepared = deps.addedServices.prepare(address);
+  const prepared = deps.addedServices.prepare(address, name);
   if (prepared.status !== "ready") return refusedAddress(prepared);
   try {
     return await startConnectionSetup(deps, {

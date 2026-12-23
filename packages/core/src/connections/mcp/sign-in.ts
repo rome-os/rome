@@ -27,10 +27,6 @@ import { fetchUntil, readServer, SignInAsked, whyNotConnected } from "./server.j
 export interface SignedIn {
   credential: Credential;
   tools: readonly ServiceTool[];
-  /** The server's name for itself. Nobody checks it, so it only fills in a form. */
-  reportedName?: string;
-  /** The person signed in on the server's page, so with an account they know of. */
-  onPage?: boolean;
 }
 
 export interface SignInTarget {
@@ -216,7 +212,7 @@ export const signIn = (
       client,
       resource,
     });
-    return { credential, ...contents, onPage: true };
+    return { credential, ...contents };
   });
 
   const byKey = askUntil(

@@ -18,7 +18,6 @@ import { makeFiberRuntime } from "./actor/fibers.js";
 import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
-import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
 import type { ConnectionDescriptor, Credential } from "./types.js";
 
@@ -40,10 +39,6 @@ export interface AddedServiceAccess {
     {
       credential: Credential;
       tools: readonly ServiceTool[];
-      /** The service's name for itself. Nobody checks it, so it only fills in a form. */
-      reportedName?: string;
-      /** The guardian signed in on a page, so with an account they know of. */
-      onPage?: boolean;
     },
     Error,
     Scope.Scope
@@ -55,16 +50,18 @@ export interface AddedServiceAccess {
 export interface AddedServices {
   /** Registers the kind of each. Call once, before the registry loads. */
   registerAll(): void;
-  /** Gets ready to connect to `address`. `ready` registers the kind, which no
+  /** Gets ready to connect to `address` as `name`, which also names its one
+   *  account, as no service says who signed in. `ready` registers the kind, which no
    *  list shows until it is connected. Call `release` once the setup has
    *  started, or did not: a running setup keeps the kind by itself, and the
    *  kind goes with the last try that ends without a connection. */
   prepare(
     address: string,
+    name: string,
   ):
     | { status: "ready"; id: string; release: () => void }
     | { status: "already_added"; id: string; name: string }
-    | { status: "not_an_address"; message: string };
+    | { status: "not_an_address" | "not_a_name"; message: string };
   /** The address a reconnect of the service `id` moves it to, as Rome keeps it,
    *  or why Rome does not. Nothing changes until {@link save}. */
   newAddress(
@@ -113,6 +110,8 @@ const storedTools = z.array(
 
 const profileSchema = z.object({ account: z.string() });
 
+const REMOVED = "This service was removed. Add it again.";
+
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 /** The URL that `text` is, or why Rome does not connect to it. */
@@ -121,7 +120,7 @@ function parseAddress(text: string): URL | string {
   const given = text.trim();
   try {
     // People copy an address without its start, as a browser shows it.
-    url = new URL(/^[^/:]+\.[^/:]+(\/|$)/.test(given) ? `https://${given}` : given);
+    url = new URL(/^[^/:]+\.[^/:]+(:\d+)?(\/|$)/.test(given) ? `https://${given}` : given);
   } catch {
     return "Enter the full URL, starting with https://.";
   }
@@ -140,16 +139,14 @@ export const alreadyConnectedAs = (name: string) =>
   `This URL is already connected as ${name}. Open ${name} in the list to change or reconnect it.`;
 
 const MAX_NAME = 40;
-/** Longer than a name's, as an account can be an email address. */
-const MAX_ACCOUNT = 100;
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
 
-/** Why `text` cannot be `what`, a name or an account, or null. */
-function malformed(text: string, what: "name" | "account", max: number): string | null {
-  if (text === "") return `Enter the ${what}.`;
-  if ([...text].length > max) return `Use at most ${max} characters for the ${what}.`;
-  if (UNSEEN.test(text)) return `Remove line breaks and invisible characters from the ${what}.`;
+/** Why `name` cannot be a name, or null. */
+function malformed(name: string): string | null {
+  if (name === "") return "Enter a name.";
+  if ([...name].length > MAX_NAME) return `Use at most ${MAX_NAME} characters for the name.`;
+  if (UNSEEN.test(name)) return "Remove line breaks and invisible characters from the name.";
   return null;
 }
 
@@ -169,8 +166,9 @@ function whatItDoes({ name, title, description = "" }: ServiceTool): string {
 export class RomeAddedServices implements AddedServices {
   /** Records as they are kept, null for none. A change drops its entry. */
   readonly #records = new Map<string, AddedService | null>();
-  /** What the tries that run now connect to, and how many there are. */
-  readonly #trying = new Map<string, { url: URL; tries: number }>();
+  /** What the tries that run now connect to, how many there are, and the name last
+   *  given for a new service. */
+  readonly #trying = new Map<string, { url: URL; tries: number; name?: string }>();
   readonly #runtime = makeFiberRuntime();
   /** What reads the tools of each, and what asks it to before the hour is over. */
   readonly #readings = new Map<string, { fiber: Fiber.Fiber<void>; asked: Queue.Queue<void> }>();
@@ -192,7 +190,7 @@ export class RomeAddedServices implements AddedServices {
       this.deps.registry.register(this.#describe(each.id, new URL(each.address)));
   }
 
-  prepare(address: string): ReturnType<AddedServices["prepare"]> {
+  prepare(address: string, givenName: string): ReturnType<AddedServices["prepare"]> {
     const url = parseAddress(address);
     if (typeof url === "string") return { status: "not_an_address", message: url };
     const added = this.#at(this.deps.db, url.href);
@@ -200,7 +198,10 @@ export class RomeAddedServices implements AddedServices {
     let turn = 1;
     while (![undefined, url.href].includes(this.#addressOf(addedServiceId(url, turn)))) turn++;
     const id = addedServiceId(url, turn);
-    return { status: "ready", id, release: this.#try(id, url) };
+    const name = givenName.trim();
+    const refused = this.#refusal(name, id, this.deps.db);
+    if (refused) return { status: "not_a_name", message: refused };
+    return { status: "ready", id, release: this.#try(id, url, name) };
   }
 
   newAddress(id: string, address: string): ReturnType<AddedServices["newAddress"]> {
@@ -214,7 +215,7 @@ export class RomeAddedServices implements AddedServices {
 
   save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void {
     const name = added.name ?? this.#read(tx, id)?.name;
-    if (name === undefined) throw new Error("This service was removed. Add it again.");
+    if (name === undefined) throw new Error(REMOVED);
     // A name kept from before stays, even when Rome now has a service named so.
     const refused = added.name === undefined ? null : this.#refusal(name, id, tx);
     if (refused) throw new Error(refused);
@@ -333,9 +334,10 @@ export class RomeAddedServices implements AddedServices {
   }
 
   /** Keeps the kind of `id` registered until what it answers is called. */
-  #try(id: string, url: URL): () => void {
+  #try(id: string, url: URL, name?: string): () => void {
     const trying = this.#trying.get(id) ?? { url, tries: 0 };
     trying.tries++;
+    if (name !== undefined) trying.name = name;
     this.#trying.set(id, trying);
     if (!this.deps.registry.isRegistered(id)) this.deps.registry.register(this.#describe(id, url));
     let released = false;
@@ -387,7 +389,7 @@ export class RomeAddedServices implements AddedServices {
 
   /** Why `name` cannot be the name of the service `id`, or null. */
   #refusal(name: string, id: string, exec: DrizzleDb | DrizzleTx): string | null {
-    const refused = malformed(name, "name", MAX_NAME);
+    const refused = malformed(name);
     if (refused) return refused;
     const { registry } = this.deps;
     const builtIn = registry.registeredKinds().flatMap((kind) => {
@@ -405,55 +407,6 @@ export class RomeAddedServices implements AddedServices {
       : null;
   }
 
-  /** Asks what to call the service, starting from what it calls itself, and which
-   *  account the guardian signed in to when they did so on a page. No service
-   *  says who signed in. An account they leave out is named as the service is. */
-  #askNames(
-    interact: SetupInteraction,
-    id: string,
-    host: string,
-    { reportedName = "", onPage = false }: { reportedName?: string; onPage?: boolean },
-  ) {
-    const refusal = (name: string) => this.#refusal(name, id, this.deps.db);
-    const value = [reportedName.trim(), host].find((name) => refusal(name) === null);
-    return askUntil(
-      interact,
-      {
-        ...(onPage
-          ? {
-              id: "added_service_name_and_account",
-              instructions:
-                "Rome can reach it. Choose what to call it here. Rome shows the account when you have to sign in again.",
-            }
-          : {
-              id: "added_service_name",
-              instructions: "Rome can reach it. Choose what to call it here.",
-            }),
-        instructionsNeeded: true,
-        fields: [
-          { name: "name", label: "Name", secret: false, ...(value ? { value } : {}) },
-          ...(onPage
-            ? [
-                {
-                  name: "account",
-                  label: "Account you signed in with (optional)",
-                  secret: false,
-                  optional: true,
-                  value: "",
-                },
-              ]
-            : []),
-        ],
-      },
-      (answers) => {
-        const name = String(answers.name ?? "").trim();
-        const account = (onPage && String(answers.account ?? "").trim()) || name;
-        const refused = refusal(name) ?? malformed(account, "account", MAX_ACCOUNT);
-        return refused ? Effect.fail(new Error(refused)) : Effect.succeed({ name, account });
-      },
-    );
-  }
-
   /** The kind of `id`, which reaches `url` until its record says otherwise. */
   #describe(id: string, url: URL): ConnectionDescriptor {
     const { access, registry } = this.deps;
@@ -467,11 +420,10 @@ export class RomeAddedServices implements AddedServices {
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),
         );
-        const signedIn = yield* access.signIn(address, interact, {
+        const { credential, tools } = yield* access.signIn(address, interact, {
           ...ctx,
           refused: address === addressOf() && registry.find(id)[0]?.state() === "broken",
         });
-        const { credential, tools } = signedIn;
         const kept = record();
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
@@ -481,9 +433,9 @@ export class RomeAddedServices implements AddedServices {
         });
         const connected = registry.find(id)[0];
         if (kept && connected) return grant(profileSchema.parse(connected.profile).account);
-        const { host } = new URL(address);
-        const { name, account } = yield* this.#askNames(interact, id, host, signedIn);
-        return grant(account, name);
+        const name = this.#trying.get(id)?.name;
+        // A reconnect gives none, and its service was removed meanwhile.
+        return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
       },
     );
     return {

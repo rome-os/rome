@@ -37,8 +37,6 @@ export interface SetupFormField {
   /** The answer already picked when the form shows, which the guardian can
    *  change. Absent, the field starts empty. */
   value?: string;
-  /** The guardian may leave it empty. */
-  optional?: boolean;
 }
 
 /** A labeled external link inside a view (e.g. "Open the Developer Portal"). */
