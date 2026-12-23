@@ -7,6 +7,7 @@
 
 import type { Connectors } from "../connectors/connectors.js";
 import type { HttpResponse } from "../http-call.js";
+import type { ConnectionRegistry } from "../registry.js";
 import type { NeededSetting } from "../status.js";
 
 /** Rome's GitHub App on the connection's view. */
@@ -54,8 +55,9 @@ export interface GithubAppInstallOptions {
   /** The GitHub gateway Worker's origin (`config.githubGatewayUrl`). */
   gatewayUrl: string;
   fetchImpl?: typeof fetch;
+  connections: Pick<ConnectionRegistry, "find" | "grantOf">;
   /** Reaches GitHub as the connected account. */
-  connectors: Pick<Connectors, "accounts" | "callTool">;
+  connectors: Pick<Connectors, "callTool">;
   now?: () => number;
 }
 
@@ -138,8 +140,9 @@ interface InstalledAccount extends Omit<GithubAppInstallAccount, "newPermissions
 /** Whom GitHub is asked as. */
 interface Account {
   connectionId: string;
-  /** Changes with the person who signed in. */
-  key: string;
+  /** Changes each time the guardian signs in, so nothing read before counts:
+   *  they may have come back from installing the app. */
+  signIn: string;
 }
 
 interface Installations {
@@ -156,7 +159,7 @@ interface Picked {
  * Returns a reader of the install state. The install page is asked of the
  * gateway once and kept; the installations are asked of GitHub with the
  * connection's own tool, and GitHub's answer is kept 15 seconds for one
- * account. Each installation on picked repositories also names the first few,
+ * sign-in. Each installation on picked repositories also names the first few,
  * kept 5 minutes so the dashboard's reads do not ask GitHub again each time.
  * The app's own permissions are kept 10 minutes, and each installation's are
  * compared with them: an installation approves new ones on GitHub. An
@@ -166,7 +169,7 @@ export function githubAppInstall(
   options: GithubAppInstallOptions,
 ): (connected: boolean) => Promise<GithubAppInstall> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const { connectors } = options;
+  const { connections, connectors } = options;
   const now = options.now ?? Date.now;
 
   let url: string | null = null;
@@ -193,11 +196,11 @@ export function githubAppInstall(
     return url;
   }
 
-  /** The connected account, by its connection and GitHub's id of the user. */
-  function connectedAccount(): Account | null {
-    const found = connectors.accounts().find(({ kind }) => kind === "github_app");
-    return found
-      ? { connectionId: found.connectionId, key: `${found.connectionId}:${found.accountId}` }
+  async function connectedAccount(): Promise<Account | null> {
+    const connection = connections.find("github_app").find((each) => each.state() !== null);
+    const grant = connection && (await connections.grantOf(connection.id).catch(() => null));
+    return grant
+      ? { connectionId: connection.id, signIn: `${connection.id}:${grant.grantEpoch}` }
       : null;
   }
 
@@ -222,7 +225,7 @@ export function githubAppInstall(
     }
   }
 
-  // An installation's picked repositories, kept by the account, the
+  // An installation's picked repositories, kept by the sign-in, the
   // installation and its last update on GitHub: GitHub lists only the
   // repositories the user reaches. An unanswered list is not kept.
   const picked = new Map<string, { at: number; names: Promise<Picked | null> }>();
@@ -288,7 +291,7 @@ export function githubAppInstall(
       };
     const repositories =
       typeof id === "number"
-        ? await pickedRepositories(reader, id, `${reader.key}:${id}:${String(updated_at)}`)
+        ? await pickedRepositories(reader, id, `${reader.signIn}:${id}:${String(updated_at)}`)
         : null;
     return {
       login,
@@ -306,7 +309,7 @@ export function githubAppInstall(
   async function appPermissions(): Promise<Record<string, string> | null> {
     if (!slug) return null;
     if (asked && now() - asked.at < APP_PERMISSIONS_FRESH_MS) return asked.permissions;
-    const account = connectedAccount();
+    const account = await connectedAccount();
     if (!account) return null;
     const permissions = githubGet(
       account,
@@ -326,11 +329,11 @@ export function githubAppInstall(
     return permissions;
   }
 
-  let counted: { key: string; at: number; answer: Promise<Installations | null> } | null = null;
+  let counted: { signIn: string; at: number; answer: Promise<Installations | null> } | null = null;
   async function installations(): Promise<Installations | null> {
-    const account = connectedAccount();
+    const account = await connectedAccount();
     if (!account) return null;
-    if (counted?.key === account.key && now() - counted.at < INSTALLATIONS_FRESH_MS)
+    if (counted?.signIn === account.signIn && now() - counted.at < INSTALLATIONS_FRESH_MS)
       return counted.answer;
     // A user access token of a GitHub App lists only that app's installations.
     // https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token
@@ -347,7 +350,7 @@ export function githubAppInstall(
         };
       })
       .catch(() => null);
-    counted = { key: account.key, at: now(), answer };
+    counted = { signIn: account.signIn, at: now(), answer };
     void answer.then((settled) => {
       if (settled === null && counted?.answer === answer) counted = null;
     });

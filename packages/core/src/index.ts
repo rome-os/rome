@@ -2308,6 +2308,7 @@ async function main() {
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({
     gatewayUrl: config.githubGatewayUrl,
+    connections: connectionRegistry,
     connectors,
   });
   // Services through Composio, reached through Rome Cloud's Composio gateway.

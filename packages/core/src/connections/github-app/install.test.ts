@@ -1,12 +1,19 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { actOf } from "../actor/act.js";
-import type { Connector } from "../connectors/connectors.js";
 import { CredentialRejected } from "../errors.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import type { ConnectionRegistry } from "../registry.js";
 import { githubAppInstall } from "./install.js";
 
 const GATEWAY = "https://github.gateway.test";
 const INSTALL_URL = "https://github.com/apps/rome-os-dev/installations/new";
+
+/** The one connection, on the grant `epoch` names. */
+const connectionsOf = (epoch: () => string | null) =>
+  ({
+    find: () => (epoch() ? [{ id: "c1", state: () => "working" }] : []),
+    grantOf: async () => ({ grantEpoch: epoch() }),
+  }) as unknown as Pick<ConnectionRegistry, "find" | "grantOf">;
 
 function setup(
   options: {
@@ -14,12 +21,11 @@ function setup(
     installations?: { status: number; body: unknown };
     repositories?: { status: number; body: unknown };
     appPermissions?: { status: number; body: unknown };
-    /** GitHub's id of the connected user, or null when none is. */
-    user?: string | null;
+    connected?: boolean;
   } = {},
 ) {
   let clock = 0;
-  let user = options.user === undefined ? "user-1" : options.user;
+  let signIn = 1;
   let installations = options.installations ?? {
     status: 200,
     body: { total_count: 2, installations: [] },
@@ -37,9 +43,8 @@ function setup(
   const read = githubAppInstall({
     gatewayUrl: GATEWAY,
     fetchImpl: fetchImpl as unknown as typeof fetch,
+    connections: connectionsOf(() => (options.connected === false ? null : `grant-${signIn}`)),
     connectors: {
-      accounts: () =>
-        user ? [{ connectionId: "c1", kind: "github_app", accountId: user } as Connector] : [],
       async callTool(connectionId, tool, { method, path }) {
         expect([connectionId, tool, method]).toEqual(["c1", "call", "GET"]);
         const response = await fetchImpl(`https://api.github.com${path}`);
@@ -58,7 +63,7 @@ function setup(
     read,
     calls,
     tick: (ms: number) => void (clock += ms),
-    signInAs: (next: string) => void (user = next),
+    signInAgain: () => void signIn++,
     setInstallations: (body: unknown) => void (installations = { status: 200, body }),
   };
 }
@@ -127,7 +132,7 @@ describe("githubAppInstall", () => {
   it("reports the installations unknown when GitHub refuses or no account is connected", async () => {
     const refused = setup({ installations: { status: 401, body: { message: "Bad credentials" } } });
     expect((await refused.read(true)).installations).toBeNull();
-    const nobody = setup({ user: null });
+    const nobody = setup({ connected: false });
     expect((await nobody.read(true)).installations).toBeNull();
   });
 
@@ -171,8 +176,8 @@ describe("githubAppInstall", () => {
       const read = githubAppInstall({
         gatewayUrl: GATEWAY,
         fetchImpl: async () => Response.json({ installUrl: INSTALL_URL }),
+        connections: connectionsOf(() => "grant-1"),
         connectors: {
-          accounts: () => [{ connectionId: "c1", kind: "github_app" } as Connector],
           callTool: (_id, ...call) => callTool!(...call),
         },
       });
@@ -205,8 +210,8 @@ describe("githubAppInstall", () => {
     expect(calls(INSTALLATIONS)).toHaveLength(1);
   });
 
-  it("keeps a count 15 seconds for one account, and asks again for another", async () => {
-    const { read, calls, tick, signInAs } = setup();
+  it("keeps a count 15 seconds for one sign-in, and asks again at once after another", async () => {
+    const { read, calls, tick, signInAgain } = setup();
     await read(true);
     tick(10_000);
     await read(true);
@@ -214,7 +219,7 @@ describe("githubAppInstall", () => {
     tick(5_000);
     await read(true);
     expect(calls(INSTALLATIONS)).toHaveLength(2);
-    signInAs("user-2");
+    signInAgain();
     await read(true);
     expect(calls(INSTALLATIONS)).toHaveLength(3);
   });
@@ -290,12 +295,12 @@ describe("githubAppInstall", () => {
     expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
   });
 
-  it("asks again for another account, since GitHub lists the repositories its user reaches", async () => {
-    const { read, calls, signInAs } = setup({
+  it("asks again after another sign-in, which may reach more repositories", async () => {
+    const { read, calls, signInAgain } = setup({
       installations: { status: 200, body: TWO_INSTALLATIONS },
     });
     await read(true);
-    signInAs("user-2");
+    signInAgain();
     await read(true);
     expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
   });
