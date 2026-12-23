@@ -44,8 +44,10 @@ export interface PostingService<Data> {
   /** Brings the service in line with `wanted`, has it post to `url`, renews what lapses,
    *  and reads what no request told of. `known` is null the first time.
    *
-   *  It is never interrupted, so each call it makes needs a time limit. One that failed
-   *  halfway is made again with the same `known`, and has to find what the first one made. */
+   *  It is never interrupted, so each call it makes needs a time limit. A failure keeps
+   *  nothing of the round, and the next one gets the same `known`. So where the service may
+   *  have made something and the answer was lost, `sync` succeeds, keeps that in `data` and
+   *  refuses the source, and a later round can end it. */
   sync(ask: {
     wanted: readonly EventSource[];
     url: string;
@@ -81,6 +83,10 @@ interface Post {
 export class PostedEvents {
   /** The requests of each connection that is followed now, by its id. */
   readonly #followed = new Map<string, Queue.Queue<Post>>();
+
+  /** Connections whose last round did not get through, so the service may have more or
+   *  less than was saved. */
+  readonly #unsure = new Set<string>();
 
   constructor(private readonly deps: PostedEventsDeps) {}
 
@@ -119,8 +125,11 @@ export class PostedEvents {
         /** When the next round is due. */
         let due = 0;
         let saidNoRelay = false;
+        /** Whether the service has what is wanted. Until then no request is taken, as the
+         *  first save tells Connections that it has. */
+        let settled = false;
 
-        const round = Effect.gen(function* () {
+        const round = Effect.gen({ self: this }, function* () {
           // Without a mailbox, what is there can still be ended.
           const url = (yield* urlNow) ?? (wanted.length === 0 ? state?.url : null);
           if (!url) {
@@ -130,14 +139,20 @@ export class PostedEvents {
             due = Date.now() + AGAIN_MS;
             return;
           }
-          const { events, refused, data, syncBy } = yield* sync({ wanted, url, known: state });
+          this.#unsure.add(connectionId);
+          const { events, refused, data, ...told } = yield* sync({ wanted, url, known: state });
+          // Reading on at once is for a service that has more to tell.
+          const syncBy =
+            events.length === 0 && told.syncBy <= Date.now() ? Date.now() + AGAIN_MS : told.syncBy;
           const accepted = wanted.filter(
             (each) => !refused.some(({ source }) => isDeepStrictEqual(source, each)),
           );
           const next = { data, syncBy, wanted: accepted, url };
           yield* save({ events, syncState: next, refused });
+          this.#unsure.delete(connectionId);
           state = next;
           due = syncBy;
+          settled = true;
         }).pipe(
           Effect.catchTags({
             NoAnswer: (error) => Effect.succeed(error),
@@ -160,7 +175,7 @@ export class PostedEvents {
           const { request, answer } = yield* Queue.take(posts);
           const said = yield* Effect.exit(
             Effect.gen(function* () {
-              if (!state) return "not_yet";
+              if (!state || !settled) return "not_yet";
               const told = read(request, state);
               if (!told) return "rejected";
               const { events, data, syncBy } = told;
@@ -176,9 +191,16 @@ export class PostedEvents {
           yield* Deferred.done(answer, said);
         }).pipe(Effect.uninterruptible);
 
-        if (state && sameSources(state.wanted, wanted) && state.url === (yield* urlNow)) {
+        if (
+          state &&
+          wanted.length > 0 &&
+          sameSources(state.wanted, wanted) &&
+          !this.#unsure.has(connectionId) &&
+          state.url === (yield* urlNow)
+        ) {
           due = state.syncBy;
-          if (due > Date.now()) yield* save({ events: [], syncState: state, refused: [] });
+          settled = true;
+          yield* save({ events: [], syncState: state, refused: [] });
         }
         for (;;) {
           if (due <= Date.now()) {

@@ -6,9 +6,16 @@ import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { Effect, Exit, Fiber } from "effect";
 import { MailboxClaims } from "../relay/mailbox-claims.js";
 import { type Receiver, routeByUrl } from "../relay/router.js";
+import type {
+  HeldConnection,
+  HeldConnections,
+} from "../connections/connection-layer/connections.js";
+import { Following, type Subscription } from "../connections/connection-layer/following.js";
 import { CredentialRejected } from "../connections/errors.js";
+import { NotSent } from "../connections/http-call.js";
 import { type Known, PostedEvents, type PostingService } from "../connections/posted-events.js";
 import { type EventSource, NoAnswer, type Progress } from "../connections/service-adapter.js";
+import { NO_EVENTS } from "./no-events.js";
 
 const HOUR = 60 * 60_000;
 const ID = "5a1c";
@@ -43,10 +50,11 @@ function rome() {
     hook: null as { url: string; secret: string; repos: string[] } | null,
     log: [] as string[],
     rounds: 0,
+    every: 6 * HOUR,
     /** What a round meets. */
-    meets: Effect.void as Effect.Effect<void, CredentialRejected | NoAnswer>,
+    meets: Effect.void as Effect.Effect<void, CredentialRejected | NoAnswer | NotSent>,
     /** Runs once the hook stands. */
-    then: Effect.void as Effect.Effect<void, CredentialRejected | NoAnswer>,
+    then: Effect.void as Effect.Effect<void, CredentialRejected | NoAnswer | NotSent>,
   };
   const service: PostingService<Kept> = {
     read({ headers, body }, known) {
@@ -72,7 +80,7 @@ function rome() {
             .filter(({ args }) => args.repo === "a/none")
             .map((source) => ({ source, message: "No such repository." })),
           data: { secret, read: forge.log.length },
-          syncBy: Date.now() + 6 * HOUR,
+          syncBy: Date.now() + forge.every,
         };
       }),
   };
@@ -98,6 +106,8 @@ function rome() {
   const stop = () => (running ? Effect.runPromise(Fiber.interrupt(running)) : undefined);
   return {
     forge,
+    /** `followEvents` as Connections calls it. */
+    followEvents: process.posted.follow("forge", ID, service),
     world,
     claims,
     saves: kept.saves,
@@ -259,24 +269,61 @@ it("asks again about what the service refused when it starts again", async () =>
 });
 
 it("tries again in a minute, and takes requests meanwhile", async () => {
-  const { follow, forge, post, saves, ids } = rome();
+  const { follow, forge, post, ids } = rome();
   await follow(push("a/b"));
-  forge.meets = Effect.fail(new NoAnswer({ cause: new Error("down") }));
-  await follow(push("a/b"), push("a/c"));
-  expect(saves).toHaveLength(1);
+  forge.meets = Effect.fail(new NotSent({ message: "offline", cause: undefined }));
+  await pass(6 * HOUR);
+  expect(forge.rounds).toBe(2);
   expect(await post({ id: "p1" })).toBe(200);
-  // Of all that say something is new, only the first has it asked before the minute is over.
   for (let i = 0; i < 3; i++) {
     expect(await post({ look: true })).toBe(200);
     await pass(10_000);
   }
-  expect(forge.rounds).toBe(3);
   await pass(29_000);
-  expect(forge.rounds).toBe(3);
+  expect(forge.rounds).toBe(2);
   forge.meets = Effect.void;
   await pass(1_000);
-  expect(forge.hook?.repos).toEqual(["a/b", "a/c"]);
+  expect(forge.rounds).toBe(3);
   expect(ids()).toEqual(["p1"]);
+});
+
+it("saves nothing before the service has what is wanted, as a save says that it has", async () => {
+  const { follow, forge, post, saves } = rome();
+  await follow(push("a/b"));
+  forge.meets = Effect.fail(new NoAnswer({}));
+  for (const wanted of [[push("a/b"), push("a/c")], []]) {
+    await follow(...wanted);
+    expect(await post({ id: "p1" })).toBe(503);
+    expect(saves).toHaveLength(1);
+  }
+  forge.meets = Effect.void;
+  await pass(60_000);
+  expect(forge.hook).toBeNull();
+  expect(saves).toHaveLength(2);
+});
+
+it("compares again after an answer that was lost, also when what is wanted is as before", async () => {
+  const { follow, forge } = rome();
+  await follow(push("a/b"));
+  forge.then = Effect.fail(new NoAnswer({}));
+  await follow(push("a/b"), push("a/c"));
+  expect(forge.hook?.repos).toEqual(["a/b", "a/c"]);
+  forge.then = Effect.void;
+  await follow(push("a/b"));
+  expect(forge.hook?.repos).toEqual(["a/b"]);
+});
+
+it("reads on at once only while the service has more to tell", async () => {
+  const { follow, forge, ids, post } = rome();
+  forge.every = 0;
+  await follow(push("a/b"));
+  expect(forge.rounds).toBe(1);
+  forge.log.push("p1");
+  expect(await post({ look: true })).toBe(200);
+  await settle();
+  expect(ids()).toEqual(["p1"]);
+  // The one that brought p1, and one that found nothing more.
+  expect(forge.rounds).toBe(3);
 });
 
 it("holds a request that comes before the first round is through", async () => {
@@ -340,4 +387,52 @@ it("says why nothing can arrive without a mailbox, and starts once there is one"
   await pass(60_000);
   expect(forge.hook?.repos).toEqual(["a/b"]);
   expect(known()?.data.secret).toBe(forge.hook?.secret);
+});
+
+it("does not let Connections take a posted request for the service's answer", async () => {
+  const { followEvents, forge, post } = rome();
+  const subscriptions = new Map<string, Subscription>();
+  let syncState: unknown = null;
+  const connection = {
+    connectionId: ID,
+    service: "forge",
+    account: "yu",
+    label: "Forge",
+    followEvents,
+  } as HeldConnection;
+  const following = new Following({ all: () => [connection] } as unknown as HeldConnections, {
+    ...NO_EVENTS,
+    store: {
+      subscription: (id) => subscriptions.get(id),
+      subscriptionsTo: () => [...subscriptions.values()],
+      putSubscription: (each) => void subscriptions.set(each.id, each),
+      removeSubscription: (id) => void subscriptions.delete(id),
+      syncStateOf: () => syncState,
+      putSyncState: (_id, state) => {
+        syncState = state;
+      },
+    },
+    transaction: (write) => write(),
+    publish: () => {},
+  });
+  following.start();
+  const subscribe = (id: string, repo: string) =>
+    Effect.runPromise(Effect.result(following.subscribe(connection, id, push(repo))));
+  expect(await subscribe("one", "a/b")).toMatchObject({ _tag: "Success" });
+
+  forge.meets = Effect.fail(new NoAnswer({}));
+  const two = subscribe("two", "a/none");
+  await settle();
+  expect(await post({ id: "p1" })).toBe(503);
+  await pass(30_000);
+  expect(await two).toMatchObject({ _tag: "Failure" });
+
+  await Effect.runPromise(following.unsubscribe("one"));
+  await settle();
+  expect(await post({ id: "p1" })).toBe(503);
+  forge.meets = Effect.void;
+  await pass(60_000);
+  expect(forge.hook).toBeNull();
+  expect(syncState).toBeNull();
+  await following.stop();
 });
