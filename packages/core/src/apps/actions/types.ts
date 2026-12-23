@@ -18,12 +18,45 @@ const APPROVAL_PER_CALL = Symbol("approval-per-call");
 /** Marks a `requiresApproval` action whose `preview` also decides each call:
  *  a call it words no card for runs without approval. Core's agent tools are
  *  marked (agent-tool.ts); the mark is core's, so no app action carries it. */
-export function withApprovalPerCall(action: Action): Action {
+export function withApprovalPerCall<A extends Action>(action: A): A {
   return Object.assign(action, { [APPROVAL_PER_CALL]: true });
 }
 
 export function decidesApprovalPerCall(action: Action): boolean {
   return (action as { [APPROVAL_PER_CALL]?: boolean })[APPROVAL_PER_CALL] === true;
+}
+
+/** An action on the account a call means. */
+export interface AccountAction extends Action {
+  /** Kept with the call, wherever it is recorded, approved or run again. */
+  readonly account?: string;
+  /** The account as the call wrote it, if it did. A replay knows the call by
+   *  this, because `account` changes when another account is connected. */
+  readonly asked?: string;
+  /** Why it reaches no account. It then answers this and does nothing. */
+  readonly refused?: string;
+}
+
+const ON_ACCOUNT = Symbol("on-account");
+
+/** Marks an action whose calls may name an account beside their arguments. */
+export function withAccounts(action: Action, on: (account?: string) => AccountAction): Action {
+  return Object.assign(action, { [ON_ACCOUNT]: on });
+}
+
+/** `action` on the account a call names, or on the one it means when it names
+ *  none. An action that is no service's tool takes no account. */
+export function onAccount(action: Action, account?: string): AccountAction {
+  const on = (action as { [ON_ACCOUNT]?: (account?: string) => AccountAction })[ON_ACCOUNT];
+  if (on) return on(account);
+  if (account === undefined) return action;
+  const refused = `${action.config.name} is not a tool of a connected service, so it takes no account. Call it again without one.`;
+  return {
+    config: { ...action.config, requiresApproval: false },
+    account,
+    refused,
+    execute: async () => ({ status: "error", error: refused }),
+  };
 }
 
 /** Actions that come and go with what they act on. The registry asks each time

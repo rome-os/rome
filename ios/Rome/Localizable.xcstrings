@@ -1753,12 +1753,12 @@
         }
       }
     },
-    "Add photos or videos" : {
+    "Add photos or files" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加照片或视频"
+            "value" : "添加照片或文件"
           }
         }
       }
@@ -2499,6 +2499,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@检查"
+          }
+        }
+      }
+    },
+    "Choose files" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择文件"
           }
         }
       }
@@ -5081,6 +5091,16 @@
         }
       }
     },
+    "No matching chats" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有找到聊天"
+          }
+        }
+      }
+    },
     "No matching messages" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5467,6 +5487,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按计划"
+          }
+        }
+      }
+    },
+    "One message takes up to four photos or videos, and 90 MB in all. Each file can be up to 80 MB." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一条消息最多带 4 个照片或视频，合计不超过 90 MB，单个文件不超过 80 MB。"
           }
         }
       }
@@ -6171,6 +6201,16 @@
         }
       }
     },
+    "Remove file" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除文件"
+          }
+        }
+      }
+    },
     "Remove photo" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6747,6 +6787,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每天早上给我简报一下。"
+          }
+        }
+      }
+    },
+    "Send to" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到"
+          }
+        }
+      }
+    },
+    "Send to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到 %@"
           }
         }
       }
@@ -8191,12 +8251,12 @@
         }
       }
     },
-    "You can send up to four attachments at a time. Remove one to add another." : {
+    "You can send up to four photos or videos at a time. Remove one to add another." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每次最多发送 4 个附件。请先移除一个，再添加其他附件。"
+            "value" : "每次最多发送 4 个照片或视频。请先移除一个，再添加。"
           }
         }
       }

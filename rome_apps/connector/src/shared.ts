@@ -35,10 +35,10 @@ const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = {
   gmail: "google",
 };
 
-/** The action that sends mail through a Rome-managed mail toolkit: its proxy only reads. */
+/** What sends mail through a Rome-managed mail toolkit: its proxy only reads. */
 const ROME_MAIL_SEND_ACTION: Readonly<Record<string, string>> = {
-  gmail: "core:gmail_send",
-  outlook: "core:outlook_send",
+  gmail: "gmail:send",
+  outlook: "outlook:send",
 };
 
 export function isRomeManagedToolkit(toolkit: string): boolean {
@@ -118,7 +118,7 @@ export const TOOLKIT_API_HOSTS: Record<string, string[]> = {
   googlecalendar: ["googleapis.com"],
   github: ["github.com"],
   slack: ["slack.com"],
-  notion: ["notion.com"],
+  notion: ["api.notion.com"],
   googledrive: ["googleapis.com"],
   googlesheets: ["googleapis.com"],
   googledocs: ["googleapis.com"],
@@ -263,7 +263,7 @@ export function romeManagedToolExecuteHint(toolkit: string): string {
   const send = ROME_MAIL_SEND_ACTION[toolkit.toLowerCase()];
   const reads = send
     ? `Read mail with connector:connector_proxy (toolkit "${toolkit}"), and send it with ${send}, which asks the guardian to approve each message.`
-    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.${toolkit.toLowerCase() === "notion" ? " Trash, comment, and change database columns in a way that loses values with core:notion_write, which asks the guardian to approve each change." : ""}`;
+    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.${toolkit.toLowerCase() === "notion" ? " Trash, comment, and change database columns in a way that loses values with notion:write, which asks the guardian to approve each change." : ""}`;
   return `${toolkit} is managed by Rome and has no Composio tools. ${reads} If it is not connected: ${romeManagedConnectHint(toolkit)}`;
 }
 
@@ -296,7 +296,7 @@ export function connectionRequiredError(
  * A Rome-managed toolkit's not-connected error, `code` first: Rome's own
  * card connects it, or for Rome's Slack app, Settings.
  */
-export function romeManagedNotConnected(toolkit: string, code: string): string {
+function romeManagedNotConnected(toolkit: string, code: string): string {
   const slug = toolkit.toLowerCase();
   return connectionRequiredError(
     code,

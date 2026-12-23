@@ -30,8 +30,8 @@ struct SentMessage: Sendable {
 /// message being sent, removed once the server takes it. A send that fails,
 /// or is cut off when the app is killed, comes back into the composer the
 /// next time the chat opens: unsent slots always merge into the live one,
-/// oldest first, and from then on the live slot is the only draft. Photos are
-/// JPEG files beside the text, in Application Support, not backed up.
+/// oldest first, and from then on the live slot is the only draft. Photos and
+/// files are kept beside the text, in Application Support, not backed up.
 ///
 /// All disk work runs on one serial queue, in the order it was asked for, so
 /// a late save can never bring back a draft that was sent or discarded. Disk
@@ -51,7 +51,6 @@ final class DraftStore {
     private let disk: DraftDisk
 
     nonisolated static let saveDelay: Duration = .milliseconds(300)
-    nonisolated static let photoLimit = 4
 
     nonisolated static var defaultRoot: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -135,7 +134,7 @@ final class DraftStore {
             guard let message = Self.read(slot) else { return }
             let live = folder.appending(path: "live", directoryHint: .isDirectory)
             let draft = Self.merged([Self.read(live), message].compactMap { $0 })
-            Self.write(live, text: draft.text, photos: Array(draft.photos.prefix(Self.photoLimit)), root: root, comments: draft.comments)
+            Self.write(live, text: draft.text, photos: ComposerImage.fitting(draft.photos).taken, root: root, comments: draft.comments)
             FileManager.default.createFile(atPath: folder.appending(path: Self.adoptMarker).path(percentEncoded: false), contents: nil)
             try? FileManager.default.removeItem(at: slot)
         }
@@ -298,6 +297,9 @@ final class DraftStore {
     private struct Manifest: Codable {
         var text: String
         var photos: [UUID]
+        /// The names of the `photos` that are other files, by id. Absent
+        /// when there are none, and in drafts from before them.
+        var files: [String: String]?
         /// Absent for a message that replies to none.
         var reply: ReplyTarget?
         /// Absent for a draft with no comments, and in drafts from before them.
@@ -350,20 +352,20 @@ final class DraftStore {
             removeIfEmpty(other)
         }
         let all = merged(drafts)
-        let photos = all.photos
         guard !all.isEmpty else {
             try? FileManager.default.removeItem(at: live)
             removeIfEmpty(folder)
             return nil
         }
+        let photos = ComposerImage.fitting(all.photos)
         let comments = CommentDraft.fitting(all.comments)
-        let draft = Draft(text: all.text, photos: Array(photos.prefix(photoLimit)), reply: reply(of: drafts), comments: comments.taken)
+        let draft = Draft(text: all.text, photos: photos.taken, reply: reply(of: drafts), comments: comments.taken)
         write(live, text: draft.text, photos: draft.photos, root: root, reply: draft.reply, comments: draft.comments)
         // Photos past four, and comments past the most a message takes, wait
         // in their own slot for the next draft.
-        if photos.count > photoLimit || !comments.rest.isEmpty {
+        if !photos.rest.isEmpty || !comments.rest.isEmpty {
             let kept = folder.appending(path: "sending-kept-\(UUID().uuidString)", directoryHint: .isDirectory)
-            write(kept, text: "", photos: Array(photos.dropFirst(photoLimit)), root: root, comments: comments.rest)
+            write(kept, text: "", photos: photos.rest, root: root, comments: comments.rest)
         }
         return draft
     }
@@ -381,21 +383,28 @@ final class DraftStore {
         do {
             try manager.createDirectory(at: slot, withIntermediateDirectories: true)
             excludeFromBackup(root)
-            // Each photo is a file named by its id and its type.
-            let wanted = Set(photos.map { "\($0.id.uuidString).\($0.fileExtension)" })
+            let wanted = Set(photos.map(fileName))
             for file in try manager.contentsOfDirectory(atPath: slot.path(percentEncoded: false)) where file != "draft.json" && !wanted.contains(file) {
                 try? manager.removeItem(at: slot.appending(path: file))
             }
             // Only new photos are written; typing rewrites the small manifest.
             for photo in photos {
-                let file = slot.appending(path: "\(photo.id.uuidString).\(photo.fileExtension)")
-                if !manager.fileExists(atPath: file.path(percentEncoded: false)) { try photo.data.write(to: file, options: .atomic) }
+                let kept = slot.appending(path: fileName(photo))
+                guard !manager.fileExists(atPath: kept.path(percentEncoded: false)) else { continue }
+                if let file = photo.file { try manager.copyItem(at: file.url, to: kept) } else { try photo.data.write(to: kept, options: .atomic) }
             }
-            let manifest = Manifest(text: text, photos: photos.map(\.id), reply: reply, comments: comments.isEmpty ? nil : comments)
+            let names = Dictionary(photos.compactMap { photo in photo.file.map { (photo.id.uuidString, $0.name) } }) { first, _ in first }
+            let manifest = Manifest(text: text, photos: photos.map(\.id), files: names.isEmpty ? nil : names, reply: reply, comments: comments.isEmpty ? nil : comments)
             try JSONEncoder().encode(manifest).write(to: slot.appending(path: "draft.json"), options: .atomic)
         } catch {
             // A draft that cannot be written is lost, as it was before drafts.
         }
+    }
+
+    /// A photo is kept under its id and its type, any other file under its id
+    /// alone: its name is in the manifest.
+    nonisolated private static func fileName(_ photo: ComposerImage) -> String {
+        photo.file == nil ? "\(photo.id.uuidString).\(photo.fileExtension)" : photo.id.uuidString
     }
 
     nonisolated private static func excludeFromBackup(_ url: URL) {
@@ -417,6 +426,9 @@ final class DraftStore {
         else { return nil }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: slot.path(percentEncoded: false))) ?? []
         let photos = manifest.photos.compactMap { id -> ComposerImage? in
+            if let name = manifest.files?[id.uuidString] {
+                return (try? AttachedFile(slot.appending(path: id.uuidString), name: name)).map { ComposerImage(id: id, file: $0) }
+            }
             // A draft kept before photos had their own type holds `<id>.jpg`.
             guard let name = files.first(where: { ($0 as NSString).deletingPathExtension == id.uuidString }),
                   let data = try? Data(contentsOf: slot.appending(path: name))
@@ -500,6 +512,8 @@ private struct ComposerDraft: ViewModifier {
     let prefill: Binding<String?>
     /// The prompt went in: the composer takes focus.
     let onPrefill: () -> Void
+    /// What another app shared, to put after the draft, unsent, then cleared.
+    let share: Binding<IncomingShare?>
     /// Comments to add as chips, then cleared, as `prefill` is: Ask Rome on
     /// text selected in an app hands them to the app's app main chat.
     let commentPrefill: Binding<[CommentDraft]?>
@@ -527,11 +541,13 @@ private struct ComposerDraft: ViewModifier {
                 }
                 restored = true
                 applyPrefill()
+                applyShare()
                 applyCommentPrefill()
             }
             .onChange(of: chat) { restored = false }
             .onChange(of: restored, initial: true) { attachments.draftSettled = restored }
             .onChange(of: prefill.wrappedValue) { applyPrefill() }
+            .onChange(of: share.wrappedValue) { applyShare() }
             .onChange(of: commentPrefill.wrappedValue) { applyCommentPrefill() }
             .onChange(of: text) { save() }
             .onChange(of: attachments.images.map(\.id)) { save() }
@@ -551,6 +567,13 @@ private struct ComposerDraft: ViewModifier {
         onPrefill()
     }
 
+    private func applyShare() {
+        guard restored, let shared = share.wrappedValue else { return }
+        share.wrappedValue = nil
+        if !shared.text.isEmpty { text = ComposerPrefill.merged(draft: text, prompt: shared.text) }
+        Task { await attachments.add(shared) }
+    }
+
     /// Needs the chat's transcript, which holds the chips: without one, the
     /// comments wait.
     private func applyCommentPrefill() {
@@ -567,8 +590,8 @@ private struct ComposerDraft: ViewModifier {
 
 extension View {
     /// Keeps the composer's text and photos as the chat's draft, and puts a
-    /// `prefill` prompt after it and `commentPrefill` comments beside it.
-    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
-        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, commentPrefill: commentPrefill))
+    /// `prefill` prompt or a `share` after it and `commentPrefill` comments beside it.
+    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), share: Binding<IncomingShare?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
+        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, share: share, commentPrefill: commentPrefill))
     }
 }

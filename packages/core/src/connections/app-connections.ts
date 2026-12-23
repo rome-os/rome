@@ -16,7 +16,8 @@ import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import type { GrantValue } from "./grant.js";
 import type { ToolFailure } from "./built-in-tool.js";
-import { CallRefused, type Connectors } from "./connectors/connectors.js";
+import { NotRun, type RomeConnectors } from "./connectors/connectors.js";
+import { serviceIdOf } from "./signed-in-accounts.js";
 import type { ConnectionRegistry } from "./registry.js";
 import { NoAnswer, type ToolResult } from "./service.js";
 import type { Connection, OperationDescriptor, ProfileDisplay } from "./types.js";
@@ -141,7 +142,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private readonly ajv = new Ajv2020({ allErrors: true, strict: false });
   private readonly validators = new WeakMap<Record<string, unknown>, ValidateFunction>();
   private readonly isAppActive: (appId: string) => boolean;
-  private readonly connectors: Pick<Connectors, "callTool"> | undefined;
+  private readonly connectors: Pick<RomeConnectors, "callToolOn"> | undefined;
   private readonly log = createLogger("app-connections");
 
   constructor(
@@ -151,7 +152,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
        *  after it was disabled or removed must not reach a connection. */
       isAppActive?: (appId: string) => boolean;
       /** Runs the tools of a kind that has a service. */
-      connectors?: Pick<Connectors, "callTool">;
+      connectors?: Pick<RomeConnectors, "callToolOn">;
     } = {},
   ) {
     this.connectors = options.connectors;
@@ -314,7 +315,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     const tools =
       this.registry.getDescriptor(connection.connectionKind)?.service && connectors
         ? (name: string, args: Record<string, unknown>) =>
-            connectors.callTool(connection.id, name, args)
+            connectors.callToolOn(connection.id, name.slice(name.indexOf(".") + 1), args)
         : undefined;
     const outcome = await this.run(tools ?? act, appId, {
       operation: input.operation,
@@ -369,8 +370,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         },
       };
     } catch (error) {
-      if (error instanceof CallRefused)
-        return error.reason === "invalid_input"
+      if (error instanceof NotRun)
+        return error.reason === "bad_arguments"
           ? failure("invalid_input", "The input does not satisfy the operation schema.")
           : failure("capability_unavailable", "The connection cannot act right now.");
       // A write the provider may have applied is never reported as failed.
@@ -460,7 +461,8 @@ type ToolCall = [name: string, args: Record<string, unknown>];
 function dataOf({ structuredContent, isError }: ToolResult): unknown {
   if (!isError) return structuredContent;
   const { reason, retryable } = (structuredContent ?? {}) as Partial<ToolFailure>;
-  if (reason === "invalid_input") throw new CallRefused(reason, "Invalid arguments.");
+  if (reason === "invalid_input")
+    throw new NotRun({ reason: "bad_arguments", message: "Invalid arguments." });
   throw reason
     ? new ProviderOperationError(reason as ProviderOperationError["reason"], retryable)
     : new Error("The tool failed.");
@@ -481,6 +483,9 @@ export function appAccessibleOperations(
   const declared: readonly OperationDescriptor[] =
     descriptor.service?.tools().map(({ rome, description = "", ...tool }) => ({
       ...tool,
+      // On this path an app names a tool with its service, as `feishu.document.read`.
+      // It goes with the path, in milestone 5 of rome-os/rome#4034.
+      name: `${serviceIdOf(descriptor)}.${tool.name}`,
       description,
       appAccess: rome?.appAccess,
     })) ??

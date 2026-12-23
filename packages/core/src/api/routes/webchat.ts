@@ -124,6 +124,7 @@ import {
   type WidgetUi,
 } from "@rome-os/app-runtime";
 import type { ApiDeps } from "../deps.js";
+import { onAccount } from "../../apps/actions/types.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import {
   WEBCHAT_REASONING_EFFORT_SETTING_KEY,
@@ -475,10 +476,14 @@ async function persistRoutineDraftCard(
   // preview is optional, so a failing one never costs the card — an activated
   // routine is already live and the card is how the guardian reverses it.
   let preview: import("@rome-os/app-runtime").PreviewPayload | undefined;
+  // The account the call means now, so that turning it on later saves that one.
+  let account = normalized.draft.account;
   try {
-    preview = await actionRegistry
-      .get(normalized.draft.actionName)
-      ?.preview?.(normalized.draft.args);
+    const { actionName, args } = normalized.draft;
+    const registered = actionRegistry.get(actionName);
+    const action = registered && onAccount(registered, account);
+    if (action?.refused === undefined) account = action?.account ?? account;
+    preview = await action?.preview?.(args);
   } catch (err) {
     log.warn("routine card preview failed; showing the card without it", {
       sessionId,
@@ -489,7 +494,11 @@ async function persistRoutineDraftCard(
   const part = {
     type: "routine_draft_card" as const,
     toolUseId,
-    draft: { ...normalized.draft, ...(preview ? { preview } : {}) },
+    draft: {
+      ...normalized.draft,
+      ...(account === undefined ? {} : { account }),
+      ...(preview ? { preview } : {}),
+    },
     // Minted here, not taken from the agent's input, so it names this card only.
     // An activated routine's key is derived from its tool call instead.
     routineKey: routineKey ?? mintChatRoutineKey(),

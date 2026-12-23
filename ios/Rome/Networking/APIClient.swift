@@ -234,7 +234,8 @@ final class APIClient: Sendable {
 
     /// A POST of a multipart form: `fields` as text parts, then `files` as
     /// file parts named `files`. Files go as their bytes, a third smaller
-    /// than base64 in JSON, and are never held as one string.
+    /// than base64 in JSON. The body goes from a file on disk, so it never
+    /// takes the memory a large attachment would.
     func post<T: Decodable>(_ path: String, fields: [(String, String)], files: [OutgoingFile], as type: T.Type) async throws -> T {
         var request = request(path, method: "POST")
         if let deviceId, cookieName() == InstanceSession.guardianCookie {
@@ -242,30 +243,44 @@ final class APIClient: Sendable {
         }
         let boundary = "rome-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Self.multipartBody(boundary: boundary, fields: fields, files: files)
-        return try decode(try await send(request))
+        let body = FileManager.default.temporaryDirectory.appending(path: "upload-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: body) }
+        try Self.writeMultipartBody(to: body, boundary: boundary, fields: fields, files: files)
+        return try decode(try await exchange(request, upload: body).0)
     }
 
-    /// The body of a `multipart/form-data` request (RFC 7578).
-    static func multipartBody(boundary: String, fields: [(String, String)], files: [OutgoingFile]) -> Data {
-        var body = Data()
-        func line(_ text: String) { body.append(Data("\(text)\r\n".utf8)) }
+    /// Writes the body of a `multipart/form-data` request (RFC 7578) to `url`.
+    static func writeMultipartBody(to url: URL, boundary: String, fields: [(String, String)], files: [OutgoingFile]) throws {
+        try Data().write(to: url)
+        let body = try FileHandle(forWritingTo: url)
+        defer { try? body.close() }
+        func line(_ text: String) throws { try body.write(contentsOf: Data("\(text)\r\n".utf8)) }
         for (name, value) in fields {
-            line("--\(boundary)")
-            line("Content-Disposition: form-data; name=\"\(quoted(name))\"")
-            line("")
-            line(value)
+            try line("--\(boundary)")
+            try line("Content-Disposition: form-data; name=\"\(quoted(name))\"")
+            try line("")
+            try line(value)
         }
         for file in files {
-            line("--\(boundary)")
-            line("Content-Disposition: form-data; name=\"files\"; filename=\"\(quoted(file.name))\"")
-            line("Content-Type: \(file.mimeType)")
-            line("")
-            body.append(file.data)
-            line("")
+            try line("--\(boundary)")
+            try line("Content-Disposition: form-data; name=\"files\"; filename=\"\(quoted(file.name))\"")
+            try line("Content-Type: \(file.mimeType)")
+            try line("")
+            if let source = file.file { try append(source.url, to: body) } else { try body.write(contentsOf: file.data) }
+            try line("")
         }
-        line("--\(boundary)--")
-        return body
+        try line("--\(boundary)--")
+    }
+
+    /// Copies a file into `body` a piece at a time.
+    private static func append(_ url: URL, to body: FileHandle) throws {
+        let source = try FileHandle(forReadingFrom: url)
+        defer { try? source.close() }
+        while try autoreleasepool(invoking: {
+            guard let piece = try source.read(upToCount: 1 << 20), !piece.isEmpty else { return false }
+            try body.write(contentsOf: piece)
+            return true
+        }) {}
     }
 
     /// A name inside a header's quotes: quotes and line breaks escaped, as browsers do.
@@ -499,7 +514,7 @@ final class APIClient: Sendable {
             signIn(&again)
             return try await exchangeFile(again, limit: limit, notModified: notModified, retried: true)
         }
-        _ = try await check(request, response: response, body: { body }, reportsUnauthorized: true, limit: nil, retried: true, notModified: false)
+        _ = try await check(request, response: response, body: { body }, reportsUnauthorized: true, limit: nil, upload: nil, retried: true, notModified: false)
         throw APIError.network
     }
 
@@ -514,13 +529,16 @@ final class APIClient: Sendable {
         }
     }
 
-    /// A request's body and its response. `notModified`: a 304 is an answer,
-    /// for a request that names an ETag.
-    private func exchange(_ request: URLRequest, reportsUnauthorized: Bool = true, limit: Int? = nil, retried: Bool = false, notModified: Bool = false) async throws -> (Data, HTTPURLResponse) {
+    /// A request's body and its response. `upload`: the file that holds the
+    /// body it sends. `notModified`: a 304 is an answer, for a request that
+    /// names an ETag.
+    private func exchange(_ request: URLRequest, reportsUnauthorized: Bool = true, limit: Int? = nil, upload: URL? = nil, retried: Bool = false, notModified: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: URLResponse
         do {
-            if let limit {
+            if let upload {
+                (data, response) = try await session.upload(for: request, fromFile: upload)
+            } else if let limit {
                 (data, response) = try await Self.cappedData(for: request, in: session, limit: limit)
             } else {
                 (data, response) = try await Self.data(for: request, in: session)
@@ -528,10 +546,10 @@ final class APIClient: Sendable {
         } catch let error as URLError {
             throw Self.apiError(error)
         }
-        return try await check(request, response: response, body: { data }, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: retried, notModified: notModified)
+        return try await check(request, response: response, body: { data }, reportsUnauthorized: reportsUnauthorized, limit: limit, upload: upload, retried: retried, notModified: notModified)
     }
 
-    private func check(_ request: URLRequest, response: URLResponse, body: () throws -> Data, reportsUnauthorized: Bool, limit: Int?, retried: Bool, notModified: Bool) async throws -> (Data, HTTPURLResponse) {
+    private func check(_ request: URLRequest, response: URLResponse, body: () throws -> Data, reportsUnauthorized: Bool, limit: Int?, upload: URL?, retried: Bool, notModified: Bool) async throws -> (Data, HTTPURLResponse) {
         guard let http = response as? HTTPURLResponse else { throw APIError.network }
         let data = http.statusCode == 304 ? Data() : (try? body()) ?? Data()
         switch http.statusCode {
@@ -547,7 +565,7 @@ final class APIClient: Sendable {
                 if await renew() {
                     var again = request
                     signIn(&again)
-                    return try await exchange(again, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: true, notModified: notModified)
+                    return try await exchange(again, reportsUnauthorized: reportsUnauthorized, limit: limit, upload: upload, retried: true, notModified: notModified)
                 }
                 throw APIError.unauthorized
             }

@@ -14,8 +14,6 @@ import type { Connection } from "./types.js";
 /** A service as its tools' errors name it. */
 export interface ToolService {
   kind: string;
-  /** Another kind that reaches the same account, as GitHub by repository does. */
-  alsoKind?: string;
   /** Its name as Settings shows it. */
   label: string;
   /** Leads its error codes, such as `gmail` in `gmail_not_connected`. */
@@ -41,15 +39,9 @@ export interface ConnectionTool<Input = unknown> {
    *  hears about the connection first. */
   inputSchema: Record<string, unknown>;
   annotations: { readOnlyHint: boolean };
-  /** `explicit` keeps it out of what agents are offered by default. */
-  visibility?: "explicit";
-  /** Arguments that may carry a secret: no execution record keeps them. */
-  secretArgs?: readonly string[];
   /** What the connection's Act handle calls it. */
   operation: string;
   parse(args: unknown): Parsed<Input>;
-  /** Fits a parsed call to the connected account, such as the store its token opens, or refuses it. */
-  forAccount?(input: Input, profile: Record<string, unknown> | undefined): Parsed<Input>;
   /** The permission it needs. Absent, a working connection is enough. */
   permission?: {
     granted(scopes: readonly unknown[]): boolean;
@@ -130,15 +122,10 @@ async function missingPermission(
   );
 }
 
-function connectionsOf(service: ToolService, connections: Connections): Connection[] {
-  const kinds = service.alsoKind ? [service.kind, service.alsoKind] : [service.kind];
-  return kinds.flatMap((kind) => [...connections.find(kind)]);
-}
-
 /** The one connected account of the tool's service. */
 async function connected(tool: ConnectionTool, connections: Connections): Promise<Target> {
   const { service } = tool;
-  const found = connectionsOf(service, connections).filter((entry) => entry.state() !== null);
+  const found = connections.find(service.kind).filter((entry) => entry.state() !== null);
   if (found.length === 0) return failure(service.notConnected);
   if (found.length !== 1) return failure(service.ambiguous);
   // A grant that never had the permission reads as such, even when broken.
@@ -155,7 +142,7 @@ async function approvedFor(
   connections: Connections,
   connectionId: string | undefined,
 ): Promise<Target> {
-  const found = connectionsOf(tool.service, connections).find((entry) => entry.id === connectionId);
+  const found = connections.find(tool.service.kind).find((entry) => entry.id === connectionId);
   if (!found) return failure(`${approval.connectionChanged} ${approval.untouched}`);
   if (!found.act) return failure(broken(tool));
   const missing = await missingPermission(tool, connections, found.id);
@@ -214,11 +201,6 @@ async function call(
     if (!parsed.ok) return failure(parsed.error);
     if (tool.connectionChanged && namedConnection(parsed.input) !== target.connection.id)
       return failure(tool.connectionChanged);
-    if (tool.forAccount) {
-      const profile = (await connections.grantOf(target.connection.id))?.profile;
-      parsed = tool.forAccount(parsed.input, profile);
-      if (!parsed.ok) return failure(parsed.error);
-    }
   }
 
   const { connection } = target;
@@ -237,13 +219,6 @@ async function call(
     return failure(tool.failed(error, parsed.input));
   }
 }
-
-/** Calls a tool that needs no approval from inside Connections, in main. */
-export const callConnectionTool = (
-  tool: ConnectionTool,
-  connections: Connections,
-  args: Record<string, unknown>,
-): Promise<ActionResult> => call(tool, connections, {}, args);
 
 /** Offer each tool as a core action, its approval card included. */
 export function registerConnectionTools(
@@ -264,8 +239,6 @@ export function registerConnectionTools(
         reliability: "high",
         sideEffects: tool.annotations.readOnlyHint ? "read-only" : "write",
         ...(approval ? { requiresApproval: true } : {}),
-        ...(tool.visibility ? { visibility: tool.visibility } : {}),
-        ...(tool.secretArgs ? { secretArgs: tool.secretArgs } : {}),
       },
       inputSchema: tool.inputSchema,
       ...(approval

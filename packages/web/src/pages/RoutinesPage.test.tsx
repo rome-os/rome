@@ -832,9 +832,9 @@ describe("RoutinesPage", () => {
         scheduleRoutine({
           id: "s1",
           name: "Morning stock",
-          actionName: "system:call_account_tool",
+          actionName: "shopify:call",
           service: "shopify",
-          args: { service: "shopify", tool: "call", args: {} },
+          args: {},
         }),
       ],
     });

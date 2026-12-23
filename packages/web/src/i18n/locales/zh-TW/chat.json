@@ -79,7 +79,7 @@
     "messageDetails": "訊息詳細資訊",
     "draftFolders": "話題工作目錄",
     "addWorkingFolder": "新增工作目錄",
-    "composerMenu": "新增檔案或切換模型",
+    "addFiles": "新增檔案",
     "placeholder": "發訊息",
     "placeholderIn": "在「{{name}}」中發訊息",
     "activity": {
@@ -234,6 +234,7 @@
       "cancel": "取消",
       "memoryLoadFailed": "無法載入記憶",
       "modelNow": "模型：{{model}}",
+      "modelNotDefault": "模型：{{model}}，不是預設",
       "openTasks": "全部任務",
       "openOutputs": "全部產出",
       "noTasks": "沒有等你、進行中或稍後繼續的任務。",
@@ -849,7 +850,8 @@
     "then": "然後",
     "channel": "管道",
     "sendMessage": "傳送訊息",
-    "action": "動作"
+    "action": "動作",
+    "account": "帳號"
   },
   "voiceConversation": {
     "start": "語音對話",
@@ -1105,7 +1107,6 @@
     }
   },
   "chatSettings": {
-    "title": "話題設定",
     "name": "名稱",
     "folders": "工作目錄",
     "noFolders": "還沒有工作目錄。",
@@ -1113,18 +1114,10 @@
     "remove": "移除 {{folder}}",
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{device}} 上的 {{path}}",
-    "save": "儲存",
-    "cancel": "取消",
-    "changedMeanwhile": "設定在你編輯時被改過了。請檢查後再儲存。",
     "loadFailed": "無法載入設定。",
-    "nameRequired": "請輸入名稱。",
-    "mainTitle": "設定",
     "memory": "記憶",
-    "openMemory": "在記憶中開啟",
-    "noMemory": "這個對話還沒有記下內容。在對話裡告訴 Rome 要記住什麼。",
     "readOnly": "這裡不能修改這些設定。",
-    "ownerName": "所有者：{{owner}}",
-    "model": "模型"
+    "ownerName": "所有者：{{owner}}"
   },
   "connectionChat": {
     "platform": "原平台",

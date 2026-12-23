@@ -50,6 +50,40 @@ import Testing
         #expect(restored.data == video.data)
     }
 
+    private func file(_ name: String, _ text: String) throws -> ComposerImage {
+        let source = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data(text.utf8).write(to: source)
+        return ComposerImage(file: try AttachedFile(source, name: name, moving: true))
+    }
+
+    @Test func aFileKeepsItsNamePlaceAndBytes() async throws {
+        defer { cleanUp() }
+        let first = store()
+        let items = [photo(1), try file("../plan v2.pdf", "%PDF"), photo(2)]
+        first.save(chat: "c", text: "", photos: items)
+        await first.flush()
+        let restored = try #require(await store().load(chat: "c")?.photos)
+        #expect(restored.map(\.id) == items.map(\.id))
+        #expect(restored.map { $0.file?.name } == [nil, "../plan v2.pdf", nil])
+        let copy = try #require(restored[1].file)
+        #expect(try Data(contentsOf: copy.url) == Data("%PDF".utf8))
+    }
+
+    @Test func aFailedSendWithAFileMergesPastTheFourPhotos() async throws {
+        defer { cleanUp() }
+        let failed = store()
+        failed.sending(chat: "c", inputId: "in-1", text: "", photos: (1...4).map(photo) + [try file("a.pdf", "a")])
+        await failed.flush()
+        try? await Task.sleep(for: .milliseconds(1100))
+        failed.sending(chat: "c", inputId: "in-2", text: "", photos: [photo(5), try file("b.pdf", "b")])
+        await failed.flush()
+        let next = store()
+        #expect(await next.load(chat: "c")?.photos.map { $0.file?.name } == [nil, nil, nil, nil, "a.pdf", "b.pdf"])
+        next.save(chat: "c", text: "", photos: [])
+        await next.flush()
+        #expect(await store().load(chat: "c")?.photos.count == 1)
+    }
+
     @Test func eachChatAndInstanceHasItsOwn() async {
         let a = store(), b = store("team.romeos.cc")
         a.save(chat: "concierge", text: "main", photos: [])

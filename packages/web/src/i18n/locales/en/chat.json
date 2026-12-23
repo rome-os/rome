@@ -79,7 +79,7 @@
     "messageDetails": "Message details",
     "draftFolders": "Topic working folders",
     "addWorkingFolder": "Add working folder",
-    "composerMenu": "Add files or change the model",
+    "addFiles": "Add files",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
     "activity": {
@@ -234,6 +234,7 @@
       "cancel": "Cancel",
       "memoryLoadFailed": "Failed to load the memory",
       "modelNow": "Model: {{model}}",
+      "modelNotDefault": "Model: {{model}}, not your default",
       "openTasks": "All tasks",
       "openOutputs": "All outputs",
       "noTasks": "Nothing waiting for you, running or due later.",
@@ -849,7 +850,8 @@
     "then": "Then",
     "channel": "Channel",
     "sendMessage": "Send a message",
-    "action": "Action"
+    "action": "Action",
+    "account": "Account"
   },
   "voiceConversation": {
     "start": "Voice conversation",
@@ -1105,7 +1107,6 @@
     }
   },
   "chatSettings": {
-    "title": "Topic settings",
     "name": "Name",
     "folders": "Working folders",
     "noFolders": "No working folders yet.",
@@ -1113,18 +1114,10 @@
     "remove": "Remove {{folder}}",
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{path}} on {{device}}",
-    "save": "Save",
-    "cancel": "Cancel",
-    "changedMeanwhile": "These settings changed while this was open. Check them and save again.",
     "loadFailed": "Couldn't load the settings.",
-    "nameRequired": "Enter a name.",
-    "mainTitle": "Settings",
     "memory": "Memory",
-    "openMemory": "Open in Memory",
-    "noMemory": "Nothing saved for this chat yet. Tell Rome in the chat what to remember.",
     "readOnly": "These settings can't be changed from here.",
-    "ownerName": "Owner: {{owner}}",
-    "model": "Model"
+    "ownerName": "Owner: {{owner}}"
   },
   "connectionChat": {
     "platform": "its platform",

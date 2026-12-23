@@ -63,8 +63,8 @@ struct Composer: View {
     @State private var tapDictated = false
     @State private var hint: LocalizedStringKey?
     @State private var textHandle = ComposerTextHandle()
-    @State private var failedImport = false
     @State private var choosingPhotos = false
+    @State private var choosingFiles = false
     @State private var takingPhoto = false
     @State private var picked: [PhotosPickerItem] = []
     /// The text without what an input method is still composing (pinyin).
@@ -195,7 +195,7 @@ struct Composer: View {
                 .padding(.leading, 18)
                 .padding(.trailing, 8)
             }
-            if let attachments, !attachments.images.isEmpty || attachments.preparing > 0 {
+            if let attachments, !attachments.images.isEmpty || attachments.isPreparing {
                 ComposerThumbnails(attachments: attachments)
                     .padding(.top, 10)
                     .padding(.leading, 12)
@@ -377,14 +377,21 @@ struct Composer: View {
             // A draft may have taken some or all slots while the picker was open.
             let taken = attachments.reserve(items.count)
             Task {
-                if await !attachments.fill(reserved: taken, library: items) { failedImport = true }
+                if await !attachments.fill(reserved: taken, library: items) { attachments.failed = .library }
             }
         }
-        .alert("Couldn’t add all attachments", isPresented: $failedImport) {
+        // Any file but a package, which is a folder.
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            guard let urls = try? result.get(), !urls.isEmpty, let attachments else { return }
+            Task { await attachments.add(files: urls) }
+        }
+        .alert("Couldn’t add all attachments", isPresented: Binding(get: { attachments?.failed != nil }, set: { if !$0 { attachments?.failed = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            if attachments?.isFull == true {
-                Text("You can send up to four attachments at a time. Remove one to add another.")
+            if attachments?.failed == .files || attachments?.hasFiles == true {
+                Text("One message takes up to four photos or videos, and 90 MB in all. Each file can be up to 80 MB.")
+            } else if attachments?.isFull == true {
+                Text("You can send up to four photos or videos at a time. Remove one to add another.")
             } else {
                 Text("Try another photo or a shorter video. Each video must be 20 MB or less after compression.")
             }
@@ -453,6 +460,9 @@ struct Composer: View {
 
     /// Starts listening, unless the tap is the second one of a double tap.
     private func listen(_ voiceInput: VoiceInputService) {
+        // The spoken words would take the place of a draft or a share that
+        // comes in while they are heard.
+        guard attachments?.draftSettled ?? true else { return }
         let start = {
             // A conversation's old notice would hide what listening says.
             call?.edited(in: conversationKey)
@@ -497,22 +507,15 @@ struct Composer: View {
         if !asks {
             keepsKeyboard = focused
             listen(voiceInput)
-            // A dropped second tap, or no socket to listen on.
+            // A dropped second tap, a draft not back yet, or no socket to listen on.
             guard voice.active else {
                 press.begin()
                 return press.drop()
             }
         }
-        // A draft that comes back during a hold would go out unseen, or be lost
-        // to Cancel. Until it is back, a hold only stops listening.
-        let settled = attachments?.draftSettled ?? true
         press.begin(at: time) {
             if asks { Task { await askForMicrophone(voiceInput) } }
             guard voice.state == .listening else { return false }
-            guard settled else {
-                voice.stop()
-                return false
-            }
             voice.holding = true
             MicrophoneChoice.allowHaptics()
             return true
@@ -707,7 +710,7 @@ struct Composer: View {
             } label: {
                 Label("Take photo", systemImage: "camera")
             }
-            .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+            .disabled(attachments.isFull || !UIImagePickerController.isSourceTypeAvailable(.camera))
             Button {
                 #if DEBUG
                 if let photo = Self.libraryStandIn {
@@ -719,16 +722,22 @@ struct Composer: View {
             } label: {
                 Label("Choose from library", systemImage: "photo.on.rectangle")
             }
+            .disabled(attachments.isFull)
+            Button {
+                choosingFiles = true
+            } label: {
+                Label("Choose files", systemImage: "folder")
+            }
         } label: {
             Image(systemName: "plus")
                 .romeFont(17, .medium)
-                .foregroundStyle(attachments.isFull ? Palette.sub.opacity(0.5) : Palette.sub)
+                .foregroundStyle(Palette.sub)
                 .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
         // The camera would cover the voice controls while they listen.
-        .disabled(attachments.isFull || voice.active || callHere)
-        .accessibilityLabel("Add photos or videos")
+        .disabled(voice.active || callHere)
+        .accessibilityLabel("Add photos or files")
     }
 
     #if DEBUG
@@ -781,6 +790,28 @@ struct VideoThumbnail: View {
     }
 }
 
+/// A file that is not a photo or a video, by its icon and name.
+struct FileNameLabel: View {
+    let name: String
+    let size: CGFloat
+    let lines: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: ChatOutputType(name: name, kind: FileKind(name: name)).symbol)
+                .romeFont(size + 4, .medium)
+                .foregroundStyle(Palette.sub)
+            Text(verbatim: name)
+                .romeFont(size, .medium)
+                .foregroundStyle(Palette.fg)
+                .lineLimit(lines)
+                .truncationMode(.middle)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+    }
+}
+
 /// The attachments waiting in the composer, each with an ×.
 private struct ComposerThumbnails: View {
     let attachments: ComposerAttachments
@@ -790,7 +821,12 @@ private struct ComposerThumbnails: View {
             HStack(spacing: 8) {
                 ForEach(attachments.images) { image in
                     ZStack(alignment: .topTrailing) {
-                        if image.isVideo {
+                        if let file = image.file {
+                            FileNameLabel(name: file.name, size: 13, lines: 2)
+                                .padding(.horizontal, 12)
+                                .frame(width: 180, height: 64, alignment: .leading)
+                                .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        } else if image.isVideo {
                             VideoThumbnail(frame: image.thumbnail, side: 64)
                         } else {
                             Group {
@@ -816,11 +852,11 @@ private struct ComposerThumbnails: View {
                                 .contentShape(Rectangle())
                         }
                         .offset(x: 8, y: -8)
-                        .accessibilityLabel(image.isVideo ? Text("Remove video") : Text("Remove photo"))
+                        .accessibilityLabel(image.file != nil ? Text("Remove file") : image.isVideo ? Text("Remove video") : Text("Remove photo"))
                     }
                     .transition(.scale.combined(with: .opacity))
                 }
-                ForEach(0..<attachments.preparing, id: \.self) { _ in
+                ForEach(0..<(attachments.preparing + attachments.copying), id: \.self) { _ in
                     Palette.fill
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

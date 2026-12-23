@@ -35,11 +35,6 @@ export interface ModelSelectorMenuProps {
   signedIn?: Record<DefaultModelProvider, boolean> | null;
   /** The name of the model Auto runs, which its row shows. Null names the default provider instead. */
   autoModelName?: string | null;
-  /**
-   * `inline`: a borderless button, as in the composer. `field`: a full-width
-   * bordered box, as a form's text field, its menu opening below it.
-   */
-  appearance?: "inline" | "field";
   /** A button to open the menu from instead of its own. */
   trigger?: ReactElement;
   /** Whether the menu has the search field. Without it the "show all" row still opens the whole list. */
@@ -69,7 +64,6 @@ export function ModelSelectorMenu({
   disabled,
   signedIn = null,
   autoModelName = null,
-  appearance = "inline",
   trigger,
   searchable = true,
   rowsShown,
@@ -187,28 +181,20 @@ export function ModelSelectorMenu({
         {trigger ?? (
           <Button
             type="button"
-            variant={appearance === "field" ? "outline" : "ghost"}
-            size={appearance === "field" ? "md" : "sm"}
+            variant="ghost"
+            size="sm"
             disabled={disabled}
             aria-label={t("modelSelector.label")}
             title={t("modelSelector.label")}
-            className={cn(
-              "touch-target",
-              appearance === "field" &&
-                "w-full justify-between border-input bg-transparent px-[var(--control-px-start-md)] hover:border-border-strong hover:bg-transparent aria-expanded:bg-transparent dark:bg-input/30",
-            )}
+            className="touch-target"
           >
             <span>{selected.label}</span>
-            <ChevronDown
-              data-icon="inline-end"
-              aria-hidden="true"
-              className={cn(appearance === "field" && "text-muted-foreground")}
-            />
+            <ChevronDown data-icon="inline-end" aria-hidden="true" />
           </Button>
         )}
       </PopoverTrigger>
       <PopoverContent
-        side={appearance === "field" ? "bottom" : "top"}
+        side="top"
         align="start"
         sideOffset={8}
         collisionPadding={12}

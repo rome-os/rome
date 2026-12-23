@@ -24,7 +24,7 @@ export interface GithubHookUrls {
   direct: string | null;
 }
 
-/** Calls GitHub as the connected account (`system:call_github`). */
+/** Calls GitHub as the connected account with its `call` tool. */
 export type CallGithub = (call: HttpCall) => Promise<ActionResult>;
 
 /** GitHub was not asked: no connection works, or no answer came. */

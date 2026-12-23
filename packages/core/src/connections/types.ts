@@ -647,11 +647,6 @@ interface KindDeclaration {
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
   severalAccounts?: boolean;
-  /** True when agents act on the platform with this kind's grant alone,
-   *  through the connector's proxy, though the kind has no actor: `act` is
-   *  then unlocked while every grant is authorized (connections/acts-with-grant.ts).
-   *  Absent means they do not. */
-  actsWithGrant?: boolean;
   /** The platform's own id for the account a grant's profile names (a bot id,
    *  an app id, an inbox address), or null when the profile names none. It reads
    *  the one field rather than parsing the strict profile schema, so a stored
@@ -687,6 +682,10 @@ interface KindDeclaration {
    *  kind was assumed, each with the call it is now. Routines saved under them
    *  are rewritten at boot (connectors/old-calls.ts). */
   oldCalls?: OldCalls;
+  /** The account as a call names it, for a service whose shown names can repeat,
+   *  such as two bots of one name. Unique within the service. Absent, it is the
+   *  name the profile shows. */
+  accountText?(record: ProfileRecord): string | undefined;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;
