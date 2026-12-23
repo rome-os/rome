@@ -1387,6 +1387,13 @@
       "when": 1798045290082,
       "tag": "0198_gmail_new_message_topic",
       "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "6",
+      "when": 1798046862000,
+      "tag": "0199_outlook_new_message_topic",
+      "breakpoints": true
     }
   ]
 }

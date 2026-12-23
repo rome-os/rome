@@ -4,7 +4,6 @@
 
 import { Data, Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
-import type { MailWatcher } from "./mail-watch.js";
 import type { Puller } from "./pull.js";
 import type { SetupFn } from "./setup/types.js";
 import type { Credential, OperationDescriptor } from "./types.js";
@@ -45,8 +44,6 @@ export interface ServiceClient {
   /** Reads mail that is there already, such as for a search or Dream. Only Gmail and
    *  Outlook have it. */
   readonly pull?: Puller;
-  /** Has the service announce new mail, and reads what is new. Only Outlook has it. */
-  readonly watch?: MailWatcher;
   /** Reads what the connection can do now. Only a service that changes its
    *  tools by itself has it: `ServiceAdapter.tools()` then answers the list last read. */
   listTools?(): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer>;

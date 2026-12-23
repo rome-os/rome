@@ -48,7 +48,7 @@ describe("subscriptions", () => {
       data: { subject: id, ...(emailAddress ? { emailAddress } : {}) },
     });
   const publishOutlook = (id: string) =>
-    events.publish("provider:event:microsoft.outlook_new_message", {
+    events.publish("provider:event:outlook.new_message", {
       id,
       publisher: "connector",
       data: { mailboxId: "box", emailAddress: "b", messageId: id },
@@ -475,7 +475,7 @@ describe("subscriptions", () => {
       return gate.promise;
     });
     mail.start();
-    const outlook = "provider:event:microsoft.outlook_new_message";
+    const outlook = "provider:event:outlook.new_message";
     events.publish(outlook, {
       publisher: "connector",
       id: "new",

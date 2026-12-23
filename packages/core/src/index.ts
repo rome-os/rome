@@ -315,18 +315,10 @@ import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
+import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
-import type { GmailPlace } from "./connections/gmail/events.js";
-import { mailStateOf } from "./connections/mail-events.js";
-import {
-  createMailWatch,
-  MAIL_PUBLISHER,
-  type MailWatch,
-  type MailWatchKind,
-} from "./connections/mail-watch.js";
-import { outlookWatch } from "./connections/outlook/watch.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
-import { MailWatches } from "./db/repositories/mail-watches.js";
+import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
 import { githubFormerUrls } from "./connections/github/former-urls.js";
@@ -375,7 +367,7 @@ import { startFollowing } from "./concierge/following.js";
 import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
-import { NewMail, newMailOf } from "./concierge/new-mail.js";
+import { MAILBOXES, NewMail, newMailOf } from "./concierge/new-mail.js";
 import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
@@ -1483,7 +1475,7 @@ async function main() {
   const eventSources = new EventSources({
     listSources: () => [
       ...mailSources.map(({ topic, ensure }) => ({
-        appId: MAIL_PUBLISHER,
+        appId: EVENT_PUBLISHER,
         events: topic,
         types: [],
         keys: [],
@@ -2294,24 +2286,6 @@ async function main() {
     },
   });
 
-  const mailWatchStore = new MailWatches(db);
-  const watchMail = <Position>(kind: MailWatchKind<Position>, gatewayUrl: string): MailWatch => {
-    try {
-      mailWatchStore.adopt(kind.kind);
-    } catch (error) {
-      log.error("mail watch not taken over; it starts again from now", { kind: kind.kind, error });
-    }
-    return createMailWatch(kind, {
-      gatewayUrl,
-      connections: connectionRegistry,
-      store: mailWatchStore,
-      endpointUrl: () => endpointUrl(kind.kind)(),
-      claimMailbox: () => mailboxClaims.claim(),
-      transaction: (write) => db.transaction(write),
-      publish: (event) => eventService.publishNow(event),
-    });
-  };
-  const mailWatches = [watchMail(outlookWatch, config.microsoftGatewayUrl)];
   const newMail = new NewMail({
     connections,
     subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
@@ -2319,7 +2293,7 @@ async function main() {
     relayUrl: () => relayDepositUrl(),
   });
   connectionRegistry.onClientChange(() => newMail.changed());
-  const mailSources = [...newMail.sources(), ...mailWatches];
+  const mailSources = newMail.sources();
   const formerGithubUrls = githubFormerUrls({
     store: new GithubWebhooks(db),
     connections,
@@ -2489,7 +2463,6 @@ async function main() {
       }),
   });
   mailCollectionChanged = () => {
-    for (const watch of mailWatches) void watch.check();
     // Mail that waited for the connection is asked for again now.
     mailSubscriptions.retryNow();
     void serviceFollows
@@ -2755,7 +2728,6 @@ async function main() {
         holderOf: accountHolder(connectionsRepository, connectionRegistry, LINE_KIND),
       }),
     ],
-    ...mailWatches.map((watch): [string, Receiver] => [watch.kind, watch]),
     [
       "github",
       {
@@ -2767,19 +2739,20 @@ async function main() {
     ],
     ["github_app", formerGithubUrls],
   ]);
-  /** The watch that an address given out before the kinds had their own is for: the
-   *  Connector's path, or the bare mailbox with a header. A gateway posts there until the
-   *  watch is next renewed, and a GitHub webhook until something subscribes to it again. */
+  /** What takes GitHub's requests, for a webhook made before the kinds had URLs of their own: the
+   *  Connector's path, or the bare mailbox with a header. It posts there until something
+   *  subscribes to it again. */
   const formerWatchReceiver = ({
     path,
     headers,
-  }: Pick<MailboxRequest, "path" | "headers">): Receiver | undefined => {
-    const isFor = (kind: string, header: boolean) =>
-      path.length === 0 ? header : path.length === 1 && path[0] === kind;
-    if (isFor("github", headerOf(headers, GITHUB_EVENT_HEADER) !== undefined))
-      return formerGithubUrls;
-    return mailWatches.find(({ kind }) => isFor(kind, headerOf(headers, `x-rome-${kind}`) === "1"));
-  };
+  }: Pick<MailboxRequest, "path" | "headers">): Receiver | undefined =>
+    (
+      path.length === 0
+        ? headerOf(headers, GITHUB_EVENT_HEADER) !== undefined
+        : path.length === 1 && path[0] === "github"
+    )
+      ? formerGithubUrls
+      : undefined;
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
@@ -2809,7 +2782,7 @@ async function main() {
       kinds: mailboxReceivers,
       app: (appId) => {
         const app = appMailboxReceiver(appCatalog, relayDispatcher, appId);
-        if (appId !== MAIL_PUBLISHER) return app;
+        if (appId !== EVENT_PUBLISHER) return app;
         return {
           receive: async (request, signal) => {
             const receiver = formerWatchReceiver(request) ?? app;
@@ -2947,10 +2920,15 @@ async function main() {
     holds: (service, connectionId) =>
       held.all().some((each) => each.service === service && each.connectionId === connectionId),
   });
-  mailboxReceivers.set("gmail", postedEvents.receiver("gmail"));
+  for (const { service } of MAILBOXES)
+    mailboxReceivers.set(service, postedEvents.receiver(service));
   registerBuiltinConnections(connectionRegistry, {
     postedEvents,
-    gatewayUrls: { google: config.googleGatewayUrl, github_app: config.githubGatewayUrl },
+    gatewayUrls: {
+      google: config.googleGatewayUrl,
+      microsoft: config.microsoftGatewayUrl,
+      github_app: config.githubGatewayUrl,
+    },
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
     // in this instance's own relay mailbox (drained below).
@@ -3789,26 +3767,18 @@ async function main() {
     void moveSavedDeviceCalls({ routines: routinesRepo, engine: routineEngine }, list);
   // Rome may have stopped between a phone's report and the move.
   described.readAgain();
-  for (const watch of [...mailWatches, formerGithubUrls]) watch.start();
-  try {
-    const gmail = held.all().find(({ kind }) => kind === "google");
-    mailWatchStore.handOver(
-      "google",
-      gmail && {
-        connectionId: gmail.connectionId,
-        subscription: newMailOf(gmail),
-        syncStateOf: ({ secret, mailbox, emailAddress, position }) =>
-          mailStateOf<GmailPlace>({
-            secret,
-            mailbox,
-            emailAddress,
-            place: position as GmailPlace,
-          }),
-      },
-    );
-  } catch (error) {
-    log.error("Gmail's place not taken over; new mail starts again from now", { error });
-  }
+  formerGithubUrls.start();
+  for (const { kind, label } of MAILBOXES)
+    try {
+      const mailbox = held.all().find((each) => each.kind === kind);
+      takeOverMailWatch(
+        db,
+        kind,
+        mailbox && { connectionId: mailbox.connectionId, subscription: newMailOf(mailbox) },
+      );
+    } catch (error) {
+      log.error("mail watch not taken over; new mail starts again from now", { label, error });
+    }
   try {
     const byRepository = held.all().find(({ kind }) => kind === "github_app");
     if (byRepository) adoptGithubAppWatches(db, byRepository.account);
@@ -4120,7 +4090,7 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
-    for (const watch of [...mailWatches, formerGithubUrls]) watch.stop();
+    formerGithubUrls.stop();
     const followingStopped = Promise.all([newMail.stop(), connections.stop()]);
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();

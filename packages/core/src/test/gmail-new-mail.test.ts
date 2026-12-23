@@ -3,11 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { newMailOf } from "../concierge/new-mail.js";
-import { MailWatches } from "../db/repositories/mail-watches.js";
-import { events as eventsTable, settings } from "../db/schema.js";
+import { type OldMailWatch, takeOverMailWatch } from "../db/repositories/old-mail-watches.js";
+import { events as eventsTable, settings, watchState } from "../db/schema.js";
 import { mailWorld, ME, pass, RELAY, settle } from "./mail-world.js";
-import { mailStateOf } from "../connections/mail-events.js";
-import type { GmailPlace } from "../connections/gmail/events.js";
 
 rs.mock("../instance/instance-identity.js", () => ({ cloudBearer: async () => "instance" }));
 
@@ -174,7 +172,9 @@ describe("a connected mailbox", () => {
 
   it("asks nothing when only its token is renewed or Rome restarts, and renews every six hours", async () => {
     const s = await started();
-    s.asked();
+    // The read that follows the first announcement.
+    await pass(60_000);
+    expect(s.asked()).toEqual([...RENEW, HISTORY]);
     await s.connect({ id: s.id });
     expect(s.asked()).toEqual([]);
     await s.stop();
@@ -316,35 +316,29 @@ describe("a follow or an event wait", () => {
 describe("a Rome that watched Gmail before", () => {
   const SECRET = "s".repeat(64);
   /** Connects, then puts back what the version before kept of it. */
-  async function before(keep: (id: string, watches: MailWatches) => void) {
+  async function before(watched?: (id: string) => OldMailWatch) {
     const s = rome();
     const old = await s.boot();
     const id = await old.connect();
     await old.stop();
     s.asked();
-    const watches = new MailWatches(s.db);
-    keep(id, watches);
+    if (watched)
+      s.db
+        .insert(watchState)
+        .values({ kind: "google", key: "mailbox", value: watched(id) })
+        .run();
     const upgrade = async () => {
       const booted = await s.boot();
       const [gmail] = booted.held.all();
-      watches.handOver(
+      takeOverMailWatch(
+        s.db,
         "google",
-        gmail && {
-          connectionId: gmail.connectionId,
-          subscription: newMailOf(gmail),
-          syncStateOf: ({ secret, mailbox, emailAddress, position }) =>
-            mailStateOf<GmailPlace>({
-              secret,
-              mailbox,
-              emailAddress,
-              place: position as GmailPlace,
-            }),
-        },
+        gmail && { connectionId: gmail.connectionId, subscription: newMailOf(gmail) },
       );
       await booted.start();
       return booted;
     };
-    return { ...s, id, upgrade, watches };
+    return { ...s, id, upgrade, kept: () => s.db.select().from(watchState).all() };
   }
   const kept = (connectionId: string, historyId: string) => ({
     connectionId,
@@ -355,12 +349,12 @@ describe("a Rome that watched Gmail before", () => {
   });
 
   it("reads on from the same place, keeps the secret, and gives the gateway the new URL", async () => {
-    const s = await before((id, watches) => watches.put("google", kept(id, "100")));
+    const s = await before((id) => kept(id, "100"));
     s.arrive("while down");
     const first = await s.upgrade();
     expect(s.ids()).toEqual(["while down"]);
     expect(s.google.hook).toEqual({ url: `${RELAY}/gmail/${s.id}`, secret: SECRET });
-    expect(s.watches.get("google")).toBeUndefined();
+    expect(s.kept()).toEqual([]);
     s.arrive("m2");
     await first.post(
       { emailAddress: ME },
@@ -372,7 +366,7 @@ describe("a Rome that watched Gmail before", () => {
   });
 
   it("loses no mail when the gateway cannot be reached during the upgrade", async () => {
-    const s = await before((id, watches) => watches.put("google", kept(id, "100")));
+    const s = await before((id) => kept(id, "100"));
     s.arrive("m1");
     s.google.gateway = () => Response.json({}, { status: 502 });
     s.google.history = () => Response.json({}, { status: 503 });
@@ -384,7 +378,7 @@ describe("a Rome that watched Gmail before", () => {
   });
 
   it("tells no mail again that it told under the old name", async () => {
-    const s = await before((id, watches) => watches.put("google", kept(id, "100")));
+    const s = await before((id) => kept(id, "100"));
     s.arrive("m1");
     // The migration has moved the topic already.
     s.events.publish(TOPIC, { id: `google:${ME}:m1`, publisher: "connector", data: {} });
@@ -398,7 +392,7 @@ describe("a Rome that watched Gmail before", () => {
   });
 
   it("takes over what its Connector app kept, once", async () => {
-    const s = await before(() => {});
+    const s = await before();
     s.db
       .insert(settings)
       .values({
@@ -423,11 +417,11 @@ describe("a Rome that watched Gmail before", () => {
   });
 
   it("starts from now for another connection than the one watched", async () => {
-    const s = await before((_id, watches) => watches.put("google", kept("gone", "1")));
+    const s = await before(() => kept("gone", "1"));
     s.arrive("m1");
     await s.upgrade();
     expect(s.ids()).toEqual([]);
     expect(s.google.hook?.secret).not.toBe(SECRET);
-    expect(s.watches.get("google")).toBeUndefined();
+    expect(s.kept()).toEqual([]);
   });
 });

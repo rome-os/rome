@@ -1,9 +1,9 @@
 import { callerOf } from "../built-in-tool.js";
-import { NEW_MESSAGE } from "../mail-events.js";
+import { NEW_MESSAGE, newMail } from "../mail-events.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
-import { gmailNewMail } from "./events.js";
+import { gmailMail } from "./events.js";
 import { gmailPull } from "./pull.js";
 import { gmailTools } from "./tools.js";
 
@@ -22,7 +22,7 @@ export const gmail = (
     return {
       callTool: callerOf(gmailTools, mailbox),
       pull: gmailPull(mailbox),
-      followEvents: posted.follow("gmail", connectionId, gmailNewMail(mailbox, gatewayUrl)),
+      followEvents: posted.follow("gmail", connectionId, newMail(gmailMail(mailbox, gatewayUrl))),
       close: mailbox.close,
     };
   },

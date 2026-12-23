@@ -1,7 +1,6 @@
 // The mailboxes the Concierge can follow, read and kept for a short while. New mail is
 // announced whether or not anyone follows it (new-mail.ts).
 
-import type { MailWatch } from "../connections/mail-watch.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("watch-sources");
@@ -10,7 +9,22 @@ const log = createLogger("watch-sources");
 const SOURCES_TTL_MS = 30_000;
 
 /** What following and event waits ask of a mailbox. */
-export type MailSource = Pick<MailWatch, "kind" | "label" | "topic" | "status" | "ensure">;
+export interface MailSource {
+  kind: "google" | "microsoft";
+  label: string;
+  /** What its new mail is published on. */
+  topic: string;
+  status(): Promise<MailStatus>;
+  /** Checks whether its new mail is subscribed to, or subscribes to it. */
+  ensure(dryRun: boolean): Promise<MailAnswer>;
+}
+
+/** Whether the mailbox can be followed now, and whose it is. */
+export type MailStatus =
+  | { status: "ready"; account: string }
+  | { status: "not_connected" | "no_relay" | "error"; reason: string };
+
+export type MailAnswer = { ok: true; subscription: string } | { ok: false; error: string };
 
 /** A mailbox that can be followed, as last read. */
 export interface WatchSource extends Pick<MailSource, "label" | "ensure"> {

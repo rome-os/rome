@@ -29,7 +29,7 @@ import {
 } from "../../concierge/follow-settings.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
-import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/mail-watches.js";
+import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/old-mail-watches.js";
 import {
   AGENT_ONLY_PROMPT_SETTING_KEY,
   CHAT_LIST_LAYOUT_SETTING_KEY,
@@ -66,7 +66,8 @@ const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
 const GITHUB_APP_PRIVATE_KEYS = ["githubAppWatches"];
 
 // The mailboxes watched before `watch_state` held them, with the secrets the
-// gateways sign with. The secrets are still in use (repositories/mail-watches.ts).
+// gateways sign with. They stay here only while an upgrade could not take them over
+// (repositories/old-mail-watches.ts).
 const MAIL_PRIVATE_KEYS = Object.values(OLD_MAIL_WATCH_KEYS);
 
 // Whom each member asked Rome to keep off commits, and whom it asked. Only
