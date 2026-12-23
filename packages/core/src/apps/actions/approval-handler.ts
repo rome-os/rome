@@ -1,6 +1,6 @@
 import type { ApprovalsRepository } from "../repositories/approvals.js";
 import type { ExecutionJournalRepository } from "../repositories/execution-journal.js";
-import type { ActionEngine, ActionRunContext } from "./engine.js";
+import { type ActionEngine, ActionNotFoundError, type ActionRunContext } from "./engine.js";
 import type { ActionResult } from "./types.js";
 import type { AgentRunnerInterface, ThreadContext } from "../../core/types.js";
 import type { AgentEvent } from "../../types.js";
@@ -35,6 +35,16 @@ export function executionRequester(executions: {
 }): (rootExecutionId: string) => Promise<SessionActor | undefined> {
   return async (rootExecutionId) =>
     ((await executions.findById(rootExecutionId))?.actor as SessionActor | null) ?? undefined;
+}
+
+/** What an approval comes to when an update of Rome or of an app took its action
+ *  away while it waited: the agent asks again, with the action that is there now. */
+function replacedResult(error: unknown): ActionResult {
+  if (!(error instanceof ActionNotFoundError)) throw error;
+  return {
+    status: "error",
+    error: `${error.message}. An update took it away while it waited for approval, so nothing ran. Find the action that does this now and call it. It asks for approval again.`,
+  };
 }
 
 /** What the agent reads when an approved action finally runs. */
@@ -222,6 +232,7 @@ export class ApprovalHandler {
     // SDK-issued `toolu_*` ids and makes it queryable back to the approval row.
     const traceId = `approval:${approvalId}`;
 
+    let replaced = false;
     try {
       emit?.({
         type: "tool_use",
@@ -257,12 +268,21 @@ export class ApprovalHandler {
           channelThreadKey: payload.channelThreadKey,
           ...(payload.turnId ? { turnId: payload.turnId } : {}),
         };
-        return this.actionEngine.run(payload.rootActionName, payload.rootArgs, runContext);
+        return this.actionEngine
+          .run(payload.rootActionName, payload.rootArgs, runContext)
+          .catch((error) => {
+            const result = replacedResult(error);
+            replaced = true;
+            return result;
+          });
       });
       // The replay can end before it reaches the approved row, as when the
       // root returns early after a refused sibling. Nothing ran for this card.
       const journal = await this.journalRepo.loadJournal(payload.rootExecutionId);
-      if (journal.some((e) => e.sequence === approvedSequence && e.status === "pending_approval")) {
+      if (
+        !replaced &&
+        journal.some((e) => e.sequence === approvedSequence && e.status === "pending_approval")
+      ) {
         throw new Error("the replay did not reach the approved call");
       }
 

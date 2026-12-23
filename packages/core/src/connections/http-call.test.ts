@@ -37,6 +37,7 @@ it.each<Record<string, string>>([
   { Expect: "100-continue" },
   { "Transfer-Encoding": "chunked" },
   { "bad name": "x" },
+  { "Content-Length": "999" },
 ])("a header fetch refuses was never sent: %o", async (headers) => {
   const error = await outcome({ path: "/", method: "POST", body: {}, headers });
   expect(error).toMatchObject({ _tag: "NotSent", cause: expect.any(Error) });
