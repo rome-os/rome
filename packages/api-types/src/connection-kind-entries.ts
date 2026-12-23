@@ -68,6 +68,11 @@ const USED_THROUGH_ROME = ["github", "slack", "shopify", "outlook", "gmail", "no
  *  disconnect it. */
 const CONNECTED_BY_ROME = new Set([...USED_THROUGH_ROME, "discord", "linkedin"]);
 
+/** Whether the tools of an account have ids that start with `owner`: the name of
+ *  a service Rome connects itself, with a suffix for a further account. */
+export const ownsAccountTools = (owner: string): boolean =>
+  [...CONNECTED_BY_ROME].some((service) => owner === service || owner.startsWith(`${service}-`));
+
 const NAME_OF: Readonly<Record<string, string>> = {
   googlecalendar: "Google Calendar",
 };

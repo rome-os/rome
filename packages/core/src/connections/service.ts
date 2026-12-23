@@ -6,53 +6,48 @@ import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./err
 import type { MailWatcher } from "./mail-watch.js";
 import type { Puller } from "./pull.js";
 import type { SetupFn } from "./setup/types.js";
-import type { ConnectionId, Credential, OperationDescriptor, ProfileRecord } from "./types.js";
+import type { Credential, OperationDescriptor } from "./types.js";
 
-/** One service. Holds nothing of any account. */
+/** One service. Knows an address and a key, and no account. Keeps nothing. */
 export interface Service {
-  /** The flow that connects an account, made of forms, views and pages. */
+  /** The flow that connects, made of forms, views and pages. */
   connect: SetupFn;
   /** A new credential without the person. */
-  renew(credential: Credential): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
+  renew(link: Link): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
   /** Takes back at the service what connecting gave. */
-  disconnect?(account: AccountRecord, credential: Credential): Effect.Effect<void, NotTakenBack>;
-  /** What an account can do. Answered also while it needs a new sign-in. */
-  tools(account: AccountRecord): readonly ServiceTool[];
-  /** Whether Rome may read an account's mail for its own copy, known also while
-   *  it needs a new sign-in. Goes with `AccountSession.pull`. */
+  disconnect?(link: Link): Effect.Effect<void, NotTakenBack>;
+  /** What a connection can do, known also while it needs a new sign-in. */
+  tools(): readonly ServiceTool[];
+  /** Whether Rome may read the mail for its own copy, known also while it needs
+   *  a new sign-in. Goes with `Session.pull`. */
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
-  /** What can happen in an account. */
+  /** What can happen at the service. */
   readonly events: readonly ServiceEventType[];
-  /** Opens an account with the credential it uses until it is closed. */
-  open(account: AccountRecord, credential: Credential, host: SessionHost): AccountSession;
+  /** Opens the connection with the credential it uses until it is closed. */
+  open(link: Link): Session;
 }
 
-/** One open account. A renewed credential opens another. */
-export interface AccountSession {
+/** All a service needs to reach the other side. */
+export interface Link {
+  /** Where: `https://api.github.com`, `https://acme.myshopify.com`. The kind's
+   *  own file gives it, as a fixed text or from the stored profile. */
+  readonly address: string;
+  /** With what key. */
+  readonly credential: Credential;
+}
+
+/** One open connection. A renewed credential opens another. */
+export interface Session {
   callTool(
     name: string,
     args: Record<string, unknown>,
   ): Effect.Effect<ToolResult, CredentialRejected | NoAnswer>;
-  /** Reads the account's mail for Rome's own copy. Only Gmail and Outlook have
-   *  it, and milestone 3 replaces it with events. */
+  /** Reads the mail for Rome's own copy. Only Gmail and Outlook have it, and
+   *  milestone 3 replaces it with events. */
   readonly pull?: Puller;
-  /** Has the service announce the account's new mail, and reads what is new.
-   *  Goes with `pull`. */
+  /** Has the service announce new mail, and reads what is new. Goes with `pull`. */
   readonly watch?: MailWatcher;
   readonly close: Effect.Effect<void>;
-}
-
-/** What a connection records of its account. */
-export interface AccountRecord {
-  readonly connectionId: ConnectionId;
-  /** Nothing secret. The service alone reads its fields. */
-  readonly profile: ProfileRecord;
-}
-
-/** What an open account tells Rome. */
-export interface SessionHost {
-  /** The service says something new of the account, such as other tools. */
-  saveProfile(profile: ProfileRecord): void;
 }
 
 /** The request left Rome and nothing came back: it may have been carried out.

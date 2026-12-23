@@ -4,6 +4,7 @@ import {
   describeOutcome,
   describeSchedule,
   describeTrigger,
+  routineDisplayName,
   type ScheduleTrigger,
 } from "./routine-language";
 
@@ -56,11 +57,26 @@ describe("describeSchedule timezone suffix", () => {
 
 describe("describeOutcome artifact ids", () => {
   it("humanizes only the local action name", () => {
-    expect(describeOutcome("dream:review_skill", {})).toBe("review skill");
+    expect(describeOutcome({ actionName: "dream:review_skill", args: {} })).toBe("review skill");
   });
 
   it("applies known action wording to canonical ids", () => {
-    expect(describeOutcome("system:summon", {})).toBe("spin up an agent to help");
+    expect(describeOutcome({ actionName: "system:summon", args: {} })).toBe(
+      "spin up an agent to help",
+    );
+  });
+});
+
+describe("a routine on an account's tool", () => {
+  const args = { path: "/shop.json" };
+  it("names the service, connected or not", () => {
+    expect(describeOutcome({ actionName: "shopify:call", args })).toBe("shopify call");
+    const waiting = {
+      name: "system:call_account_tool",
+      actionName: "system:call_account_tool",
+      args: { service: "shopify", tool: "call", args },
+    };
+    expect(routineDisplayName(waiting)).toBe("Shopify call");
   });
 });
 

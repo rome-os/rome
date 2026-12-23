@@ -366,8 +366,8 @@ it("answers a lost reply instead of throwing, which a routine would run again", 
 it("a worker reaches an account's tool while the account is connected, by its name or its service", async () => {
   const callTool = rs.fn().mockResolvedValue(toolData({ status: 200 }));
   let connected = true;
-  const account = { connectionId: "shopify-1", profile: { login: "acme.myshopify.com" } };
-  const store = { id: "shopify-1", connectionKind: "shopify", account, act: { callTool } };
+  const profile = { login: "acme.myshopify.com" };
+  const store = { id: "shopify-1", connectionKind: "shopify", profile, act: { callTool } };
   const mainActions = new ActionRegistryImpl();
   const tool = { name: "call", description: "Call the store.", inputSchema: { type: "object" } };
   const send = {
