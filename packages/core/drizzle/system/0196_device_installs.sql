@@ -1,6 +1,6 @@
 CREATE TABLE `device_installs` (
 	`device_id` text PRIMARY KEY NOT NULL,
-	`install_id` text NOT NULL,
+	`install_id` text,
 	`former` integer NOT NULL
 );
 --> statement-breakpoint

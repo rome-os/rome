@@ -20,15 +20,19 @@ let testDb: TestDb;
 let devices: Devices;
 let turnedOff: string[];
 
-beforeEach(async () => {
-  node = await startRomeNode();
-  testDb = createTestDb();
-  turnedOff = [];
+/** Also what a restart of Rome does. */
+const start = () => {
   devices = createDevices({
     db: testDb.db,
     turnOffSyncedData: (installId) => turnedOff.push(installId),
     createClient: node.createClient,
   });
+};
+beforeEach(async () => {
+  node = await startRomeNode();
+  testDb = createTestDb();
+  turnedOff = [];
+  start();
 });
 afterEach(async () => {
   await node.close();
@@ -289,9 +293,24 @@ describe("a phone that signs in again", () => {
     report(first, [sketchpad], "install-1");
     report(second, [sketchpad], "install-1");
     expect(await endOf(devices.remove(second.id))).toBe("done");
+    // The app learns only later that it was removed.
+    start();
+    report(second, [sketchpad], "install-1");
+    expect(tools()).toEqual([]);
     const third = node.signIn();
     report(third, [sketchpad], "install-1");
     expect((await list()).flatMap(({ formerIds }) => formerIds ?? [])).toEqual([]);
+  });
+
+  it("is a new device after a removal that was confirmed only later", async () => {
+    const first = node.signIn();
+    report(first, [sketchpad], "install-1");
+    report(first, [], "install-1");
+    node.devices.delete(first.id);
+    expect(await endOf(devices.remove(first.id))).toBe("done");
+    const second = node.signIn();
+    report(second, [sketchpad], "install-1");
+    expect((await list())[0].formerIds).toBeUndefined();
   });
 
   it("stays one device when its former id is removed", async () => {

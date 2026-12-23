@@ -33,7 +33,7 @@ export function createDevices(deps: DevicesDeps): Devices {
   let known: { at: number; devices: readonly ListedDevice[] } | undefined;
   // The ids removed here, which are never used again. A list asked for before
   // the removal, or a late report, does not bring one back.
-  const removed = new Set<string>();
+  const removed = new Set(store.removedIds());
 
   const refresh = (node: RomeNode) =>
     Effect.gen(function* () {
@@ -151,7 +151,7 @@ export function createDevices(deps: DevicesDeps): Devices {
             // It was removed before, unconfirmed or in another place. What Rome
             // still keeps of it goes now.
             Effect.catchTag("NotRun", (failure) =>
-              failure.reason === "no_such_device" && reportsOf(store.list()).has(id)
+              failure.reason === "no_such_device" && store.holds(id)
                 ? Effect.void
                 : Effect.fail(failure),
             ),

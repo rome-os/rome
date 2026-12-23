@@ -62,7 +62,8 @@ export const deviceConnections = sqliteTable(
 // phone a new id. Kept apart from the rows above, since a sign-out deletes those.
 export const deviceInstalls = sqliteTable("device_installs", {
   deviceId: text("device_id").primaryKey(),
-  installId: text("install_id").notNull(),
+  // Null once the device was removed through Rome: the id is never used again.
+  installId: text("install_id"),
   // Another id of the install reported later. An install has one that is not.
   former: integer("former", { mode: "boolean" }).notNull(),
 });
