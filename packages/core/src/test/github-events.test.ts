@@ -441,6 +441,12 @@ describe("webhooks", () => {
     });
     expect(store.subscriptionsTo("github").map(({ event }) => event)).toEqual(["push"]);
     expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["push"]]);
+    github.instead = (call) =>
+      call.startsWith("PATCH")
+        ? Response.json({ message: "Forbidden" }, { status: 403 })
+        : undefined;
+    expect(await subscribe(WEB, "star")).toMatchObject({ status: "error" });
+    expect(await subscribe(WEB, "push")).toMatchObject({ status: "ok" });
   });
 
   it("that one repository refuses hold back no other", async () => {

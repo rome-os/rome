@@ -92,12 +92,6 @@ export function followGithub(
   const end = (key: string, before: Followed, url: string) => {
     const target = targetOfKey(key);
     const app = gatewayFor(target);
-    // Nobody recorded who wanted these, so the log is the only place that names them.
-    if (before.hook && before.hook.earlier.length > 0)
-      log.warn("a webhook ends with events that an older Rome asked for", {
-        target: key,
-        events: before.hook.earlier,
-      });
     const ended = app
       ? app.gateway.stop(app.repo)
       : before.hook && before.sure
@@ -114,7 +108,15 @@ export function followGithub(
       unanswered: true,
     };
     return ended.pipe(
-      Effect.as<Settled>({ refused: [] }),
+      Effect.map((): Settled => {
+        // Nobody recorded who wanted these, so the log is the only place that names them.
+        if (before.hook && before.hook.earlier.length > 0)
+          log.warn("a webhook ended with events that an older Rome asked for", {
+            target: key,
+            events: before.hook.earlier,
+          });
+        return { refused: [] };
+      }),
       Effect.catchTags({
         // Refused for good, the account has no access left to end it with.
         GithubRefused: ({ passing }) =>
@@ -205,14 +207,14 @@ export function followGithub(
           NotSent: (error) => Effect.succeed(unanswered(error)),
           GithubRefused: (error): Effect.Effect<Settled, CredentialRejected> => {
             if (error.passing) return Effect.succeed(unanswered(error));
-            const noAccess = [403, 404].includes(error.status);
             const message =
-              app || !noAccess
+              app || ![403, 404].includes(error.status)
                 ? error.message
                 : `a webhook on ${nameOf(target)} needs admin access, or it does not exist (HTTP ${error.status}: ${error.message})`;
-            // Without access to the target, none of its events is accepted any more.
-            const others =
-              app || noAccess ? [] : sources.filter((source) => !added.includes(source));
+            // Without access to the target's webhooks, or through the app to the repository,
+            // none of its events is accepted any more.
+            const lostAccess = app || !mayHaveWritten;
+            const others = lostAccess ? [] : sources.filter((source) => !added.includes(source));
             // What was there before goes on without the new.
             if (added.length > 0 && others.length > 0)
               return Effect.map(
