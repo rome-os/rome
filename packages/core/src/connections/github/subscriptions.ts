@@ -130,13 +130,12 @@ export function githubSubscriptions({
     Effect.gen(function* () {
       const name = nameOf(target);
       const canonical = yield* canonicalName(ask, target).pipe(
-        Effect.mapError((error: NotReached | GithubRefused) =>
-          error._tag === "NotReached"
-            ? error.message
-            : [403, 404].includes(error.status) && !error.passing
-              ? `${name} does not exist on GitHub, or the connected account cannot read it (HTTP ${error.status})`
-              : `GitHub could not be asked about ${name}: ${error.message}`,
-        ),
+        Effect.catch((error: NotReached | GithubRefused) => {
+          if (error._tag === "NotReached") return Effect.fail(error.message);
+          // It cannot be read, and the subscribe says why, such as Rome's GitHub App missing.
+          if ([403, 404].includes(error.status) && !error.passing) return Effect.succeed(name);
+          return Effect.fail(`GitHub could not be asked about ${name}: ${error.message}`);
+        }),
       );
       // GitHub takes a name in any case, but a filter compares exactly.
       if (canonical !== name)
@@ -149,18 +148,22 @@ export function githubSubscriptions({
     });
 
   return {
-    /** Has the target's `events` reach Rome's event bus: all of them, or none is added. */
+    /** Has the target's `events` reach Rome's event bus. The first refused ends the call. What
+     *  was subscribed to until then stays: ending it could end a webhook with events that an
+     *  older Rome asked for. */
     async subscribe(target: GithubTarget, events: readonly string[]): Promise<ActionResult> {
       const names = [...new Set(events.map((event) => event.toLowerCase()))];
-      const had = new Set(subscriptions().map(({ id }) => id));
-      for (const event of names) {
+      for (const [index, event] of names.entries()) {
         const done = await Effect.runPromise(
           Effect.result(subscribeTo(actionSubscriptionId(target, event), target, event)),
         );
         if (Result.isSuccess(done)) continue;
-        for (const id of names.map((each) => actionSubscriptionId(target, each)))
-          if (!had.has(id)) await Effect.runPromise(connections.unsubscribe(id));
-        return failure(done.failure);
+        const made = names.slice(0, index).join(", ");
+        return failure(
+          made
+            ? `${event}: ${done.failure} Subscribed to until then: ${made}. Not tried: ${names.slice(index + 1).join(", ") || "none"}.`
+            : done.failure,
+        );
       }
       const every = names.includes(EVERY_EVENT);
       return {

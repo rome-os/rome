@@ -52,7 +52,7 @@ A check of a `defer` or a search of the event catalog asks GitHub nothing. It an
 
 - **One webhook for each target.** It delivers all that is subscribed to there. Rome tells its webhooks by their URLs and touches no other.
 - **A webhook changes before another is deleted.** When GitHub refuses the change, nothing is deleted, and what was subscribed to before goes on.
-- **A target GitHub refuses holds back no other.** Its subscription is refused with GitHub's reason.
+- **A target GitHub refuses holds back no other.** Its subscription is refused with GitHub's reason, and a webhook of an older version there stays as it is.
 - **Each target is compared with GitHub every six hours.** A webhook is written only when it is not as it should be. A follow is sent again, as the gateway keeps one for a day.
 - **A lost answer is settled in a minute.** Rome notes that GitHub may have taken the call, and compares again.
 
@@ -60,7 +60,7 @@ A check of a `defer` or a search of the event catalog asks GitHub nothing. It an
 
 ## Where GitHub posts
 
-Webhooks and the gateway post to `…/h/abc/github/<connection id>`. A webhook that an older version made keeps its URL and its secret until someone subscribes on its target. It then moves, and keeps the events it had until nothing is subscribed to there. Until then `github/former-urls.ts` takes what comes to these:
+Webhooks and the gateway post to `…/h/abc/github/<connection id>`. A webhook that an older version made keeps its URL and its secret until someone subscribes on its target. It then moves, and keeps the events it had until nothing is subscribed to there, or GitHub is disconnected. Connecting again brings back what someone subscribed to, and not those events. Until then `github/former-urls.ts` takes what comes to these:
 
 | URL | Given out |
 | --- | --- |

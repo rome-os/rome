@@ -491,6 +491,62 @@ describe("an older Rome's webhook", () => {
     expect(writes.map((call) => call.split(" ")[0])).toEqual(["PATCH", "DELETE", "DELETE"]);
   });
 
+  it("stays when the subscribe that touched it first fails", async () => {
+    const down = () => Response.json({ message: "down" }, { status: 502 });
+    const lose = () => {
+      throw new TypeError("fetch failed");
+    };
+    for (const [when, how] of [
+      ["GET", { instead: down }],
+      ["PATCH", { instead: down }],
+      ["PATCH", { instead: lose }],
+    ] as const) {
+      const { github, subscribe, happens, ids } = await rome({ older: true });
+      github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
+      github.instead = (call) => (call.startsWith(when) ? how.instead() : undefined);
+      expect(await subscribe(WEB, "issues")).toMatchObject({ status: "error" });
+      github.instead = () => undefined;
+      await pass(60_000);
+      expect(github.hooksOf(HOOKS)).toMatchObject([{ events: ["push"], config: { url: MAILBOX } }]);
+      await happens("Acme/Web", "push", "g1");
+      expect(ids()).toEqual(["github:octocat:g1"]);
+    }
+  });
+
+  it("keeps its events when the answer to its move, or to a deletion of its like, is lost", async () => {
+    for (const lost of ["PATCH", "DELETE"]) {
+      const { github, subscribe, url } = await rome({ older: true });
+      github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
+      github.addHook(HOOKS, `${MAILBOX}/github`, ["star"], OLD_SECRET);
+      let left = 1;
+      github.after = (call) => {
+        if (call.startsWith(lost) && left-- > 0) throw new TypeError("fetch failed");
+        return undefined;
+      };
+      expect(await subscribe(WEB, "issues")).toMatchObject({ status: "ok" });
+      await pass(60_000);
+      expect(github.hooksOf(HOOKS)).toMatchObject([
+        { events: ["issues", "push", "star"], config: { url } },
+      ]);
+    }
+  });
+
+  it("keeps its events when a later one of several is refused", async () => {
+    const { github, subscribe, store } = await rome({ older: true });
+    github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
+    let patches = 0;
+    github.instead = (call) =>
+      call.startsWith("PATCH") && ++patches === 2
+        ? Response.json({ message: "Validation Failed" }, { status: 422 })
+        : undefined;
+    expect(await subscribe(WEB, "issues", "membership", "star")).toMatchObject({
+      status: "error",
+      error: expect.stringMatching(/^membership: .*until then: issues\. Not tried: star\.$/),
+    });
+    expect(store.subscriptionsTo("github").map(({ event }) => event)).toEqual(["issues"]);
+    expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["issues", "push"]]);
+  });
+
   it("goes with github_unsubscribe although nobody recorded it", async () => {
     const { github, unsubscribe } = await rome({ older: true });
     github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
@@ -566,6 +622,18 @@ describe("a wait", () => {
       error: expect.stringContaining('Filter organization.login on "Acme"'),
     });
     expect(store.subscriptionsTo("github")).toEqual([]);
+  });
+
+  it("says where to install Rome's GitHub App when it cannot read the repository", async () => {
+    const { wait, github } = await rome({ kind: "github_app" });
+    github.instead = (call) =>
+      call === "GET /repos/other/repo"
+        ? Response.json({ message: "Not Found" }, { status: 404 })
+        : undefined;
+    expect(await wait({ filter: onRepo("other/repo") })).toEqual({
+      ok: false,
+      error: expect.stringContaining("github_app_not_installed"),
+    });
   });
 
   it("needs a repository or an organization in its filter", async () => {

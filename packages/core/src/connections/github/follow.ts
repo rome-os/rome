@@ -24,8 +24,9 @@ import {
   GithubRefused,
   keepHook,
   type KnownHook,
-  removeAllHooks,
+  hooksOf,
   removeHook,
+  removeMadeHooks,
   unionEvents,
 } from "./webhooks.js";
 
@@ -92,7 +93,12 @@ export function followGithub(
       ? app.gateway.stop(app.repo)
       : before.hook && before.sure
         ? removeHook(ask, target, before.hook.id)
-        : removeAllHooks(ask, target, url);
+        : before.hook
+          ? Effect.andThen(
+              removeHook(ask, target, before.hook.id),
+              removeMadeHooks(ask, target, url),
+            )
+          : removeMadeHooks(ask, target, url);
     const unanswered: Settled = {
       followed: { ...before, sure: false },
       refused: [],
@@ -128,33 +134,63 @@ export function followGithub(
         return Effect.succeed({ followed: before, refused: [] });
 
       const app = gatewayFor(target);
-      const asked: Effect.Effect<
-        Followed,
-        CredentialRejected | GithubRefused | NoAnswer | NotSent
-      > = app
-        ? Effect.as(app.gateway.follow(app.repo, url, secret), {
+      // Until then GitHub has what it had, so there is nothing new to end.
+      let mayHaveWritten = false;
+      const asked: Effect.Effect<Settled, CredentialRejected | GithubRefused | NoAnswer | NotSent> =
+        Effect.gen(function* () {
+          if (app) {
+            mayHaveWritten = true;
+            yield* app.gateway.follow(app.repo, url, secret);
+            return { followed: { events, sure: true, checkedAt: now }, refused: [] };
+          }
+          const hooks = yield* hooksOf(ask, target);
+          mayHaveWritten = true;
+          const { hook, others } = yield* keepHook(ask, target, hooks, {
             events,
-            sure: true,
-            checkedAt: now,
-          })
-        : Effect.map(
-            keepHook(ask, target, { events, url, secret, known: before?.hook, rewrite: !stands }),
-            (hook) => ({ events, sure: true, checkedAt: now, hook }),
-          );
+            asked: before?.events ?? [],
+            url,
+            secret,
+            known: before?.hook,
+            rewrite: !stands,
+          });
+          // Each goes only now that the one that stays delivers, so no event is ever missing.
+          let left = false;
+          for (const id of others)
+            yield* removeHook(ask, target, id).pipe(
+              Effect.catchTags({
+                GithubRefused: ({ passing }) => Effect.sync(() => void (left ||= passing)),
+                NoAnswer: () => Effect.sync(() => void (left = true)),
+                NotSent: () => Effect.sync(() => void (left = true)),
+              }),
+            );
+          return {
+            followed: { events, sure: !left, checkedAt: now, hook },
+            refused: [],
+            unanswered: left,
+          };
+        });
 
       const added = sources.filter(({ event }) => !stands || !covers(before.events, event));
       const refuse = (message: string) => added.map((source) => ({ source, message }));
       const unanswered = (error: GithubRefused | NoAnswer | NotSent): Settled => ({
-        followed: same
-          ? before
-          : { events, sure: false, checkedAt: 0, ...(before?.hook ? { hook: before.hook } : {}) },
+        ...(mayHaveWritten && !same
+          ? {
+              followed: {
+                events,
+                sure: false,
+                checkedAt: 0,
+                ...(before?.hook ? { hook: before.hook } : {}),
+              },
+            }
+          : before
+            ? { followed: { ...before, sure: stands } }
+            : {}),
         refused: refuse(
           `${nameOf(target)} cannot be followed now: ${why(error)}. Try again in a minute.`,
         ),
         unanswered: true,
       });
       return asked.pipe(
-        Effect.map((followed): Settled => ({ followed, refused: [] })),
         Effect.catchTags({
           NoAnswer: (error) => Effect.succeed(unanswered(error)),
           NotSent: (error) => Effect.succeed(unanswered(error)),

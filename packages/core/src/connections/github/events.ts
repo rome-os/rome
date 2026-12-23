@@ -45,6 +45,7 @@ const EVENT_NAMES = [
   "fork",
   "gollum",
   "issue_dependencies",
+  "issue_relates_to",
   "label",
   "member",
   "membership",

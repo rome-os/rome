@@ -8,7 +8,7 @@ description: |
   `provider:event:github.<event>` per requested event).
   Pass exactly one of `repo` (`owner/name`) or `org`, plus the `events` to
   deliver (e.g. ['push', 'pull_request', 'issues'], or ['*'] for all). When one
-  event is refused, none of them is added. This is the GitHub
+  event is refused, the error says which others were subscribed to. This is the GitHub
   equivalent of connector:connector_event_subscribe — use it instead of connector:connector_event_subscribe
   for GitHub. Requires GitHub connected in Settings → Connections and a relay
   mailbox. Fails closed: not connected, missing relay mailbox, or a GitHub API

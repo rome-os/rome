@@ -6,7 +6,7 @@ import { getConfiguredInstanceOrigin } from "../../instance/rome-cloud-origin.js
 import type { HttpCall, HttpResponse } from "../http-call.js";
 import { EVERY_EVENT, type GithubTarget } from "./events.js";
 
-interface GithubHook {
+export interface GithubHook {
   id: number;
   active?: boolean;
   events?: string[];
@@ -63,7 +63,7 @@ export const canonicalName = <E>(ask: AskGithub<E>, target: GithubTarget) =>
     return "repo" in target ? full_name : login;
   });
 
-const hooksOf = <E>(ask: AskGithub<E>, target: GithubTarget) =>
+export const hooksOf = <E>(ask: AskGithub<E>, target: GithubTarget) =>
   Effect.gen(function* () {
     const hooks: GithubHook[] = [];
     for (let page = 1; ; page++) {
@@ -94,10 +94,11 @@ export function isFormerUrl(url: string | undefined, mailbox: string): boolean {
 function urlsBeside(url: string) {
   const service = url.slice(0, url.lastIndexOf("/"));
   const mailbox = service.slice(0, service.lastIndexOf("/"));
+  const isMade = (each: string | undefined) => each?.startsWith(`${service}/`) === true;
   return {
     isFormer: (each: string | undefined) => isFormerUrl(each, mailbox),
-    isOurs: (each: string | undefined) =>
-      each?.startsWith(`${service}/`) === true || isFormerUrl(each, mailbox),
+    isMade,
+    isOurs: (each: string | undefined) => isMade(each) || isFormerUrl(each, mailbox),
   };
 }
 
@@ -110,20 +111,24 @@ export const unionEvents = (...lists: (readonly string[])[]): string[] => {
 /** What Rome knows of its webhook on a target. */
 export interface KnownHook {
   id: number;
-  /** The events a webhook from before had, which stay as nobody recorded who wants them. */
+  /** The events it had that Rome did not record, which stay as someone may want them. */
   earlier: readonly string[];
 }
 
 /**
  * Has Rome's one webhook on the target deliver `events`, and answers it. One an older Rome
- * made moves to `url` and keeps its events. Any other of Rome's is deleted, but only after
- * the one that stays delivers, so none is ever missing.
+ * made moves to `url` and keeps its events. The `others` of Rome's are then for the caller to
+ * delete: this one delivers their events too. A failure of `hooks`, which reads what is there,
+ * comes before anything is written.
  */
 export const keepHook = <E>(
   ask: AskGithub<E>,
   target: GithubTarget,
+  hooks: readonly GithubHook[],
   wanted: {
     events: readonly string[];
+    /** What Rome asked for before without hearing whether GitHub took it. */
+    asked: readonly string[];
     /** `…/github/<connection id>` in the relay mailbox. */
     url: string;
     secret: string;
@@ -131,7 +136,7 @@ export const keepHook = <E>(
     /** The webhook may have another secret, as GitHub does not tell. */
     rewrite: boolean;
   },
-): Effect.Effect<KnownHook, E | GithubRefused> =>
+): Effect.Effect<{ hook: KnownHook; others: number[] }, E | GithubRefused> =>
   Effect.gen(function* () {
     const { url, secret, known } = wanted;
     const hooksPath = `${pathOf(target)}/hooks`;
@@ -139,14 +144,19 @@ export const keepHook = <E>(
     const rank = ({ id, config }: GithubHook) =>
       id === known?.id ? 0 : config?.url === url ? 1 : 2;
 
-    const ours = (yield* hooksOf(ask, target))
+    const ours = hooks
       .filter(({ id, config }) => id === known?.id || isOurs(config?.url))
       .sort((a, b) => rank(a) - rank(b));
     const earlier = unionEvents(
       known?.earlier ?? [],
       ...ours
-        .filter(({ active, config }) => active !== false && isFormer(config?.url))
-        .map(({ events }) => events ?? []),
+        .filter(
+          ({ id, active, config }) =>
+            active !== false && (id !== known?.id || isFormer(config?.url)),
+        )
+        .map(({ events, config }) =>
+          (events ?? []).filter((each) => isFormer(config?.url) || !wanted.asked.includes(each)),
+        ),
     );
     const events = unionEvents(wanted.events, earlier);
     const body = {
@@ -160,7 +170,7 @@ export const keepHook = <E>(
     );
 
     const [kept, ...others] = ours;
-    if (!kept) return { id: yield* create, earlier };
+    if (!kept) return { hook: { id: yield* create, earlier }, others: [] };
     const same =
       !wanted.rewrite &&
       kept.active !== false &&
@@ -173,12 +183,26 @@ export const keepHook = <E>(
           // Only a webhook that is gone is replaced. A new one would be refused for the same
           // reason, such as an event GitHub does not know.
           Effect.catchIf(isGone, () => create),
+          Effect.catch((error) =>
+            kept.config?.url === url || (error instanceof GithubRefused && !error.passing)
+              ? Effect.fail(error)
+              : hasMoved(ask, target, kept.id, url).pipe(
+                  Effect.flatMap((moved) => (moved ? Effect.succeed(kept.id) : Effect.fail(error))),
+                ),
+          ),
         );
-    for (const other of others) yield* removeHook(ask, target, other.id);
-    return { id, earlier };
+    return { hook: { id, earlier }, others: others.map((other) => other.id) };
   });
 
-const isGone = (error: unknown): error is GithubRefused =>
+/** Whether the webhook posts to `url`, asked when the answer to its move was lost. Taken for
+ *  not moved, it would be deleted with the events nobody recorded. */
+const hasMoved = <E>(ask: AskGithub<E>, target: GithubTarget, id: number, url: string) =>
+  hooksOf(ask, target).pipe(
+    Effect.map((hooks) => hooks.some((each) => each.id === id && each.config?.url === url)),
+    Effect.catch(() => Effect.succeed(false)),
+  );
+
+const isGone = (error: unknown): boolean =>
   error instanceof GithubRefused && [404, 410].includes(error.status);
 
 /** Deletes the webhook. One that is gone already is a success. */
@@ -200,6 +224,7 @@ export const removeHooks = <E>(
     return ours.length;
   });
 
-/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`. */
-export const removeAllHooks = <E>(ask: AskGithub<E>, target: GithubTarget, url: string) =>
-  Effect.asVoid(removeHooks(ask, target, urlsBeside(url).isOurs));
+/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`.
+ *  One still at an older URL was not touched, and stays. */
+export const removeMadeHooks = <E>(ask: AskGithub<E>, target: GithubTarget, url: string) =>
+  Effect.asVoid(removeHooks(ask, target, urlsBeside(url).isMade));
