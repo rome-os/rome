@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { parseConnectionRequired } from "../connection-required.js";
+import { ACCOUNT_TOOL_ACTION } from "../connectors/connectors.js";
+import { currentCallOf } from "../connectors/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
@@ -53,6 +55,25 @@ describe("Outlook tools", () => {
       fetch.mockResolvedValueOnce(Response.json(body, { status }));
       expect(errorOf(await account.call("read", ME))).toBe(`Microsoft Graph returned ${said}`);
     }
+  });
+
+  it("keeps a saved send with the mailbox it named, never the one that is connected", async () => {
+    const account = await connect();
+    const { registry, connectors } = account;
+    const saved = (from: string) =>
+      currentCallOf(registry, connectors, "core:outlook_send", {
+        connectionId: "c",
+        from,
+        ...message,
+      });
+    expect(saved("Guardian@Example.com")).toEqual({
+      actionName: account.action("send").name,
+      args: message,
+    });
+    expect(saved("other@example.com")).toMatchObject({
+      actionName: ACCOUNT_TOOL_ACTION,
+      args: { service: "microsoft", account: "other@example.com" },
+    });
   });
 
   it("takes a page that is no answer of Graph's for no answer, not for an empty mailbox", async () => {
