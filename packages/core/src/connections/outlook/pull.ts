@@ -1,6 +1,7 @@
 // Outlook's mail as Items. Graph lists messages with their content, so a list
 // needs no reads after it. Contract: docs/architecture/pull.md.
 
+import { Effect } from "effect";
 import { mailHtmlToText } from "../mail-body.js";
 import {
   addressedTo,
@@ -16,11 +17,12 @@ import {
   PullFailed,
   PullOverLimit,
   type Item,
-  type Pull,
+  type Puller,
+  type PullPage,
   type PullRead,
   type PullSearch,
 } from "../pull.js";
-import type { OutlookResponse } from "./api.js";
+import { outlookSenderAddress, type Mailbox } from "./api.js";
 
 const BASE = "/v1.0/me";
 /** Graph may time out on larger pages of messages with their headers. */
@@ -150,41 +152,38 @@ function queryOf({ words, from, thread, since, until }: PullSearch): Query {
   };
 }
 
-export function outlookPull(
-  request: (path: string, query: Query, signal: AbortSignal) => Promise<OutlookResponse>,
-  senderAddress: (profile: unknown) => string | null,
-): Pull {
-  const get = async <T>(path: string, query: Query, signal: AbortSignal): Promise<T | null> => {
-    const response = await request(BASE + path, query, signal);
-    if (response.status === 404) return null;
-    if (response.status === 429) throw new PullOverLimit("Outlook");
-    if (response.status !== 200) throw new PullFailed("Outlook", response.status);
-    return response.data as T;
-  };
+export function outlookPull(mailbox: Pick<Mailbox, "read">): Puller {
+  const get = <T>(path: string, query: Query): Effect.Effect<T | null, Error> =>
+    Effect.flatMap(mailbox.read(BASE + path, query), ({ status, data }) => {
+      if (status === 404) return Effect.succeed(null);
+      if (status === 429) return Effect.fail(new PullOverLimit("Outlook"));
+      if (status !== 200) return Effect.fail(new PullFailed("Outlook", status));
+      return Effect.succeed(data as T);
+    });
   let address: string | null = null;
-  const me = async (signal: AbortSignal) =>
-    (address ??= senderAddress(await get("", {}, signal))) ?? "";
+  const me = Effect.gen(function* () {
+    address ??= outlookSenderAddress(yield* get("", {}));
+    return address ?? "";
+  });
   // A folder's id never changes. One the mailbox lacks has none.
   let folders: { inbox: string; states: Map<string, string> } | undefined;
-  const readFolders = async (signal: AbortSignal) => {
-    const idOf = async (name: string) =>
-      (await get<{ id: string }>(`/mailFolders/${name}`, { $select: "id" }, signal))?.id;
+  const readFolders = Effect.gen(function* () {
+    const idOf = (name: string) =>
+      Effect.map(get<{ id: string }>(`/mailFolders/${name}`, { $select: "id" }), (it) => it?.id);
     // Graph takes four requests at a time from a mailbox, so these go in turn.
-    const inbox = await idOf("inbox");
-    if (!inbox) throw new PullFailed("Outlook", 404);
+    const inbox = yield* idOf("inbox");
+    if (!inbox) return yield* Effect.fail(new PullFailed("Outlook", 404));
     const states = new Map<string, string>();
     for (const [name, state] of Object.entries(FOLDER_STATES)) {
-      const id = await idOf(name);
+      const id = yield* idOf(name);
       if (id) states.set(id, state);
     }
     return { inbox, states };
-  };
-  const readOf = async (
-    signal: AbortSignal,
-  ): Promise<(message: Message, body: boolean) => PullRead> => {
-    const mine = await me(signal);
-    const { inbox, states } = (folders ??= await readFolders(signal));
-    return (message, body) => {
+  });
+  const reader = Effect.gen(function* () {
+    const mine = yield* me;
+    const { inbox, states } = (folders ??= yield* readFolders);
+    return (message: Message, body: boolean): PullRead => {
       const { id, parentFolderId = "", inferenceClassification } = message;
       const state = [
         ...(parentFolderId === inbox ? [] : ["not-in-inbox"]),
@@ -194,18 +193,17 @@ export function outlookPull(
       ];
       return { id, version: "1", state, item: itemOf(message, mine, body) };
     };
-  };
+  });
 
   return {
-    async address(signal) {
-      const mine = await me(signal);
-      if (!mine) throw new PullFailed("Outlook", 404);
-      return mine;
-    },
+    address: () =>
+      Effect.flatMap(me, (mine) =>
+        mine ? Effect.succeed(mine) : Effect.fail(new PullFailed("Outlook", 404)),
+      ),
 
-    async list(ask) {
-      const { limit = PAGE, cursor, signal } = ask;
-      const toRead = await readOf(signal);
+    list: Effect.fnUntraced(function* (ask): Effect.fn.Return<PullPage, Error> {
+      const { limit = PAGE, cursor } = ask;
+      const toRead = yield* reader;
       const listed = ({ state, item }: PullRead) =>
         !state.includes("deleted") &&
         !state.includes("spam") &&
@@ -214,7 +212,7 @@ export function outlookPull(
       const rest = new URLSearchParams(cursor);
       const before = Number(rest.get("seen"));
       rest.delete("seen");
-      const page = await get<{ value?: Message[]; "@odata.nextLink"?: string }>(
+      const page = yield* get<{ value?: Message[]; "@odata.nextLink"?: string }>(
         "/messages",
         cursor
           ? Object.fromEntries(rest)
@@ -223,10 +221,9 @@ export function outlookPull(
               ...queryOf(ask.find ?? ask),
               $top: String(Math.min(limit, PAGE)),
             },
-        signal,
       );
       // Graph also answers 404 for a whole mailbox it cannot serve.
-      if (!page) throw new PullFailed("Outlook", 404);
+      if (!page) return yield* Effect.fail(new PullFailed("Outlook", 404));
       const link = page["@odata.nextLink"];
       const next = link ? new URL(link).searchParams : undefined;
       const seen = before + (page.value?.length ?? 0);
@@ -240,20 +237,21 @@ export function outlookPull(
         ...(next ? { next: next.toString() } : {}),
         ...(searched && !next && seen >= SEARCH_MAX ? { cutOff: true } : {}),
       };
-    },
+    }),
 
-    async read(ids, signal, { body = false } = {}) {
-      const toRead = await readOf(signal);
+    read: Effect.fnUntraced(function* (
+      ids,
+      { body = false } = {},
+    ): Effect.fn.Return<PullRead[], Error> {
+      const toRead = yield* reader;
       const found: PullRead[] = [];
       for (const id of ids) {
-        const message = await get<Message>(
-          `/messages/${encodeURIComponent(id)}`,
-          { $select: body ? `${SELECT},body` : SELECT },
-          signal,
-        );
+        const message = yield* get<Message>(`/messages/${encodeURIComponent(id)}`, {
+          $select: body ? `${SELECT},body` : SELECT,
+        });
         if (message && !message.isDraft) found.push(toRead(message, body));
       }
       return found;
-    },
+    }),
   };
 }

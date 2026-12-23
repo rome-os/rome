@@ -1,8 +1,6 @@
-import { Effect } from "effect";
 import { callerOf } from "../built-in-tool.js";
-import { promisedPull } from "../promised.js";
 import type { Service } from "../service.js";
-import { hasScope, Mailbox, outlookSenderAddress } from "./api.js";
+import { hasScope, Mailbox } from "./api.js";
 import { outlookPull } from "./pull.js";
 import { startOutlookWatch } from "./subscription.js";
 import { outlookTools } from "./tools.js";
@@ -17,13 +15,7 @@ export const outlook = (signIn: Pick<Service, "connect" | "renew">): Service => 
     const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
     return {
       callTool: callerOf(outlookTools, mailbox),
-      // `outlookPull` asks and answers with promises (rome-os/rome#3984).
-      pull: promisedPull(
-        outlookPull(
-          (path, query, signal) => Effect.runPromise(mailbox.read(path, query), { signal }),
-          outlookSenderAddress,
-        ),
-      ),
+      pull: outlookPull(mailbox),
       watch: {
         start: (ask) => startOutlookWatch(mailbox, ask),
         read: (path, query) => mailbox.read(path, query),
