@@ -67,7 +67,7 @@ describe("Outlook tools", () => {
         ...message,
       });
     expect(saved("Guardian@Example.com")).toEqual({
-      actionName: account.action("send").name,
+      actionName: "outlook:send",
       args: message,
     });
     expect(saved("other@example.com")).toMatchObject({
