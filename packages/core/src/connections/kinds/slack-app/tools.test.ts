@@ -45,6 +45,7 @@ function open(
   const session = service!.open(
     { connectionId: "c1", profile: {} },
     { material, expiresAt: "never" },
+    { saveProfile() {} },
   );
   return { asked, session };
 }
@@ -386,7 +387,9 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       expiresAt: "never" as const,
     });
     const session = (teamId: string) =>
-      descriptor.service!.open({ connectionId: teamId, profile: {} }, credential(teamId));
+      descriptor.service!.open({ connectionId: teamId, profile: {} }, credential(teamId), {
+        saveProfile() {},
+      });
     const talker = driven(descriptor.capabilities.talker!.build(credential("T_A"), fakeKit().kit))!;
     return {
       reads,

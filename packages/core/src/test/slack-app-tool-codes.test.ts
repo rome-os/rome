@@ -47,6 +47,7 @@ it.each([
         material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
         expiresAt: "never",
       },
+      { saveProfile() {} },
     );
 
     const page = await Effect.runPromise(session.callTool(tool, { channel: "C1", ...args }));
