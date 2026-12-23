@@ -108,7 +108,7 @@ const WAITLIST_QUESTIONS: Question[] = [
 ];
 
 import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser";
-import { chatMemories, memoryFileHandlers } from "./memory-files";
+import { memoryFileHandlers, mockChatMemory } from "./memory-files";
 import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
 import { linkPreviewHandlers } from "./link-preview";
@@ -1648,7 +1648,7 @@ function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSett
   return {
     name: chat.id === CONCIERGE_CHAT_ID ? "Main chat" : chat.name,
     workingFolders: topicWorkingFolders[chat.id] ?? [],
-    memory: { path: `memory/chats/${chat.id}.md`, content: chatMemories[chat.id] ?? "" },
+    memory: mockChatMemory(chat.id),
     canEdit: true,
     // Ada's topic chat, listed under All chats, names her.
     ...(chat.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
