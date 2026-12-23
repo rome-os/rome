@@ -132,6 +132,7 @@ async function setup() {
 
 const SEND = "outlook:send";
 const approvedMessage = {
+  from: "guardian@example.com",
   to: ["friend@example.com"],
   subject: "Approved",
   body: "Exact approved body",

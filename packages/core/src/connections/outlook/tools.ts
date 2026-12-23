@@ -72,6 +72,7 @@ const read = defineTool({
 
 const email = z.email().regex(/^[^\s<>(),;:\\"\r\n]+@[^\s<>(),;:\\"\r\n]+$/);
 const messageSchema = z.strictObject({
+  from: email,
   to: z.array(email).min(1).max(50),
   subject: z
     .string()
@@ -81,17 +82,17 @@ const messageSchema = z.strictObject({
 });
 type OutlookMessage = z.infer<typeof messageSchema>;
 
-function sendCard(args: Record<string, unknown>, account: string) {
+function sendCard(args: Record<string, unknown>) {
   const title = "Send Outlook message";
   // The JSON schema counts a long subject's characters another way.
   const parsed = messageSchema.safeParse(args);
   if (!parsed.success) return { title, summary: "Invalid message; nothing will be sent." };
-  const { to, subject, body } = parsed.data;
+  const { from, to, subject, body } = parsed.data;
   return {
     title,
     summary: "Send this exact message from your connected Outlook account.",
     fields: [
-      { label: "From", value: account },
+      { label: "From", value: from },
       { label: "To", value: to.join(", ") },
       { label: "Subject", value: subject },
       { label: "Body", value: body },
@@ -101,10 +102,8 @@ function sendCard(args: Record<string, unknown>, account: string) {
 
 const sendMessage = Effect.fnUntraced(function* (
   mailbox: Mailbox,
-  { to, subject, body }: OutlookMessage,
+  { from, to, subject, body }: OutlookMessage,
 ) {
-  // Read first: another send may correct the address while this one waits.
-  const recorded = mailbox.address;
   // No answer here leaves nothing unknown: the message has not gone yet.
   const profile = yield* mailbox
     .read("/v1.0/me")
@@ -120,13 +119,11 @@ const sendMessage = Effect.fnUntraced(function* (
     return toolError(
       `Outlook did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
-  // The card showed the address Rome has, and Microsoft's sign-in may give another one.
-  if (sender !== recorded?.toLowerCase()) {
-    mailbox.correct(sender);
+  // The card showed `from`, and Graph would put its own address in its place.
+  if (sender !== from.toLowerCase())
     return toolError(
-      `Outlook sends from ${sender}, and the approval card ${recorded ? `said ${recorded}` : "did not say so"}. ${NOTHING_SENT} Rome has corrected the address. Call this tool again: it asks for a new approval, with the right sender.`,
+      `This mailbox sends from ${sender}, not ${from}. ${NOTHING_SENT} To send from it, call this tool again with that address as from: it asks for a new approval.`,
     );
-  }
   // Only the plain-text fields the card shows: no Cc, Bcc, attachments or headers.
   return answerOf(
     yield* mailbox.request("/v1.0/me/sendMail", {
@@ -146,7 +143,7 @@ const sendMessage = Effect.fnUntraced(function* (
 const send = defineTool({
   name: "send",
   description:
-    "Send one new plain-text message from this mailbox, only after the guardian approves this exact To/Subject/Body on the approval card. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every call requires a fresh approval, including scheduled and nested calls. When it cannot send, never answer by sending through another mailbox or tool.",
+    "Send one new plain-text message from this mailbox, only after the guardian approves this exact From/To/Subject/Body on the approval card. from is this mailbox's own address: mail of /v1.0/me, else its userPrincipalName. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every call requires a fresh approval, including scheduled and nested calls. When it cannot send, never answer by sending through another mailbox or tool.",
   annotations: { readOnlyHint: false },
   rome: {
     permission: {

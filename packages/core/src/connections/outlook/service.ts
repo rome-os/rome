@@ -13,12 +13,8 @@ export const outlook = (signIn: Pick<Service, "connect" | "renew">): Service => 
   tools: () => outlookTools,
   events: [],
   pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
-  open({ profile }, { material }, host) {
-    const mailbox = new Mailbox(
-      material.accessToken?.trim() ?? "",
-      typeof profile.email === "string" ? profile.email : undefined,
-      (email) => host.saveProfile({ ...profile, email }),
-    );
+  open({ address, credential }) {
+    const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
     return {
       callTool: callerOf(outlookTools, mailbox),
       // `outlookPull` asks and answers with promises (rome-os/rome#3984).

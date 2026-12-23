@@ -105,11 +105,10 @@ function run(name: string, args: Record<string, unknown>) {
       id: "outlook",
       connectionKind: "microsoft",
       act: acting(
-        oauthDescriptor("microsoft").service!.open(
-          { connectionId: "outlook", profile: {} },
+        oauthDescriptor("microsoft").service!.open({
+          address: "https://graph.microsoft.com",
           credential,
-          { saveProfile: () => {} },
-        ),
+        }),
       ),
     },
   ]

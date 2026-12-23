@@ -67,17 +67,9 @@ export class Mailbox {
   readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 
   constructor(
+    private readonly address: string,
     readonly token: string,
-    /** The address Rome has for the account, which an approval card shows as the sender. */
-    public address?: string,
-    private readonly saveAddress: (address: string) => void = () => {},
   ) {}
-
-  /** Has Rome keep the address that Outlook really sends from. */
-  correct(address: string): void {
-    this.address = address;
-    this.saveAddress(address);
-  }
 
   /** Nothing more is sent once this ran. It ends a read that waits for its
    *  answer, so no mail arrives after a disconnect. A send on its way finishes. */
@@ -121,7 +113,7 @@ export class Mailbox {
             cause: null,
           }),
         );
-      const url = new URL(`https://graph.microsoft.com${path}`);
+      const url = new URL(path, this.address);
       for (const [key, value] of Object.entries(query))
         if (value !== undefined) url.searchParams.set(key, String(value));
       const asked = exchange(
@@ -153,8 +145,9 @@ export class Mailbox {
         );
       // Text here is no answer of Graph's. A list would read it as no mail and a 404
       // as mail that is gone, and behind a failed gateway a send may have gone out.
+      // A read refused with an empty body is one: its status says it all.
       if (
-        (method === "GET" || status === 200 || status >= 500) &&
+        (((method === "GET" || status < 300) && data !== "") || status === 200 || status >= 500) &&
         (data === null || typeof data !== "object")
       )
         return yield* Effect.fail(new NoAnswer({ cause: new Error("The answer is not JSON.") }));

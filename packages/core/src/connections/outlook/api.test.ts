@@ -3,9 +3,12 @@ import { Effect } from "effect";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { Mailbox, outlookSenderAddress } from "./api.js";
 import { OUTLOOK_SUBSCRIPTION_RESOURCE } from "./subscription.js";
+import type { MailRead } from "../mail-watch.js";
+import { outlookWatch } from "./watch.js";
 import { acting } from "../test-fixtures.js";
 
 const message = {
+  from: "Guardian@Example.com",
   to: ["recipient@example.com"],
   subject: "Re: Hello 世界",
   body: "Exact body\nBcc: not-a-header@example.com",
@@ -13,11 +16,10 @@ const message = {
 /** An open mailbox, as Rome calls it. */
 const mailbox = () =>
   acting(
-    oauthDescriptor("microsoft").service!.open(
-      { connectionId: "microsoft-1", profile: { email: "Guardian@Example.com" } },
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { saveProfile: () => {} },
-    ),
+    oauthDescriptor("microsoft").service!.open({
+      address: "https://graph.microsoft.com",
+      credential: { material: { accessToken: "test-token" }, expiresAt: "never" },
+    }),
   );
 const read = (args: Record<string, unknown>) => mailbox().callTool!("read", args);
 const send = (args: Record<string, unknown>) => mailbox().callTool!("send", args);
@@ -148,29 +150,39 @@ describe("Outlook API boundary", () => {
     const fetch = rs.fn();
     rs.stubGlobal("fetch", fetch);
     for (const query of [{ $expand: "attachments" }, { "": "x", $expand: "attachments" }]) {
-      const asked = new Mailbox("token").read("/v1.0/me/messages", query);
+      const asked = new Mailbox("https://graph.microsoft.com", "token").read(
+        "/v1.0/me/messages",
+        query,
+      );
       expect(await Effect.runPromise(Effect.flip(asked))).toMatchObject({ _tag: "NotSent" });
     }
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("records the address of an account whose sign-in gave none", async () => {
-    rs.stubGlobal("fetch", async () => Response.json({ mail: "real@example.com" }));
-    const saveProfile = rs.fn();
-    const session = oauthDescriptor("microsoft").service!.open(
-      { connectionId: "microsoft-1", profile: { subject: "s" } },
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { saveProfile },
-    );
-    expect(await acting(session).callTool!("send", message)).toMatchObject({ isError: true });
-    expect(saveProfile).toHaveBeenCalledWith({ subject: "s", email: "real@example.com" });
+  it("starts a new round when Graph lost the place, also with an empty body", async () => {
+    const fetch = rs
+      .fn()
+      .mockResolvedValueOnce(new Response("", { status: 410 }))
+      .mockResolvedValue(
+        Response.json({
+          value: [],
+          "@odata.deltaLink": "https://graph.microsoft.com/v1.0/x?$deltatoken=new",
+        }),
+      );
+    rs.stubGlobal("fetch", fetch);
+    const now = Date.now();
+    const position = { link: { $deltatoken: "old" }, since: new Date(now).toISOString() };
+    const read = mailbox().watch!.read as MailRead;
+    for await (const _ of outlookWatch.changes(read, position, now));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1][0].searchParams.has("$deltatoken")).toBe(false);
   });
 
   it("refuses hidden recipients, header injection and extra fields", async () => {
     const fetch = rs.fn();
     rs.stubGlobal("fetch", fetch);
     for (const input of [
-      { ...message, from: "other@example.com" },
+      { ...message, from: undefined },
       { ...message, connectionId: "microsoft-1" },
       { ...message, cc: ["hidden@example.com"] },
       { ...message, to: ["a@example.com, hidden@example.com"] },

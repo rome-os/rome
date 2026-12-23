@@ -16,14 +16,13 @@ const schema = z
 
 /** An old call that depended on the mailbox named its connection, which only ever
  *  reaches one account, whichever of its addresses `from` gave. Without one the
- *  address decides, and Graph's own host
- *  is the only one a call may reach. */
+ *  address decides. Graph's own host is the only one a call may reach. */
 const to =
   (tool: string) =>
-  ({ connectionId, from, host: _host, ...args }: Record<string, unknown>) => ({
+  ({ connectionId, host: _host, ...args }: Record<string, unknown>) => ({
     tool,
     ...(typeof connectionId === "string" ? { connection: connectionId } : {}),
-    ...(typeof from === "string" ? { account: from } : {}),
+    ...(typeof args.from === "string" ? { account: args.from } : {}),
     args,
   });
 
@@ -36,6 +35,7 @@ export const outlookKind: OAuthKind = {
     avatarUrl: undefined,
   })),
   service: outlook,
+  address: "https://graph.microsoft.com",
   oldCalls: {
     "core:outlook_read": to("read"),
     "core:outlook_send": to("send"),
