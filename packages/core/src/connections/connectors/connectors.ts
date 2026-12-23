@@ -40,8 +40,6 @@ export interface Tool extends Pick<ServiceTool, "description" | "annotations"> {
   readonly secretArgs?: readonly string[];
   /** How long a call may take, when the service says. */
   readonly timeoutMs?: number;
-  /** Present, only an app may call it, and no agent or routine sees it. */
-  readonly appAccess?: NonNullable<ServiceTool["rome"]>["appAccess"];
 }
 
 /** An agent, a routine and an app write `service:tool` as one action name, with
@@ -197,7 +195,6 @@ export class RomeConnectors implements Connectors {
           accounts: [{ account, inputSchema }],
           ...(rome?.secretArgs ? { secretArgs: rome.secretArgs } : {}),
           ...(rome?.timeoutMs ? { timeoutMs: rome.timeoutMs } : {}),
-          ...(rome?.appAccess ? { appAccess: rome.appAccess } : {}),
         });
       }
     }
@@ -282,12 +279,18 @@ export class RomeConnectors implements Connectors {
     };
     return new NotRun({
       reason: "not_connected",
-      message: connectionRequiredError(codeOf(service, "not_connected"), {
-        kind,
-        service: account === undefined ? label : named(label, account),
-        state: "not_connected",
-        connect: this.#connects(kind),
-      }),
+      message: connectionRequiredError(
+        codeOf(service, "not_connected"),
+        {
+          kind,
+          service: account === undefined ? label : named(label, account),
+          state: "not_connected",
+          connect: this.#connects(kind),
+        },
+        account === undefined
+          ? undefined
+          : "If the account is connected under a new name, choose it again in what names it, such as a saved routine.",
+      ),
     });
   }
 
@@ -383,7 +386,9 @@ function refusal(
 ): NotRun {
   return new NotRun({
     reason,
-    message: [why, tool.rome?.approval?.untouched].filter(Boolean).join(" "),
+    message: [/[.!?]$/.test(why) ? why : `${why}.`, tool.rome?.approval?.untouched]
+      .filter(Boolean)
+      .join(" "),
     ...(card ? { card } : {}),
   });
 }
