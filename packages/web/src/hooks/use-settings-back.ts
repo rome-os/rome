@@ -1,27 +1,43 @@
-import { createContext, type RefObject, useContext, useEffect, useRef } from "react";
+import {
+  createContext,
+  type Dispatch,
+  type SetStateAction,
+  useContext,
+  useLayoutEffect,
+  useRef,
+} from "react";
+
+/** One way back out of a view drilled into in Settings. */
+export interface SettingsBackStep {
+  /** The name of the view it returns to. */
+  label: string;
+  go: () => void;
+}
 
 /**
- * The back steps registered by the views drilled into in Settings, empty at a
- * section's top. Escape calls the last one.
+ * Registers the back steps of the views drilled into in Settings. There are none
+ * at a section's top.
  */
-export const SettingsBackContext = createContext<RefObject<(() => void)[]> | null>(null);
+export const SettingsBackContext = createContext<Dispatch<
+  SetStateAction<SettingsBackStep[]>
+> | null>(null);
 
 /**
- * While the caller is mounted inside Settings, Escape calls `back` instead of
+ * While the caller is mounted inside Settings, Settings shows a back button named
+ * `label` in place of the section's title, and Escape goes back instead of
  * closing Settings, wherever focus is. Outside Settings it does nothing. When
  * several callers are mounted, the latest to register wins, and unmounting one
  * leaves the others registered.
  */
-export function useSettingsBack(back: () => void): void {
-  const steps = useContext(SettingsBackContext);
+export function useSettingsBack(label: string, back: () => void): void {
+  const setSteps = useContext(SettingsBackContext);
   const latest = useRef(back);
   latest.current = back;
-  useEffect(() => {
-    if (!steps) return;
-    const step = () => latest.current();
-    steps.current.push(step);
-    return () => {
-      steps.current = steps.current.filter((entry) => entry !== step);
-    };
-  }, [steps]);
+  // Before paint, so the section's title never flashes above a drilled-in view.
+  useLayoutEffect(() => {
+    if (!setSteps) return;
+    const step = { label, go: () => latest.current() };
+    setSteps((steps) => [...steps, step]);
+    return () => setSteps((steps) => steps.filter((entry) => entry !== step));
+  }, [setSteps, label]);
 }

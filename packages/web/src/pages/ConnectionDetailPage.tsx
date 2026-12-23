@@ -54,7 +54,7 @@ export default function ConnectionDetailPage() {
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
-  useSettingsBack(backToList);
+  useSettingsBack("Connections", backToList);
 
   const refresh = () => {
     void connectionsQuery.refetch();

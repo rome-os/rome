@@ -1,9 +1,8 @@
 import { NodeDeviceActivity } from "@rome-os/node-ui";
 import { Page } from "@rome-os/ui/page";
-import { ArrowLeft } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { deviceHref, nodeConsoleUrl, useDevicesQuery } from "@/components/devices-section";
 import { useDeviceManage } from "@/hooks/use-device-manage";
 import { useSettingsBack } from "@/hooks/use-settings-back";
@@ -24,7 +23,7 @@ export default function DeviceActivityPage() {
   const manage = useDeviceManage(
     useCallback(() => navigate(deviceHref(null), { replace: true }), [navigate]),
   );
-  useSettingsBack(() => navigate(deviceHref(null)));
+  useSettingsBack(t("devices.title"), () => navigate(deviceHref(null)));
   const devices = query.data?.devices ?? [];
   const device = devices.find((item) => item.id.toLowerCase() === deviceId.toLowerCase()) ?? {
     id: deviceId,
@@ -46,15 +45,6 @@ export default function DeviceActivityPage() {
         selected={Number.isSafeInteger(command) && command > 0 ? command : null}
         onSelect={(id) =>
           setParams(id === null ? {} : { command: String(id) }, { replace: params.has("command") })
-        }
-        nav={
-          <Link
-            to={deviceHref(null)}
-            className="inline-flex items-center gap-2 text-ui text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            {t("devices.title")}
-          </Link>
         }
       />
     </Page>
