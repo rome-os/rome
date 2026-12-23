@@ -1,4 +1,4 @@
-// The raw HTTP call a service's tool may take, and how an Actor sends it.
+// The raw HTTP call a service's tool may take, and how it is sent.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { subscribe } from "node:diagnostics_channel";
@@ -150,15 +150,6 @@ export function exchange(
   });
 }
 
-/** {@link exchange} for a caller outside Effect. */
-export async function sendHttpCall(
-  url: URL,
-  call: HttpCall,
-  options: SendOptions,
-): Promise<HttpResponse> {
-  return answerTo(requestOf(url, call, options), options);
-}
-
 function requestOf(target: URL, call: HttpCall, { defaults, fixed }: SendOptions) {
   const url = new URL(target);
   for (const [name, value] of Object.entries(call.query ?? {})) {
@@ -187,7 +178,7 @@ function requestOf(target: URL, call: HttpCall, { defaults, fixed }: SendOptions
 async function answerTo(
   { url, ...request }: ReturnType<typeof requestOf>,
   { timeoutMs, redirect }: SendOptions,
-  interrupted?: AbortSignal,
+  interrupted: AbortSignal,
 ): Promise<HttpResponse> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const reads = request.method === "GET" || request.method === "HEAD";
@@ -196,7 +187,7 @@ async function answerTo(
     redirect,
     // An interrupt, such as a renewed credential, ends a read. Any other call may
     // be a write, so once sent it finishes.
-    signal: reads && interrupted ? AbortSignal.any([interrupted, timeout]) : timeout,
+    signal: reads ? AbortSignal.any([interrupted, timeout]) : timeout,
   });
   const text = await response.text();
   let data: unknown = text;

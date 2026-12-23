@@ -139,9 +139,15 @@ export function makeOAuthProviderSetup(
       body: [`Finishing the connection to ${label}…`],
       progress: true,
     });
+    const { complete } = oauthKindOf(provider);
     const { credential, profile } = yield* ctx.step(
       "oauth-redeem",
-      promised(() => deps.redeem(handoff, state)),
+      Effect.gen(function* () {
+        const redeemed = yield* promised(() => deps.redeem(handoff, state));
+        if (!complete) return redeemed;
+        const token = redeemed.credential.material.accessToken ?? "";
+        return { ...redeemed, profile: yield* complete(redeemed.profile ?? {}, token) };
+      }),
     );
 
     return {
@@ -156,8 +162,8 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. Each uses a Core-only Actor;
- * GitHub also keeps grant-state-driven token-file and shell custody.
+ * Build one Rome Cloud-OAuth grant. GitHub also keeps grant-state-driven
+ * token-file and shell custody.
  *
  * `setupDeps` lets the setup reach the DB, from index.ts at boot.
  */
@@ -168,13 +174,14 @@ export function makeOAuthProviderDescriptor(
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
   const kind = oauthKindOf(provider);
-  const { grant, profile, oldCalls } = kind;
+  const { grant, profile, accountText, oldCalls } = kind;
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
     label: OAUTH_PROVIDER_DESCRIPTORS[provider].label,
     grant,
     reviveProfile: profile.revive,
+    ...(accountText ? { accountText } : {}),
     // The provider's own id for the signed-in identity: the user, or for
     // Shopify the store.
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
@@ -184,15 +191,11 @@ export function makeOAuthProviderDescriptor(
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
-    ...(kind.service
-      ? {
-          service: kind.service({
-            connect: setup,
-            renew: ({ credential }) => renew(credential),
-          }),
-          address: kind.address,
-          capabilities: {},
-        }
-      : { auth: { setup, renew }, capabilities: { actor: kind.actor } }),
+    service: kind.service({
+      connect: setup,
+      renew: ({ credential }) => renew(credential),
+    }),
+    address: kind.address,
+    capabilities: {},
   };
 }

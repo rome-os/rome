@@ -12,12 +12,12 @@ Rome Cloud brokers the connection through Rome's Microsoft app with
 `offline_access`, `User.Read`, `Mail.Read` and `Mail.Send`. Sign-in with
 Microsoft stays identity-only.
 
-Core keeps the Microsoft credential inside its connection Actor, not a shared
+Core keeps the Microsoft credential inside the open account, not a shared
 token file. It allows only Graph GETs of the profile, messages and mail folders,
 without attachments or MIME. Its separate send action requires guardian approval
 for every exact message and uses the existing card, which shows From, To,
-Subject and Body. The Actor checks that `/v1.0/me` still names the approved From
-before it calls `sendMail`.
+Subject and Body. The send checks that `/v1.0/me` still names the address the card
+showed before it calls `sendMail`.
 
 A send is always a new message. Graph's reply endpoints choose recipients from
 the original message (`replyTo` or sender), and `createReply` needs

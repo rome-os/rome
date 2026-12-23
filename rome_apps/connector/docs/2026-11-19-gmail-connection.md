@@ -4,12 +4,12 @@ Gmail runs only on Rome's own connection, held by core: its Settings card is
 named Gmail, while the connection kind stays `google`. Composio's Gmail toolkit
 is removed, so there is no fallback mailbox, and no Gmail drafts, labels,
 attachments, Composio tools or Composio event triggers. A grant without Gmail
-read permission answers `gmail_not_connected`, and a broken grant
-`gmail_connection_broken`; neither switches accounts. New inbox mail reaches
+read permission, or a broken one, answers `connection_required` with what to do;
+neither switches accounts. New inbox mail reaches
 the bus as `provider:event:google.gmail_new_message`, which core publishes
 ([mail watch](../../../docs/architecture/mail-watch.md)).
 
-Core keeps the Google credential inside its connection Actor, not a shared token
+Core keeps the Google credential inside the open account, not a shared token
 file. It allows only profile, message, thread and history reads. Its separate send action
 requires guardian approval for every exact message and uses the existing card.
 The card shows From, To, Subject, and Body. Raw MIME, hidden recipients, uploads,

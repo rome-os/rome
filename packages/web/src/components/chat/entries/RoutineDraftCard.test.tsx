@@ -195,6 +195,21 @@ describe("RoutineDraftCard", () => {
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
   });
 
+  it("shows the account a service's tool runs on, and creates the routine with it", async () => {
+    const user = userEvent.setup();
+    const draft = { ...scheduleDraft, actionName: "shopify:call", account: "a.myshopify.com" };
+    render(<RoutineDraftCard draft={draft} routineKey="chat-routine:k2" />);
+
+    await user.click(await screen.findByRole("button", { name: "Details" }));
+    expect(screen.getByText("a.myshopify.com")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /turn it on/i }));
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ actionName: "shopify:call", account: "a.myshopify.com" }),
+      ),
+    );
+  });
+
   it("surfaces the server error and keeps the action when creation fails", async () => {
     const user = userEvent.setup();
     mockCreate.mockResolvedValue({ ok: false, status: 400, error: "Routine name already taken" });

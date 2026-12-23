@@ -204,8 +204,6 @@ export type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runti
 export interface OperationCall {
   operation: string;
   input?: unknown;
-  /** Stable caller request id for an app-exposed write operation. */
-  requestId?: string;
 }
 export type OperationResult = unknown;
 
@@ -213,7 +211,6 @@ export interface OperationDescriptor {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  validateInput?(input: unknown): boolean;
   outputSchema?: Record<string, unknown>;
   /**
    * Opts this operation into the restricted App SDK broker. An absent value
@@ -221,24 +218,11 @@ export interface OperationDescriptor {
    */
   appAccess?: {
     sideEffects: "read-only" | "write";
-    requiredScopes?: string[];
-    requiredScopeGroups?: string[][];
-    /** Safe fields that describe a call. No longer shown to anyone; kept until
-     * the descriptors that declare it drop it. */
-    approvalPreview?: {
-      summary: string;
-      fields?: readonly {
-        label: string;
-        /** RFC 6901 JSON Pointer into the operation input. */
-        inputPointer: string;
-      }[];
-    };
   };
 }
 
 /** Caller-facing Act handle. Outbound-only and synchronous. */
 export interface Act {
-  operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
   /** Runs one of the tools its service names (service.ts). */
   readonly callTool?: (
@@ -511,13 +495,9 @@ export type LiveTalker = Omit<Talker, "run">;
 
 /** Builder-side Act implementation of a kind that has no `service` yet. */
 export interface Actor {
-  /** The operations `invoke` runs. */
-  operations?(): readonly OperationDescriptor[];
   /** Fails with `CredentialRejected` when the platform refuses the credential.
    *  An interrupt ends the wait, and a request already sent may still finish. */
   invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
-  readonly pull?: Puller;
-  readonly watch?: MailWatcher;
   /** Ends the calls that must not outlive this credential epoch. Run once,
    *  when the epoch is torn down. Stateless actors may omit it. */
   readonly close?: Effect.Effect<void>;
@@ -575,9 +555,6 @@ interface KindDeclaration {
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;
-  appAccessGuidance?(
-    profile?: ProfileRecord,
-  ): import("@rome/api-types/app-connection-access").AppAccessProviderGuidance;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
    *  function. Fail-closed — a record that no longer matches the schema throws
@@ -647,11 +624,6 @@ interface KindDeclaration {
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
   severalAccounts?: boolean;
-  /** True when agents act on the platform with this kind's grant alone,
-   *  through the connector's proxy, though the kind has no actor: `act` is
-   *  then unlocked while every grant is authorized (connections/acts-with-grant.ts).
-   *  Absent means they do not. */
-  actsWithGrant?: boolean;
   /** The platform's own id for the account a grant's profile names (a bot id,
    *  an app id, an inbox address), or null when the profile names none. It reads
    *  the one field rather than parsing the strict profile schema, so a stored
@@ -687,6 +659,10 @@ interface KindDeclaration {
    *  kind was assumed, each with the call it is now. Routines saved under them
    *  are rewritten at boot (connectors/old-calls.ts). */
   oldCalls?: OldCalls;
+  /** The account as a call names it, for a service whose shown names can repeat,
+   *  such as two bots of one name. Unique within the service. Absent, it is the
+   *  name the profile shows. */
+  accountText?(record: ProfileRecord): string | undefined;
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;
@@ -717,15 +693,6 @@ interface KindDeclaration {
       promptContext?: boolean;
     };
     actor: {
-      /** Static discovery contract for App SDK operations. Required when any
-       * operation opts into `appAccess`. */
-      operations?: readonly OperationDescriptor[];
-      /** Present when the actor has a `pull`, so an account of the kind is
-       *  known to be a source also while it is broken and has no actor. */
-      pulls?: {
-        /** Whether a grant with these scopes lets it list and read. */
-        granted(scopes: readonly unknown[]): boolean;
-      };
       build(cred: Credential, kit: RuntimeKit): Actor;
     };
   }>;

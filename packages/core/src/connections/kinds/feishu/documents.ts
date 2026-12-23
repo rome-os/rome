@@ -1,26 +1,7 @@
 import { z } from "zod";
 import { Effect } from "effect";
-import type { ProfileRecord } from "../../types.js";
 import { documentId, failed, operation, token, type RequestData } from "./operation.js";
-export const FEISHU_DOCUMENT_READ = "feishu.document.read";
 const MAX_CONTENT_BYTES = 128 * 1024;
-/** Only public profile fields may become provider-console links. */
-export function feishuAppAccessGuidance(profile?: ProfileRecord) {
-  const appId =
-    typeof profile?.appId === "string" && /^cli_[a-zA-Z0-9]+$/.test(profile.appId)
-      ? profile.appId
-      : null;
-  const origin =
-    profile?.domain === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn";
-  const consoleUrl = `${origin}/app${appId ? `/${encodeURIComponent(appId)}` : ""}`;
-  return {
-    consoleUrl,
-    scopesUrl: appId ? `${consoleUrl}/auth` : consoleUrl,
-    docsUrl: `${origin}/document/server-docs/application-scope/introduction`,
-    scopeCheckOperation: "feishu.scopes.list",
-  };
-}
-
 const docs = "/open-apis/docx/v1/documents";
 const revisionId = z.int().positive();
 const revision = z.object({ document_revision_id: revisionId });
@@ -37,20 +18,27 @@ function paragraphs(content: string) {
 
 const append = Effect.fnUntraced(function* (
   request: RequestData,
-  url: string,
+  documentId: string,
   children: ReturnType<typeof paragraphs>,
-  revisionId?: number,
+  revisionId: number | undefined,
+  next: string,
 ) {
   // Feishu accepts at most 50 children in one insertion.
   for (let offset = 0; offset < children.length; offset += 50) {
     const result = yield* request(
       {
         method: "POST",
-        url,
+        url: `${docs}/${documentId}/blocks/${documentId}/children`,
         data: { children: children.slice(offset, offset + 50), index: -1 },
         params: { document_revision_id: revisionId },
       },
       revision,
+      {
+        did: () => ({
+          done: `${Math.min(offset + 50, children.length)} of ${children.length} paragraphs were added to the end of document ${documentId}.`,
+          next,
+        }),
+      },
     );
     revisionId = result.document_revision_id;
   }
@@ -92,31 +80,30 @@ const countChildren = Effect.fnUntraced(function* (
 export const documentOperations = [
   operation(
     "document.read",
-    "Read the plain text of one Docx document accessible to the connected bot.",
+    "Read the plain text of one Feishu document (Docx) that is shared with the connected app.",
     z.strictObject({ documentId }),
     function* ({ documentId }, request) {
       const { content } = yield* request(
         { method: "GET", url: `${docs}/${documentId}/raw_content` },
         z.object({ content: z.string() }),
+        { documentRead: true },
       );
       if (Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES)
         return yield* failed("provider_response_too_large");
       return { documentId, content, format: "plain_text", complete: true };
     },
-    {
-      approvalPreview: {
-        summary: "Read Feishu document",
-        fields: [{ label: "Document ID", inputPointer: "/documentId" }],
-      },
-    },
   ),
   operation(
     "document.create",
-    "Create a Docx document with optional plain-text paragraphs.",
+    "Create a Feishu document (Docx), empty or with plain text, one paragraph for each line, at most 100. Lines past that share the last paragraph. The app owns the document, so nobody else sees it until it is shared with them.",
     z.strictObject({
       title: z.string().min(1).max(200),
       content: content.optional(),
-      folderToken: token.optional(),
+      folderToken: token
+        .optional()
+        .describe(
+          "The part of a folder's link after /drive/folder/. Only a folder that the app itself created works. The app's own root when absent.",
+        ),
     }),
     function* ({ title, content, folderToken }, request) {
       const blocks = paragraphs(content ?? "");
@@ -129,33 +116,32 @@ export const documentOperations = [
             revision_id: z.number().optional(),
           }),
         }),
+        {
+          did: ({ document }) => ({
+            done: `Document ${document.document_id} was created.`,
+            next: "It is still empty. Do not create it again: add its text with document.update.",
+          }),
+        },
       );
       const id = document.document_id;
       const revisionId = blocks.length
         ? yield* append(
             request,
-            `${docs}/${id}/blocks/${id}/children`,
+            id,
             blocks,
             document.revision_id,
+            "Do not create it again: add the rest with document.update.",
           )
         : document.revision_id;
       return { documentId: id, title: document.title, revisionId, blockCount: blocks.length };
     },
     {
       sideEffects: "write",
-      approvalPreview: {
-        summary: "Create Feishu document",
-        fields: [
-          { label: "Title", inputPointer: "/title" },
-          { label: "Content", inputPointer: "/content" },
-          { label: "Folder token", inputPointer: "/folderToken" },
-        ],
-      },
     },
   ),
   operation(
     "document.update",
-    "Append or replace plain-text paragraphs in a Docx document.",
+    "Add plain text to the end of a Feishu document (Docx), or replace all it holds, one paragraph for each line, at most 100. Lines past that share the last paragraph.",
     z.strictObject({ documentId, mode: z.enum(["append", "overwrite"]), content: content.min(1) }),
     function* ({ documentId, mode, content }, request) {
       const blocks = paragraphs(content);
@@ -170,7 +156,15 @@ export const documentOperations = [
         currentRevision = document.revision_id;
         existingChildCount = yield* countChildren(request, url, currentRevision);
       }
-      currentRevision = yield* append(request, url, blocks, currentRevision);
+      currentRevision = yield* append(
+        request,
+        documentId,
+        blocks,
+        currentRevision,
+        existingChildCount === 0
+          ? "Do not add those again."
+          : "The old text is still there. Overwriting again with the whole new text removes it and what was added.",
+      );
       // Keep the original prefix until every replacement block is present at the pinned revision.
       if (existingChildCount > 0) {
         const result = yield* request(
@@ -188,14 +182,6 @@ export const documentOperations = [
     },
     {
       sideEffects: "write",
-      approvalPreview: {
-        summary: "Update Feishu document",
-        fields: [
-          { label: "Document ID", inputPointer: "/documentId" },
-          { label: "Mode", inputPointer: "/mode" },
-          { label: "Content", inputPointer: "/content" },
-        ],
-      },
     },
   ),
 ];

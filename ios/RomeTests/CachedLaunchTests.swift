@@ -368,6 +368,23 @@ extension LastInstanceDefaults {
             }
         }
 
+        /// So does a share that launched the app: the list of chats waits for
+        /// the shell, and its files with it.
+        @Test func aShareThatLaunchedTheAppIsKeptForTheShell() async throws {
+            let inbox = ShareInbox(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+            try inbox.finish(.init(text: "https://example.com", missed: false))
+            await clean {
+                LaunchProtocol.state.offline = true
+                let (app, _) = model(session: fresh)
+                await app.openFromWidget(.share, inbox: inbox)
+                await app.launch(skipSnapshot: true)
+                #expect(await eventually { app.widgetRequest != nil })
+                #expect(app.takeWidgetLink(for: "b") == .share)
+                #expect(app.takeShare()?.text == "https://example.com")
+                #expect(app.takeShare() == nil)
+            }
+        }
+
         /// On a stopped page, a widget tap opens its app's instance, then the
         /// app, as a push tap opens its chat. Fails before the fix: the link
         /// only waited, and nothing showed.

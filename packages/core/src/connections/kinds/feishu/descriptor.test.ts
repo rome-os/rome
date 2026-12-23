@@ -6,6 +6,7 @@
 //   3. inbound/outbound messages map through the Connection's talker.
 
 import { afterEach, describe, expect, it } from "@rstest/core";
+import { Effect } from "effect";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { settled } from "../../actor/talker.js";
@@ -23,7 +24,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault } from "../../types.js";
+import type { Connection, ProfileRecord, StreamFault } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
@@ -160,59 +161,78 @@ describe("isFeishuAuthError", () => {
   });
 });
 
+describe("where the tools reach an app", () => {
+  it.each([
+    { stored: "lark", kept: "lark", reached: "https://open.larksuite.com" },
+    { stored: "feishu", kept: "feishu", reached: "https://open.feishu.cn" },
+    // A connection from before the profile, or the credential, named the domain.
+    { stored: undefined, kept: "lark", reached: "https://open.larksuite.com" },
+    { stored: "lark", kept: undefined, reached: "https://open.larksuite.com" },
+    { stored: undefined, kept: undefined, reached: "https://open.feishu.cn" },
+  ])("profile $stored, credential $kept: $reached", ({ stored, kept, reached }) => {
+    const asked: string[] = [];
+    const { service, address } = createFeishuDescriptor({
+      chatSettings: {} as never,
+      listAgents: () => [],
+      requestAs: (to) => {
+        asked.push(to);
+        return () => Effect.never;
+      },
+    });
+    service!.open({
+      address: (address as (profile: ProfileRecord) => string)({ domain: stored }),
+      credential: {
+        material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
+        expiresAt: "never",
+      },
+    });
+    expect(asked).toEqual([reached]);
+  });
+});
+
 describe("feishu descriptor shape", () => {
   it("declares one `app` grant and a talker needing it", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
+    const tools = desc.service!.tools();
     expect(desc.connectionKind).toBe("feishu");
     expect(desc.grant).toBe("app");
-    expect(desc.capabilities.actor?.operations?.map((op) => op.name)).toEqual([
-      "feishu.scopes.list",
-      "feishu.document.read",
-      "feishu.document.create",
-      "feishu.document.update",
-      "feishu.drive.inspect",
-      "feishu.wiki.spaces",
-      "feishu.wiki.node.get",
-      "feishu.wiki.nodes.list",
-      "feishu.base.get",
-      "feishu.base.tables.list",
-      "feishu.base.fields.list",
-      "feishu.base.records.list",
-      "feishu.sheets.info",
-      "feishu.sheets.cells.read",
-      "feishu.calendar.events.list",
-      "feishu.calendar.event.get",
-      "feishu.calendar.events.search",
-      "feishu.calendar.event.create",
-      "feishu.im.messages.list",
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "scopes.list",
+      "document.read",
+      "document.create",
+      "document.update",
+      "drive.inspect",
+      "wiki.spaces",
+      "wiki.node.get",
+      "wiki.nodes.list",
+      "base.get",
+      "base.tables.list",
+      "base.fields.list",
+      "base.records.list",
+      "sheets.info",
+      "sheets.cells.read",
+      "calendar.events.list",
+      "calendar.event.get",
+      "calendar.events.search",
+      "calendar.event.create",
+      "im.messages.list",
     ]);
-    const actor = desc.capabilities.actor!;
-    expect(actor.build(validCred(), {} as never).operations!()).toBe(actor.operations);
     expect(
-      actor.operations?.filter((op) => op.appAccess?.sideEffects === "write").map((op) => op.name),
-    ).toEqual(["feishu.document.create", "feishu.document.update", "feishu.calendar.event.create"]);
-    const docCreate = actor.operations?.find((op) => op.name === "feishu.document.create");
-    const docUpdate = actor.operations?.find((op) => op.name === "feishu.document.update");
-    expect(docCreate?.appAccess?.approvalPreview?.fields).toContainEqual({
-      label: "Content",
-      inputPointer: "/content",
-    });
-    expect(docUpdate?.appAccess?.approvalPreview?.fields).toContainEqual({
-      label: "Content",
-      inputPointer: "/content",
-    });
-    for (const op of actor.operations ?? []) {
-      expect(op.appAccess?.approvalPreview?.summary).toBeTruthy();
-      const properties = Object.keys(
-        (op.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
-      ).filter((key) => key !== "pageSize" && key !== "pageToken" && key !== "sortOrder");
-      const pointers = new Set(
-        (op.appAccess?.approvalPreview?.fields ?? []).map((field) => field.inputPointer),
-      );
-      for (const key of properties) {
-        expect(pointers.has(`/${key}`)).toBe(true);
-      }
-    }
+      tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name),
+    ).toEqual(["document.create", "document.update", "calendar.event.create"]);
+  });
+
+  it("names an app without a known name by its id", () => {
+    const { accountText } = makeDescriptor(new FakeLarkChannel());
+    expect(accountText?.({ appId: "cli_a", domain: "feishu" })).toBe("cli_a");
+  });
+
+  it("describes its tools without another tool's name, which an app writes in another way", () => {
+    const tools = makeDescriptor(new FakeLarkChannel()).service!.tools();
+    const said = tools.map(({ description, inputSchema }) =>
+      JSON.stringify([description, inputSchema]),
+    );
+    for (const { name } of tools) expect(said.join()).not.toContain(name);
   });
 
   it("requests permission to add and remove processing reactions", () => {

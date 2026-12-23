@@ -35,7 +35,7 @@ describe("validateActionArgs", () => {
     const schema = emittedSchema(z.object({ agentName: z.string() }));
 
     expect(validateActionArgs("summon", { agentName: "main", extra: 1 }, schema)).toMatch(
-      /additional properties/,
+      /must NOT have the property "extra"/,
     );
   });
 

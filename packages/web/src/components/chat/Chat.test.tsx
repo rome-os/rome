@@ -32,6 +32,7 @@ import {
   type ToolTasksHost,
 } from "@/pages/free/tool-tasks";
 import { ThemeProvider } from "@/hooks/use-theme";
+import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
 import { Chat } from "./Chat";
 import { cacheChatMessages } from "./chat-message-cache";
 import enChat from "@/i18n/locales/en/chat.json";
@@ -59,7 +60,7 @@ import {
   pinSession,
   postSessionTurn,
   renameSession,
-  updateChatSettings,
+  updateSessionModel,
 } from "@/lib/chat-api";
 
 let agentRoleLabel = enChat.roles.agent;
@@ -592,12 +593,12 @@ rs.mock("@/lib/chat-api", () => {
     deleteSession: rs.fn(),
     renameSession: rs.fn().mockResolvedValue(undefined),
     getChatSettings: rs.fn().mockResolvedValue({ name: "Calendar", workingFolders: [] }),
-    updateChatSettings: rs.fn().mockResolvedValue({ name: "Trip plans", workingFolders: [] }),
     listChatLocations: rs.fn().mockResolvedValue({
       projects: { rootPath: "/projects", defaultPath: "/projects/default", projects: [] },
       devices: [],
     }),
     pinSession: rs.fn().mockResolvedValue(undefined),
+    updateSessionModel: rs.fn(chatApiModule.updateSessionModel),
     interruptTurn: rs.fn(),
     listSessionMessages,
     // A server with no reply chains to open, unless a test says otherwise.
@@ -932,13 +933,16 @@ describe("Chat read marking", () => {
     await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("channel-1"));
     const reads = () => rs.mocked(listSessionMessages).mock.calls.length;
     const marks = () => rs.mocked(markSessionRead).mock.calls.length;
-    const before = { reads: reads(), marks: marks() };
+    const models = refreshModels.mock.calls.length;
+    const before = { reads: reads(), marks: marks(), models };
     // Nothing new was said: it reads, and sends no read.
     await act(async () => {
       rs.advanceTimersByTime(15_000);
     });
     await waitFor(() => expect(reads()).toBe(before.reads + 1));
     expect(marks()).toBe(before.marks);
+    // Its model too: anyone on the team may have changed it.
+    expect(refreshModels).toHaveBeenCalledTimes(before.models + 1);
     // Someone said something on the platform: it is read.
     rs.mocked(listSessionMessages).mockResolvedValue([
       first,
@@ -3731,7 +3735,6 @@ describe("Chat Concierge empty state", () => {
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "recentChats.topicSettings",
       "recentChats.pin",
       "share.title",
       "navbar.archive",
@@ -3739,7 +3742,7 @@ describe("Chat Concierge empty state", () => {
     ]);
   });
 
-  it("opens a chat on a connection as a topic chat, read only, with only Settings and Pin", async () => {
+  it("opens a chat on a connection as a topic chat, read only, with only Pin", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "plans",
@@ -3771,7 +3774,6 @@ describe("Chat Concierge empty state", () => {
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "recentChats.topicSettings",
       "recentChats.pin",
     ]);
   });
@@ -3795,14 +3797,13 @@ describe("Chat Concierge empty state", () => {
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "recentChats.topicSettings",
     ]);
     expect(document.querySelector("[data-connection-chat-note]")?.textContent).toBe(
       "connectionChat.readOnlyUnreachable",
     );
   });
 
-  it("offers Settings and Share chat but no Archive or Delete for the main chat, and all of them for a topic chat", async () => {
+  it("offers Share chat but no Archive or Delete for the main chat, and all of them for a topic chat", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Concierge",
@@ -3813,10 +3814,9 @@ describe("Chat Concierge empty state", () => {
       <Chat sessionId="concierge" variant="concierge" conciergeMainChatId="concierge" />,
     );
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    // The main chat has its Settings and is shared: no Rename, Archive or Delete.
+    // The main chat is only shared: no Rename, Archive or Delete.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "recentChats.topicSettings",
       "share.title",
     ]);
     await user.keyboard("{Escape}");
@@ -3853,30 +3853,88 @@ describe("Chat Concierge empty state", () => {
     );
   });
 
-  it("edits a topic chat's name in its Settings from the header's ⋯ menu", async () => {
+  it("names a Concierge chat's model in its quick bar alone, off the default too", async () => {
     const user = userEvent.setup();
-    mockUseSessionIdentity.mockReturnValue({
+    const identity = {
       sessionName: "Calendar",
       pinnedAgentMention: null,
       archivedAt: null,
-    });
-    renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
-    await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "recentChats.topicSettings" }));
-    const field = await screen.findByRole("textbox", { name: "chatSettings.name" });
-    await waitFor(() => expect((field as HTMLInputElement).value).toBe("Calendar"));
-    // The name takes the focus once the settings arrive.
-    await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(screen.getByText("chatSettings.noFolders")).toBeTruthy();
-    await user.clear(field);
-    await user.type(field, "Trip plans{Enter}");
-    await waitFor(() =>
-      // Only the name changed, so only the name goes.
-      expect(rs.mocked(updateChatSettings)).toHaveBeenCalledWith("topic-1", {
-        name: "Trip plans",
-      }),
+      nextModel: "claude-opus-5-5[1m]",
+      pinnedModel: { by: "kept", providerId: "openai", selection: null, model: null },
+    };
+    const dot = () => document.querySelector("[data-quick-model-dot]");
+    const caption = () => document.querySelector("[data-chat-header-menu-caption]");
+    mockUseSessionIdentity.mockReturnValue(identity);
+    const topic = renderChat(
+      <Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />,
     );
-    expect(rs.mocked(renameSession)).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "navbar.more" }));
+    expect(dot()).toBeTruthy();
+    expect(caption()).toBeNull();
+    expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
+    topic.unmount();
+
+    // A fork's bar has no model entry, so the last row keeps the way back.
+    mockUseSessionIdentity.mockReturnValue({ ...identity, isForkChat: true });
+    const fork = renderChat(
+      <Chat sessionId="fork-1" variant="concierge" conciergeMainChatId="concierge" />,
+    );
+    expect(await screen.findByTestId("pinned-model-hint")).toBeTruthy();
+    expect(dot()).toBeNull();
+    fork.unmount();
+
+    // A platform thread has its channel's chat as its parent, and is no fork.
+    mockUseSessionIdentity.mockReturnValue({ ...identity, isForkChat: true });
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    await waitFor(() => expect(dot()).toBeTruthy());
+    expect(document.querySelector("[data-quick-tasks-dot]")).toBeNull();
+  });
+
+  it("says a failed pick in a chat on a connection, and shows where it is kept again", async () => {
+    const user = userEvent.setup();
+    // Rome chose a ChatGPT model, and the chat is held on Claude: it runs none of the rows.
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "plans",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      largeModelSelection: LARGE_MODEL_OPTIONS.find((option) => option.id.startsWith("openai/"))!
+        .id,
+      pinnedModel: { by: "kept", providerId: "anthropic", selection: null, model: null },
+      refreshModels,
+    });
+    let fail!: () => void;
+    rs.mocked(updateSessionModel).mockReturnValueOnce(
+      new Promise((_, reject) => (fail = () => reject(new Error("offline")))),
+    );
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    const dot = () => document.querySelector("[data-quick-model-dot]");
+    await user.click(await screen.findByText("pinnedHint.kept"));
+    const auto = await screen.findByRole("option", { name: /modelSelector.options.auto/ });
+    expect(document.querySelector("[role=option] .lucide-check")).toBeNull();
+    // Opened, the picker reads the chat's model again: another tab may have changed it.
+    expect(refreshModels).toHaveBeenCalledTimes(1);
+    await user.click(auto);
+    expect(updateSessionModel).toHaveBeenCalledWith("channel-1", "auto");
+    await waitFor(() => expect(dot()).toBeNull());
+    await act(async () => fail());
+    expect(screen.getByText("pinnedHint.kept")).toBeTruthy();
+    expect(dot()).toBeTruthy();
+    expect(toast.error).toHaveBeenCalledWith("modelSelector.saveFailed");
+    expect(refreshModels).toHaveBeenCalledTimes(2);
   });
 
   it("pins and unpins a topic chat from the header's ⋯ menu, and offers no pin in the main chat", async () => {

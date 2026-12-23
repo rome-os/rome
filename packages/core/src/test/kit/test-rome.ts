@@ -98,7 +98,7 @@ export interface TestRomeOptions {
     onApprovalCreated?: (event: ApprovalCreatedEvent) => Promise<void> | void;
     clock?: Clock;
     actionSubprocessRunner?: ActionSubprocessRunner;
-    findAction?: (name: string) => Promise<Action | undefined>;
+    findAction?: (name: string, account?: string) => Promise<Action | undefined>;
   };
 }
 

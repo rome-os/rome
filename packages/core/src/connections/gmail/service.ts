@@ -1,0 +1,26 @@
+import { callerOf } from "../built-in-tool.js";
+import type { Service } from "../service.js";
+import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
+import { gmailPull } from "./pull.js";
+import { gmailTools } from "./tools.js";
+import { startGmailWatch } from "./watch.js";
+
+/** The token stays in Core: no app gets it, so no mail goes out unapproved. */
+export const gmail = (signIn: Pick<Service, "connect" | "renew">): Service => ({
+  ...signIn,
+  tools: () => gmailTools,
+  events: [],
+  pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
+  open({ address, credential }) {
+    const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
+    return {
+      callTool: callerOf(gmailTools, mailbox),
+      pull: gmailPull(mailbox),
+      watch: {
+        start: (ask) => startGmailWatch(mailbox, ask),
+        read: (path, query) => mailbox.read(path, query),
+      },
+      close: mailbox.close,
+    };
+  },
+});

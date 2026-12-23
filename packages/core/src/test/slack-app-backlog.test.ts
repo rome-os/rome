@@ -13,6 +13,7 @@
 // past its capacity while a turn is slow, as it does for every kind, so an
 // agent reads the chat to catch up rather than assume it saw every message.
 
+import { slackReadGates } from "../connections/kinds/slack-app/read-gate.js";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import type { Account, Channel, SaidInboundEvent } from "@rome-os/app-runtime";
 import { chatsWiring } from "../chats-wiring.js";
@@ -106,7 +107,9 @@ describe("a Slack app backlog, end to end", () => {
     });
     registry.register(
       makeSlackAppDescriptor({
+        readBack: async () => {},
         api: {
+          readGates: slackReadGates,
           postMessage: () => Effect.succeed({ ts: "9.0" }),
           openDirectMessage: () => Effect.succeed("D_NEW"),
           addReaction: () => Effect.void,

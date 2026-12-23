@@ -5,12 +5,21 @@ import { operation, pageOf, pageParams, pagination, text, token } from "./operat
 const calendarId = z
   .string()
   .regex(/^(?!\.{1,2}$)[a-zA-Z0-9_.@-]{1,256}$/)
-  .default("primary");
-const eventId = z.string().regex(/^[a-zA-Z0-9_@-]{1,256}$/);
+  .default("primary")
+  .describe(
+    "A calendar shared with the app, by its id in the calendar's settings in Feishu. primary is the app's own calendar, not the person's.",
+  );
+const eventId = z
+  .string()
+  .regex(/^[a-zA-Z0-9_@-]{1,256}$/)
+  .describe("From a list or search of the calendar's events.");
 const isoTime = z.iso
   .datetime({ offset: true })
   .refine((value) => Number.isFinite(Date.parse(value)));
-const time = z.union([isoTime, z.string().regex(/^-?[0-9]{1,12}$/)]);
+const time = z
+  .union([isoTime, z.string().regex(/^-?[0-9]{1,12}$/)])
+  .describe("ISO 8601 with an offset, such as 2026-01-31T09:00:00+08:00, or Unix seconds.");
+const inOrder = { message: "endTime must not be before startTime." };
 const timeWindow = { startTime: time.optional(), endTime: time.optional() };
 const list = { calendarId, ...timeWindow, ...pagination(50) };
 
@@ -63,7 +72,7 @@ const eventListItem = event
 export const calendarOperations = [
   operation(
     "calendar.events.list",
-    "List events in a calendar.",
+    "List the events of a Feishu calendar. A time window needs startTime and endTime, and gives at most pageSize events with no next page: when hasMore is true, ask for shorter windows. To page through, start with anchorTime or nothing.",
     z
       .strictObject({
         ...list,
@@ -72,7 +81,7 @@ export const calendarOperations = [
           .describe("Start pagination at this ISO 8601 time or Unix second."),
         pageSize: z.int().min(50).max(200).default(50),
       })
-      .refine(orderedWindow)
+      .refine(orderedWindow, inOrder)
       .refine(
         ({ anchorTime, pageToken, startTime, endTime }) =>
           [
@@ -98,21 +107,10 @@ export const calendarOperations = [
       );
       return { calendarId: input.calendarId, ...page };
     },
-    {
-      approvalPreview: {
-        summary: "List Feishu calendar events",
-        fields: [
-          { label: "Calendar", inputPointer: "/calendarId" },
-          { label: "Start", inputPointer: "/startTime" },
-          { label: "End", inputPointer: "/endTime" },
-          { label: "Anchor", inputPointer: "/anchorTime" },
-        ],
-      },
-    },
   ),
   operation(
     "calendar.event.get",
-    "Read one calendar event.",
+    "Read one Feishu calendar event, with its place and link.",
     z.strictObject({ calendarId, eventId }),
     function* ({ calendarId, eventId }, request) {
       const { event } = yield* request(
@@ -126,20 +124,11 @@ export const calendarOperations = [
         url: event.app_link,
       };
     },
-    {
-      approvalPreview: {
-        summary: "Read Feishu calendar event",
-        fields: [
-          { label: "Calendar", inputPointer: "/calendarId" },
-          { label: "Event ID", inputPointer: "/eventId" },
-        ],
-      },
-    },
   ),
   operation(
     "calendar.events.search",
-    "Search events in a calendar.",
-    z.strictObject({ ...list, query: z.string().min(1).max(200) }).refine(orderedWindow),
+    "Search the events of a Feishu calendar by words.",
+    z.strictObject({ ...list, query: z.string().min(1).max(200) }).refine(orderedWindow, inOrder),
     function* (input, request) {
       const page = yield* request(
         {
@@ -166,21 +155,10 @@ export const calendarOperations = [
         pageToken: page.page_token,
       };
     },
-    {
-      approvalPreview: {
-        summary: "Search Feishu calendar events",
-        fields: [
-          { label: "Calendar", inputPointer: "/calendarId" },
-          { label: "Query", inputPointer: "/query" },
-          { label: "Start", inputPointer: "/startTime" },
-          { label: "End", inputPointer: "/endTime" },
-        ],
-      },
-    },
   ),
   operation(
     "calendar.event.create",
-    "Create a calendar event. Inviting attendees also requires calendar:calendar.event:update.",
+    "Create an event in a Feishu calendar and invite people. Inviting also needs the app permission calendar:calendar.event:update.",
     z
       .strictObject({
         calendarId,
@@ -191,7 +169,8 @@ export const calendarOperations = [
         attendeeOpenIds: z
           .array(z.string().regex(/^ou_[a-zA-Z0-9_-]{1,125}$/))
           .max(20)
-          .optional(),
+          .optional()
+          .describe("The people to invite, by their open_id for this app."),
       })
       .refine((v) => Number(seconds(v.endTime)) > Number(seconds(v.startTime)), {
         message: "End must follow start.",
@@ -210,6 +189,12 @@ export const calendarOperations = [
           },
         },
         z.object({ event: eventDetails }),
+        {
+          did: ({ event }) => ({
+            done: `Event ${event.event_id} was created.`,
+            next: "The people were not invited, and no tool adds them to an event that exists. Do not create it again: tell the person.",
+          }),
+        },
       );
       const ids = input.attendeeOpenIds;
       let attendeesAdded: number | undefined;
@@ -237,17 +222,6 @@ export const calendarOperations = [
     },
     {
       sideEffects: "write",
-      approvalPreview: {
-        summary: "Create Feishu calendar event",
-        fields: [
-          { label: "Calendar", inputPointer: "/calendarId" },
-          { label: "Summary", inputPointer: "/summary" },
-          { label: "Description", inputPointer: "/description" },
-          { label: "Start", inputPointer: "/startTime" },
-          { label: "End", inputPointer: "/endTime" },
-          { label: "Attendees", inputPointer: "/attendeeOpenIds" },
-        ],
-      },
     },
   ),
 ];
@@ -280,15 +254,15 @@ const message = z
 
 export const messagesList = operation(
   "im.messages.list",
-  "List messages in a chat accessible to the bot. Group chats also require im:message.group_msg.",
+  "List the messages of a Feishu chat the connected app is in. A group also needs the app permission im:message.group_msg.",
   z
     .strictObject({
-      chatId: token,
+      chatId: token.describe("The chat's chat_id in Feishu. Starts with oc_."),
       ...timeWindow,
       sortOrder: z.enum(["asc", "desc"]).optional(),
       ...pagination(50),
     })
-    .refine(orderedWindow),
+    .refine(orderedWindow, inOrder),
   function* (input, request) {
     const page = yield* request(
       {
@@ -307,15 +281,5 @@ export const messagesList = operation(
       pageOf(message),
     );
     return { chatId: input.chatId, ...page };
-  },
-  {
-    approvalPreview: {
-      summary: "List Feishu chat messages",
-      fields: [
-        { label: "Chat ID", inputPointer: "/chatId" },
-        { label: "Start", inputPointer: "/startTime" },
-        { label: "End", inputPointer: "/endTime" },
-      ],
-    },
   },
 );
