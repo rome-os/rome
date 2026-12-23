@@ -44,13 +44,18 @@ describe("GitHub call", () => {
     expect(String(fetch.mock.calls[0][0])).toBe("https://api.github.com/user?page=2");
   });
 
-  it("keeps its body, which may hold a webhook's secret, out of records", () => {
+  it("keeps out of records a webhook's secret in its body and a token in its headers", () => {
     const [{ rome }] = service.tools(account);
     const action = { config: { secretArgs: rome?.secretArgs } } as never;
-    const args = { path: "/repos/o/r/hooks", body: { config: { secret: "s3cret" } } };
+    const args = {
+      path: "/repos/o/r/hooks",
+      body: { config: { secret: "s3cret" } },
+      headers: { AUTHORIZATION: "Bearer other" },
+    };
     expect(withoutSecrets(action, args)).toEqual({
       path: "/repos/o/r/hooks",
       body: { secret: true },
+      headers: { secret: true },
     });
   });
 

@@ -31,7 +31,7 @@ const call = defineTool({
     "Call GitHub's REST or GraphQL API as this account. path is the endpoint, such as /user/repos, and host defaults to api.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status.",
   annotations: { readOnlyHint: false },
   // A webhook's body carries its signing secret.
-  rome: { secretArgs: ["body"] },
+  rome: { secretArgs: ["body", "headers"] },
   input: httpCallSchema,
   run: Effect.fnUntraced(function* (token: string, input) {
     if (!token) return toolError("The GitHub connection has no token. Reconnect GitHub.");
