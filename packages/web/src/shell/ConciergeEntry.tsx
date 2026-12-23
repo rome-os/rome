@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { z } from "zod";
+import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
@@ -447,15 +448,18 @@ function ConciergeTopicEntry({
     emitSessionsChanged();
   };
   const rename = useRenameInPlace({
-    onCommit: async (id, to) => {
+    onCommit: (id, to) => {
       setRenamed({ from: chat.name, to });
-      try {
-        await updateChatSettings(id, { name: to });
-      } catch {
-        setRenamed(null);
-        toast.error(t("recentChats.renameFailed"));
-      }
-      emitSessionsChanged();
+      // After a name the quick bar is still saving, so the later one stays.
+      queueSave(id, "name", async () => {
+        try {
+          await updateChatSettings(id, { name: to });
+        } catch {
+          setRenamed(null);
+          toast.error(t("recentChats.renameFailed"));
+        }
+        emitSessionsChanged();
+      });
     },
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
