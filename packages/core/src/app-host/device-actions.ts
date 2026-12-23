@@ -113,6 +113,7 @@ export class DeviceActions implements ActionSource {
       account: device,
       inputSchema: accountsOf(tool).find(({ account }) => account === device)?.inputSchema,
       refused: refusalOf(tool, device),
+      ...(device === undefined ? { unnamed: true } : {}),
       execute: (args) => this.call(toolName, device, args),
     });
     return {

@@ -5495,11 +5495,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // parent under the agent's trace instead of landing on a stale one.
       void otelContext.with(handle.turnContext, () =>
         runOnStream(stream, "webchat send", async () => {
-          // propose_routine `activate: true` calls, by tool-use id, until their
-          // tool_result says whether to show a card. The card's key is derived
-          // from the tool-use id (the key the handler created the routine
-          // with), never read from the tool's output.
-          const pendingRoutineActivations = new Map<string, unknown>();
+          // propose_routine calls, by tool-use id, until their tool_result says
+          // whether to show a card.
+          const pendingRoutineProposals = new Map<string, unknown>();
           // The action each `execute_action` call of this turn names, by tool
           // call id, so a widget is stored only for the app that owns it.
           const executeActionCalls = new Map<string, string>();
@@ -5507,7 +5505,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             deps.concierge && isConciergeChat(session)
               ? { concierge: deps.concierge, named: new Map() }
               : undefined;
-          const persistActivatedCard = (toolUseId: string, toolInput: unknown) =>
+          // An `activate: true` card's key is derived from the tool-use id (the key
+          // the handler created the routine with), never read from the tool's output.
+          const persistProposedCard = (toolUseId: string, toolInput: unknown) =>
             persistRoutineDraftCard(
               deps.webchatRepo,
               deps.actionRegistry,
@@ -5515,7 +5515,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               turnId,
               toolUseId,
               toolInput,
-              chatRoutineKeyForToolUse(turnId, toolUseId),
+              (toolInput as { activate?: unknown } | undefined)?.activate === true
+                ? chatRoutineKeyForToolUse(turnId, toolUseId)
+                : undefined,
             );
           try {
             let resultContent = "";
@@ -5655,39 +5657,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               }
               if (msg.type === "result") resultContent = msg.content;
               if (msg.type === "error") resultError = msg;
-              // Out-of-band snapshot for the routine draft card. An
-              // `activate: true` call creates the routine in its handler, so its
-              // card waits for the tool_result, which carries the routine id.
               if (msg.type === "tool_use") {
                 const actionName = executedActionName(msg);
                 if (actionName) executeActionCalls.set(msg.id, actionName);
                 const named = askedReplyTo(msg);
                 if (named) cardReplies?.named.set(msg.id, named);
               }
-              if (
-                msg.type === "tool_use" &&
-                isProposeRoutineTool(msg.tool) &&
-                (msg.input as { activate?: unknown } | undefined)?.activate === true
-              ) {
-                pendingRoutineActivations.set(msg.id, msg.input);
-              } else if (msg.type === "tool_use" && isProposeRoutineTool(msg.tool)) {
-                await persistRoutineDraftCard(
-                  deps.webchatRepo,
-                  deps.actionRegistry,
-                  sessionId,
-                  turnId,
-                  msg.id,
-                  msg.input,
-                );
+              if (msg.type === "tool_use" && isProposeRoutineTool(msg.tool)) {
+                pendingRoutineProposals.set(msg.id, msg.input);
               }
-              // An activated propose_routine's card. An error result created no
-              // routine and asks the agent to retry, so it gets no card; any
-              // other result (created, or the draft fallback) does, and the
-              // card's lookup by key settles On vs. draft.
-              if (msg.type === "tool_result" && pendingRoutineActivations.has(msg.toolUseId)) {
-                const toolInput = pendingRoutineActivations.get(msg.toolUseId);
-                pendingRoutineActivations.delete(msg.toolUseId);
-                if (msg.isError !== true) await persistActivatedCard(msg.toolUseId, toolInput);
+              // A propose_routine's card. An error result created no routine and
+              // asks the agent to retry, so it gets no card; any other result
+              // does, and the card's lookup by key settles On vs. draft.
+              if (msg.type === "tool_result" && pendingRoutineProposals.has(msg.toolUseId)) {
+                const toolInput = pendingRoutineProposals.get(msg.toolUseId);
+                pendingRoutineProposals.delete(msg.toolUseId);
+                if (msg.isError !== true) await persistProposedCard(msg.toolUseId, toolInput);
               }
               // Parked suspension: any action that returned a pending_interaction
               // result surfaces it on its tool_result. Snapshot a card keyed by
@@ -5856,12 +5841,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             };
           } finally {
             // A turn stopped or failed between the handler and its result may
-            // already have created the routine; show its card so it stays
+            // already have created the routine; show the card so it stays
             // visible and reversible (the lookup shows a draft if it doesn't).
             try {
               // One failing card (e.g. a throwing preview) must not hide the rest.
-              for (const [toolUseId, toolInput] of pendingRoutineActivations) {
-                await persistActivatedCard(toolUseId, toolInput).catch((err: unknown) => {
+              for (const [toolUseId, toolInput] of pendingRoutineProposals) {
+                await persistProposedCard(toolUseId, toolInput).catch((err: unknown) => {
                   log.warn("failed to persist a pending routine card", {
                     sessionId,
                     turnId,

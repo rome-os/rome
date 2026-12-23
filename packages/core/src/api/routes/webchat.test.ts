@@ -7294,9 +7294,8 @@ describe("Webchat API", () => {
       expect(await cardIn(sessionId, "tu-ghost-1")).toBeUndefined();
     });
 
-    // propose_routine: a draft card is written off the tool_use; an
-    // `activate: true` call waits for its tool_result, which says whether the
-    // routine was created (saved card with its id) or fell back to a draft.
+    // propose_routine: the card waits for the tool_result, since an error
+    // result means the agent was told that none is shown.
     describe("propose_routine cards", () => {
       const routineInput = {
         kind: "schedule",
@@ -7360,7 +7359,7 @@ describe("Webchat API", () => {
         return routineCards(sessionId);
       }
 
-      it("writes a draft card off the tool_use when not activating", async () => {
+      it("writes a draft card when not activating", async () => {
         const cards = await runTurn(proposeEvents(routineInput, "delivered"));
         expect(cards).toHaveLength(1);
         expect(cards[0]).toMatchObject({
@@ -7475,13 +7474,16 @@ describe("Webchat API", () => {
         expect((cards[0].draft as { preview?: unknown }).preview).toBeUndefined();
       });
 
-      it("writes no card for an error result", async () => {
+      it.each([
+        false,
+        true,
+      ])("writes no card for an error result (activate: %s)", async (activate) => {
         const events = async function* () {
           yield {
             type: "tool_use",
             id: "tu-routine",
             tool: "mcp__ask_user__propose_routine",
-            input: { ...routineInput, activate: true },
+            input: { ...routineInput, activate },
           };
           yield {
             type: "tool_result",

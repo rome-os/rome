@@ -15,6 +15,7 @@ import { createDevices } from "../devices/index.js";
 import { createRoutine } from "../routines/create.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
+import { proposeRoutine } from "../test/propose-routine.js";
 import {
   CUT_LINE,
   DeviceError,
@@ -201,6 +202,16 @@ it("runs for the guardian alone, and tells no one else which devices there are",
   const fired = { length: 3, __triggerPayload: { at: "now" } };
   await draw(phone.id, { actor: undefined, channelContext: undefined }, fired);
   expect(phone.received).toEqual([{ tool: "sketch.draw", args: { length: 3 } }]);
+});
+
+it("shows no card for a routine that names no device, and tells no device's id", async () => {
+  const phone = node.signIn();
+  report(phone);
+  const { refused, text } = await proposeRoutine(rome, DRAW);
+  expect(refused).toBe(true);
+  expect(text).toContain("system:read_devices");
+  expect(text).not.toContain(phone.id);
+  expect((await proposeRoutine(rome, DRAW, phone.id)).refused).toBe(false);
 });
 
 it("saves a routine only with a device that has the tool", async () => {
