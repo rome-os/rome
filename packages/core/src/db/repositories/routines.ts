@@ -148,21 +148,21 @@ export class RoutinesRepository {
   }
 
   /**
-   * @deprecated Rewrites each routine whose saved call `rewrite` changes. Goes
-   * once no instance has a routine saved under an old call.
+   * @deprecated Rewrites each routine whose saved call `rewrite` changes, and
+   * answers their ids. Goes once no instance has a routine saved under an old call.
    */
   async deprecatedRewriteCalls(
     rewrite: (
       actionName: string,
       args: Record<string, unknown>,
     ) => { actionName: string; args: Record<string, unknown> } | null,
-  ): Promise<number> {
-    let changed = 0;
+  ): Promise<string[]> {
+    const changed: string[] = [];
     for (const { id, actionName, args } of await this.db.select().from(routines)) {
       const call = rewrite(actionName, (args ?? {}) as Record<string, unknown>);
       if (!call) continue;
       await this.db.update(routines).set(call).where(eq(routines.id, id));
-      changed++;
+      changed.push(id);
     }
     return changed;
   }

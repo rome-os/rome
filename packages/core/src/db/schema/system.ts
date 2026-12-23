@@ -504,7 +504,7 @@ export const watchState = sqliteTable(
 // A row outlives its connection, so no other account ever takes its prefix.
 export const connectorNames = sqliteTable("connector_names", {
   prefix: text("prefix").primaryKey(),
-  kind: text("kind").notNull(),
+  platform: text("platform").notNull(),
   // The platform's own id for the account, or null when the service does not say.
   accountId: text("account_id"),
   connectionId: text("connection_id").unique(),

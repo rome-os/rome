@@ -352,7 +352,12 @@ it("a worker reaches an account's tool while the account is connected, by its na
   const connectors = new Connectors({
     registry: {
       all: () => (connected ? [{ ...store, state: () => "working" }] : []),
-      getDescriptor: () => ({ label: "Shopify", service: { tools: () => [tool] } }),
+      registeredKinds: () => ["shopify"],
+      getDescriptor: () => ({
+        label: "Shopify",
+        connectionKind: "shopify",
+        service: { tools: () => [tool] },
+      }),
     } as unknown as ConnectionRegistry,
     names: { all: () => new Map([["shopify-1", "shopify"]]) },
     claimApproval: async () => false,

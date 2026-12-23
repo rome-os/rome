@@ -16,6 +16,7 @@ const PLATFORM_BY_KIND: Readonly<Record<string, string>> = {
   slack_bot: "slack",
   slack_app: "slack",
   discord_app: "discord",
+  github_app: "github",
 };
 
 /**
