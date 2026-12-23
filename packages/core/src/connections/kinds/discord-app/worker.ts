@@ -350,13 +350,18 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       const url = new URL(`/v1/discord${call.endpoint}`, DISCORD_WORKER_ORIGIN);
       for (const [name, value] of call.query) url.searchParams.append(name, value);
       const hasBody = call.body !== null && call.body !== undefined;
+      const body = yield* Effect.try({
+        try: () => (hasBody ? { body: JSON.stringify(call.body) } : {}),
+        catch: (cause) =>
+          new NotSent({ message: `the body is not JSON (${(cause as Error).message})`, cause }),
+      });
       const answer = yield* exchange(
         url,
         {
           method: call.method,
           path: call.endpoint,
           headers: call.headers,
-          ...(hasBody ? { body: JSON.stringify(call.body) } : {}),
+          ...body,
         },
         {
           defaults: {},

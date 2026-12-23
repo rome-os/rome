@@ -113,6 +113,15 @@ describe("a call to Discord as Rome's bot", () => {
     expect(error).toBeInstanceOf(CredentialRejected);
   });
 
+  it("a body that can't be sent as JSON is a failure before anything is sent", async () => {
+    const failed = await Effect.runPromise(
+      call({ method: "POST", path: MESSAGES, body: { content: 1n } }),
+    );
+    expect(failed).toMatchObject({ isError: true });
+    expect(JSON.stringify(failed.content)).toContain("not sent");
+    expect(sent).toEqual([]);
+  });
+
   it("a Rome not linked to Rome Cloud is a refused sign-in, and sends nothing", async () => {
     const unlinked = call({ method: "GET", path: MESSAGES });
     setInstanceTokenInMemory(null);

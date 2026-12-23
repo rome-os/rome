@@ -35,7 +35,7 @@ export const discordAppCase: ServiceCase = {
     tool: "call",
     args: { path: "/channels/4/messages", method: "POST", body: { content: "hi" } },
   },
-  connectWith: "connect_service",
+  connectWith: "settings",
   answers: () => Response.json({ id: "9" }),
   refusesSignIn: () => Response.json({ error: "invalid_token" }, { status: 401 }),
   // Rome has one Discord bot, and calls it with this Rome's token whichever
