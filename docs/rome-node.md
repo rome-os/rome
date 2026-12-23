@@ -51,7 +51,9 @@ so it counts as allowed. When it is off, `offBecause` says why, if the device te
 `not_allowed` when its system refuses, also with the switch off, and `switched_off`
 otherwise. Every text about an ability that is off names the one step that helps: the
 device's own settings for the first, the Rome app there for the second, and both when
-the device does not tell. A computer has two abilities under its one switch:
+the device does not tell. `personal` says whether an ability reads the person's own
+data, as the device reports it. It only informs, and is absent when the device does
+not say. A computer has two abilities under its one switch:
 **Commands and files**, and **App windows**, which macOS must allow too.
 
 Core reaches devices through one module, `Devices`

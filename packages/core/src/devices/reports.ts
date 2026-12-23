@@ -57,6 +57,7 @@ function abilityOf(row: DeviceConnection): ReportedAbility {
     ...(row.summary ? { summary: row.summary } : {}),
     on: row.on,
     ...(offBecause ? { offBecause } : {}),
+    ...(row.personal === null ? {} : { personal: row.personal }),
     labels: row.labels,
     ...(row.icon ? { icon: row.icon } : {}),
     ...(row.feeds ? { syncs: row.feeds } : {}),
@@ -90,8 +91,8 @@ function toolOf(operation: DeviceConnection["operations"][number]): KnownTool {
   };
 }
 
-/** A report as the table keeps it. Its name, platform, prefix and `personal`,
- *  which a report does not say, come from the list or stay as `rows` has them. */
+/** A report as the table keeps it. Its name, platform and prefix, which a
+ *  report does not say, come from the list or stay as `rows` has them. */
 export function storedReportOf(
   report: KnownReport,
   listed: { name?: string; platform?: string } | undefined,
@@ -113,7 +114,7 @@ export function storedReportOf(
         capability: ability.id,
         title: ability.title,
         prefix: row?.prefix ?? ability.tools[0]?.name.split(".")[0] ?? ability.id,
-        personal: row?.personal ?? false,
+        ...(ability.personal === undefined ? {} : { personal: ability.personal }),
         operations: ability.tools.map((tool) => ({
           name: tool.name,
           access: tool.readOnly ? ("read" as const) : ("write" as const),

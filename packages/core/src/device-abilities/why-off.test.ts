@@ -94,6 +94,7 @@ it("names the phone's settings alone when its system denies the calendar", async
   // iOS denies it with the switch on, which the phone reports as not live.
   const { offBecause, page, texts, chineseCard } = await textsFor("denied");
   expect([offBecause, page]).toEqual(["not_allowed", "not_allowed"]);
+  expect(texts.read).toContain('"personal":true');
   for (const text of Object.values(texts)) {
     expect(text).toMatch(/settings/);
     expect(text).not.toMatch(/turns? (it |on )/i);

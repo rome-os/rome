@@ -110,6 +110,7 @@ export function deviceReportOf({ device, connections }: PhoneReport): DeviceRepo
       title: connection.title,
       on: isOn(connection),
       ...offBecause(connection),
+      personal: connection.personal,
       ...(connection.summary ? { summary: connection.summary } : {}),
       ...(connection.labels ? { labels: connection.labels } : {}),
       ...(connection.icon ? { icon: connection.icon } : {}),

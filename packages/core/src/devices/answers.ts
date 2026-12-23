@@ -38,6 +38,7 @@ const described = z
       id: z.string().min(1),
       ...words,
       on: z.boolean(),
+      personal: z.boolean().optional().catch(undefined),
       offBecause: z.enum(["switched_off", "not_allowed"]).optional().catch(undefined),
       labels: z.record(z.string(), z.object(words)).optional(),
       icon: z.string().optional(),
@@ -60,7 +61,14 @@ const answerSchema = z.object({
   transferVersion: z.number().optional().catch(undefined),
   /** What needs more than the computer's switch, such as a permission of its system. */
   capabilities: z
-    .array(z.object({ id: z.string(), state: z.string(), sessionApi: z.number().optional() }))
+    .array(
+      z.object({
+        id: z.string(),
+        state: z.string(),
+        sessionApi: z.number().optional(),
+        personal: z.boolean().optional(),
+      }),
+    )
     .catch([]),
 });
 

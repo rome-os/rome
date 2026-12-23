@@ -14,7 +14,8 @@ export interface DeviceConnection {
   capability: string;
   title: string;
   prefix: string;
-  personal: boolean;
+  /** Whether its tools read the person's own data, or null when not said. */
+  personal: boolean | null;
   operations: DeviceOperation[];
   /** Its Live access switch is on and the device's system does not deny it. A
    *  permission the device cannot tell, as Apple Health's, counts as given. */
@@ -81,7 +82,7 @@ export class DeviceConnectionsRepository {
           platform: report.device.platform ?? null,
           title: connection.title,
           prefix: connection.prefix,
-          personal: connection.personal,
+          personal: connection.personal ?? null,
           operations: connection.operations,
           permission: connection.permission,
           live: connection.live,

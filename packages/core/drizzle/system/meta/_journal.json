@@ -1394,6 +1394,13 @@
       "when": 1798046862000,
       "tag": "0199_outlook_new_message_topic",
       "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "6",
+      "when": 1798052034574,
+      "tag": "0200_device_ability_personal",
+      "breakpoints": true
     }
   ]
 }

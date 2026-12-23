@@ -44,7 +44,7 @@ const deviceId = z.string().describe("The device's id, from system:read_devices.
 export const readDevices = agentTool({
   name: READ_DEVICES,
   guardianOnly: (deps) => deps.guardianOwn,
-  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
+  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them, and whether they read the person's own data. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
   sideEffects: "read-only",
   input: z.object({}),
   run: (_input, { deps, turn }) => describeDevices(deps.devices, turn),
@@ -81,7 +81,7 @@ async function describeDevices(devices: Pick<Devices, "list" | "tools">, turn: T
 }
 
 function capabilityOf(
-  { id: kind, title, on, offBecause }: Ability,
+  { id: kind, title, on, offBecause, personal }: Ability,
   device: { id: string; name: string },
   tools: readonly DeviceTool[],
 ) {
@@ -92,6 +92,7 @@ function capabilityOf(
     title,
     state,
     ...(offBecause ? { offBecause } : {}),
+    personal: personal ?? "unknown",
     ...(next ? { next } : {}),
     operations: tools.flatMap((tool) => {
       const here = tool.devices.find((each) => each.device === device.id);
