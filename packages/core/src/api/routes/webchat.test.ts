@@ -7376,7 +7376,8 @@ describe("Webchat API", () => {
             config: { name: "bank:send" } as Action["config"],
             execute: async () => ({ status: "ok" }),
           },
-          (account) => ({
+          (account = "the only one") => ({
+            account,
             config: { name: "bank:send" } as Action["config"],
             execute: async () => ({ status: "ok" }),
             preview: () => ({ kind: "generic", title: `Send from ${account}`, summary: "" }),
@@ -7387,6 +7388,11 @@ describe("Webchat API", () => {
           proposeEvents({ ...routineInput, actionName: "bank:send", account: "ann" }, "delivered"),
         );
         expect(card.draft).toMatchObject({ preview: { title: "Send from ann" } });
+        // The draft keeps the account it meant when it was made.
+        const [unnamed] = await runTurn(
+          proposeEvents({ ...routineInput, actionName: "bank:send" }, "delivered"),
+        );
+        expect(unnamed.draft).toMatchObject({ account: "the only one" });
       });
 
       it("writes an activated card keyed by its tool call", async () => {

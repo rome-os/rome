@@ -1,4 +1,4 @@
-import { type Ref, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, Laptop, Plus, X } from "lucide-react";
 import type { WorkingFolder, WorkingFolderInput } from "@rome/api-types/concierge";
@@ -12,7 +12,6 @@ import type { ChatApiError } from "@/lib/chat-api";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { deviceFolderName } from "@/lib/device-folder";
-import { cn } from "@/lib/utils";
 
 function sameFolder(a: WorkingFolder, b: WorkingFolder): boolean {
   if (a.kind === "project" || b.kind === "project") {
@@ -41,23 +40,17 @@ export function isSettingsConflict(failure: ChatApiError): boolean {
  * made, by when the list may have changed. The caller saves it.
  */
 export function WorkingFoldersField({
-  ref,
   folders,
   loading,
   disabled,
   canEdit,
   onChange,
-  singleColumn = false,
 }: {
-  /** The Add folder button. */
-  ref?: Ref<HTMLButtonElement>;
   folders: WorkingFolder[];
   loading: boolean;
   disabled: boolean;
   canEdit: boolean;
   onChange: (update: (current: WorkingFolder[]) => WorkingFolder[]) => void;
-  /** One folder a row at any screen width, for a narrow host. */
-  singleColumn?: boolean;
 }) {
   const { t } = useTranslation("chat");
   const headingId = useId();
@@ -110,12 +103,8 @@ export function WorkingFoldersField({
       ) : folders.length === 0 ? (
         <p className="text-ui text-subtle-foreground">{t("chatSettings.noFolders")}</p>
       ) : (
-        // Two folders a row, one on a phone; a long name ends in an
-        // ellipsis, and its title holds the whole path.
-        <ul
-          className={cn("grid grid-cols-1 gap-2", !singleColumn && "sm:grid-cols-2")}
-          data-working-folders
-        >
+        // A long name ends in an ellipsis, and its title holds the whole path.
+        <ul className="grid grid-cols-1 gap-2" data-working-folders>
           {folders.map((row) => {
             const label = labelOf(row);
             return (
@@ -149,7 +138,6 @@ export function WorkingFoldersField({
       <div className="relative">
         {canEdit ? (
           <Button
-            ref={ref}
             type="button"
             variant="outline"
             size="sm"
