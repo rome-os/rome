@@ -115,6 +115,7 @@ function WhatItRuns({ routine, t }: { routine: Routine; t: TFunction }) {
       <h2 className="text-section text-foreground">{t("detail.whatItRuns")}</h2>
       <dl className="space-y-2 text-aux">
         <ArgRow label={t("detail.action")} value={routine.actionName} mono />
+        {routine.account && <ArgRow label={t("detail.account")} value={routine.account} />}
         {Object.entries(routine.args).map(([key, value]) => (
           <ArgRow
             key={key}

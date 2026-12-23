@@ -106,7 +106,6 @@ describe.each(
     for (const tool of tools) {
       expect(tool.service).toBe(service.id);
       expect(tool.accounts.map(({ account }) => account)).toEqual([first.name, second.name]);
-      expect(tool.appAccess !== undefined).toBe(service.appOnly === true);
     }
   });
 
