@@ -1,5 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { currentSessionActor, runWithSessionActor } from "../../access/session-actor.js";
+import { ActionNotFoundError } from "./engine.js";
 import { hashArgs } from "./replay.js";
 import { ApprovalHandler, executionRequester, formatResultForAgent } from "./approval-handler.js";
 
@@ -134,6 +135,18 @@ describe("delegated task approval binding", () => {
     await runWithSessionActor(guardian, () => s.handler.onApproved("approval-1"));
     expect((s.run.mock.calls[0] as unknown[])[2]).not.toHaveProperty("actor");
     expect(s.resumed[0]).not.toHaveProperty("actor");
+  });
+
+  it("has the agent ask again when an update took the action away", async () => {
+    const s = harness();
+    s.journal.loadJournal.mockResolvedValue(s.payload.replayJournal);
+    s.run.mockRejectedValue(new ActionNotFoundError("core:old_send"));
+    await s.handler.onApproved("approval-1");
+    expect(s.resumed).toEqual([
+      expect.objectContaining({
+        prompt: expect.stringMatching(/core:old_send.*nothing ran.*asks for approval again/),
+      }),
+    ]);
   });
 
   it("claims an approval only once under concurrent replay attempts", async () => {
