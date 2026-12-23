@@ -1,4 +1,4 @@
-// GitHub's webhook API, as `system:call_github` answers it, for tests.
+// GitHub's webhook API, as the account's `call` tool answers it, for tests.
 
 import type { ActionResult } from "../../apps/actions/types.js";
 import type { HttpCall } from "../http-call.js";

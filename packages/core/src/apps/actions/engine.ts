@@ -184,8 +184,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // holds the GitHub connection, the signing secret and the turns.
   "core:github_subscribe",
   "core:github_unsubscribe",
-  // The GitHub action (connections/github). Only main calls GitHub with its connection.
-  "system:call_github",
   // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
