@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { Deferred, Effect } from "effect";
 import { settled } from "../../actor/talker.js";
+import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service.js";
 import { openFeishu } from "./test-fakes.js";
 import type { Endpoint } from "./transport.js";
@@ -215,18 +216,6 @@ describe("Feishu bot read operations", () => {
       "/open-apis/sheets/v3/spreadsheets/A",
       "/open-apis/sheets/v3/spreadsheets/A/sheets/query",
     ]);
-  });
-
-  it("declares the alternatives for drive metadata and base message history requirements", () => {
-    const access = (name: string) => TOOLS.find((tool) => tool.name === name)?.rome?.appAccess;
-    expect(access("feishu.drive.inspect")).toMatchObject({
-      requiredScopes: ["drive:drive.metadata:readonly"],
-      requiredScopeGroups: [["drive:drive.metadata:readonly", "drive:drive"]],
-    });
-    expect(access("feishu.im.messages.list")).toMatchObject({
-      requiredScopes: ["im:message:readonly"],
-      requiredScopeGroups: [["im:message:readonly", "im:message", "im:message.history:readonly"]],
-    });
   });
 
   it("starts calendar pagination at an anchor and follows the returned token", async () => {
@@ -494,6 +483,49 @@ describe("How a Feishu call ends", () => {
       structuredContent: { reason: "provider_resource_denied", retryable: false },
     });
     expect(textOf(result)).toContain("already done");
+  });
+
+  it("a write whose second step never left Rome is not to be retried as a whole", async () => {
+    let calls = 0;
+    const account = openFeishu(material, () =>
+      calls++ === 0
+        ? Effect.succeed(written)
+        : Effect.fail(Object.assign(new Error("no address"), { code: "ENOTFOUND" })),
+    );
+    const content = Array(51).fill("x").join("\n");
+    const result = await account.callTool(append[0], { ...append[1], content });
+    expect(result).toMatchObject({ isError: true, structuredContent: { retryable: false } });
+    expect(textOf(result)).toMatch(/next step was not sent.*already done/);
+  });
+
+  it("a sign-in refused after a write's first step is not told as a call that never ran", async () => {
+    const answers: unknown[] = [written, { code: 99991663 }];
+    const account = openFeishu(material, () => Effect.sync(() => answers.shift()));
+    const content = Array(51).fill("x").join("\n");
+    await expect(account.callTool(append[0], { ...append[1], content })).rejects.toBeInstanceOf(
+      NoAnswer,
+    );
+    const refused = openFeishu(material, () => Effect.succeed({ code: 99991663 }));
+    await expect(refused.callTool(append[0], { ...append[1], content })).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
+  });
+
+  it("a write whose answer does not tell whether it was done is NoAnswer, and a read just fails", async () => {
+    const gateway = Effect.fail({ response: { status: 502, data: "bad gateway" } });
+    const tooLarge = Effect.fail({
+      code: "ERR_BAD_RESPONSE",
+      message: "maxContentLength size of 262144 exceeded",
+    });
+    for (const answer of [gateway, tooLarge, Effect.succeed("not an answer")]) {
+      const account = openFeishu(material, () => answer);
+      await expect(
+        account.callTool(append[0], { ...append[1], content: "x" }),
+      ).rejects.toBeInstanceOf(NoAnswer);
+      expect(await account.callTool("feishu.document.read", { documentId: "D" })).toMatchObject({
+        isError: true,
+      });
+    }
   });
 
   it("closing the account lets a write finish", async () => {

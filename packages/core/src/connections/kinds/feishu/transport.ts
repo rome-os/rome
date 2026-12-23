@@ -123,11 +123,11 @@ export function responseError(
 }
 
 /** What the SDK threw, as the failure it is. `left` says that the request itself
- *  had left Rome. */
+ *  had left Rome, `changes` that it writes: such a request, once out, may have
+ *  been carried out unless Feishu's answer says otherwise. */
 export function requestFailure(
   error: unknown,
-  left: boolean,
-  documentRead = false,
+  { left, changes, documentRead }: { left: boolean; changes: boolean; documentRead?: boolean },
 ): FeishuCallError {
   if (error instanceof CredentialRejected || error instanceof ProviderOperationError) return error;
   // Axios errors can contain request headers. Expose only allowlisted reasons.
@@ -137,22 +137,24 @@ export function requestFailure(
       message: z.string().regex(/^maxContentLength size of \d+ exceeded$/),
     })
     .safeParse(error);
+  if (sizeFailure.success && left && changes)
+    return new NoAnswer({ cause: new Error("the answer is too large") });
   if (sizeFailure.success) return new ProviderOperationError("provider_response_too_large");
   const response = z
     .object({ response: z.object({ status: z.number(), data: z.unknown() }) })
     .safeParse(error);
   if (response.success) {
+    const { status } = response.data.response;
     const mapped = responseError(response.data.response.data, documentRead);
     if (mapped instanceof CredentialRejected || mapped.reason !== "provider_unavailable")
       return mapped;
-    if (documentRead && response.data.response.status === 401)
-      return new CredentialRejected({ grant: "app" });
+    if (documentRead && status === 401) return new CredentialRejected({ grant: "app" });
     if (!documentRead) {
-      if (response.data.response.status === 403)
-        return new ProviderOperationError("provider_resource_denied");
-      if (response.data.response.status === 404)
-        return new ProviderOperationError("provider_not_found");
+      if (status === 403) return new ProviderOperationError("provider_resource_denied");
+      if (status === 404) return new ProviderOperationError("provider_not_found");
     }
+    if (status >= 500 && left && changes)
+      return new NoAnswer({ cause: new Error(`HTTP ${status}`) });
     return mapped;
   }
   const parsed = z.object({ code: z.string() }).safeParse(error);

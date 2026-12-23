@@ -1,8 +1,7 @@
-import { feishuOperationScopes } from "@rome/api-types/app-connection-access";
 import { Effect } from "effect";
 import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
-import { ProviderOperationError } from "../../errors.js";
+import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import { NotSent } from "../../http-call.js";
 import { NoAnswer } from "../../service.js";
 import type { OperationDescriptor } from "../../types.js";
@@ -75,17 +74,13 @@ const EXPLAINED: Record<ProviderOperationError["reason"], string> = {
 
 /** A tool of the Feishu app. Its name is the operation apps call. */
 export function operation<S extends z.ZodType>(
-  name: Parameters<typeof feishuOperationScopes>[0],
+  name: string,
   description: string,
   input: S,
   run: (input: z.output<S>, request: RequestData) => Effect.fn.Return<unknown, FeishuCallError>,
   access: Partial<NonNullable<OperationDescriptor["appAccess"]>> = {},
 ) {
-  const appAccess = {
-    sideEffects: "read-only" as const,
-    ...feishuOperationScopes(name),
-    ...access,
-  };
+  const appAccess = { sideEffects: "read-only" as const, ...access };
   const writes = appAccess.sideEffects === "write";
   return defineTool({
     name: `feishu.${name}`,
@@ -98,16 +93,20 @@ export function operation<S extends z.ZodType>(
       let left = false;
       let changed = false;
       const request: RequestData = Effect.fnUntraced(function* (endpoint, schema, documentRead) {
+        const changes = writes && endpoint.method !== "GET";
         const raw = yield* session
           .request(endpoint, () => {
             left = true;
           })
-          .pipe(Effect.mapError((error) => requestFailure(error, left, documentRead)));
+          .pipe(Effect.mapError((error) => requestFailure(error, { left, changes, documentRead })));
         const answer = envelope.safeParse(raw);
-        if (!answer.success) return yield* failed("provider_response_invalid");
+        if (!answer.success)
+          return yield* changes
+            ? new NoAnswer({ cause: new Error("the answer does not read") })
+            : failed("provider_response_invalid");
         if (answer.data.code !== 0)
           return yield* Effect.fail(responseError(answer.data, documentRead));
-        if (writes && endpoint.method !== "GET") changed = true;
+        if (changes) changed = true;
         const data = schema.safeParse(answer.data.data);
         if (!data.success) return yield* failed("provider_response_invalid");
         return data.data;
@@ -116,7 +115,7 @@ export function operation<S extends z.ZodType>(
         Effect.succeed(
           toolError(
             changed ? `${why} An earlier step was already done: check before retrying.` : why,
-            { reason, retryable },
+            { reason, retryable: retryable && !changed },
           ),
         );
       const running = Effect.gen(() => run(given, request)).pipe(
@@ -137,7 +136,13 @@ export function operation<S extends z.ZodType>(
           if (error instanceof NotSent)
             return failure(
               new ProviderOperationError("provider_unavailable", true),
-              `The call was not sent to Feishu: ${error.message}.`,
+              `The ${changed ? "next step" : "call"} was not sent to Feishu: ${error.message}.`,
+            );
+          // A refused sign-in means that nothing ran, which is no longer true. The
+          // next call meets the refusal again and starts the renewal.
+          if (changed && error instanceof CredentialRejected)
+            return Effect.fail(
+              new NoAnswer({ cause: new Error("sign-in refused after an earlier step") }),
             );
           return Effect.fail(error);
         }),

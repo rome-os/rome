@@ -58,13 +58,11 @@ describe("Feishu app access guidance", () => {
 });
 
 describe("Feishu document reads", () => {
-  it("exposes document.read with its bounded schema and required scopes", () => {
+  it("exposes document.read with what an app may do with it", () => {
     expect(
       openFeishu(material).tools.find((tool) => tool.name === DOCUMENT_READ)?.rome?.appAccess,
     ).toEqual({
       sideEffects: "read-only",
-      requiredScopes: ["docx:document:readonly"],
-      requiredScopeGroups: [["docx:document:readonly", "docx:document"]],
       approvalPreview: {
         summary: "Read Feishu document",
         fields: [{ label: "Document ID", inputPointer: "/documentId" }],
