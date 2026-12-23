@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import i18n from "@/i18n";
 import { readFileSync } from "node:fs";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 rs.mock("@/hooks/use-dashboard-identity", () => ({
@@ -15,7 +15,6 @@ import type { BlockActions, LivePreview, ShareSelection } from "./MessageList";
 import { EMPTY_LIVE_TEXT } from "@/hooks/live-text";
 import { ThemeProvider } from "@/hooks/use-theme";
 import type { ChatMessage } from "@/lib/chat-types";
-import { questionCardRender } from "../../../mock/fixtures/question-card";
 
 afterEach(() => cleanup());
 
