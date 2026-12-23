@@ -103,7 +103,7 @@ export const changeRoutineTool = agentTool({
       .optional()
       .describe("The full id of the action it runs from now on. Omit to keep it."),
     account: createRoutineInputSchema.shape.account.describe(
-      "Only when its action is a connected service's tool: the account it runs on from now on. Omit to keep it.",
+      "Only when its action is a connected service's or a device's tool: the account, or the device's id, it runs on from now on. Omit to keep it.",
     ),
     args: createRoutineInputSchema.shape.args.describe(
       "The whole argument object its action gets from now on, replacing the old one. Omit to keep it.",

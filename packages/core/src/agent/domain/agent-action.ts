@@ -22,30 +22,33 @@ export interface AgentAction {
   requiresApproval: boolean;
   cancellable: boolean;
   inputSchema: Record<string, unknown>;
-  /** The connected service whose tool it is, with the accounts it runs on. */
+  /** The connected service whose tool it is, with the accounts it runs on. The
+   *  guardian's devices are one too, where each device is an account. */
   connectedService?: {
     service: string;
     /** The service's name as a person reads it. */
     label: string;
     accounts: readonly { account: string; inputSchema: Record<string, unknown> }[];
+    /** What helps this turn to choose an account, told after the description. */
+    note?: string;
   };
 }
 
 /** Port. What an agent may call, for the turn that calls it. */
 export interface AgentActions {
   /** Read on every call, so an action installed mid-session shows at once. */
-  list(turn: TurnFacts): readonly AgentAction[];
+  list(turn: TurnFacts): readonly AgentAction[] | Promise<readonly AgentAction[]>;
   /** Whether the turn's agent may call action `name`, under any of its names. */
   permits(turn: TurnFacts, name: string): boolean;
   /** The action the turn's agent may call by `name`, under any of its names,
    *  or undefined for a name it may not call. */
-  find(turn: TurnFacts, name: string): AgentAction | undefined;
+  find(turn: TurnFacts, name: string): AgentAction | undefined | Promise<AgentAction | undefined>;
   /**
    * Runs an action the turn's agent may call, attributed to the turn. Resolves
    * with the action's result, its domain rejections included. Throws
    * `Unknown action: <name>` for any other name, and on an invocation failure;
    * either becomes an error result. `account` is the one a connected service's
-   * tool runs on.
+   * tool runs on, or the id of the device for a device's.
    */
   run(turn: TurnFacts, name: string, input: unknown, account?: string): Promise<ActionResult>;
   /** The app that owns action `name`, under any of its names, or undefined
@@ -73,10 +76,13 @@ interface ActionSummary {
   cancellable: boolean;
 }
 
+const describedForTurn = ({ description, connectedService }: AgentAction) =>
+  connectedService?.note ? `${description} ${connectedService.note}` : description;
+
 export function toActionSummary(action: AgentAction): ActionSummary {
   return {
     name: action.name,
-    description: action.description,
+    description: describedForTurn(action),
     signature: actionSignature(action),
     sideEffects: action.sideEffects,
     requiresApproval: action.requiresApproval,
@@ -215,7 +221,7 @@ function describeArguments(action: AgentAction) {
 export function describeAction(action: AgentAction) {
   return {
     name: action.name,
-    description: action.description,
+    description: describedForTurn(action),
     type: action.type,
     complexity: action.complexity,
     speed: action.speed,

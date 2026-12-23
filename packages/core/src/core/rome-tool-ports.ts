@@ -12,6 +12,7 @@ import {
   type SessionTools,
   type TurnFacts,
 } from "../agent/index.js";
+import type { ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
 import {
   type Action,
@@ -53,8 +54,14 @@ import {
 export interface RomeToolPortsDeps {
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
-  /** The connected service whose tool action `name` is. */
-  connectedServiceOf?: (name: string) => AgentAction["connectedService"];
+  /** Whether a turn is shown action `name`, one its agent may call. When absent,
+   *  it always is. */
+  offeredTo?: (name: string, turn: ToolTurn) => Promise<boolean>;
+  /** The connected service whose tool action `name` is, as the turn in `thread` reads it. */
+  connectedServiceOf?: (
+    name: string,
+    thread: ThreadContext | undefined,
+  ) => AgentAction["connectedService"];
   /** App-declared event sources: an event `defer` subscribes through them.
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
@@ -146,21 +153,32 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     return wouldPermit ? requestedAction : undefined;
   };
 
+  const canonicalOf = (name: string) => actionRegistry.getCanonicalName?.(name) ?? name;
+
   const actions: AgentActions = {
-    list: (turn) =>
-      permittedActions(turn).map((action) => {
-        const connectedService = deps.connectedServiceOf?.(action.config.name);
-        return { ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) };
-      }),
-    find: (turn, name) => {
-      const canonical = actionRegistry.getCanonicalName?.(name) ?? name;
-      return actions.list(turn).find((action) => action.name === canonical);
+    list: async (turn) => {
+      const thread = turn.threadContext();
+      const caller = { actor: turn.actor() as SessionActor | undefined, channelContext: thread };
+      const offered = await Promise.all(
+        permittedActions(turn).map(async (action) => {
+          const { name } = action.config;
+          if (deps.offeredTo && !(await deps.offeredTo(name, caller))) return [];
+          const connectedService = deps.connectedServiceOf?.(name, thread);
+          return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
+        }),
+      );
+      return offered.flat();
+    },
+    find: async (turn, name) => {
+      const canonical = canonicalOf(name);
+      return (await actions.list(turn)).find((action) => action.name === canonical);
     },
     appOf: (name) => {
       const metadata = actionRegistry.getMetadata?.(name);
       return metadata?.ownerType === "app" ? metadata.ownerId : undefined;
     },
-    permits: (turn, name) => actions.find(turn, name) !== undefined,
+    permits: (turn, name) =>
+      permittedActions(turn).some(({ config }) => config.name === canonicalOf(name)),
     run: (turn, name, input, account) =>
       turn.inTurn(() =>
         asTurnActor(turn, async (actor) => {
