@@ -5,9 +5,9 @@ import WebKit
 
 /// The sheet's loading bar waits for the app itself, which the page mounts
 /// after its own load. The tests wait for the page's events, not for a time:
-/// in CI the whole suite shares the main actor, which can hold a load or a
-/// message back for a minute. There, the first web view of a test process
-/// can also never finish its load, while a fresh one does.
+/// a slow CI runner can hold a load or a message back for a minute. There,
+/// the first web view of a test process can also never finish its load, while
+/// a fresh one does.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(5))) struct AppShownScriptTests {
     /// A page as the dashboard draws an app's: `main`, the host and its

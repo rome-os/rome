@@ -5,15 +5,18 @@ import Testing
 /// Rome Cloud's instance list for these tests alone: `RouteProtocol` is
 /// shared with suites that may run at the same time.
 final class InstanceListProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var list = #"{"items":[]}"#
-    /// Other paths, answered as given; anything else is a 404.
-    nonisolated(unsafe) static var other: [String: (Int, String)] = [:]
+    struct State {
+        var list = #"{"items":[]}"#
+        /// Other paths, answered as given; anything else is a 404.
+        var other: [String: (Int, String)] = [:]
+    }
+    static let state = Guarded(State())
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let path = request.url?.path() ?? ""
-        let (status, body) = path == "/v1/instances" ? (200, Self.list) : (Self.other[path] ?? (404, "{}"))
+        let (status, body) = path == "/v1/instances" ? (200, Self.state.list) : (Self.state.other[path] ?? (404, "{}"))
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
@@ -44,7 +47,7 @@ extension LastInstanceDefaults {
         }
 
         private func list(b: String, c: String = "stopped") {
-            InstanceListProtocol.list = #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"\#(b)"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"\#(c)"}]}"#
+            InstanceListProtocol.state.list = #"{"items":[{"id":"b","name":"B","slug":"b","origin":"https://b.example","status":"\#(b)"},{"id":"c","name":"C","slug":"c","origin":"https://c.example","status":"\#(c)"}]}"#
         }
 
         private func withCleanDefaults(_ body: () async -> Void) async {
@@ -84,10 +87,10 @@ extension LastInstanceDefaults {
                 UserDefaults.standard.set(try? JSONEncoder().encode(PendingUpgrade(target: "1.2.0", since: .now, from: "1.1.0")), forKey: "pendingUpgrade.b")
                 defer {
                     UserDefaults.standard.removeObject(forKey: "pendingUpgrade.b")
-                    InstanceListProtocol.other = [:]
+                    InstanceListProtocol.state.other = [:]
                 }
                 // B restarts on its new release: Rome Cloud still lists it, but cannot sign in to it yet.
-                InstanceListProtocol.other = [
+                InstanceListProtocol.state.other = [
                     "/api/auth/cloud/native/start": (200, #"{"authorization_request":{"client_id":"rome-instance","state":"s-1"},"origin":"https://b.example"}"#),
                     "/v1/instances/b/authorizations": (409, #"{"error":"instance_not_ready"}"#),
                 ]
@@ -118,9 +121,9 @@ extension LastInstanceDefaults {
                 UserDefaults.standard.set(try? JSONEncoder().encode(PendingUpgrade(target: "1.2.0", since: clock.date.addingTimeInterval(-UpdateGate.upgradeTimeout + 60), from: "1.1.0")), forKey: "pendingUpgrade.b")
                 defer {
                     UserDefaults.standard.removeObject(forKey: "pendingUpgrade.b")
-                    InstanceListProtocol.other = [:]
+                    InstanceListProtocol.state.other = [:]
                 }
-                InstanceListProtocol.other = [
+                InstanceListProtocol.state.other = [
                     "/api/auth/cloud/native/start": (200, #"{"authorization_request":{"client_id":"rome-instance","state":"s-1"},"origin":"https://b.example"}"#),
                     "/v1/instances/b/authorizations": (409, #"{"error":"instance_not_ready"}"#),
                 ]
@@ -139,8 +142,8 @@ extension LastInstanceDefaults {
                 #expect(app.update.waitingInstanceID == nil)
                 // B comes back; its push is tapped: B opens.
                 let future = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
-                InstanceListProtocol.other["/v1/instances/b/authorizations"] = (200, #"{"code":"code-1","state":"s-1","iss":"https://romeos.cc"}"#)
-                InstanceListProtocol.other["/api/auth/cloud/native/complete"] = (200, #"{"cookie_name":"rome_session","session_token":"t","expires_at":"\#(future)","origin":"https://b.example"}"#)
+                InstanceListProtocol.state.other["/v1/instances/b/authorizations"] = (200, #"{"code":"code-1","state":"s-1","iss":"https://romeos.cc"}"#)
+                InstanceListProtocol.state.other["/api/auth/cloud/native/complete"] = (200, #"{"cookie_name":"rome_session","session_token":"t","expires_at":"\#(future)","origin":"https://b.example"}"#)
                 list(b: "running")
                 await app.openFromPush(PushTarget(instanceId: "b"))
                 #expect(app.currentInstanceID == "b")
