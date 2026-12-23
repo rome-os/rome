@@ -18,6 +18,16 @@ export const notRun = (reason: NotRun["reason"], message: string) =>
 export const unavailable = (detail: string) =>
   notRun("unavailable", `Rome cannot reach devices now, so nothing was sent. ${detail}`);
 
+/** Why Rome Node itself cannot be used, and the step that helps. */
+export const SERVICE = {
+  notSetUp:
+    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud. The person links it in Settings › Devices.",
+  notRunning:
+    "Rome's device service is not running and did not start. The person can start it in Settings › Devices.",
+  otherVersion:
+    "Another version of Rome's device service is still running and has to be restarted. Settings › Devices says how.",
+};
+
 /** What a device returned, as a tool's result. */
 export function resultOf(value: unknown): ToolResult {
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -46,6 +56,8 @@ export function failureOf(
 ): ToolResult | NotRunError | NoAnswerError {
   // What ran it stopped halfway.
   if (kind === "interrupted") return unsure(device, tool, message);
+  // The client answers so, in place of a throw, for the tools of app windows.
+  if (details?.code === "daemon_version_mismatch") return unavailable(SERVICE.otherVersion);
   switch (code) {
     // The gateway had no connection of the device to pass the call to.
     case "target_unavailable":
@@ -83,6 +95,8 @@ export function failureOf(
     case "connection_replaced":
     case "audit_unavailable":
       return notRun("unavailable", `${message} ${tool} did not run on ${device}.`);
+    case "not_configured":
+      return unavailable(SERVICE.notSetUp);
     // The device answered, and cannot tell itself.
     case "action_outcome_unknown":
       return unsure(device, tool, message);

@@ -2325,7 +2325,8 @@ async function main() {
     devices,
     guardianOwn,
   });
-  const deviceToolDeps = { devices, actions: deviceActions, guardianOwn };
+  const romeNode = createRomeNodeService();
+  const deviceToolDeps = { devices, romeNode, actions: deviceActions, guardianOwn };
   registerOlderDeviceActions(actionRegistry, deviceToolDeps);
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
@@ -3577,7 +3578,7 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
-      romeNode: createRomeNodeService(),
+      romeNode,
       channelsService,
       chatSettings,
       actionEngine,

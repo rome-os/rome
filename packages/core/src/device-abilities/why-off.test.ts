@@ -10,6 +10,7 @@ import { deviceConnectionRoutes } from "../api/routes/device-connections.js";
 import { readDevices } from "../app-host/device-agent-tools.js";
 import { DeviceActions } from "../app-host/device-actions.js";
 import { connectServiceTools } from "../core/connect-service-tool.js";
+import { createRomeNodeService } from "../desktops/rome-node-service.js";
 import type { Devices } from "../devices/devices.js";
 import { createDevices } from "../devices/index.js";
 import { connectionPointer, withNextStep } from "../personal-data/connection-pointer.js";
@@ -58,7 +59,12 @@ async function textsFor(permission: string, live = false) {
   const guardianOwn = async () => true;
   const actions = new DeviceActions(devices, guardianOwn, () => undefined);
   const called = await actions.call("calendar.events", phone.id, {});
-  const deps = { devices, actions, guardianOwn };
+  const deps = {
+    devices,
+    romeNode: createRomeNodeService(node.createClient),
+    actions,
+    guardianOwn,
+  };
   const read = await readDevices.action(deps).execute({});
   const listed = await Effect.runPromise(devices.list());
   const connect = async (widgets: "card" | "plain_text", language: string) => {

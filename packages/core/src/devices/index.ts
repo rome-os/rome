@@ -8,7 +8,7 @@ import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
 import { reportOfAnswer } from "./answers.js";
 import type { Device, DeviceCall, Devices, DeviceTool } from "./devices.js";
-import { notRun, unavailable } from "./outcomes.js";
+import { notRun } from "./outcomes.js";
 import {
   type KnownReport,
   type ReportedAbility,
@@ -140,7 +140,7 @@ export function createDevices(deps: DevicesDeps): Devices {
         let device = find();
         if (!device) {
           yield* refresh(node).pipe(
-            Effect.mapError(() => unavailable("Rome could not read the list of devices.")),
+            Effect.catchTag("NotListed", ({ cause }) => node.unusable(cause)),
           );
           device = find();
         }
