@@ -1,10 +1,12 @@
 import { File as FileIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UnsharedFile, useSharedFile } from "./shared-files";
 
 /**
  * A file shown in chat as a compact chip: a link to the stored file that saves
  * it under its own name (`download`). Every file is saved, a pdf too, so the
- * desktop app's authenticated session handles it like any other file.
+ * desktop app's authenticated session handles it like any other file. On a
+ * share page it opens the page of the copy the link carries instead.
  */
 export function FileChip({
   href,
@@ -21,12 +23,14 @@ export function FileChip({
    */
   onOpen?: () => Promise<boolean>;
 }) {
+  const shared = useSharedFile(href);
+  if (shared === null) return <UnsharedFile label={label} className={className} />;
   return (
     <a
-      href={href}
+      href={shared?.page ?? href}
       target="_blank"
       rel="noopener"
-      download={label}
+      download={shared ? undefined : label}
       onClick={(event) => {
         if (
           !onOpen ||

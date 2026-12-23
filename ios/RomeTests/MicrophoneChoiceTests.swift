@@ -33,6 +33,32 @@ import Testing
         #expect(session.categoryOptions == options)
     }
 
+    /// The simulator plays on a session left on `.record`, and a phone does
+    /// not, so this checks the category rather than playback.
+    @MainActor
+    @Test(.enabled(if: AVAudioApplication.shared.recordPermission == .granted, "Needs the microphone allowed"))
+    func voiceInputLeavesTheAudioSessionAbleToPlay() throws {
+        let session = AVAudioSession.sharedInstance()
+        let source = MicrophoneSource()
+        // Without an input to record from, start throws, and must release the session too.
+        if (try? source.start(onChunk: { _ in }, onLost: {})) != nil {
+            #expect(session.category == .record)
+        }
+        source.close()
+        #expect(session.category == .soloAmbient)
+        #expect(session.mode == .default)
+    }
+
+    @MainActor
+    @Test func releasingTheMicrophonePutsBackTheLaunchCategory() throws {
+        let session = AVAudioSession.sharedInstance()
+        try MicrophoneChoice.prepare(session)
+        #expect(session.category == .record)
+        MicrophoneChoice.release(session)
+        #expect(session.category == .soloAmbient)
+        #expect(session.categoryOptions == [])
+    }
+
     @Test func isTheSystemDefaultUntilOneIsChosenAndAgainAfterItIsCleared() {
         let choice = fresh()
         #expect(choice.chosen == nil)

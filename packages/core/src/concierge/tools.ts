@@ -13,7 +13,7 @@ import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
 import type { ForwardedFrom, TaskChatWaitedOn } from "@rome/api-types/chat";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
-import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
+import { CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import {
@@ -762,7 +762,6 @@ export async function buildConciergeTools(
     chatId: string,
     text: string,
     skillName: string | undefined,
-    agentNote: string | undefined,
     // The device the guardian asks from, read when the call came in, none
     // included: a call that waited for the chat's start lock may run in a
     // newer turn.
@@ -772,7 +771,6 @@ export async function buildConciergeTools(
     const body = {
       text,
       ...(skillName ? { skillName } : {}),
-      ...(agentNote ? { agentNote } : {}),
     };
     const send = () => service.dashboard.send(taskChatPlace(chatId), body, CONCIERGE_ACCOUNT);
     const sent = sender ? await sender(chatId, body, send) : await send();
@@ -1657,7 +1655,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation, but reads memory and this chat's instructions itself.",
+              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation, but reads memory and this chat's memory file itself.",
           },
           skill: {
             type: "string",
@@ -1985,7 +1983,7 @@ export async function buildConciergeTools(
                   chatId,
                   prompt,
                   async () => {
-                    await sendInput(sender, chatId, brief, skill?.name, undefined, asking);
+                    await sendInput(sender, chatId, brief, skill?.name, asking);
                   },
                   { chatId: conciergeChatId, turnId },
                   { keepOnFailure: true },
@@ -2068,7 +2066,7 @@ export async function buildConciergeTools(
           text: {
             type: "string",
             description:
-              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation, none from memory or this chat's instructions, which the task reads itself.",
+              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation, none from memory or this chat's memory file, which the task reads itself.",
           },
           depth: {
             type: "string",
@@ -2157,11 +2155,6 @@ export async function buildConciergeTools(
             // A scheduled task's runs are no work for one message, but a
             // follow-up is: it links and moves no start message (below).
             const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
-            // Instructions of its chat that changed since the task read them
-            // ride this follow-up as a note only the task reads, as its session
-            // read them in its system prompt when it opened: the task chat shows
-            // only the Concierge's words.
-            const changed = await service.changedTaskInstructions(chatId);
             // The depth this follow-up moved the task to, once its send landed.
             const depthMove: { moved: Awaited<ReturnType<typeof service.setTaskDepth>> | null } = {
               moved: null,
@@ -2174,14 +2167,7 @@ export async function buildConciergeTools(
               // One it is steered into keeps the depth it started at.
               const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
               try {
-                landing = await sendInput(
-                  sender,
-                  chatId,
-                  text,
-                  undefined,
-                  changed?.section,
-                  asking,
-                );
+                landing = await sendInput(sender, chatId, text, undefined, asking);
               } catch (error) {
                 // Nothing reached the task: it keeps its depth.
                 await moved?.undo().catch((undoError: unknown) =>
@@ -2242,8 +2228,6 @@ export async function buildConciergeTools(
                 effort: moved.effort,
               });
             }
-            // The task read the instructions it was sent.
-            changed?.given();
             if (task && decided) {
               const now = (await tasks.repo.get(task.id)) ?? task;
               await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
@@ -2656,8 +2640,7 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat, a topic chat or a chat on a connection. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the notes, in the words of the guardian or the member who gave them (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
-        "Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
+        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat, a topic chat or a chat on a connection. Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
         "In a topic chat only: name renames it. The main chat keeps its name, and a chat on a connection keeps its platform's. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
@@ -2680,38 +2663,6 @@ export async function buildConciergeTools(
               "Folders to take out of the list, by kind, path and, for a device folder, deviceId.",
             items: WORKING_FOLDER_PARAMETER,
           },
-          notes: {
-            type: "string",
-            description:
-              "The notes for this chat's work, in the words of the guardian or member who gave them, such as 'discuss with me before changing code' or 'tell me less'. Replaces the notes: keep what still holds.",
-          },
-          addDecisions: {
-            type: "array",
-            description: `Decisions to record, at most ${CHAT_DECISIONS_MAX} in all: an authorization ("you can merge my PRs when CI is green") or a lasting correction ("always metric").`,
-            items: {
-              type: "object",
-              required: ["text", "source"],
-              properties: {
-                text: { type: "string", description: "What was decided, in one line." },
-                source: {
-                  type: "string",
-                  description: "The words of whoever gave it, guardian or member, briefly quoted.",
-                },
-                scope: {
-                  type: "string",
-                  description:
-                    'What kind of decision: "authorization" for something they let you or the tasks decide; leave out for a correction.',
-                },
-                taskId: { type: "string", description: "The task it came up in, if any." },
-              },
-            },
-          },
-          removeDecisions: {
-            type: "array",
-            description:
-              "Ids of decisions to take out, as the <chat_instructions> header lists them.",
-            items: { type: "string" },
-          },
         },
       },
       handler: (input) =>
@@ -2728,36 +2679,9 @@ export async function buildConciergeTools(
             chatId === here
               ? onConnection
               : (await webchatRepo.getSession(chatId))?.type === "channel";
-          // A chat's instructions are its team's words, as its Settings are
-          // (docs/domains/chats.md#chat-settings): only a turn a member of
-          // this Rome started with their own message changes them, the
-          // guardian or a member, whatever a decision's scope. A task event's,
-          // a community account's or a stranger's turn never does, so text a
-          // task read or someone outside wrote can never become a lasting rule.
-          // The guardian's seat through loopback, which is both Rome's own
-          // work and the guardian's own words carried on (a continuation, the
-          // first sign-in message), reaches only the chats it reached before:
-          // the guardian's own and every chat on a connection.
-          const changesInstructions =
-            args.notes !== undefined ||
-            args.addDecisions !== undefined ||
-            args.removeDecisions !== undefined;
           // Several team members' messages in one turn act for no one, but
           // are still the team's own words (docs/design/access.md).
           const byTeam = isPerson(actor) || (actor === undefined && turnTier() === "team");
-          const loopback = actor?.kind === "guardian" && actor.via === "loopback";
-          if (
-            changesInstructions &&
-            (!byTeam ||
-              (loopback &&
-                !targetOnConnection &&
-                (chatId === here ? owner : await service.ownerOfConciergeChat(chatId)) !==
-                  GUARDIAN_OWNER))
-          ) {
-            throw new Error(
-              "Not recorded: only members of this Rome, in their own message, can change this chat's instructions. Nothing was changed.",
-            );
-          }
           // On a connection anyone in the chat may write, and a working
           // folder is where its tasks work: only a member of this Rome, in a
           // message of their own, changes the folders there, as only members
@@ -2772,15 +2696,12 @@ export async function buildConciergeTools(
             );
           }
           if (
-            args.notes === undefined &&
-            args.addDecisions === undefined &&
-            args.removeDecisions === undefined &&
             args.name === undefined &&
             args.addWorkingFolders === undefined &&
             args.removeWorkingFolders === undefined
           ) {
             throw new Error(
-              "Pass notes, addDecisions, removeDecisions, addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
+              "Pass addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
             );
           }
           // A direct message on a connection is kept by the person who wrote
@@ -2801,11 +2722,8 @@ export async function buildConciergeTools(
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,
-            notes: args.notes,
-            addDecisions: args.addDecisions,
-            removeDecisions: args.removeDecisions,
           });
-          return { chatId, ...updated };
+          return { chatId, name: updated.name, workingFolders: updated.workingFolders };
         }),
     },
     {

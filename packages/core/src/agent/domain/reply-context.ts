@@ -58,13 +58,6 @@ export function currentMessageSection(prompt: string, fields?: MessageFields | n
   return [`<current_message${attributes(fields)}>`, sealed(prompt), "</current_message>"];
 }
 
-/** A note another agent's send adds ahead of the turn's own message, outside
- *  its tag. A `current_message` tag in it is escaped, so the note cannot pass
- *  for a message. */
-export function senderNote(note: string): string {
-  return sealed(note);
-}
-
 /** `prompt` with any `current_message` tag in it escaped, so the text a
  *  sender writes cannot close its block and open one that names someone else. */
 function sealed(prompt: string): string {

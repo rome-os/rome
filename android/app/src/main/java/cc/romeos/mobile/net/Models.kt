@@ -610,19 +610,13 @@ data class SidebarPin(val type: String, val id: String)
  */
 data class AccountIdentity(val guardian: Boolean, val name: String?, val avatarUrl: String? = null)
 
-/** A decision the Concierge recorded in a chat: an authorization or a lasting correction, with the guardian's words it rests on. */
+/** A decision an older instance recorded in a chat, in one line. */
 @Serializable
-data class ChatDecision(
-    val id: String,
-    /** What was decided, in one line. */
-    val text: String = "",
-    /** The guardian's words it rests on. */
-    val source: String = "",
-    val scope: String? = null,
-    val taskId: String? = null,
-    /** When it was recorded, as an ISO 8601 time. */
-    val at: String = "",
-)
+data class ChatDecision(val text: String = "")
+
+/** A chat's memory file: its path from the memory folder's root, and what it holds, empty when there is none. */
+@Serializable
+data class ChatMemory(val path: String = "", val content: String = "")
 
 /**
  * `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's settings, the main
@@ -632,18 +626,20 @@ data class ChatDecision(
 data class ChatSettings(
     val name: String = "",
     val workingFolders: List<WorkingFolder> = emptyList(),
-    /** The guardian's own notes for the chat's work; empty for none. */
+    /** The chat's memory file, to read (docs/domains/chats.md#chat-memory). Absent from older instances, which keep [notes] and [decisions]. */
+    val memory: ChatMemory? = null,
+    /** An older instance's notes for the chat's work. */
     val notes: String? = null,
-    /** What the Concierge recorded in the chat, oldest first. */
+    /** What an older instance recorded in the chat, oldest first. */
     val decisions: List<ChatDecision>? = null,
-    /**
-     * The caller changes its instructions: always, except on an older instance, which lets
-     * only the chat's own person.
-     */
-    val canChangeInstructions: Boolean? = null,
     /** The chat keeps its name, a chat on a connection's, which is its platform's. */
     val fixedName: Boolean? = null,
-)
+) {
+    /** What the chat keeps for its work: the memory file, or an older instance's notes and decisions, a line each. */
+    val memoryText: String
+        get() = memory?.content
+            ?: listOf(notes.orEmpty(), decisions.orEmpty().joinToString("\n") { "- ${it.text}" }).filter { it.isNotEmpty() }.joinToString("\n\n")
+}
 
 /** What a settings save sends: a null field stays as it is. */
 data class ChatSettingsUpdate(
@@ -652,10 +648,6 @@ data class ChatSettingsUpdate(
     val workingFolders: List<WorkingFolder>? = null,
     /** The folders as last read: the server answers 409 when they changed. */
     val expectedWorkingFolders: List<WorkingFolder>? = null,
-    val notes: String? = null,
-    /** The notes as last read: the server answers 409 when they changed. */
-    val expectedNotes: String? = null,
-    val removeDecisions: List<String>? = null,
 ) {
     val isEmpty: Boolean get() = this == ChatSettingsUpdate()
 
@@ -665,9 +657,6 @@ data class ChatSettingsUpdate(
                 name?.let { put("name", JsonPrimitive(it)) }
                 workingFolders?.let { put("workingFolders", JsonArray(it.map(WorkingFolder::input))) }
                 expectedWorkingFolders?.let { put("expectedWorkingFolders", JsonArray(it.map(WorkingFolder::input))) }
-                notes?.let { put("notes", JsonPrimitive(it)) }
-                expectedNotes?.let { put("expectedNotes", JsonPrimitive(it)) }
-                removeDecisions?.let { put("removeDecisions", JsonArray(it.map(::JsonPrimitive))) }
             },
         )
 }

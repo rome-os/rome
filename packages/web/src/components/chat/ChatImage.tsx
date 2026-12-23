@@ -20,6 +20,7 @@ import { replyPictures, VIEWER_PICTURE_ATTR } from "@/lib/reply-pictures";
 import { resolveViewerSource, useViewerSource, VIEWER_LARGE_WIDTH } from "@/lib/viewer-sources";
 import { cn } from "@/lib/utils";
 import { FileChip } from "./FileChip";
+import { UnsharedFile, useSharedFile } from "./shared-files";
 import {
   ImagePreviewContent,
   type PreviewContentProps,
@@ -152,7 +153,7 @@ type ChatImageProps = ComponentPropsWithoutRef<"img"> & {
  * so it can still be saved.
  */
 export function ChatMedia({
-  src,
+  src: linked,
   kind,
   label,
 }: {
@@ -161,7 +162,10 @@ export function ChatMedia({
   label?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const name = label || fileNameOf(src);
+  const shared = useSharedFile(linked);
+  const src = shared?.contentUrl ?? linked;
+  const name = label || shared?.name || fileNameOf(src);
+  if (shared === null) return <UnsharedFile label={name} />;
   return (
     <div data-streamdown="media-wrapper" className="my-4 inline-block max-w-full">
       {failed ? (
@@ -202,7 +206,7 @@ export function ChatMedia({
  */
 export function ChatImage({
   node: _node,
-  src,
+  src: linked,
   alt,
   className,
   wrapperClassName,
@@ -214,9 +218,12 @@ export function ChatImage({
   const { t } = useTranslation("chat");
   const [failedSrc, setFailedSrc] = useState<string>();
   const insideLink = useContext(InsideLinkContext);
-  if (!src) return null;
-  const media = mediaKindOfSrc(src);
-  if (media) return <ChatMedia src={src} kind={media} label={alt} />;
+  const shared = useSharedFile(linked);
+  if (!linked) return null;
+  const media = mediaKindOfSrc(linked);
+  if (media) return <ChatMedia src={linked} kind={media} label={alt} />;
+  if (shared === null) return <UnsharedFile label={alt || fileNameOf(linked)} />;
+  const src = shared?.contentUrl ?? linked;
   const thumbnail = thumbnailSrc(src, thumbnailWidth);
 
   const image = (

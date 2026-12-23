@@ -76,8 +76,6 @@ export interface Signals {
   chatSends: number;
   /** Tasks the Concierge started over the chat's turns. Absent from runs before it was read. */
   tasksStarted?: number;
-  /** Writes to the chat's instructions (`concierge.instructions`). */
-  instructionWrites?: number;
   /** Task questions the Concierge answered for the owner (`concierge.decided`). */
   decided?: number;
   /** Messages the owner read after each of their messages, before the next. */
@@ -121,9 +119,6 @@ export function signalsOf(
     },
     chatSends: turns.reduce((sum, t) => sum + (t.tools.chat_send ?? 0), 0),
     tasksStarted: turns.reduce((sum, t) => sum + (t.tools.chat_start ?? 0), 0),
-    instructionWrites: logData<{ chatId: string }>(logs, "concierge.instructions").filter(
-      (line) => line.chatId === chatId,
-    ).length,
     decided: logData<{ chatId: string }>(logs, "concierge.decided").filter(
       (line) => line.chatId === chatId,
     ).length,
@@ -149,8 +144,8 @@ export function signalsMarkdown(
     "",
     'Read from the stack\'s log. Forwards: `answer_forward` calls by the result kind the conclusion states, sent / refused, and "let through" when a non-deliverable went whole because a person wrote that turn. Turns: count @ effort, p50 duration, mean prompt and output tokens per turn. Messages per step: what the owner read after each of their messages.',
     "",
-    "| Prompt | Config | Run | Forwards | Milestones | chat_start | chat_send | Decided | Instructions | Guardian turns | Task-event turns | Messages per step |",
-    "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    "| Prompt | Config | Run | Forwards | Milestones | chat_start | chat_send | Decided | Guardian turns | Task-event turns | Messages per step |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const r of rows.sort(
     (a, b) => a.id.localeCompare(b.id) || a.config.localeCompare(b.config),
@@ -168,7 +163,7 @@ export function signalsMarkdown(
         .map(([k, v]) => `${k} ${v}`)
         .join(", ") || "–";
     lines.push(
-      `| ${r.id} | ${r.config} | ${r.run} | ${forwards} | ${milestones} | ${s.tasksStarted ?? "–"} | ${s.chatSends} | ${s.decided ?? "–"} | ${s.instructionWrites ?? "–"} | ${turnCell(s.turns.guardian)} | ${turnCell(s.turns.system)} | ${s.stepMessages.join(", ")} |`,
+      `| ${r.id} | ${r.config} | ${r.run} | ${forwards} | ${milestones} | ${s.tasksStarted ?? "–"} | ${s.chatSends} | ${s.decided ?? "–"} | ${turnCell(s.turns.guardian)} | ${turnCell(s.turns.system)} | ${s.stepMessages.join(", ")} |`,
     );
   }
   return `${lines.join("\n")}\n`;

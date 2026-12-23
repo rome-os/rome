@@ -95,13 +95,9 @@ describe("signalsOf", () => {
     );
   });
 
-  it("counts starts, instruction writes and decisions", () => {
+  it("counts starts and decisions", () => {
     const s = signalsOf(
-      [
-        line("concierge.instructions", { chatId: "c1", notes: true, decisions: 1 }),
-        line("concierge.instructions", { chatId: "other", notes: false, decisions: 0 }),
-        line("concierge.decided", { chatId: "c1", taskChatId: "k1" }),
-      ].join("\n"),
+      [line("concierge.decided", { chatId: "c1", taskChatId: "k1" })].join("\n"),
       "c1",
       ["k1"],
       [
@@ -110,6 +106,6 @@ describe("signalsOf", () => {
       ],
       [],
     );
-    expect(s).toMatchObject({ tasksStarted: 3, instructionWrites: 1, decided: 1 });
+    expect(s).toMatchObject({ tasksStarted: 3, decided: 1 });
   });
 });

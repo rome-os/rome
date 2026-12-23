@@ -1033,10 +1033,10 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
     let drawer: Drawer
     let page: Page
 
-    /// A finger is on the drawer's edge.
-    @State private var edgeTouched = false
-    /// The finger's pull on the drawer while a drag runs. It springs back to
-    /// zero with the drawer when the drag ends or the system cancels it.
+    /// How far a swipe from the left edge has pulled the closed drawer out.
+    @State private var edgePull: CGFloat = 0
+    /// The finger's pull on the open drawer while a drag runs. It springs back
+    /// to zero with the drawer when the drag ends or the system cancels it.
     @GestureState(resetTransaction: Transaction(animation: MainShell.drawerSpring))
     private var drag = DrawerDrag()
     /// The axis the running drag locked on its first movement, for `onEnded`,
@@ -1086,20 +1086,8 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
                 .shadow(color: .black.opacity(0.12 * progress), radius: 15, x: -8, y: 0)
                 .offset(x: column + width * progress)
                 .ignoresSafeArea()
-                .overlay(alignment: .leading) {
-                    if edge {
-                        Color.clear
-                            .frame(width: 22)
-                            .contentShape(Rectangle())
-                            .gesture(drawerDrag)
-                            // The edge sits above the list, which never feels this
-                            // touch: stop its glide on touch-down, as the list would.
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { _ in if !edgeTouched { edgeTouched = true; Scrolling.stopGlides() } }
-                                    .onEnded { _ in edgeTouched = false }
-                            )
-                    }
+                .background {
+                    DrawerEdgeSwipe(enabled: edge, onPull: { edgePull = $0 }, onEnd: endEdgeSwipe)
                 }
         }
         // While the drawer is open, a sideways drag anywhere, on the drawer or
@@ -1122,14 +1110,28 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
     /// How far the drawer is out, 0 to 1, the finger's pull included.
     private var dragProgress: CGFloat {
         let base: CGFloat = open ? 1 : 0
-        return min(1, max(0, base + drag.offset / width))
+        return min(1, max(0, base + (drag.offset + edgePull) / width))
     }
 
     private func close() {
         withAnimation(MainShell.drawerSpring) { open = false }
     }
 
-    /// Opens from the left edge or closes from anywhere, following the finger.
+    /// The swipe from the edge ended, `flung` where it was heading: the drawer
+    /// goes on out, or springs back.
+    private func endEdgeSwipe(travel: CGFloat, flung: CGFloat) {
+        withAnimation(MainShell.drawerSpring) {
+            edgePull = 0
+            if passes(travel: travel, flung: flung) { open = true }
+        }
+    }
+
+    /// Far or fast enough to open or close the drawer.
+    private func passes(travel: CGFloat, flung: CGFloat) -> Bool {
+        travel > width * 0.35 || flung > width * 0.5
+    }
+
+    /// Closes the open drawer from anywhere, following the finger.
     /// The translation is read in screen space: the chat moves under the finger,
     /// and reading it in the chat's own space would feed the motion back into itself.
     private var drawerDrag: some Gesture {
@@ -1138,7 +1140,7 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
                 let move = value.translation
                 if state.horizontal == nil { state.horizontal = abs(move.width) > abs(move.height) }
                 guard state.horizontal == true else { return }
-                state.offset = open ? min(0, move.width) : max(0, move.width)
+                state.offset = min(0, move.width)
             }
             .onChanged { value in
                 // A new start point is a new drag, also after a cancelled one.
@@ -1158,10 +1160,108 @@ private struct DrawerSlide<Drawer: View, Page: View>: View {
             .onEnded { value in
                 defer { dragAxis = nil }
                 guard let axis = dragAxis, axis.start == value.startLocation, axis.horizontal else { return }
-                let travel = open ? -value.translation.width : value.translation.width
-                let flung = open ? -value.predictedEndTranslation.width : value.predictedEndTranslation.width
-                let toggle = travel > width * 0.35 || flung > width * 0.5
-                if toggle { withAnimation(MainShell.drawerSpring) { open.toggle() } }
+                if passes(travel: -value.translation.width, flung: -value.predictedEndTranslation.width) { close() }
             }
+    }
+}
+
+/// The swipe from the left edge that opens the drawer. It recognizes on the
+/// view that holds the whole page and draws nothing over it, so a tap, a press
+/// or an up and down scroll that starts at the edge still reaches what is
+/// under the finger. A swipe that starts on a button takes the touch from it.
+private struct DrawerEdgeSwipe: UIViewRepresentable {
+    let enabled: Bool
+    /// The finger's way to the right so far.
+    let onPull: (CGFloat) -> Void
+    /// Its way when it lifts, and where it was heading. Both are 0 when the
+    /// system cancels the swipe.
+    let onEnd: (_ travel: CGFloat, _ flung: CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        anchor.pan = context.coordinator.pan
+        return anchor
+    }
+
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        context.coordinator.onPull = onPull
+        context.coordinator.onEnd = onEnd
+        if context.coordinator.pan.isEnabled != enabled { context.coordinator.pan.isEnabled = enabled }
+    }
+
+    static func dismantleUIView(_ anchor: Anchor, coordinator: Coordinator) {
+        coordinator.pan.view?.removeGestureRecognizer(coordinator.pan)
+    }
+
+    /// Finds the view of the controller that holds the page. A sheet or a
+    /// cover has its own controller, so its touches never come here.
+    final class Anchor: UIView {
+        var pan: UIPanGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, let pan else { return }
+            var responder = next
+            while let current = responder, !(current is UIViewController) { responder = current.next }
+            guard let host = (responder as? UIViewController)?.view, pan.view !== host else { return }
+            host.addGestureRecognizer(pan)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// How far from the edge a swipe may start.
+        static let reach: CGFloat = 22
+
+        let pan = UIPanGestureRecognizer()
+        var onPull: (CGFloat) -> Void = { _ in }
+        var onEnd: (CGFloat, CGFloat) -> Void = { _, _ in }
+
+        override init() {
+            super.init()
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            pan.addTarget(self, action: #selector(moved))
+        }
+
+        @objc private func moved() {
+            let travel = max(0, pan.translation(in: pan.view).x)
+            switch pan.state {
+            case .began:
+                // The drawer starts to move: the keyboard goes now, not once
+                // it is open, and a list still gliding stops.
+                Keyboard.dismiss()
+                Scrolling.stopGlides()
+                onPull(travel)
+            case .changed:
+                onPull(travel)
+            case .ended:
+                // A quarter second on at the speed it lifted with.
+                onEnd(travel, travel + pan.velocity(in: pan.view).x * 0.25)
+            case .cancelled, .failed:
+                onEnd(0, 0)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touch.location(in: pan.view).x < Self.reach
+        }
+
+        /// The first movement decides, so an up and down scroll never moves the drawer.
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            let move = pan.translation(in: pan.view)
+            return move.x > abs(move.y)
+        }
+
+        /// A list or a wide table under the finger scrolls only once this is
+        /// not a swipe to the right.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
     }
 }

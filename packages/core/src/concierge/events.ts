@@ -1130,8 +1130,7 @@ export function startConciergeEvents(
       },
     }),
     // A task that ended closes the cards it still had open; one that starts
-    // again opens them. Its session may stay open, so what it read of its
-    // chat's instructions stands until a session opens again and reads them.
+    // again opens them.
     tasks.onEnded((row) => {
       service.forgetMilestone(row.id);
       if (row.sessionId) {

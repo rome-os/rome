@@ -46,7 +46,7 @@ export function newShareToken(): string {
 export function sharedFileSnapshot(
   copy: StoredAsset,
   name: string,
-  sourceHash: string,
+  sourceHash: string | null,
 ): SharedFileSnapshot {
   const described = describeFile(name);
   return {
@@ -60,54 +60,94 @@ export function sharedFileSnapshot(
   };
 }
 
+/**
+ * A copy a chat link carries, one of `files` in its `shared_chats.snapshot`.
+ * It is the link's own, as a file link's copy is.
+ */
+export interface ChatShareFileCopy extends SharedFileSnapshot {
+  /** `<n>.<ext>`: names it in the link's public addresses. */
+  id: string;
+  /** Every path the messages link it by, as `fileOfChatLink` reads them. */
+  links: string[];
+}
+
+/** The copies a chat link's stored snapshot carries; none for a file link's. */
+export function chatShareCopies(snapshot: unknown): ChatShareFileCopy[] {
+  const files = (snapshot as { files?: unknown } | null)?.files;
+  if (!Array.isArray(files)) return [];
+  return files.flatMap((stored: Partial<ChatShareFileCopy> | null) => {
+    const file = sharedFileOf(stored);
+    return file && typeof stored?.id === "string" && Array.isArray(stored.links)
+      ? [{ ...file, id: stored.id, links: stored.links }]
+      : [];
+  });
+}
+
 /** A file link's stored snapshot, or null when it is not one. */
 export function parseSharedFile(snapshot: string): SharedFileSnapshot | null {
   try {
-    const parsed = JSON.parse(snapshot) as Partial<SharedFileSnapshot> | null;
-    if (
-      !parsed ||
-      typeof parsed.asset !== "string" ||
-      !ASSET_NAME.test(parsed.asset) ||
-      typeof parsed.name !== "string" ||
-      typeof parsed.size !== "number"
-    ) {
-      return null;
-    }
-    const described = describeFile(parsed.name);
-    return {
-      asset: parsed.asset,
-      name: parsed.name,
-      mimeType: described.mimeType,
-      fileKind: described.kind,
-      size: parsed.size,
-      copiedAt: typeof parsed.copiedAt === "string" ? parsed.copiedAt : "",
-      sourceHash: typeof parsed.sourceHash === "string" ? parsed.sourceHash : null,
-    };
+    return sharedFileOf(JSON.parse(snapshot) as Partial<SharedFileSnapshot> | null);
   } catch {
     return null;
   }
 }
 
-/** Where a file link's copy lies. */
+function sharedFileOf(parsed: Partial<SharedFileSnapshot> | null): SharedFileSnapshot | null {
+  if (
+    !parsed ||
+    typeof parsed.asset !== "string" ||
+    !ASSET_NAME.test(parsed.asset) ||
+    typeof parsed.name !== "string" ||
+    typeof parsed.size !== "number"
+  ) {
+    return null;
+  }
+  const described = describeFile(parsed.name);
+  return {
+    asset: parsed.asset,
+    name: parsed.name,
+    mimeType: described.mimeType,
+    fileKind: described.kind,
+    size: parsed.size,
+    copiedAt: typeof parsed.copiedAt === "string" ? parsed.copiedAt : "",
+    sourceHash: typeof parsed.sourceHash === "string" ? parsed.sourceHash : null,
+  };
+}
+
+/** Where a link's copy lies. */
 export function sharedCopyPath(snapshot: SharedFileSnapshot): string {
   return join(getAssetsDir(), snapshot.asset);
 }
 
-/**
- * Deletes the copy a file link opened, once the link opens another or none.
- * A copy already gone is no error.
- */
-export async function removeSharedCopy(snapshot: string): Promise<void> {
+/** The copies a link's stored snapshot names: a file link's one, or the files a chat link carries. */
+export function sharedCopies(snapshot: string): SharedFileSnapshot[] {
   const file = parseSharedFile(snapshot);
-  if (!file) return;
-  await unlink(sharedCopyPath(file)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") {
-      log.warn("could not delete a shared file's old copy", {
-        asset: file.asset,
-        error: error.message,
-      });
-    }
-  });
+  if (file) return [file];
+  try {
+    return chatShareCopies(JSON.parse(snapshot));
+  } catch {
+    // A snapshot that does not parse names no copy.
+    return [];
+  }
+}
+
+/** Deletes the copies a link's stored snapshot names, once the link opens others or none. */
+export async function removeSharedCopies(snapshot: string): Promise<void> {
+  await removeCopies(sharedCopies(snapshot));
+}
+
+/** Deletes copies `files`. A copy already gone is no error. */
+export async function removeCopies(files: readonly SharedFileSnapshot[]): Promise<void> {
+  for (const file of files) {
+    await unlink(sharedCopyPath(file)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") {
+        log.warn("could not delete a share link's copy", {
+          asset: file.asset,
+          error: error.message,
+        });
+      }
+    });
+  }
 }
 
 /** A file a link copies: the path read, the name the page shows, and its one-link key. */
@@ -173,7 +213,7 @@ export async function shareFile(
   if (existing) {
     const before = await repo.updateSharedFile(existing.id, { title: source.name, snapshot });
     if (before) {
-      await removeSharedCopy(before.snapshot);
+      await removeSharedCopies(before.snapshot);
       return { kind: "shared", id: existing.id, updated: true };
     }
     // Revoked meanwhile: the file has no link now, so it gets a new one.
@@ -191,7 +231,7 @@ export async function shareFile(
   });
   if (!created) {
     // Another request shared the same file first.
-    await removeSharedCopy(snapshot);
+    await removeSharedCopies(snapshot);
     const winner = await repo.getLiveSharedFile(source.key);
     return winner ? { kind: "conflict", id: winner.id } : { kind: "retry" };
   }

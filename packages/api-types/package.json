@@ -15,6 +15,7 @@
     "./link-preview": "./src/link-preview.ts",
     "./chat-outputs": "./src/chat-outputs.ts",
     "./shares": "./src/shares.ts",
+    "./chat-file-links": "./src/chat-file-links.ts",
     "./image-thumbnails": "./src/image-thumbnails.ts",
     "./uploads": "./src/uploads.ts",
     "./file-kinds": "./src/file-kinds.ts",

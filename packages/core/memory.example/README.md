@@ -14,6 +14,9 @@ memory/
 │   ├── README.md                     # Topic-memory conventions
 │   └── <topic>.md                    # One file per topic (e.g. health.md, finances.md)
 │
+├── chats/                            # Per-chat memory: what holds only for one chat's work
+│   └── <chat>.md                     # One file per chat, named by the chat's id
+│
 ├── journal/                          # Daily journal entries (details + events)
 │   └── yyyy/
 │       └── mm/
@@ -39,7 +42,8 @@ The agent reads memory files at the start of each session to build context:
 4. **Topic files** (`topics/<topic>.md`) hold the durable, per-subject knowledge that MEMORY.md only points to. They are loaded on-demand when the agent works on that subject, so they can hold more than MEMORY.md.
 5. **Project summaries** (`projects/<project-name>/PROJECT.md`) contribute their first paragraph to the main agent's always-loaded context. The rest of each file is for deeper reference and maintenance.
 6. **Person profiles** (`<person-id>.md`) are loaded on-demand when the agent interacts with or discusses a specific person.
-7. **Journal entries** hold details and events, loaded on-demand for recent context (e.g., the last few days). Durable takeaways are distilled up into a topic file or MEMORY.md.
+7. **Chat files** (`chats/<chat>.md`) hold what applies only to one Concierge chat and the tasks started from it: how its work should go, and what the team lets Rome decide there. Rome gives a chat's file to that chat and its tasks, and the chat's Settings show it.
+8. **Journal entries** hold details and events, loaded on-demand for recent context (e.g., the last few days). Durable takeaways are distilled up into a topic file or MEMORY.md.
 
 ### Memory Writing Flow
 

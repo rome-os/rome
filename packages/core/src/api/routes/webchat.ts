@@ -9,7 +9,7 @@ import {
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { bySignedInSession } from "../../access/team.js";
 import { pinnedModelOf } from "../../webchat/chat-providers.js";
-import { ownerOf } from "../../webchat/owner.js";
+import { isChatOnConnection, ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
 import { CONCIERGE_UNREAD_CAP } from "../../concierge/service.js";
 import {
@@ -75,8 +75,13 @@ import type {
   TraceTokenUsage,
 } from "@rome/api-types/trace-segments";
 import { type ChatShareSnapshot, type ChatShareMessage, shareTitleOf } from "../share-snapshot.js";
-import { removeSharedCopy } from "../../webchat/shared-files.js";
-import type { ShareLinkSummary } from "@rome/api-types/shares";
+import { ChatShareFiles, type ShareSourceChat } from "../../webchat/chat-share-files.js";
+import { removeCopies, removeSharedCopies } from "../../webchat/shared-files.js";
+import type {
+  ChatShareFileError,
+  ChatShareFilesResponse,
+  ShareLinkSummary,
+} from "@rome/api-types/shares";
 import { createRegistryAppResolver } from "../registry-app-resolver.js";
 import {
   ensureWebchatProjectWorkspace,
@@ -204,13 +209,9 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
+import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { toolOutputObject } from "../../lib/tool-output.js";
-import {
-  commentsSection,
-  currentMessageSection,
-  replyContextSection,
-  senderNote,
-} from "../../agent/index.js";
+import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -2182,18 +2183,34 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
+  const shareFiles = new ChatShareFiles(deps.db);
+  type ShareSource = ShareSourceChat & {
+    messages: Awaited<ReturnType<typeof deps.webchatRepo.getMessages>>;
+  };
+  const shareSourceOf = async (session: StoredWebchatSession): Promise<ShareSource> => ({
+    id: session.id,
+    onConnection: isChatOnConnection(session),
+    messages: await deps.webchatRepo.getMessages(session.id),
+  });
+  const idsOf = (value: unknown) =>
+    new Set(
+      Array.isArray(value)
+        ? value.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [],
+    );
+
   // Freeze the selected turns of a session into a self-contained
   // ChatShareSnapshot: their messages only. A share never carries the work
   // behind them (trace rows, tool calls, subagents), from any chat
   // (docs/domains/chats.md#share-link). Reuses the read path's repo methods,
   // so turn grouping on the public side goes through the same chat-view
   // pipeline as /chat.
-  const buildChatShareSnapshot = async (
-    rootSessionId: string,
-    turnIds: Set<string>,
-  ): Promise<ChatShareSnapshot> => {
+  const buildChatShareSnapshot = (
+    { id: rootSessionId, messages: rows }: ShareSource,
+    turnIds: ReadonlySet<string>,
+  ): ChatShareSnapshot => {
     const messages: ChatShareMessage[] = [];
-    for (const row of await deps.webchatRepo.getMessages(rootSessionId)) {
+    for (const row of rows) {
       // Only the chosen turns are kept; rows with no turnId are skipped.
       if (!row.turnId || !turnIds.has(row.turnId) || row.role === "trace") continue;
       messages.push({
@@ -3867,6 +3884,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return c.json({ ok: true });
   });
 
+  // The files the picked turns link, for share mode to list before the link is
+  // made. A POST that changes nothing: a chat's picked turns outgrow a URL.
+  app.post("/chat/sessions/:id/share/files", async (c) => {
+    const lookup = await getTopLevelWebchatSession(c, c.req.param("id"));
+    if ("response" in lookup) return lookup.response;
+    const body = await c.req.json<{ turnIds?: unknown }>().catch(() => ({ turnIds: undefined }));
+    return c.json({
+      files: await shareFiles.list(
+        await shareSourceOf(lookup.session),
+        idsOf(body.turnIds),
+        getExternalRequestOrigin(c.req.raw).host,
+      ),
+    } satisfies ChatShareFilesResponse);
+  });
+
   app.post("/chat/sessions/:id/share", async (c) => {
     const sessionId = c.req.param("id");
     const lookup = await getTopLevelWebchatSession(c, sessionId);
@@ -3874,19 +3906,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const { session } = lookup;
 
     const body = await c.req
-      .json<{ turnIds?: unknown; title?: unknown; layout?: unknown; agentName?: unknown }>()
-      .catch(
-        () => ({}) as { turnIds?: unknown; title?: unknown; layout?: unknown; agentName?: unknown },
-      );
+      .json<{
+        turnIds?: unknown;
+        title?: unknown;
+        layout?: unknown;
+        agentName?: unknown;
+        files?: unknown;
+      }>()
+      .catch(() => null);
 
-    const turnIds = Array.isArray(body.turnIds)
-      ? body.turnIds.filter((t): t is string => typeof t === "string" && t.length > 0)
-      : [];
-    if (turnIds.length === 0) {
+    const turnIds = idsOf(body?.turnIds);
+    if (!body || turnIds.size === 0) {
       return c.json({ error: "turnIds must be a non-empty array" }, 400);
     }
 
-    const snapshot = await buildChatShareSnapshot(sessionId, new Set(turnIds));
+    const source = await shareSourceOf(session);
+    const snapshot = buildChatShareSnapshot(source, turnIds);
     if (snapshot.messages.length === 0) {
       return c.json({ error: "No messages match the selected turns" }, 400);
     }
@@ -3912,15 +3947,45 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           ? session.name
           : shareTitleOf(snapshot.messages);
 
+    // The files the owner left in, copied for this link alone. A client that
+    // names none, such as an older app, shares none.
+    const copies = await shareFiles.copy(
+      source,
+      turnIds,
+      idsOf(body.files),
+      getExternalRequestOrigin(c.req.raw).host,
+    );
+    if ("refused" in copies) {
+      return c.json(
+        {
+          error: "A file cannot go with the link",
+          reason: copies.refused,
+          name: copies.name,
+        } satisfies ChatShareFileError,
+        422,
+      );
+    }
+
     const id = generateShareToken();
-    await deps.webchatRepo.createSharedChat({
-      id,
-      sessionId,
-      title,
-      snapshot: JSON.stringify(snapshot),
-      layout: JSON.stringify(layout),
-      projectPath,
-    });
+    let created: boolean;
+    try {
+      created = await deps.webchatRepo.createSharedChat({
+        id,
+        sessionId,
+        title,
+        snapshot: JSON.stringify({ ...snapshot, files: copies.files }),
+        layout: JSON.stringify(layout),
+        projectPath,
+      });
+    } catch (error) {
+      await removeCopies(copies.files);
+      throw error;
+    }
+    if (!created) {
+      // The chat was deleted while its files were copied.
+      await removeCopies(copies.files);
+      return c.json({ error: "Session not found" }, 404);
+    }
     return c.json({ id, url: `/share/${id}`, title }, 201);
   });
 
@@ -3958,7 +4023,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const shareId = c.req.param("shareId");
     const revoked = await deps.webchatRepo.revokeSharedChat(shareId);
     if (!revoked) return c.json({ error: "Share not found" }, 404);
-    if (revoked.kind === "file") await removeSharedCopy(revoked.snapshot);
+    await removeSharedCopies(revoked.snapshot);
     return c.json({ ok: true });
   });
 
@@ -4637,10 +4702,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
       /** The voice conversation's note for a spoken input, after the spoken note. */
       spokenNote?: string;
-      /** What the agent reads ahead of the message, for this input only, as
-       *  another agent's send gives it. The chat never shows it or stores it
-       *  with the message; the turn's trace keeps it with the whole prompt. */
-      agentNote?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
@@ -5007,15 +5068,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
-    // The sender's note rides this input's prompt, outside the message, so
-    // the chat shows only the message.
-    const notedPrompt = said.agentNote
-      ? `${senderNote(said.agentNote)}\n\n${quotedPrompt}`
-      : quotedPrompt;
     const repliedPrompt =
       body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${notedPrompt}`
-        : notedPrompt;
+        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
+        : quotedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -6287,7 +6343,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             saidBy: as,
             taskActor,
             taskInput: claim,
-            ...(body.agentNote ? { agentNote: body.agentNote } : {}),
           },
         ),
       );

@@ -109,3 +109,58 @@ export interface ProjectFileShareState {
   /** Its live link, from any chat, or null. */
   share: ChatOutputShareLink | null;
 }
+
+/** Why a file a shared message links cannot go with the link. */
+export type ChatShareFileRefusal =
+  | OutputShareRefusal
+  /** The link opens a folder. */
+  | "folder"
+  /** The path is not in a folder Rome shares from, such as a file on a computer. */
+  | "not_on_rome";
+
+/** One file the picked turns' messages link or show, as share mode lists it. */
+export interface ChatShareFile {
+  /** Names the file in `POST /chat/sessions/:id/share`'s `files`. */
+  id: string;
+  name: string;
+  /**
+   * The path the messages link it by, as `fileOfChatLink` reads it, which tells
+   * files of one name apart. Absent from servers before it was added.
+   */
+  link?: string;
+  fileKind: FileKind;
+  /** In bytes; null for a file that cannot go with the link. */
+  size: number | null;
+  /** Why it cannot go with the link, or null when it can. */
+  reason: ChatShareFileRefusal | null;
+}
+
+/** `POST /chat/sessions/:id/share/files`: the files of turns `turnIds`. It changes nothing. */
+export interface ChatShareFilesRequest {
+  turnIds: string[];
+}
+
+export interface ChatShareFilesResponse {
+  files: ChatShareFile[];
+}
+
+/**
+ * The 422 answer of `POST /chat/sessions/:id/share` when a file it asked for
+ * cannot go with the link any more. No link is made.
+ */
+export interface ChatShareFileError {
+  error: string;
+  reason: ChatShareFileRefusal;
+  /** The file's name, or null when the messages no longer link it. */
+  name: string | null;
+}
+
+/** A file a chat link carries: a copy made when the link was. */
+export interface SharedChatFile extends SharedFile {
+  /** Its last segment in `/share/<token>/files/<id>`, the page that shows it. */
+  id: string;
+  /** Every path the messages link it by, as `fileOfChatLink` reads them. */
+  links: string[];
+  /** `GET` it for the copy's bytes; add `download=1` to save it, `w` for a picture's thumbnail. */
+  contentUrl: string;
+}
