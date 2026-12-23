@@ -685,14 +685,31 @@ describe("Services added by URL", () => {
     });
   }
 
-  it("offers Add by URL only where core does, and keeps it during a search", () => {
-    const { rerender } = render(section([oauth("google")]));
-    expect(screen.queryByText("Add by URL")).toBeNull();
+  it("ends the lists with a way to connect another service, only where core offers it", () => {
+    const { container, rerender } = render(section([oauth("google")]));
+    expect(screen.queryByText("Service not listed?")).toBeNull();
 
     rerender(section([oauth("google")], { addByUrl: { start: "/api/connections/added" } }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "linear" } });
-    expect(screen.queryByText("Gmail")).toBeNull();
-    expect(screen.getByRole("button", { name: "Connect by URL" })).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Connect another service" });
+    // It is no tile among the services.
+    expect(button.closest("[data-card]")).toBeNull();
+    expect([...container.querySelectorAll("button")].at(-1)).toBe(button);
+  });
+
+  it("offers to connect what a search did not find, from its address when that was pasted", () => {
+    render(section([oauth("google")], { addByUrl: { start: "/api/connections/added" } }));
+    const search = screen.getByRole("textbox");
+    fireEvent.change(search, { target: { value: "Linear" } });
+    expect(screen.getAllByText("No service matches “Linear”.")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
+    const dialog = screen.getByRole("dialog", { name: "Connect Linear" });
+    expect(within(dialog).getByLabelText<HTMLInputElement>("URL").value).toBe("");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    const address = "https://mcp.example.com/mcp";
+    fireEvent.change(search, { target: { value: address } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
+    expect(screen.getByLabelText<HTMLInputElement>("URL").value).toBe(address);
   });
 
   it("names the host on the tile, and the account on the service's page", () => {

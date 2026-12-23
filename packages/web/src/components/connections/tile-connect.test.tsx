@@ -746,7 +746,7 @@ describe("TileConnect by address", () => {
       <MemoryRouter>
         <TileConnect
           service="add-by-url"
-          name="Add by URL"
+          name="Connect another service"
           start="/api/connections/added"
           byAddress
           cancelOnLeave
@@ -755,7 +755,7 @@ describe("TileConnect by address", () => {
         />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Connect by URL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect another service" }));
     return { onRefresh };
   }
 

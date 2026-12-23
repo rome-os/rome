@@ -160,10 +160,10 @@
       }
     },
     "addByUrl": {
-      "title": "Add by URL",
-      "connect": "Connect by URL",
+      "title": "Connect another service",
+      "notListed": "Service not listed?",
       "label": "URL",
-      "help": "Paste the URL you were given. Help pages may call it an MCP server URL.",
+      "help": "Look for “MCP server URL” in the service's help pages. Some services do not have one.",
       "changeLabel": "New URL",
       "change": "Change URL",
       "changeOf": "Change URL of {{name}}",
@@ -179,8 +179,7 @@
       "askInChat": "Ask for any of this in a chat.",
       "showAll": "Show all {{count}}",
       "nothing": "This service has not told Rome what it can do.",
-      "disconnectBody": "Rome can no longer use it and forgets its URL. To connect it again, you need the URL.",
-      "noMatch": "No service matches “{{query}}”. If you have its URL, add it by URL below."
+      "disconnectBody": "Rome can no longer use it and forgets its URL. To connect it again, you need the URL."
     },
     "composioServices": {
       "more": "More services",

@@ -19,6 +19,11 @@ import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
 
+/** Whether a search is a service's address, pasted where names go. */
+const isAddress = (text: string) => /^https?:\/\//i.test(text);
+/** The longest search a button repeats. */
+const MAX_WANTED = 24;
+
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** A tile: the kind's mark and name, and at most one thing on the right. It is
  *  not itself a button, since that thing can be one (Resolve, Connect). Its name opens the detail from anywhere on it but
@@ -48,7 +53,8 @@ const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
  * does, which its detail states. A search shows its matches in More services
  * whether or not the guardian opened it.
  *
- * Add by URL closes Rome's own kinds under Add where core offers it.
+ * Where core offers it, the lists end with a way to connect a service that is
+ * not in them.
  */
 export function ConnectionsSection({
   kinds,
@@ -231,37 +237,38 @@ export function ConnectionsSection({
     );
   };
 
-  // Shown during a search too: a service no tile matches can be added here,
-  // and an attempt under way keeps its tile.
-  const addByUrlTile = (start: string) =>
-    tileSlot(
-      "add-by-url",
-      <div className={ACTION_TILE}>
-        {/* It has no page to open, so a click on its name is one on its button. */}
-        <label htmlFor="add-by-url" className={TILE_NAME}>
-          <LinkMark />
-          <span className="truncate text-ui text-foreground">
-            {t("connections.addByUrl.title")}
-          </span>
-        </label>
-        <span className={TILE_ACTIONS}>
-          <TileConnect
-            id="add-by-url"
-            onConnected={(id) => void openAdded(id)}
-            service="add-by-url"
-            name={t("connections.addByUrl.title")}
-            start={start}
-            byAddress
-            // No list names a service before it connects, so nothing could
-            // finish an attempt this tile left behind.
-            cancelOnLeave
-            mark={<LinkMark />}
-            onRefresh={refreshInBackground}
-            onFlash={onFlash}
-          />
-        </span>
-      </div>,
-    );
+  // A service Rome does not list. It is a way out of the lists and not one of
+  // their tiles, so it stands where they end, also when a search leaves none.
+  const wanted = nothingMatches ? query.trim() : "";
+  const unlisted = addByUrl ? (
+    <div
+      className={`flex flex-wrap items-center justify-between gap-3 ${wanted ? "" : "border-t border-border pt-4"}`}
+    >
+      <p className="min-w-0 text-ui text-foreground wrap-anywhere">
+        {wanted
+          ? t("connections.search.noMatch.all", { query: wanted })
+          : t("connections.addByUrl.notListed")}
+      </p>
+      <TileConnect
+        onConnected={(id) => void openAdded(id)}
+        service="add-by-url"
+        name={
+          wanted && !isAddress(wanted) && wanted.length <= MAX_WANTED
+            ? t("connections.connectService", { name: wanted })
+            : t("connections.addByUrl.title")
+        }
+        start={addByUrl.start}
+        byAddress
+        address={isAddress(wanted) ? wanted : undefined}
+        // No list names a service before it connects, so nothing could
+        // finish an attempt this button left behind.
+        cancelOnLeave
+        mark={<LinkMark />}
+        onRefresh={refreshInBackground}
+        onFlash={onFlash}
+      />
+    </div>
+  ) : null;
 
   // A freshly added account is not listed until the lists refetch, so
   // refetch first and point the pane at it only once it is listed.
@@ -348,11 +355,9 @@ export function ConnectionsSection({
                 </Button>
               ) : null}
             </div>
-            {nothingMatches ? (
+            {nothingMatches && !unlisted ? (
               <p className="rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui text-muted-foreground">
-                {t(addByUrl ? "connections.addByUrl.noMatch" : "connections.search.noMatch.all", {
-                  query: query.trim(),
-                })}
+                {t("connections.search.noMatch.all", { query: query.trim() })}
               </p>
             ) : null}
             {shownAttention.length > 0 ? (
@@ -375,15 +380,14 @@ export function ConnectionsSection({
                 </ListCollection>
               </section>
             ) : null}
-            {shownAvailable.length > 0 || showMore || addByUrl ? (
+            {shownAvailable.length > 0 || showMore ? (
               <section className="flex flex-col gap-2" aria-labelledby="add-heading">
                 <h3 id="add-heading" className="text-section text-foreground">
                   {t("connections.sections.add")}
                 </h3>
-                {shownAvailable.length > 0 || addByUrl ? (
+                {shownAvailable.length > 0 ? (
                   <ListCollection className={TILE_GRID}>
                     {shownAvailable.map(renderTile)}
-                    {addByUrl ? addByUrlTile(addByUrl.start) : null}
                   </ListCollection>
                 ) : null}
                 {showMore ? (
@@ -399,6 +403,7 @@ export function ConnectionsSection({
                 ) : null}
               </section>
             ) : null}
+            {unlisted}
           </div>
         )}
 

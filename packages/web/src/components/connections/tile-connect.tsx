@@ -34,12 +34,12 @@ import {
  * so and the refreshed list moves the tile to Connected.
  */
 export function TileConnect({
-  id,
   service,
   name,
   start,
   again = false,
   byAddress = false,
+  address: startingAddress = "",
   inDialog = byAddress,
   host,
   mark,
@@ -53,8 +53,6 @@ export function TileConnect({
   onRefresh,
   onFlash,
 }: {
-  /** The button's id, for a label that presses it. */
-  id?: string;
   /** The kind of connection: its brand, and how its dialog draws a setup. */
   service: string;
   /** The kind's name, as the toast and the dialog say it. */
@@ -65,8 +63,11 @@ export function TileConnect({
    *  Connect. */
   again?: boolean;
   /** `start` takes a service's address, which the dialog asks for first. A
-   *  service being added goes by its host from then on, in place of `name`. */
+   *  service being added goes by its host from then on, in place of `name`,
+   *  which until then is the whole of the button's words. */
   byAddress?: boolean;
+  /** The address the dialog starts from. */
+  address?: string;
   /** Keeps the dialog open from the click until the setup ends, so the wait for
    *  a sign-in page says what to do and opens the page again. */
   inDialog?: boolean;
@@ -347,7 +348,6 @@ export function TileConnect({
         </span>
       ) : (
         <Button
-          id={id}
           type="button"
           size={prominent ? "md" : "sm"}
           variant={prominent ? "default" : "outline"}
@@ -356,11 +356,7 @@ export function TileConnect({
           disabled={cancelling || resuming}
           aria-label={
             label ??
-            (again
-              ? againLabel
-              : byAddress
-                ? t("connections.addByUrl.connect")
-                : t("connections.connectService", { name }))
+            (again ? againLabel : byAddress ? name : t("connections.connectService", { name }))
           }
         >
           {label ??
@@ -368,7 +364,9 @@ export function TileConnect({
               ? t("connections.addByUrl.change")
               : again
                 ? t("channels.reconnect")
-                : t("common.connect"))}
+                : byAddress
+                  ? name
+                  : t("common.connect"))}
           {pageArrow && after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
@@ -398,7 +396,7 @@ export function TileConnect({
           {asksAddress ? (
             <AddressForm
               inputRef={addressInput}
-              initial={address ?? ""}
+              initial={address ?? startingAddress}
               host={again ? host : undefined}
               busy={setup.busy}
               error={setup.error ?? refusal}

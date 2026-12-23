@@ -160,10 +160,10 @@
       }
     },
     "addByUrl": {
-      "title": "用网址添加",
-      "connect": "用网址连接",
+      "title": "连接其他服务",
+      "notListed": "列表里没有要找的服务？",
       "label": "网址",
-      "help": "粘贴别人给你的网址。帮助文档里可能叫它 MCP 服务器网址。",
+      "help": "在这个服务的帮助页里找“MCP server URL”。有些服务没有。",
       "changeLabel": "新网址",
       "change": "更换网址",
       "changeOf": "更换{{name}}的网址",
@@ -179,8 +179,7 @@
       "askInChat": "在聊天里直接让 Rome 做这些事。",
       "showAll": "显示全部 {{count}} 项",
       "nothing": "这个服务没有告诉 Rome 它能做什么。",
-      "disconnectBody": "Rome 将无法再使用它，也会忘记它的网址。重新连接时需要再次填写网址。",
-      "noMatch": "没有匹配“{{query}}”的服务。如果你有它的网址，可以在下面用网址添加。"
+      "disconnectBody": "Rome 将无法再使用它，也会忘记它的网址。重新连接时需要再次填写网址。"
     },
     "composioServices": {
       "more": "更多服务",

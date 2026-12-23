@@ -160,10 +160,10 @@
       }
     },
     "addByUrl": {
-      "title": "用網址新增",
-      "connect": "用網址連線",
+      "title": "連線其他服務",
+      "notListed": "清單裡沒有要找的服務？",
       "label": "網址",
-      "help": "貼上別人給你的網址。幫助文件裡可能叫它 MCP 伺服器網址。",
+      "help": "在這個服務的幫助頁裡找“MCP server URL”。有些服務沒有。",
       "changeLabel": "新網址",
       "change": "更換網址",
       "changeOf": "更換{{name}}的網址",
@@ -179,8 +179,7 @@
       "askInChat": "在聊天裡直接讓 Rome 做這些事。",
       "showAll": "顯示全部 {{count}} 項",
       "nothing": "這個服務沒有告訴 Rome 它能做什麼。",
-      "disconnectBody": "Rome 將無法再使用它，也會忘記它的網址。重新連線時需要再次填寫網址。",
-      "noMatch": "沒有匹配「{{query}}」的服務。如果你有它的網址，可以在下面用網址新增。"
+      "disconnectBody": "Rome 將無法再使用它，也會忘記它的網址。重新連線時需要再次填寫網址。"
     },
     "composioServices": {
       "more": "更多服務",
