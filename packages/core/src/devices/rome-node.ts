@@ -23,6 +23,7 @@ import {
   NotRunError,
   notRun,
   resultOf,
+  SERVICE,
   unavailable,
 } from "./outcomes.js";
 
@@ -82,6 +83,17 @@ export class RomeNode {
     Effect.catch(() => Effect.succeed(false)),
   );
 
+  /** Fails with why Rome Node did not take a request, for an error that a client
+   *  threw before it sent one. `otherwise` is for when Rome Node runs. */
+  unusable(error: unknown, otherwise = reasonOf(error)): Effect.Effect<never, NotRunError> {
+    const setup = setupFault(error);
+    if (setup) return Effect.fail(unavailable(setup));
+    if (error instanceof DeviceActionError) return Effect.fail(unavailable(otherwise));
+    return Effect.flatMap(this.running, (running) =>
+      Effect.fail(unavailable(running ? otherwise : SERVICE.notRunning)),
+    );
+  }
+
   /** Rome Cloud's list of the account's devices, read now. Starts Rome Node. */
   readonly devices: Effect.Effect<readonly ListedDevice[], NotListed> = Effect.tryPromise({
     try: () => this.client.listDevices(),
@@ -140,8 +152,9 @@ export class RomeNode {
       try: () => this.client.run(call.device, call.tool, call.args),
       // Once a call is out, the client answers with a code. It throws only
       // when it could not reach or start Rome Node to begin with.
-      catch: (error) => unavailable(reasonOf(error)),
+      catch: (error) => error,
     }).pipe(
+      Effect.catch((error) => this.unusable(error)),
       Effect.flatMap((response) =>
         response.ok
           ? Effect.succeed(resultOf(response.result))
@@ -154,8 +167,9 @@ export class RomeNode {
   #runWithFile(call: DeviceCall, name: string, type: string) {
     return Effect.tryPromise({
       try: () => this.client.runBinary(call.device, call.tool, call.args),
-      catch: (error) => unavailable(reasonOf(error)),
+      catch: (error) => error,
     }).pipe(
+      Effect.catch((error) => this.unusable(error)),
       Effect.flatMap(({ response, body }) => {
         if (!response.ok) return failed(response.error, { device: name, tool: call.tool });
         const result = resultOf(response.result);
@@ -210,7 +224,7 @@ export class RomeNode {
         Effect.map(({ bytes, sha256 }) => answer({ bytes, sha256 })),
         Effect.catch((error) =>
           !(error instanceof DeviceActionError)
-            ? Effect.fail(unavailable(reasonOf(error)))
+            ? this.unusable(error)
             : error.code === ownFault
               ? Effect.fail(
                   notRun(
@@ -267,8 +281,8 @@ export class RomeNode {
     return Effect.tryPromise({
       try: request,
       catch: (error) => {
-        if (error instanceof CallerConfigurationError || error instanceof DaemonVersionError)
-          return unavailable(reasonOf(error));
+        const setup = setupFault(error);
+        if (setup) return unavailable(setup);
         if (error instanceof DeviceActionError) {
           if (error.code === "device_not_found")
             return notRun("no_such_device", `There is no device with the id "${device}".`);
@@ -305,5 +319,12 @@ function copyErrorOf({ code, message }: DeviceActionError) {
   if (code === "unsupported_device") return { code: "unsupported_action", message };
   return { code, message };
 }
+
+const setupFault = (error: unknown): string | undefined => {
+  if (error instanceof DaemonVersionError) return SERVICE.otherVersion;
+  return error instanceof CallerConfigurationError && error.code === "not_configured"
+    ? SERVICE.notSetUp
+    : undefined;
+};
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

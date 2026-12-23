@@ -85,8 +85,10 @@ checks that.
 - **An outcome is true.** A call that did not run says why, with the reason of
   `NotRun` in front, such as `offline: …`. A call that may have reached the device
   without an answer says `no_answer: …`, that its outcome is unknown. A failure of the
-  device itself comes in its own words. An answer names its device by id, and by name
-  when Rome knows it without asking. Rome
+  device itself comes in its own words. When Rome Node itself cannot be used, the
+  answer says whether it is not set up, not running or another version, and
+  `system:read_devices` says the same as `deviceService`, beside the last known devices. An
+  answer names its device by id, and by name when Rome knows it without asking. Rome
   sends nothing twice and keeps nothing for later, so the agent says so and the
   guardian asks again.
 - **Removing a device needs the guardian's approval when an agent asks for it.** It

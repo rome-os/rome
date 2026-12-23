@@ -37,7 +37,12 @@ beforeEach(async () => {
   });
   const guardianOwn: DeviceToolDeps["guardianOwn"] = (turn) =>
     reachesGuardianOwn(turn, async () => null);
-  deps = { devices, actions: new DeviceActions(devices, guardianOwn, () => "Pad"), guardianOwn };
+  deps = {
+    devices,
+    romeNode: { state: async () => "online" },
+    actions: new DeviceActions(devices, guardianOwn, () => "Pad"),
+    guardianOwn,
+  };
   for (const tool of deviceTools) rome.actionRegistry.register(tool.action(deps));
   registerOlderDeviceActions(rome.actionRegistry, deps);
 });
@@ -93,6 +98,7 @@ describe.each(["system:read_devices", "core:device_describe"])("%s", (name) => {
     expect(answer).toEqual({
       status: "ok",
       data: {
+        deviceService: "online",
         askingDevice: { id: phone.id, connected: true },
         devices: [
           {
@@ -152,6 +158,23 @@ it("says what to look at when Rome cannot tell which devices there are or are on
     Effect.map(running(), (all) => all.map(({ online: _online, ...device }) => device));
   expect(await call("system:read_devices")).toMatchObject({
     data: { note: expect.stringContaining("Settings › Devices") },
+  });
+});
+
+it.each([
+  ["not_configured", "not linked to Rome Cloud"],
+  ["not_running", "Settings › Devices can start it"],
+  ["incompatible", "has to be restarted"],
+] as const)("says when Rome's device service is %s, beside the last known devices", async (state, words) => {
+  const phone = node.signIn();
+  report(phone);
+  deps.romeNode.state = async () => state;
+  expect(await call("system:read_devices")).toMatchObject({
+    data: {
+      deviceService: state,
+      note: expect.stringContaining(words),
+      devices: [{ deviceId: phone.id }],
+    },
   });
 });
 

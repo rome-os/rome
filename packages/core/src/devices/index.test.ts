@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { abilitiesOf } from "@rome-os/node-core";
+import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Result } from "effect";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -20,6 +21,7 @@ import {
 } from "../test/rome-node.js";
 import type { DeviceReport, Devices } from "./devices.js";
 import { createDevices } from "./index.js";
+import { failureOf } from "./outcomes.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 
 let node: TestRomeNode;
@@ -169,6 +171,61 @@ describe("a device of any kind", () => {
     );
     await call(phone.id, { any: "thing" });
     expect(phone.received).toHaveLength(1);
+  });
+});
+
+describe("when Rome Node cannot be used", () => {
+  const broken = (error: Error) => {
+    const fail = () => Promise.reject(error);
+    return createDevices({
+      db: testDb.db,
+      turnOffSyncedData: () => {},
+      createClient: () => ({
+        ...node.createClient(),
+        run: fail,
+        runBinary: fail,
+        copy: fail,
+        listDevices: fail,
+        renameDevice: fail,
+        getConnectionStatus: async () => null,
+      }),
+    });
+  };
+
+  it.each([
+    [new CallerConfigurationError("not_configured", "private path"), "not linked to Rome Cloud"],
+    [new DaemonVersionError(), "has to be restarted"],
+    [new Error("private path"), "can start it in Settings › Devices"],
+  ])("a call says why, and the step that helps (%s)", async (error, words) => {
+    const phone = node.signIn();
+    report(phone);
+    devices = broken(error);
+    const unavailable = { reason: "unavailable", message: expect.stringContaining(words) };
+    for (const device of [phone.id, "not-listed"])
+      expect(await call(device)).toMatchObject({ _tag: "NotRun", ...unavailable });
+    expect(phone.received).toEqual([]);
+  });
+
+  it("does not blame Rome Node when Rome Cloud is out of reach", async () => {
+    node.cloud = "down";
+    expect(await call("not-listed")).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("the list of devices from Rome Cloud"),
+    });
+  });
+
+  it("says so for an app window too, whose errors the client answers", () => {
+    const at = { device: "Mac", tool: "computer.act" };
+    const words = (code: string, details: Record<string, unknown>) =>
+      failureOf({ code, message: "", kind: "unavailable", details }, at);
+    expect(words("not_configured", { code: "not_configured" })).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("not linked to Rome Cloud"),
+    });
+    expect(words("gateway_unavailable", { code: "daemon_version_mismatch" })).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("has to be restarted"),
+    });
   });
 });
 

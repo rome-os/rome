@@ -6,6 +6,7 @@ import {
   createNodeClient,
   DaemonVersionError,
   nodeConfigFromEnvironment,
+  readOptionalCallerCredential,
   startDaemon,
 } from "@rome-os/node-core/client";
 import type { DeviceServiceState, DeviceServiceStartError } from "@rome/api-types/devices";
@@ -34,6 +35,8 @@ export function createRomeNodeService(
   // Discovery is refused until the spawned daemon listens. A real failure rejects.
   startNode: () => Promise<unknown> = () =>
     withTracingSuppressed(() => startDaemon(nodeConfigFromEnvironment(process.env))),
+  isLinked: () => Promise<boolean> = async () =>
+    (await readOptionalCallerCredential(nodeConfigFromEnvironment(process.env))) !== null,
 ): RomeNodeService {
   return {
     async state() {
@@ -43,7 +46,9 @@ export function createRomeNodeService(
         client = createClient();
         // Its connection state alone does not tell that Rome Cloud is out of reach.
         const status = await client.getDevicesStatus();
-        return status?.connection ?? "not_running";
+        if (status) return status.connection;
+        // The client looks for a Rome Node before it looks at the settings.
+        return (await isLinked()) ? "not_running" : "not_configured";
       } catch (error) {
         return setupError(error) ?? "unavailable";
       } finally {
