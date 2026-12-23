@@ -117,7 +117,12 @@ describe.each(
     const run = async (prefix: string) =>
       (await actions.get(`${prefix}:${call.tool}`)?.execute(call.args, {} as never)) ?? "no tool";
     const byService = (account?: string) =>
-      connectors.callOf({ service: platform, ...(account ? { account } : {}), ...call });
+      connectors.callOf({
+        service: platform,
+        ...(account ? { account } : {}),
+        tool: call.tool,
+        args: call.args,
+      });
     const prefixes = () => connectors.accounts().map(({ prefix }) => prefix);
     return {
       start,
@@ -137,31 +142,32 @@ describe.each(
     return connected.prefixes()[0];
   };
 
-  acts(
-    "has its tools as soon as it is connected, and none as soon as it is disconnected",
-    async () => {
-      const { registry, actions, connect, run, prefixes } = rome();
-      const id = await connect("first");
-      const [name] = prefixes();
-      const held = actions.get(`${name}:${call.tool}`)!;
-      expect(await run(name)).toMatchObject({ status: "ok" });
-      expect(actions.getForAgent(["*"]).some(({ config }) => config.name.startsWith(name))).toBe(
-        true,
-      );
+  acts("has its tools from the moment it is connected until it is disconnected", async () => {
+    const { registry, actions, connect, run, prefixes } = rome();
+    const id = await connect("first");
+    const [name] = prefixes();
+    const held = actions.get(`${name}:${call.tool}`)!;
+    expect(await run(name)).toMatchObject({ status: "ok" });
+    expect(actions.getForAgent(["*"]).some(({ config }) => config.name.startsWith(name))).toBe(
+      true,
+    );
 
-      await registry.disconnect(id);
-      expect(await run(name)).toBe("no tool");
-      expect(actions.list()).toEqual([ACCOUNT_TOOL_ACTION]);
-      // Whoever still holds the action reaches nothing.
-      const late = errorOf(await held.execute(call.args, {} as never));
-      expect(parseConnectionRequired(late)).toMatchObject({
-        kind,
-        state: "not_connected",
-        connect: service.connectWith,
-      });
-      expect(asked).toHaveLength(1);
-    },
-  );
+    await registry.disconnect(id);
+    expect(actions.list()).toEqual([ACCOUNT_TOOL_ACTION]);
+    expect(actions.getForAgent(["*", `${name}:${call.tool}`])).toEqual([]);
+    // A routine that names the tool is told what to connect.
+    const gone = parseConnectionRequired(errorOf(await run(name)));
+    expect(gone).toMatchObject({ state: "not_connected", connect: service.connectWith });
+    expect(actions.get("nobody:call")).toBeUndefined();
+    // Whoever still holds the action reaches nothing.
+    const late = errorOf(await held.execute(call.args, {} as never));
+    expect(parseConnectionRequired(late)).toMatchObject({
+      kind,
+      state: "not_connected",
+      connect: service.connectWith,
+    });
+    expect(asked).toHaveLength(1);
+  });
 
   acts("two accounts have tools of their own, and a call reaches the one it names", async () => {
     const { connect, run, actions, prefixes } = rome();
@@ -205,6 +211,7 @@ describe.each(
     expect(errorOf(await byService())).toContain(`(${name})`);
     expect(asked).toHaveLength(1);
     expect(await byService(accountId)).toMatchObject({ status: "ok" });
+    expect(await byService(name.toUpperCase())).toMatchObject({ status: "ok" });
     expect(service.isFrom(asked.at(-1)!, "second")).toBe(true);
   });
 
@@ -229,8 +236,12 @@ describe.each(
     const args = { ...call.args, __triggerPayload: { at: "now" } };
     const action = connected.actions.get(`${name}:${call.tool}`)!;
     expect(await action.execute(args, {} as never)).toMatchObject({ status: "ok" });
-    const { tool, args: own } = call;
-    const byService = { service: platform, tool, args: own, __triggerPayload: { at: "now" } };
+    const byService = {
+      service: platform,
+      tool: call.tool,
+      args: call.args,
+      __triggerPayload: { at: "now" },
+    };
     expect(
       await connected.actions.get(ACCOUNT_TOOL_ACTION)!.execute(byService, {} as never),
     ).toMatchObject({ status: "ok" });
@@ -279,6 +290,15 @@ describe.each(
     await expect(direct()).rejects.toMatchObject({ reason: "not_connected" });
   });
 
+  it("Rome's own code reaches the account of the connection it names", async () => {
+    const { connect, connectors } = rome();
+    const ids = { first: await connect("first"), second: await connect("second") };
+    for (const which of ["second", "first"] as const) {
+      await connectors.callTool(ids[which], call.tool, call.args);
+      expect(service.isFrom(asked.at(-1)!, which)).toBe(true);
+    }
+  });
+
   it("a broken account keeps its name when Rome starts again", async () => {
     const connected = rome();
     const name = await prefix(connected);
@@ -309,6 +329,19 @@ describe.each(
     await connected.connect("first");
     for (const { rome: extra } of connected.connectors.accounts()[0].tools)
       if (!extra?.approval) expect(extra?.timeoutMs ?? 0).toBeLessThanOrEqual(LONGEST_CALL_MS);
+  });
+
+  acts("a routine that names another account never reaches the one connected", async () => {
+    const { connect, registry, connectors, prefixes } = rome();
+    const { name } = service.account("second");
+    const saved = { service: platform, account: name, tool: call.tool, args: call.args };
+    const current = () => currentCallOf(registry, connectors, ACCOUNT_TOOL_ACTION, saved);
+    await connect("first");
+    expect(current()).toBeNull();
+    expect(errorOf(await connectors.callOf(saved))).toContain(`not "${name}"`);
+    expect(asked).toEqual([]);
+    await connect("second");
+    expect(current()).toEqual({ actionName: `${prefixes()[1]}:${call.tool}`, args: call.args });
   });
 
   it.each(service.old ?? [])("a routine saved as $saved.name runs the account's tool", async ({
