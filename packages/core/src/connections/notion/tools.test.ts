@@ -10,12 +10,14 @@ const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
 const service = oauthDescriptor("notion").service!;
 const account = { connectionId: "notion-1" as ConnectionId, profile: {} };
-const run = (tool: "call" | "write", args: Record<string, unknown>) =>
-  settled(
-    service
-      .open(account, { material: { accessToken: "ntn_test" }, expiresAt: "never" })
-      .callTool(tool, args),
+const open = () =>
+  service.open(
+    account,
+    { material: { accessToken: "ntn_test" }, expiresAt: "never" },
+    { saveProfile() {} },
   );
+const run = (tool: "call" | "write", args: Record<string, unknown>) =>
+  settled(open().callTool(tool, args));
 const textOf = ({ content }: Awaited<ReturnType<typeof run>>) =>
   content.map((block) => block.text).join("");
 /** What the tool says when it fails without changing anything. */
@@ -384,10 +386,7 @@ describe("Notion tools", () => {
       ["write", { operation: "trash", blockId: ID, text: "" }],
     ] as const;
     for (const [tool, args] of calls) {
-      const session = service.open(account, {
-        material: { accessToken: "ntn_test" },
-        expiresAt: "never",
-      });
+      const session = open();
       const sent: RequestInit[] = [];
       rs.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
         sent.push(init);
@@ -403,10 +402,7 @@ describe("Notion tools", () => {
   });
 
   it("finishes a change that was sent before the account is closed", async () => {
-    const session = service.open(account, {
-      material: { accessToken: "ntn_test" },
-      expiresAt: "never",
-    });
+    const session = open();
     rs.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
       if (init.method === "GET")
         return Response.json({ type: "paragraph", paragraph: { rich_text: [] } });

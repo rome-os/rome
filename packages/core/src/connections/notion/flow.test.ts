@@ -22,8 +22,9 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
-import { Connectors, nameConnector } from "../connectors/connectors.js";
+import { Connectors } from "../connectors/connectors.js";
 import { ConnectorNames } from "../connectors/names.js";
+import { nameConnector, signedInAccounts } from "../signed-in-accounts.js";
 
 const CALL = "notion:call";
 const WRITE = "notion:write";
@@ -166,11 +167,10 @@ async function connectedRome() {
   await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
   rome.actionRegistry.provide(
     new Connectors({
-      registry,
+      accounts: signedInAccounts(registry),
       names,
       offersCard: () => true,
-      claimApproval: (id, action, argsHash) =>
-        rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
+      claimApproval: (...claim) => rome.repos.approvals.claimApprovedEffect(...claim),
     }),
   );
   const run = (name: string, args: Record<string, unknown>) => rome.actionEngine.run(name, args);
