@@ -746,6 +746,9 @@ struct MainShell: View {
             .opacity(section == .chat ? 1 : 0)
             .environment(\.offScreen, section != .chat || covered)
             .allowsHitTesting(section == .chat)
+            // A container of its own: the `false` below would otherwise reach
+            // each element and undo every `accessibilityHidden` inside Chat.
+            .accessibilityElement(children: .contain)
             .accessibilityHidden(section != .chat)
             switch section {
             case .chat:

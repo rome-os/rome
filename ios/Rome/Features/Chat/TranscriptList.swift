@@ -377,7 +377,6 @@ private struct ChatCollection<Row: View>: UIViewRepresentable {
         view.accessibilityIdentifier = thread == nil ? "transcript" : "reply-chain-transcript"
         if thread != nil && !coordinator.positionedThread { view.alpha = 0 }
         coordinator.suspended = suspended
-        view.accessibilityElementsHidden = suspended
         view.isUserInteractionEnabled = !suspended
         coordinator.onBlankTap = onBlankTap
         coordinator.focusHitAreas = context.environment.threadFocusHitAreas
