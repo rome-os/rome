@@ -729,6 +729,32 @@ describe("Services added by URL", () => {
     await waitFor(() => expect(bodies).toMatchObject([{ address }]));
   });
 
+  it.each([
+    ["Change URL of Company docs", "authorized"],
+    ["Reconnect Company docs", "degraded"],
+  ] as const)("cancels %s when its dialog closes before Rome answers", async (action, state) => {
+    const cancelled: string[] = [];
+    let answer!: (response: Response) => void;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/start")) return new Promise((resolve) => (answer = resolve));
+      if (url.endsWith("/cancel")) cancelled.push(url);
+      return new Response(JSON.stringify({ state: { status: "cancelled" } }));
+    });
+    render(section([added(state)]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = screen.getByRole("dialog", { name: action });
+    const field = within(dialog).getByRole<HTMLInputElement>("textbox");
+    fireEvent.change(field, { target: { value: "https://mcp.example.org/mcp" } });
+    fireEvent.submit(field.form!);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(cancelled).toEqual([]);
+
+    answer(new Response(JSON.stringify({ cid: "c", state: { status: "presenting" } })));
+    await waitFor(() => expect(cancelled).toEqual(["/api/setups/c/cancel"]));
+  });
+
   it("leaves out an account named as the service", () => {
     render(section([added("authorized", "Company docs")]));
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));

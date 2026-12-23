@@ -34,7 +34,8 @@ export interface AddedServiceAccess {
   signIn(
     address: string,
     interact: SetupInteraction,
-    ctx: SetupContext,
+    /** `broken`: it renews a connection that only a new sign-in fixes. */
+    ctx: SetupContext & { broken: boolean },
   ): Effect.Effect<
     {
       credential: Credential;
@@ -438,7 +439,10 @@ export class RomeAddedServices implements AddedServices {
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),
         );
-        const signedIn = yield* access.signIn(address, interact, ctx);
+        const signedIn = yield* access.signIn(address, interact, {
+          ...ctx,
+          broken: registry.find(id)[0]?.state() === "broken",
+        });
         const { credential, tools } = signedIn;
         const kept = record();
         const grant = (account: string, name?: string): SetupGrant => ({
