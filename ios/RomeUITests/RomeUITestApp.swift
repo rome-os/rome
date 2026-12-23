@@ -20,4 +20,15 @@ extension XCUIApplication {
         let frame = element.frame
         return !frame.isEmpty && windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) && element.isHittable
     }
+
+    /// Waits until `element` can be tapped, and answers whether it can.
+    @MainActor
+    func waitToTap(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if canTap(element) { return true }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        return false
+    }
 }

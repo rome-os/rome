@@ -138,7 +138,7 @@ private func chooseFromLibrary(_ app: XCUIApplication) {
     (plus ?? buttons.firstMatch).tap()
     let choose = app.buttons["Choose from library"].firstMatch
     // The menu can enter the accessibility tree behind the keyboard.
-    XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 10), "the + menu never became tappable:\n\(app.debugDescription)")
+    XCTAssertTrue(app.waitToTap(choose), "the + menu never became tappable:\n\(app.debugDescription)")
     choose.tap()
 }
 
