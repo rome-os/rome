@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { isAssetFile } from "@rome/api-types/chat-file-links";
@@ -59,6 +60,8 @@ interface LinkedFile {
   name: string;
   /** Every path the messages link it by. */
   links: string[];
+  /** The path that tells it from another of its name: a project file's route, else its first link. */
+  link: string;
   /** What the copy is made from, or why there is none. */
   source: FileSource | { refused: ChatShareFileRefusal };
 }
@@ -91,10 +94,10 @@ export class ChatShareFiles {
     turnIds: ReadonlySet<string>,
     host?: string,
   ): Promise<ChatShareFile[]> {
-    return (await this.linkedFiles(chat, turnIds, host)).map(({ id, name, links, source }) => ({
+    return (await this.linkedFiles(chat, turnIds, host)).map(({ id, name, link, source }) => ({
       id,
       name,
-      link: links[0] ?? "",
+      link,
       fileKind: describeFile(name).kind,
       size: "refused" in source ? null : source.size,
       reason: "refused" in source ? source.refused : null,
@@ -202,6 +205,7 @@ export class ChatShareFiles {
         id: createHash("sha256").update(found.key).digest("hex").slice(0, 24),
         name: found.name,
         links: [link],
+        link: found.route ?? link,
         source: chat.onConnection ? { refused: "on_connection" } : found.source,
       });
     }
@@ -256,7 +260,7 @@ export class ChatShareFiles {
     attached: ReadonlyMap<string, string>,
   ) {
     let name = attached.get(url) || shown.get(url)?.name || label || basename(url);
-    const found = (source: LinkedFile["source"]) => ({ key: url, name, source });
+    const found = (source: LinkedFile["source"]) => ({ key: url, name, route: null, source });
     const seen = new Set<string>();
     for (let from: string | null = url; from; ) {
       if (seen.has(from)) return found({ refused: "unknown_source" });
@@ -280,17 +284,18 @@ export class ChatShareFiles {
       : link.startsWith("/memory/")
         ? resolve(getProfileMemoryDir(), link.slice("/memory/".length))
         : link;
+    const inProjects = under(getProjectsRoot(), routed);
     const found = (source: LinkedFile["source"], key = routed) => ({
       key,
       name: basename(routed),
+      route: inProjects === null ? null : `/projects/${inProjects}`,
       source,
     });
     if (under(getProfileMemoryDir(), routed) !== null) return found({ refused: "memory" });
-    const inProjects = under(getProjectsRoot(), routed);
-    if (inProjects === null) {
-      return found({ refused: "not_on_rome" });
-    }
+    if (inProjects === null) return found({ refused: "not_on_rome" });
     if (await isFolder(routed)) return found({ refused: "folder" });
+    // A link in the project can give a file another name than its own.
+    if (isSensitiveName(basename(routed))) return found({ refused: "sensitive" });
     const source = await this.outputs.projectFileShareSource(`projects/${inProjects}`);
     if (!source) return found({ refused: "missing" });
     if (source.refused) return found({ refused: source.refused }, source.key);
@@ -305,10 +310,19 @@ function namesFile(label: string, file: string): boolean {
   return !/[/\\]/.test(label) && extension !== "" && extname(label).toLowerCase() === extension;
 }
 
+function realAssetsDir(): string {
+  try {
+    return realpathSync(getAssetsDir());
+  } catch {
+    return getAssetsDir();
+  }
+}
+
 /** The stored file a link names, by its URL or by its path on the instance, else null. */
 function assetUrlOf(link: string): string | null {
   if (isAssetFile(link)) return link;
-  const name = under(getAssetsDir(), link);
+  // A record names the file it read, links resolved.
+  const name = under(getAssetsDir(), link) ?? under(realAssetsDir(), link);
   const url = name === null ? null : `/api/assets/${name}`;
   return url && isAssetFile(url) ? url : null;
 }

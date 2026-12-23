@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -643,11 +644,29 @@ describe("File links", () => {
       ]);
     });
 
+    it("judges a project file by the name it is linked by too, and says where it is", async () => {
+      writeFileSync(join(projects, "demo", "production.conf"), "KEY=1");
+      symlinkSync(join(projects, "demo", "production.conf"), join(projects, "demo", ".env"));
+      await say(
+        "a1",
+        "assistant",
+        `[env](/projects/demo/.env) [r](${join(projects, "demo", "report.txt")})`,
+      );
+      const files = await list();
+      expect(files.map(({ name, link, reason }) => [name, link, reason])).toEqual([
+        [".env", "/projects/demo/.env", "sensitive"],
+        ["report.txt", "/projects/demo/report.txt", null],
+      ]);
+      const asked = await post("share", { turnIds: ["t1"], files: [files[0].id] });
+      expect(asked.status).toBe(422);
+    });
+
     it("judges a second copy of a stored file by the first", async () => {
       const again = async (id: string, url: string) => {
         const path = join(getAssetsDir(), url.slice("/api/assets/".length));
         const copy = await storeAssetFromPath(path);
-        await record(id, path, copy.url, path);
+        // As the action records it, links resolved.
+        await record(id, path, copy.url, realpathSync(path));
         return copy.url;
       };
       const env = await storeAssetBytes(Buffer.from("KEY=1"), ".env");

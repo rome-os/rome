@@ -27,6 +27,14 @@ export function fileLinksIn(
     for (const token of tokens) {
       if (token.type === "link" || token.type === "image") {
         const link = token as Tokens.Link | Tokens.Image;
+        // The chat ends an address written bare at the first of these marks.
+        const end =
+          link.text === link.href && WEB.test(link.href) ? link.href.search(CJK_MARK) : -1;
+        if (end > 0) {
+          add("", decodeReferences(link.href.slice(0, end)));
+          read(link.href.slice(end));
+          continue;
+        }
         add(decodeReferences(link.text), decodeReferences(link.href));
       }
       if (token.type === "code") pictures(token as Tokens.Code);
@@ -56,6 +64,10 @@ export function fileLinksIn(
   notes.forEach(read);
   return found;
 }
+
+const WEB = /^https?:\/\//i;
+/** The marks `@streamdown/cjk` ends a bare address at. */
+const CJK_MARK = /[。．，、？！：；（）【】「」『』〈〉《》]/;
 
 const NAMED_REFERENCES: Record<string, string> = {
   amp: "&",

@@ -133,6 +133,17 @@ describe("fileLinksIn", () => {
     ]);
   });
 
+  it("ends a bare address at Chinese punctuation, and leaves a written link whole", () => {
+    const read = (content: string) =>
+      fileLinksIn({ role: "assistant", content }, "me.test").map(({ file }) => file);
+    const url = "https://me.test/projects/demo";
+    expect(read(`报告：${url}/a.pdf。${url}/b.pdf，好`)).toEqual([
+      "/projects/demo/a.pdf",
+      "/projects/demo/b.pdf",
+    ]);
+    expect(read(`[报告](${url}/a，b.pdf)`)).toEqual(["/projects/demo/a，b.pdf"]);
+  });
+
   it("takes no upload from a comment's note", () => {
     const note = `- File 1: [a.png](<${ASSET}>)`;
     expect(uploadsIn(JSON.stringify([{ type: "comment", note }]))).toEqual([]);
