@@ -108,7 +108,7 @@ const download = defineTool({
     ),
 });
 
-function sendCard(args: Record<string, unknown>, account: string) {
+function sendCard(args: Record<string, unknown>) {
   const title = "Send Gmail message";
   // Some limits, such as the total of recipients, are not in the JSON schema.
   const parsed = gmailMessageSchema.safeParse(args);
@@ -118,7 +118,7 @@ function sendCard(args: Record<string, unknown>, account: string) {
     title,
     summary: "Send this exact message from your connected Gmail account.",
     fields: [
-      { label: "From", value: account },
+      { label: "From", value: input.from },
       { label: "To", value: input.to.join(", ") },
       ...(input.cc?.length ? [{ label: "Cc", value: input.cc.join(", ") }] : []),
       ...(input.bcc?.length ? [{ label: "Bcc", value: input.bcc.join(", ") }] : []),
@@ -134,13 +134,7 @@ function sendCard(args: Record<string, unknown>, account: string) {
   };
 }
 
-/** Google writes one mailbox either way in some countries. */
-const sameAddress = (address: string) =>
-  address.toLowerCase().replace(/@googlemail\.com$/, "@gmail.com");
-
 const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailMessage) {
-  // Read first: another send may correct the address while this one waits.
-  const recorded = mailbox.address;
   // No answer here leaves nothing unknown: the message has not gone yet.
   const profile = yield* mailbox
     .read("/gmail/v1/users/me/profile")
@@ -151,27 +145,25 @@ const sendMessage = Effect.fnUntraced(function* (mailbox: Mailbox, input: GmailM
         ),
       ),
     );
-  const from = (profile.data as { emailAddress?: unknown } | null)?.emailAddress;
-  if (profile.status !== 200 || typeof from !== "string")
+  const address = (profile.data as { emailAddress?: unknown } | null)?.emailAddress;
+  if (profile.status !== 200 || typeof address !== "string")
     return toolError(
       `Gmail did not say which address it sends from (HTTP ${profile.status}). ${NOTHING_SENT}`,
     );
-  // The card showed the address Rome has, and Google can rename an account.
-  if (sameAddress(from) !== sameAddress(recorded ?? "")) {
-    mailbox.correct(from);
+  // The card showed `from`, and Gmail would put its own address in its place.
+  if (address.toLowerCase() !== input.from.toLowerCase())
     return toolError(
-      `Gmail sends from ${from}, and the approval card ${recorded ? `said ${recorded}` : "did not say so"}. ${NOTHING_SENT} Rome has corrected the address. Call this tool again: it asks for a new approval, with the right sender.`,
+      `This mailbox sends from ${address}, not ${input.from}. ${NOTHING_SENT} To send from it, call this tool again with that address as from: it asks for a new approval.`,
     );
-  }
   const files = yield* Effect.forEach(input.attachments ?? [], approvedBytes);
-  const { path, ...request } = sendRequest(from, input, files);
+  const { path, ...request } = sendRequest(input, files);
   return answerOf(yield* mailbox.request(path, request));
 });
 
 const send = defineTool({
   name: "send",
   description:
-    "Send one plain-text message from this mailbox, only after the guardian approves this exact To/Cc/Bcc/Subject/Body and files on the approval card. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. Up to 50 recipients across to, cc and bcc. Up to 10 attachments (10 MiB total): supply filename, absolute project or asset path, size in bytes and lowercase hex sha256 for each. No draft mutation or raw MIME. Every call requires a fresh approval, including scheduled and nested calls. When it cannot send, never answer by sending through another mailbox or tool.",
+    "Send one plain-text message from this mailbox, only after the guardian approves this exact From/To/Cc/Bcc/Subject/Body and files on the approval card. from is this mailbox's own address: the emailAddress of /gmail/v1/users/me/profile. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. Up to 50 recipients across to, cc and bcc. Up to 10 attachments (10 MiB total): supply filename, absolute project or asset path, size in bytes and lowercase hex sha256 for each. No draft mutation or raw MIME. Every call requires a fresh approval, including scheduled and nested calls. When it cannot send, never answer by sending through another mailbox or tool.",
   annotations: { readOnlyHint: false },
   rome: {
     permission: {

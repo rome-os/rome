@@ -21,8 +21,8 @@ export const gmailCase: ServiceCase = {
   call: { tool: "download", args: { messageId: "m1", partId: "0" } },
   approved: {
     tool: "send",
-    args: { to: ["a@example.com"], subject: "s", body: "hi" },
-    invalid: { to: [], subject: "s", body: "hi" },
+    args: { from: "first@example.com", to: ["a@example.com"], subject: "s", body: "hi" },
+    invalid: { from: "first@example.com", to: [], subject: "s", body: "hi" },
   },
   connectWith: "connect_service",
   // Those that named a connection are in tools.test.ts.

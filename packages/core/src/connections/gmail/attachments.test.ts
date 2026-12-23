@@ -13,6 +13,7 @@ const digest = createHash("sha256").update(bytes).digest("hex");
 const FROM = "guardian@example.com";
 const download = { messageId: "m1", partId: "1.2" };
 const message = {
+  from: FROM,
   to: ["you@example.org"],
   cc: ["a@example.org", "b@example.org"],
   bcc: ["c@example.org"],

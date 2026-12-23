@@ -17,14 +17,13 @@ const schema = z
 
 /** An old call that depended on the mailbox named its connection, which only ever
  *  reaches one account, whichever of its addresses `from` gave. Without one the
- *  address decides, and Gmail's own host
- *  is the only one a call may reach. */
+ *  address decides. Gmail's own host is the only one a call may reach. */
 const to =
   (tool: string) =>
-  ({ connectionId, from, host: _host, ...args }: Record<string, unknown>) => ({
+  ({ connectionId, host: _host, ...args }: Record<string, unknown>) => ({
     tool,
     ...(typeof connectionId === "string" ? { connection: connectionId } : {}),
-    ...(typeof from === "string" ? { account: from } : {}),
+    ...(typeof args.from === "string" ? { account: args.from } : {}),
     args,
   });
 
@@ -38,6 +37,7 @@ export const gmailKind: OAuthKind = {
     avatarUrl: profile.avatarUrl,
   })),
   service: gmail,
+  address: "https://gmail.googleapis.com",
   oldCalls: {
     "core:gmail_read": to("read"),
     "core:gmail_download_attachment": to("download"),

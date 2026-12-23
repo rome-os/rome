@@ -38,17 +38,9 @@ export class Mailbox {
   readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 
   constructor(
+    private readonly address: string,
     readonly token: string,
-    /** The address Rome has for the account, which an approval card shows as the sender. */
-    public address?: string,
-    private readonly saveAddress: (address: string) => void = () => {},
   ) {}
-
-  /** Has Rome keep the address that Gmail really sends from. */
-  correct(address: string): void {
-    this.address = address;
-    this.saveAddress(address);
-  }
 
   /** Nothing more is sent once this ran. It ends a read that waits for its
    *  answer, so no mail arrives after a disconnect. A send on its way finishes. */
@@ -81,7 +73,7 @@ export class Mailbox {
             cause: null,
           }),
         );
-      const url = new URL(`https://gmail.googleapis.com${path}`);
+      const url = new URL(path, this.address);
       for (const [key, value] of Object.entries(query)) {
         if (value === undefined) continue;
         for (const each of Array.isArray(value) ? value : [value]) {
@@ -108,7 +100,11 @@ export class Mailbox {
         );
       // Text here is no answer of Gmail's. A list would read it as no mail and a 404
       // as mail that is gone, and behind a failed gateway a send may have gone out.
-      if ((!post || status === 200 || status >= 500) && (data === null || typeof data !== "object"))
+      // A read refused with an empty body is one: its status says it all.
+      if (
+        ((!post && data !== "") || status === 200 || status >= 500) &&
+        (data === null || typeof data !== "object")
+      )
         return yield* Effect.fail(new NoAnswer({ cause: new Error("The answer is not JSON.") }));
       return { status, data, headers: { "content-type": "application/json" } };
     });
