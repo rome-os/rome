@@ -80,7 +80,7 @@ describe("buildPromptPrefix", () => {
     );
     expect(prefix).toContain("# Command Line Tools");
     expect(prefix).toContain("run `gh` rather than answering from memory");
-    expect(prefix).toContain("`rome-node`");
+    expect(prefix).toContain("`device:` actions");
     expect(prefix).not.toContain("# Installed Apps");
     const runtime = prefix.split("\n\n---\n\n").find((s) => s.startsWith("# Runtime Context"));
     expect(runtime).toBe(
@@ -246,7 +246,7 @@ describe("the prompts and device connections", () => {
         /battery/i,
         /iphone/i,
         /device\.status/,
-        /rome-node device run <device id>/,
+        /rome-node/,
         /live read to a task chat/,
         /reads a device live/,
       ]) {
@@ -255,28 +255,22 @@ describe("the prompts and device connections", () => {
     }
   });
 
-  it("sends every live device read through the device actions, and keeps rome-node for computers", () => {
+  it("sends every use of a device, a computer included, through the device actions", () => {
     const { systemPromptPrefix, actions, policy } = definition("main");
     const prompt = buildPromptPrefix(
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
-    expect(prompt).toContain("goes through the `device:` actions, never `rome-node`");
-    expect(prompt).toContain(
-      "`rome-node` runs programs and reads files on the guardian's computers",
-    );
+    expect(prompt).toContain("devices are reached through the `device:` actions");
+    expect(prompt).toContain("on a computer its programs, files and app windows");
   });
 
-  it("points macOS Window Control to rome-node device describe with no approval or wait", () => {
+  it("leaves how to work in app windows to the actions' own descriptions", () => {
     const { systemPromptPrefix, actions, policy } = definition("main");
     const prompt = buildPromptPrefix(
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
-    expect(prompt).toContain(
-      "To operate a window on the guardian's Mac, run `rome-node device describe <mac>` first",
-    );
-    // The usage, refusals and permissions live in the host's describe reply.
     for (const term of ["computer.getApps", "3 minutes idle", "`stale`", "Grant access"])
       expect(prompt).not.toContain(term);
     for (const term of [

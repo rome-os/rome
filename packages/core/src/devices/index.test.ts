@@ -6,6 +6,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { abilitiesOf } from "@rome-os/node-core";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Result } from "effect";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -314,6 +315,80 @@ describe("a computer, which is asked", () => {
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
   });
 
+  it("has what a new version says of itself, before what Rome knows of computers", async () => {
+    const later = {
+      ...linux({
+        actions: ["system.info", "exec", "sketch.draw"],
+        // A window contract that Rome does not know, whose tools are described.
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 99 }],
+      }),
+      abilities: [
+        { ...sketchpad, addedLater: true },
+        {
+          id: "commands_and_files",
+          title: "Commands",
+          on: true,
+          tools: [
+            {
+              name: "exec",
+              description: "Runs a line.",
+              readOnly: false,
+              inputSchema: { type: "object", required: ["line"] },
+            },
+            // Its bytes travel in a way that Rome does not know.
+            { ...sketchpad.tools[0], name: "fs.stream", bytes: { by: "stream" } },
+          ],
+        },
+        {
+          id: "computer_use",
+          title: "App windows",
+          on: true,
+          tools: [{ ...sketchpad.tools[0], name: "computer.getApps" }],
+        },
+      ],
+    };
+    const server = computer({ info: later });
+    expect((await list())[0].abilities).toMatchObject([
+      { id: "commands_and_files", title: "Commands", on: true },
+      { id: "computer_use", on: true },
+      { id: "sketchpad", title: "Sketchpad", on: true },
+    ]);
+    expect(names()).toEqual(["exec", "computer.getApps", "sketch.draw"]);
+    server.answer = (_tool, args) => ({ drawn: args });
+    expect(await call(server.id)).toMatchObject({ structuredContent: { drawn: { length: 3 } } });
+    expect(await call(server.id, { line: "ls" }, "exec")).toMatchObject({
+      content: expect.any(Array),
+    });
+    expect(await call(server.id, ls, "exec")).toMatchObject({ reason: "bad_arguments" });
+    expect(server.received.map(({ tool }) => tool)).toEqual(["sketch.draw", "exec"]);
+
+    server.info = { ...switchedOff, abilities: [] };
+    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
+      ["commands_and_files", false],
+      ["computer_use", false],
+      ["sketchpad", false],
+    ]);
+    expect(await call(server.id)).toMatchObject({ _tag: "NotRun", reason: "off" });
+  });
+
+  it("has the same abilities whether it describes them or only names its actions", async () => {
+    const info = linux({
+      actions: ["system.info", "exec", "fs.list", "computer.getApps"],
+      capabilities: [{ id: "computer_use", state: "needs_permission", sessionApi: 8 }],
+    });
+    const server = computer({ info });
+    const named = [(await list())[0].abilities, tools()];
+    server.info = { ...info, abilities: abilitiesOf(info) };
+    expect([(await list())[0].abilities, tools()]).toEqual(named);
+    expect(named[0]).toHaveLength(2);
+  });
+
+  it("falls back to the names of its actions when it describes itself unreadably", async () => {
+    computer({ info: linux({ abilities: [{ id: "commands_and_files" }] }) });
+    await list();
+    expect(names()).toEqual(["exec", "fs.list", "fs.read", "fs.write", "fs.mkdir"]);
+  });
+
   it("has no answer for a command whose answer was lost, which is sent once", async () => {
     const server = computer();
     await list();
@@ -451,6 +526,45 @@ describe("a file of a device", () => {
       reason: "off",
     });
     expect(device.received).toEqual([]);
+  });
+
+  it("is copied to and from a computer that describes its tools", async () => {
+    const machine = await node.signInThisMachine();
+    const source = join(folder, "a.txt");
+    const there = join(folder, "there.txt");
+    await writeFile(source, "a");
+    await call(machine.id, { file: source, path: there }, "fs.write");
+    expect(await readFile(there, "utf8")).toBe("a");
+    const back = fileOf(await call(machine.id, { path: there }, "fs.read")) as string;
+    expect(await readFile(back, "utf8")).toBe("a");
+    // The same answer without the descriptions is an installed version's.
+    const described = tools();
+    const info = {
+      actions: ["system.info", "exec", "fs.list", "fs.mkdir"],
+      transferVersion: 1,
+    };
+    node.devices.delete(machine.id);
+    node.signIn({ info });
+    await list();
+    const words = (all: ReturnType<typeof tools>) => all.map(({ devices: _, ...tool }) => tool);
+    expect(words(tools())).toEqual(words(described));
+  });
+
+  it.each([
+    "computer.refresh",
+    "computer.act",
+  ])("is the picture that %s of a computer that describes its tools answers", async (tool) => {
+    const info = {
+      actions: ["system.info", "computer.refresh", "computer.act"],
+      capabilities: [{ id: "computer_use", state: "on", sessionApi: 8 }],
+    };
+    const picture = Buffer.from("a picture");
+    const device = mac({
+      info: { ...info, abilities: abilitiesOf(info) },
+      answer: () => new WithBytes({ windowId: 1 }, picture),
+    });
+    const result = await call(device.id, { session: "s", windowId: 1, screenshot: true }, tool);
+    expect(await readFile(fileOf(result) as string)).toEqual(picture);
   });
 
   it("is a window's picture, beside the answer's text", async () => {

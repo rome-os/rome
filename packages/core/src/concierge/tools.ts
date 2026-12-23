@@ -1685,7 +1685,7 @@ export async function buildConciergeTools(
             required: ["deviceId", "path"],
             additionalProperties: false,
             description:
-              "A folder on one of the guardian's devices the task chat works in, instead of a project: the task runs its programs there through rome-node, and Rome reads the folder's AGENTS.md (else CLAUDE.md) into the task's prompt. The device must be online and allow remote execution. Pick it by the rules for working folders. Not with project.",
+              "A folder on one of the guardian's devices the task chat works in, instead of a project: the task works there through the `device:` actions, and Rome reads the folder's AGENTS.md (else CLAUDE.md) into the task's prompt. The device must be online and allow remote execution. Pick it by the rules for working folders. Not with project.",
             properties: {
               deviceId: { type: "string", description: "The device's id." },
               path: { type: "string", description: "The folder's path on the device." },

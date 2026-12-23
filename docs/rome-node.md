@@ -99,18 +99,23 @@ report. It asks when Rome starts, each time the devices are listed, behind an ag
 turn when the last list is older than five minutes, and before a call for a tool that
 the computer is not known to have on.
 
-The answer names actions only. Their descriptions and schemas are in
-[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so a
-computer needs no update. A computer whose switch is off names none, and its known
-abilities then stay, turned off. App windows are on when the `computer_use`
-capability has the state `on`. A Mac app from before version 1.1.273 gives the same
-action names other arguments, so it gets no app window tools until it is updated.
+The answer describes the computer's abilities under `abilities`, each with its state
+and its tools, and `Devices` takes them as they are. A later version can therefore
+bring a new tool without a change to Rome. An ability that the answer leaves out
+stays as last known, turned off, and a computer whose switch is off leaves out all.
+
+Older versions give only the names of their actions. For those Rome uses its own copy
+of the descriptions,
+[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so they
+need no update. App windows are on when the `computer_use` capability has the state
+`on`. A Mac app from before version 1.1.273 gives the same action names other
+arguments, so it gets no app window tools until it is updated.
 
 Bytes never pass through a call's arguments or an answer's text. They are files on
 Rome's disk, and the description of a tool says how they travel:
 
 - `fs.read` and `fs.write` copy one file of any size, as `rome-node cp` does, with
-  the same checks of size and SHA-256. No computer names them as actions: it has them
+  the same checks of size and SHA-256. No computer names them as actions: an older one has them
   when `system.info` reports `transferVersion: 1`.
 - `computer.refresh` and `computer.act` go as binary frames, and the PNG that
   `screenshot: true` asks for is the answer's body.
@@ -351,17 +356,17 @@ session response returns `deviceFolder`, or `null`.
 
 The agent still runs on Rome, in `projects/default`. Every user message of the
 chat starts with a `<device_folder>` block that names the folder and the device,
-and tells the agent to run programs there with `rome-node device run <id> exec`
-and `cwd` set to the folder. The block repeats on every turn so that it stays in
+and tells the agent to work there with the `device:` actions: `device:exec` with
+`cwd` set to the folder, `device:fs.read` and `device:fs.write`. The block repeats on every turn so that it stays in
 context after compaction. Subagents get it from the turn's thread context. A
 fork chat copies the folder into its own session, and
 a deferred continuation reads it from its chat, so their later turns keep it.
 
 Limits:
 
-- The agent reaches the folder only through `exec`, so only agents with Bash can
-  use it. The caller waits 60 seconds at most, and a local timeout does not cancel
-  the remote program. Output is not streamed.
+- The agent reaches the folder only through `device:` actions, which run for the
+  guardian alone ([Devices in Rome](#devices-in-rome)). A program has about 60
+  seconds to answer, and a timeout does not cancel it. Output is not streamed.
 - The folder is the default `cwd` for the agent's commands, not a sandbox. `exec`
   runs as the device's OS user.
 - Only webchat chats and their fork chats store a device folder.
@@ -811,7 +816,7 @@ connection, and both persist across restarts.
   active app sessions, signals active remote command process groups, and switches the
   connection to a limited one. That connection is built without the executor, so no
   program, file or window control code is reachable from it. It answers `system.info` with
-  `computerUse: false` and an empty `actions` list. Every other request gets the error
+  `computerUse: false` and empty `actions` and `abilities` lists. Every other request gets the error
   `computer_use_off` as a normal reply, so a caller does not wait for a timeout.
   Binary requests get an error frame, and `system.info` leaves out `transferVersion`, so
   `rome-node cp` stops early. These refusals are not written to the audit log, because
@@ -949,6 +954,7 @@ also writes, and its write operations are reported with access `write`:
   it. Calendar asks iOS for full access to calendars.
 
 ```sh
+# From a shell. An agent calls `device:health.stats` with the same arguments.
 rome-node device run <iphone> health.stats --args '{"types":["stepCount","sleep","restingHeartRate","workouts"]}'
 rome-node device run <iphone> health.stats --args '{"type":"stepCount","start":"2026-11-03","end":"2026-11-09","interval":"day"}'
 rome-node device run <iphone> health.samples --args '{"type":"heartRate","limit":50}'
@@ -1261,6 +1267,9 @@ replacement connection.
 
 ## Screen control on macOS
 
+An agent in Rome calls the `device:computer.*` actions, whose descriptions say how
+to use them. This section is for callers of the `rome-node` command.
+
 The Rome Mac app registers the `computer.*` actions for window control. A
 `rome-node connect` host offers no window control and answers them with
 `unsupported_action`. Any caller runs them like other device actions, with
@@ -1399,8 +1408,8 @@ Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,
 `guide`, the agent's instructions for window control, and `system.info` carries
 `usage` for each `computer.*` action. Both come from
 `packages/rome-node-core/src/computer-use/guide.ts`, which `rome-node help
-device run` also prints. Core's system prompt only points the agent to
-`rome-node device describe`. The capability reports `not_set_up` until the
+device run` also prints. Agents in Rome read the descriptions of the
+`device:computer.*` actions instead. The capability reports `not_set_up` until the
 person turns Computer Use on in the app, and the app checks no grant before
 that. It then reports `on` when Rome has both grants and `needs_permission`
 when one is missing. It reports `off` on a Mac that cannot run the helper, such
