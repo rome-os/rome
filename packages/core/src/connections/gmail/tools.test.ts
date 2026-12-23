@@ -99,10 +99,10 @@ describe("Gmail tools", () => {
       [{ path, method: "POST" }, "Send with gmail:send"],
       [{ path, query: { metadataHeaders: [1, 2] } }, "args/query/metadataHeaders"],
       [{ path, query: { format: ["metadata", "full"] } }, "args/query/format"],
-      [{ path, query: { access_token: "x" } }, "args/query"],
-      [{ path, headers: { "X-HTTP-Method-Override": "DELETE" } }, "additional properties"],
-      [{ path, body: {} }, "additional properties"],
-      [{ path, host: "storage.googleapis.com" }, "additional properties"],
+      [{ path, query: { access_token: "x" } }, 'the property "access_token"'],
+      [{ path, headers: { "X-HTTP-Method-Override": "DELETE" } }, 'the property "headers"'],
+      [{ path, body: {} }, 'the property "body"'],
+      [{ path, host: "storage.googleapis.com" }, 'the property "host"'],
     ] as const)
       expect(errorOf(await account.call("read", args))).toContain(reason);
     expect(fetch).not.toHaveBeenCalled();
