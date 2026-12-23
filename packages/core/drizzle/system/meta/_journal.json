@@ -1345,6 +1345,13 @@
       "when": 1798004613045,
       "tag": "0192_routines_name_account",
       "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "6",
+      "when": 1798011088866,
+      "tag": "0193_drop_connector_names",
+      "breakpoints": true
     }
   ]
 }

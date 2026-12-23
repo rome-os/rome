@@ -1,14 +1,10 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import type { Puller } from "../pull.js";
-import type { Actor } from "../types.js";
 import { actOf } from "./act.js";
 
 const pullOf = (puller: Partial<Puller>) =>
-  actOf(
-    { operations: () => [], invoke: () => Effect.succeed(null), pull: puller as Puller } as Actor,
-    (call) => call(),
-  ).pull!;
+  actOf({ pull: puller as Puller }, (call) => call()).pull!;
 
 describe("an actor's pull for callers outside Effect", () => {
   it("ends the request when the caller gives up, and rejects with the caller's reason", async () => {

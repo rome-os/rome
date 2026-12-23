@@ -220,28 +220,6 @@ describe("feishu descriptor shape", () => {
     expect(
       tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name),
     ).toEqual(["document.create", "document.update", "calendar.event.create"]);
-    const docCreate = tools.find((op) => op.name === "document.create");
-    const docUpdate = tools.find((op) => op.name === "document.update");
-    expect(docCreate?.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
-      label: "Content",
-      inputPointer: "/content",
-    });
-    expect(docUpdate?.rome?.appAccess?.approvalPreview?.fields).toContainEqual({
-      label: "Content",
-      inputPointer: "/content",
-    });
-    for (const op of tools) {
-      expect(op.rome?.appAccess?.approvalPreview?.summary).toBeTruthy();
-      const properties = Object.keys(
-        (op.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
-      ).filter((key) => key !== "pageSize" && key !== "pageToken" && key !== "sortOrder");
-      const pointers = new Set(
-        (op.rome?.appAccess?.approvalPreview?.fields ?? []).map((field) => field.inputPointer),
-      );
-      for (const key of properties) {
-        expect(pointers.has(`/${key}`)).toBe(true);
-      }
-    }
   });
 
   it("names an app without a known name by its id", () => {

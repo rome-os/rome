@@ -15,17 +15,11 @@ import { approvedSendId, withForwardedApprovalId } from "../connections/approved
 import { CALL_TIMEOUT_MS, type ConnectorActions } from "../connections/connector-actions.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
-import { SERVICE_TOOLS } from "../connections/service-tools.js";
-import { registerConnectionTools } from "../connections/tool.js";
 
 const METHOD = "connectionTool.execute";
 const FIND = "connectorTool.find";
 const PREVIEW = "connectorTool.preview";
-const STATIC_ACTIONS: ReadonlySet<string> = new Set([
-  ...SERVICE_TOOLS.map((tool) => tool.name),
-  ...MAIL_ACTIONS,
-  ...PULL_ACTIONS,
-]);
+const STATIC_ACTIONS: ReadonlySet<string> = new Set([...MAIL_ACTIONS, ...PULL_ACTIONS]);
 const paramsSchema = z
   .object({
     name: z.string().min(1),
@@ -86,7 +80,6 @@ export function registerConnectionToolProxies(
   call: Call = callMain,
 ): void {
   const forward = forwardWith(call);
-  registerConnectionTools(actions, SERVICE_TOOLS, undefined, { forward });
   registerMailActions(actions, undefined, forward);
   registerPullActions(actions, undefined, forward);
 }

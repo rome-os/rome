@@ -1,25 +1,7 @@
 import { z } from "zod";
 import { Effect } from "effect";
-import type { ProfileRecord } from "../../types.js";
-import { addressOf } from "./transport.js";
 import { documentId, failed, operation, token, type RequestData } from "./operation.js";
 const MAX_CONTENT_BYTES = 128 * 1024;
-/** Only public profile fields may become provider-console links. */
-export function feishuAppAccessGuidance(profile?: ProfileRecord) {
-  const appId =
-    typeof profile?.appId === "string" && /^cli_[a-zA-Z0-9]+$/.test(profile.appId)
-      ? profile.appId
-      : null;
-  const origin = addressOf(profile?.domain);
-  const consoleUrl = `${origin}/app${appId ? `/${encodeURIComponent(appId)}` : ""}`;
-  return {
-    consoleUrl,
-    scopesUrl: appId ? `${consoleUrl}/auth` : consoleUrl,
-    docsUrl: `${origin}/document/server-docs/application-scope/introduction`,
-    scopeCheckOperation: "feishu.scopes.list",
-  };
-}
-
 const docs = "/open-apis/docx/v1/documents";
 const revisionId = z.int().positive();
 const revision = z.object({ document_revision_id: revisionId });
@@ -110,12 +92,6 @@ export const documentOperations = [
         return yield* failed("provider_response_too_large");
       return { documentId, content, format: "plain_text", complete: true };
     },
-    {
-      approvalPreview: {
-        summary: "Read Feishu document",
-        fields: [{ label: "Document ID", inputPointer: "/documentId" }],
-      },
-    },
   ),
   operation(
     "document.create",
@@ -161,14 +137,6 @@ export const documentOperations = [
     },
     {
       sideEffects: "write",
-      approvalPreview: {
-        summary: "Create Feishu document",
-        fields: [
-          { label: "Title", inputPointer: "/title" },
-          { label: "Content", inputPointer: "/content" },
-          { label: "Folder token", inputPointer: "/folderToken" },
-        ],
-      },
     },
   ),
   operation(
@@ -214,14 +182,6 @@ export const documentOperations = [
     },
     {
       sideEffects: "write",
-      approvalPreview: {
-        summary: "Update Feishu document",
-        fields: [
-          { label: "Document ID", inputPointer: "/documentId" },
-          { label: "Mode", inputPointer: "/mode" },
-          { label: "Content", inputPointer: "/content" },
-        ],
-      },
     },
   ),
 ];

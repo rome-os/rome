@@ -500,16 +500,6 @@ export const watchState = sqliteTable(
   (t) => [primaryKey({ columns: [t.kind, t.key] })],
 );
 
-// The prefix each account's tools were named by before a call named its account.
-// Nothing reads it now. It is kept for the change that carries over the routines
-// saved under those names, which drops it (rome-os/rome#4034).
-export const connectorNames = sqliteTable("connector_names", {
-  prefix: text("prefix").primaryKey(),
-  platform: text("platform").notNull(),
-  accountId: text("account_id"),
-  connectionId: text("connection_id").unique(),
-});
-
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value", { mode: "json" }).notNull(),

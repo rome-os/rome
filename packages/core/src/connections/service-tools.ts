@@ -1,6 +1,0 @@
-// Every tool the services declare. Main and the workers register this one list,
-// so a tool added here is callable from both.
-
-import type { ConnectionTool } from "./tool.js";
-
-export const SERVICE_TOOLS: readonly ConnectionTool[] = [];

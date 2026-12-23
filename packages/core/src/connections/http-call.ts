@@ -1,4 +1,4 @@
-// The raw HTTP call a service's tool may take, and how an Actor sends it.
+// The raw HTTP call a service's tool may take, and how it is sent.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { subscribe } from "node:diagnostics_channel";

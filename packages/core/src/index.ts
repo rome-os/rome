@@ -306,8 +306,6 @@ import {
   registerPullActions,
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
-import { SERVICE_TOOLS } from "./connections/service-tools.js";
-import { registerConnectionTools } from "./connections/tool.js";
 import { ConnectorActions } from "./connections/connector-actions.js";
 import { RomeConnectors } from "./connections/connectors/connectors.js";
 import { hashArgs } from "./apps/actions/replay.js";
@@ -2252,10 +2250,6 @@ async function main() {
     },
   });
 
-  registerConnectionTools(actionRegistry, SERVICE_TOOLS, connectionRegistry, {
-    claimApproval: (id, action, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, action, argsHash),
-  });
   const mailWatchStore = new MailWatches(db);
   const watchMail = <Position>(kind: MailWatchKind<Position>, gatewayUrl: string): MailWatch => {
     try {

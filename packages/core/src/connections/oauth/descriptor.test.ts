@@ -3,10 +3,10 @@ import { Effect } from "effect";
 import { runSetup } from "../test-fixtures.js";
 // The Rome Cloud-OAuth connection-state descriptors (github/google/
 // shopify), exercised over a REAL ConnectionRegistry + drizzle grant ledger. This
-// descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
+// descriptors own grant state and each provider's service. The contracts under test are:
 //
 //   1. Shape: one grant per provider (github/google `user`, shopify `store`),
-//      a Core-only Act for each.
+//      an Act for each.
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
 //      authorized grant on load().
@@ -206,14 +206,14 @@ describe.each(
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a Core-only Actor`, async () => {
+  it(`declares one \`${grant}\` grant and a service`, async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
     expect(conn.auth.grants()).toEqual({ [grant]: "unauthorized" });
-    // An Actor is built only after authorization.
+    // The service opens only after authorization.
     expect(conn.act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({

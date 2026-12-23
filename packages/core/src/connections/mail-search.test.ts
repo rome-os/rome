@@ -122,7 +122,7 @@ function run(name: string, args: Record<string, unknown>) {
     all: () => connections,
     getDescriptor: (kind: string) => ({
       label: kind === "google" ? "Gmail" : "Outlook",
-      capabilities: { actor: { pulls: { granted: () => true } } },
+      service: { pulls: { granted: () => true } },
     }),
     grantOf: async () => ({ profile: { email: "Me@x.io", scopes: [GMAIL_READ_SCOPE] } }),
   } as unknown as ConnectionRegistry);
