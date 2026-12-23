@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { subscribe } from "node:diagnostics_channel";
 import { Data, Effect } from "effect";
 import { z } from "zod";
-import { NoAnswer } from "./service.js";
+import { NoAnswer } from "./service-adapter.js";
 
 export const httpCallSchema = z
   .object({

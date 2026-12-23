@@ -6,7 +6,7 @@ import { type Context, Effect, type Scope } from "effect";
 import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer, type ToolResult } from "../../service.js";
+import { NoAnswer, type ToolResult } from "../../service-adapter.js";
 import type { TalkHistoryRead } from "../../types.js";
 import type { SlackChats } from "./chats.js";
 import { cannot, mayHaveRun, type SlackCredentialRefused } from "./errors.js";
@@ -25,7 +25,7 @@ export interface OpenSlack {
   /** Slack's refusal of the sign-in in a call that still had something to
    *  answer. The next call fails with it. */
   signInRefused?: SlackCredentialRefused;
-  /** Ends when the session closes. */
+  /** Ends when the client closes. */
   closed: Effect.Effect<void>;
   services: Context.Context<SlackWorkspace | Scope.Scope>;
 }
@@ -84,7 +84,7 @@ const answer = <A, E extends SlackFailure>(
     Effect.provideContext(slack.services),
   );
 
-/** A read that ends when the account's session does, so that it leaves the line
+/** A read that ends when the client does, so that it leaves the line
  *  and nothing is sent on its answer. */
 const whileOpen = <A, E, R>({ closed }: OpenSlack, read: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(

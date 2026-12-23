@@ -58,7 +58,7 @@ describe("describeAction", () => {
 
 describe("listActions", () => {
   it("gives a connected service one row, which says how to list its tools", () => {
-    const connector = {
+    const connectedService = {
       service: "shop",
       label: "Shopify",
       accounts: ["acme.myshopify.com", "b.myshopify.com"].map((account) => ({
@@ -68,8 +68,8 @@ describe("listActions", () => {
     };
     const rows = listActions([
       action({ name: "zeta" }),
-      action({ name: "shop:call", connector }),
-      action({ name: "shop:read", connector }),
+      action({ name: "shop:call", connectedService }),
+      action({ name: "shop:read", connectedService }),
       action({ name: "alpha" }),
     ]);
     expect(rows.map(({ name }) => name)).toEqual(["alpha", "shop:*", "zeta"]);

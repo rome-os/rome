@@ -5,7 +5,7 @@ import { z } from "zod";
 import { toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { exchange, type HttpCall } from "../http-call.js";
-import type { NoAnswer } from "../service.js";
+import type { NoAnswer } from "../service-adapter.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 

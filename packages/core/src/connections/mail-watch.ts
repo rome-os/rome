@@ -14,7 +14,7 @@ import { headerOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js
 import type { CredentialRejected } from "./errors.js";
 import { exchange, type NotSent } from "./http-call.js";
 import type { ConnectionRegistry } from "./registry.js";
-import { NoAnswer } from "./service.js";
+import { NoAnswer } from "./service-adapter.js";
 
 const log = createLogger("mail-watch");
 

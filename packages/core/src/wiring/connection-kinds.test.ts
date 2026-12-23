@@ -1,4 +1,4 @@
-import { signInOf } from "../connections/sign-in.js";
+import { accessOf } from "../connections/access.js";
 import { Effect } from "effect";
 import { CredentialRejected } from "../connections/errors.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -124,7 +124,7 @@ describe("registerBuiltinConnections", () => {
       expiresAt: new Date(0),
     };
     const renew = (kind: string) =>
-      Effect.runPromise(signInOf(registered.get(kind)!).renew(expired, {}));
+      Effect.runPromise(accessOf(registered.get(kind)!).renewAccess(expired, {}));
     await expect(renew("github")).rejects.toBeInstanceOf(CredentialRejected);
     expect(fetchMock).not.toHaveBeenCalled();
     for (const provider of ["google", "shopify"]) {

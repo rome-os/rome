@@ -4,7 +4,7 @@
 
 import type { Following } from "./following.js";
 import { MAIL_TOPICS } from "../connections/mail-watch.js";
-import { type Connections, pullOf } from "../connections/pull-actions.js";
+import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { mailKey } from "../connections/mail-search.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
 import type { Event } from "../events/events.js";
@@ -17,7 +17,7 @@ const READ_MS = 30_000;
 const NOT_KEPT = ["spam", "deleted"];
 
 export interface MailCollectorDeps {
-  connections: Connections;
+  connections: PullConnections;
   /** When its `send` throws, the mail is delivered, read and handed on again. */
   following: Pick<Following, "followed" | "send">;
 }

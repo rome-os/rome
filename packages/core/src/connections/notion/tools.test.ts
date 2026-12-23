@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { CredentialRejected } from "../errors.js";
-import { NoAnswer } from "../service.js";
+import { NoAnswer } from "../service-adapter.js";
 import { settled } from "../actor/talker.js";
 import { NOTION_DEFAULT_VERSION, notionBlockText, notionPageTitle } from "./api.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
-const service = oauthDescriptor("notion").service!;
+const adapter = oauthDescriptor("notion").adapter!;
 const open = () =>
-  service.open({
-    address: "https://api.notion.com",
-    credential: { material: { accessToken: "ntn_test" }, expiresAt: "never" },
+  adapter.createClient("https://api.notion.com", {
+    material: { accessToken: "ntn_test" },
+    expiresAt: "never",
   });
 const run = (tool: "call" | "write", args: Record<string, unknown>) =>
   settled(open().callTool(tool, args));
@@ -383,14 +383,14 @@ describe("Notion tools", () => {
       ["write", { operation: "trash", blockId: ID, text: "" }],
     ] as const;
     for (const [tool, args] of calls) {
-      const session = open();
+      const client = open();
       const sent: RequestInit[] = [];
       rs.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
         sent.push(init);
-        void settled(session.close);
+        void settled(client.close);
         return new Promise(() => {});
       });
-      const result = await settled(session.callTool(tool, args));
+      const result = await settled(client.callTool(tool, args));
       expect(result.isError).toBe(true);
       expect(textOf(result)).toMatch(/disconnected.*Try again\. Nothing was changed\./);
       expect(sent.map(({ method }) => method)).toEqual(["GET"]);
@@ -399,16 +399,16 @@ describe("Notion tools", () => {
   });
 
   it("finishes a change that was sent before the account is closed", async () => {
-    const session = open();
+    const client = open();
     rs.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
       if (init.method === "GET")
         return Response.json({ type: "paragraph", paragraph: { rich_text: [] } });
-      await settled(session.close);
+      await settled(client.close);
       expect(init.signal?.aborted).toBe(false);
       return Response.json({ object: "block" });
     });
     const trash = { operation: "trash", blockId: ID, text: "" };
-    expect((await settled(session.callTool("write", trash))).isError).toBeUndefined();
+    expect((await settled(client.callTool("write", trash))).isError).toBeUndefined();
   });
 
   it("comments only on the page whose title matches, as plain text", async () => {
@@ -528,7 +528,7 @@ describe("Notion text a guardian recognizes", () => {
 });
 
 describe("the approval card of a Notion change", () => {
-  const { approval } = service.tools().find(({ name }) => name === "write")!.rome!;
+  const { approval } = adapter.tools().find(({ name }) => name === "write")!.rome!;
   const card = (args: Record<string, unknown>) => approval!.card(args, "Acme");
 
   it("shows the exact change", () => {

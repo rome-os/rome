@@ -1,6 +1,6 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { AddedServices } from "../connections/added-services.js";
-import type { Connectors } from "../connections/connectors/connectors.js";
+import type { Connections } from "../connections/connection-layer/connections.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
@@ -122,7 +122,7 @@ export interface ApiConfig {
  */
 export interface ApiDeps {
   /** The connected accounts and their tools. */
-  connectors?: Pick<Connectors, "services" | "callTool">;
+  connections?: Pick<Connections, "services" | "callTool">;
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
 import type { ProfileRecord } from "../types.js";
-import { notion } from "./service.js";
+import { notion } from "./adapter.js";
 
 /** Notion's grant profile: one authorization is one bot in a workspace. The
  *  person who authorized it is the display identity, the workspace its handle. */
@@ -39,7 +39,7 @@ export const notionKind: OAuthKind = {
   })),
   accountText,
   serviceId: "notion",
-  service: notion,
+  adapter: notion,
   address: "https://api.notion.com",
   oldCalls: {
     "core:notion_call": ({ host: _host, ...args }) => ({ tool: "call", args }),

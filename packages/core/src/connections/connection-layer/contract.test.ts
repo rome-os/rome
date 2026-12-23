@@ -1,4 +1,4 @@
-// What the layers above a connector rely on, for every service whose accounts
+// What the layers above the connection layer rely on, for every service whose accounts
 // have tools. The ledger, the registry and the service's own code run for real,
 // and only the service's API is a fake.
 
@@ -7,15 +7,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { SERVICE_CASES } from "../../test/connector-services.js";
+import { SERVICE_CASES } from "../../test/service-cases.js";
 import { createTestDb } from "../../test/db.js";
 import { parseConnectionRequired } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { NoAnswer } from "../service.js";
-import { signedInAccounts } from "../signed-in-accounts.js";
-import { type NotRun, RomeConnectors, type ToolCall } from "./connectors.js";
+import { NoAnswer } from "../service-adapter.js";
+import { heldConnections } from "../held-connections.js";
+import { type NotRun, RomeConnections, type ToolCall } from "./connections.js";
 
 describe.each(
   SERVICE_CASES.map((service) => ({ kind: service.descriptor().connectionKind, service })),
@@ -56,15 +56,15 @@ describe.each(
         repository: new DrizzleConnectionsRepository(test.db),
       });
       registry.register(descriptor);
-      const connectors = new RomeConnectors({
-        accounts: signedInAccounts(registry),
+      const connections = new RomeConnections({
+        held: heldConnections(registry),
         claimApproval: async (id, exact, card) =>
           approvals.delete(JSON.stringify([id, exact, card])),
         offersCard: () => service.connectWith === "connect_service",
       });
-      return { registry, connectors };
+      return { registry, connections };
     };
-    const { registry, connectors } = start();
+    const { registry, connections } = start();
     const connect = async (which: "first" | "second") => {
       const { credential, profile } = service.account(which);
       const connection = await registry.giveGrant(
@@ -79,29 +79,29 @@ describe.each(
     };
     const run = (over: Partial<ToolCall> = {}) =>
       Effect.runPromise(
-        connectors.callTool({ service: service.id, tool: call.tool, args: call.args, ...over }),
+        connections.callTool({ service: service.id, tool: call.tool, args: call.args, ...over }),
       );
     const refused = (over: Partial<ToolCall> = {}) =>
       Effect.runPromise(
         Effect.flip(
-          connectors.callTool({ service: service.id, tool: call.tool, args: call.args, ...over }),
+          connections.callTool({ service: service.id, tool: call.tool, args: call.args, ...over }),
         ),
       ) as Promise<NotRun>;
-    return { start, registry, connectors, approvals, connect, run, refused, descriptor };
+    return { start, registry, connections, approvals, connect, run, refused, descriptor };
   }
 
   it("is a service whose accounts have one set of tools", async () => {
-    const { connectors, connect } = rome();
-    expect(connectors.services()).toMatchObject([{ id: service.id }]);
-    expect(connectors.tools()).toEqual([]);
+    const { connections, connect } = rome();
+    expect(connections.services()).toMatchObject([{ id: service.id }]);
+    expect(connections.tools()).toEqual([]);
     await connect("first");
-    const alone = connectors.tools();
+    const alone = connections.tools();
     await connect("second");
-    expect(connectors.list()).toEqual([
+    expect(connections.list()).toEqual([
       { service: service.id, account: first.name, state: "working" },
       { service: service.id, account: second.name, state: "working" },
     ]);
-    const tools = connectors.tools();
+    const tools = connections.tools();
     expect(tools.map(({ name }) => name)).toEqual(alone.map(({ name }) => name));
     for (const tool of tools) {
       expect(tool.service).toBe(service.id);
@@ -138,7 +138,7 @@ describe.each(
   });
 
   it("an account that is not connected is not run on another", async () => {
-    const { connect, registry, connectors, run, refused } = rome();
+    const { connect, registry, connections, run, refused } = rome();
     const none = await refused();
     expect(none.reason).toBe("not_connected");
     expect(parseConnectionRequired(none.message)).toMatchObject({
@@ -152,7 +152,7 @@ describe.each(
     expect(other.message).toContain(second.name);
     expect(other.message).not.toContain(first.name);
     await registry.disconnect(id);
-    expect(connectors.list()).toEqual([]);
+    expect(connections.list()).toEqual([]);
     expect(await refused({ account: first.name })).toMatchObject({ reason: "not_connected" });
     expect(asked).toEqual([]);
     // Connected again, the account is the same one.
@@ -161,11 +161,11 @@ describe.each(
   });
 
   it("a refused sign-in did not run, and the account stays and says to reconnect", async () => {
-    const { connect, connectors, refused, start } = rome();
+    const { connect, connections, refused, start } = rome();
     await connect("first");
     answer = service.refusesSignIn;
     expect(await refused()).toMatchObject({
-      reason: "needs_sign_in",
+      reason: "needs_reconnect",
       message: expect.stringContaining("did not run"),
     });
     await rs.waitFor(async () =>
@@ -174,12 +174,12 @@ describe.each(
         connect: "settings",
       }),
     );
-    const broken = [{ service: service.id, account: first.name, state: "needs_sign_in" }];
-    expect(connectors.list()).toEqual(broken);
-    expect(connectors.tools()).not.toEqual([]);
+    const broken = [{ service: service.id, account: first.name, state: "needs_reconnect" }];
+    expect(connections.list()).toEqual(broken);
+    expect(connections.tools()).not.toEqual([]);
     const again = start();
     await again.registry.load();
-    expect(again.connectors.list()).toEqual(broken);
+    expect(again.connections.list()).toEqual(broken);
   });
 
   it("no answer leaves the outcome unknown, and nothing calls again", async () => {
@@ -193,7 +193,7 @@ describe.each(
   });
 
   it("a caller that stops waiting is back at once, and the service got the call once", async () => {
-    const { connect, connectors } = rome();
+    const { connect, connections } = rome();
     await connect("first");
     let answerNow = (_response: Response) => {};
     const late = new Promise<Response>((resolve) => {
@@ -205,7 +205,7 @@ describe.each(
     });
     const stop = new AbortController();
     const waiting = Effect.runPromise(
-      connectors.callTool({ service: service.id, tool: call.tool, args: call.args }),
+      connections.callTool({ service: service.id, tool: call.tool, args: call.args }),
       { signal: stop.signal },
     );
     const back = expect(waiting).rejects.toBeDefined();
@@ -248,9 +248,9 @@ describe.each(
   });
 
   it("the App SDK reaches the connection it names, and reads how the call ended", async () => {
-    const { connect, connectors, registry } = rome();
+    const { connect, connections, registry } = rome();
     const ids = { first: await connect("first"), second: await connect("second") };
-    const on = (id: string, tool = call.tool) => connectors.callToolOn(id, tool, call.args);
+    const on = (id: string, tool = call.tool) => connections.callToolOn(id, tool, call.args);
     for (const which of ["second", "first"] as const) {
       expect(await on(ids[which])).not.toHaveProperty("isError");
       expect(service.isFrom(asked.at(-1)!, which)).toBe(true);
@@ -283,11 +283,11 @@ describe.each(
     "a tool with approval runs once for each approval of the account and the call",
     async () => {
       const { tool, args, invalid } = service.approved!;
-      const { connect, connectors, approvals, run, refused } = rome();
+      const { connect, connections, approvals, run, refused } = rome();
       await connect("first");
       await connect("second");
       const account = first.name;
-      expect(connectors.tools().find(({ name }) => name === tool)).toMatchObject({
+      expect(connections.tools().find(({ name }) => name === tool)).toMatchObject({
         needsApproval: true,
       });
 
@@ -321,12 +321,12 @@ describe.each(
   );
 
   it("an account whose record no longer reads costs no other its tools", async () => {
-    const { connect, descriptor, connectors } = rome();
+    const { connect, descriptor, connections } = rome();
     await connect("first");
     await connect("second");
     descriptor.reviveProfile = () => {
       throw new Error("does not read");
     };
-    expect(connectors.list()).toHaveLength(2);
+    expect(connections.list()).toHaveLength(2);
   });
 });

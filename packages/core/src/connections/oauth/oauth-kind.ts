@@ -3,7 +3,7 @@
 
 import type { Effect } from "effect";
 import { z } from "zod";
-import type { Service } from "../service.js";
+import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
 import type { ConnectionDescriptor, GrantName, ProfileDisplay, ProfileRecord } from "../types.js";
 
@@ -21,7 +21,7 @@ export interface OAuthKind {
   oldCalls?: ConnectionDescriptor["oldCalls"];
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
   /** The service its accounts' tools are of. */
-  service(signIn: Pick<Service, "connect" | "renew">): Service;
+  adapter(access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">): ServiceAdapter;
   /** Where it is reached (`ConnectionDescriptor.address`). */
   address: NonNullable<ConnectionDescriptor["address"]>;
 }

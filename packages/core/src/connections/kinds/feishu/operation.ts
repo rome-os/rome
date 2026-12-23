@@ -3,7 +3,7 @@ import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import { NotSent } from "../../http-call.js";
-import { NoAnswer } from "../../service.js";
+import { NoAnswer } from "../../service-adapter.js";
 import type { OperationDescriptor } from "../../types.js";
 import {
   type Endpoint,

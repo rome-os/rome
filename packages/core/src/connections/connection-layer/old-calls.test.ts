@@ -1,15 +1,15 @@
 import { expect, it } from "@rstest/core";
-import type { SignedInAccount } from "./connectors.js";
+import type { HeldConnection } from "./connections.js";
 import { currentCallOf } from "./old-calls.js";
 
 const connected = (connectionId: string, account: string) =>
-  ({ connectionId, account, service: "mail" }) as SignedInAccount;
+  ({ connectionId, account, service: "mail" }) as HeldConnection;
 const ann = connected("c1", "ann@x.com");
 const bob = connected("c2", "bob@x.com");
 
 const current = (
   saved: Record<string, unknown>,
-  all: SignedInAccount[] = [ann, bob],
+  all: HeldConnection[] = [ann, bob],
   name = "core:mail_send",
 ) =>
   currentCallOf(

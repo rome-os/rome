@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { withoutSecrets } from "../../apps/actions/engine.js";
-import { actionResultOf } from "../connector-actions.js";
+import { actionResultOf } from "../connection-actions.js";
 import { createTestDb } from "../../test/db.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
@@ -9,17 +9,14 @@ import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { acting } from "../test-fixtures.js";
 
-const service = oauthDescriptor("github").service!;
+const adapter = oauthDescriptor("github").adapter!;
 const address = "https://api.github.com";
 
 function setup(answer: () => Promise<Response>) {
   const fetch = rs.fn(async (_url: URL, _init: RequestInit) => answer());
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    service.open({
-      address,
-      credential: { material: { accessToken: "gho_x" }, expiresAt: "never" },
-    }),
+    adapter.createClient(address, { material: { accessToken: "gho_x" }, expiresAt: "never" }),
   );
   const call = async (args: Record<string, unknown>) =>
     actionResultOf(await act.callTool!("call", args));
@@ -48,7 +45,7 @@ describe("GitHub call", () => {
   });
 
   it("keeps out of records a webhook's secret in its body and a token in its headers", () => {
-    const [{ rome }] = service.tools();
+    const [{ rome }] = adapter.tools();
     const action = { config: { secretArgs: rome?.secretArgs } } as never;
     const args = {
       path: "/repos/o/r/hooks",
@@ -128,7 +125,7 @@ describe("a refused GitHub token", () => {
   const refused = async () => Response.json({ message: "Bad credentials" }, { status: 401 });
   const renew = (answer: () => Promise<Response>) => {
     const { fetch } = setup(answer);
-    return { fetch, renewed: Effect.runPromise(service.renew({ address, credential })) };
+    return { fetch, renewed: Effect.runPromise(adapter.renewAccess(address, credential)) };
   };
 
   it("stays in use when GitHub takes it on a second look", async () => {
@@ -147,9 +144,9 @@ describe("a refused GitHub token", () => {
   it("is given up unasked once it has expired", async () => {
     const { fetch } = setup(ok);
     const expired = { ...credential, expiresAt: new Date(0) };
-    await expect(
-      Effect.runPromise(service.renew({ address, credential: expired })),
-    ).rejects.toBeInstanceOf(CredentialRejected);
+    await expect(Effect.runPromise(adapter.renewAccess(address, expired))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
     expect(fetch).not.toHaveBeenCalled();
   });
 

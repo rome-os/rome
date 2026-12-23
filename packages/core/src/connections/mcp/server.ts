@@ -16,7 +16,7 @@ import { Data, Effect, type Scope } from "effect";
 import { getBuildInfo } from "../../build-info.js";
 import { withTracingSuppressed } from "../../telemetry.js";
 import { neverSent } from "../http-call.js";
-import type { ServiceTool } from "../service.js";
+import type { ServiceTool } from "../service-adapter.js";
 
 /** How long opening may take, and then how long reading the tools may take. */
 const OPEN_LIMIT_MS = 60_000;

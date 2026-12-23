@@ -305,14 +305,14 @@ import {
   registerPullActions,
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
-import { ConnectorActions } from "./connections/connector-actions.js";
+import { ConnectionActions } from "./connections/connection-actions.js";
 import { RomeAddedServices } from "./connections/added-services.js";
-import { RomeConnectors } from "./connections/connectors/connectors.js";
-import { remoteMcp } from "./connections/mcp/service.js";
+import { RomeConnections } from "./connections/connection-layer/connections.js";
+import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
-import { signedInAccounts } from "./connections/signed-in-accounts.js";
-import { currentCallOf } from "./connections/connectors/old-calls.js";
+import { heldConnections } from "./connections/held-connections.js";
+import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
   createMailWatch,
@@ -942,7 +942,7 @@ async function main() {
           interact,
           ctx,
         ),
-      serviceOf: remoteMcp,
+      adapterOf: remoteMcp,
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
@@ -1255,9 +1255,9 @@ async function main() {
     source: config.actionWorkerMaxProcesses === undefined ? "memory" : "env",
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
-  const signedIn = signedInAccounts(connectionRegistry);
-  const connectors = new RomeConnectors({
-    accounts: signedIn,
+  const held = heldConnections(connectionRegistry);
+  const connections = new RomeConnections({
+    held,
     claimApproval: (id, { service, account, tool, args }, card) =>
       approvalsRepo.claimApprovedEffect(id, `${service}:${tool}`, hashArgs(args), {
         account,
@@ -1266,8 +1266,8 @@ async function main() {
     toolsDoubted: (service) => addedServices.refreshTools(service),
     offersCard: (kind) => connectableKinds().some((each) => each === kind),
   });
-  const connectorActions = new ConnectorActions(connectors);
-  actionRegistry.provide(connectorActions);
+  const connectionActions = new ConnectionActions(connections);
+  actionRegistry.provide(connectionActions);
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -1281,7 +1281,7 @@ async function main() {
       // first-party; the action's own manifest is never trusted for this.
       isFirstPartyAction: (actionName) => isFirstPartyAction(appCatalog, actionName),
       mainActions: {
-        has: (name) => agentToolNames.has(name) || connectorActions.get(name) !== undefined,
+        has: (name) => agentToolNames.has(name) || connectionActions.get(name) !== undefined,
       },
       actionWorkerFork: (entryPath, options) => fork(entryPath, [], options),
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
@@ -1292,7 +1292,7 @@ async function main() {
       const view = appCatalog.get(appId);
       return isResolvedApp(view) && view.enabled;
     },
-    connectors,
+    connections,
   });
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
@@ -1874,7 +1874,7 @@ async function main() {
       ...romeToolPorts({
         actionRegistry,
         actionEngine,
-        connectorOf: (name) => connectorActions.connectorOf(name),
+        connectedServiceOf: (name) => connectionActions.connectedServiceOf(name),
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
@@ -1920,7 +1920,7 @@ async function main() {
             ? await readConnectionsHeader({
                 connections: () =>
                   registryServices(connectionRegistry, (id) =>
-                    signedIn.all().find(({ connectionId }) => connectionId === id),
+                    held.all().find(({ connectionId }) => connectionId === id),
                   ),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
@@ -2300,7 +2300,7 @@ async function main() {
   const githubWatch = createGithubWatch({
     store: githubWebhooks,
     app: githubAppWatches,
-    connectors,
+    connections,
     async hookUrls() {
       const mailbox = await relayDepositUrl();
       const origin = getConfiguredInstanceOrigin();
@@ -2319,8 +2319,8 @@ async function main() {
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({
     gatewayUrl: config.githubGatewayUrl,
-    connections: connectionRegistry,
-    connectors,
+    registry: connectionRegistry,
+    connections,
   });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
@@ -3272,7 +3272,7 @@ async function main() {
   // Routines saved under a tool's old global name move to the service's own tool,
   // once Rome can tell the account they are for.
   const recalledRoutines = await routinesRepo.deprecatedRewriteCalls((name, args) =>
-    currentCallOf(signedIn, (kind) => connectionRegistry.getDescriptor(kind)?.oldCalls, name, args),
+    currentCallOf(held, (kind) => connectionRegistry.getDescriptor(kind)?.oldCalls, name, args),
   );
   if (recalledRoutines.length > 0)
     log.info("old tool names on routines rewritten", { renamed: recalledRoutines });
@@ -3420,7 +3420,7 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...connectionToolWorkerCalls(actionRegistry, connectorActions),
+      ...connectionToolWorkerCalls(actionRegistry, connectionActions),
       ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
@@ -3560,7 +3560,7 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
-      connectors,
+      connections,
       agentNameEvents,
       personalData: personalDataRepo,
       deviceConnections: deviceConnectionsRepo,
@@ -3698,7 +3698,7 @@ async function main() {
       githubAppInstall: readGithubAppInstall,
       githubWatch,
       // The pages shared with Notion, on its card in Settings only.
-      notionPages: notionPages(connectors),
+      notionPages: notionPages(connections),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       connectionSources: [composioSource(composioConnections)],
     };

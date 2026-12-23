@@ -1,9 +1,9 @@
-// Feishu as a service (service.ts at the Connections root): the tools of one
+// The adapter of Feishu (service-adapter.ts at the Connections root): the tools of one
 // Feishu or Lark app, for apps through the App SDK.
 
 import { Deferred, Effect } from "effect";
 import { callerOf } from "../../built-in-tool.js";
-import { NoAnswer, type Service } from "../../service.js";
+import { NoAnswer, type ServiceAdapter } from "../../service-adapter.js";
 import { calendarOperations, messagesList } from "./calendar-im.js";
 import { dataOperations, scopesList } from "./data-operations.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
@@ -18,15 +18,15 @@ const tools = [
   messagesList,
 ];
 
-export function feishuService(
-  signIn: Pick<Service, "connect" | "renew">,
+export function feishuServiceAdapter(
+  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
   requestAs: typeof createFeishuRequest = createFeishuRequest,
-): Service {
+): ServiceAdapter {
   return {
-    ...signIn,
+    ...access,
     tools: () => tools,
     events: [],
-    open({ address, credential: { material } }) {
+    createClient(address, { material }) {
       const app = material as unknown as FeishuAppMaterial;
       const closed = Deferred.makeUnsafe<never, NoAnswer>();
       return {

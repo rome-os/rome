@@ -1,7 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { toolData, toolError } from "../built-in-tool.js";
-import type { ToolResult } from "../service.js";
-import type { RomeConnectors } from "../connectors/connectors.js";
+import type { ToolResult } from "../service-adapter.js";
+import type { RomeConnections } from "../connection-layer/connections.js";
 import { notionPages } from "./pages.js";
 
 const ID = (n: number) => `0000000000000000000000000000${String(n).padStart(4, "0")}`;
@@ -19,7 +19,7 @@ function page(n: number, title: string, parent: Record<string, unknown>, extra =
 /** What Notion's `call` tool answers, whatever the status. */
 const toolResult = (reply: { status: number; data: unknown }) =>
   reply.status === 200 ? toolData({ ...reply, headers: {} }) : toolError("Notion refused.");
-type CallToolOn = RomeConnectors["callToolOn"];
+type CallToolOn = RomeConnections["callToolOn"];
 
 const TOP = { type: "workspace", workspace: true };
 const under = (n: number) => ({ type: "page_id", page_id: ID(n) });

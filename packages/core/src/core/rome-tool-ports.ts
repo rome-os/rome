@@ -54,7 +54,7 @@ export interface RomeToolPortsDeps {
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
   /** The connected service whose tool action `name` is. */
-  connectorOf?: (name: string) => AgentAction["connector"];
+  connectedServiceOf?: (name: string) => AgentAction["connectedService"];
   /** App-declared event sources: an event `defer` subscribes through them.
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
@@ -149,8 +149,8 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   const actions: AgentActions = {
     list: (turn) =>
       permittedActions(turn).map((action) => {
-        const connector = deps.connectorOf?.(action.config.name);
-        return { ...toAgentAction(action), ...(connector ? { connector } : {}) };
+        const connectedService = deps.connectedServiceOf?.(action.config.name);
+        return { ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) };
       }),
     find: (turn, name) => {
       const canonical = actionRegistry.getCanonicalName?.(name) ?? name;

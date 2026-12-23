@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { type BuiltInTool, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { NotSent } from "../http-call.js";
-import type { ToolResult } from "../service.js";
+import type { ToolResult } from "../service-adapter.js";
 import {
   hasScope,
   type Mailbox,

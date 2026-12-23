@@ -1,5 +1,6 @@
-// What Rome needs from an outside service, the same for a built-in one and a
-// remote MCP server. Everything above this file knows a service by it alone.
+// The adapter layer: what turns an outside service into the one form Rome uses,
+// the same for a built-in service and a remote MCP server. Everything above this
+// file knows a service by its adapter alone.
 
 import { Data, type Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
@@ -8,36 +9,33 @@ import type { Puller } from "./pull.js";
 import type { SetupFn } from "./setup/types.js";
 import type { Credential, OperationDescriptor } from "./types.js";
 
-/** One service. Knows an address and a key, and no account. Keeps nothing. */
-export interface Service {
-  /** The flow that connects, made of forms, views and pages. */
-  connect: SetupFn;
+/** The adapter of one service. An address says where the service is, such as
+ *  `https://api.github.com` or `https://acme.myshopify.com`, and a credential is
+ *  the access Rome has there. It knows no account and keeps nothing. */
+export interface ServiceAdapter {
+  /** Asks the service for access, through forms, views and pages where the
+   *  person has a part in it. Making the connection is left to the layer above. */
+  requestAccess: SetupFn;
   /** A new credential without the person. */
-  renew(link: Link): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
-  /** Takes back at the service what connecting gave. */
-  disconnect?(link: Link): Effect.Effect<void, NotTakenBack>;
+  renewAccess(
+    address: string,
+    credential: Credential,
+  ): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
+  /** Has the service end the access. Absent where Rome cannot. */
+  revokeAccess?(address: string, credential: Credential): Effect.Effect<void, NotTakenBack>;
   /** What a connection can do, known also while it needs a new sign-in. */
   tools(): readonly ServiceTool[];
   /** Whether Rome may read the mail for its own copy, known also while it needs
-   *  a new sign-in. Goes with `Session.pull`. */
+   *  a new sign-in. Goes with `ServiceClient.pull`. */
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
   /** What can happen at the service. */
   readonly events: readonly ServiceEventType[];
-  /** Opens the connection with the credential it uses until it is closed. */
-  open(link: Link): Session;
+  /** A client that uses `credential` until it is closed. */
+  createClient(address: string, credential: Credential): ServiceClient;
 }
 
-/** All a service needs to reach the other side. */
-export interface Link {
-  /** Where: `https://api.github.com`, `https://acme.myshopify.com`. The kind's
-   *  own file gives it, as a fixed text or from the stored profile. */
-  readonly address: string;
-  /** With what key. */
-  readonly credential: Credential;
-}
-
-/** One open connection. A renewed credential opens another. */
-export interface Session {
+/** Calls the service for one connection. A renewed credential takes another. */
+export interface ServiceClient {
   callTool(
     name: string,
     args: Record<string, unknown>,
@@ -48,7 +46,7 @@ export interface Session {
   /** Has the service announce new mail, and reads what is new. Goes with `pull`. */
   readonly watch?: MailWatcher;
   /** Reads what the connection can do now. Only a service that changes its
-   *  tools by itself has it: `Service.tools()` then answers the list last read. */
+   *  tools by itself has it: `ServiceAdapter.tools()` then answers the list last read. */
   listTools?(): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer>;
   readonly close: Effect.Effect<void>;
 }

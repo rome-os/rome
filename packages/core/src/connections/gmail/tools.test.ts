@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
-import { currentCallOf } from "../connectors/old-calls.js";
-import type { NotRun } from "../connectors/connectors.js";
+import { currentCallOf } from "../connection-layer/old-calls.js";
+import type { NotRun } from "../connection-layer/connections.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const READ = "https://www.googleapis.com/auth/gmail.readonly";
@@ -18,7 +18,7 @@ const fetch = rs.fn();
 /** Why a call without an approval did not run. */
 const refused = (tool: string, args: Record<string, unknown>, on?: string) =>
   Effect.runPromise(
-    Effect.flip(account.connectors.callTool({ service: "gmail", account: on, tool, args })),
+    Effect.flip(account.connections.callTool({ service: "gmail", account: on, tool, args })),
   ) as Promise<NotRun>;
 const connect = async (scopes = [READ, SEND]) => (account = await mailAccount("google", scopes));
 
@@ -162,7 +162,7 @@ describe("Gmail tools", () => {
   it("gives an upload the time it takes before a worker stops waiting", async () => {
     await connect();
     // The profile read may take 30 seconds and the upload 150.
-    expect(account.connectorActions.callMs("gmail:send")).toBeGreaterThan(180_000);
+    expect(account.connectionActions.callMs("gmail:send")).toBeGreaterThan(180_000);
   });
 
   const saved = (name: string, args: Record<string, unknown>) =>
