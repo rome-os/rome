@@ -18,7 +18,7 @@ import {
   VISITOR_COOKIE_NAME,
 } from "../../access/auth.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
-import { DEVICE_INTROS } from "../../connections/device/intros.js";
+import { DEVICE_INTROS } from "../../device-abilities/intros.js";
 import { createDevices } from "../../devices/index.js";
 import { DeviceConnectionsRepository } from "../../devices/repository.js";
 import { startRomeNode } from "../../test/rome-node.js";

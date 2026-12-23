@@ -31,6 +31,9 @@ export function createDevices(deps: DevicesDeps): Devices {
   // The last list Rome Cloud gave, and when it was asked for. An answer that
   // was asked for earlier never replaces it.
   let known: { at: number; devices: readonly ListedDevice[] } | undefined;
+  // The ids removed here, which are never used again. A list asked for before
+  // the removal, or a late report, does not bring one back.
+  const removed = new Set<string>();
 
   const refresh = (node: RomeNode) =>
     Effect.gen(function* () {
@@ -49,7 +52,7 @@ export function createDevices(deps: DevicesDeps): Devices {
     const newer = [...reports.values()].filter(
       ({ device, at }) => !ids.has(device) && (!known || at >= known.at),
     );
-    return [
+    const all = [
       ...listed.map((device) => ({ ...device, report: reports.get(device.id) })),
       ...newer.map((report) => ({
         id: report.device,
@@ -58,6 +61,7 @@ export function createDevices(deps: DevicesDeps): Devices {
         report,
       })),
     ];
+    return all.filter(({ id }) => !removed.has(id));
   };
 
   const noSuchDevice = (id: string) =>
@@ -146,8 +150,7 @@ export function createDevices(deps: DevicesDeps): Devices {
                 : Effect.fail(failure),
             ),
           );
-          const at = yield* Clock.currentTimeMillis;
-          if (known) known = { at, devices: known.devices.filter((device) => device.id !== id) };
+          removed.add(id);
           for (const installId of store.removeDevice(id).orphanedOrigins)
             deps.turnOffSyncedData(installId);
         }),
@@ -185,10 +188,23 @@ export function createDevices(deps: DevicesDeps): Devices {
       ),
     tools: () => Effect.sync(() => toolsOf(current().flatMap(({ report }) => report ?? []))),
     callTool,
-    rename: (device, name) => withNode((node) => node.rename(device, name)),
+    rename: (id, name) =>
+      Effect.map(
+        withNode((node) => node.rename(id, name)),
+        () => {
+          // The next report is stored with the name in this list.
+          if (!known) return;
+          const devices = known.devices.map((device) =>
+            device.id === id ? { ...device, name: name.trim() } : device,
+          );
+          known = { ...known, devices };
+        },
+      ),
     remove,
     receiveReport: (report) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
+        // A row of a removed device would keep its install's synced data on.
+        if (removed.has(report.device)) return;
         const listed = known?.devices.find(({ id }) => id === report.device);
         store.report(storedReportOf(report, listed, store.list()), now);
       }),

@@ -36,7 +36,7 @@ import {
   connectServiceTools,
   deviceConnect,
 } from "./connect-service-tool.js";
-import type { DeviceKind, DeviceKindState } from "../connections/connect-card.js";
+import type { DeviceKind, DeviceKindState } from "../device-abilities/connect-card.js";
 import type { LiveTurn } from "../connections/device/live-route.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { shareLocationTools } from "./share-location-tool.js";

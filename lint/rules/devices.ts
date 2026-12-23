@@ -75,21 +75,6 @@ const FROM_CONNECTIONS = ["devices-used-by-interface", "connections-never-import
 /** Imports from connections/, which break two rules, or one in a test. */
 const CONNECTIONS_PENDING: ReadonlyArray<{ from: string; to: readonly string[]; why: string }> = [
   {
-    from: "connections/connect-card.ts",
-    to: ["devices/report.ts", "devices/repository.ts"],
-    why: "The connect card shows a device's ability from the stored reports, until its device part leaves Connections.",
-  },
-  {
-    from: "connections/connect-card.test.ts",
-    to: ["devices/repository.ts"],
-    why: "It tests the card's device part, and goes with it.",
-  },
-  {
-    from: "connections/device/connect-step.ts",
-    to: ["devices/report.ts"],
-    why: "The step to turn an ability on reads its reported state, until it leaves Connections.",
-  },
-  {
     from: "connections/device/live-route.ts",
     to: ["devices/report.ts", "devices/repository.ts"],
     why: "It chooses a device from the stored reports, until every call names its device.",
@@ -134,6 +119,27 @@ export const deviceCrossings: ListedCrossing[] = [
       ),
     ),
   ),
+  {
+    rule: "devices-used-by-interface",
+    from: "device-abilities/connect-card.ts",
+    to: "devices/report.ts",
+    ticket: STEP_1,
+    why: "The connect card shows a device's ability from the stored reports, until it reads Devices.",
+  },
+  {
+    rule: "devices-used-by-interface",
+    from: "device-abilities/connect-card.ts",
+    to: "devices/repository.ts",
+    ticket: STEP_1,
+    why: "The connect card shows a device's ability from the stored reports, until it reads Devices.",
+  },
+  {
+    rule: "devices-used-by-interface",
+    from: "device-abilities/connect-step.ts",
+    to: "devices/report.ts",
+    ticket: STEP_1,
+    why: "The step to turn an ability on reads its reported state, until every user of it reads Devices.",
+  },
   {
     rule: "devices-used-by-interface",
     from: "api/deps.ts",

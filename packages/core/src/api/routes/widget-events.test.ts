@@ -6,7 +6,7 @@ import { createDevices } from "../../devices/index.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import type { SetupStartOutcome } from "../../connections/setup/start.js";
 import { refusal, type SetupStartRequest, widgetEventRoutes } from "./widget-events.js";
-import { connectCardUi } from "../../connections/connect-card.js";
+import { deviceConnectCardUi } from "../../device-abilities/connect-card.js";
 import { commitCreditCardUi, type CommitCreditCardPort } from "../../commit-credit/card.js";
 
 // Rome's web server replaces the global `Response`, and does so here too.
@@ -759,7 +759,7 @@ describe("an event on the connect card for a device kind", () => {
       props: { kind: "apple_health", label: "Apple Health", device: true },
       // The card core draws, which has no button for check: the device's app
       // sends it once its flow ends.
-      ui: connectCardUi("apple_health", "Apple Health", true),
+      ui: deviceConnectCardUi("apple_health", { title: "Apple Health" }),
     },
   };
   let testDb: TestDb;

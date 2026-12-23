@@ -8,7 +8,7 @@ import { privateOwnerOf } from "../../webchat/privacy.js";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
-import { deviceConnectPath } from "../../connections/connect-card.js";
+import { deviceConnectPath } from "../../device-abilities/connect-card.js";
 import {
   COMMIT_CREDIT_CARD_ID,
   type CommitCreditCardPort,

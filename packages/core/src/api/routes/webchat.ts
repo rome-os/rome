@@ -225,7 +225,7 @@ import {
   type CommentsResolution,
   type ReplyResolution,
 } from "./webchat-reply.js";
-import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
 import {
   ASK_COMMIT_CREDIT_TOOL,
   COMMIT_CREDIT_CARD_ID,
