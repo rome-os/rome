@@ -2,8 +2,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { once } from "node:events";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { defaultHttpInstance } from "@larksuiteoapi/node-sdk";
+import { Effect } from "effect";
 import { CredentialRejected } from "../../errors.js";
 import { openFeishu } from "./test-fakes.js";
+import { addressOf, createFeishuRequest } from "./transport.js";
 
 const call = ["feishu.document.read", { documentId: "DocumentA" }] as const;
 const material = {
@@ -150,6 +152,69 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       expect(h.requests).toHaveLength(1);
     } finally {
       actor.close();
+      await h.close();
+    }
+  });
+
+  it("a write that Feishu has received goes on when its caller stops waiting", async () => {
+    let received!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      received = resolve;
+    });
+    let answered!: (whole: boolean) => void;
+    const finished = new Promise<boolean>((resolve) => {
+      answered = resolve;
+    });
+    let answer = () => {};
+    const h = await fixture((request, response) => {
+      if (request.url?.includes("tenant_access_token")) {
+        json(response, { code: 0, expire: 7200, tenant_access_token: "t-synthetic-fixture" });
+        return;
+      }
+      response.on("close", () => answered(response.writableFinished));
+      answer = () => json(response, { code: 0, data: {} });
+      received();
+    });
+    const stop = new AbortController();
+    try {
+      const request = createFeishuRequest(addressOf("feishu"), material);
+      const waiting = Effect.runPromise(
+        request({ method: "POST", url: "/open-apis/docx/v1/documents" }, () => {}),
+        { signal: stop.signal },
+      );
+      const back = expect(waiting).rejects.toBeDefined();
+      await ready;
+      stop.abort();
+      await back;
+      // Long enough for a dropped connection to reach the server.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      answer();
+      expect(await finished).toBe(true);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("a write still waiting for the app's token is not sent once its caller stops", async () => {
+    let asked!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const h = await fixture(() => asked());
+    const stop = new AbortController();
+    try {
+      const request = createFeishuRequest(addressOf("feishu"), material);
+      const waiting = Effect.runPromise(
+        request({ method: "POST", url: "/open-apis/docx/v1/documents" }, () => {}),
+        { signal: stop.signal },
+      );
+      const back = expect(waiting).rejects.toBeDefined();
+      await ready;
+      stop.abort();
+      await back;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(h.requests).toHaveLength(1);
+    } finally {
       await h.close();
     }
   });

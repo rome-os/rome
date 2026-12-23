@@ -15,7 +15,8 @@ export interface Endpoint {
 }
 /** Asks Feishu as one app, and fails with whatever the SDK threw. It calls
  *  `leaving` as the request itself leaves Rome, after any request for the app's
- *  token. Interrupted, it drops the request. */
+ *  token. Interrupted, it drops the request, unless that is a write that has
+ *  left, which finishes. */
 export type FeishuRequest = (
   endpoint: Endpoint,
   leaving: () => void,
@@ -47,13 +48,17 @@ export function createFeishuRequest(
     cache ??= new DefaultCache();
     const http = defaultHttpInstance.create(adapter && { adapter });
     http.interceptors.request.use((config) => {
-      if (!config.url?.endsWith(TOKEN_PATH)) leaving();
+      const forToken = config.url?.endsWith(TOKEN_PATH);
+      if (!forToken) {
+        signal.throwIfAborted();
+        leaving();
+      }
       return {
         ...config,
         timeout: 15_000,
         maxContentLength: MAX_RESPONSE_BYTES,
         maxRedirects: 0,
-        signal,
+        signal: forToken || endpoint.method === "GET" ? signal : undefined,
       };
     });
     http.interceptors.response.use((response) => {
@@ -78,7 +83,6 @@ export function createFeishuRequest(
       timeout: 15_000,
       maxContentLength: MAX_RESPONSE_BYTES,
       maxRedirects: 0,
-      signal,
     });
   };
   return (endpoint, leaving) =>

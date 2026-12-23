@@ -472,6 +472,20 @@ describe("How a Feishu call ends", () => {
     expect((error as NoAnswer).cause).toEqual(new Error("ECONNRESET"));
   });
 
+  it("a write that lost only the read it starts with is a failed result", async () => {
+    const methods: string[] = [];
+    const account = openFeishu(material, ({ method }) => {
+      methods.push(method);
+      return Effect.fail({ code: "ECONNRESET" });
+    });
+    const overwrite = { documentId: "D", mode: "overwrite", content: "x" };
+    expect(await account.callTool(append[0], overwrite)).toMatchObject({
+      isError: true,
+      structuredContent: { reason: "provider_unavailable", retryable: true },
+    });
+    expect(methods).toEqual(["GET"]);
+  });
+
   it("a write refused after its first step says that part of it was done", async () => {
     const answers: unknown[] = [written, { code: 1770032 }];
     const account = openFeishu(material, () => Effect.sync(() => answers.shift()));

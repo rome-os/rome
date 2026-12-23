@@ -89,14 +89,15 @@ export function operation<S extends z.ZodType>(
     rome: { appAccess },
     input,
     run: Effect.fn(`feishu.${name}`)(function* (session: FeishuSession, given: z.output<S>) {
-      // Only this call's fiber and the request it waits for write these.
+      // Only this call's fiber and the request it waits for write these. A read that
+      // a write starts with does not count as `left`: losing it changed nothing.
       let left = false;
       let changed = false;
       const request: RequestData = Effect.fnUntraced(function* (endpoint, schema, documentRead) {
         const changes = writes && endpoint.method !== "GET";
         const asking = session
           .request(endpoint, () => {
-            left = true;
+            left ||= changes || !writes;
           })
           .pipe(Effect.mapError((error) => requestFailure(error, { left, changes, documentRead })));
         const raw = yield* changes ? asking : Effect.raceFirst(session.closed, asking);
