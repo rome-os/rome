@@ -12,10 +12,9 @@ export const outlookCase: ServiceCase = {
       email: address(which),
       scopes: ["User.Read", "Mail.Read", "Mail.Send"],
     },
-    accountId: `microsoft-${which}`,
     name: address(which),
   }),
-  secondPrefix: "outlook-second-example-com",
+  id: "outlook",
   call: { tool: "read", args: { path: "/v1.0/me/messages" }, readOnly: true },
   approved: {
     tool: "send",
