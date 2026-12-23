@@ -39,13 +39,22 @@ describe("platform names where devices are used", () => {
     expect(check()).toEqual([expect.stringMatching(/^chat\/use\.ts:2 names the platform /)]);
   });
 
-  it("reads the module itself, and code that knows devices by their API types", () => {
+  it("reads the module itself, and code that gets a device another way", () => {
     write("src/devices/index.ts", 'export const phone = "ios";');
     write(
       "src/chat/api.ts",
       'import type { DeviceList } from "@rome/api-types/devices";\nexport const p = "windows";',
     );
-    expect(check()).toHaveLength(2);
+    write(
+      "src/webchat/device-folder.ts",
+      'export type { DeviceFolder } from "@rome/api-types/devices";',
+    );
+    write(
+      "src/chat/folders.ts",
+      'import type { DeviceFolder } from "../webchat/device-folder.js";\nexport const p = "macos";',
+    );
+    write("src/agent/domain/prompt.ts", 'export const p = "linux";');
+    expect(check()).toHaveLength(4);
   });
 
   it("allows comments, text for people, tests, and code that uses no device", () => {

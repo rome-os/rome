@@ -54,7 +54,8 @@ Core reaches devices through one module, `Devices`
 their tools, call a tool, rename, remove, and take a device's report. Devices are a
 source of tools beside [connections](design/connections.md), and neither imports
 the other. `pnpm lint:imports` checks both. No code that uses a device asks for its
-platform, which `pnpm lint:devices` checks.
+platform, except where a chat looks for devices with folders. `pnpm lint:devices`
+checks that.
 
 - **Rome Cloud says which devices there are, and each device says what it lets
   Rome do.** While Rome Cloud is out of reach, the last list stands. After a restart

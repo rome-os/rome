@@ -1,8 +1,8 @@
 // Checks that no server code asks which platform a device has. It reads the
-// devices module and every file of packages/core/src that uses a device, which
-// are the files that import devices/ or the devices' API types. A name counts
-// in code: an identifier, a regular expression, or a string without a space.
-// Comments and text for people or agents may name a platform.
+// devices module and every file of packages/core/src that `filesWithDevices`
+// finds to use a device. A name counts in code: an identifier, a regular
+// expression, or a string without a space. Comments and text for people or
+// agents may name a platform.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -41,7 +41,7 @@ export function checkDevicePlatforms(
       if (listing) unseen.delete(listing);
       else
         findings.push(
-          `${file}:${line} names the platform ${platform}. Every device is treated the same: use what the device reports, its abilities and tools.`,
+          `${file}:${line} names the platform ${platform}. Every device is treated the same: use what the device reports, its abilities and tools. If this is about no device, rename it or move it to a file that uses none.`,
         );
     }
   }
@@ -52,12 +52,19 @@ export function checkDevicePlatforms(
   return findings;
 }
 
+/** What else gives its importers a device: the API types, and a chat's folder on one. */
+const SOURCES = new Set(["@rome/api-types/devices", "webchat/device-folder.ts"]);
+
+/** It writes a chat's device folder into the prompt, and gets it from the app
+ * runtime's types, which most files import for something else. */
+const PROMPT = "agent/domain/prompt.ts";
+
 function filesWithDevices(srcDir: string, tsconfigPath: string): string[] {
   const { files, imports } = scanImports(srcDir, tsconfigPath);
-  const found = new Set(files.filter((file) => file.startsWith("devices/")));
+  const found = new Set(files.filter((file) => file.startsWith("devices/") || file === PROMPT));
   for (const imp of imports) {
-    if (imp.kind === "file" && imp.to.startsWith("devices/")) found.add(imp.from);
-    if (imp.specifier === "@rome/api-types/devices") found.add(imp.from);
+    const from = imp.kind === "file" ? imp.to : imp.specifier;
+    if (from.startsWith("devices/") || SOURCES.has(from)) found.add(imp.from);
   }
   return [...found]
     .filter((file) => !/\.test\.tsx?$/.test(file) && !file.startsWith("test/"))
