@@ -67,14 +67,18 @@ export function isAssetSrc(src: string): boolean {
   return path !== null && ASSET_SRC.test(path);
 }
 
+/** Whether the server can resize the picture at `src`: one of its own, or one a share page shows. */
+export function isResizableSrc(src: string): boolean {
+  const path = instancePath(src);
+  return path !== null && (ASSET_SRC.test(path) || SHARED_ASSET_SRC.test(path));
+}
+
 /**
  * `src` asking the server for a thumbnail `width` pixels wide, or `src` itself
  * when it is not an asset route or already names a width.
  */
 export function thumbnailSrc(src: string, width: number): string {
-  const route = instancePath(src);
-  const resizes = route !== null && (ASSET_SRC.test(route) || SHARED_ASSET_SRC.test(route));
-  if (!resizes || /[?&]w=/.test(src)) return src;
+  if (!isResizableSrc(src) || /[?&]w=/.test(src)) return src;
   const hashAt = src.indexOf("#");
   const path = hashAt < 0 ? src : src.slice(0, hashAt);
   const hash = hashAt < 0 ? "" : src.slice(hashAt);

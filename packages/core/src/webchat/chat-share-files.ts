@@ -13,7 +13,7 @@ import {
   type StoredAsset,
   storeAssetFromPath,
 } from "../assets/store.js";
-import { ChatOutputs } from "../chats/outputs/chat-outputs.js";
+import { ChatOutputs, type ShownCopy } from "../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../chats/outputs/repository.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
@@ -168,7 +168,7 @@ export class ChatShareFiles {
     const links = new Map<string, string>();
     for (const message of chat.messages) {
       if (message.role === "trace" || !message.turnId || !turnIds.has(message.turnId)) continue;
-      for (const { label, file } of fileLinksIn(message.content, host)) {
+      for (const { label, file } of fileLinksIn(message, host)) {
         const path = assetUrlOf(file) ?? file;
         if (!links.get(path)) links.set(path, namesFile(label, path) ? label : "");
         // The page looks a file up by its link as written.
@@ -185,13 +185,13 @@ export class ChatShareFiles {
         .filter((message) => message.role === "user")
         .flatMap((message) => uploadsIn(message.content).map(({ name, url }) => [url, name])),
     );
-    const shown = await this.outputs.shownCopies(assets);
+    const shown = await this.shownCopies(assets);
 
     const files = new Map<string, LinkedFile>();
     for (const [link, label] of links) {
       const asset = assetUrlOf(link);
       const found = asset
-        ? await this.asset(asset, label || links.get(asset) || "", shown.get(asset), attached)
+        ? await this.asset(asset, label || links.get(asset) || "", shown, attached)
         : await this.localFile(link);
       const same = files.get(found.key);
       if (same) {
@@ -226,29 +226,51 @@ export class ChatShareFiles {
   }
 
   /**
+   * The records of stored files `urls`, and of the stored files those were
+   * copied from: an agent can show a stored file again, as another one.
+   */
+  private async shownCopies(urls: readonly string[]): Promise<Map<string, ShownCopy>> {
+    const shown = new Map<string, ShownCopy>();
+    const asked = new Set<string>();
+    let next = [...urls];
+    while (next.length > 0) {
+      for (const url of next) asked.add(url);
+      const found = await this.outputs.shownCopies(next);
+      for (const [url, copy] of found) shown.set(url, copy);
+      const sources = [...found.values()].map(({ source }) => source && assetUrlOf(source));
+      next = [...new Set(sources)].filter((url): url is string => !!url && !asked.has(url));
+    }
+    return shown;
+  }
+
+  /**
    * Stored file `url`: an upload of this chat, or a copy the agent showed,
    * whose record names the file it copied. A copy of a memory file is
-   * memory's, so one with no record may not be shared.
+   * memory's, so one with no record may not be shared, and a copy of a stored
+   * file may be only where that one may.
    */
   private async asset(
     url: string,
     label: string,
-    record: { name: string; refused: ChatShareFileRefusal | null } | undefined,
+    shown: ReadonlyMap<string, ShownCopy>,
     attached: ReadonlyMap<string, string>,
   ) {
-    const name = attached.get(url) || record?.name || label || basename(url);
-    const origin = record ? record.refused : "unknown_source";
-    const refused =
-      origin && !(origin === "unknown_source" && attached.has(url))
-        ? origin
-        : isSensitiveName(name)
-          ? "sensitive"
-          : null;
-    return {
-      key: url,
-      name,
-      source: refused ? { refused } : await sourceAt(join(getAssetsDir(), basename(url))),
-    };
+    let name = attached.get(url) || shown.get(url)?.name || label || basename(url);
+    const found = (source: LinkedFile["source"]) => ({ key: url, name, source });
+    const seen = new Set<string>();
+    for (let from: string | null = url; from; ) {
+      if (seen.has(from)) return found({ refused: "unknown_source" });
+      seen.add(from);
+      const record = shown.get(from);
+      const upload = attached.get(from);
+      const refused: ChatShareFileRefusal | null = record ? record.refused : "unknown_source";
+      if (refused && !(refused === "unknown_source" && upload)) return found({ refused });
+      // The store names a file by its id, so the first name it had is the one that says what it is.
+      name = upload || (from === url ? name : record?.name || name);
+      if (isSensitiveName(name)) return found({ refused: "sensitive" });
+      from = !upload && record?.source ? assetUrlOf(record.source) : null;
+    }
+    return found(await sourceAt(join(getAssetsDir(), basename(url))));
   }
 
   /** The file at a project or memory route, or at an absolute path. */

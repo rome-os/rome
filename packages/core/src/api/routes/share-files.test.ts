@@ -643,6 +643,33 @@ describe("File links", () => {
       ]);
     });
 
+    it("judges a second copy of a stored file by the first", async () => {
+      const again = async (id: string, url: string) => {
+        const path = join(getAssetsDir(), url.slice("/api/assets/".length));
+        const copy = await storeAssetFromPath(path);
+        await record(id, path, copy.url, path);
+        return copy.url;
+      };
+      const env = await storeAssetBytes(Buffer.from("KEY=1"), ".env");
+      const cat = await storeAssetBytes(Buffer.from("png"), "cat.png");
+      const stray = await storeAssetBytes(Buffer.from("png"), "stray.png");
+      await say("u1", "user", `- File 1: [.env](<${env.url}>)\n- File 2: [cat.png](<${cat.url}>)`);
+      const [env2, cat2, stray2] = [
+        await again("s1", env.url),
+        await again("s2", cat.url),
+        await again("s3", stray.url),
+      ];
+      await say("a1", "assistant", `[a](${env2}) ![b](${cat2}) ![c](${stray2})`, "t2");
+      const files = await list(["t2"]);
+      expect(files.map(({ name, reason }) => [name, reason])).toEqual([
+        [".env", "sensitive"],
+        ["cat.png", null],
+        [stray.url.slice("/api/assets/".length), "unknown_source"],
+      ]);
+      const asked = await post("share", { turnIds: ["t2"], files: [files[0].id] });
+      expect(asked.status).toBe(422);
+    });
+
     it("deletes its copies when it is revoked, or its chat is deleted", async () => {
       await say("a1", "assistant", "[a](/projects/demo/report.txt)");
       const first = await tokenOf(await shareChat(["report.txt"]));

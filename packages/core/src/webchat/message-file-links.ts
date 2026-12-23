@@ -9,12 +9,15 @@ export interface MessageFileLink {
 }
 
 /**
- * The files stored message `content` links or shows, in order, by the rules the
- * chat draws it with: the upload list first comes off, the Markdown lexer says
- * what is a link and what is code, and a `pictures` fence shows its pictures.
- * `host` is as in {@link fileOfChatLink}.
+ * The files a stored message links or shows, in order, by the rules the chat
+ * draws it with: a person's upload list first comes off, the Markdown lexer
+ * says what is a link and what is code, and a `pictures` fence shows its
+ * pictures. `host` is as in {@link fileOfChatLink}.
  */
-export function fileLinksIn(content: string, host?: string): MessageFileLink[] {
+export function fileLinksIn(
+  { role, content }: { role: string; content: string },
+  host?: string,
+): MessageFileLink[] {
   const found: MessageFileLink[] = [];
   const add = (label: string, href: string) => {
     const file = fileOfChatLink(href, host);
@@ -41,11 +44,16 @@ export function fileLinksIn(content: string, host?: string): MessageFileLink[] {
       if (kind !== "video" && kind !== "audio") add(picture[1], picture[2]);
     }
   };
-  for (const shown of shownTexts(content)) {
-    const { text, uploads } = splitUploads(shown);
-    visit(marked.lexer(text, { gfm: true, breaks: true }));
+  const read = (markdown: string) => visit(marked.lexer(markdown, { gfm: true, breaks: true }));
+  const { texts, notes } = shownTexts(content);
+  if (role === "user") {
+    const { text, uploads } = splitUploads(texts.join("\n"));
+    read(text);
     for (const { name, url } of uploads) found.push({ label: name, file: url });
+  } else {
+    texts.forEach(read);
   }
+  notes.forEach(read);
   return found;
 }
 
@@ -83,27 +91,31 @@ function childrenOf(token: Token): Token[] {
 }
 
 /**
- * The files the server saved for stored message `content` when it was sent,
- * by the upload list it wrote at the end. An asset the message only mentions
- * is not one.
+ * The files the server saved for a person's stored message `content` when it
+ * was sent, by the upload list it wrote at the end of the text. An asset the
+ * message or a comment's note only mentions is not one.
  */
 export function uploadsIn(content: string): { name: string; url: string }[] {
-  return shownTexts(content).flatMap((text) => splitUploads(text).uploads);
+  return splitUploads(shownTexts(content).texts.join("\n")).uploads;
 }
 
-/** The Markdown a stored message shows: its text parts and comments' notes, or its raw text. */
-function shownTexts(content: string): string[] {
+/**
+ * The Markdown a stored message shows: its text parts, which a person's bubble
+ * joins into one body, and its comments' notes, or its raw text.
+ */
+function shownTexts(content: string): { texts: string[]; notes: string[] } {
   try {
     const parts: unknown = JSON.parse(content);
     if (Array.isArray(parts)) {
-      return parts.flatMap((part: { type?: unknown; content?: unknown; note?: unknown } | null) => {
-        const text =
-          part?.type === "text" ? part.content : part?.type === "comment" ? part.note : null;
-        return typeof text === "string" ? [text] : [];
-      });
+      const of = (type: string, key: "content" | "note") =>
+        parts.flatMap((part: { type?: unknown; content?: unknown; note?: unknown } | null) => {
+          const text = part?.type === type ? part[key] : null;
+          return typeof text === "string" ? [text] : [];
+        });
+      return { texts: of("text", "content"), notes: of("comment", "note") };
     }
   } catch {
     // An old message is its text.
   }
-  return [content];
+  return { texts: [content], notes: [] };
 }

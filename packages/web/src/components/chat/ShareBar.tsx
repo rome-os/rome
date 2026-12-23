@@ -278,7 +278,7 @@ export function ShareBar({
                 </div>
                 {isProjects && on ? (
                   <div className="flex items-start gap-1 text-aux text-destructive">
-                    <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                    <TriangleAlert className="size-4 shrink-0" />
                     <span>{t("share.projectsDanger")}</span>
                   </div>
                 ) : (

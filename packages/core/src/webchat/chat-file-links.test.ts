@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { fileOfChatLink } from "@rome/api-types/chat-file-links";
-import { fileLinksIn } from "./message-file-links.js";
+import { fileLinksIn, uploadsIn } from "./message-file-links.js";
 
 const ASSET = "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.png";
 
@@ -36,9 +36,10 @@ describe("fileOfChatLink", () => {
 
 describe("fileLinksIn", () => {
   const files = (...lines: string[]) =>
-    fileLinksIn(JSON.stringify([{ type: "text", content: lines.join("\n") }])).map(
-      ({ label, file }) => [label, file],
-    );
+    fileLinksIn({
+      role: "user",
+      content: JSON.stringify([{ type: "text", content: lines.join("\n") }]),
+    }).map(({ label, file }) => [label, file]);
 
   it("reads links, pictures and pictures fences, and leaves out code", () => {
     expect(
@@ -99,9 +100,9 @@ describe("fileLinksIn", () => {
       note: "[plan](/projects/a/plan.md)",
       quotes: [{ quote: "[no](/projects/a/no.md)" }],
     };
-    expect(fileLinksIn(JSON.stringify([comment])).map(({ file }) => file)).toEqual([
-      "/projects/a/plan.md",
-    ]);
+    expect(
+      fileLinksIn({ role: "user", content: JSON.stringify([comment]) }).map(({ file }) => file),
+    ).toEqual(["/projects/a/plan.md"]);
   });
 
   it("reads a character reference once, as the chat does", () => {
@@ -124,9 +125,23 @@ describe("fileLinksIn", () => {
     ]);
   });
 
-  it("reads an old message's plain text, and an upload's escaped name", () => {
-    expect(fileLinksIn(`- File 1: [a \\[1\\].png](<${ASSET}>)`)).toEqual([
-      { label: "a [1].png", file: ASSET },
+  it("reads a person's text parts as the one body their bubble shows", () => {
+    const parts = ["```md", "[a](/projects/demo/a.md)\n```\n[b](/projects/demo/b.md)"];
+    const content = JSON.stringify(parts.map((part) => ({ type: "text", content: part })));
+    expect(fileLinksIn({ role: "user", content }).map(({ file }) => file)).toEqual([
+      "/projects/demo/b.md",
     ]);
+  });
+
+  it("takes no upload from a comment's note", () => {
+    const note = `- File 1: [a.png](<${ASSET}>)`;
+    expect(uploadsIn(JSON.stringify([{ type: "comment", note }]))).toEqual([]);
+    expect(uploadsIn(JSON.stringify([{ type: "text", content: note }]))).toHaveLength(1);
+  });
+
+  it("reads an old message's plain text, and an upload's escaped name", () => {
+    expect(fileLinksIn({ role: "user", content: `- File 1: [a \\[1\\].png](<${ASSET}>)` })).toEqual(
+      [{ label: "a [1].png", file: ASSET }],
+    );
   });
 });
