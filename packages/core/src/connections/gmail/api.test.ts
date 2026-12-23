@@ -4,6 +4,7 @@ import { acting } from "../test-fixtures.js";
 
 const FROM = "guardian@example.com";
 const message = {
+  from: FROM,
   to: ["recipient@example.com"],
   subject: "Re: Hello 世界\u2028\u2029",
   body: "Exact body\nBcc: not-a-header@example.com",
@@ -11,11 +12,10 @@ const message = {
 };
 const open = () =>
   acting(
-    oauthDescriptor("google").service!.open(
-      { connectionId: "google-1", profile: { email: FROM } },
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { saveProfile: () => {} },
-    ),
+    oauthDescriptor("google").service!.open({
+      address: "https://gmail.googleapis.com",
+      credential: { material: { accessToken: "test-token" }, expiresAt: "never" },
+    }),
   );
 const refused = { isError: true };
 afterEach(() => {

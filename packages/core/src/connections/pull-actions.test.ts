@@ -22,11 +22,10 @@ let scopes: string[];
 beforeEach(() => {
   connectionId = crypto.randomUUID();
   act = acting(
-    google.service!.open(
-      { connectionId, profile: {} },
-      { material: { accessToken: "test-token" }, expiresAt: "never" },
-      { saveProfile: () => {} },
-    ),
+    google.service!.open({
+      address: "https://gmail.googleapis.com",
+      credential: { material: { accessToken: "test-token" }, expiresAt: "never" },
+    }),
   );
   refuse = null;
   fetched = [];

@@ -14,6 +14,7 @@ const headerLine = z
   .regex(/^[^\x00-\x1f\x7f]*$/);
 export const gmailMessageSchema = z
   .object({
+    from: email,
     to: z.array(email).min(1).max(50),
     cc: z.array(email).max(50).optional(),
     bcc: z.array(email).max(50).optional(),
@@ -42,7 +43,7 @@ function foldedBase64(bytes: Buffer): string {
 }
 
 /** Caller-supplied MIME could add recipients or parts the guardian never saw. */
-function mimeOf(from: string, input: GmailMessage, files: readonly Buffer[]): string {
+function mimeOf(input: GmailMessage, files: readonly Buffer[]): string {
   const parts = [
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
@@ -75,7 +76,7 @@ function mimeOf(from: string, input: GmailMessage, files: readonly Buffer[]): st
       ?.map((part) => `=?UTF-8?B?${Buffer.from(part, "utf8").toString("base64")}?=`)
       .join("\r\n ") ?? "";
   return [
-    `From: ${from}`,
+    `From: ${input.from}`,
     `To: ${input.to.join(",\r\n ")}`,
     ...(input.cc?.length ? [`Cc: ${input.cc.join(",\r\n ")}`] : []),
     ...(input.bcc?.length ? [`Bcc: ${input.bcc.join(",\r\n ")}`] : []),
@@ -88,14 +89,13 @@ function mimeOf(from: string, input: GmailMessage, files: readonly Buffer[]): st
   ].join("\r\n");
 }
 
-/** The one request that sends `input` from the address `from`. `files` are the
+/** The one request that sends `input`. `files` are the
  *  bytes of its attachments, in order. */
 export function sendRequest(
-  from: string,
   input: GmailMessage,
   files: readonly Buffer[],
 ): { path: string; query?: Record<string, string>; post: GmailPost } {
-  const message = mimeOf(from, input, files);
+  const message = mimeOf(input, files);
   const path = "/gmail/v1/users/me/messages/send";
   const metadata = input.threadId ? { threadId: input.threadId } : {};
   if (!input.attachments) {

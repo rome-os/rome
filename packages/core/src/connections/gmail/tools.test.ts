@@ -6,7 +6,8 @@ import { mailAccount } from "../mail-test-account.js";
 
 const READ = "https://www.googleapis.com/auth/gmail.readonly";
 const SEND = "https://www.googleapis.com/auth/gmail.send";
-const message = { to: ["friend@example.com"], subject: "Hello", body: "Exact body" };
+const FROM = "guardian@example.com";
+const message = { from: FROM, to: ["friend@example.com"], subject: "Hello", body: "Exact body" };
 const PROFILE = { path: "/gmail/v1/users/me/profile" };
 const errorOf = (result: unknown) => (result as { error: string }).error;
 
@@ -25,7 +26,7 @@ afterEach(() => {
 });
 
 describe("Gmail tools", () => {
-  it("needs approval for every send and previews the exact message from the account", async () => {
+  it("needs approval for every send and previews the exact message", async () => {
     await connect();
     const send = account.action("send");
     expect(send.config.requiresApproval).toBe(true);
@@ -45,10 +46,10 @@ describe("Gmail tools", () => {
     expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
   });
 
-  it("takes no sender and no connection, and shows an invalid message as one that sends nothing", async () => {
+  it("takes no connection and no hidden field, and shows an invalid message as one that sends nothing", async () => {
     await connect();
     for (const extra of [
-      { from: "other@example.com" },
+      { from: undefined },
       { connectionId: "google-1" },
       { bcc: "hidden@example.com" },
       { subject: "ok\r\nBcc: hidden@example.com" },
@@ -122,17 +123,15 @@ describe("Gmail tools", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("corrects the address when the card showed another one, and sends nothing", async () => {
+  it("sends nothing from an address that is not the mailbox's, and names the right one", async () => {
     await connect();
     fetch.mockImplementation(async () => Response.json({ emailAddress: "renamed@example.com" }));
     const error = errorOf(await account.approved("send", message));
-    expect(error).toContain("renamed@example.com");
+    expect(error).toContain("sends from renamed@example.com, not guardian@example.com");
     expect(error).toContain("Nothing was sent.");
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(await account.action("send").preview!(message)).toMatchObject({
-      fields: expect.arrayContaining([{ label: "From", value: "renamed@example.com" }]),
-    });
-    expect(await account.approved("send", message)).toMatchObject({ status: "ok" });
+    const right = { ...message, from: "Renamed@example.com" };
+    expect(await account.approved("send", right)).toMatchObject({ status: "ok" });
   });
 
   it("says a send may have gone when a gateway answered in Gmail's place", async () => {
@@ -158,21 +157,15 @@ describe("Gmail tools", () => {
     expect(account.connectors.callMs("gmail:send")).toBeGreaterThan(180_000);
   });
 
-  it("sends neither of two sends at once whose cards showed another address", async () => {
-    await connect();
-    fetch.mockImplementation(async () => Response.json({ emailAddress: "renamed@example.com" }));
-    const both = [account.approved("send", message), account.approved("send", message)];
-    for (const result of await Promise.all(both))
-      expect(errorOf(result)).toContain("Nothing was sent.");
-    expect(fetch).toHaveBeenCalledTimes(2);
-  });
-
   it("keeps a saved send that names only an address with that address", async () => {
     await connect();
     const { accounts, connectors } = account;
     const saved = (from: string) =>
-      currentCallOf(accounts, connectors, "core:gmail_send", { from, ...message })!;
-    expect(saved("Guardian@Example.com")).toEqual({ actionName: "gmail:send", args: message });
+      currentCallOf(accounts, connectors, "core:gmail_send", { ...message, from })!;
+    expect(saved("Guardian@Example.com")).toEqual({
+      actionName: "gmail:send",
+      args: { ...message, from: "Guardian@Example.com" },
+    });
     const other = saved("other@example.com");
     expect(other.actionName).toBe(ACCOUNT_TOOL_ACTION);
     expect(errorOf(await connectors.callOf(other.args as never))).toContain("other@example.com");
@@ -182,13 +175,13 @@ describe("Gmail tools", () => {
   it("keeps a saved send with the connection it named, whatever address it gave", async () => {
     await connect();
     const { accounts, connectors, connection } = account;
+    const alias = { ...message, from: "alias@example.com" };
     const saved = (connectionId: string) =>
       currentCallOf(accounts, connectors, "core:gmail_send", {
         connectionId,
-        from: "alias@example.com",
-        ...message,
+        ...alias,
       })!;
-    expect(saved(connection.id)).toEqual({ actionName: "gmail:send", args: message });
+    expect(saved(connection.id)).toEqual({ actionName: "gmail:send", args: alias });
     const gone = saved("gone");
     expect(gone.actionName).toBe(ACCOUNT_TOOL_ACTION);
     const error = errorOf(await connectors.callOf(gone.args as never));
@@ -213,6 +206,12 @@ describe("Gmail tools", () => {
       const error = errorOf(await account.call("read", { path: "/gmail/v1/users/me/messages" }));
       expect(error).toContain("did not answer");
     }
+  });
+
+  it("reports a refusal with an empty body by its status", async () => {
+    await connect();
+    fetch.mockResolvedValue(new Response("", { status: 404 }));
+    expect(errorOf(await account.call("read", PROFILE))).toContain("404");
   });
 
   it("reports Gmail's own refusal", async () => {

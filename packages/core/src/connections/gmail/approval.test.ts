@@ -12,6 +12,7 @@ afterEach(async () => {
 });
 const FROM = "guardian@example.com";
 const message = {
+  from: FROM,
   to: ["recipient@example.com"],
   cc: ["copy@example.org"],
   bcc: ["blind@example.org"],
@@ -113,29 +114,23 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
   expect(sent()).toHaveLength(1);
 });
 
-it("sends only under a card that shows the address Gmail sends from", async () => {
+it("sends neither of two sends approved at once whose from is not the mailbox's address", async () => {
   const { cards, fetch, sent } = await setup();
-  const ask = () => rome.actionEngine.run("gmail:send", message);
-  const approve = async (card: number) => {
-    const { approvalId } = cards[card] as { approvalId: string };
-    await rome.repos.approvals.resolvePending(approvalId, "approve", "guardian");
-    await rome.approvalHandler.onApproved(approvalId);
-  };
-  // Two cards wait while the mailbox gets another address.
-  await ask();
-  await ask();
-  const renamed = "renamed@example.com";
-  fetch.mockImplementation(async () => Response.json({ emailAddress: renamed, id: "sent" }));
-  await approve(0);
-  await approve(1);
-  expect(sent()).toEqual([]);
-
-  await ask();
-  expect(cards[2]).toMatchObject({
-    preview: { fields: expect.arrayContaining([{ label: "From", value: renamed }]) },
+  const wrong = "renamed@example.com";
+  for (const _ of [1, 2]) await rome.actionEngine.run("gmail:send", { ...message, from: wrong });
+  expect(cards[1]).toMatchObject({
+    preview: { fields: expect.arrayContaining([{ label: "From", value: wrong }]) },
   });
-  await approve(2);
-  expect(sent()).toHaveLength(1);
+  await Promise.all(
+    cards.map(async (card) => {
+      const { approvalId } = card as { approvalId: string };
+      await rome.repos.approvals.resolvePending(approvalId, "approve", "guardian");
+      await rome.approvalHandler.onApproved(approvalId);
+    }),
+  );
+  // Each asked whose mailbox it is, and went no further.
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(sent()).toEqual([]);
 });
 
 it("forwards a downloaded Gmail part only once after approval, without putting bytes in the card", async () => {

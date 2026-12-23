@@ -75,8 +75,9 @@ function answer(url: URL): Response {
 beforeEach(() => {
   gmailId = crypto.randomUUID();
   gmailAct = acting(
-    oauthDescriptor("google").service!.open({ connectionId: gmailId, profile: {} }, credential, {
-      saveProfile: () => {},
+    oauthDescriptor("google").service!.open({
+      address: "https://gmail.googleapis.com",
+      credential,
     }),
   );
   broken = [];
