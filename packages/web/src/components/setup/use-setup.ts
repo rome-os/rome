@@ -125,8 +125,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
           : await startSetup(idOrKind, grant, { force });
         const dropped = generation !== generationRef.current;
         if (unmountedRef.current || dropped) {
-          // The card that asked went away, or was closed, first, so nothing
-          // could finish this new account's setup.
+          // The card that asked went away, or was closed, first, so nobody
+          // is there to finish this setup.
           if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }

@@ -91,7 +91,10 @@ class PageSignIn implements OAuthClientProvider {
 export const signIn = (
   { address, returnTo }: SignInTarget,
   interact: SetupInteraction,
-  ctx: Pick<SetupContext, "step" | "renewing">,
+  ctx: Pick<SetupContext, "step" | "renewing"> & {
+    /** The server refused what Rome had for this address. */
+    refused?: boolean;
+  },
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
   const unusable = (error: unknown) =>
@@ -269,8 +272,8 @@ export const signIn = (
       return (yield* byPage(server, open)) ?? (yield* byKey);
     }
     const server = yield* offered;
-    // A reconnect does not ask: it is needed only once a call was refused.
-    if (!server || !(ctx.renewing || (yield* wantsSignIn)))
+    // Going without a sign-in is no choice where that is what the server refused.
+    if (!server || !(ctx.refused || (yield* wantsSignIn)))
       return { credential: keyCredential(), ...open };
     // No key here, as the server never asked for one.
     return (

@@ -34,7 +34,8 @@ export interface AddedServiceAccess {
   signIn(
     address: string,
     interact: SetupInteraction,
-    ctx: SetupContext,
+    /** `refused`: the service at `address` refused what Rome had for it. */
+    ctx: SetupContext & { refused: boolean },
   ): Effect.Effect<
     {
       credential: Credential;
@@ -438,7 +439,10 @@ export class RomeAddedServices implements AddedServices {
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),
         );
-        const signedIn = yield* access.signIn(address, interact, ctx);
+        const signedIn = yield* access.signIn(address, interact, {
+          ...ctx,
+          refused: address === addressOf() && registry.find(id)[0]?.state() === "broken",
+        });
         const { credential, tools } = signedIn;
         const kept = record();
         const grant = (account: string, name?: string): SetupGrant => ({

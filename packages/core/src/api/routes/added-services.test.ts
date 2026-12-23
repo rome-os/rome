@@ -659,7 +659,7 @@ it("says that a connected service has no such tool", async () => {
   expect(rome.actions.get("google_sheets:append")).toBeUndefined();
 });
 
-it("signs in at a reconnect when a server without a sign-in refuses the calls", async () => {
+it("asks about a sign-in again while the service works, and signs in once it refused calls", async () => {
   const server = await standInMcpServer({ signIn: "optional" });
   server.callsNeedSignIn = true;
   try {
@@ -676,11 +676,24 @@ it("signs in at a reconnect when a server without a sign-in refuses the calls", 
     await rome.input(cid, { name: "Docs" });
     expect(await rome.ended(cid)).toMatchObject({ status: "done" });
     const [{ id }] = w.rows();
+    const start = `/connections/${rome.registry.all()[0].id}/start`;
+
+    // While the connection works, a new address asks as the first connect did.
+    const moved = `${server.address}?moved`;
+    const move = (await rome.send("POST", start, { address: moved })).body;
+    expect((await rome.ended(move.cid)).form.fields).toMatchObject([{ name: "sign_in" }]);
+    await rome.input(move.cid, { sign_in: "no" });
+    expect(await rome.ended(move.cid)).toMatchObject({ status: "done" });
+    expect(w.rows()).toMatchObject([{ id, address: moved }]);
+
     await expect(call(rome, id, "Docs")).rejects.toThrow("refused its sign-in");
     await expect.poll(() => rome.connectors.list()).toMatchObject([{ state: "needs_sign_in" }]);
 
-    const connection = rome.registry.all()[0].id;
-    const again = (await rome.send("POST", `/connections/${connection}/start`)).body;
+    // The server at another address has refused nothing yet.
+    const other = (await rome.send("POST", start, { address: server.address })).body;
+    expect((await rome.ended(other.cid)).form.fields).toMatchObject([{ name: "sign_in" }]);
+
+    const again = (await rome.send("POST", start)).body;
     const { status, url } = await rome.ended(again.cid);
     expect(status).toBe("awaiting-redirect");
     await rome.send("POST", "/setups/return", server.consent(url));

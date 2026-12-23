@@ -96,6 +96,7 @@ export function AccountFix({
       start={account.reconnect.start}
       again
       byAddress={kind.host !== undefined}
+      cancelOnLeave={kind.host !== undefined}
       host={kind.host}
       mark={<KindBadge kind={kind} />}
       onRefresh={onRefresh}
@@ -226,6 +227,7 @@ function AccountRow({
                 start={account.changeAddress.start}
                 again
                 byAddress
+                cancelOnLeave
                 host={kind.host}
                 change
                 mark={<KindBadge kind={kind} />}
