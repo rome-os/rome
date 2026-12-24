@@ -25,7 +25,25 @@ Rome does the work a team hands over, and keeps what it learned as tools for the
 
 ## Product Principles
 
-Two qualities come before all others. A design that lacks one of them is not finished, however well it is built.
+Three principles. The first decides whether a thing exists. The other two decide what it is like for the user.
+
+### Job to be done
+
+Users do not want Rome. They hire it to get a job done: an invoice sent, a customer answered, a week planned. Nobody wants a quarter-inch drill. They want a quarter-inch hole.
+
+**The test.** Before you build or keep a thing, ask what job it does for a user. If the answer is another part of Rome, ask the same of that part. **Does the chain end at a job that a user hires Rome for?**
+
+- If so, build it.
+- If it ends at "the code already does it", "someone asked for it" or "another product has it", do not build it.
+
+Say the job as a job story: "When [situation], I want to [action], so I can [outcome]."
+
+The test works at every layer, from the product down to one function. When a problem at one layer is hard, go up a layer before you solve it. Often a choice made above created the problem, and a different choice makes it go away.
+
+> **Examples.**
+>
+> - *A list of services.* The user wants Rome to read their Gmail. They look for "Gmail", not for the technology that connects it. Show one list.
+> - *A sign-in that expires during a task.* The job is the task, not the sign-in. Ask for the sign-in in the chat, then finish the task.
 
 ### Simple
 
