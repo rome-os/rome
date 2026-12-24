@@ -120,15 +120,29 @@ const parseSettings = (value: unknown): FollowSettings =>
   Object.fromEntries(
     Object.entries(recordOf(value)).map(([owner, sources]) => [
       owner,
-      Object.fromEntries(
-        Object.entries(recordOf(sources)).map(([key, value]) => {
-          const setting = parseSetting(value);
-          // A mailbox's mail comes under its address in lower case, however it was followed.
-          return [setting.service ? key : key.toLowerCase(), setting];
-        }),
+      withMailboxKeys(
+        Object.entries(recordOf(sources)).map(([key, setting]) => [key, parseSetting(setting)]),
       ),
     ]),
   );
+
+/**
+ * A mailbox's mail comes under its address in lower case, however it was
+ * followed. One that ended gives way to the follow of the same mailbox, which
+ * an older Rome could keep beside it in another case.
+ */
+function withMailboxKeys(settings: [string, FollowSetting][]): Record<string, FollowSetting> {
+  const addressOf = (key: string, { target }: FollowSetting) =>
+    `${key.split(":", 1)[0]}:${target}`.toLowerCase();
+  const followed = new Set(
+    settings.filter(([, s]) => !s.service && !s.ended).map(([key, s]) => addressOf(key, s)),
+  );
+  return Object.fromEntries(
+    settings
+      .filter(([key, s]) => s.service || !s.ended || !followed.has(addressOf(key, s)))
+      .map(([key, s]) => [s.service ? key : key.toLowerCase(), s]),
+  );
+}
 
 /** The mailboxes followed before {@link FOLLOW_SETTINGS_KEY}, whose options were guidance alone. */
 const MAILBOXES = new Set(["google", "microsoft"]);

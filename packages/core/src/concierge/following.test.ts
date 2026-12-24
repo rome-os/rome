@@ -1163,6 +1163,36 @@ describe("the follows of an older version", () => {
   const saidIn = (s: ReturnType<typeof setup>, chat: string) =>
     s.said.filter(([to]) => to === chat).map(([, part]) => (part as { content: string }).content);
 
+  it("gives a mailbox's follow its mail beside an ended one of the same address in another case", async () => {
+    const s = setup();
+    await s.following().follow({ source: "google" });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const written = ME.toUpperCase();
+    seed(s, {
+      guardian: {
+        ...guardian,
+        [`google:${written}`]: { ...guardian!.google!, target: written, ended: true },
+      },
+    });
+    expect(await s.core.followed("google", ME)).toBe(true);
+    await s.following().configure({ source: "google", target: ME, preference: "Work." });
+    expect(guardianFollows(s).map(({ target }) => target)).toEqual([ME]);
+    s.stop();
+  });
+
+  it("forgets what another service's ended follow kept by its exact name", async () => {
+    const s = setup();
+    seed(s, {
+      guardian: {
+        "custom:abc": older({ target: "abc", ended: true }),
+        "custom:ABC": older({ target: "ABC", ended: true }),
+      },
+    });
+    await s.following().unfollow("custom", "abc");
+    expect(guardianFollows(s).map(({ target }) => target)).toEqual(["ABC"]);
+    s.stop();
+  });
+
   it("ends those of every service that can no longer be followed, and tells each owner once per chat", async () => {
     const s = setup({ language: "zh-CN" });
     const ann = "visitor:acct-ann";

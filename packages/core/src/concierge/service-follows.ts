@@ -248,6 +248,10 @@ export function validateDelivery(input: unknown): Partial<ConciergeFollowDeliver
 const sameAddress = (one: string | undefined, other: string) =>
   one?.toLowerCase() === other.toLowerCase();
 
+/** Whether a follow is at `target`: an address in any case, or exactly what another service names. */
+const isAt = ({ target, service }: FollowSetting, asked: string) =>
+  service ? target === asked : sameAddress(target, asked);
+
 /** The mailbox with `address`. What it says itself goes before what its sign-in says. */
 const mailboxAt = (mailboxes: readonly WatchSource[], address: string) =>
   mailboxes.find((s) => sameAddress(s.account, address)) ??
@@ -753,7 +757,7 @@ export function startServiceFollows(
         : (await watchSources.read(true)).filter((s) => s.source === sourceName);
       // Its own address only: what its sign-in says could be another's.
       const account = connected.length > 0 ? mailboxNamed(connected, undefined).account : undefined;
-      const own = mine.find((f) => sameAddress(target || account, f.target));
+      const own = mine.find((f) => isAt(f.setting, target || account || ""));
       if (!target && !own && mailboxes.length > 1)
         throw new Error(
           `More than one mailbox is followed, so set target to the one it is about: ${mailboxes.map((f) => f.target).join(", ")}.`,
@@ -766,7 +770,7 @@ export function startServiceFollows(
         ([key, setting]) =>
           setting.ended &&
           key.split(":", 1)[0] === sourceName &&
-          (!target || sameAddress(setting.target, target)),
+          (!target || isAt(setting, target)),
       );
       const gone = [...(existing ? [existing.key] : []), ...ended.map(([key]) => key)];
       if (gone.length === 0) return { removed: false };
