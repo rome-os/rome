@@ -7,10 +7,11 @@ import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { pasted } from "../../connections/schemes.js";
-import type { ConnectionDescriptor, Talker } from "../../connections/types.js";
+import type { ConnectionDescriptor } from "../../connections/types.js";
 import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
 import type { Entry } from "../../participation/entry.js";
+import { type AnyMessagingClient } from "../../connections/messaging/adapter.js";
 
 describe("a channel's Connection across epochs", () => {
   let testDb: TestDb | undefined;
@@ -31,15 +32,16 @@ describe("a channel's Connection across epochs", () => {
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        talker: {
-          build(): Talker {
+        messaging: {
+          features: [],
+          createClient(): AnyMessagingClient {
             const state: (typeof instances)[number] = {
               sends: [],
               epoch: instances.length + 1,
             };
             instances.push(state);
             return {
-              run: ({ deliver }) =>
+              receive: (deliver) =>
                 Effect.suspend(() => {
                   state.deliver = deliver;
                   return Effect.never;
@@ -148,11 +150,12 @@ describe("a channel's Connection across epochs", () => {
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        talker: {
-          build: (): Talker => ({
-            run: (events) =>
+        messaging: {
+          features: [],
+          createClient: (): AnyMessagingClient => ({
+            receive: (hand) =>
               Effect.suspend(() => {
-                deliver = events.deliver;
+                deliver = hand;
                 return Effect.never;
               }),
             send: (chatId) => Effect.succeed({ chatId }),

@@ -170,7 +170,7 @@ describe("GET /connections", () => {
   it("needs setup while the talker reads a setting missing on the platform, on the list and the connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalkWithProfile();
-    const talker = fixture.descriptor.capabilities.talker;
+    const messaging = fixture.descriptor.capabilities.messaging!;
     const setting = {
       id: "fake.webhook",
       params: {},
@@ -182,9 +182,12 @@ describe("GET /connections", () => {
       ...fixture.descriptor,
       capabilities: {
         ...fixture.descriptor.capabilities,
-        talker: talker && {
-          ...talker,
-          build: (cred, kit) => ({ ...talker.build(cred, kit), neededSettings: () => missing }),
+        messaging: {
+          ...messaging,
+          createClient: (cred, kit) => ({
+            ...messaging.createClient(cred, kit),
+            status: { neededSettings: () => missing },
+          }),
         },
       },
     });
@@ -213,15 +216,18 @@ describe("GET /connections", () => {
   it("lists the communities the talker last read the account in, on the list and its kind's account", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalkWithProfile();
-    const talker = fixture.descriptor.capabilities.talker;
+    const messaging = fixture.descriptor.capabilities.messaging!;
     let communities = [{ id: "5", name: "Wall Street" }];
     registry.register({
       ...fixture.descriptor,
       capabilities: {
         ...fixture.descriptor.capabilities,
-        talker: talker && {
-          ...talker,
-          build: (cred, kit) => ({ ...talker.build(cred, kit), communities: () => communities }),
+        messaging: {
+          ...messaging,
+          createClient: (cred, kit) => ({
+            ...messaging.createClient(cred, kit),
+            status: { communities: () => communities },
+          }),
         },
       },
     });
@@ -362,7 +368,7 @@ describe("GET /connections", () => {
     telegram.descriptor.chatRules = { offers: ["session.reset", "enabled"] };
     const discord = makeBotAll();
     discord.descriptor.chatRules = { offers: [] };
-    delete (discord.descriptor.capabilities as { talker?: unknown }).talker;
+    delete (discord.descriptor.capabilities as { messaging?: unknown }).messaging;
     registry.register(telegram.descriptor);
     registry.register(discord.descriptor);
 

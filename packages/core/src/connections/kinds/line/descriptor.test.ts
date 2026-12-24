@@ -194,7 +194,7 @@ describe("the LINE talker", () => {
       createLineDescriptor({
         webhookUrl: async () => null,
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.talker!.build({ material, expiresAt: "never" }, kit),
+      }).capabilities.messaging!.createClient({ material, expiresAt: "never" }, kit),
     );
     talker?.start(
       () => {},
@@ -281,7 +281,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -294,7 +294,7 @@ describe("a running LINE connection", () => {
       () => {},
     );
     await advance(clock, 0);
-    expect(talker?.neededSettings?.()).toEqual([
+    expect(talker?.status?.neededSettings?.()).toEqual([
       {
         id: "line.webhook",
         params: {},
@@ -306,7 +306,7 @@ describe("a running LINE connection", () => {
 
     for (const api of apis) api.active = true;
     await advance(clock, WEBHOOK_REREAD_MS);
-    expect(talker?.neededSettings?.()).toEqual([]);
+    expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
 
@@ -322,7 +322,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -335,14 +335,14 @@ describe("a running LINE connection", () => {
       () => {},
     );
     await advance(clock, 0);
-    expect(talker?.neededSettings?.()).toHaveLength(1);
+    expect(talker?.status?.neededSettings?.()).toHaveLength(1);
 
     for (const api of apis) api.active = true;
     await advance(clock, WEBHOOK_RECHECK_MS + 1);
     // The first read after the wait still answers what was known, and asks LINE.
-    expect(talker?.neededSettings?.()).toHaveLength(1);
+    expect(talker?.status?.neededSettings?.()).toHaveLength(1);
     await advance(clock, 0);
-    expect(talker?.neededSettings?.()).toEqual([]);
+    expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
 
@@ -361,7 +361,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -391,7 +391,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -430,7 +430,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -448,7 +448,7 @@ describe("a running LINE connection", () => {
     garbled = false;
     for (const api of apis) api.active = false;
     await advance(clock, WEBHOOK_REREAD_MS);
-    expect(talker?.neededSettings?.()).toHaveLength(1);
+    expect(talker?.status?.neededSettings?.()).toHaveLength(1);
     await talker?.stop();
   });
 
@@ -463,7 +463,7 @@ describe("a running LINE connection", () => {
           throw new Error("settings store unavailable");
         },
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -477,7 +477,7 @@ describe("a running LINE connection", () => {
     );
     await advance(clock, WEBHOOK_REREAD_MS);
     expect(reads).toBe(2);
-    expect(talker?.neededSettings?.()).toEqual([]);
+    expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
 });

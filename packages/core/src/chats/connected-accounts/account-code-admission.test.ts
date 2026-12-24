@@ -91,7 +91,7 @@ describe("account code admission", () => {
     const registry = {
       get: () => {
         if (!connected) throw new Error("Unknown connection conn");
-        return { withTalker: (call: (talker: object) => unknown) => call({ send }) };
+        return { withMessagingClient: (call: (talker: object) => unknown) => call({ send }) };
       },
     } as unknown as Pick<ConnectionRegistry, "get">;
     const admit = accountCodeAdmission({
@@ -511,12 +511,12 @@ describe("a history read from the platform", () => {
     const connection = {
       id: "conn",
       connectionKind: "slack_app",
-      withTalker: (call: (talker: object) => unknown) => call(talker),
-      hearTalker: () => () => {},
+      withMessagingClient: (call: (talker: object) => unknown) => call(talker),
+      hearMessages: () => () => {},
     };
     const registry = {
       get: () => connection,
-      getDescriptor: () => ({ capabilities: { talker: { reads: true } } }),
+      getDescriptor: () => ({ capabilities: { messaging: { features: ["history"] } } }),
       find: () => [connection],
       onUnlocked: (_feature: string, unlocked: (c: typeof connection) => void) =>
         unlocked(connection),
@@ -776,18 +776,18 @@ describe("every channel's history", () => {
     const connectionOf = (id: string, text: string) => ({
       id,
       connectionKind: "slack_app",
-      withTalker: (call: (talker: object) => unknown) =>
+      withMessagingClient: (call: (talker: object) => unknown) =>
         call({
           send: async (chatId: ChatId) => ({ messageId: "sent", chatId }),
           history: { read: async () => [answering("slack_app", text)] },
         }),
-      hearTalker: () => () => {},
+      hearMessages: () => () => {},
     });
     const first = connectionOf("c1", talkerCode);
     const later = connectionOf("c2", laterCode);
     const connections = [first];
     const registry = {
-      getDescriptor: () => ({ capabilities: { talker: { reads: true } } }),
+      getDescriptor: () => ({ capabilities: { messaging: { features: ["history"] } } }),
       find: () => connections,
       onUnlocked: () => {},
       registeredKinds: () => ["slack_app"],

@@ -39,7 +39,7 @@ describe("connection-backed send, across epochs", () => {
     const offerDirect = (answer: string) => {
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");
-      talker.directMessaging = { chatFor: () => Effect.succeed(answer as ChatId) };
+      talker.directChats = { find: () => Effect.succeed(answer as ChatId) };
     };
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     offerDirect("first");
@@ -70,7 +70,7 @@ describe("connection-backed send, across epochs", () => {
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     const talker = fx.talkerFactory.instances.at(-1);
     if (!talker) throw new Error("talker not built");
-    talker.directMessaging = { chatFor: () => Effect.succeed("after-unlock" as ChatId) };
+    talker.directChats = { find: () => Effect.succeed("after-unlock" as ChatId) };
     await expect(direct!.chatFor("7")).resolves.toBe("after-unlock");
   });
 });
@@ -330,12 +330,13 @@ describe("send port", () => {
     const connection = {
       id: "conn-1",
       service: "telegram",
-      withTalker: (call: (talker: object) => unknown) => (live.talker ? call(talker) : undefined),
-      hearTalker: () => () => {},
+      withMessagingClient: (call: (talker: object) => unknown) =>
+        live.talker ? call(talker) : undefined,
+      hearMessages: () => () => {},
     };
     const deps = {
       registry: {
-        getDescriptor: () => ({ capabilities: { talker: {} } }),
+        getDescriptor: () => ({ capabilities: { messaging: { features: [] } } }),
         find: () => [connection],
         onUnlocked: () => {},
         registeredKinds: () => ["telegram"],
@@ -371,10 +372,10 @@ describe("private messages port", () => {
   function portsFor(options: { connected?: boolean } = {}) {
     const sent: unknown[][] = [];
     const live = { talker: true };
-    const talker: { privateMessaging?: object } = {};
+    const talker: { privateReplies?: object } = {};
     const offerPrivately = () => {
-      talker.privateMessaging = {
-        async sendOnlyTo(...args: unknown[]) {
+      talker.privateReplies = {
+        async send(...args: unknown[]) {
           sent.push(args);
         },
       };
@@ -382,12 +383,13 @@ describe("private messages port", () => {
     const connection = {
       id: "conn-1",
       service: "slack-app",
-      withTalker: (call: (talker: object) => unknown) => (live.talker ? call(talker) : undefined),
-      hearTalker: () => () => {},
+      withMessagingClient: (call: (talker: object) => unknown) =>
+        live.talker ? call(talker) : undefined,
+      hearMessages: () => () => {},
     };
     const deps = {
       registry: {
-        getDescriptor: () => ({ capabilities: { talker: {} } }),
+        getDescriptor: () => ({ capabilities: { messaging: { features: [] } } }),
         find: () => (options.connected === false ? [] : [connection]),
         onUnlocked: () => {},
         registeredKinds: () => ["slack-app"],
@@ -426,7 +428,7 @@ describe("private messages port", () => {
     live.talker = true;
     offerPrivately();
     await privately!.sendOnlyTo(chat, "U1", "Sign in here", { replyToMessageId: "1.0" });
-    expect(sent).toEqual([[chat, "U1", "Sign in here", { replyToMessageId: "1.0" }]]);
+    expect(sent).toEqual([[chat, "U1", { text: "Sign in here", replyToMessageId: "1.0" }]]);
   });
 
   it("refuses blank text as an empty message, and sends nothing", async () => {
@@ -457,12 +459,15 @@ describe("messages port", () => {
     const connection = {
       id: "conn-1",
       service: "discord",
-      withTalker: (call: (talker: object) => unknown) => (live.talker ? call(talker) : undefined),
-      hearTalker: () => () => {},
+      withMessagingClient: (call: (talker: object) => unknown) =>
+        live.talker ? call(talker) : undefined,
+      hearMessages: () => () => {},
     };
     const deps = {
       registry: {
-        getDescriptor: () => ({ capabilities: { talker: { reads } } }),
+        getDescriptor: () => ({
+          capabilities: { messaging: { features: reads ? ["history"] : [] } },
+        }),
         find: () => [connection],
         onUnlocked: () => {},
         registeredKinds: () => ["discord"],

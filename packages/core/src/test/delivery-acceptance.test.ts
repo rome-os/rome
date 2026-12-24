@@ -157,7 +157,7 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     const receive = () => registry.receive(connection.id, { headers: {}, body: null });
     /** Hears each message the talker delivers, beside Chats. */
     const hear = (handler: (message: connections.Message) => Promise<void>) =>
-      registry.get(connection.id).hearTalker(handler);
+      registry.get(connection.id).hearMessages(handler);
     /** Takes one mailbox request that holds `message`, and gives the answer. */
     const taking: connections.Message[] = [];
     reads(() => {

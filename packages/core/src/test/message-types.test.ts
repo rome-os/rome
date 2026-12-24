@@ -6,7 +6,6 @@
 import type { Attachment, ChannelMessage } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
 import type { Message as ChatsMessage } from "../chats/storage/message.js";
-import type { Talker } from "../connections/types.js";
 import type { DiscordAdapter } from "../connections/kinds/discord/discord.js";
 import type { EmailAdapter } from "../connections/kinds/email/email.js";
 import type { FeishuAdapter } from "../connections/kinds/feishu/feishu.js";
@@ -15,6 +14,7 @@ import type { TelegramUserAdapter } from "../connections/kinds/telegram-user/tel
 import type { WhatsAppAdapter } from "../connections/kinds/whatsapp/whatsapp.js";
 import type { Message } from "../connections/message.js";
 import { type Addressed, addressing } from "../participation/addressing.js";
+import { type MessagingClient } from "../connections/messaging/adapter.js";
 
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
   ? true
@@ -53,7 +53,7 @@ type InboundOf<A> = A extends { onInbound(handler: (message: infer M) => Promise
     ? M
     : never;
 type DeliveredBy<T> = T extends {
-  run(events: { deliver(message: infer M): void }): unknown;
+  receive(deliver: (message: infer M) => void, ...rest: never[]): unknown;
 }
   ? M
   : never;
@@ -72,14 +72,14 @@ holds<Equals<Extract<DeepKeys<Message>, "place" | "ref" | "chatRef" | "messageRe
 holds<Equals<ReturnType<typeof addressing>, Addressed>>();
 holds<Equals<Addressed, "rome" | "others" | "nobody">>();
 
-// (h) Every kind hands over the connection's message, and so does a Talker.
+// (h) Every kind hands over the connection's message, and so does a messaging client.
 holds<Equals<InboundOf<DiscordAdapter>, Message>>();
 holds<Equals<Parameters<Parameters<EmailAdapter["ingestInbound"]>[2]>[0], Message>>();
 holds<Equals<InboundOf<FeishuAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramUserAdapter>, Message>>();
 holds<Equals<InboundOf<WhatsAppAdapter>, Message>>();
-holds<Equals<DeliveredBy<Talker>, Message>>();
+holds<Equals<DeliveredBy<MessagingClient>, Message>>();
 
 // What apps receive keeps every field it had, the decisions included.
 holds<

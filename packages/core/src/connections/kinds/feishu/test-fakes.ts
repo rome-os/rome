@@ -1,7 +1,7 @@
 // Runs the Feishu connection for tests that hold its adapter or its tools directly.
 
 import { Effect, Exit, Scope } from "effect";
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
 import type { FeishuAdapter } from "./feishu.js";
 import { feishuRuntime } from "./run.js";

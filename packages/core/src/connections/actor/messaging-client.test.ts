@@ -1,22 +1,22 @@
 import { describe, expect, it } from "@rstest/core";
 import { Deferred, Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../errors.js";
-import type { StreamFault, Talker } from "../types.js";
-import { runTalker, settled } from "./talker.js";
+import { receiveOn, settled } from "./messaging-client.js";
+import type { AnyMessagingClient, ReceiveFault } from "../messaging/adapter.js";
 
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-function start(run: Talker["run"]) {
-  const faults: StreamFault[] = [];
-  const stop = runTalker(
-    { run },
+function start(receive: AnyMessagingClient["receive"]) {
+  const faults: ReceiveFault[] = [];
+  const stop = receiveOn(
+    { receive },
     () => {},
     (fault) => void faults.push(fault),
   );
   return { faults, stop };
 }
 
-/** Something a talker holds, let go only once `letGo` is called. */
+/** Something a client holds, let go only once `letGo` is called. */
 function held() {
   const done = Deferred.makeUnsafe<void>();
   return {
@@ -25,7 +25,7 @@ function held() {
   };
 }
 
-describe("a running talker", () => {
+describe("a receiving client", () => {
   it("tells its fault while what it holds is still being let go, and its stop waits for that", async () => {
     const lost = new Disconnected(new Error("socket closed"));
     const socket = held();
@@ -43,9 +43,9 @@ describe("a running talker", () => {
 
   it("tells its fault before it lets go of anything", async () => {
     const seen: string[] = [];
-    const stop = runTalker(
+    const stop = receiveOn(
       {
-        run: () =>
+        receive: () =>
           Effect.addFinalizer(() => Effect.sync(() => seen.push("let go"))).pipe(
             Effect.andThen(Effect.fail(new Disconnected())),
           ),
@@ -70,7 +70,7 @@ describe("a running talker", () => {
     expect(faults).toEqual([]);
   });
 
-  it("reads a bug in the talker as a lost connection, so it is built again", async () => {
+  it("reads a bug in the client as a lost connection, so it is built again", async () => {
     const bug = new Error("undefined is not a function");
     const { faults } = start(() => {
       throw bug;
@@ -83,7 +83,7 @@ describe("a running talker", () => {
 
   it("goes on after it reports its credential rejected", async () => {
     let on = true;
-    const { faults, stop } = start(({ rejected }) =>
+    const { faults, stop } = start((_deliver, rejected) =>
       Effect.sync(() => rejected(new CredentialRejected({ grant: "bot" }))).pipe(
         Effect.andThen(Effect.never),
         Effect.ensuring(Effect.sync(() => (on = false))),

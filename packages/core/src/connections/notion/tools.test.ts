@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { CredentialRejected } from "../errors.js";
 import { NoAnswer } from "../service-adapter.js";
-import { settled } from "../actor/talker.js";
+import { settled } from "../actor/messaging-client.js";
 import { NOTION_DEFAULT_VERSION, notionBlockText, notionPageTitle } from "./api.js";
 
 const ID = "0123456789abcdef0123456789abcdef";

@@ -3,16 +3,19 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/message.js";
 import { legacyMessage } from "../../connections/test-fixtures.js";
-import type { TalkActivity, TalkDirectMessaging, TalkDirectory } from "../../connections/types.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { pasted } from "../../connections/schemes.js";
-import type { Connection, ConnectionDescriptor, Talker } from "../../connections/types.js";
+import type { Connection, ConnectionDescriptor } from "../../connections/types.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
 import { AccountNotConnected } from "./connected-account.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
 import type { ConnectionPortsDeps } from "./connection-ports.js";
+import {
+  type AnyMessagingClient,
+  type MessagingFeatures,
+} from "../../connections/messaging/adapter.js";
 
 const noAccounts: Accounts = {
   listAccounts: async () => ({ accounts: [] }),
@@ -36,10 +39,10 @@ function message(
 /** A pasted-token service whose every talker epoch is recorded. */
 function talkKind(
   service: string,
-  ports: { sends?: boolean; receives?: boolean } = {},
-  direct: TalkDirectMessaging | null = null,
-  activity: TalkActivity | null = null,
-  directory: TalkDirectory | null = null,
+  ports: { receives?: false } = {},
+  direct: MessagingFeatures["directChats"] | null = null,
+  activity: MessagingFeatures["working"] | null = null,
+  directory: MessagingFeatures["chats"] | null = null,
 ): {
   descriptor: ConnectionDescriptor;
   epochs: Array<{ deliver?: (m: connections.Message) => void }>;
@@ -52,21 +55,26 @@ function talkKind(
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        talker: {
+        messaging: {
+          features: [
+            ...(direct ? (["directChats"] as const) : []),
+            ...(activity ? (["working"] as const) : []),
+            ...(directory ? (["chats"] as const) : []),
+          ],
           ...ports,
-          build(): Talker {
+          createClient(): AnyMessagingClient {
             const epoch: (typeof epochs)[number] = {};
             epochs.push(epoch);
             return {
-              run: ({ deliver }) =>
+              receive: (deliver) =>
                 Effect.suspend(() => {
                   epoch.deliver = deliver;
                   return Effect.never;
                 }),
               send: (chatId) => Effect.succeed({ chatId, messageId: `sent-${epochs.length}` }),
-              ...(direct && { directMessaging: direct }),
-              ...(activity && { activity }),
-              ...(directory && { directory }),
+              ...(direct && { directChats: direct }),
+              ...(activity && { working: activity }),
+              ...(directory && { chats: directory }),
             };
           },
         },
@@ -96,12 +104,12 @@ describe("channelList", () => {
     const tracked = (connection: Connection): Connection =>
       new Proxy(connection, {
         get(target, property, receiver) {
-          if (property !== "hearTalker") {
+          if (property !== "hearMessages") {
             const value = Reflect.get(target, property, receiver);
             return typeof value === "function" ? value.bind(target) : value;
           }
           return (handler: (message: connections.Message) => Promise<void>) => {
-            const detach = target.hearTalker(handler);
+            const detach = target.hearMessages(handler);
             if (!detach) return detach;
             subscribed.push(target.id);
             return () => {
@@ -146,7 +154,6 @@ describe("channelList", () => {
       talkKind("whatsapp").descriptor,
       talkKind("linkedin", { receives: false }).descriptor,
       talkKind("telegram").descriptor,
-      talkKind("silent", { sends: false, receives: false }).descriptor,
       actOnly,
     ]);
 
@@ -192,9 +199,9 @@ describe("channelList", () => {
   });
 
   it("reaches an account directly only through a Connection that offers it", async () => {
-    const chatFor = rs.fn((id: string) => Effect.succeed(id as ChatId));
+    const find = rs.fn((id: string) => Effect.succeed(id as ChatId));
     const { registry, channels } = setup([
-      talkKind("telegram", {}, { chatFor }).descriptor,
+      talkKind("telegram", {}, { find }).descriptor,
       talkKind("discord").descriptor,
     ]);
     const telegram = channels.find((channel) => channel.name === "telegram")!;
@@ -230,9 +237,9 @@ describe("channelList", () => {
       }),
     );
     const { registry, channels } = setup([
-      talkKind("discord", {}, null, null, { listConversations }).descriptor,
+      talkKind("discord", {}, null, null, { list: listConversations }).descriptor,
       talkKind("feishu", {}, null, null, {
-        listConversations: () => Effect.fail(new Error("provider down")),
+        list: () => Effect.fail(new Error("provider down")),
       }).descriptor,
     ]);
     const discord = channels.find((channel) => channel.name === "discord")!;
@@ -269,8 +276,8 @@ describe("channelList", () => {
   });
 
   it("shows typing through the send port once a Connection offers it", async () => {
-    const begin = rs.fn(() => Effect.succeed(null));
-    const { registry, channels } = setup([talkKind("telegram", {}, null, { begin }).descriptor]);
+    const show = rs.fn(() => Effect.succeed(Effect.void));
+    const { registry, channels } = setup([talkKind("telegram", {}, null, { show }).descriptor]);
     const send = channels.find((channel) => channel.name === "telegram")!.send!;
 
     expect(send.activity).toBeNull();
@@ -279,8 +286,8 @@ describe("channelList", () => {
       material: { token: "t" },
       expiresAt: "never",
     });
-    await send.activity!.begin({ chatId: "c-1" as ChatId });
-    expect(begin).toHaveBeenCalledWith({ chatId: "c-1" });
+    await send.activity!.begin({ chatId: "c-1" as ChatId, messageId: "m-1" });
+    expect(show).toHaveBeenCalledWith("c-1", "m-1");
   });
 
   it("delivers admitted, answerable messages to a subscription that outlives reconnects", async () => {

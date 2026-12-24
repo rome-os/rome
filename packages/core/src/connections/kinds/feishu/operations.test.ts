@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { Deferred, Effect } from "effect";
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service-adapter.js";
 import { openFeishu } from "./test-fakes.js";

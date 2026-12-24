@@ -49,7 +49,7 @@ function registryOf(
     return {
       id: connectionId,
       connectionKind: service,
-      withTalker: (call: (live: typeof talker) => unknown) => call(talker),
+      withMessagingClient: (call: (live: typeof talker) => unknown) => call(talker),
       status: () => ({ chat: { state: "unlocked" } }),
     } as unknown as Connection;
   });
@@ -346,7 +346,7 @@ describe("ChannelsService — chats", () => {
 
   function listing(listConversations: (input: object) => Promise<unknown>) {
     const talkers: Record<string, object> = {
-      "slack-1": { send: async () => RECEIPT, directory: { listConversations } },
+      "slack-1": { send: async () => RECEIPT, chats: { list: listConversations } },
       "discord-1": { send: async () => RECEIPT },
     };
     const all = Object.entries({ "slack-1": "slack_app", "discord-1": "discord" }).map(
@@ -354,7 +354,7 @@ describe("ChannelsService — chats", () => {
         ({
           id,
           connectionKind: kind,
-          withTalker: (call: (live: object) => unknown) => call(talkers[id] as object),
+          withMessagingClient: (call: (live: object) => unknown) => call(talkers[id] as object),
           status: () => ({ chat: { state: "unlocked" } }),
         }) as unknown as Connection,
     );

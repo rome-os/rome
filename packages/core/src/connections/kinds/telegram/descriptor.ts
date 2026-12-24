@@ -1,6 +1,6 @@
 // Telegram connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Telegram is a Talker with a single `bot` grant (a pasted bot token). The
+// Telegram is a messaging client with a single `bot` grant (a pasted bot token). The
 // transport core — the inbound `Message`, attachment extraction, send
 // formatting — is `TelegramAdapter` (packages/core/src/connections/kinds/telegram/telegram.ts),
 // wrapped here so the runtime's grant-epoch lifecycle and fault→grant-state
@@ -16,14 +16,15 @@
 import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
-import type { ChatId, TalkFeatures } from "../../types.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
+import type { ChatId } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { pasted } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
+import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /**
@@ -210,33 +211,31 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: botScheme,
     capabilities: {
-      talker: {
-        build(cred): Talker {
+      messaging: messagingAdapter({
+        features: ["attachments", "directChats"],
+        createClient(cred) {
           const token = cred.material as { token: string };
           const adapter = new TelegramAdapter({ botToken: token.token }, createBot);
 
-          const features: TalkFeatures = {
-            inboundMedia: {
-              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+          return {
+            attachments: {
+              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
             },
             // A Telegram private chat carries the user's own id as its chat
             // id, so the address is already the conversation.
-            directMessaging: {
-              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
+            directChats: {
+              find: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
-          };
-          return {
-            run: ({ deliver }) =>
+            receive: (deliver) =>
               Effect.mapError(
                 adapter.run(deliver),
                 (error) => refusalOf(error) ?? new Disconnected(error),
               ),
             send: (chatId, msg) =>
               Effect.mapError(adapter.send(chatId, msg), (error) => refusalOf(error) ?? error),
-            ...features,
           };
         },
-      },
+      }),
     },
   };
 }

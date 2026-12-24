@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
-import { type Connection, PrivateMessageRefused } from "../../connections/types.js";
+import { type Connection } from "../../connections/types.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";
 import {
   ANSWERED_KEPT,
@@ -8,6 +8,7 @@ import {
   unknownTeamSenderAnswer,
   unknownSenderAnswer,
 } from "./unknown-sender-answer.js";
+import { PrivateMessageRefused, type PrivateReply } from "../../connections/messaging/adapter.js";
 
 const ORIGIN = "https://sam.romeos.io";
 const LINK = `${ORIGIN}/connect-account`;
@@ -48,19 +49,13 @@ function harness(
     },
     ...(options.privately
       ? {
-          privateMessaging: {
-            async sendOnlyTo(
-              chatId: ChatId,
-              accountId: string,
-              text: string,
-              opts?: { replyToMessageId?: string },
-            ) {
+          privateReplies: {
+            async send(chatId: ChatId, accountId: string, reply: PrivateReply) {
               if (options.refuses) throw options.refuses;
               sent.push({
                 chatId,
-                text,
+                ...reply,
                 onlyTo: accountId,
-                ...(opts?.replyToMessageId ? { replyToMessageId: opts.replyToMessageId } : {}),
               });
             },
           },
@@ -70,7 +65,7 @@ function harness(
   const connection = {
     id: "conn-1",
     connectionKind: options.kind ?? "slack_app",
-    withTalker: (call: (live: typeof talker) => unknown) => call(talker),
+    withMessagingClient: (call: (live: typeof talker) => unknown) => call(talker),
   } as unknown as Connection;
   const tell = answerUnknownSenders({
     registry: {

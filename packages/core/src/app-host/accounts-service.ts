@@ -195,8 +195,8 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
     const capped = Math.min(Math.max(1, Math.floor(limit ?? CHATS_LIMIT)), CHATS_LIMIT_MAX);
     // The connection's own listing, so its paging holds and a refusal from the
     // platform comes back as one.
-    const listed = connection.withTalker((talker) =>
-      talker.directory?.listConversations({
+    const listed = connection.withMessagingClient((client) =>
+      client.chats?.list({
         limit: capped,
         includeTopics: includeThreads === true || includeArchivedThreads === true,
         ...(includeArchivedThreads ? { includeArchived: true } : {}),

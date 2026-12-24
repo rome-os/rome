@@ -19,8 +19,9 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault } from "../../types.js";
+import type { Connection } from "../../types.js";
 import { makeTelegramDescriptor } from "./descriptor.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
 
 // A fresh drizzle-backed connections repository per test;
 // opened DBs are closed after each test.
@@ -165,7 +166,7 @@ describe("telegram descriptor shape", () => {
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
+    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
     // stop() returns the adapter's drain promise so registry.stopAll can await
     // grammy's bot.stop() letting in-flight sends / the long-poll finish.
     talker.start(
@@ -184,7 +185,7 @@ describe("telegram descriptor shape", () => {
       attachments: [],
       timestamp: new Date(),
     } satisfies ChannelMessage;
-    void talker.inboundMedia?.materialize(message);
+    void talker.attachments?.save(message);
     return stopped as Promise<void>;
   });
 
@@ -205,7 +206,7 @@ describe("telegram descriptor shape", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: string[] = [];
     expect(conn.isUnlocked("chat")).toBe(true);
-    conn.hearTalker(async (msg) => {
+    conn.hearMessages(async (msg) => {
       received.push(`${msg.where.chatId}:${msg.content.text}`);
       return;
     });
@@ -232,7 +233,7 @@ describe("telegram inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
+    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(channelMessageOf(msg, "telegram")),
@@ -297,12 +298,12 @@ describe("telegram inbound delivery", () => {
 // registry so we observe exactly what the builder reports.
 function buildTalker(factory: FaultBotFactory): {
   talker: DrivenTalker;
-  faults: StreamFault[];
+  faults: ReceiveFault[];
   start: () => void;
 } {
   const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-  const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
-  const faults: StreamFault[] = [];
+  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+  const faults: ReceiveFault[] = [];
   return {
     talker,
     faults,

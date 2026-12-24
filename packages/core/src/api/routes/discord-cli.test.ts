@@ -5,7 +5,7 @@ import { NO_EVENTS } from "../../test/no-events.js";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
-import { settled } from "../../connections/actor/talker.js";
+import { settled } from "../../connections/actor/messaging-client.js";
 import {
   NotRun,
   RomeConnections,

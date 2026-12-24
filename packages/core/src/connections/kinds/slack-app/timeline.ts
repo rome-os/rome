@@ -1,5 +1,5 @@
 // A chat's history as the Slack app connection reads it: from Slack's
-// conversations.history, live. Contract: `TalkHistory` (connections/types.ts).
+// conversations.history, live. Contract: `history` (connections/messaging/adapter.ts).
 // The connection keeps no record of its own, so every read asks Slack.
 //
 // Slack lets an app read one page of a conversation a minute, of up to 15
@@ -8,7 +8,7 @@
 
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { Effect } from "effect";
-import type { TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
 import { cannot, type SlackAppCannot } from "./errors.js";
 import { compareTs, tsAt } from "./timeline-order.js";
 
@@ -43,7 +43,7 @@ function justAfter(ts: string): string {
 export function readTimeline<E, R>(
   fetchPage: FetchHistoryPage<E, R>,
   chatId: ChatId,
-  read: TalkHistoryRead,
+  read: HistoryRange,
 ): Effect.Effect<ChannelMessage[], E | SlackAppCannot, R> {
   const channelId = chatId as string;
   if (read.newerThan !== undefined) return readForward(fetchPage, channelId, read);
@@ -81,7 +81,7 @@ export function readTimeline<E, R>(
 function readForward<E, R>(
   fetchPage: FetchHistoryPage<E, R>,
   channelId: string,
-  read: TalkHistoryRead,
+  read: HistoryRange,
 ): Effect.Effect<ChannelMessage[], E | SlackAppCannot, R> {
   return Effect.gen(function* () {
     const from = read.newerThan as string;

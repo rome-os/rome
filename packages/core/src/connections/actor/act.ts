@@ -3,7 +3,7 @@
 import { Effect } from "effect";
 import type { ServiceClient } from "../service-adapter.js";
 import type { Act, Actor } from "../types.js";
-import { settled } from "./talker.js";
+import { settled } from "./messaging-client.js";
 
 /** `actor`, a kind's own or its service's open account, as its callers use it. `guard` runs each call to the platform and
  *  sees what it fails with. `following` does the same for `followEvents`, and ends it before the

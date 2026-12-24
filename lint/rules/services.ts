@@ -17,6 +17,7 @@ const SHARED_FOLDERS: ReadonlySet<string> = new Set([
   "actor",
   "connection-layer",
   "inbound",
+  "messaging",
   "oauth",
   "outbound",
   "setup",

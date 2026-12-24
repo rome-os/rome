@@ -287,7 +287,7 @@ export class FeishuAdapter {
       yield* this.hear("message", (msg) =>
         // Handling a message waits on its chat's settings and name, so each
         // chat's messages are handled one after another and delivered in the
-        // order they arrived (the Talker order contract, connections/types.ts).
+        // order they arrived (the order contract of MessagingClient.receive).
         this.hearing.runExclusive(msg.chatId, () => this.handleMessage(msg)),
       );
       yield* this.hear("cardAction", (evt) => this.handleCardAction(evt));
