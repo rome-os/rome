@@ -1467,7 +1467,11 @@ async function main() {
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   keepOnlyAccount = (tx, added) =>
-    nameOnlyAccount({ held, routines: routinesRepo, engine: routineEngine }, tx, added);
+    nameOnlyAccount(
+      { held, routines: routinesRepo, engine: routineEngine, actions: actionRegistry },
+      tx,
+      added,
+    );
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
     resolveGuardianTimezone(settingsRepo),
   );
