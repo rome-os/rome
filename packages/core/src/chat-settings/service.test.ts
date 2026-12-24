@@ -25,6 +25,7 @@ import {
   type MessagingFeatures,
 } from "../connections/messaging/adapter.js";
 import { portsOver } from "../test/fake-connections.js";
+import { uncheckedAdapter } from "../connections/test-fixtures.js";
 
 /** The rules each kind declares, as its descriptor does. */
 const CHAT_RULES = {
@@ -49,7 +50,7 @@ function directoryDescriptor(
     chatRules: CHAT_RULES[service],
     auth: pasted(),
     capabilities: {
-      messaging: {
+      messaging: uncheckedAdapter({
         features: ["chats"],
         createClient(_cred, kit): AnyMessagingClient {
           const chats: MessagingFeatures["chats"] = {
@@ -70,7 +71,7 @@ function directoryDescriptor(
             chats,
           };
         },
-      },
+      }),
     },
   };
 }

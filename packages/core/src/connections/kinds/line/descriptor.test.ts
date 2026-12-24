@@ -17,6 +17,8 @@ import {
   makeLineSetup,
   qrSvg,
 } from "./descriptor.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { ChatId } from "@rome-os/app-runtime";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
@@ -480,4 +482,44 @@ describe("a running LINE connection", () => {
     expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
+});
+
+describeMessagingAdapter("line", () => {
+  const sent: { to: string; text: string }[] = [];
+  let id = 0;
+  return {
+    descriptor: createLineDescriptor({
+      webhookUrl: async () => null,
+      apiOf: (credentials) => ({
+        ...fakeApi(credentials),
+        push: (to, messages) =>
+          Effect.sync(() => {
+            for (const message of messages)
+              sent.push({ to, text: (message as { text: string }).text });
+            return { sentMessages: [{ id: "sent-1" }] };
+          }),
+      }),
+    }),
+    credential: {
+      material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+      expiresAt: "never",
+    },
+    profile: { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" },
+    chatId: "Uaiko" as ChatId,
+    heardIn: { chatId: "Uaiko", accountId: "Uaiko" },
+    say: (text, { registry, connectionId }) => {
+      const event = {
+        type: "message",
+        timestamp: Date.now(),
+        source: { type: "user", userId: "Uaiko" },
+        message: { id: `said-${++id}`, type: "text", text },
+      };
+      const body = new TextEncoder().encode(
+        JSON.stringify({ destination: "Ubot", events: [event] }),
+      );
+      const signature = createHmac("sha256", "right").update(body).digest("base64");
+      return registry.receive(connectionId, { headers: { "x-line-signature": signature }, body });
+    },
+    sent: () => sent,
+  };
 });

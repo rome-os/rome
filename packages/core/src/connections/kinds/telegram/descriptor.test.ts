@@ -22,6 +22,7 @@ import type { Connection } from "../../types.js";
 import { makeTelegramDescriptor } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { hearAll, sendTo } from "../../../test/fake-connections.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 // A fresh drizzle-backed connections repository per test;
 // opened DBs are closed after each test.
@@ -140,6 +141,10 @@ class FaultBotFactory {
 
   get isPolling(): boolean {
     return this.polling;
+  }
+
+  get closed(): boolean {
+    return !this.polling;
   }
 
   untilPolling(): Promise<void> {
@@ -434,4 +439,34 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     expect(reUnlocked).not.toBeNull();
   });
+});
+
+describeMessagingAdapter("telegram", () => {
+  const factory = new FaultBotFactory(true);
+  let id = 0;
+  return {
+    descriptor: makeTelegramDescriptor({ createBot: factory.createBot }),
+    credential: validCred(),
+    profile: { botId: "424242", botUsername: "fault_bot" },
+    chatId: "999" as ChatId,
+    heardIn: { chatId: "999", accountId: "111" },
+    say: async (text) => {
+      await factory.untilPolling();
+      await factory.emitUpdate({
+        message: {
+          message_id: ++id,
+          date: 1700000000,
+          text,
+          from: { id: 111, is_bot: false, first_name: "Alice" },
+          chat: { id: 999, type: "private" },
+        },
+      });
+    },
+    sent: () =>
+      factory.sent.map(({ payload }) => ({
+        to: String(payload.chat_id),
+        text: String(payload.text),
+      })),
+    closed: () => factory.closed,
+  };
 });
