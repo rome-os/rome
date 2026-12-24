@@ -78,6 +78,17 @@ describe("validateActionArgs", () => {
     expect(validateActionArgs("search", { text: 1 }, taking("text"))).toMatch(/must be string/);
   });
 
+  it("follows a schema that refers to itself", () => {
+    const schema = {
+      type: "object",
+      properties: { name: { type: "string" }, child: { $ref: "#" } },
+      required: ["name"],
+    };
+
+    expect(validateActionArgs("tree", { name: "a", child: { name: "b" } }, schema)).toBeNull();
+    expect(validateActionArgs("tree", { name: "a", child: {} }, schema)).toMatch(/name/);
+  });
+
   it("accepts any args when the action declares no schema", () => {
     expect(validateActionArgs("legacy", { anything: true }, undefined)).toBeNull();
   });
