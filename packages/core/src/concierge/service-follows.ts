@@ -171,11 +171,14 @@ export interface ConciergeFollowing
   /** Stops following. The mailbox's watch goes on: its new mail serves routines and apps too. */
   unfollow(source: string, target: string, owner?: ConciergeOwner): Promise<{ removed: boolean }>;
   /**
-   * Whether `source` can be followed now, read fresh: `ready` once its mailbox
-   * is and its watch could start; `waiting` while it is not ready yet; `none`
-   * for anything but a mailbox.
+   * Whether a connection's mailbox can be followed now, read fresh: `ready` once it
+   * is and its watch could start, with the address a follow names it by; `waiting`
+   * while it is not ready yet; `none` for anything but a mailbox.
    */
-  sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
+  sourceStatus(
+    source: string,
+    connectionId: string,
+  ): Promise<{ status: "ready"; target: string } | { status: "waiting" | "none" }>;
   /**
    * The follows of `owner` that archiving topic chat `chatId` moved to their
    * main chat `mainChat` (null for the guardian's) and that still report
@@ -241,6 +244,10 @@ export function validateDelivery(input: unknown): Partial<ConciergeFollowDeliver
   return out;
 }
 
+/** Whether both are the address of one mailbox. */
+const sameAddress = (one: string | undefined, other: string) =>
+  one?.toLowerCase() === other.toLowerCase();
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -283,16 +290,50 @@ export function startServiceFollows(
   const callingChat = deps.callingChat ?? callingChatOfAction;
   const { sources: watchSources, composio } = deps;
 
-  const sourceOf = async (name: string, fresh = false): Promise<WatchSource> => {
+  /** The mailboxes of one service, at least one. */
+  const mailboxesOf = async (name: string, fresh = false): Promise<WatchSource[]> => {
     const sources = await watchSources.read(fresh);
-    const found = sources.find((s) => s.source === (name === COMPOSIO_GMAIL ? "google" : name));
-    if (!found) {
-      const names = sources.map((s) => s.source).join(", ") || "none";
+    const found = sources.filter((s) => s.source === (name === COMPOSIO_GMAIL ? "google" : name));
+    if (found.length === 0) {
+      const names = [...new Set(sources.map((s) => s.source))].join(", ") || "none";
       throw new Error(
         `Rome cannot follow "${name}". Sources that can be followed: ${names}. ${CONCIERGE_FOLLOWING_ACTIONS.list} says what each one needs.`,
       );
     }
     return found;
+  };
+
+  /** The mailbox `target` names among those of one service, which may be left out while it has one. */
+  const mailboxNamed = (mailboxes: WatchSource[], target: string | undefined): WatchSource => {
+    const [first, ...others] = mailboxes as [WatchSource, ...WatchSource[]];
+    if (others.length === 0) return first;
+    const named = target && mailboxes.find((s) => sameAddress(s.address, target));
+    if (named) return named;
+    const all = mailboxes.map((s) => s.address ?? "one that is not ready").join(", ");
+    throw new Error(
+      target
+        ? `${first.label} has no mailbox ${target}. It has: ${all}.`
+        : `${first.label} has more than one mailbox, so set target to the one it is about: ${all}.`,
+    );
+  };
+
+  /**
+   * The mailbox a follow takes mail from. A service's only mailbox also stands for a
+   * follow of the one connected before it, while its owner follows no other there.
+   */
+  const mailboxOf = (
+    sources: readonly WatchSource[],
+    follow: Follow,
+    mine: readonly Follow[],
+  ): WatchSource | undefined => {
+    const [only, ...others] = sources.filter((s) => s.source === follow.source);
+    if (!only) return undefined;
+    const own = [only, ...others].find((s) => sameAddress(s.address, follow.target));
+    if (own || others.length > 0) return own;
+    const taken = mine.some(
+      (f) => f.source === follow.source && sameAddress(only.address, f.target),
+    );
+    return taken ? undefined : only;
   };
 
   /** A source's name as people read it; one Rome does not know keeps its id. */
@@ -325,11 +366,12 @@ export function startServiceFollows(
    */
   const stateWith = (
     sources: readonly WatchSource[] | null,
-    { source, setting }: Follow,
+    follow: Follow,
+    mine: readonly Follow[],
   ): ConciergeFollowDto["state"] => {
-    const stored = setting.off ? "off" : "active";
+    const stored = follow.setting.off ? "off" : "active";
     if (!sources) return stored;
-    const mailbox = sources.find((s) => s.source === source);
+    const mailbox = mailboxOf(sources, follow, mine);
     return mailbox?.status === "ready" ? stored : "unavailable";
   };
   // Tells the task lists when a new read changes a follow's state, so a client
@@ -337,9 +379,10 @@ export function startServiceFollows(
   watchSources.onRead((before, after) => {
     void readStored()
       .then((stored) => {
-        const changed = followsIn(stored).some(
-          (follow) => stateWith(before, follow) !== stateWith(after, follow),
-        );
+        const changed = followsIn(stored).some((follow) => {
+          const mine = followsOf(stored, follow.owner);
+          return stateWith(before, follow, mine) !== stateWith(after, follow, mine);
+        });
         if (changed) store.tellChanged();
       })
       .catch((error: unknown) =>
@@ -393,12 +436,13 @@ export function startServiceFollows(
 
   /**
    * Moves the follows of Composio's Gmail to Rome's own, keeping each follow's
-   * chat, owner and words. They wait until Gmail reads an account, which they
-   * then follow. An owner who follows Gmail already keeps that follow alone.
+   * chat, owner and words. They wait until Gmail reads its only account, which
+   * they then follow. An owner who follows Gmail already keeps that follow alone.
    */
   const moveComposioGmail = async () => {
-    const account = watchSources.last()?.find((s) => s.source === "google")?.account;
-    if (!account) return;
+    const [gmail, ...others] = watchSources.last()?.filter((s) => s.source === "google") ?? [];
+    const account = gmail?.account;
+    if (!account || others.length > 0) return;
     const stored = await readStored();
     const old = followsIn(stored).filter((follow) => follow.source === COMPOSIO_GMAIL);
     if (old.length === 0) return;
@@ -489,12 +533,12 @@ export function startServiceFollows(
   };
 
   const toDto = (
-    source: WatchSource,
+    source: WatchSource | undefined,
     setting: FollowSetting,
     chat: ConciergeChatRef,
   ): ConciergeFollowDto => ({
     target: setting.target ?? "",
-    state: source.status !== "ready" ? "unavailable" : setting.off ? "off" : "active",
+    state: source?.status !== "ready" ? "unavailable" : setting.off ? "off" : "active",
     kinds: [{ kind: NEW_MAIL.kind, on: !setting.off }],
     options: {},
     preference: setting.preference,
@@ -538,7 +582,7 @@ export function startServiceFollows(
 
   /** Applies a change to a mailbox's follow. Its one kind says whether it is on. */
   const applyChange = (
-    { source }: WatchSource,
+    source: string,
     before: FollowSetting,
     change: ConciergeFollowChange,
   ): FollowSetting => {
@@ -584,7 +628,7 @@ export function startServiceFollows(
           sources,
           followsOf: (source) =>
             mine
-              .filter((f) => f.source === source.source)
+              .filter((f) => mailboxOf(sources, f, mine) === source)
               .map(({ setting }) =>
                 toDto(source, setting, chats.get(setting.chat ?? "") as ConciergeChatRef),
               ),
@@ -594,14 +638,15 @@ export function startServiceFollows(
     },
 
     async follow(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
-      const source = await sourceOf(change.source, true);
+      const mailboxes = await mailboxesOf(change.source, true);
+      const asked = change.target?.trim();
+      const source = mailboxNamed(mailboxes, asked);
       if (source.status !== "ready" || !source.account) {
         throw new Error(
           `${source.label} cannot be followed now: ${source.statusReason ?? source.status}`,
         );
       }
       const target = source.account;
-      const asked = change.target?.trim();
       if (asked && asked.toLowerCase() !== target.toLowerCase()) {
         // The connected account itself; naming another one is a mistake to say out loud.
         throw new Error(
@@ -610,12 +655,17 @@ export function startServiceFollows(
       }
       const stored = await readStored();
       const mine = followsOf(stored, owner).filter((f) => f.source === source.source);
-      // A mailbox has one follow, which moves to the account connected now.
+      // The follow of a mailbox that is no longer connected moves to this one. One that
+      // cannot be read now may be any of them.
+      const left = mine.filter((f) =>
+        mailboxes.every((s) => s === source || (s.account && s.account !== f.target)),
+      );
       const existing =
         mine.find((f) => f.target === target) ??
-        mine.find((f) => f.key === source.source) ??
+        left.find((f) => f.key === source.source) ??
         // A mailbox followed beside another kept its address as its key.
-        mine[0];
+        left[0];
+      const named = mine.some((f) => f !== existing && f.key === source.source);
       const base: FollowSetting = existing?.setting ?? {
         now: true,
         digest: true,
@@ -625,7 +675,7 @@ export function startServiceFollows(
         createdAt: Date.now(),
       };
       const next = keepMovedFrom(base, {
-        ...applyChange(source, base, change),
+        ...applyChange(source.source, base, change),
         target,
         // One that exists moves only when the change names a chat.
         ...(existing && change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
@@ -651,7 +701,12 @@ export function startServiceFollows(
             : []),
           {
             owner,
-            key: existing?.target === target ? existing.key : source.source,
+            key:
+              existing?.target === target
+                ? existing.key
+                : named
+                  ? `${source.source}:${target}`
+                  : source.source,
             setting: next,
           },
         ]),
@@ -660,19 +715,19 @@ export function startServiceFollows(
     },
 
     async configure(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
-      const source = await sourceOf(change.source);
+      const mailboxes = await mailboxesOf(change.source);
       const stored = await readStored();
-      const target = change.target?.trim() || (source.account ?? "");
-      const existing = followsOf(stored, owner).find(
-        (f) => f.source === source.source && f.target === target,
-      );
+      const target = change.target?.trim() || (mailboxNamed(mailboxes, undefined).account ?? "");
+      const mine = followsOf(stored, owner);
+      const existing = mine.find((f) => f.source === mailboxes[0]?.source && f.target === target);
       if (!existing) return null;
+      const source = mailboxOf(mailboxes, existing, mine);
       const before = existing.setting;
       const next = keepMovedFrom(before, {
-        ...applyChange(source, before, change),
+        ...applyChange(existing.source, before, change),
         ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });
-      if (before.off && !next.off && source.status === "ready") await ensure(source, false);
+      if (before.off && !next.off && source?.status === "ready") await ensure(source, false);
       await writeStored(withChanges(stored, [{ owner, key: existing.key, setting: next }]));
       return toDto(source, next, await chatRefOf(next.chat, owner));
     },
@@ -684,11 +739,9 @@ export function startServiceFollows(
       // With no target it is the connected mailbox's follow, then the source's
       // own, then a mailbox left under its address.
       const mailboxes = mine.filter((f) => !f.setting.service);
-      const account =
-        !target && mailboxes.length > 1
-          ? (await watchSources.read().catch(() => [])).find((s) => s.source === sourceName)
-              ?.account
-          : null;
+      const connected =
+        !target && mailboxes.length > 1 ? await mailboxesOf(sourceName).catch(() => []) : [];
+      const account = connected.length > 0 ? mailboxNamed(connected, undefined).account : null;
       const existing = target
         ? mine.find((f) => f.target === target)
         : (mailboxes.find((f) => account && f.target === account) ??
@@ -743,11 +796,14 @@ export function startServiceFollows(
     configure: (change, owner) => store.exclusive(() => unserialized.configure(change, owner)),
     unfollow: (source, target, owner) =>
       store.exclusive(() => unserialized.unfollow(source, target, owner)),
-    async sourceStatus(name) {
-      const source = (await watchSources.read(true)).find((s) => s.source === name);
-      if (!source) return "none";
-      if (source.status !== "ready") return "waiting";
-      return (await source.ensure(true)).ok ? "ready" : "waiting";
+    async sourceStatus(name, connectionId) {
+      const source = (await watchSources.read(true)).find(
+        (s) => s.source === name && (!s.connectionId || s.connectionId === connectionId),
+      );
+      if (!source) return { status: "none" };
+      return source.status === "ready" && source.account && (await source.ensure(true)).ok
+        ? { status: "ready", target: source.account }
+        : { status: "waiting" };
     },
 
     followsOfChat: async (chatId, owner) =>
@@ -765,7 +821,8 @@ export function startServiceFollows(
       // another, and tells the list if a follow shows otherwise.
       const stored = await readStored();
       const items: TaskListFollowItem[] = [];
-      for (const follow of followsOf(stored, owner)) {
+      const mine = followsOf(stored, owner);
+      for (const follow of mine) {
         const { chat, createdAt } = follow.setting;
         if ((await chatRefOf(chat, owner)).id !== chatId) continue;
         items.push({
@@ -773,7 +830,7 @@ export function startServiceFollows(
           source: follow.source,
           label: labelOf(follow.source),
           target: follow.target,
-          state: stateWith(watchSources.last(), follow),
+          state: stateWith(watchSources.last(), follow, mine),
           digestTimes: [],
           nextAt: null,
           ...(createdAt !== undefined ? { createdAt } : {}),
@@ -861,7 +918,7 @@ const CHANGE_SCHEMA_PROPERTIES = {
   },
   target: {
     type: "string",
-    description: "The mailbox's address. Leave it out for the connected mailbox.",
+    description: "The mailbox's address. It may be left out while the service has one mailbox.",
   },
   kinds: {
     type: "object",

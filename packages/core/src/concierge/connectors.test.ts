@@ -141,6 +141,20 @@ describe("mergeConnectors, a mailbox and the connections", () => {
   const watchOf = (service: string) =>
     list.find((entry) => entry.service === service)?.capabilities.watch;
 
+  it("shows each of two mailboxes at its own connection", () => {
+    const [first, second] = ["a", "b"].map((id) => ({ ...view("google", "working"), id }));
+    const both = mergeConnectors({
+      connections: [first!, second!],
+      services: [],
+      sources: ["b", "a"].map((connectionId) => ({ ...mailbox("ready"), connectionId })),
+      followsOf: ({ connectionId }) => [{ target: connectionId } as never],
+    });
+    expect(both.map(({ capabilities }) => capabilities.watch.follows)).toEqual([
+      [{ target: "a" }],
+      [{ target: "b" }],
+    ]);
+  });
+
   it("can be followed only at the connection of its own kind", () => {
     expect(watchOf("google")).toMatchObject({ state: "unlocked", follows: [follow] });
     expect(watchOf("github_app")).toEqual({ state: "unsupported" });

@@ -103,7 +103,9 @@ export function mergeConnectors(input: {
   followsOf(source: WatchSource): ConciergeFollowDto[];
 }): ConciergeConnectorDto[] {
   const fromConnections: ConciergeConnectorDto[] = input.connections.map((view) => {
-    const source = input.sources.find((s) => s.source === view.connectionKind);
+    const source = input.sources.find(
+      (s) => s.source === view.connectionKind && (!s.connectionId || s.connectionId === view.id),
+    );
     return {
       service: view.connectionKind,
       label: view.kindLabel,

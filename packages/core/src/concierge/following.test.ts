@@ -100,6 +100,8 @@ function setup(
     language?: string;
     /** What Gmail says of its mailbox now: a test may change it. */
     mailbox?: { current: MailStatus };
+    /** A second Gmail mailbox, connected as `c3`, while it says something. */
+    second?: { current?: MailStatus; address?: string };
     /** The run before a restart, stopped with `crash`: this one starts on its database and settings. */
     after?: { testDb: TestDb; settings: Map<string, unknown> };
     /** Holds every triage run until it settles. */
@@ -170,9 +172,15 @@ function setup(
     set: async (key: string, value: unknown) => void settings.set(key, value),
   };
   const mailbox = options.mailbox ?? { current: ready() };
-  const mailSource = (kind: MailSource["kind"], label: string, status: () => MailStatus) => ({
+  const mailSource = (
+    kind: MailSource["kind"],
+    label: string,
+    status: () => MailStatus,
+    more: Pick<MailSource, "connectionId" | "address"> = {},
+  ) => ({
     kind,
     label,
+    ...more,
     status: async () => {
       calls.push(["mail_status", { source: kind }]);
       await options.sourcesHeld;
@@ -230,9 +238,17 @@ function setup(
   const core = startFollowing(service, deps);
   const serviceFollows = startServiceFollows(service, core, {
     actions: deps.actions,
-    sources: createWatchSources([
-      mailSource("google", "Gmail", () => mailbox.current),
-      mailSource("microsoft", "Outlook", () => ready(WORK)),
+    sources: createWatchSources(() => [
+      mailSource("google", "Gmail", () => mailbox.current, { connectionId: "c1" }),
+      ...(options.second?.current
+        ? [
+            mailSource("google", "Gmail", () => options.second!.current!, {
+              connectionId: "c3",
+              address: options.second.address,
+            }),
+          ]
+        : []),
+      mailSource("microsoft", "Outlook", () => ready(WORK), { connectionId: "c2" }),
     ]),
     composio: createComposioServices({
       services: [
@@ -250,7 +266,10 @@ function setup(
       }),
       usable: () => true,
     }),
-    connections: async () => connectionViews(),
+    connections: async () => {
+      const [gmail, ...others] = connectionViews();
+      return [gmail!, ...(options.second?.current ? [{ ...gmail!, id: "c3" }] : []), ...others];
+    },
     callingChat: () => calling.chat,
   });
   const stop = () => {
@@ -1387,20 +1406,129 @@ describe("delivery", () => {
 describe("whether a source can be followed now", () => {
   it("is ready once its mailbox is and its watch could start", async () => {
     const s = setup();
-    expect(await s.following().sourceStatus("google")).toBe("ready");
-    expect(await s.following().sourceStatus("nowhere")).toBe("none");
+    expect(await s.following().sourceStatus("google", "c1")).toEqual({
+      status: "ready",
+      target: ME,
+    });
+    expect(await s.following().sourceStatus("nowhere", "c1")).toEqual({ status: "none" });
     s.stop();
   });
 
   it("waits while the watch cannot start, as when the mailbox cannot be notified yet", async () => {
     const s = setup({ refuse: "the gateway is not configured" });
-    expect(await s.following().sourceStatus("google")).toBe("waiting");
+    expect(await s.following().sourceStatus("google", "c1")).toEqual({ status: "waiting" });
     s.stop();
   });
 
   it("waits while the mailbox is not ready", async () => {
     const s = setup({ mailbox: { current: { status: "no_relay", reason: "No relay." } } });
-    expect(await s.following().sourceStatus("google")).toBe("waiting");
+    expect(await s.following().sourceStatus("google", "c1")).toEqual({ status: "waiting" });
+    s.stop();
+  });
+});
+
+describe("two mailboxes of one service", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+  const HOME = "me@home.example";
+  const live = (s: ReturnType<typeof setup>) =>
+    guardianFollows(s)
+      .filter((follow) => !follow.ended)
+      .map(({ target, preference }) => [target, preference])
+      .sort();
+  /** Each Gmail connection's follows in the list, by address and state. */
+  const listed = async (s: ReturnType<typeof setup>) =>
+    (await s.following().list()).connectors
+      .filter((each) => each.service === "google")
+      .map(({ connectionId, capabilities }) => [
+        connectionId,
+        ...capabilities.watch.follows!.map(({ target, state }) => `${target} ${state}`),
+      ]);
+
+  it("follows each by its address, with its own words, and lists it at its connection", async () => {
+    const s = setup({ second: { current: ready(HOME) } });
+    await s.following().follow({ source: "google", target: ME, preference: "Work." });
+    await s.following().follow({ source: "google", target: HOME, preference: "My landlord." });
+    expect(live(s)).toEqual([
+      [ME, "Work."],
+      [HOME, "My landlord."],
+    ]);
+    expect(await listed(s)).toEqual([
+      ["c1", `${ME} active`],
+      ["c3", `${HOME} active`],
+    ]);
+    expect(await s.core.followed("google", ME)).toBe(true);
+    expect(await s.core.followed("google", HOME)).toBe(true);
+    // Followed again, each keeps its place.
+    await s.following().follow({ source: "google", target: HOME });
+    await s.following().configure({ source: "google", target: ME, preference: "Clients." });
+    expect(live(s)).toEqual([
+      [ME, "Clients."],
+      [HOME, "My landlord."],
+    ]);
+    await s.following().unfollow("google", ME);
+    expect(live(s)).toEqual([[HOME, "My landlord."]]);
+    s.stop();
+  });
+
+  it("never picks one that is not named", async () => {
+    const s = setup({ second: { current: ready(HOME) } });
+    const names = `more than one mailbox, so set target to the one it is about: ${ME}, ${HOME}`;
+    await expect(s.following().follow({ source: "google" })).rejects.toThrow(names);
+    await expect(
+      s.following().follow({ source: "google", target: "other@example.com" }),
+    ).rejects.toThrow("Gmail has no mailbox other@example.com");
+    await s.following().follow({ source: "google", target: ME });
+    await s.following().follow({ source: "google", target: HOME });
+    await expect(
+      s.following().configure({ source: "google", delivery: { now: false } }),
+    ).rejects.toThrow(names);
+    await expect(s.following().unfollow("google", "")).rejects.toThrow(names);
+    expect(live(s)).toHaveLength(2);
+    s.stop();
+  });
+
+  it("leaves the follow of a broken mailbox where it is when another is connected", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const second: { current?: MailStatus } = {};
+    const s = setup({ mailbox, second });
+    await s.following().follow({ source: "google", preference: "Work." });
+    mailbox.current = NOT_CONNECTED;
+    second.current = ready(HOME);
+    expect(await s.following().sourceStatus("google", "c3")).toEqual({
+      status: "ready",
+      target: HOME,
+    });
+    await s.following().follow({ source: "google", target: HOME });
+    expect(live(s)).toEqual([
+      [ME, "Work."],
+      [HOME, null],
+    ]);
+    mailbox.current = ready();
+    expect(await listed(s)).toEqual([
+      ["c1", `${ME} active`],
+      ["c3", `${HOME} active`],
+    ]);
+    // The first is disconnected: its follow is not shown as the other's.
+    mailbox.current = ready(HOME);
+    second.current = undefined;
+    expect(await listed(s)).toEqual([["c1", `${HOME} active`]]);
+    s.stop();
+  });
+
+  it("tells triage the account of each", async () => {
+    rs.useFakeTimers();
+    const s = setup({ second: { current: ready(HOME) } });
+    await s.following().follow({ source: "google", target: ME });
+    await s.following().follow({ source: "google", target: HOME });
+    await fire(s, "a");
+    await fire(s, "b", { target: HOME, account: HOME });
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(JSON.parse(s.prompts[0]!.split("\n\n")[2]!).accounts).toEqual([
+      { source: "google", account: ME },
+      { source: "google", account: HOME },
+    ]);
     s.stop();
   });
 });

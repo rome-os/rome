@@ -1,0 +1,72 @@
+import { Effect } from "effect";
+import { describe, expect, it } from "@rstest/core";
+import { MAILBOXES, NewMail, newMailOf } from "./new-mail.js";
+
+const [GMAIL] = MAILBOXES;
+
+/** Two Gmail mailboxes, of which the second is in `state`. */
+function setup(state: "working" | "needs_reconnect" = "working") {
+  const accounts = [
+    { service: "gmail", account: "me@work.example", state: "working" as const },
+    { service: "gmail", account: "me@home.example", state },
+  ];
+  const subscribed = new Set<string>();
+  const held = accounts.map(({ account }, i) => ({
+    connectionId: `c${i + 1}`,
+    kind: "google",
+    account,
+  }));
+  const newMail = new NewMail({
+    connections: {
+      list: () => accounts,
+      subscribe: (id) => Effect.sync(() => void subscribed.add(id)),
+    },
+    subscribed: (id) => subscribed.has(id),
+    held: { all: () => held as never },
+    mailboxes: {
+      all: () =>
+        accounts.map(({ account, state }, i) => ({
+          id: `c${i + 1}`,
+          connectionKind: "google",
+          act: state === "working" ? { pull: { address: async () => account } } : undefined,
+        })),
+      getDescriptor: () => ({ adapter: { pulls: { granted: () => true } } }),
+      grantOf: async () => ({ profile: { scopes: [] } }),
+    } as never,
+    relayUrl: async () => "https://relay.test",
+  });
+  return { newMail, subscribed, accounts };
+}
+
+describe("new mail of two mailboxes of one service", () => {
+  it("is subscribed to for the account an event wait names", async () => {
+    const { newMail, subscribed, accounts } = setup();
+    const ask = (account: string | undefined, dryRun: boolean) =>
+      newMail.ensure(GMAIL!, { ...(account ? { account } : {}), dryRun });
+    expect(await ask("Me@Home.example", false)).toEqual({ ok: true, subscription: "created" });
+    expect([...subscribed]).toEqual([newMailOf(accounts[1]!).id]);
+    expect(await ask("me@home.example", true)).toEqual({ ok: true, subscription: "active" });
+    expect(await ask("me@work.example", true)).toEqual({ ok: true, subscription: "inactive" });
+    // Asked for no account, as the event catalog does, it answers for all of them.
+    expect(await ask(undefined, true)).toEqual({ ok: true, subscription: "inactive" });
+    expect(await ask(undefined, false)).toMatchObject({
+      error: expect.stringContaining("me@work.example, me@home.example"),
+    });
+    expect(subscribed.size).toBe(1);
+  });
+
+  it("goes on for one while the other needs reconnecting, which is named", async () => {
+    const { newMail } = setup("needs_reconnect");
+    expect(
+      await newMail.ensure(GMAIL!, { account: "me@work.example", dryRun: false }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await newMail.ensure(GMAIL!, { account: "me@home.example", dryRun: false }),
+    ).toMatchObject({ error: expect.stringContaining("Gmail (me@home.example)") });
+    const [work, home, outlook] = newMail.sources();
+    expect(await work!.status()).toEqual({ status: "ready", account: "me@work.example" });
+    expect(home!.address).toBe("me@home.example");
+    expect(await home!.status()).toMatchObject({ status: "not_connected" });
+    expect(outlook).not.toHaveProperty("connectionId");
+  });
+});
