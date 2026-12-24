@@ -117,7 +117,7 @@ It uses no other part of Rome.
 
 - **A handler may get one event twice**, when Rome stops after the handler finished and before its answer was kept.
 - **A listener misses events published while Rome restarts or while it is not listening.**
-- **Mail serializes reads per topic.** Gmail and Outlook each connect one account at a time and have separate topics. A slow Gmail read lets Outlook run. Two addresses on one topic share the same slot, including during an account change. A disconnected read pauses collection on that topic for 20 seconds or until a connection change.
+- **Mail serializes reads per topic.** Gmail and Outlook each connect one account at a time and have separate topics. A slow Gmail read lets Outlook run. Two addresses on one topic share the same slot, including during an account change. A mailbox that cannot be read pauses its own mail on that topic for 20 seconds or until a connection change.
 - **Any app can publish on any topic under any publisher name**, as before Events. So an app that publishes a real mail's event id first keeps the real mail from every subscription for eight days. Accepted until all of Watch lives in core (#3552): then only core publishes `provider:event:*` topics, and apps are refused on them.
 - **A topic with no subscription and an event with no id still cost an event row each, for eight days.**
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
