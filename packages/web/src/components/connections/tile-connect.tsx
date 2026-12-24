@@ -9,7 +9,10 @@ import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { warnOtherAccount } from "@/components/connections/other-account-notice";
+import {
+  dropOtherAccountNotice,
+  warnOtherAccount,
+} from "@/components/connections/other-account-notice";
 import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
 import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
 import { hostOfAddress } from "@/lib/service-address";
@@ -172,6 +175,7 @@ export function TileConnect({
       void warnOtherAccount(insteadOf, connectionId);
       return;
     }
+    if (connectionId) dropOtherAccountNotice(connectionId);
     // One toast per service, though a re-attached tile and a follower both
     // hear the same setup finish.
     toast.success(t("connections.connectedTo", { name: latestName.current }), {

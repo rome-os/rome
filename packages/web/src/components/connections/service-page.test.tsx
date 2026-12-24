@@ -7,7 +7,12 @@ import type { Account, ApiConnection, GithubAppInstallAccount } from "@/lib/conn
 import { connectionOf, named, renderService } from "@/test/service-page";
 
 rs.mock("sonner", () => ({
-  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn(), warning: rs.fn() }),
+  toast: Object.assign(rs.fn(), {
+    success: rs.fn(),
+    error: rs.fn(),
+    dismiss: rs.fn(),
+    warning: rs.fn(),
+  }),
 }));
 
 let calls: string[] = [];

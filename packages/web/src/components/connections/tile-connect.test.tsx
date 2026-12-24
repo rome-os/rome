@@ -10,7 +10,7 @@ import { TileConnect } from "@/components/connections/tile-connect";
 import type { SetupState } from "@/lib/setup-api";
 
 rs.mock("sonner", () => ({
-  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
+  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn(), dismiss: rs.fn() }),
 }));
 
 beforeAll(async () => {

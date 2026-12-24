@@ -149,6 +149,32 @@ describe("a service that asks for its key", () => {
     expect(onRefresh).toHaveBeenCalled();
   });
 
+  it("takes the notice away once the account is reconnected", async () => {
+    const dismissed = rs.spyOn(toast, "dismiss");
+    const warned = rs.spyOn(toast, "warning");
+    let grant: object = { connectionId: "conn-2", insteadOf: "conn-1" };
+    const broken = telegram({ state: "broken" });
+    stubFetch((url) => {
+      if (url === "/api/connections") return json({ kinds: kindsOf([broken]) });
+      if (!url.endsWith("/input")) return null;
+      return json({ accepted: true, state: { status: "done", grant } });
+    });
+    renderService("telegram", [broken]);
+    const reconnect = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+      await submitToken();
+    };
+
+    await reconnect();
+    await waitFor(() => expect(warned).toHaveBeenCalled());
+    expect(dismissed).not.toHaveBeenCalled();
+    grant = { connectionId: "conn-1" };
+    await reconnect();
+
+    const notice = (warned.mock.calls[0]?.[1] as { id: string }).id;
+    await waitFor(() => expect(dismissed).toHaveBeenCalledWith(notice));
+  });
+
   it("returns to Reconnect when the guardian cancels", async () => {
     stubFetch((url) =>
       isStart(url)
