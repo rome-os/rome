@@ -72,13 +72,13 @@ it("tells each new mail once, and renews the subscription when Microsoft asks fo
   const s = rome();
   const booted = await s.boot();
   await booted.start();
-  const id = await booted.connect();
+  await booted.connect();
   expect(s.asked()).toEqual([
     "POST microsoft.gateway.test/v1/watch",
     "POST graph.microsoft.com/v1.0/subscriptions",
   ]);
   const hook = { ...s.graph.hook!, header: HEADER };
-  expect(hook.url).toBe(`${RELAY}/outlook/${id}`);
+  expect(hook.url).toBe(`${RELAY}/outlook`);
   s.graph.mails.push("m1");
   expect(await booted.post({ mailboxId: BOX }, hook)).toBe(200);
   expect(await booted.post({ mailboxId: BOX }, hook)).toBe(200);
@@ -131,11 +131,11 @@ async function upgraded(keep: (s: ReturnType<typeof rome>, id: string) => void) 
     outlook && { connectionId: outlook.connectionId, subscription: newMailOf(outlook) },
   );
   await booted.start();
-  return { ...s, id };
+  return s;
 }
 const since = () => new Date(Date.now() - 60 * 60_000).toISOString();
 
-it("reads on after an upgrade with the subscription and secret it had, telling no mail twice", async () => {
+it("reads on after an upgrade with the subscription it had, telling no mail twice", async () => {
   const s = await upgraded(({ db }, connectionId) => {
     const value: OldMailWatch = {
       connectionId,
@@ -148,13 +148,13 @@ it("reads on after an upgrade with the subscription and secret it had, telling n
     db.insert(watchState).values({ kind: "microsoft", key: "mailbox", value }).run();
   });
   expect(s.ids()).toEqual(["while down"]);
-  expect(s.graph.hook).toEqual({ url: `${RELAY}/outlook/${s.id}`, secret: SECRET });
+  expect(s.graph.hook?.url).toBe(`${RELAY}/outlook`);
   expect(s.asked()).toEqual([
     "POST microsoft.gateway.test/v1/watch",
     "PATCH graph.microsoft.com/v1.0/subscriptions/sub-1",
     `GET graph.microsoft.com${DELTA}`,
   ]);
-  expect(s.db.select().from(watchState).all()).toEqual([]);
+  expect(s.db.select().from(watchState).all()).toMatchObject([{ kind: "rome_cloud" }]);
 });
 
 it("takes over what its Connector app kept", async () => {
@@ -172,7 +172,6 @@ it("takes over what its Connector app kept", async () => {
     );
   });
   expect(s.ids()).toEqual(["while down"]);
-  expect(s.graph.hook?.secret).toBe(SECRET);
   expect(s.asked()).toContain("PATCH graph.microsoft.com/v1.0/subscriptions/sub-1");
   expect(s.db.select().from(settings).all()).toEqual([]);
 });
@@ -185,5 +184,4 @@ it("starts from now when the Connector app kept no place", async () => {
       .run();
   });
   expect(s.ids()).toEqual([]);
-  expect(s.graph.hook?.secret).not.toBe(SECRET);
 });

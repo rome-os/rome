@@ -3,14 +3,19 @@
 // request, and each round, reads from where the last read stopped: a request lost or
 // sent twice does no harm. Contract: docs/architecture/mail-watch.md.
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Data, Effect, Result } from "effect";
 import { cloudBearer } from "../instance/instance-identity.js";
 import { createLogger } from "../logger.js";
 import { CredentialRejected } from "./errors.js";
 import { exchange, type NotSent } from "./http-call.js";
 import { headerOf } from "./mailbox.js";
-import type { PostedSyncState, PostingService, ReadWebhookRequest } from "./posted-events.js";
+import type {
+  CloudEndpoint,
+  PostedSyncState,
+  PostingService,
+  ReadWebhookRequest,
+} from "./posted-events.js";
 import { NoAnswer, type ServiceEventType } from "./service-adapter.js";
 
 const log = createLogger("mail-events");
@@ -55,7 +60,9 @@ export interface MailWatch<Place> {
 
 /** What is kept of a mailbox's events. */
 export interface MailKept<Place> {
-  /** What the gateway signs its requests with. */
+  /** What an older Rome had the gateway sign with, as what is still on its way is. It is kept
+   *  for good, and a new connection has Rome's one secret here: an older Rome, after a
+   *  downgrade, gives it to the gateway. */
   secret: string;
   /** Null while the mailbox is not announced. */
   watch: MailWatch<Place> | null;
@@ -118,16 +125,23 @@ export const notAnnounced = (company: string, status: number): MailRefused | NoA
 /** Whether the same call may soon work. */
 const passes = (status: number) => status === 429 || status >= 500;
 
-/** Reads what the gateway posts, signed in `signatureHeader`. */
+/** Reads what the gateway posts, signed in `signatureHeader`. It says in `mailboxField` which
+ *  mailbox changed. */
 export const mailReader =
-  <Place>(signatureHeader: string): ReadWebhookRequest<MailKept<Place>> =>
-  ({ headers, body }, known) => {
+  <Place>(
+    signatureHeader: string,
+    mailboxField: MailService<Place>["mailboxField"],
+  ): ReadWebhookRequest<MailKept<Place>> =>
+  ({ headers, body }, known, cloudSecret) => {
     const { secret, watch } = known.data;
     const bytes = body ?? new Uint8Array(0);
-    if (!watch || !signedWith(secret, bytes, headerOf(headers, signatureHeader))) return null;
-    const request: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const signature = headerOf(headers, signatureHeader);
+    if (!watch || ![cloudSecret, secret].some((each) => signedWith(each, bytes, signature)))
+      return null;
+    const request = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown> | null;
+    if (String(request?.[mailboxField]).toLowerCase() !== watch.mailbox) return null;
     // Microsoft wants the subscription renewed.
-    const renews = (request as { resubscribe?: unknown } | null)?.resubscribe === true;
+    const renews = request?.resubscribe === true;
     return {
       events: [],
       data: renews ? { secret, watch: { ...watch, renewBy: 0 } } : known.data,
@@ -195,8 +209,7 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
 
   /** Starts the announcements, or renews them. */
   const renew = Effect.fnUntraced(function* (
-    url: string,
-    secret: string,
+    { url, secret }: CloudEndpoint,
     before: MailWatch<Place> | null,
   ): Effect.fn.Return<MailWatch<Place>, MailRefused | MailFailed> {
     const { status, data } = yield* askGateway("POST", {
@@ -248,11 +261,9 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
   return {
     read: own.read,
 
-    sync: Effect.fnUntraced(function* ({ wanted, url, known }) {
-      const { secret, watch: before } = known?.data ?? {
-        secret: randomBytes(32).toString("hex"),
-        watch: null,
-      };
+    sync: Effect.fnUntraced(function* ({ wanted, cloud, known }) {
+      const { url } = cloud;
+      const { secret, watch: before } = known?.data ?? { secret: cloud.secret, watch: null };
       const nothing = { events: [], refused: [], syncBy: Date.now() + RENEW_MS };
       if (wanted.length === 0) {
         if (before) yield* stop(before.mailbox);
@@ -262,7 +273,7 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
       let watch = before;
       let renewed = true;
       if (!before || before.url !== url || before.renewBy <= Date.now()) {
-        const answer = yield* Effect.result(renew(url, secret, before));
+        const answer = yield* Effect.result(renew(cloud, before));
         if (Result.isSuccess(answer)) watch = answer.success;
         else {
           const why = answer.failure;

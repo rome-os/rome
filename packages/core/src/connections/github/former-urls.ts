@@ -40,6 +40,17 @@ export interface GithubFormerUrlsDeps {
 
 export type GithubFormerUrls = ReturnType<typeof githubFormerUrls>;
 
+type Receiver = Pick<GithubFormerUrls, "receive">;
+
+/** Takes what comes to `…/github`, with or without a path below it. An older Rome gave that URL
+ *  out too, so what it signed is taken as before, and `connections` are shown the rest. */
+export const githubReceiver = (former: Receiver, connections: Receiver): Receiver => ({
+  receive: async (request) => {
+    const answer = await former.receive(request);
+    return answer === "rejected" ? connections.receive(request) : answer;
+  },
+});
+
 /** Make it at boot: events are published in the async context it is made in. */
 export function githubFormerUrls({
   store,
@@ -72,7 +83,7 @@ export function githubFormerUrls({
       const secret = store.secret();
       const event = secret ? readDelivery(request, secret) : null;
       if (!event) {
-        log.warn("github delivery rejected", { reason: secret ? "not genuine" : "no secret" });
+        log.debug("github delivery rejected", { reason: secret ? "not genuine" : "no secret" });
         return "rejected";
       }
       if (event === "ping") return "taken";
