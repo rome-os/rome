@@ -16,9 +16,9 @@
 // probe keeps the credential, and only a definite signed-out answer is a
 // refusal.
 //
-// A setup that several accounts are allowed for keeps their browsers apart. The
-// first account signs in to Rome's own browser, each further one to a browser of
-// its own, and a reconnect to the browser its connection has.
+// The setup keeps the accounts' browsers apart. The first account signs in to
+// Rome's own browser, each further one to a browser of its own, and a reconnect
+// to the browser its connection has.
 //
 // The inbox poller mirrors history without delivering inbound agent turns.
 // Replies use the same browser session and the shared send to an account.
@@ -189,7 +189,6 @@ export function linkedinSessionScheme(browsers: LinkedInBrowsers): AuthScheme {
 export function makeLinkedInSetup(deps: {
   browsers: LinkedInBrowsers;
   grants: () => Promise<readonly HeldGrant[]>;
-  severalAccounts: boolean;
   clock?: Clock.Clock;
 }): SetupFn {
   const { browsers } = deps;
@@ -244,43 +243,47 @@ export function makeLinkedInSetup(deps: {
     });
 
     let browserId: string | null = null;
-    let identity: LinkedInWhoami;
-    if (deps.severalAccounts) {
-      const held = yield* grants;
-      const fixed = held.find(({ connectionId }) => connectionId === ctx.connectionId);
-      if (fixed) browserId = browserOf(fixed.material);
-      else if (held.length > 0) browserId = randomUUID();
-      // Runs after the browsers opened below have closed.
-      yield* Effect.addFinalizer(() =>
-        browsers
-          .removeUnused(browsersInUse)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.sync(() =>
-                log.warn("could not remove unused LinkedIn browsers", { error: error.message }),
-              ),
+    const held = yield* grants;
+    const fixed = held.find(({ connectionId }) => connectionId === ctx.connectionId);
+    if (fixed) browserId = browserOf(fixed.material);
+    else if (held.length > 0) browserId = randomUUID();
+    // Runs after the browsers opened below have closed.
+    yield* Effect.addFinalizer(() =>
+      browsers
+        .removeUnused(browsersInUse)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.sync(() =>
+              log.warn("could not remove unused LinkedIn browsers", { error: error.message }),
             ),
           ),
-      );
-      const browser = yield* browsers.inFront(browserId);
-      identity = yield* signIn(browser);
-      const expected = fixed && linkedinAccountIdOf(fixed.profile);
-      // One that LinkedIn does not name goes on, for the grant to refuse.
-      const isAnother =
-        identity.plainId !== undefined &&
-        (expected
-          ? identity.plainId !== expected
-          : held.some(({ profile }) => linkedinAccountIdOf(profile) === identity.plainId));
-      if (fixed && isAnother) {
-        const session = yield* browser.takeSignIn;
-        browserId = randomUUID();
-        const own = yield* browsers.inFront(browserId);
-        // Without it, the person signs in once more, in the new browser.
-        yield* Effect.ignore(own.giveSignIn(session));
-        identity = yield* signIn(own);
-      }
-    } else {
-      identity = yield* signIn(yield* browsers.inFront(null));
+        ),
+    );
+    // LinkedIn may leave the member id out. A connected account with the same
+    // public id is the same account.
+    const signInNamed = (browser: LinkedInBrowser) =>
+      Effect.map(signIn(browser), (found): LinkedInWhoami => {
+        const same =
+          found.publicId && held.find(({ profile }) => profile.publicId === found.publicId);
+        const plainId = found.plainId ?? (same && linkedinAccountIdOf(same.profile));
+        return plainId ? { ...found, plainId } : found;
+      });
+    const browser = yield* browsers.inFront(browserId);
+    let identity = yield* signInNamed(browser);
+    const expected = fixed && linkedinAccountIdOf(fixed.profile);
+    // One that LinkedIn does not name goes on, for the grant to refuse.
+    const isAnother =
+      identity.plainId !== undefined &&
+      (expected
+        ? identity.plainId !== expected
+        : held.some(({ profile }) => linkedinAccountIdOf(profile) === identity.plainId));
+    if (fixed && isAnother) {
+      const session = yield* browser.takeSignIn;
+      browserId = randomUUID();
+      const own = yield* browsers.inFront(browserId);
+      // Without it, the person signs in once more, in the new browser.
+      yield* Effect.ignore(own.giveSignIn(session));
+      identity = yield* signInNamed(own);
     }
 
     const profile = linkedinProfileFromIdentity(identity, new Date()) ?? undefined;
@@ -313,9 +316,6 @@ export interface LinkedInDescriptorDeps {
   grants: () => Promise<readonly HeldGrant[]>;
   /** Injectable browsers (tests). */
   browsers?: LinkedInBrowsers;
-  /** Lets the setup connect more than one account (tests, until
-   *  `severalAccounts` is set below). */
-  severalAccounts?: boolean;
   /** The clock its waits go by. Defaults to the system's. */
   clock?: Clock.Clock;
 }
@@ -327,7 +327,6 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   sessionScheme.setup = makeLinkedInSetup({
     browsers,
     grants: deps.grants,
-    severalAccounts: deps.severalAccounts ?? false,
     clock: deps.clock,
   });
 
@@ -338,6 +337,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     finishesOn: "web",
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
+    severalAccounts: true,
     grant: "session",
     // Today's behaviour, stated: chats wake on every message the platform
     // delivers, and only the session reset is the guardian's to set.
