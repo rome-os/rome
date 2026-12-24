@@ -110,7 +110,10 @@ struct PictureTile: View {
         Color.clear
             .aspectRatio(aspect, contentMode: .fit)
             .overlay {
-                if source == .rejected || failed {
+                if let media = source.media {
+                    // The set's caption names it.
+                    MediaTile(kind: media.kind, link: media.link)
+                } else if source == .rejected || failed {
                     ImageFailedTile(label: alt)
                         .onTapGesture { if source != .rejected { failed = false } }
                 } else if let image {

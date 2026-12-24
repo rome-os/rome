@@ -216,6 +216,36 @@ struct MediaItem: Identifiable {
     let cookie: HTTPCookie?
 }
 
+/// The audio session while the player is open: `.playback`, so a video or
+/// audio file opened on purpose sounds with the phone on silent, which the
+/// app's usual `.soloAmbient` mutes. Closing puts the session back as it was.
+/// Voice input or a voice conversation that holds the session keeps it.
+@MainActor
+final class PlaybackSession {
+    /// Whether voice input or a voice conversation runs now.
+    private let voiceRuns: @MainActor () -> Bool
+    private var before: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
+
+    init(voiceRuns: @escaping @MainActor () -> Bool = { MicrophoneSource.capturing || VoiceConversationRemote.shared.current != nil }) {
+        self.voiceRuns = voiceRuns
+    }
+
+    func take(_ session: AVAudioSession = .sharedInstance()) {
+        guard before == nil, !voiceRuns() else { return }
+        before = (session.category, session.mode, session.categoryOptions)
+        try? session.setCategory(.playback, mode: .moviePlayback)
+        try? session.setActive(true)
+    }
+
+    func release(_ session: AVAudioSession = .sharedInstance()) {
+        guard let before else { return }
+        self.before = nil
+        guard !voiceRuns() else { return }
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setCategory(before.category, mode: before.mode, options: before.options)
+    }
+}
+
 /// The system player over the whole screen, streaming `item`: AVKit asks the
 /// instance for the parts it plays and seeks to, so nothing is downloaded
 /// first. The cover holds a bare controller that presents the player the
@@ -260,6 +290,10 @@ private struct StreamPlayer: UIViewControllerRepresentable {
             player.onClose = onClose
             player.watch(AVPlayerItem(asset: AVURLAsset(url: item.url, options: options)))
             player.modalPresentationStyle = .fullScreen
+            // `.playback` would let it shrink into Picture in Picture, which
+            // closes the player here and stops it.
+            player.allowsPictureInPicturePlayback = false
+            player.session.take()
             present(player, animated: false) { player.player?.play() }
         }
     }
@@ -268,6 +302,7 @@ private struct StreamPlayer: UIViewControllerRepresentable {
     /// cannot be played (a refused request, a format it cannot read).
     final class ClosingPlayer: AVPlayerViewController {
         var onClose: ((Bool) -> Void)?
+        let session = PlaybackSession()
         private var failed = false
         private var status: NSKeyValueObservation?
 
@@ -288,6 +323,7 @@ private struct StreamPlayer: UIViewControllerRepresentable {
             guard isBeingDismissed else { return }
             status = nil
             player?.pause()
+            session.release()
             onClose?(failed)
             onClose = nil
         }
