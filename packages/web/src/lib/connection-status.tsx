@@ -6,7 +6,7 @@
 import { accountTitle as titleOf } from "@rome/api-types/connection-kinds";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { Account, Kind } from "@/lib/connections-api";
+import type { Account, BrokenReason, Kind } from "@/lib/connections-api";
 import { cn } from "@/lib/utils";
 
 type DotTone = "success" | "attention" | "muted";
@@ -24,17 +24,18 @@ export function accountTitle(kind: Kind, account: Account): string {
   return titleOf(account) ?? kind.name;
 }
 
+const BROKEN_WORDS: Record<BrokenReason, string> = {
+  "access-refused": "signInExpired",
+  "account-unknown": "accountUnknown",
+  "permission-missing": "permissionMissing",
+};
+
 /** Why an account needs the guardian, and nothing for one that works. */
 export function AttentionStatus({ account }: { account: Account }) {
   const { t } = useTranslation("settings");
   const { status, reconnect } = account;
   if (status.state === "working") return null;
-  const words =
-    status.state === "needs-setup"
-      ? "needsSetup"
-      : status.reason === "access-refused"
-        ? "signInExpired"
-        : "accountUnknown";
+  const words = status.state === "needs-setup" ? "needsSetup" : BROKEN_WORDS[status.reason];
   return (
     <span className="flex flex-col text-aux text-muted-foreground">
       <span className="flex items-center gap-2">

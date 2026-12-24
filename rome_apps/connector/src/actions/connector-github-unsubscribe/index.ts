@@ -28,7 +28,8 @@ const inputSchema = z
       .trim()
       .min(1)
       .optional()
-      .describe("The GitHub account, by its login. Needed once several are connected."),
+      .describe("The GitHub account, by its login. Needed once several are connected.")
+      .meta({ "x-account-of": { service: "github" } }),
   })
   .refine((v) => Boolean(v.repo) !== Boolean(v.org), {
     message: "Pass exactly one of `repo` or `org`.",

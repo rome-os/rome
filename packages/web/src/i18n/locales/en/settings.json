@@ -198,6 +198,7 @@
       "heading": "Accounts",
       "signInExpired": "Sign-in expired",
       "accountUnknown": "Rome can't tell which account this is",
+      "permissionMissing": "Some permissions weren't allowed",
       "needsSetup": "Needs setup",
       "search": "Search accounts",
       "searchWithServers": "Search accounts and servers"

@@ -44,7 +44,10 @@ export type BrokenReason =
   /** The platform stopped accepting the access. */
   | "access-refused"
   /** The access works, but Rome cannot tell which account it reaches. */
-  | "account-unknown";
+  | "account-unknown"
+  /** The access works, but lacks a permission that some of the kind's tools need,
+   *  as when the person left it out at the sign-in. The other tools still run. */
+  | "permission-missing";
 
 /** How a connection stands: working, needs setup, or broken. */
 export type ConnectionStatus =

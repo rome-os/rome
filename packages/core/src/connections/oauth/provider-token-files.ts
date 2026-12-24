@@ -1,6 +1,6 @@
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import type { SecretRecord } from "../types.js";
+import { chmod, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { CopiedAccount, ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import type { OAuthProvider } from "./oauth-providers.js";
 
@@ -31,7 +31,7 @@ let tempCounter = 0;
  */
 export function getProviderTokenFilePath(provider: OAuthProvider): string {
   // Both GitHub connections write GitHub's one file, the one `gh` and
-  // `git` read. Only one of them is connected at a time.
+  // `git` read. It holds the token of the account connected first.
   const file = provider === "github_app" ? "github" : provider;
   const override = process.env[`ROME_${file.toUpperCase()}_TOKEN_FILE`]?.trim();
   return override || `${DEFAULT_TOKEN_DIR}/${file}-oauth-token`;
@@ -112,6 +112,49 @@ export async function syncProviderTokenFile(
 /** Remove a provider's on-disk token file (disconnect). Missing file is fine. */
 export async function clearProviderTokenFile(provider: OAuthProvider): Promise<void> {
   await unlinkIfPresent(getProviderTokenFilePath(provider));
+}
+
+/** Holds the token of each GitHub account that is not the default, and nothing else. It is
+ *  there while Rome has such an account, working or not. The shell wrapper reads it too. */
+const otherGithubTokensDir = () => `${getProviderTokenFilePath("github")}.others`;
+
+/** The file of one of them there, or null for an account whose login is not known. */
+function otherGithubTokenName({ login }: ProfileRecord): string | null {
+  return typeof login === "string" && /^[\w-]+$/.test(login) ? login.toLowerCase() : null;
+}
+
+/** Makes the token files of the accounts that are not the default those of `accounts`. */
+export async function syncOtherGithubTokenFiles(accounts: readonly CopiedAccount[]): Promise<void> {
+  const files = new Map<string, string>();
+  for (const { material, profile } of accounts) {
+    const name = otherGithubTokenName(profile);
+    const contents = material && serializeProviderTokenFile("github", material);
+    if (name && contents) files.set(name, contents);
+  }
+  const dir = otherGithubTokensDir();
+  if (accounts.length === 0) return rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true, mode: 0o770 });
+  for (const [name, contents] of files) await writeFileAtomic(join(dir, name), contents);
+  const names = await readdir(dir);
+  for (const name of names) if (!files.has(name)) await unlinkIfPresent(join(dir, name));
+}
+
+/** How an agent uses each of `accounts` with `gh` and `git`. One account needs no words, and
+ *  one that does not work has no token. The command must not run when its file is gone:
+ *  with an empty GH_TOKEN it would act as the default account. */
+export function githubTokenUsage(
+  accounts: readonly { profile: ProfileRecord; works: boolean }[],
+): (string | null)[] {
+  if (accounts.length < 2) return accounts.map(() => null);
+  return accounts.map(({ profile, works }, index) => {
+    if (!works) return null;
+    if (index === 0) return "`gh` and `git` use it by default";
+    const name = otherGithubTokenName(profile);
+    return (
+      name &&
+      `run each \`gh\` and \`git\` as it by reading its token anew, for example: token=$(cat "${join(otherGithubTokensDir(), name)}") && GH_TOKEN=$token gh pr list`
+    );
+  });
 }
 
 /**

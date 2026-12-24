@@ -198,6 +198,7 @@
       "heading": "帳號",
       "signInExpired": "登入已過期",
       "accountUnknown": "Rome 無法確認這是哪個帳號",
+      "permissionMissing": "有權限沒有允許",
       "needsSetup": "需要設定",
       "search": "搜尋帳號",
       "searchWithServers": "搜尋帳號和伺服器"

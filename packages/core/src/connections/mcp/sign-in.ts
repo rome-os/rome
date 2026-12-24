@@ -60,7 +60,13 @@ class PageSignIn implements OAuthClientProvider {
   }
 
   get clientMetadata() {
-    return { client_name: "Rome", redirect_uris: [this.redirectUrl] };
+    return {
+      client_name: "Rome",
+      redirect_uris: [this.redirectUrl],
+      // The SDK asks for `offline_access`, without which some servers give no
+      // refresh token, only when `refresh_token` is named here.
+      grant_types: ["authorization_code", "refresh_token"],
+    };
   }
   state = () => this.#state;
   discoveryState = () => this.server;

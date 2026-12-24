@@ -489,18 +489,15 @@ describe("App chats", () => {
     expect(document.querySelector("[data-app-chat-group]")).toBeNull();
   });
 
-  it("show their app's glyph in the color of a topic chat's #", () => {
-    topic("plain");
+  it("show their app's own icon, not its glyph in one color", () => {
     topic("board", { appId: "design", pinnedAt: "2026-11-22T12:00:00.000Z" });
     mount();
     const row = (id: string) =>
       document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
-    const mark = row("board").querySelector("span[data-topic-app-icon]") as HTMLElement;
-    expect(mark.style.backgroundColor.toLowerCase()).toBe("currentcolor");
-    expect(mark.closest(".rome-sidebar-icon")?.className).toBe(
-      row("plain").querySelector(".rome-sidebar-icon")?.className,
-    );
-    expect(row("board").querySelector("img")).toBeNull();
+    const icon = row("board").querySelector("img[data-topic-app-icon]");
+    expect(icon?.getAttribute("src")).toBe("/api/apps/design/icon");
+    expect(icon?.className).not.toContain("grayscale");
+    expect(row("board").querySelector("span[data-topic-app-icon]")).toBeNull();
     expect(row("board").querySelector("[data-topic-pinned]")).toBeTruthy();
   });
 
