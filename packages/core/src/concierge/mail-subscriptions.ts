@@ -21,7 +21,9 @@ export class MailSubscriptions {
     this.handler = async (event) => {
       // A reconnect replaces the map so a late answer cannot pause the new account.
       const paused = this.pausedUntil;
-      const mailbox = `${event.topic} ${String(event.data.emailAddress).trim().toLowerCase()}`;
+      const { emailAddress } = event.data;
+      const address = typeof emailAddress === "string" ? emailAddress.trim().toLowerCase() : "";
+      const mailbox = `${event.topic} ${address}`;
       if ((paused.get(mailbox) ?? 0) > Date.now()) return "not_yet";
       const answer = await handler(event);
       if (answer === "not_yet") paused.set(mailbox, Date.now() + 20_000);

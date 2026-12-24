@@ -316,6 +316,13 @@ describe("mail collection", () => {
       expect(s.home.read).toHaveBeenCalledTimes(1);
     });
 
+    it("does not take the one that is left for the other when it has that one's name", async () => {
+      const s = two("working", [WORK, "New name"]);
+      s.disconnect("google-2");
+      expect(await s.collect(s.of(WORK))).toBe("rejected");
+      expect(s.home.read).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["its own name", [ME, WORK]],
       ["the other's name", ["Mei", "Mei"]],
