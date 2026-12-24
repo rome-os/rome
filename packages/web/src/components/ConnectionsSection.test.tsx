@@ -922,13 +922,13 @@ describe("Services added by URL", () => {
 
       const home = row("Home");
       expect(home.getByText("Sign-in expired")).toBeTruthy();
-      expect(home.getByRole("button", { name: /^Change URL/ })).toBeTruthy();
+      expect(home.getByRole("button", { name: "Change URL of Home" })).toBeTruthy();
       fireEvent.click(home.getByRole("button", { name: "Disconnect Home" }));
       // The URL stays with the other account.
       const confirm = within(screen.getByRole("dialog", { name: "Disconnect Home?" }));
       expect(confirm.queryByText(/forgets its URL/)).toBeNull();
       fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
-      fireEvent.click(home.getByRole("button", { name: /^Reconnect/ }));
+      fireEvent.click(home.getByRole("button", { name: "Reconnect Home" }));
       await waitFor(() => expect(requests).toEqual(["/api/connections/conn-home/start"]));
     });
   });

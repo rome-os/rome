@@ -5,7 +5,7 @@ import { AccountActions, useDisconnect } from "@/components/connections/account-
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Button } from "@/components/ui/button";
-import { AttentionStatus, StatusIndicator } from "@/lib/connection-status";
+import { accountTitle, AttentionStatus, StatusIndicator } from "@/lib/connection-status";
 import type { Account, Kind } from "@/lib/connections-api";
 
 /** How many of the things a service does its page lists before Show all. */
@@ -13,10 +13,18 @@ const LISTED = 10;
 
 /** What connects an account of a service added by its address: the dialog names its
  *  host, and stays open while the service answers. */
-export const byAddress = ({ host }: Kind) =>
-  host === undefined
+export const byAddress = (kind: Kind, account?: Account) =>
+  kind.host === undefined
     ? null
-    : { host, mark: <LinkMark />, inDialog: true as const, cancelOnLeave: true };
+    : {
+        host: kind.host,
+        mark: <LinkMark />,
+        inDialog: true as const,
+        cancelOnLeave: true,
+        // The service cannot say who signs in, so the guardian has to know which
+        // of several accounts the sign-in is for.
+        ...(account && kind.accounts.length > 1 ? { name: accountTitle(kind, account) } : {}),
+      };
 
 /** The page of a service the guardian added by its address: what it lets the
  *  agent do, as the service says it, and its accounts. The one account of a service

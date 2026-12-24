@@ -384,7 +384,7 @@ function Reconnect({
         again
         prominent
         size="sm"
-        {...byAddress(kind)}
+        {...byAddress(kind, account)}
         resume={
           kind.kind === "shopify" ? undefined : runningSetup([connectionOf(account, connections)])
         }
@@ -411,7 +411,7 @@ function ChangeAddress({ kind, account, onRefresh, onFlash }: PageProps & { acco
       start={at.start}
       again
       moves
-      {...byAddress(kind)}
+      {...byAddress(kind, account)}
       onRefresh={onRefresh}
       onFlash={onFlash}
     />
