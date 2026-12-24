@@ -1594,6 +1594,24 @@ describe("two mailboxes of one service", () => {
     s.stop();
   });
 
+  it("starts a mailbox anew when several were followed before it", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const second: { current?: MailStatus } = { current: ready(HOME) };
+    const s = setup({ mailbox, second });
+    await s.following().follow({ source: "google", target: ME, preference: "Work." });
+    await s.following().follow({ source: "google", target: HOME, preference: "My landlord." });
+    second.current = undefined;
+    mailbox.current = ready("third@example.com");
+    await s.following().follow({ source: "google" });
+    expect(live(s)).toEqual([
+      [ME, "Work."],
+      [HOME, "My landlord."],
+      ["third@example.com", null],
+    ]);
+    expect(await s.core.followed("google", "third@example.com")).toBe(true);
+    s.stop();
+  });
+
   it("shows the follow of a broken mailbox there, also while its address is not known", async () => {
     const mailbox: { current: MailStatus } = { current: ready() };
     const s = setup({ mailbox, second: { current: ready(HOME) } });

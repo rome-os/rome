@@ -667,14 +667,14 @@ export function startServiceFollows(
       const alone = mailboxes.length === 1;
       const existing =
         own ??
-        // A service's only mailbox takes over the follow of the one before it.
-        (alone
-          ? (mine.find((f) => f.key === source.source) ??
-            // A mailbox followed beside another kept its address as its key.
-            mine[0])
-          : undefined);
+        // A service's only mailbox takes over the follow of the one before it. Of several, none
+        // tells which that was.
+        (alone && mine.length === 1 ? mine[0] : undefined);
       // Followed before another one took its place, it starts from what it had then.
-      const left = alone ? undefined : stored.follows[owner]?.[`${source.source}:${target}`];
+      const left =
+        existing || mine.length === 0
+          ? undefined
+          : stored.follows[owner]?.[`${source.source}:${target}`];
       const { ended: _, ...before } = left ?? {
         now: true,
         digest: true,
@@ -715,7 +715,7 @@ export function startServiceFollows(
             owner,
             key:
               own?.key ??
-              (alone || !mine.some((f) => f.key === source.source)
+              (existing || !mine.some((f) => f.key === source.source)
                 ? source.source
                 : `${source.source}:${target}`),
             setting: next,

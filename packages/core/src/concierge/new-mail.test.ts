@@ -55,6 +55,14 @@ describe("new mail of two mailboxes of one service", () => {
     expect(subscribed.size).toBe(1);
   });
 
+  it("refuses a name that two have, also when only asked whether it could", async () => {
+    const { newMail, subscribed, accounts } = setup();
+    for (const each of accounts) each.account = "Mei";
+    for (const dryRun of [true, false])
+      expect(await newMail.ensure(GMAIL!, { account: "Mei", dryRun })).toMatchObject({ ok: false });
+    expect(subscribed.size).toBe(0);
+  });
+
   it("goes on for one while the other needs reconnecting, which is named", async () => {
     const { newMail } = setup("needs_reconnect");
     expect(

@@ -147,7 +147,7 @@ export class NewMail {
   /**
    * Subscribes to the new mail of `account`, or with `dryRun` only says whether Rome has.
    * Without an account it is the service's only one. With several, a `dryRun` answers for
-   * all of them, and a subscription is refused.
+   * all of them, and a subscription is refused, as is a name that several have.
    */
   async ensure(
     { service, label }: Mailbox,
@@ -159,7 +159,7 @@ export class NewMail {
     const [connection] = meant;
     if (!connection)
       return { ok: false, error: `${service}_not_connected: ${label} is not connected.` };
-    if (!dryRun && meant.length > 1)
+    if (meant.length > 1 && !(dryRun && account === undefined))
       return {
         ok: false,
         error: `${label} has more than one account, so name the one it is about: ${meant.map((each) => each.account).join(", ")}.`,
