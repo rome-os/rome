@@ -467,7 +467,7 @@ describe("registry faults", () => {
 
   // Scenario 8 — epoch handle death + fresh talker
   describe("scenario 8: epoch handle death + fresh talker", () => {
-    it("a new grant ends the talker's epoch and reaches a NEW talker, which is heard", async () => {
+    it("a new grant ends the talker's epoch and reaches a NEW talker, and loses no message of either", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
@@ -484,7 +484,7 @@ describe("registry faults", () => {
       const oldTalker = fx.talkerFactory.instances.at(-1);
       if (!oldTalker) throw new Error("talker not built");
 
-      // A new grant → a NEW talker. What the old one still delivers is not heard.
+      // A new grant → a NEW talker. What the old one had read by then is still heard.
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
       const newTalker = fx.talkerFactory.instances.at(-1);
@@ -495,9 +495,9 @@ describe("registry faults", () => {
       );
       expect(newTalker.state.sends.map((s) => s.msg)).toEqual([{ text: "after reimport" }]);
       newTalker.state.deliver?.(makeInboundMessage({ id: "after-reimport" }));
-      oldTalker.state.deliver?.(makeInboundMessage({ id: "too-late" }));
+      oldTalker.state.deliver?.(makeInboundMessage({ id: "read-before" }));
       await flush();
-      expect(heard.map((message) => message.id)).toEqual(["after-reimport"]);
+      expect(heard.map((message) => message.id)).toEqual(["after-reimport", "read-before"]);
     });
   });
 

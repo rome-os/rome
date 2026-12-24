@@ -1473,10 +1473,11 @@ class ConnectionImpl implements Connection {
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is
-   *  accepted, which ends any backoff run; rejects when it was not. A message of
-   *  an epoch that ended is dropped. */
+   *  accepted, which ends any backoff run; rejects when it was not. A message
+   *  read before a new grant replaced its epoch still counts. One that comes
+   *  while the capability is locked is dropped. */
   private async accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
-    if (slot.epoch !== epoch) return;
+    if (!slot.epoch) return;
     try {
       await this.registry.received(this, msg);
     } catch (err) {
