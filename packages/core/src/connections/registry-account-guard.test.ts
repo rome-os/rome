@@ -117,6 +117,124 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
+  it.each([
+    ["names no Connection", () => undefined, {}],
+    ["names the Connection", (id: string) => id, {}],
+    ["asks for a new Connection", () => undefined, { newConnection: true }],
+  ] as const)("refuses a grant whose bot cannot be read once the kind has one: it %s", async (_, target, opts) => {
+    const { ledger, registry, close } = setupRegistry();
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
+        botId: "100",
+      });
+      const before = await ledger.grantOf(first.id);
+
+      await expect(
+        registry.giveGrant(SERVICE, target(first.id), "bot", credentialFor("t-9"), {}, opts),
+      ).rejects.toThrow(/could not tell which .* account signed in/);
+
+      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
+      await expect(ledger.grantOf(first.id)).resolves.toEqual(before);
+    } finally {
+      close();
+    }
+  });
+
+  it("adds no Connection for a bot that cannot be read while another is being disconnected", async () => {
+    const db = createTestDb();
+    let finish = () => {};
+    const revoked = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let revoking = () => {};
+    const started = new Promise<void>((resolve) => {
+      revoking = resolve;
+    });
+    const descriptor = botIdDescriptor();
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(db.db),
+    });
+    registry.register({
+      ...descriptor,
+      onDisconnect: () =>
+        Effect.promise(() => {
+          revoking();
+          return revoked;
+        }),
+    });
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
+        botId: "100",
+      });
+      const disconnected = registry.disconnect(first.id);
+      await started;
+
+      await expect(
+        registry.giveGrant(
+          SERVICE,
+          undefined,
+          "bot",
+          credentialFor("t-9"),
+          {},
+          {
+            newConnection: true,
+          },
+        ),
+      ).rejects.toThrow(/could not tell which .* account signed in/);
+
+      finish();
+      await disconnected;
+    } finally {
+      db.close();
+    }
+  });
+
+  it("changes no Connection for a sign-in to Rome whose bot cannot be read", async () => {
+    const { ledger, registry, close } = setupRegistry();
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
+        botId: "100",
+      });
+      const before = await ledger.grantOf(first.id);
+
+      const signedIn = await registry.giveGrant(
+        SERVICE,
+        undefined,
+        "bot",
+        credentialFor("t-9"),
+        {},
+        { signIn: true },
+      );
+
+      expect(signedIn.id).toBe(first.id);
+      await expect(ledger.grantOf(first.id)).resolves.toEqual(before);
+    } finally {
+      close();
+    }
+  });
+
+  it("reconnects a Connection whose bot was never known with one that cannot be read", async () => {
+    const { ledger, registry, close } = setupRegistry();
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {});
+      const fixed = await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-2"), {});
+      expect(fixed.id).toBe(first.id);
+      expect(JSON.stringify(await ledger.grantOf(first.id))).toContain('"token":"t-2"');
+    } finally {
+      close();
+    }
+  });
+
+  it("connects a first bot that cannot be read", async () => {
+    const { ledger, registry, close } = setupRegistry();
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {});
+      await expect(ledger.grantOf(first.id)).resolves.toMatchObject({ state: "authorized" });
+    } finally {
+      close();
+    }
+  });
+
   it("refuses a grant that addresses no Connection of a single-account kind and reaches another bot", async () => {
     const db = createTestDb();
     const registry = new ConnectionRegistry({
@@ -154,7 +272,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("replaces the grant whole, so a fix with no profile leaves none behind", async () => {
-    const { ledger, registry, close } = setupRegistry();
+    const { ledger, registry, close } = setupRegistry(undefined, false);
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });

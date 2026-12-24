@@ -75,7 +75,7 @@ const setupFn: SetupFn = (interact) =>
     interact.show({ title: "Almost there", body: ["Verifying…"], progress: true });
     return {
       credential: { material: { token }, expiresAt: "never" },
-      profile: { botUsername: "rome" },
+      profile: { botId: token, botUsername: "rome" },
       connectedBy: { id: "guardian-1" },
       summary: { title: "Connected", body: ["Your bot is live."] },
     };
