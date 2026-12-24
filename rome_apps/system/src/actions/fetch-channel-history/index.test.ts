@@ -311,7 +311,9 @@ describe("fetch_channel_history", () => {
 
       expect(result).toEqual({
         status: "error",
-        error: expect.stringContaining('Rome has several accounts on "whatsapp"'),
+        error: expect.stringMatching(
+          /several accounts on "whatsapp": "[^"]+" \(.+\), "[^"]+" \(.+\)\./,
+        ),
       });
       expect(query).not.toHaveBeenCalled();
     });

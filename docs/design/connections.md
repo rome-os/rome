@@ -64,7 +64,7 @@ The guardian's phones and computers are not connections. [Devices](../rome-node.
 | Service event | One thing that happened in a connected account, such as a new mail or a push to a repository. Its data is the service's own, with the account added: GitHub's is the body GitHub sent, and a mail's names the mail and holds none of its text. |
 | Event subscription | What one part of Rome asked to hear of: a service event in one account, and in one part of it where the service has parts. It is not a subscription of [Events](events.md), which keeps a place on a topic. |
 | Connection required | What a tool answers when the service it needs is not connected, needs reconnecting or lacks a permission: `connection_required` with the service's kind, its name, that state, and how to connect it (`connect_service`, `connector:connector_connect`, or `settings`, the guardian's step in Settings → Connections). It follows the tool's own error code, such as `gmail_not_connected`, and is the same for every service. |
-| Connections header | The `<connections>` block a Concierge or main-agent turn opens with: each service Rome holds a connection to, working or broken, with its account, and the connector's toolkits as last read. A thread reads it again only when it changes. |
+| Connections header | The `<connections>` block a Concierge or main-agent turn opens with: each service Rome holds a connection to, working or broken, with its account, and its channel where several accounts share a platform, and the connector's toolkits as last read. A thread reads it again only when it changes. |
 
 ## Constraints
 

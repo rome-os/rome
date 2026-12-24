@@ -1979,8 +1979,10 @@ async function main() {
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: () =>
-                  registryServices(connectionRegistry, (id) =>
-                    held.all().find(({ connectionId }) => connectionId === id),
+                  registryServices(
+                    connectionRegistry,
+                    (id) => held.all().find(({ connectionId }) => connectionId === id),
+                    (id) => channelRecords.byConnection(id),
                   ),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
