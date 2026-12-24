@@ -2361,6 +2361,7 @@ async function main() {
           db,
           githubAppInstall: readGithubAppInstall,
         }),
+      messaging,
       registry: connectionRegistry,
       setups: setupManager,
       // connectionKinds is made later in main, before any turn calls a tool.

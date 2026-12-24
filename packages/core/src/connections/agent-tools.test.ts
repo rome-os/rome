@@ -3,6 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { approvalOf, callTool, GUARDIAN_TURN } from "../apps/actions/agent-tool-contract.js";
 import type { ToolTurn } from "../apps/actions/agent-tool.js";
 import {
+  changeListening,
   type ConnectionToolDeps,
   disconnectService,
   type ListedConnection,
@@ -15,6 +16,7 @@ import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { makeCustodyGrant } from "./test-fixtures.js";
 import type { Connection } from "./types.js";
 import { createTestDb } from "../test/db.js";
+import { fakeRegistry, messagingOver } from "../test/fake-connections.js";
 
 const unlocked = { state: "unlocked" } as const;
 const unsupported = { state: "unsupported" } as const;
@@ -62,6 +64,7 @@ function operations(overrides: Partial<ConnectionToolDeps> = {}) {
   const deps: ConnectionToolDeps = {
     connections: async () => [slack, github],
     registry,
+    messaging: messagingOver(fakeRegistry([])),
     communities: async () => ({ communities: [], complete: true }),
     trust: {
       trust: async (id) => void trusted.add(id),
@@ -101,6 +104,7 @@ describe("reading the connections", () => {
         notConnected: [{ kind: "github", name: "GitHub" }],
         communities: [],
         communitiesComplete: true,
+        spacesComplete: true,
       },
     });
   });
@@ -373,5 +377,129 @@ describe("trusting a community from a chat", () => {
 
     expect(await ops.stop({ installationId: "inst-gone" })).toMatchObject({ status: "ok" });
     expect([...trusted]).toEqual([]);
+  });
+});
+
+describe("where Rome listens", () => {
+  /** Rome with a Discord account in the server Lab, a whole Slack workspace, and
+   *  a person's own account. */
+  function rome() {
+    const discordApp = { down: false };
+    const send = async () => ({ messageId: "sent" });
+    const messaging = messagingOver(
+      fakeRegistry([
+        {
+          id: "conn-discord",
+          connectionKind: "discord_app",
+          link: "own_account",
+          client: {
+            send,
+            spaces: {
+              list: async () => [
+                { id: "lab", name: "Lab" },
+                { id: "direct", name: "Direct messages" },
+              ],
+            },
+          },
+          works: () => !discordApp.down,
+        },
+        {
+          id: "conn-slack",
+          connectionKind: "slack",
+          link: "own_account",
+          client: { send },
+          works: () => false,
+        },
+        { id: "conn-mine", connectionKind: "telegram_user", link: "delegate", client: { send } },
+      ]),
+      (id) => ({ platform: id, id: `${id}-account` }),
+    );
+    const row = (id: string): ListedConnection => ({ ...slack, id });
+    const { deps } = operations({
+      connections: async () => [row("conn-discord"), row("conn-slack"), row("conn-mine")],
+      messaging,
+    });
+    return {
+      discordApp,
+      deps,
+      change: (connectionId: string, spaceId: string, listening: boolean) =>
+        callTool(changeListening, deps, { connectionId, spaceId, listening }),
+      read: async () => {
+        const result = await callTool(readConnections, deps, {});
+        const { connections, spacesComplete } = (
+          result as {
+            data: {
+              connections: Array<{ connectionId: string; spaces?: unknown }>;
+              spacesComplete: boolean;
+            };
+          }
+        ).data;
+        return {
+          spacesComplete,
+          ...Object.fromEntries(connections.map((c) => [c.connectionId, c.spaces])),
+        };
+      },
+    };
+  }
+  const lab = { spaceId: "lab", name: "Lab" };
+  const direct = { spaceId: "direct", name: "Direct messages", listening: true };
+  const workspace = { spaceId: "conn-slack-account", name: null };
+
+  it("reads each space with its connection, and none for a person's own account", async () => {
+    expect(await rome().read()).toEqual({
+      spacesComplete: true,
+      "conn-discord": [{ ...lab, listening: true }, direct],
+      "conn-slack": [{ ...workspace, listening: true }],
+      "conn-mine": undefined,
+    });
+  });
+
+  it("turns off the one space named, and on again, also while the sign-in is broken", async () => {
+    const { change, read } = rome();
+
+    expect(await change("conn-discord", "lab", false)).toEqual({
+      status: "ok",
+      data: { connectionId: "conn-discord", ...lab, listening: false },
+    });
+    expect(await change("conn-slack", "conn-slack-account", false)).toMatchObject({ status: "ok" });
+    expect(await read()).toMatchObject({
+      "conn-discord": [{ ...lab, listening: false }, direct],
+      "conn-slack": [{ ...workspace, listening: false }],
+    });
+
+    await change("conn-discord", "lab", true);
+    expect(await read()).toMatchObject({ "conn-discord": [{ ...lab, listening: true }, direct] });
+  });
+
+  it("refuses a space it does not list, and says when the list may lack it", async () => {
+    const { change, discordApp, read } = rome();
+
+    for (const [connectionId, spaceId] of [
+      ["conn-discord", "labs"],
+      ["conn-slack", "lab"],
+      ["conn-mine", "conn-mine-account"],
+    ]) {
+      const result = await change(connectionId, spaceId, false);
+      expect(result.status === "error" && result.error).toContain("system:read_connections");
+      expect(result.status === "error" && result.error).not.toContain("right now");
+    }
+    discordApp.down = true;
+    expect(await change("conn-discord", "lab", false)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("right now"),
+    });
+
+    discordApp.down = false;
+    expect(await read()).toMatchObject({ "conn-discord": [{ ...lab, listening: true }, direct] });
+  });
+
+  it("still reads the connections when listing the spaces fails", async () => {
+    const { deps } = rome();
+    const messaging = { ...deps.messaging, spaces: () => Effect.die(new Error("locked")) };
+
+    expect(await callTool(readConnections, { ...deps, messaging }, {})).toMatchObject({
+      status: "ok",
+      data: { connections: { length: 3 }, spacesComplete: false },
+    });
   });
 });
