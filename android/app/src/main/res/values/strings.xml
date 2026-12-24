@@ -847,4 +847,34 @@
     <string name="connect_connecting">Connecting…</string>
     <string name="connect_check_failed">Could not check the connection</string>
     <string name="connect_unavailable">Cannot be connected here</string>
+    <!-- This phone's own connections (node/) -->
+    <string name="this_phone">This phone</string>
+    <string name="this_tablet">This tablet</string>
+    <string name="this_phone_flow">This phone, then your Rome, then your AI model</string>
+    <string name="this_tablet_flow">This tablet, then your Rome, then your AI model</string>
+    <string name="live_only_flow">Read only when you ask</string>
+    <string name="device_capability">Device</string>
+    <string name="device_capability_summary">Your Rome reads this phone\'s battery and network.</string>
+    <string name="device_example_charge">Charge before you leave</string>
+    <string name="device_example_charge_request">Remind me to charge before I leave.</string>
+    <string name="device_example_charge_reply" formatted="false">Your battery is at 18%. I\'ll remind you at 5:30, before your 6 pm train.</string>
+    <string name="device_example_hot">Check if it runs hot</string>
+    <string name="device_example_hot_request">Is my phone running hot?</string>
+    <string name="device_example_hot_reply">It\'s warm, not hot: it\'s charging on cellular, which heats it a little.</string>
+    <string name="connection_can_do">What your Rome can do</string>
+    <string name="node_online">Online</string>
+    <string name="node_offline">Offline</string>
+    <string name="node_replaced">Replaced</string>
+    <string name="node_removed">Removed from your account</string>
+    <string name="live_access">Live access</string>
+    <string name="recent_reads">Recent reads</string>
+    <string name="live_reads">Live reads</string>
+    <string name="live_reads_none">No live reads yet</string>
+    <string name="read_device_status">Battery and network</string>
+    <string name="read_done">Read</string>
+    <string name="read_interrupted">Interrupted</string>
+    <string name="read_invalid">Invalid request</string>
+    <string name="read_live_off">Live access is off</string>
+    <string name="read_failed">Something went wrong</string>
+    <string name="yesterday">Yesterday</string>
 </resources>

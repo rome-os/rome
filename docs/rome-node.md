@@ -1045,6 +1045,19 @@ Signing out, and a sign-in to Rome Cloud, empty the log, turn every switch off
 again and leave every connection not connected, Sync with Rome included, so
 nothing of one account carries over to the next. The Health data already on the Rome stays there until Delete uploaded data.
 
+## Android phone
+
+The Android app (`android/`) connects the phone the same way as the
+[iPhone](#iphone): the same sign-in, Gateway connection, limits, errors, Live access
+switches, audit log and report, with `platform: "android"`. Its settings say
+**This phone**, or **This tablet** on a tablet. It has one capability, Device.
+
+`device.status` answers with the iPhone's fields. Android differs in three values:
+
+- `batteryState` can also be `not_charging`: plugged in, but held at a charge limit.
+- `constrained` means that Data Saver holds back a metered network.
+- `thermalState` is left out before Android 10, which does not tell it.
+
 ## Binary frames
 
 Gateway also relays binary WebSocket messages. One binary message is one frame,

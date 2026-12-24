@@ -837,4 +837,34 @@
     <string name="connect_connecting">连接中…</string>
     <string name="connect_check_failed">无法检查连接状态</string>
     <string name="connect_unavailable">无法在此连接</string>
+    <!-- This phone's own connections (node/) -->
+    <string name="this_phone">这台手机</string>
+    <string name="this_tablet">这台平板</string>
+    <string name="this_phone_flow">这台手机，然后是你的 Rome，再到你的 AI 模型</string>
+    <string name="this_tablet_flow">这台平板，然后是你的 Rome，再到你的 AI 模型</string>
+    <string name="live_only_flow">仅在你提问时读取</string>
+    <string name="device_capability">设备</string>
+    <string name="device_capability_summary">你的 Rome 读取这台手机的电量和网络。</string>
+    <string name="device_example_charge">出门前提醒充电</string>
+    <string name="device_example_charge_request">出门前提醒我充电。</string>
+    <string name="device_example_charge_reply" formatted="false">电量还剩 18%。我会在 5:30 提醒你，赶在 6 点的火车之前。</string>
+    <string name="device_example_hot">看看手机是否过热</string>
+    <string name="device_example_hot_request">我的手机是不是太热了？</string>
+    <string name="device_example_hot_reply">有点温，不算烫：它在充电，又在用蜂窝网络，所以会热一些。</string>
+    <string name="connection_can_do">你的 Rome 能做什么</string>
+    <string name="node_online">在线</string>
+    <string name="node_offline">离线</string>
+    <string name="node_replaced">已被替换</string>
+    <string name="node_removed">已从账号移除</string>
+    <string name="live_access">实时访问</string>
+    <string name="recent_reads">最近读取</string>
+    <string name="live_reads">实时读取</string>
+    <string name="live_reads_none">还没有实时读取</string>
+    <string name="read_device_status">电池和网络</string>
+    <string name="read_done">已读取</string>
+    <string name="read_interrupted">已中断</string>
+    <string name="read_invalid">请求无效</string>
+    <string name="read_live_off">实时访问已关闭</string>
+    <string name="read_failed">出了点问题</string>
+    <string name="yesterday">昨天</string>
 </resources>
