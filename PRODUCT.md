@@ -4,8 +4,6 @@
 
 Who Rome is for, what we find good in a product, and how to design a change to it. Read this before you add, change or remove something that a person sees or does.
 
-Rome's product gets worse in one way more than any other: each request adds a thing. One change adds a setting, the next a special case for one service. Each change looks reasonable alone, and together they make Rome harder to learn. This file asks you to work as the designer of the product, not as the hands that carry out a request.
-
 ## Platform
 
 web
@@ -84,19 +82,16 @@ A name is a promise of behavior. "Follow" promises "I will see what they post". 
 
 ## How to design a change
 
-A request, the code as it is, and what another person or agent tells you are evidence. None of them is the design. The request names one way to solve a problem, the code shows what someone built once, and neither shows that it is right.
+A request, the code as it is, and what others tell you are evidence. None of them is the design. You are the designer.
 
-1. **Name the problem behind the request.** Write who has it, what they want to get done, and how they manage today. If you cannot, find out or ask before you design.
-2. **Find what Rome already has for that purpose.** Two features that look different often serve one purpose, and the request may be a third.
-3. **Try these moves in order, and take the first that solves the problem.**
-   1. *Remove.* Take something out so that the problem cannot occur. A setting for an ability that is gone goes with it.
-   2. *Merge.* Make two things with one purpose into one.
-   3. *Extend.* Widen a concept that exists so that it covers the new case without an exception.
-   4. *Add.* Introduce a new thing, and say why the three moves before it fail.
-4. **Say the result as the user would.** It fits one sentence without "except" or "unless", in words they already use.
-5. **Propose the better design when it is not what was asked.** When it is larger than the request, do not build it and do not hide it. Describe it in two sentences beside the request, and let the person who asked choose.
+1. **Start from the job, not from the request.** Apply the three tests before you look at how Rome does it today.
+2. **Subtract before you add.** Try these in order, and take the first that does the job: remove a thing, merge two things, extend a concept that exists, add a new thing.
+3. **Be the designer, not an order-taker.** Before you build what was asked, look for a design that is simpler and fits these principles better. A senior engineer does this analysis first, without being asked.
+   - If the request is right, build it.
+   - If you see a better design, recommend it, and make your case in a few sentences.
+   - Then the person who asked decides. Disagree and commit.
 
-In the PR, name the move you took and the simpler ones you ruled out.
+> **Example.** *Chat settings for a new messenger.* Five settings existed, and the quick move was to copy all five. Asked what job each one did, two remained: whether Rome replies here, and who can use it.
 
 **Do not change what people rely on without asking.** A better design for new people is not permission to change how Rome behaves for the people who use it today. Say in the PR what an existing person will notice. If someone loses something, the person who owns the product decides before the code ships.
 
