@@ -226,7 +226,10 @@ describe("AgentSession events loop", () => {
           async request(method, params) {
             if (method === "thread/start") return { thread: { id: "synthetic-thread" } };
             if (method === "thread/resume")
-              return { thread: { id: (params as { threadId: string }).threadId } };
+              return {
+                modelProvider: "openai",
+                thread: { id: (params as { threadId: string }).threadId },
+              };
             return {};
           },
         }),

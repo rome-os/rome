@@ -19,6 +19,7 @@ import {
   toThreadConfigurationOverrides,
   type DynamicToolCallParams,
   type DynamicToolCallResponse,
+  type ThreadForkParams,
   type ThreadHistoryMode,
   type ThreadResumeParams,
   type ThreadStartParams,
@@ -50,7 +51,6 @@ interface StoredThreadBinding {
   loginSettings?: () => Record<string, unknown>;
   handle: CodexThreadHandle;
   generation: number;
-  resumePromise: Promise<void> | null;
 }
 
 interface Connection {
@@ -67,7 +67,7 @@ export interface CodexAppServerConnection {
   close(): void;
 }
 
-/** Mutable because a cold resume can migrate the persisted history mode. */
+/** Read after preparation: a resume can change the history mode or move the chat to a fork. */
 export interface CodexThreadHandle {
   threadId: string;
   historyMode: ThreadHistoryMode | null;
@@ -254,19 +254,15 @@ export class CodexAppServerManager {
   ): Promise<CodexThreadHandle> {
     if (this.closed) throw new Error("codex app-server manager is closed");
     const connection = await this.ensureConnection();
+    if (resumeThreadId && this.bindings.has(resumeThreadId)) {
+      throw new Error(`codex thread is already bound: ${resumeThreadId}`);
+    }
     const method = resumeThreadId ? Method.threadResume : Method.threadStart;
     const startedAt = Date.now();
-    const result = await connection.client.request(
-      method,
-      resumeThreadId ? buildThreadResumeParams(resumeThreadId, config) : config,
-    );
-    const handle = threadFromResponse(result, method);
-    const threadId = handle.threadId;
-    if (resumeThreadId && threadId !== resumeThreadId) {
-      throw new Error(
-        `codex thread/resume returned unexpected thread id ${threadId} (wanted ${resumeThreadId})`,
-      );
-    }
+    const handle = resumeThreadId
+      ? await this.resumeOnLogin(connection, resumeThreadId, config)
+      : threadFromResponse(await connection.client.request(method, config), method);
+    const { threadId } = handle;
     if (this.bindings.has(threadId)) {
       throw new Error(`codex thread is already bound: ${threadId}`);
     }
@@ -276,7 +272,6 @@ export class CodexAppServerManager {
       ...(loginSettings ? { loginSettings } : {}),
       handle,
       generation: connection.generation,
-      resumePromise: null,
     });
     log.info("codex thread opened on shared app-server", {
       method,
@@ -287,18 +282,60 @@ export class CodexAppServerManager {
     return handle;
   }
 
-  /**
-   * `expectedLogin` refuses the request when the process that would serve it
-   * runs on another kind of login, so a queued turn cannot start on a process
-   * that replaced the one its caller resolved against.
-   */
+  /** Run in the session's turn lane before reading the id for turn/start. */
+  async prepareTurn(
+    handle: CodexThreadHandle,
+    expectedLogin?: CodexLoginChoice["kind"],
+  ): Promise<void> {
+    const { threadId } = handle;
+    const binding = this.bindings.get(threadId);
+    if (binding?.handle !== handle) throw new Error(`Unknown codex thread binding: ${threadId}`);
+    if (expectedLogin !== undefined && expectedLogin !== this.currentLogin.kind) {
+      throw new LoginChangedError();
+    }
+    const epoch = this.connectionEpoch;
+    try {
+      const connection = await this.ensureConnection();
+      if (binding.generation === connection.generation) return;
+      if (binding.loginSettings) {
+        binding.config = withLoginSettings(binding.config, binding.loginSettings());
+      }
+      const resumed = await this.resumeOnLogin(connection, threadId, binding.config);
+      if (connection !== this.connection || this.bindings.get(threadId) !== binding) {
+        throw new LoginChangedError();
+      }
+      if (resumed.threadId !== threadId) {
+        this.bindings.delete(threadId);
+        this.bindings.set(resumed.threadId, binding);
+      }
+      Object.assign(handle, resumed);
+      binding.generation = connection.generation;
+    } catch (error) {
+      if (epoch !== this.connectionEpoch) throw new LoginChangedError();
+      throw error;
+    }
+  }
+
   async requestForThread<T>(
     threadId: string,
     method: string,
     params: unknown,
     options: { expectedLogin?: CodexLoginChoice["kind"] } = {},
   ): Promise<T> {
-    const connection = await this.ensureThreadSubscribed(threadId);
+    const binding = this.bindings.get(threadId);
+    if (!binding) throw new Error(`Unknown codex thread binding: ${threadId}`);
+    let connection = this.connection;
+    if (!connection || binding.generation !== connection.generation) {
+      // A checkpoint fork or rollback names a specific thread, even after
+      // an exit. Neither prepares the thread for the next billable turn.
+      if (method !== Method.threadFork && method !== Method.threadRevert)
+        throw new LoginChangedError();
+      connection = await this.ensureConnection();
+      await connection.client.request(
+        Method.threadResume,
+        buildThreadResumeParams(threadId, binding.config),
+      );
+    }
     if (options.expectedLogin !== undefined && connection.loginKind !== options.expectedLogin) {
       throw new LoginChangedError();
     }
@@ -348,41 +385,46 @@ export class CodexAppServerManager {
     this.connectionPromise = null;
   }
 
-  private async ensureThreadSubscribed(threadId: string): Promise<Connection> {
-    const binding = this.bindings.get(threadId);
-    if (!binding) throw new Error(`Unknown codex thread binding: ${threadId}`);
-    const connection = await this.ensureConnection();
-    if (binding.generation === connection.generation) return connection;
-    if (!binding.resumePromise) {
-      binding.resumePromise = (async () => {
-        const startedAt = Date.now();
-        if (binding.loginSettings) {
-          binding.config = withLoginSettings(binding.config, binding.loginSettings());
-        }
-        const result = await connection.client.request(
-          Method.threadResume,
-          buildThreadResumeParams(threadId, binding.config),
-        );
-        const resumed = threadFromResponse(result, Method.threadResume);
-        const resumedThreadId = resumed.threadId;
-        if (resumedThreadId !== threadId) {
-          throw new Error(
-            `codex thread/resume returned unexpected thread id ${resumedThreadId} (wanted ${threadId})`,
-          );
-        }
-        binding.handle.historyMode = resumed.historyMode;
-        binding.generation = connection.generation;
-        log.info("codex thread resumed after shared app-server restart", {
-          threadId,
-          generation: connection.generation,
-          durationMs: Date.now() - startedAt,
-        });
-      })().finally(() => {
-        binding.resumePromise = null;
-      });
+  private async resumeOnLogin(
+    connection: Connection,
+    threadId: string,
+    config: ThreadStartParams,
+  ): Promise<CodexThreadHandle> {
+    const params = buildThreadResumeParams(threadId, config);
+    const result = await connection.client.request(Method.threadResume, params);
+    const resumed = threadFromResponse(result, Method.threadResume);
+    if (resumed.threadId !== threadId) {
+      throw new Error(
+        `codex thread/resume returned unexpected thread id ${resumed.threadId} (wanted ${threadId})`,
+      );
     }
-    await binding.resumePromise;
-    return connection;
+    const credits = connection.loginKind === "rome_credits";
+    const matches = (response: unknown) => {
+      const provider = (response as { modelProvider?: unknown }).modelProvider;
+      if (typeof provider !== "string" || !provider)
+        throw new Error("codex did not report a model provider");
+      return (provider === ROME_CREDITS_MODEL_PROVIDER_ID) === credits;
+    };
+    if (matches(result)) return resumed;
+
+    // Codex refuses to change provider on resume. A fork takes the process
+    // default, including a guardian's own configured provider.
+    const fork: ThreadForkParams = {
+      ...params,
+      ephemeral: false,
+      ...(credits ? { modelProvider: ROME_CREDITS_MODEL_PROVIDER_ID } : {}),
+    };
+    const copy = await connection.client.request(Method.threadFork, fork);
+    const handle = threadFromResponse(copy, Method.threadFork);
+    if (!matches(copy) || handle.threadId === threadId || this.bindings.has(handle.threadId)) {
+      throw new Error(`codex thread/fork did not move thread ${threadId} to the current login`);
+    }
+    try {
+      await connection.client.request(Method.threadUnsubscribe, { threadId });
+    } catch (error) {
+      log.warn("codex thread unsubscribe failed", { threadId, error: String(error) });
+    }
+    return handle;
   }
 
   private async ensureConnection(): Promise<Connection> {

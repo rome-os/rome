@@ -853,16 +853,12 @@ export class CodexAppServerProvider implements ModelProvider {
       emittedToolUseIds: new Set(),
       ...createImageTraceSessionState(),
     };
-    // Scoped to this session's thread dir (assigned on openThread below,
-    // before any turn runs) so concurrent sessions never pick up each other's
-    // generated images.
-    let threadId: string | null = null;
     // Whether the thread has anything to resume: Codex names a thread as it
     // opens, but keeps no rollout of it until a turn starts on it, and a
     // resume of it before then fails ("no rollout found").
     let threadWritten = params.thread.kind === "resume";
     const imageTracker: GeneratedImageTracker = await createGeneratedImageTracker({
-      getThreadId: () => threadId ?? undefined,
+      getThreadId: () => openedThread.threadId,
     });
     let closed = false;
     let closing = false;
@@ -893,10 +889,7 @@ export class CodexAppServerProvider implements ModelProvider {
       events: sink.iter(),
       // Named once it can be resumed, as the port says.
       get modelThreadId(): string | undefined {
-        if (!threadWritten) return undefined;
-        return (
-          threadId ?? (params.thread.kind === "resume" ? params.thread.modelThreadId : undefined)
-        );
+        return threadWritten ? openedThread.threadId : undefined;
       },
       get loginKind(): ModelLoginKind | undefined {
         return loginKind?.();
@@ -1056,8 +1049,7 @@ export class CodexAppServerProvider implements ModelProvider {
           const p = params2 as Partial<TurnPlanUpdatedNotification>;
           if (
             !activeTurn ||
-            !threadId ||
-            p.threadId !== threadId ||
+            p.threadId !== openedThread.threadId ||
             !activeTurn.turnId ||
             p.turnId !== activeTurn.turnId
           ) {
@@ -1275,7 +1267,6 @@ export class CodexAppServerProvider implements ModelProvider {
       // A login change restarts Codex, and the thread resumes on the new login.
       () => codexCompactionConfig(modelName, this.options.loginKind?.(), this.options.compaction),
     );
-    threadId = openedThread.threadId;
 
     const sourceRuntime: CodexTurnRuntime = {
       ownerSessionId,
@@ -1326,8 +1317,6 @@ export class CodexAppServerProvider implements ModelProvider {
         runtime.sink.push({ type: "error", error: contaminatedReason });
         return;
       }
-      const tid = threadId;
-      if (!tid) throw new Error("Codex session has no model thread id");
       // Inline any attached input images as data-URL items. Fails the turn
       // (never drops an image) so an edit/combine request can't silently run
       // against a subset of its inputs.
@@ -1370,7 +1359,6 @@ export class CodexAppServerProvider implements ModelProvider {
         nativeStatus: null,
         reasoningDeltaParts: new Map(),
       };
-      activeTurn = turn;
       const effort = normalizeEffort(
         inputs.at(-1)?.reasoningEffort ?? params.config.reasoningEffort,
       );
@@ -1382,6 +1370,8 @@ export class CodexAppServerProvider implements ModelProvider {
         // under the current login, and surfaces as a transient failure to retry.
         if (logins.size > 1) throw new LoginChangedError();
         const [expectedLogin] = logins;
+        await this.appServerManager.prepareTurn(openedThread, expectedLogin);
+        activeTurn = turn;
         // A borrowed fork's turn runs with the fork's own gate.
         const limited = runtime.builtinGate?.limited() === true;
         // Rome cannot check a call to another MCP server Codex mounts, and
@@ -1397,6 +1387,7 @@ export class CodexAppServerProvider implements ModelProvider {
           params.config.builtinTools,
           params.config.chatgptApps,
         );
+        const tid = openedThread.threadId;
         const started = (await this.appServerManager.requestForThread(
           tid,
           Method.turnStart,
@@ -1564,7 +1555,8 @@ export class CodexAppServerProvider implements ModelProvider {
       for (let attempt = 0; ; attempt++) {
         if (activeTurn !== turn || turn.completed) return "deferred";
         if (closed || closing) throw new Error("ModelSession is closed");
-        const response = this.appServerManager.requestForThread(threadId!, Method.turnSteer, {
+        const { threadId } = openedThread;
+        const response = this.appServerManager.requestForThread(threadId, Method.turnSteer, {
           threadId,
           expectedTurnId: turn.turnId,
           clientUserMessageId: input.inputId,
@@ -1612,7 +1604,8 @@ export class CodexAppServerProvider implements ModelProvider {
     };
 
     const interruptOwnerTurn = async (ownerSessionId: string, reason?: string): Promise<void> => {
-      if (closed || !threadId || !activeTurn?.turnId) return;
+      const { threadId } = openedThread;
+      if (closed || !activeTurn?.turnId) return;
       if (activeTurn.ownerSessionId !== ownerSessionId) return;
       log.info("codex app-server interrupt", { reason, ownerSessionId });
       try {
@@ -1627,7 +1620,7 @@ export class CodexAppServerProvider implements ModelProvider {
 
     const liveThread: LiveCodexThread = {
       // A branch finds its source by the thread's id, written or not.
-      modelThreadId: () => threadId ?? undefined,
+      modelThreadId: () => openedThread.threadId,
       branch: async (openParams, { at, lifetime }) => {
         if (closed || closing) throw new Error("Cannot branch a closed ModelSession");
         // A native thread/fork would copy the contaminated history into the
@@ -1674,7 +1667,9 @@ export class CodexAppServerProvider implements ModelProvider {
           return await createBorrowedExactForkSession({
             providerId: this.id,
             forkOwnerId,
-            sourceThreadId: source,
+            get sourceThreadId() {
+              return openedThread.threadId;
+            },
             openParams,
             runExclusive: async (work) => await turnCoordinator.run(work),
             runTurn: async (input, runtime) => await runOne([input], runtime),
@@ -1791,7 +1786,7 @@ export class CodexAppServerProvider implements ModelProvider {
       await turnCoordinator.waitForIdle();
       closed = true;
       this.liveThreads.delete(liveThread);
-      if (threadId) await this.appServerManager.unsubscribe(threadId);
+      await this.appServerManager.unsubscribe(openedThread.threadId);
       sink.end();
     };
 

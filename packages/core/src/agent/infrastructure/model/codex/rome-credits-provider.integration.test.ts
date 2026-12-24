@@ -1,9 +1,13 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
-import { CodexAppServerManager, type CodexThreadBinding } from "./app-server-manager.js";
+import {
+  CodexAppServerManager,
+  type CodexThreadHandle,
+  type CodexThreadBinding,
+} from "./app-server-manager.js";
 import { Method, type ThreadStartParams } from "./app-server-protocol.js";
 import { ROME_CREDITS_TOKEN_ENV } from "./rome-credits-provider.js";
 import { isRomeCreditsExhaustedError } from "./rome-credits-error.js";
@@ -24,29 +28,31 @@ async function filesContaining(dir: string, needle: string): Promise<string[]> {
   return found;
 }
 
-/**
- * Smoke the bundled Codex binary: after a login change, a resumed thread
- * follows the replacement process default.
- */
 describe("Rome credits provider on the bundled Codex app-server", () => {
-  it("routes a thread to the gateway after a login change", async () => {
+  it("bills credits, the configured provider, then credits again as the login changes", async () => {
     const home = await mkdtemp(join(tmpdir(), "rome-codex-credits-"));
     const authorizations: string[] = [];
     let exhaustCredits = false;
-    const gatewayTurnIds: unknown[] = [];
-    const gateway = createServer((request, response) => {
-      if (request.method !== "POST" || request.url !== "/_internal/rome-credits/v1/responses") {
+    const requestTurnIds: unknown[] = [];
+    const served: string[] = [];
+    const histories: string[] = [];
+    const gateway = createServer(async (request, response) => {
+      const credits = request.url === "/_internal/rome-credits/v1/responses";
+      if (request.method !== "POST" || (!credits && request.url !== "/own/v1/responses")) {
         response.writeHead(404).end();
         return;
       }
-      authorizations.push(request.headers.authorization ?? "");
+      served.push(credits ? "credits" : "own");
+      let bodyText = "";
+      for await (const chunk of request) bodyText += chunk;
+      histories.push(bodyText);
+      if (credits) authorizations.push(request.headers.authorization ?? "");
       const metadata = request.headers["x-codex-turn-metadata"];
-      gatewayTurnIds.push(
+      requestTurnIds.push(
         typeof metadata === "string"
           ? (JSON.parse(metadata) as { turn_id?: unknown }).turn_id
           : null,
       );
-      request.resume();
       if (exhaustCredits) {
         response.writeHead(402, { "content-type": "application/json" }).end(
           JSON.stringify({
@@ -62,16 +68,25 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
       const message = {
         type: "message",
         role: "assistant",
-        id: `msg-${authorizations.length}`,
+        id: `msg-${served.length}`,
         content: [{ type: "output_text", text: "ok" }],
       };
       const events = [
-        { type: "response.created", response: { id: `resp-${authorizations.length}` } },
+        { type: "response.created", response: { id: `resp-${served.length}` } },
+        {
+          type: "response.output_item.done",
+          item: {
+            type: "reasoning",
+            id: `rs-${served.length}`,
+            summary: [],
+            encrypted_content: `enc-${served.length}`,
+          },
+        },
         { type: "response.output_item.done", item: message },
         {
           type: "response.completed",
           response: {
-            id: `resp-${authorizations.length}`,
+            id: `resp-${served.length}`,
             usage: {
               input_tokens: 1,
               input_tokens_details: null,
@@ -90,6 +105,18 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
     await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
     const address = gateway.address();
     if (!address || typeof address === "string") throw new Error("mock gateway did not bind");
+
+    // A custom default stands in for the guardian's ChatGPT login.
+    await writeFile(
+      join(home, "config.toml"),
+      [
+        'model_provider = "own_test"',
+        "[model_providers.own_test]",
+        'name = "Own"',
+        `base_url = "http://127.0.0.1:${address.port}/own/v1"`,
+        'wire_api = "responses"',
+      ].join("\n"),
+    );
 
     const completions: Array<{ threadId: string; status: string }> = [];
     const turnErrors: unknown[] = [];
@@ -134,7 +161,9 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
       dynamicTools: null,
     };
     const startedTurnIds: unknown[] = [];
-    const runTurn = async (manager: CodexAppServerManager, threadId: string) => {
+    const runTurn = async (manager: CodexAppServerManager, handle: CodexThreadHandle) => {
+      await manager.prepareTurn(handle);
+      const { threadId } = handle;
       const completed = new Promise<void>((resolve) => waiters.push(resolve));
       const started = await manager.requestForThread<{ turn?: { id?: unknown } }>(
         threadId,
@@ -148,31 +177,54 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
       await completed;
     };
 
-    const manager = newManager();
+    let manager = newManager();
     try {
-      const { threadId } = await manager.openThread(config, binding);
-      await runTurn(manager, threadId);
+      const handle = await manager.openThread(config, binding);
+      const { threadId } = handle;
+      await runTurn(manager, handle);
 
       manager.useLogin({ kind: "subscription" });
+      await runTurn(manager, handle);
+      const own = handle.threadId;
+      await runTurn(manager, handle);
+      expect(served).toEqual(["credits", "own", "own"]);
+      expect(own).not.toBe(threadId);
+      expect(histories[1]).toContain("enc-1");
+
+      manager.close();
+      manager = newManager();
+      manager.useLogin({ kind: "subscription" });
+      const reopened = await manager.openThread(config, binding, own);
+      expect(reopened.threadId).toBe(own);
+      await runTurn(manager, reopened);
+
       manager.useLogin({ kind: "rome_credits", credentialId: "romeinst_test" });
-      await runTurn(manager, threadId);
+      await runTurn(manager, reopened);
+      const back = reopened.threadId;
+      expect(served).toEqual(["credits", "own", "own", "own", "credits"]);
+      expect(back).not.toBe(own);
+      expect(back).not.toBe(threadId);
+      expect(histories[4]).toContain("enc-4");
 
       // The real gateway response from #124 makes bundled Codex retain the
       // status and human message, but it drops the nested error.code.
       exhaustCredits = true;
-      await runTurn(manager, threadId);
+      await runTurn(manager, reopened);
 
       expect(completions).toEqual([
         { threadId, status: "completed" },
-        { threadId, status: "completed" },
-        { threadId, status: "failed" },
+        { threadId: own, status: "completed" },
+        { threadId: own, status: "completed" },
+        { threadId: own, status: "completed" },
+        { threadId: back, status: "completed" },
+        { threadId: back, status: "failed" },
       ]);
       expect(authorizations).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
       expect(isRomeCreditsExhaustedError(turnErrors[0])).toBe(true);
       // Rome reports the turn/start id on its usage event, and the gateway
       // records the header's turn_id. Rome Cloud joins credit charges on them.
       expect(startedTurnIds.every((id) => typeof id === "string")).toBe(true);
-      expect(gatewayTurnIds).toEqual(startedTurnIds);
+      expect(requestTurnIds).toEqual(startedTurnIds);
 
       // command/exec builds its env with the same shell environment policy
       // as the agent's shell tool, so it shows what an agent command sees.

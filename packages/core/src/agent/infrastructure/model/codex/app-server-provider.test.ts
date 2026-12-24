@@ -83,9 +83,11 @@ rs.mock("./app-server-client.js", () => ({
             },
           };
         }
-        if (method === "thread/resume" && !(result as { thread?: unknown } | undefined)?.thread) {
+        if (method === "thread/resume") {
           return {
             thread: { id: (params as { threadId: string }).threadId, historyMode: "paginated" },
+            modelProvider: "openai",
+            ...result,
           };
         }
         return result;
@@ -1857,6 +1859,54 @@ describe("CodexAppServerProvider", () => {
       error: "Codex stopped before the turn finished: Rome is shutting down",
     });
     await session.close();
+  });
+
+  it("starts and checkpoints the next turn on the same fork after sign-in", async () => {
+    rs.stubEnv("PANTHEON_BASE_ORIGIN", "https://rome.example");
+    const appServerManager = onRomeCredits();
+    requestMock.mockImplementation(async (method: string, params: unknown) => {
+      if (method === "thread/start") return { thread: { id: "source-thread" } };
+      if (method === "thread/resume") {
+        return { thread: { id: "source-thread" }, modelProvider: "rome_credits" };
+      }
+      if (method === "thread/fork") {
+        return { thread: { id: "thr-own", historyMode: "paginated" }, modelProvider: "openai" };
+      }
+      if (method === "turn/start") {
+        const { threadId } = params as { threadId: string };
+        const turn = { id: "turn-2" };
+        captured.onNotification?.("turn/started", { threadId, turn });
+        captured.onNotification?.("turn/completed", {
+          threadId,
+          turn: { ...turn, status: "completed" },
+        });
+        return { turn };
+      }
+      return {};
+    });
+    const provider = new CodexAppServerProvider({ appServerManager });
+    try {
+      const session = await provider.openSession(buildParams());
+      await completeSourceTurn(session);
+      appServerManager.useLogin({ kind: "subscription" });
+      const second = collectUntilTerminal(session);
+      await session.sendUserInput({ text: "on ChatGPT" });
+
+      expect((await second).at(-1)).toMatchObject({
+        type: "result",
+        position: { modelThreadId: "thr-own", checkpointId: "turn-2" },
+      });
+      expect(session.modelThreadId).toBe("thr-own");
+      expect(requestMock).toHaveBeenCalledWith(
+        "turn/start",
+        expect.objectContaining({ threadId: "thr-own" }),
+      );
+      await session.close();
+      expect(requestMock).toHaveBeenLastCalledWith("thread/unsubscribe", { threadId: "thr-own" });
+    } finally {
+      appServerManager.close();
+      rs.unstubAllEnvs();
+    }
   });
 
   it("names the login change when Codex restarts before turn/start returns", async () => {

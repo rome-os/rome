@@ -131,7 +131,9 @@ export async function createBorrowedExactForkSession(
     providerId: args.providerId,
     model: args.openParams.config.model,
     events: sink.iter(),
-    modelThreadId: args.sourceThreadId,
+    get modelThreadId() {
+      return args.sourceThreadId;
+    },
     get loginKind(): ModelLoginKind | undefined {
       return args.loginKind?.();
     },

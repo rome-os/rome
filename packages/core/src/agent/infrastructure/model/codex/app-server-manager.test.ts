@@ -6,6 +6,7 @@ import type { AppServerClientOptions } from "./app-server-client.js";
 import { SharedCodexAccountService } from "./account-service.js";
 import {
   CodexAppServerManager,
+  LoginChangedError,
   type CodexAppServerConnection,
   type CodexThreadBinding,
 } from "./app-server-manager.js";
@@ -62,6 +63,9 @@ class FakeConnection implements CodexAppServerConnection {
     if (method === "thread/resume") {
       return {
         thread: { id: (params as { threadId: string }).threadId, historyMode: "paginated" },
+        modelProvider: this.options.configArgs?.includes('model_provider="rome_credits"')
+          ? "rome_credits"
+          : "openai",
       };
     }
     if (method === "thread/unsubscribe") return { status: "unsubscribed" };
@@ -310,6 +314,7 @@ describe("CodexAppServerManager", () => {
       expect.objectContaining({ message: "codex app-server exited (signal SIGKILL)" }),
     );
 
+    await manager.prepareTurn(opened);
     await manager.requestForThread(threadId, "turn/start", { threadId, input: [] });
     expect(clients).toHaveLength(2);
     expect(clients[1].requests.map((request) => request.method)).toEqual([
@@ -471,15 +476,22 @@ describe("CodexAppServerManager Rome credits wiring", () => {
     const exited = rs.fn();
     manager.onExit(exited);
     try {
-      const { threadId } = await manager.openThread(config("rome_credits"), callbacks);
+      const handle = await manager.openThread(config("rome_credits"), callbacks);
 
+      await manager.prepareTurn(handle, "subscription");
+      const staleId = handle.threadId;
       manager.useLogin(ROME_CREDITS);
+      await expect(
+        manager.requestForThread(staleId, Method.turnStart, { threadId: staleId }),
+      ).rejects.toBeInstanceOf(LoginChangedError);
 
       expect(clients).toHaveLength(1);
       expect(clients[0].closed).toBe(1);
       expect(callbacks.exits).toEqual([expect.objectContaining({ message: LOGIN_RESTART })]);
       expect(exited).toHaveBeenCalledWith(expect.objectContaining({ message: LOGIN_RESTART }));
 
+      await manager.prepareTurn(handle);
+      const { threadId } = handle;
       await manager.requestForThread(threadId, Method.turnStart, { threadId });
 
       expect(clients).toHaveLength(2);
@@ -495,6 +507,52 @@ describe("CodexAppServerManager Rome credits wiring", () => {
     }
   });
 
+  it.each([
+    "openai",
+    "rome_credits",
+    undefined,
+  ])("checks the billing provider on a cold fork (%s)", async (modelProvider) => {
+    const { clients, manager } = capture();
+    try {
+      await manager.warmup();
+      const request = rs
+        .spyOn(clients[0], "request")
+        .mockResolvedValueOnce({ thread: { id: "old" }, modelProvider: "rome_credits" })
+        .mockResolvedValueOnce({ thread: { id: "new", historyMode: "paginated" }, modelProvider });
+      const opening = manager.openThread(config("chat"), binding("chat"), "old");
+      if (modelProvider === "openai") {
+        await expect(opening).resolves.toEqual({ threadId: "new", historyMode: "paginated" });
+        expect(request).toHaveBeenLastCalledWith(Method.threadUnsubscribe, { threadId: "old" });
+      } else {
+        await expect(opening).rejects.toThrow(/provider|current login/);
+      }
+    } finally {
+      manager.close();
+    }
+  });
+
+  it("rolls a borrowed turn back on the original thread before switching", async () => {
+    const { clients, manager } = capture();
+    try {
+      const handle = await manager.openThread(config("chat"), binding("chat"));
+      const { threadId } = handle;
+      manager.useLogin(ROME_CREDITS);
+      await manager.warmup();
+      const original = { thread: { id: threadId }, modelProvider: "openai" };
+      const request = rs.spyOn(clients[1], "request").mockResolvedValueOnce(original);
+      const params = { threadId, beforeTurnId: "borrowed" };
+      await manager.requestForThread(threadId, Method.threadRevert, params);
+      expect(request).toHaveBeenNthCalledWith(2, Method.threadRevert, params);
+      request
+        .mockResolvedValueOnce(original)
+        .mockResolvedValueOnce({ thread: { id: "copy" }, modelProvider: "rome_credits" });
+      await manager.prepareTurn(handle);
+      expect(handle.threadId).toBe("copy");
+    } finally {
+      manager.close();
+    }
+  });
+
   it("resumes a thread with the compaction its new login takes", async () => {
     const { clients, manager } = capture();
     let settings: Record<string, unknown> = {
@@ -502,7 +560,7 @@ describe("CodexAppServerManager Rome credits wiring", () => {
       model_context_window: 450_000,
     };
     try {
-      const { threadId } = await manager.openThread(
+      const handle = await manager.openThread(
         { ...config("compaction"), config: { model_reasoning_summary: "detailed", ...settings } },
         binding("compaction"),
         undefined,
@@ -511,6 +569,8 @@ describe("CodexAppServerManager Rome credits wiring", () => {
 
       settings = { model_auto_compact_token_limit: 250_000 };
       manager.useLogin(ROME_CREDITS);
+      await manager.prepareTurn(handle);
+      const { threadId } = handle;
       await manager.requestForThread(threadId, Method.turnStart, { threadId });
 
       const resume = clients[1].requests.find((r) => r.method === "thread/resume");

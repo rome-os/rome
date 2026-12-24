@@ -258,6 +258,8 @@ export interface ThreadResumeParams extends ThreadConfigurationOverrides {
 
 export interface ThreadForkParams extends ThreadConfigurationOverrides {
   threadId: string;
+  /** The provider the child runs on. Unset, it runs on the process default. */
+  modelProvider?: string | null;
   /** Include this provider turn as the fork's final inherited turn. */
   lastTurnId?: string | null;
   /** Exclude this provider turn and every later turn from the fork. */
