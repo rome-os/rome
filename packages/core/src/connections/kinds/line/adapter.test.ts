@@ -302,6 +302,7 @@ describe("LineAdapter.saveIncomingAttachments", () => {
         messageId: "m1",
         chatId: USER as ChatId,
         senderId: USER,
+        text: "",
         attachments: [{ type: "image" as const, url: "m1" }],
         timestamp: new Date(SENT_AT),
       };
