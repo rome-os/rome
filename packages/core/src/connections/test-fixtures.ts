@@ -634,7 +634,7 @@ export function makeCustodyRecorder(): CustodyRecorder {
     syncs,
     clears: 0,
     nextSyncError: null,
-    async sync(material, profile) {
+    async sync([{ material = {}, profile }]) {
       if (this.nextSyncError !== null) {
         const err = this.nextSyncError;
         this.nextSyncError = null;

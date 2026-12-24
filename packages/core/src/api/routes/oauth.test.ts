@@ -35,6 +35,8 @@ rs.mock("../../connections/oauth/rome-cloud-oauth.js", () => ({
   createRomeCloudOAuthStartUrl: rs.fn(() => ({ connectUrl: "", available: true })),
 }));
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile,
   clearProviderTokenFile: rs.fn(async (..._a: unknown[]) => {}),
 }));
@@ -57,6 +59,7 @@ rs.mock("../../access/auth.js", () => ({
 rs.mock("../../access/guardian-session.js", () => ({ resolveGuardianSession }));
 rs.mock("../../connections/oauth/oauth-providers.js", () => ({
   OAUTH_PROVIDERS: ["google", "github"],
+  GITHUB_PROVIDERS: new Set(["github"]),
   getEnabledOAuthProviders: () => ["github"],
   isEnabledOAuthProvider: () => true,
   OAUTH_PROVIDER_DESCRIPTORS: {

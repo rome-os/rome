@@ -1,7 +1,6 @@
 // The store under the connection state machine. Vocabulary:
 // docs/design/connections.md.
 
-import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import type { DrizzleTx, SqliteExec } from "../db/index.js";
 import type { Logger } from "../logger.js";
 import type { GrantAccount } from "./grant.js";
@@ -15,11 +14,9 @@ import type { ConnectionId, GrantCustody, SecretRecord } from "./types.js";
  * registry only decides what to save; each committed save brings the copies
  * in step with it, so they never run ahead of the database.
  *
- * A kind's copies follow what is saved for every kind that shares them (the
- * kind and the kinds it excludes): written from the one connection among them
- * whose grant is authorized with a credential kept inline, cleared when there
- * is none. A credential held outside the store leaves them as they are. A
- * failed copy is logged and never fails the save; the next save of the kind,
+ * A kind's copies follow what is saved for every kind that shares its custody:
+ * written from their connections, cleared when none of those has an authorized
+ * grant with a credential kept inline. A failed copy is logged and never fails the save; the next save of the kind,
  * or the next boot, brings it in step again.
  */
 export class ConnectionStore implements ConnectionsRepository {
@@ -28,11 +25,14 @@ export class ConnectionStore implements ConnectionsRepository {
    *  it commits. Transactions are synchronous, so it holds one at a time. */
   private touched = new Set<string>();
   private staged = new Map<ConnectionId, { kind: string; held: boolean } | null>();
-  /** Each connection seen: its kind, and whether it holds a grant. Only a
-   *  save or removal that gives or ends a held grant moves the copies. */
+  /** Each connection seen: its kind, and whether it holds a grant, working or
+   *  broken. Only a save or removal that gives, changes or ends one moves the
+   *  copies. */
   private readonly seen = new Map<ConnectionId, { kind: string; held: boolean }>();
-  /** One chain per set of shared copies, so two writes never interleave. */
-  private readonly chains = new Map<string, Promise<void>>();
+  /** One chain per custody, so two writes of its copies never interleave. */
+  private readonly chains = new Map<GrantCustody, Promise<void>>();
+  /** Custodies whose copies were removed and not written since. */
+  private readonly cleared = new Set<GrantCustody>();
 
   constructor(
     private readonly repository: ConnectionsRepository,
@@ -125,7 +125,8 @@ export class ConnectionStore implements ConnectionsRepository {
   /** Settles once every copy of `connectionKind` asked for so far is written
    *  or cleared. */
   async settledFor(connectionKind: string): Promise<void> {
-    await this.chains.get(sharingOf(connectionKind).join("+"));
+    const custody = this.custodyOf(connectionKind);
+    if (custody) await this.chains.get(custody);
   }
 
   private see(connection: StoredConnection): void {
@@ -154,61 +155,55 @@ export class ConnectionStore implements ConnectionsRepository {
     }
   }
 
-  private follow(kinds: Set<string>): Promise<void> {
-    const sharers = new Map<string, readonly string[]>();
-    for (const kind of kinds) {
-      const sharing = sharingOf(kind);
-      if (sharing.some((k) => this.custodyOf(k))) sharers.set(sharing.join("+"), sharing);
-    }
-    return Promise.all(
-      [...sharers].map(([key, sharing]) => {
-        const step = (this.chains.get(key) ?? Promise.resolve()).then(() =>
-          this.bringInStep(sharing),
+  private async follow(kinds: Set<string>): Promise<void> {
+    const custodies = new Set([...kinds].flatMap((kind) => this.custodyOf(kind) ?? []));
+    await Promise.all(
+      [...custodies].map((custody) => {
+        const step = (this.chains.get(custody) ?? Promise.resolve()).then(() =>
+          this.bringInStep(custody),
         );
-        this.chains.set(key, step);
+        this.chains.set(custody, step);
         return step;
       }),
-    ).then(() => {});
+    );
   }
 
-  /** Writes the copies the kinds in `sharing` share from what is kept, or
-   *  clears them. Copies that fail to be written are cleared, so they are
-   *  never left showing an older grant. The kinds that share copies clear the
-   *  same ones, so one clear does. */
-  private async bringInStep(sharing: readonly string[]): Promise<void> {
-    const clearing = sharing.map((kind) => this.custodyOf(kind)).find(Boolean);
+  /** Writes the custody's copies from what is kept, or clears them. Copies that
+   *  fail to be written are cleared, so they are never left showing an older
+   *  grant. */
+  private async bringInStep(custody: GrantCustody): Promise<void> {
     try {
-      const kept = (await this.repository.all()).filter((c) => sharing.includes(c.connectionKind));
-      const holder = kept.find((c) => c.grant.state === "authorized" && c.grant.credential);
-      const material = holder?.grant.credential?.material;
-      if (holder && material) {
-        await this.custodyOf(holder.connectionKind)?.sync(
-          material.record,
-          holder.grant.profile ?? {},
-        );
-        return;
+      const accounts = (await this.repository.all()).flatMap((connection) =>
+        this.custodyOf(connection.connectionKind) === custody && isHeld(connection)
+          ? {
+              material:
+                connection.grant.state === "authorized"
+                  ? connection.grant.credential?.material.record
+                  : undefined,
+              profile: connection.grant.profile ?? {},
+            }
+          : [],
+      );
+      if (accounts.some(({ material }) => material)) {
+        this.cleared.delete(custody);
+        await custody.sync(accounts);
+      } else if (!this.cleared.has(custody)) {
+        await custody.clear();
+        this.cleared.add(custody);
       }
-      await clearing?.clear();
     } catch (err) {
       this.log.warn("could not bring a credential's copies in step; clearing them", {
-        connectionKinds: sharing.join(", "),
         error: err instanceof Error ? err.message : String(err),
       });
-      await clearing?.clear().catch(() => {});
+      await custody.clear().catch(() => {});
     }
   }
 }
 
-/** The kinds whose copies `connectionKind` shares: itself and those it
- *  excludes. */
-function sharingOf(connectionKind: string): readonly string[] {
-  return [connectionKind, ...(KIND_EXCLUDES[connectionKind] ?? [])].sort();
-}
-
-/** Whether the copies may show `connection`: only a working grant's are
- *  written. */
+/** Whether `connection` holds a grant. A broken one has no copy, and still
+ *  decides which account comes first. */
 function isHeld(connection: StoredConnection): boolean {
-  return connection.grant.state === "authorized";
+  return connection.grant.state !== "unauthorized";
 }
 
 /** True when the copies read nothing that differs between `a` and `b`. */
