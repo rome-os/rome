@@ -1364,7 +1364,7 @@ function VoiceSection() {
   // Until the first check ends, retries included. A failed one shows the group,
   // whose first row says so, and stays while it is asked again.
   const checking = info.isPending && info.errorUpdateCount === 0;
-  if (checking ? remembered === 0 : info.data?.available === false) return null;
+  if (checking ? remembered === 0 : !info.isError && info.data?.available === false) return null;
 
   return (
     <SettingsGroup title={t("voice.title")}>

@@ -118,6 +118,9 @@ function UpgradeConfirmDialog({ versionCheck }: { versionCheck: VersionCheck }) 
   );
 }
 
+const BUILD_DATE = 1;
+const UPGRADE_NOTICE = 2;
+
 /** The version, update check, and upgrade as one settings row, for pages that
  * group it with other rows. */
 export function SystemVersionRow() {
@@ -144,6 +147,16 @@ export function SystemVersionRow() {
     0,
   );
   const unversioned = build ? build.version === null : lastUnversioned > 0 && !buildQuery.error;
+
+  // Which optional parts a versioned build showed: its date, and the upgrade notice.
+  const lastParts = useRememberedCount(
+    "system.build-parts",
+    build
+      ? (build.builtAt ? BUILD_DATE : 0) +
+          (build.version && build.upgradedSinceLastBoot ? UPGRADE_NOTICE : 0)
+      : undefined,
+    0,
+  );
 
   let status: ReactNode = null;
   if (restartingTo !== null) {
@@ -194,6 +207,10 @@ export function SystemVersionRow() {
         {t("system.upgradedNotice", { from: build.previousVersion, to: build.version })}
       </span>
     );
+  } else if (!build && lastParts & UPGRADE_NOTICE) {
+    status = (
+      <TextSkeleton>{t("system.upgradedNotice", { from: "0.0.0", to: "0.0.0" })}</TextSkeleton>
+    );
   }
 
   return (
@@ -210,6 +227,10 @@ export function SystemVersionRow() {
               (build.version ?? t("system.versionUnknown"))
             ) : unversioned ? (
               <TextSkeleton>{t("system.versionUnknown")}</TextSkeleton>
+            ) : lastParts & BUILD_DATE ? (
+              <TextSkeleton>
+                {`0.0.0 · ${t("system.builtAt", { builtAt: formatBuildDate(new Date().toISOString()) })}`}
+              </TextSkeleton>
             ) : (
               "…"
             )}

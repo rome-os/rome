@@ -1,19 +1,25 @@
 import { expect, type Page, test } from "@playwright/test";
 
-/** Pages whose loading placeholders stand in for the content at its own size. */
-const ROUTES = [
-  "/settings/general",
+/**
+ * Pages whose loading placeholders stand in for the content at its own size, each
+ * with words it shows only once loaded, so an error or an empty page cannot pass.
+ */
+const ROUTES: { route: string; loaded: string }[] = [
+  { route: "/settings/general", loaded: "Log out" },
   // No AI account, so Rome credits stand above the account cards.
-  "/settings/general?aiTools=none",
+  { route: "/settings/general?aiTools=none", loaded: "Rome credits" },
   // The usage read failed, which adds a line to the card.
-  "/settings/general?aiTools=usage-error",
-  "/settings/team",
-  "/settings/connections",
-  "/settings/devices",
-  "/settings/advanced",
-  "/apps",
-  "/routines",
-  "/memory",
+  { route: "/settings/general?aiTools=usage-error", loaded: "Usage is unavailable right now." },
+  // A provider was removed, so a notice stands above the cards.
+  { route: "/settings/general?aiTools=note", loaded: "is now the default" },
+  { route: "/settings/team", loaded: "partner@example.com" },
+  { route: "/settings/connections", loaded: "Company docs" },
+  { route: "/settings/devices", loaded: "MacBook Pro" },
+  // An upgraded release build, with its date and notice.
+  { route: "/settings/advanced", loaded: "Rome was upgraded from 1.3.2 to 1.4.0" },
+  { route: "/apps", loaded: "Fitness Tracker" },
+  { route: "/routines", loaded: "Morning brief" },
+  { route: "/memory", loaded: "IDENTITY.md" },
 ];
 
 /**
@@ -27,7 +33,7 @@ const NOTICEABLE = 0.01;
  * and adds up the shifts inside the page under test. The sidebar and the chat
  * behind the Settings dialog are not part of it.
  */
-async function openSlowly(page: Page, route: string): Promise<number> {
+async function openSlowly(page: Page, route: string, loaded: string): Promise<number> {
   await page.addInitScript(() => {
     localStorage.setItem("i18nextLng", "en");
     const state = window as unknown as { __shift: number; __pending: number; __served: number };
@@ -66,6 +72,14 @@ async function openSlowly(page: Page, route: string): Promise<number> {
     }).observe({ type: "layout-shift", buffered: true });
   });
   await page.goto(route);
+  // A placeholder can hold the same words, so it does not count.
+  await expect(
+    page
+      .locator("[role=dialog] [data-slot=page], main")
+      .getByText(loaded)
+      .and(page.locator(":not([data-slot=skeleton])"))
+      .first(),
+  ).toBeVisible({ timeout: 45_000 });
   // Quiet for a second after the first answers: a read can start another.
   let quietSince = Date.now();
   await expect
@@ -91,15 +105,15 @@ for (const { name, ...use } of [
 ]) {
   test.describe(name, () => {
     test.use(use);
-    for (const route of ROUTES) {
+    for (const { route, loaded } of ROUTES) {
       test(`${route} does not move while it loads`, async ({ context }) => {
         test.setTimeout(120_000);
         // The first visit tells this browser how long each list is.
         const first = await context.newPage();
-        await openSlowly(first, route);
+        await openSlowly(first, route, loaded);
         await first.close();
 
-        expect(await openSlowly(await context.newPage(), route)).toBeLessThan(NOTICEABLE);
+        expect(await openSlowly(await context.newPage(), route, loaded)).toBeLessThan(NOTICEABLE);
       });
     }
   });

@@ -667,6 +667,15 @@ export const settingsHandlers = [
     statusDevices.splice(index, 1);
     return new HttpResponse(null, { status: 204 });
   }),
+  http.get("/api/build-info", () =>
+    HttpResponse.json({
+      version: "1.4.0",
+      sha: "abc1234",
+      builtAt: fromNow(-2 * DAY),
+      upgradedSinceLastBoot: true,
+      previousVersion: "1.3.2",
+    }),
+  ),
   // Mock mode has no voice conversation socket either.
   http.get("/api/voice-conversation", () =>
     HttpResponse.json({ available: false } satisfies VoiceConversationInfo),

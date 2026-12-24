@@ -94,6 +94,14 @@ describe("SettingsPage Advanced voice group", () => {
     await waitFor(() => expect(screen.queryByText("Voice terms")).toBeNull());
   });
 
+  it("says the check failed even when an earlier answer was that voice is not offered", async () => {
+    renderAdvanced(() => Response.json({ error: "boom" }, { status: 503 }), {
+      retry: 0,
+      seed: { available: false, place: null },
+    });
+    expect(await screen.findByText("Failed to load voice input")).toBeTruthy();
+  });
+
   it("shows one steady alert, and stops asking, when the check keeps failing", async () => {
     const { asked } = renderAdvanced(() => Response.json({ error: "boom" }, { status: 500 }), {
       retry: 1,

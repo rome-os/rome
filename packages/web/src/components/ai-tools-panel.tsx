@@ -850,6 +850,28 @@ export function DefaultProviderControl({
     />
   );
 }
+/** The notice's place while the default is first read. */
+function DefaultProviderNoteSkeleton() {
+  const { t } = useTranslation("settings");
+  const providerName = useProviderName();
+  return (
+    <div
+      aria-hidden
+      className="flex items-center gap-2 rounded-8 border border-border bg-surface px-4 py-2"
+    >
+      <p className="min-w-0 flex-1 text-ui">
+        <TextSkeleton>
+          {t("aiTools.defaultProvider.removedNote", {
+            to: providerName("openai"),
+            from: providerName("anthropic"),
+          })}
+        </TextSkeleton>
+      </p>
+      <Skeleton className="size-[var(--control-h-sm)] shrink-0" />
+    </div>
+  );
+}
+
 /** "{to} is now the default, because {from} was removed." until the guardian dismisses it. */
 function DefaultProviderNote({ state }: { state: DefaultProviderState | null | undefined }) {
   const { t } = useTranslation("settings");
@@ -1319,10 +1341,21 @@ export function AiToolsPanel({
     0,
   );
 
+  const noteRows = useRememberedCount(
+    `${shapesKey}.note`,
+    defaultProvider ? Number(Boolean(defaultProvider.note)) : undefined,
+    0,
+  );
+
   const panel = (
     <PanelMeasure>
       <PanelSection>
-        {showHeader && <DefaultProviderNote state={defaultProvider} />}
+        {showHeader &&
+          (awaitsFirstRead(defaultProviderQuery) && noteRows > 0 ? (
+            <DefaultProviderNoteSkeleton />
+          ) : (
+            <DefaultProviderNote state={defaultProvider} />
+          ))}
         <div className="flex flex-col gap-3">
           {creditsPending && creditsRows > 0 && (
             <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
