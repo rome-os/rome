@@ -60,15 +60,17 @@ import UIKit
     }
 
     private static let window = CGSize(width: 390, height: 844)
-    private static func field(rows: CGFloat) -> CGRect { CGRect(x: 16, y: 752 - rows, width: 358, height: 50 + rows) }
+    private static func field(rows: CGFloat, text: CGFloat = 50) -> CGRect {
+        CGRect(x: 16, y: 802 - text - rows, width: 358, height: text + rows)
+    }
 
     /// The microphone, and points all over the message field, with an
-    /// attachment's row under its text and without.
+    /// attachment's row under its text and without, and with the largest text.
     private static var starts: [(CGPoint, HoldArc)] {
-        [CGFloat(0), 44].flatMap { rows -> [(CGPoint, HoldArc)] in
-            let field = field(rows: rows)
+        [(CGFloat(0), CGFloat(50)), (44, 50), (44, 86)].flatMap { rows, text -> [(CGPoint, HoldArc)] in
+            let field = field(rows: rows, text: text)
             var points = [CGPoint(x: field.maxX - 25, y: field.maxY - 25)]
-            for x in stride(from: field.minX + 45, through: field.maxX - 60, by: 40) {
+            for x in stride(from: field.minX + 10, through: field.maxX - 10, by: 26) {
                 for y in stride(from: field.minY + 4, through: field.maxY - rows - 4, by: 14) { points.append(CGPoint(x: x, y: y)) }
             }
             return points.map { ($0, HoldArc(field: field, window: window, safeBottom: 34, finger: $0)) }

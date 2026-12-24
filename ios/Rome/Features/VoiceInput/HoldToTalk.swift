@@ -90,7 +90,7 @@ struct HoldArc: Equatable {
 
     /// Once the finger has slid, what it is really on counts.
     func finger(at travel: CGSize) -> CGPoint {
-        let slid = Self.ramp(16, 44, hypot(travel.width, travel.height))
+        let slid = Self.ramp(20, 44, hypot(travel.width, travel.height))
         return CGPoint(x: start.x + travel.width, y: start.y + travel.height - raised * slid)
     }
 

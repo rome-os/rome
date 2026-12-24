@@ -121,9 +121,11 @@ struct Composer: View {
     /// Holding the field talks while it is empty and no keyboard is up, with
     /// or without attachments. Otherwise a long press there is the system's:
     /// paste, selection, moving the cursor. On an iPad it always is, for the
-    /// Pencil writes in an empty field and other apps drop text on it.
+    /// Pencil writes in an empty field and other apps drop text on it. A draft
+    /// still on its way would be sent with the words.
     private var fieldHolds: Bool {
-        showsVoiceInput && !voice.active && text.isEmpty && !focused && UIDevice.current.userInterfaceIdiom == .phone
+        showsVoiceInput && !voice.active && text.isEmpty && !focused && (attachments?.draftSettled ?? true)
+            && UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private var shapeAnimation: Animation? {
