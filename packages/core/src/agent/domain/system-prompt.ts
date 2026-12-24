@@ -110,8 +110,9 @@ export function buildPromptPrefix(
   // them itself. An agent of one app's visitors has no shell.
   if (!policy.appOnly) sections.push(COMMAND_LINE_TOOLS_SECTION);
 
-  // An agent that delegates its work reaches no app itself, and an agent of
-  // one app's visitors reaches only that app, which its chat names.
+  // An agent that delegates its work reads a short list of the apps in its
+  // turns instead (core/installed-apps.ts), and an agent of one app's
+  // visitors reaches only that app, which its chat names.
   const installedApps =
     options.setup || policy.delegatesWork || policy.appOnly
       ? null

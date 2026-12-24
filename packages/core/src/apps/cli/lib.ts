@@ -33,7 +33,7 @@ export type CliInstallSource =
 async function installViaDaemon(body: {
   source: CliInstallSource;
   enabled: boolean;
-}): Promise<{ appId: string }> {
+}): Promise<{ appId: string; warnings: string[] }> {
   const url = new URL("/api/apps", getInternalApiBaseUrl());
   let response: Response;
   try {
@@ -57,6 +57,7 @@ async function installViaDaemon(body: {
     appId?: string;
     phase?: string;
     error?: string;
+    warnings?: string[];
   } | null;
   if (result?.phase === "failed") {
     throw new Error(`install failed: ${result.error ?? "unknown error (phase=failed)"}`);
@@ -64,7 +65,7 @@ async function installViaDaemon(body: {
   if (typeof result?.appId !== "string") {
     throw new Error("install failed: daemon response is missing appId");
   }
-  return { appId: result.appId };
+  return { appId: result.appId, warnings: result.warnings ?? [] };
 }
 
 /**
@@ -77,10 +78,13 @@ export async function installLocal(
   mode: "source" | "bundle",
   path: string,
   enabled: boolean,
-): Promise<{ appId: string; sourcePath: string }> {
+): Promise<{ appId: string; sourcePath: string; warnings: string[] }> {
   const absPath = resolveFromInvokerCwd(path);
-  const { appId } = await installViaDaemon({ source: { mode, path: absPath }, enabled });
-  return { appId, sourcePath: absPath };
+  const { appId, warnings } = await installViaDaemon({
+    source: { mode, path: absPath },
+    enabled,
+  });
+  return { appId, sourcePath: absPath, warnings };
 }
 
 /**

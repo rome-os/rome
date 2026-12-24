@@ -2,6 +2,8 @@ formatVersion: 2
 id: __APP_ID__
 name: __APP_NAME__
 version: 0.1.0
+# For agents: what the app does and when to use it, at most 300 characters. How
+# to use it goes in the descriptions of its actions and skills.
 description: __APP_NAME__ — a workflow that composes actions in plain TypeScript control flow.
 # Shown on the app's social share card and as the preview text beside it.
 # One sentence, at most 80 characters (40 for CJK): lead with what the user

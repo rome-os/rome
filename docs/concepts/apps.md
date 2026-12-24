@@ -16,6 +16,14 @@ Apps are the extension system. An app bundles related [agents](agents.md), [acti
 - **[Action](actions.md) / [Skill](skills.md)** — these are artifacts an app owns, not apps themselves.
 - **[Listing](#app-store)** — the store identity of a published app. The app is the installed package.
 
+## What an app says about itself
+
+Each text about an app has one reader:
+
+- **`tagline`** in `app.yaml` is for people. It is the line on the app's share card.
+- **`description`** in `app.yaml` is for agents. It says only what the app does and when to use it, in at most 300 characters. The Concierge reads the [list of enabled apps](../architecture/concierge.md) with each description cut at that length. A longer one still installs, and an install from source answers with a warning for the author.
+- **The descriptions of its actions and skills** are for the agent that found the app and searches it. How to use the app goes there: which action comes first, what to send, what a task does.
+
 ## App ids
 
 An app id is the runtime identity declared by `app.yaml#id`. A local app may use an unscoped lowercase slug of at most 64 characters — letters, digits, and hyphens, starting with a letter. An app published under a scoped App Store listing uses the complete `@<handle>/<slug>` listing id as its app id. The lifecycle, the [lockfile](#lockfile), the dashboard, and artifact namespaces all key on this exact value.

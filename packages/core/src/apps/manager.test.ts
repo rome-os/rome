@@ -959,6 +959,23 @@ sideEffects: read-only
       expect(lockfile.apps.testapp.source).toEqual({ mode: "source", path: repo });
     });
 
+    it("tells the author about a long description, and installs the app all the same", async () => {
+      const repo = await makeSourceWorkspace(join(harness.profileRoot, "one-step-long"));
+      const source: SpecSource = { mode: "source", path: repo };
+      expect((await harness.appManager.install({ source })).warnings).toBeUndefined();
+
+      const manifestPath = join(repo, "app.yaml");
+      const manifest = await readFile(manifestPath, "utf-8");
+      await writeFile(
+        manifestPath,
+        manifest.replace(/^description:.*$/m, `description: ${"x".repeat(301)}`),
+        "utf-8",
+      );
+      const result = await harness.appManager.install({ source });
+      expect(result.state).toBe("installed");
+      expect(result.warnings).toEqual([expect.stringContaining("description is 301 characters")]);
+    });
+
     it("re-installing an unchanged source converges to the same installed hash", async () => {
       const repo = await makeSourceWorkspace(join(harness.profileRoot, "one-step-stable"));
       const source: SpecSource = { mode: "source", path: repo };

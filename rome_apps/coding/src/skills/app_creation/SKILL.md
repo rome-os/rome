@@ -62,7 +62,10 @@ mkdir -p "$REPO" && cd "$REPO"
 #    already list it: the workflow template has no web UI.
 pnpm add @rome-os/app-runtime@latest @rome-os/app-web-sdk@latest @rome-os/ui@latest
 
-# Also fill in app.yaml: `name`, `description` (written for agents), and
+# Also fill in app.yaml: `name`, `description` (written for agents: only what
+# the app does and when to use it, ≤ 300 chars, since an agent looking for an
+# app sees no more; how to use it goes in the action and skill descriptions,
+# which it reads once it found the app), and
 # `tagline` (written for people: one sentence, ≤ 80 chars / 40 CJK,
 # benefit-first, like an App Store subtitle). The tagline is the share card's
 # ONLY description — there is no fallback — so uncomment and fill it in, and

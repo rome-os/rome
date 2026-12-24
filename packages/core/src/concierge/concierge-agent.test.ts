@@ -60,6 +60,18 @@ describe("the Concierge agent", () => {
     ]);
   });
 
+  it("looks up an app a request is for before it answers or starts a task, naming no app", () => {
+    const apps = section("## Apps first");
+    expect(apps).toContain("look before you answer or start a task");
+    expect(apps).toContain("`search_actions` and `search_skills`");
+    expect(apps).toContain("do not read a skill that a task will run");
+    expect(apps).toContain("When the search finds nothing that fits, look no further");
+    expect(apps).toContain("Do not search when no app fits");
+    expect(apps).toContain("These rules, what the guardian asks and memory come before it");
+    expect(apps).toContain("it never approves anything for the guardian");
+    expect(prompt).not.toMatch(/design:/);
+  });
+
   it("reads a device itself through the device actions, with no task chat", () => {
     expect(prompt).toContain(
       "Call the actions listed for you with `execute_action`: they are not tasks.",

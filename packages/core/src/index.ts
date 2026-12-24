@@ -5,6 +5,7 @@ import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { joinHeaders, STICKY_HEADERS } from "./core/sticky-headers.js";
 import { readConnectionsHeader, registryServices } from "./core/connections-header.js";
+import { installedAppsBlock } from "./core/installed-apps.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
 import {
@@ -1977,12 +1978,9 @@ async function main() {
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
       turnHeaders: async ({ agentName, romeSessionId, steered, limited }) => {
+        const isConcierge = agentName === CONCIERGE_AGENT_ID || agentName === "concierge";
         const connections =
-          !steered &&
-          !limited &&
-          (agentName === CONCIERGE_AGENT_ID ||
-            agentName === "concierge" ||
-            isCoreMainAgentId(agentName))
+          !steered && !limited && (isConcierge || isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: () =>
                   registryServices(
@@ -2006,11 +2004,17 @@ async function main() {
                 },
               })
             : null;
+        // The Concierge's system prompt names no app: this list does. Every
+        // other core agent reads the apps in its system prompt.
+        const apps =
+          !steered && !limited && isConcierge
+            ? installedAppsBlock(appCatalog.listResolved())
+            : null;
         // A Concierge chat's every turn and its tasks' open with the chat's
         // memory, one Rome starts itself, such as a wake-up, included, and so
         // does what is steered into one.
         const memory = await concierge.memoryHeader(agentName, romeSessionId).catch(() => null);
-        return joinHeaders([connections, memory]);
+        return joinHeaders([connections, apps, memory]);
       },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({

@@ -5103,7 +5103,8 @@ describe("Webchat API", () => {
       });
       expect(sent.status).toBe(200);
       const prompt = turns.at(-1)?.prompt;
-      expect(prompt).toContain("Send no acknowledgement");
+      expect(prompt).toContain("First search the actions of its app with `search_actions`");
+      expect(prompt).toContain("Send no other acknowledgement");
       expect(prompt).toContain("`chat_start`");
       expect(prompt).toContain('`agent: "main"`, `skill: "coding:app_creation"`');
       // Concierge writes the brief itself, so it can add conversation context.
