@@ -3,33 +3,107 @@ import SwiftUI
 /// What letting go of a held microphone does with the words.
 enum ReleaseTarget: Equatable {
     case send, cancel, edit
+}
 
-    /// Where Cancel and Edit sit from the microphone's center, in points.
-    static let cancelSpot = CGPoint(x: -98, y: -78)
-    static let editSpot = CGPoint(x: 0, y: -94)
+/// Where the parts of a hold lie. The hold area is the bottom of the screen
+/// under a wide arc, and Cancel and Edit are the two halves of a ring around
+/// it. Both share one center, far below the screen. Points are from the middle
+/// of the hold area's bottom edge: right is positive x, up is negative y.
+struct HoldArc: Equatable {
+    /// The hold area's height in the middle, and how much lower it is at the sides.
+    static let height: CGFloat = 112
+    static let sag: CGFloat = 32
+    /// Between the hold area and the ring.
+    static let gap: CGFloat = 14
+    /// The ring's thickness, and the cut between Cancel and Edit.
+    static let band: CGFloat = 62
+    static let split: CGFloat = 20
+    /// How far inside the hold area a finger counts as starting, at least.
+    static let margin: CGFloat = 24
+    /// The message field's bottom edge above the hold area's, during a hold.
+    static let lift = height + gap + band + 16
 
-    var spot: CGPoint {
-        switch self {
-        case .send: .zero
-        case .cancel: Self.cancelSpot
-        case .edit: Self.editSpot
-        }
+    var width: CGFloat = 390
+    /// Where the finger went down, or `margin` inside the hold area when that is
+    /// higher, as it can be on the message field. The arc comes up under a finger
+    /// that means to talk, so only a slide may pick anything else.
+    var start = CGPoint(x: 110, y: -49)
+    /// How much higher than `start` the finger really went down.
+    private(set) var raised: CGFloat = 0
+    /// The message field's bottom edge above the hold area's, without a hold.
+    var rest: CGFloat = 42
+
+    init() {}
+
+    /// `field`, `window` and `finger` in window coordinates. The field sits
+    /// 8 pt above the safe area. When more than that is below it, that is the
+    /// keyboard, and the hold area ends on the keyboard's top edge.
+    init(field: CGRect, window: CGSize, safeBottom: CGFloat, finger: CGPoint) {
+        let below = window.height - field.maxY
+        rest = below > safeBottom + 48 ? 8 : max(0, below)
+        // The field is centered on a page that ends at the window's right edge.
+        width = max(field.width, 2 * (window.width - field.midX))
+        start = CGPoint(x: finger.x - field.midX, y: finger.y - field.maxY - rest)
+        raised = max(0, above(start) + Self.margin)
+        start.y += raised
+    }
+
+    /// How far the field moves up for a hold.
+    var room: CGFloat { max(0, Self.lift - rest) }
+
+    /// The hold area's radius.
+    var radius: CGFloat { (width * width / 4 + Self.sag * Self.sag) / (2 * Self.sag) }
+
+    /// How far `point` is above the hold area's edge; negative inside it.
+    func above(_ point: CGPoint) -> CGFloat {
+        let edge = Self.height - radius + max(0, radius * radius - point.x * point.x).squareRoot()
+        return -point.y - edge
+    }
+
+    /// How far right of the line between Cancel and Edit `point` is. The line
+    /// runs from where the finger went down to the middle of the ring, so a
+    /// short slide to the left is Cancel though the microphone is on the right.
+    /// On the ring itself it is the middle of the screen, so the half under the
+    /// finger always wins.
+    func rightOfLine(_ point: CGPoint) -> CGFloat {
+        let ring = -(Self.height + Self.gap + Self.band / 2)
+        let along = min(1, (start.y - point.y) / (start.y - ring))
+        let onRing = Self.ramp(4, Self.gap + 4, above(point))
+        return point.x - start.x * (1 - along) * (1 - onRing)
     }
 
     /// The target of a finger that has moved `travel` from where it went down.
-    /// It leaves Send past 52 pt, well short of the circles: up is Edit, up and
-    /// to the left is Cancel. It is back on Send within 36 pt, so a finger
-    /// resting on an edge does not flicker between two targets.
-    static func reached(by travel: CGSize, from current: ReleaseTarget) -> ReleaseTarget {
-        let slack: CGFloat = 8
-        let distance = max(-travel.height, -travel.width * 0.8)
-        guard distance > 44 + (current == .send ? slack : -slack) else { return .send }
-        return travel.width < -46 + (current == .cancel ? slack : -slack) ? .cancel : .edit
+    /// Each edge has some slack, so a finger resting on one does not flicker
+    /// between two targets.
+    func target(of travel: CGSize, from current: ReleaseTarget) -> ReleaseTarget {
+        let point = finger(at: travel)
+        guard above(point) >= (current == .send ? 2 : -6) else { return .send }
+        let slack: CGFloat = current == .cancel ? 8 : current == .edit ? -8 : 0
+        return rightOfLine(point) < slack ? .cancel : .edit
+    }
+
+    /// How far the finger has left the hold area, 0 to 1. It starts before the
+    /// edge, so Cancel or Edit brightens as the finger comes near.
+    func left(at travel: CGSize) -> CGFloat {
+        Self.ramp(-Self.margin, 16, above(finger(at: travel)))
+    }
+
+    /// Once the finger has slid, what it is really on counts.
+    func finger(at travel: CGSize) -> CGPoint {
+        let slid = Self.ramp(16, 44, hypot(travel.width, travel.height))
+        return CGPoint(x: start.x + travel.width, y: start.y + travel.height - raised * slid)
+    }
+
+    /// 0 at `from`, 1 at `to`, and an even S-curve between them.
+    static func ramp(_ from: CGFloat, _ to: CGFloat, _ value: CGFloat) -> CGFloat {
+        let part = min(1, max(0, (value - from) / (to - from)))
+        return part * part * (3 - 2 * part)
     }
 }
 
 /// One touch on the microphone, from the finger going down to it lifting: a
-/// tap, or a hold once it has stayed for `delay`.
+/// tap, or a hold once it has stayed for `delay`. A touch on the empty message
+/// field comes here only once it has stayed, so it is always a hold.
 @MainActor
 @Observable
 final class HoldPress {
@@ -62,15 +136,18 @@ final class HoldPress {
     /// Whether no touch is on, so the next movement is a new one.
     var isUp: Bool { phase == .up }
 
-    /// The finger went down. `hold` runs once it has stayed for the delay,
-    /// and answers whether a hold may start; without it, any length is a tap.
-    func begin(at time: Date = .now, hold: (() -> Bool)? = nil) {
+    /// The finger went down, on a hold laid out as `arc`. `hold` runs once it
+    /// has stayed for the delay, at once when it already has (`stayed`), and
+    /// answers whether a hold may start; without it, any length is a tap.
+    func begin(at time: Date = .now, arc: HoldArc = HoldArc(), stayed: Bool = false, hold: (() -> Bool)? = nil) {
         guard phase == .up else { return }
         phase = .down
-        downAt = time
-        motion.reset()
+        downAt = stayed ? .distantPast : time
+        motion.arc = arc
+        motion.travel = .zero
         self.hold = hold
         guard hold != nil else { return }
+        if stayed { return startHold() }
         timer = Task { [weak self, delay] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -82,13 +159,14 @@ final class HoldPress {
         guard phase == .down, let hold else { return }
         guard hold() else { return drop() }
         phase = .held
-        target = ReleaseTarget.reached(by: motion.travel, from: .send)
+        motion.rise()
+        target = motion.arc.target(of: motion.travel, from: .send)
     }
 
     func move(to travel: CGSize) {
         motion.travel = travel
         guard phase == .held, let target else { return }
-        let next = ReleaseTarget.reached(by: travel, from: target)
+        let next = motion.arc.target(of: travel, from: target)
         // Assigning redraws the field, even when nothing changed.
         if next != target { self.target = next }
     }
@@ -121,6 +199,7 @@ final class HoldPress {
         timer = nil
         hold = nil
         self.phase = phase
+        motion.fall()
         if target != nil { target = nil }
     }
 }
@@ -143,26 +222,30 @@ struct HoldHint {
     func learned() { defaults.set(Self.limit, forKey: Self.key) }
 }
 
-/// A value on its way to `target` like a weight on a spring. It keeps its
-/// speed when the target changes, so a change halfway never jumps.
+/// A value on its way to `target`, as if on a spring that never passes it. It
+/// keeps its speed when the target changes, so a change halfway never jumps.
 struct HoldSpring {
     var value: CGFloat = 0
     var target: CGFloat = 0
     private var velocity: CGFloat = 0
-    /// Seconds one swing takes, and how fast it dies down: 1 never passes the target.
+    /// About how many seconds it takes to get there.
     var response: CGFloat
-    var damping: CGFloat
 
-    init(response: CGFloat, damping: CGFloat) {
+    init(_ value: CGFloat = 0, response: CGFloat) {
+        self.value = value
+        target = value
         self.response = response
-        self.damping = damping
     }
 
+    /// Exact for any length of `seconds`, so a slow frame lands where many
+    /// quick ones would.
     mutating func step(_ seconds: CGFloat) {
-        let stiffness = pow(2 * .pi / response, 2)
-        let friction = 4 * .pi * damping / response
-        velocity += (stiffness * (target - value) - friction * velocity) * seconds
-        value += velocity * seconds
+        let rate = 2 * .pi / response
+        let offset = value - target
+        let push = velocity + rate * offset
+        let rest = exp(-rate * seconds)
+        value = target + (offset + push * seconds) * rest
+        velocity = (velocity - rate * push * seconds) * rest
     }
 
     mutating func jump() {
@@ -171,72 +254,96 @@ struct HoldSpring {
     }
 }
 
-/// The drop's movement during one hold. The view that draws it advances it
-/// each frame; the finger only sets `travel`, which redraws nothing by itself.
+/// The movement of a hold, from the arc coming up to it being gone again. The
+/// view that draws it advances it each frame; the finger only sets `travel`,
+/// which redraws nothing by itself. A hold that starts while the last one is
+/// still going down turns it around from where it is.
 @MainActor
+@Observable
 final class HoldMotion {
     struct Springs {
-        var size = HoldSpring(response: 0.34, damping: 0.8)
-        /// How far Edit and Cancel have come out of the microphone, 0 to 1.
-        var edit = HoldSpring(response: 0.44, damping: 0.8)
-        var cancel = HoldSpring(response: 0.5, damping: 0.8)
-        var headX = HoldSpring(response: 0.16, damping: 0.9)
-        var headY = HoldSpring(response: 0.16, damping: 0.9)
-        var tailX = HoldSpring(response: 0.4, damping: 0.9)
-        var tailY = HoldSpring(response: 0.4, damping: 0.9)
-        /// How far each target's color has spread over the drop, 0 to 1.
-        var cancelColor = HoldSpring(response: 0.2, damping: 1)
-        var editColor = HoldSpring(response: 0.2, damping: 1)
+        /// The hold area, then the ring, coming up from below the screen, 0 to 1.
+        var area = HoldSpring(response: 0.48)
+        var ring = HoldSpring(response: 0.56)
+        /// How far the finger has left the hold area, 0 to 1, and which half of
+        /// the ring it is nearer: 1 is Cancel, 0 is Edit.
+        var out = HoldSpring(response: 0.2)
+        var side = HoldSpring(0.5, response: 0.2)
+        /// The three lines that say what letting go does.
+        var send = HoldSpring(1, response: 0.24)
+        var cancel = HoldSpring(response: 0.24)
+        var edit = HoldSpring(response: 0.24)
 
         mutating func each(_ change: (inout HoldSpring) -> Void) {
-            for spring in [\Springs.size, \.edit, \.cancel, \.headX, \.headY, \.tailX, \.tailY, \.cancelColor, \.editColor] {
-                change(&self[keyPath: spring])
-            }
+            for spring in [\Springs.area, \.ring, \.out, \.side, \.send, \.cancel, \.edit] { change(&self[keyPath: spring]) }
         }
     }
 
+    /// Something of the hold is still on screen.
+    private(set) var shows = false
+    /// The field is up, or has not come down far yet. It keeps its height that
+    /// long: folding it as the finger lifts, it lost its height in one step.
+    private(set) var aloft = false
+    @ObservationIgnored var arc = HoldArc()
     /// How far the finger is from where it went down.
-    var travel: CGSize = .zero
-    private(set) var springs = Springs()
-    private var drawnAt: Date?
+    @ObservationIgnored var travel: CGSize = .zero
+    @ObservationIgnored private(set) var springs = Springs()
+    @ObservationIgnored private var held = false
+    @ObservationIgnored private var drawnAt: Date?
 
-    var head: CGPoint { CGPoint(x: springs.headX.value, y: springs.headY.value) }
-    var tail: CGPoint { CGPoint(x: springs.tailX.value, y: springs.tailY.value) }
+    /// How bright Cancel and Edit are, 0 to 1. They change with the finger, not
+    /// in one step as a target is picked.
+    var cancelGlow: CGFloat { springs.out.value * springs.side.value }
+    var editGlow: CGFloat { springs.out.value * (1 - springs.side.value) }
 
-    func reset() {
-        travel = .zero
-        springs = Springs()
-        drawnAt = nil
+    func rise() {
+        held = true
+        if !shows { shows = true }
+        if !aloft { aloft = true }
     }
 
-    /// Moves everything on to `now`. `still` (Reduce Motion) puts each thing
-    /// where it belongs at once and never stretches the drop.
-    func advance(to now: Date, target: ReleaseTarget, still: Bool) {
+    func fall() { held = false }
+
+    /// Moves everything on to `now`. With `still` (Reduce Motion) nothing
+    /// travels: the view fades the arc in and out in its place instead.
+    func advance(to now: Date, target: ReleaseTarget?, still: Bool) {
         // A stalled frame moves on by one short step instead of a leap.
         let elapsed = CGFloat(min(0.05, max(0, now.timeIntervalSince(drawnAt ?? now))))
         drawnAt = now
         aim(at: target, still: still)
-        if still { return springs.each { $0.jump() } }
-        // Short steps keep the stiffest spring stable at any frame rate.
-        let steps = max(1, Int((elapsed / 0.004).rounded(.up)))
-        for _ in 0..<steps { springs.each { $0.step(elapsed / CGFloat(steps)) } }
+        springs.each { $0.step(elapsed) }
+        if still {
+            for spring in [\Springs.out, \.side, \.send, \.cancel, \.edit] { springs[keyPath: spring].jump() }
+        }
+        guard !held else { return }
+        // Off the view update that draws this frame.
+        if aloft, springs.area.value < 0.5 { DispatchQueue.main.async { self.land() } }
+        if springs.area.value < 0.002, springs.ring.value < 0.002 { DispatchQueue.main.async { self.rest() } }
     }
 
-    private func aim(at target: ReleaseTarget, still: Bool) {
-        springs.size.target = 1
-        springs.edit.target = 1
-        springs.cancel.target = 1
-        springs.cancelColor.target = target == .cancel ? 1 : 0
-        springs.editColor.target = target == .edit ? 1 : 0
-        let free = target == .send
-        // Free, the head stays under the finger; on a target it is drawn to its circle.
-        let spot = free ? CGPoint(x: min(8, max(-60, travel.width)), y: min(8, max(-60, travel.height))) : target.spot
-        springs.headX.target = spot.x
-        springs.headY.target = spot.y
-        springs.headX.response = free ? 0.16 : 0.26
-        springs.headY.response = springs.headX.response
-        // The tail holds on to the microphone's place until a target is picked.
-        springs.tailX.target = free && !still ? 0 : spot.x
-        springs.tailY.target = free && !still ? 0 : spot.y
+    private func land() {
+        if aloft, !held { aloft = false }
+    }
+
+    private func rest() {
+        guard shows, !held else { return }
+        shows = false
+        springs = Springs()
+        drawnAt = nil
+    }
+
+    private func aim(at target: ReleaseTarget?, still: Bool) {
+        springs.area.target = held ? 1 : 0
+        springs.ring.target = held ? 1 : 0
+        springs.area.response = still ? 0.2 : held ? 0.48 : 0.42
+        springs.ring.response = still ? 0.2 : held ? 0.56 : 0.36
+        // Going down, the ring keeps the look it had as the finger lifted.
+        guard held, let target else { return }
+        let finger = arc.finger(at: travel)
+        springs.out.target = still ? (target == .send ? 0 : 1) : arc.left(at: travel)
+        springs.side.target = still ? (target == .edit ? 0 : 1) : HoldArc.ramp(24, -24, arc.rightOfLine(finger))
+        springs.send.target = target == .send ? 1 : 0
+        springs.cancel.target = target == .cancel ? 1 : 0
+        springs.edit.target = target == .edit ? 1 : 0
     }
 }

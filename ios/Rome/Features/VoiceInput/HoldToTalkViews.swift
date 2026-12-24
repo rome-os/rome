@@ -1,32 +1,5 @@
 import SwiftUI
 
-/// What letting go does now, at the panel's left. It fades from one line to
-/// the next in place.
-struct HoldStatus: View {
-    let target: ReleaseTarget
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            switch target {
-            case .send: line("Release to send", Palette.primaryText)
-            case .cancel: line("Release to cancel", Palette.destructive)
-            case .edit: line("Release to edit", Palette.fg)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: target)
-        .accessibilityIdentifier("hold-status")
-    }
-
-    private func line(_ text: LocalizedStringKey, _ color: Color) -> some View {
-        Text(text)
-            .romeFont(16, .semibold)
-            .foregroundStyle(color)
-            .lineLimit(2)
-            .minimumScaleFactor(0.7)
-            .transition(.opacity)
-    }
-}
-
 /// The line above the field that says how to hold, with its ×.
 struct HoldHintLine: View {
     let text: LocalizedStringKey
@@ -51,142 +24,234 @@ struct HoldHintLine: View {
     }
 }
 
-/// The held microphone as a drop of water: it follows the finger, stays joined
-/// to its place by a thinning neck, and lets go once it reaches Cancel or
-/// Edit. Colors never blend: the drop covers the gray circles, and a target's
-/// color spreads over it from its middle. Decoration only: `HoldStatus` says
-/// what letting go does.
-struct HoldDrop: View {
+/// Lies over the text of an empty message field and takes its touches while
+/// `holds`: a tap opens the keyboard, and a finger that stays talks. The text
+/// view's own recognizers never see them. Beside those, a long press on it
+/// starts late or not at all, and the keyboard or the edit menu may come up.
+struct HoldField: UIViewRepresentable {
+    let holds: Bool
+    let onTap: () -> Void
+    /// Gets the touch of a hold, from when it has stayed for `HoldPress.delay`.
+    /// One that lifts or moves away sooner is a tap or a swipe.
+    let onTouch: (VoiceInputTouch) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held))
+        hold.minimumPressDuration = Double(HoldPress.delay.components.attoseconds) / 1e18
+        view.addGestureRecognizer(hold)
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) {
+        context.coordinator.parent = self
+        view.holds = holds && context.environment.isEnabled
+    }
+
+    /// Asked only as a finger goes down, so a hold goes on though listening
+    /// makes the field one that starts none. With VoiceOver, touches stay the
+    /// text view's.
+    final class Surface: UIView {
+        var holds = false
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            holds && !UIAccessibility.isVoiceOverRunning && super.point(inside: point, with: event)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: HoldField
+        private var start = CGPoint.zero
+
+        init(parent: HoldField) { self.parent = parent }
+
+        @objc func tapped() { parent.onTap() }
+
+        @objc func held(_ hold: UILongPressGestureRecognizer) {
+            let point = hold.location(in: nil)
+            if hold.state == .began { start = point }
+            let travel = CGSize(width: point.x - start.x, height: point.y - start.y)
+            let finger = VoiceInputTouch.Finger(start: start, travel: travel, time: .now)
+            switch hold.state {
+            case .began, .changed: parent.onTouch(.at(finger))
+            case .ended: parent.onTouch(.lifted(finger))
+            default: parent.onTouch(.cancelled)
+            }
+        }
+    }
+}
+
+/// Room under the message field for the arc. It grows frame by frame, so the
+/// chat above moves with the field instead of jumping to the end.
+struct HoldLift: ViewModifier, Animatable {
+    var room: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { room }
+        set { room = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.padding(.bottom, room)
+    }
+}
+
+/// What the finger holds: the bottom of the screen under a wide arc, which says
+/// what letting go does, and around it Cancel and Edit, which grow and brighten
+/// as the finger comes near. Laid out by `HoldArc`, moved by `HoldMotion`.
+struct HoldArcView: View {
     let motion: HoldMotion
-    let target: ReleaseTarget
+    let target: ReleaseTarget?
 
-    static let size = CGSize(width: 224, height: 200)
-    /// The microphone's center from this view's right and bottom edges.
-    static let inset: CGFloat = 48
-    private static let headRadius: CGFloat = 32
-    private static let spotRadius: CGFloat = 22
+    /// The drawing's reach above the hold area's bottom edge, with room for
+    /// Cancel or Edit to grow, and below it, under the keyboard's round corners.
+    static let above = HoldArc.lift + 24
+    static let below: CGFloat = 60
+    /// How much thicker the picked half of the ring is.
+    private static let growth: CGFloat = 7
+    /// The angle of a circle's top.
+    private static let top = -Double.pi / 2
 
-    private enum Symbol: Hashable { case microphone, cancel, edit, cancelGray, editGray, cancelName, editName }
+    private enum Symbol: Hashable { case send, cancel, edit, cancelName, cancelPicked, editName, editPicked }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var status: LocalizedStringKey {
+        switch target {
+        case .cancel: "Release to cancel"
+        case .edit: "Release to edit"
+        case .send, nil: "Release to send"
+        }
+    }
 
     var body: some View {
         TimelineView(.animation) { timeline in
             Canvas { context, size in
                 motion.advance(to: timeline.date, target: target, still: reduceMotion)
-                context.translateBy(x: size.width - Self.inset, y: size.height - Self.inset)
-                draw(in: &context)
+                context.translateBy(x: size.width / 2, y: Self.above)
+                draw(in: context)
             } symbols: {
-                Image(systemName: "mic").romeFont(24, .medium).foregroundStyle(.white).tag(Symbol.microphone)
-                Image(systemName: "xmark").romeFont(20, .semibold).foregroundStyle(.white).tag(Symbol.cancel)
-                Image(systemName: "pencil").romeFont(22, .semibold).foregroundStyle(Palette.bg).tag(Symbol.edit)
-                Image(systemName: "xmark").romeFont(16, .medium).foregroundStyle(Palette.sub).tag(Symbol.cancelGray)
-                Image(systemName: "pencil").romeFont(18, .medium).foregroundStyle(Palette.sub).tag(Symbol.editGray)
-                Text("Cancel").romeFont(13).foregroundStyle(Palette.sub).tag(Symbol.cancelName)
-                Text("Edit").romeFont(13).foregroundStyle(Palette.sub).tag(Symbol.editName)
+                line("Release to send", Palette.fg).tag(Symbol.send)
+                line("Release to cancel", Palette.holdMuted).tag(Symbol.cancel)
+                line("Release to edit", Palette.holdMuted).tag(Symbol.edit)
+                line("Cancel", Palette.holdMuted).tag(Symbol.cancelName)
+                line("Cancel", Palette.holdCancel).tag(Symbol.cancelPicked)
+                line("Edit", Palette.holdMuted).tag(Symbol.editName)
+                line("Edit", Palette.fg).tag(Symbol.editPicked)
             }
         }
-        .frame(width: Self.size.width, height: Self.size.height)
-        // The circles do not grow with the text size, so what is in them stops early.
+        .frame(width: motion.arc.width, height: Self.above + Self.below)
+        // The arc does not grow with the text size, so what is in it stops early.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .accessibilityElement()
+        .accessibilityLabel(status)
+        .accessibilityIdentifier("hold-status")
     }
 
-    /// Draws around the microphone's center at the origin.
-    private func draw(in context: inout GraphicsContext) {
-        let scale = max(0, motion.springs.size.value)
-        let head = Disc(center: motion.head, radius: Self.headRadius * scale)
-        let far = Self.distance(motion.head, motion.tail)
-        let tail = Disc(center: motion.tail, radius: max(13, 25 - far * 0.13) * scale)
-        for (spot, out, icon, name) in [
-            (ReleaseTarget.editSpot, motion.springs.edit.value, Symbol.editGray, Symbol.editName),
-            (ReleaseTarget.cancelSpot, motion.springs.cancel.value, Symbol.cancelGray, Symbol.cancelName),
-        ] {
-            let circle = Disc(center: CGPoint(x: spot.x * out, y: spot.y * out), radius: Self.spotRadius * min(1.1, max(0, out)))
-            context.fill(circle.path, with: .color(Palette.holdSpot))
-            if let neck = Self.neck(head, circle, reach: 16, pull: 0.5) { context.fill(neck, with: .color(Palette.holdSpot)) }
-            // The drop is about to cover them: the icon and the name go first.
-            let near = Self.distance(head.center, circle.center)
-            stamp(icon, at: circle.center, opacity: (near - 42) / 16, in: context)
-            let below = CGPoint(x: circle.center.x, y: circle.center.y + 33)
-            stamp(name, at: below, opacity: min(out * 2 - 1, (Self.distance(head.center, below) - 45) / 13), in: context)
+    private func line(_ text: LocalizedStringKey, _ color: Color) -> some View {
+        Text(text).romeFont(17, .semibold).foregroundStyle(color).lineLimit(1)
+    }
+
+    /// Draws around the middle of the hold area's bottom edge at the origin.
+    private func draw(in context: GraphicsContext) {
+        var context = context
+        let springs = motion.springs
+        let area = reduceMotion ? 1 : springs.area.value
+        if reduceMotion { context.opacity = Double(min(1, max(0, springs.area.value))) }
+        let radius = motion.arc.radius
+        // Down, the area and its shadow are clear of the screen.
+        let center = CGPoint(x: 0, y: radius - HoldArc.height + (1 - area) * (HoldArc.height + 26))
+        // The ring comes out from behind the hold area.
+        drawHalf(-1, glow: motion.cancelGlow, name: .cancelName, picked: .cancelPicked, center: center, in: context)
+        drawHalf(1, glow: motion.editGlow, name: .editName, picked: .editPicked, center: center, in: context)
+
+        let reach = Self.angle(to: motion.arc.width / 2 + 40, radius: radius)
+        var path = Path()
+        path.addArc(center: center, radius: radius, startAngle: .radians(Self.top - reach), endAngle: .radians(Self.top + reach), clockwise: false)
+        path.addLine(to: CGPoint(x: motion.arc.width / 2 + 40, y: Self.below + 40))
+        path.addLine(to: CGPoint(x: -motion.arc.width / 2 - 40, y: Self.below + 40))
+        path.closeSubpath()
+        fill(path, glow: 1 - springs.out.value, center: center, from: radius - HoldArc.height, to: radius, in: context)
+
+        let middle = CGPoint(x: 0, y: center.y - radius + HoldArc.height * 0.47)
+        for (symbol, spring) in [(Symbol.send, springs.send), (.cancel, springs.cancel), (.edit, springs.edit)] {
+            // One line is gone before the next shows, and none crosses the home indicator.
+            stamp(symbol, at: middle, opacity: min(spring.value * 2 - 1, area * 2.6 - 1.6), in: context)
         }
-        context.drawLayer { layer in
-            layer.fill(head.path, with: .color(Palette.primary))
-            layer.fill(tail.path, with: .color(Palette.primary))
-            if let neck = Self.neck(head, tail, reach: 96, pull: 0.8) { layer.fill(neck, with: .color(Palette.primary)) }
-            layer.blendMode = .sourceAtop
-            for (spread, color) in [(motion.springs.cancelColor.value, Palette.holdCancel), (motion.springs.editColor.value, Palette.holdEdit)] where spread > 0.01 {
-                let whole = head.radius + far + 16
-                layer.fill(Disc(center: head.center, radius: whole * min(1, spread)).path, with: .color(color))
-            }
-        }
-        let cancel = motion.springs.cancelColor.value
-        let edit = motion.springs.editColor.value
-        stamp(.microphone, at: head.center, opacity: min(scale, 1 - 1.6 * max(cancel, edit)), in: context)
-        stamp(.cancel, at: head.center, opacity: cancel * 1.6 - 0.6, in: context)
-        stamp(.edit, at: head.center, opacity: edit * 1.6 - 0.6, in: context)
+    }
+
+    /// One half of the ring: `side` is -1 for Cancel on the left, 1 for Edit.
+    private func drawHalf(_ side: CGFloat, glow: CGFloat, name: Symbol, picked: Symbol, center: CGPoint, in context: GraphicsContext) {
+        var context = context
+        let ring = reduceMotion ? 1 : motion.springs.ring.value
+        context.opacity *= Double(min(1, max(0, ring * 1.25 - 0.1)))
+        guard context.opacity > 0 else { return }
+        let growth = reduceMotion ? 0 : glow
+        let thickness = HoldArc.band + Self.growth * growth
+        let inner = motion.arc.radius + HoldArc.gap - (1 - ring) * (HoldArc.band + HoldArc.gap + 10)
+        let outer = inner + thickness
+        let middle = (inner + outer) / 2
+        // Drawn on the right and mirrored for Cancel.
+        let cut = HoldArc.split / 2 + thickness / 2 - 3 * growth
+        let start = Self.top + Double(cut / middle)
+        let end = Self.top + Self.angle(to: motion.arc.width / 2 + 40, radius: middle)
+        let cap = CGPoint(x: middle * CGFloat(cos(start)), y: center.y + middle * CGFloat(sin(start)))
+        var path = Path()
+        path.addArc(center: center, radius: outer, startAngle: .radians(start), endAngle: .radians(end), clockwise: false)
+        path.addArc(center: center, radius: inner, startAngle: .radians(end), endAngle: .radians(start), clockwise: true)
+        path.addArc(center: cap, radius: thickness / 2, startAngle: .radians(start + Double.pi), endAngle: .radians(start + 2 * Double.pi), clockwise: false)
+        path.closeSubpath()
+        if side < 0 { path = path.applying(CGAffineTransform(scaleX: -1, y: 1)) }
+        fill(path, glow: glow, center: center, from: inner, to: outer, in: context)
+
+        // The name leans with the arc, in the middle of the half's width.
+        let lean = side * ((motion.arc.width + HoldArc.split) / 4 + 4) / middle
+        context.translateBy(x: middle * sin(lean), y: center.y - middle * cos(lean))
+        context.rotate(by: .radians(Double(lean)))
+        context.scaleBy(x: 1 + 0.07 * growth, y: 1 + 0.07 * growth)
+        if glow < 0.99 { stamp(name, at: .zero, opacity: 1, in: context) }
+        stamp(picked, at: .zero, opacity: glow, in: context)
+    }
+
+    /// Fills one part, from its resting gray to bright at `glow` 1, with a thin
+    /// light along its upper edge.
+    private func fill(_ path: Path, glow: CGFloat, center: CGPoint, from inner: CGFloat, to outer: CGFloat, in context: GraphicsContext) {
+        context.fill(path, with: .color(Palette.holdRest))
+        light(path, Palette.holdRestEdge, center: center, outer: outer, in: context)
+        guard glow > 0.01 else { return }
+        var bright = context
+        bright.opacity *= Double(min(1, glow))
+        var raised = bright
+        raised.addFilter(.shadow(color: Palette.cardShadow.opacity(0.5), radius: 9))
+        raised.fill(path, with: .radialGradient(Gradient(colors: [Palette.holdLow, Palette.holdHigh]), center: center, startRadius: inner, endRadius: outer))
+        light(path, Palette.holdEdge, center: center, outer: outer, in: bright)
+    }
+
+    private func light(_ path: Path, _ color: Color, center: CGPoint, outer: CGFloat, in context: GraphicsContext) {
+        var context = context
+        context.clip(to: path)
+        let fade = Gradient(stops: [
+            .init(color: color.opacity(0), location: 0),
+            .init(color: color.opacity(0.28), location: 0.72),
+            .init(color: color, location: 1),
+        ])
+        context.stroke(path, with: .radialGradient(fade, center: center, startRadius: outer - 5, endRadius: outer), lineWidth: 12)
     }
 
     private func stamp(_ symbol: Symbol, at point: CGPoint, opacity: CGFloat, in context: GraphicsContext) {
         guard opacity > 0, let resolved = context.resolveSymbol(id: symbol) else { return }
         var context = context
-        context.opacity = Double(min(1, opacity))
+        context.opacity *= Double(min(1, opacity))
         context.draw(resolved, at: point)
     }
 
-    struct Disc {
-        var center: CGPoint
-        var radius: CGFloat
-
-        var path: Path {
-            Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-        }
-    }
-
-    static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
-
-    /// The neck that joins two circles as water does, nil when one lies inside
-    /// the other or the gap between them is over `reach`. It is a four-cornered
-    /// shape with two corners on each circle. `pull`, 0 to 1, is how far round
-    /// each circle the corners start, and they close in as the gap grows.
-    static func neck(_ a: Disc, _ b: Disc, reach: CGFloat, pull: CGFloat) -> Path? {
-        let gap = distance(a.center, b.center)
-        let radii = a.radius + b.radius
-        guard a.radius > 0, b.radius > 0, gap > abs(a.radius - b.radius), gap < radii + reach else { return nil }
-        // Half the angle each circle has inside the other.
-        var insideA: CGFloat = 0
-        var insideB: CGFloat = 0
-        if gap < radii {
-            insideA = acos((a.radius * a.radius + gap * gap - b.radius * b.radius) / (2 * a.radius * gap))
-            insideB = acos((b.radius * b.radius + gap * gap - a.radius * a.radius) / (2 * b.radius * gap))
-        }
-        let width = pull * min(1, (radii + reach - gap) / reach)
-        let toward = atan2(b.center.y - a.center.y, b.center.x - a.center.x)
-        // Where a straight line touches both circles.
-        let tangent = acos((a.radius - b.radius) / gap)
-        let angleA = insideA + (tangent - insideA) * width
-        let angleB = .pi - insideB - (.pi - insideB - tangent) * width
-
-        func point(_ center: CGPoint, _ angle: CGFloat, _ length: CGFloat) -> CGPoint {
-            CGPoint(x: center.x + length * cos(angle), y: center.y + length * sin(angle))
-        }
-        let a1 = point(a.center, toward + angleA, a.radius)
-        let a2 = point(a.center, toward - angleA, a.radius)
-        let b1 = point(b.center, toward + angleB, b.radius)
-        let b2 = point(b.center, toward - angleB, b.radius)
-        // Each side leaves its circles along their edges, so the outline has no corner.
-        let bend = min(width * 2.4, distance(a1, b1) / radii) * min(1, gap * 2 / radii)
-        let quarter = CGFloat.pi / 2
-        var path = Path()
-        path.move(to: a1)
-        path.addCurve(to: b1, control1: point(a1, toward + angleA - quarter, a.radius * bend),
-                      control2: point(b1, toward + angleB + quarter, b.radius * bend))
-        path.addLine(to: b2)
-        path.addCurve(to: a2, control1: point(b2, toward - angleB - quarter, b.radius * bend),
-                      control2: point(a2, toward - angleA + quarter, a.radius * bend))
-        path.closeSubpath()
-        return path
+    /// How far round a circle of `radius` a point `across` from its top is.
+    private static func angle(to across: CGFloat, radius: CGFloat) -> Double {
+        asin(Double(min(1, across / radius)))
     }
 }

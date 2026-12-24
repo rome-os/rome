@@ -1,23 +1,31 @@
 import SwiftUI
 import UIKit
 
+/// A touch that may be a hold, on the microphone or on the empty message field.
+enum VoiceInputTouch {
+    struct Finger {
+        /// Where it went down, on the screen, and how far it is from there now.
+        var start: CGPoint
+        var travel: CGSize
+        var time: Date
+    }
+
+    /// The finger is down.
+    case at(Finger)
+    /// The same at the last point, which `at` may not have reported.
+    case lifted(Finger)
+    /// The system took the touch. Also comes after `lifted`, when it says nothing new.
+    case cancelled
+}
+
 /// The microphone beside the message field: one tap starts listening, one
 /// stops it, and a hold talks until the finger lifts. It hands on each touch
 /// as it happens, because listening starts as the finger goes down.
 struct VoiceInputButton: View {
-    enum Touch {
-        /// The finger is down, this far from where it went down.
-        case at(CGSize, Date)
-        /// The same at the last point, which `at` may not have reported.
-        case lifted(CGSize, Date)
-        /// The system took the touch. Also comes after `lifted`, when it says nothing new.
-        case cancelled
-    }
-
     let state: VoiceInputController.State
-    /// A hold is on: `HoldDrop` draws the microphone instead.
+    /// A hold is on: `HoldArcView` takes the microphone's place.
     var held = false
-    let onTouch: (Touch) -> Void
+    let onTouch: (VoiceInputTouch) -> Void
     /// VoiceOver's activation, which is always a tap.
     let onActivate: () -> Void
 
@@ -44,8 +52,8 @@ struct VoiceInputButton: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($touching) { _, touching, _ in touching = true }
-                    .onChanged { onTouch(.at($0.translation, $0.time)) }
-                    .onEnded { onTouch(.lifted($0.translation, $0.time)) }
+                    .onChanged { onTouch(.at(finger($0))) }
+                    .onEnded { onTouch(.lifted(finger($0))) }
             )
             // `onEnded` never runs for a touch the system takes; this does.
             .onChange(of: touching) { _, now in if !now { onTouch(.cancelled) } }
@@ -55,6 +63,10 @@ struct VoiceInputButton: View {
             .accessibilityAddTraits(state == .listening ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(.default, onActivate)
             .accessibilityIdentifier("voice-input")
+    }
+
+    private func finger(_ value: DragGesture.Value) -> VoiceInputTouch.Finger {
+        VoiceInputTouch.Finger(start: value.startLocation, travel: value.translation, time: value.time)
     }
 }
 
@@ -86,8 +98,17 @@ struct VoiceInputNotice: View {
 /// the message field's bottom row, so the guardian sees voice input hears them. It scrolls while audio comes in, and
 /// silence draws only flat dots, so a bar that rises means sound. Decoration
 /// only: the voice control says whether it listens.
-struct VoiceInputWaveform: View {
+///
+/// During a hold the sound starts in the middle and runs out to both sides
+/// instead. `held` goes from 0 to 1 as one fades into the other.
+struct VoiceInputWaveform: View, Animatable {
     let meter: VoiceLevelMeter
+    var held: CGFloat = 0
+
+    nonisolated var animatableData: CGFloat {
+        get { held }
+        set { held = newValue }
+    }
 
     static let height: CGFloat = 28
     static let barWidth: CGFloat = 3
@@ -96,6 +117,8 @@ struct VoiceInputWaveform: View {
     static let dot: CGFloat = 2
     /// Loudness below this is a quiet room, not speech.
     static let silence: Float = 0.02
+    /// Bars on each side of the middle one during a hold.
+    static let side = 17
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bars = Bars()
@@ -107,14 +130,21 @@ struct VoiceInputWaveform: View {
         TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : nil)) { timeline in
             Canvas { context, size in
                 let now = timeline.date
-                bars.advance(to: now, meter: meter, steps: steps, keeping: Self.capacity(width: size.width) + 1)
-                Self.draw(bars.values, in: &context, size: size, slide: reduceMotion ? 0 : bars.slide(at: now))
+                bars.advance(to: now, meter: meter, steps: steps, keeping: max(Self.capacity(width: size.width), Self.side + 1) + 1)
+                let slide = reduceMotion ? 0 : bars.slide(at: now)
+                if held < 0.5 {
+                    context.opacity = Double(1 - held * 2)
+                    Self.draw(bars.values, in: &context, size: size, slide: slide)
+                } else {
+                    context.opacity = Double(min(1, held * 2 - 1))
+                    Self.drawHeld(bars.values, in: context, size: size, slide: slide)
+                }
             }
         }
         .frame(height: Self.height)
-        // The oldest steps fade out at the left edge.
+        // The oldest steps fade out at the left edge; a hold's fade by themselves.
         .mask {
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)],
+            LinearGradient(stops: [.init(color: .black.opacity(held < 0.5 ? 0 : 1), location: 0), .init(color: .black, location: 0.12)],
                            startPoint: .leading, endPoint: .trailing)
         }
         .accessibilityHidden(true)
@@ -144,6 +174,32 @@ struct VoiceInputWaveform: View {
                 context.fill(Path(ellipseIn: rect), with: .color(Palette.sub))
             }
         }
+    }
+
+    /// The newest step in the middle, each older one a step further out on both
+    /// sides, lower and fainter. The bars stay where they are and the sound
+    /// passes through them; `slide` is how much of a step it still has to go.
+    static func drawHeld(_ values: [Float], in context: GraphicsContext, size: CGSize, slide: CGFloat) {
+        var context = context
+        let faint = context.opacity
+        for index in -side...side {
+            let age = abs(index)
+            let far = CGFloat(age) / CGFloat(side + 1)
+            let barHeight = max(barWidth, heldHeight(values, age: age, index: index, slide: slide) * size.height * (1 - far * far))
+            let rect = CGRect(x: size.width / 2 + CGFloat(index) * (barWidth + gap) - barWidth / 2, y: (size.height - barHeight) / 2, width: barWidth, height: barHeight)
+            context.opacity = faint * Double((barHeight > barWidth ? 1 : 0.35) * (1 - far * far * far))
+            context.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: .color(Palette.primary))
+        }
+    }
+
+    /// How high the bar at `index` is, 0 to 1: the sound of its step, on its
+    /// way from the one before, and uneven from bar to bar as a voice looks.
+    private static func heldHeight(_ values: [Float], age: Int, index: Int, slide: CGFloat) -> CGFloat {
+        func sound(_ age: Int) -> CGFloat { age < values.count ? CGFloat(values[values.count - 1 - age]) : 0 }
+        let now = sound(age)
+        let level = now + (sound(age + 1) - now) * slide
+        let uneven = 0.62 + 0.38 * sin(Double(index) * 1.9 + 0.6) * cos(Double(index) * 0.7)
+        return level * CGFloat(uneven)
     }
 
     /// How many steps fit across a row this wide.

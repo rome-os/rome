@@ -32,7 +32,7 @@ Example: every page uses the same header row. A section header starts where its 
 
 Floating controls stay translucent, so the content behind them shows through. Their own text and icons stay clear, but the surface is never made solid to hide what is behind it.
 
-The message field is solid while its microphone is held. Its Cancel and Edit circles float inside it, and they must not mix with the chat behind.
+The message field is solid while its microphone is held, and so are the arc under the finger and Cancel and Edit around it: they lie over the chat, and must not mix with it.
 
 ## 6. Stable content, touch first
 

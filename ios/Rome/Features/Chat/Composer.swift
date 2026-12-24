@@ -57,11 +57,13 @@ struct Composer: View {
     @State private var place = ComposerPlace()
     /// Under the screen's top edge and over the field, for `ComposerModelPanel`.
     private var roomAbove: CGFloat {
-        let top = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
-        return place.top - top - 16
+        place.field.minY - (Self.window?.safeAreaInsets.top ?? 0) - 16
+    }
+    private static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
     /// Only the open field shows the model: a resting one stays plain.
-    private var showsModel: Bool { model != nil && usesRows && !voice.active && !callHere }
+    private var showsModel: Bool { model != nil && usesRows && !voice.active && !callHere && !press.motion.aloft }
     @State private var multiline = false
     @State private var composerWidth: CGFloat = 300
     @State private var editorHeight: CGFloat?
@@ -110,17 +112,26 @@ struct Composer: View {
 
     private var usesRows: Bool {
         focused || multiline || text.contains("\n") || expanded || hasMedia || voice.active || callHere || dynamicTypeSize.isAccessibilitySize
+            || press.motion.aloft && !reduceMotion
     }
 
-    /// The microphone is held: the field is a panel with room for Cancel and Edit.
+    /// A finger holds the microphone or the field: the field has moved up, and
+    /// `HoldArcView` is under it.
     private var holding: Bool { press.target != nil }
-    /// The microphone's center from the field's right edge.
-    private var microphoneInset: CGFloat { 7 + 18 + (slotRoom ? 44 : 0) }
-    /// Below the text: the controls' row, or a hold's circles and status.
-    private var roomBelowText: CGFloat { holding ? 144 : usesRows ? 44 : 0 }
+    /// Holding the field talks while it is empty and no keyboard is up, with
+    /// or without attachments. Otherwise a long press there is the system's:
+    /// paste, selection, moving the cursor. On an iPad it always is, for the
+    /// Pencil writes in an empty field and other apps drop text on it.
+    private var fieldHolds: Bool {
+        showsVoiceInput && !voice.active && text.isEmpty && !focused && UIDevice.current.userInterfaceIdiom == .phone
+    }
 
     private var shapeAnimation: Animation? {
         reduceMotion ? nil : .smooth(duration: 0.32, extraBounce: 0)
+    }
+    /// As long as `HoldMotion` takes to bring the hold area up and down.
+    private var holdAnimation: Animation? {
+        reduceMotion ? nil : .smooth(duration: holding ? 0.48 : 0.42, extraBounce: 0)
     }
 
     private var compactWidth: CGFloat {
@@ -186,6 +197,14 @@ struct Composer: View {
             field
         }
         .animation(shapeAnimation, value: callHere)
+        .modifier(HoldLift(room: holding ? press.motion.arc.room : 0))
+        .animation(holdAnimation, value: holding)
+        .background(alignment: .bottom) {
+            if press.motion.shows {
+                HoldArcView(motion: press.motion, target: press.target)
+                    .offset(y: press.motion.arc.rest + HoldArcView.below)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             ZStack(alignment: .bottomTrailing) {
                 if choosingModel, let model {
@@ -206,164 +225,21 @@ struct Composer: View {
             .alignmentGuide(.top) { $0[.bottom] + 8 }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.26, extraBounce: 0.08), value: choosingModel)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { place.top = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.field = $0 }
         .onChange(of: showsModel) { _, shows in if !shows { choosingModel = false } }
         .onChange(of: text) { choosingModel = false }
         .onChange(of: onScreen) { choosingModel = false }
         .sensoryFeedback(.selection, trigger: model?.store.pickingModel) { _, picking in picking != nil }
     }
 
-    /// The field itself: the notices, the photos, the text and its controls.
+    /// The field itself, with what it starts and stops. It is built in parts,
+    /// `fieldBox`, `column`, `editor` and `controlRow`, because the compiler
+    /// gives up on it as one expression.
     private var field: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let notice = voice.notice {
-                VoiceInputNotice(stop: notice)
-                    .padding(.top, 10)
-                    .padding(.horizontal, 18)
-            } else if let stop = callNotice {
-                VoiceConversationNotice(reason: stop)
-                    .padding(.top, 10)
-                    .padding(.horizontal, 18)
-            } else if let hint {
-                HoldHintLine(text: hint) {
-                    HoldHint().learned()
-                    self.hint = nil
-                }
-                .padding(.top, 4)
-                .padding(.leading, 18)
-                .padding(.trailing, 8)
-            }
-            if let attachments, !attachments.images.isEmpty || attachments.isPreparing {
-                ComposerThumbnails(attachments: attachments)
-                    .padding(.top, 10)
-                    .padding(.leading, 12)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-            // One editor and one set of controls retain focus and move through the morph.
-            ComposerTextView(
-                text: $text,
-                focused: $focused,
-                placeholder: placeholder,
-                named: named,
-                onPasteImages: attachments.map { attachments in
-                    { providers in Task { await attachments.add(providers: providers) } }
-                },
-                committedText: $committedText,
-                handle: textHandle,
-                editable: !voice.active,
-                keepsKeyboard: voice.active && keepsKeyboard,
-                // Above the keyboard, a hold leaves the chat some room.
-                lineCap: holding && keepsKeyboard ? 3 : nil,
-                onReturn: returnSends,
-                onEdit: {
-                    voice.edited(service: voiceInput, chat: voiceKey)
-                    call?.edited(in: conversationKey)
-                    hint = nil
-                },
-                expanded: expanded && !holding,
-                compactWidth: compactWidth,
-                onMeasure: { multiple, height, overflow in
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = editorHeight == nil || !onScreen
-                    withTransaction(transaction) {
-                        if multiline != multiple { multiline = multiple }
-                        if editorHeight == nil || abs((editorHeight ?? 0) - height) > 0.5 { editorHeight = height }
-                        if overflows != overflow { overflows = overflow }
-                        if !overflow { expanded = false }
-                    }
-                }
-            )
-            .frame(height: editorHeight)
-            .padding(.leading, leadingInset(rows: usesRows))
-            .padding(.trailing, trailingInset(rows: usesRows))
-            .opacity(press.target == .cancel ? 0.35 : 1)
-            .padding(.bottom, roomBelowText)
-            .overlay(alignment: .bottomLeading) {
-                if let attachments {
-                    plusMenu(attachments)
-                        .opacity(holding ? 0 : 1)
-                        .padding(.leading, 7)
-                        .padding(.bottom, usesRows ? 7 : controlPadding)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if voice.state == .listening {
-                    VoiceInputWaveform(meter: voice.meter)
-                        .opacity(press.target == .cancel ? 0.35 : 1)
-                        .padding(.leading, holding ? 18 : 96)
-                        .padding(.trailing, holding ? microphoneInset + 48 : 96)
-                        .padding(.bottom, 7 + (36 - VoiceInputWaveform.height) / 2)
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if let target = press.target {
-                    HoldStatus(target: target)
-                        // Up to the Cancel circle.
-                        .frame(width: max(60, composerWidth - 18 - microphoneInset + ReleaseTarget.cancelSpot.x - 30), alignment: .leading)
-                        .padding(.leading, 18)
-                        .padding(.bottom, 102)
-                        .transition(.opacity)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 0) {
-                    Button {
-                        expanded.toggle()
-                    } label: {
-                        Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .romeFont(15, .medium)
-                            .foregroundStyle(Palette.sub)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel(expanded ? String(localized: "Collapse input") : String(localized: "Expand input"))
-                    .accessibilityIdentifier("composer-expand")
-                    .opacity(showsExpansion ? 1 : 0)
-                    .frame(width: showsExpansion ? 44 : 0)
-                    .clipped()
-                    .allowsHitTesting(showsExpansion)
-                    .accessibilityHidden(!showsExpansion)
-                    if showsModel, let model {
-                        ComposerModelButton(model: model, open: $choosingModel)
-                            .frame(height: 36)
-                            .transition(.opacity)
-                    }
-                    HStack(spacing: 8) { controls }
-                }
-                // Clear of the +.
-                .padding(.leading, 51)
-                // The name put in as the field opens moves with the field:
-                // alone it would hang under its edge until that settles. As
-                // wide as the field, or the name would slide in from the side.
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .geometryGroup()
-                .padding(.trailing, 7)
-                .padding(.bottom, usesRows ? 7 : controlPadding)
-            }
-        }
-        .frame(minHeight: ComposerTextView.minHeight)
-        .onChange(of: text.isEmpty) { _, empty in if empty { expanded = false } }
-        // Solid during a hold: Cancel and Edit must not mix with the chat behind.
-        .background {
-            RoundedRectangle(cornerRadius: 25, style: .continuous).fill(Palette.holdPanel).opacity(holding ? 1 : 0)
-        }
-        // Frosted glass: the transcript behind blurs out so the placeholder
-        // reads. In light the glass alone barely parts from the page, so it
-        // keeps an edge. Not interactive: a tall field opens the + menu over
-        // itself, and interactive glass takes the tap meant for the menu.
-        .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), frost: Frost.composer)
-        .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
-        .shadow(color: holding ? Palette.cardShadow : Palette.softShadow, radius: holding ? 18 : 7, x: 0, y: 4)
-        .overlay(alignment: .bottomTrailing) {
-            if let target = press.target {
-                HoldDrop(motion: press.motion, target: target)
-                    .offset(x: HoldDrop.inset - microphoneInset, y: HoldDrop.inset - 25)
-                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
-            }
-        }
+        fieldBox
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
         .animation(shapeAnimation, value: usesRows)
-        .animation(shapeAnimation, value: holding)
+        .animation(holdAnimation, value: holding)
         .animation(shapeAnimation, value: showsExpansion)
         .animation(shapeAnimation, value: expanded)
         .animation(shapeAnimation, value: editorHeight)
@@ -389,6 +265,7 @@ struct Composer: View {
             press.drop()
             keepsKeyboard = false
         }
+        .onChange(of: press.target) { _, target in voice.cancelling = target == .cancel }
         .sensoryFeedback(trigger: press.target) { _, target in
             guard target != nil else { return nil }
             return .impact(weight: .light)
@@ -453,6 +330,156 @@ struct Composer: View {
             }
             .ignoresSafeArea()
         }
+    }
+
+    /// The field's surface under its contents.
+    private var fieldBox: some View {
+        column
+        .frame(minHeight: ComposerTextView.minHeight)
+        .onChange(of: text.isEmpty) { _, empty in if empty { expanded = false } }
+        // Solid during a hold, like the arc under it: they lie over the chat.
+        .background {
+            RoundedRectangle(cornerRadius: 25, style: .continuous).fill(Palette.holdPanel).opacity(holding ? 1 : 0)
+        }
+        // Frosted glass: the transcript behind blurs out so the placeholder
+        // reads. In light the glass alone barely parts from the page, so it
+        // keeps an edge. Not interactive: a tall field opens the + menu over
+        // itself, and interactive glass takes the tap meant for the menu.
+        .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), frost: Frost.composer)
+        .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
+        .shadow(color: holding ? Palette.cardShadow : Palette.softShadow, radius: holding ? 18 : 7, x: 0, y: 4)
+    }
+
+    /// The notices, the photos, the text and its controls.
+    private var column: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let notice = voice.notice {
+                VoiceInputNotice(stop: notice)
+                    .padding(.top, 10)
+                    .padding(.horizontal, 18)
+            } else if let stop = callNotice {
+                VoiceConversationNotice(reason: stop)
+                    .padding(.top, 10)
+                    .padding(.horizontal, 18)
+            } else if let hint {
+                HoldHintLine(text: hint) {
+                    HoldHint().learned()
+                    self.hint = nil
+                }
+                .padding(.top, 4)
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
+            }
+            if let attachments, !attachments.images.isEmpty || attachments.isPreparing {
+                ComposerThumbnails(attachments: attachments)
+                    .padding(.top, 10)
+                    .padding(.leading, 12)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            editor
+            .overlay(alignment: .bottomLeading) {
+                if let attachments {
+                    plusMenu(attachments)
+                        .opacity(holding ? 0 : 1)
+                        .padding(.leading, 7)
+                        .padding(.bottom, usesRows ? 7 : controlPadding)
+                }
+            }
+            .overlay(alignment: .bottom) { waveform }
+            .overlay(alignment: .bottomTrailing) { controlRow }
+        }
+    }
+
+    // One editor and one set of controls retain focus and move through the morph.
+    private var editor: some View {
+        ComposerTextView(
+            text: $text,
+            focused: $focused,
+            placeholder: holding ? String(localized: "Listening") : placeholder,
+            named: holding ? nil : named,
+            onPasteImages: attachments.map { attachments in
+                { providers in Task { await attachments.add(providers: providers) } }
+            },
+            committedText: $committedText,
+            handle: textHandle,
+            editable: !voice.active,
+            keepsKeyboard: voice.active && keepsKeyboard,
+            // Above the keyboard, a hold leaves the chat some room.
+            lineCap: holding && keepsKeyboard ? 3 : nil,
+            onReturn: returnSends,
+            onEdit: {
+                voice.edited(service: voiceInput, chat: voiceKey)
+                call?.edited(in: conversationKey)
+                hint = nil
+            },
+            expanded: expanded && !holding,
+            compactWidth: compactWidth,
+            onMeasure: { multiple, height, overflow in
+                var transaction = Transaction()
+                transaction.disablesAnimations = editorHeight == nil || !onScreen
+                withTransaction(transaction) {
+                    if multiline != multiple { multiline = multiple }
+                    if editorHeight == nil || abs((editorHeight ?? 0) - height) > 0.5 { editorHeight = height }
+                    if overflows != overflow { overflows = overflow }
+                    if !overflow { expanded = false }
+                }
+            }
+        )
+        .frame(height: editorHeight)
+        .overlay {
+            HoldField(holds: fieldHolds, onTap: { focused = true }) { touch in
+                if let voiceInput { touched(touch, voiceInput, onField: true) }
+            }
+        }
+        .padding(.leading, leadingInset(rows: usesRows))
+        .padding(.trailing, trailingInset(rows: usesRows))
+        .padding(.bottom, usesRows ? 44 : 0)
+    }
+
+    @ViewBuilder private var waveform: some View {
+        if voice.state == .listening {
+            VoiceInputWaveform(meter: voice.meter, held: holding ? 1 : 0)
+                .opacity(press.target == .cancel ? 0.35 : 1)
+                .animation(.easeOut(duration: 0.2), value: press.target)
+                .padding(.horizontal, holding ? 18 : 96)
+                .padding(.bottom, 7 + (36 - VoiceInputWaveform.height) / 2)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var controlRow: some View {
+        HStack(spacing: 0) {
+            Button {
+                expanded.toggle()
+            } label: {
+                Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .romeFont(15, .medium)
+                    .foregroundStyle(Palette.sub)
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel(expanded ? String(localized: "Collapse input") : String(localized: "Expand input"))
+            .accessibilityIdentifier("composer-expand")
+            .opacity(showsExpansion ? 1 : 0)
+            .frame(width: showsExpansion ? 44 : 0)
+            .clipped()
+            .allowsHitTesting(showsExpansion)
+            .accessibilityHidden(!showsExpansion)
+            if showsModel, let model {
+                ComposerModelButton(model: model, open: $choosingModel)
+                    .frame(height: 36)
+                    .transition(.opacity)
+            }
+            HStack(spacing: 8) { controls }
+        }
+        // Clear of the +.
+        .padding(.leading, 51)
+        // The name put in as the field opens moves with the field:
+        // alone it would hang under its edge until that settles. As
+        // wide as the field, or the name would slide in from the side.
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .geometryGroup()
+        .padding(.trailing, 7)
+        .padding(.bottom, usesRows ? 7 : controlPadding)
     }
 
     /// Return on a hardware keyboard while listening: listening ends, and the
@@ -531,16 +558,15 @@ struct Composer: View {
         if slotRoom { voice.stop() } else { tapSlot(.listen) { voice.stop() } }
     }
 
-    /// The microphone's touches. Listening starts as the finger goes down, so
-    /// a hold keeps its first words; what the touch was shows once it ends.
-    private func touched(_ touch: VoiceInputButton.Touch, _ voiceInput: VoiceInputService) {
+    /// A touch on the microphone, or one that has stayed on the empty field.
+    private func touched(_ touch: VoiceInputTouch, _ voiceInput: VoiceInputService, onField: Bool = false) {
         switch touch {
-        case .at(let travel, let time):
-            if press.isUp { pressed(at: time, voiceInput) }
-            press.move(to: travel)
-        case .lifted(let travel, let time):
-            press.move(to: travel)
-            guard let release = press.end(at: time) else { return }
+        case .at(let finger):
+            if press.isUp { pressed(finger, voiceInput, onField: onField) }
+            press.move(to: finger.travel)
+        case .lifted(let finger):
+            press.move(to: finger.travel)
+            guard let release = press.end(at: finger.time) else { return }
             released(release, voiceInput)
         case .cancelled:
             // The words so far stay in the field, unsent.
@@ -548,13 +574,20 @@ struct Composer: View {
         }
     }
 
-    private func pressed(at time: Date, _ voiceInput: VoiceInputService) {
-        pressStops = voice.active
-        guard !pressStops else { return press.begin(at: time) }
+    /// On the microphone, listening starts as the finger goes down, so a hold
+    /// keeps its first words; what the touch was shows once it ends. On the
+    /// field it starts with the hold: until then the touch may be a tap for
+    /// the keyboard.
+    private func pressed(_ finger: VoiceInputTouch.Finger, _ voiceInput: VoiceInputService, onField: Bool) {
+        let window = Self.window
+        let arc = HoldArc(field: place.field, window: window?.bounds.size ?? place.field.size,
+                          safeBottom: window?.safeAreaInsets.bottom ?? 0, finger: finger.start)
+        pressStops = !onField && voice.active
+        guard !pressStops else { return press.begin(at: finger.time, arc: arc) }
         // The system's question takes the touch, so a first tap asks as it
         // lifts, and a first hold asks instead of listening.
         let asks = VoiceAudioSources.asksFirst
-        if !asks {
+        if !asks, !onField {
             keepsKeyboard = focused
             listen(voiceInput)
             // A dropped second tap, a draft not back yet, or no socket to listen on.
@@ -563,8 +596,13 @@ struct Composer: View {
                 return press.drop()
             }
         }
-        press.begin(at: time) {
-            if asks { Task { await askForMicrophone(voiceInput) } }
+        press.begin(at: finger.time, arc: arc, stayed: onField) {
+            if asks {
+                Task { await askForMicrophone(voiceInput) }
+            } else if onField {
+                keepsKeyboard = false
+                listen(voiceInput)
+            }
             guard voice.state == .listening else { return false }
             voice.holding = true
             MicrophoneChoice.allowHaptics()
@@ -585,7 +623,9 @@ struct Composer: View {
                 // The words wait in the field for the attachment they belong with.
                 if attachments?.isPreparing ?? false { voice.stop() } else { stopAndSend(needsWords: true) }
             case .cancel:
-                voice.discard(service: voiceInput, chat: voiceKey, text: $text, handle: textHandle)
+                withAnimation(holdAnimation) {
+                    voice.discard(service: voiceInput, chat: voiceKey, text: $text, handle: textHandle)
+                }
             case .edit:
                 keepsKeyboard = true
                 focused = true
@@ -598,7 +638,7 @@ struct Composer: View {
     /// an allowed microphone waits for the next one. A refused one says why.
     private func askForMicrophone(_ voiceInput: VoiceInputService) async {
         if await AVAudioApplication.requestRecordPermission() {
-            hint = "The microphone is allowed. Hold it again to talk."
+            hint = "The microphone is allowed. Hold again to talk."
         } else {
             listen(voiceInput)
         }
@@ -952,9 +992,10 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// Where the composer's top edge is on the screen. Not observed: it moves with
-/// each frame of the keyboard, and only an opening list reads it.
+/// Where the composer is on the screen, a hold's room under it included. Not
+/// observed: it moves with each frame of the keyboard, and only an opening list
+/// and a starting hold read it.
 @MainActor
 private final class ComposerPlace {
-    var top: CGFloat = 0
+    var field: CGRect = .zero
 }
