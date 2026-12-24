@@ -14,7 +14,12 @@ import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } fr
 import { Deferred, Effect, type Scope } from "effect";
 import type { ServiceClient } from "./service-adapter.js";
 import { actOf } from "./actor/act.js";
-import type { AnyMessagingClient, MessagingFeatures, ReceiveFault } from "./messaging/adapter.js";
+import type {
+  AnyMessagingClient,
+  MessagingAdapter,
+  MessagingFeatures,
+  ReceiveFault,
+} from "./messaging/adapter.js";
 import { receiveOn, settled } from "./actor/messaging-client.js";
 import type {
   Act,
@@ -175,6 +180,12 @@ export type DrivenTalker = AnsweringTalker & {
   start(deliver: (msg: connections.Message) => void, fault: (fault: ReceiveFault) => void): void;
   stop(): Promise<void>;
 };
+
+/** An adapter whose features need not agree with its client, for a test whose
+ *  client changes under it. A kind uses `messagingAdapter`. */
+export const uncheckedAdapter = (
+  adapter: Pick<MessagingAdapter, "features" | "receives" | "createClient">,
+): MessagingAdapter => adapter as MessagingAdapter;
 
 /** `talker` as the registry drives it. */
 export function driven(talker: AnyMessagingClient): DrivenTalker {
@@ -503,10 +514,10 @@ export function makePasteTalk(
     grant: "bot",
     auth: pasted(),
     capabilities: {
-      messaging: {
+      messaging: uncheckedAdapter({
         features: opts?.features ?? [],
         createClient: (cred) => talkerFactory.build(cred),
-      },
+      }),
     },
   };
 
@@ -542,10 +553,10 @@ export function makeBotAll(): BotAllFixture {
     grant: "bot",
     auth: botScheme,
     capabilities: {
-      messaging: {
+      messaging: uncheckedAdapter({
         features: [],
         createClient: (cred) => talkerFactory.build(cred),
-      },
+      }),
       actor: {
         build(cred) {
           return actorFactory.build(cred);

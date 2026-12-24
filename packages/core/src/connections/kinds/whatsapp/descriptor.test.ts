@@ -22,6 +22,7 @@ import type { OpenWhatsAppSocket } from "./socket.js";
 import { fakeWhatsApp, noSync } from "./test-fakes.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { sendTo } from "../../../test/fake-connections.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -390,4 +391,34 @@ describe("whatsapp inbound delivery", () => {
     await expect(talker.attachments?.save(message)).resolves.toBe(message.attachments);
     await talker.stop();
   });
+});
+
+describeMessagingAdapter("whatsapp", () => {
+  const { openSocket, sockets } = fakeWhatsApp({ id: "15550002222:1@s.whatsapp.net" });
+  let id = 0;
+  return {
+    descriptor: createWhatsAppDescriptor({ syncSink: noSync, openSocket }),
+    credential: sessionCred(),
+    profile: { jid: "15550002222@s.whatsapp.net" },
+    chatId: "15550001111@s.whatsapp.net" as ChatId,
+    heardIn: { chatId: "15550001111@s.whatsapp.net", accountId: "15550001111@s.whatsapp.net" },
+    say: async (text) => {
+      await rs.waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+      sockets.at(-1)!.emit("messages.upsert", {
+        messages: [
+          {
+            key: { remoteJid: "15550001111@s.whatsapp.net", id: `said-${++id}`, fromMe: false },
+            pushName: "Alice",
+            messageTimestamp: 1700000000,
+            message: { conversation: text },
+          },
+        ],
+      });
+    },
+    sent: () =>
+      sockets.flatMap(({ sent }) =>
+        sent.map(({ jid, content }) => ({ to: jid, text: String(content.text) })),
+      ),
+    closed: () => sockets.every(({ ended }) => ended),
+  };
 });

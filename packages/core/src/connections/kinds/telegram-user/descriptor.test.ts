@@ -28,6 +28,8 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import type { Credential, ProfileRecord, SecretRecord } from "../../types.js";
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { Message } from "../../message.js";
 
 const fakeState: {
   startError: Error | null;
@@ -493,4 +495,33 @@ describe("telegram_user probe → grant degradation (registry)", () => {
       clock.uninstall();
     }
   });
+});
+
+describeMessagingAdapter("telegram_user", () => {
+  let id = 0;
+  return {
+    descriptor: makeTelegramUserDescriptor(),
+    credential: validCred(),
+    profile: { ...telegramUserProfileFromSettings(SETTINGS) },
+    chatId: "dialog-1" as ChatId,
+    heardIn: { chatId: "dialog-1", accountId: "111" },
+    say: async (text) => {
+      await rs.waitFor(() => expect(fakeState.inbound).not.toBeNull());
+      if (fakeState.stopped) return;
+      const message: Message = {
+        id: `said-${++id}`,
+        where: { chatId: "dialog-1" as ChatId, kind: "direct" },
+        sender: { accountId: "111", name: "Alice" },
+        content: { text, attachments: [] },
+        receivedBy: "u-1",
+        mentions: [],
+        saidAt: new Date(),
+        raw: {},
+      };
+      (fakeState.inbound as unknown as (message: Message) => void)(message);
+    },
+    sent: () =>
+      fakeState.sent.map(({ chatId, message }) => ({ to: chatId, text: message.text ?? "" })),
+    closed: () => fakeState.stopped,
+  };
 });

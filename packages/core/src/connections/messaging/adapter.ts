@@ -16,8 +16,12 @@ import type { CredentialRejected, Disconnected } from "../errors.js";
 import type { Message } from "../message.js";
 import type { CapabilityDegradation, Credential, RuntimeKit } from "../types.js";
 
-/** How Rome reaches one chat app. Written with {@link messagingAdapter}. */
+declare const checked: unique symbol;
+
+/** How Rome reaches one chat app. Only {@link messagingAdapter} makes one, so
+ *  its features and its client always agree. */
 export interface MessagingAdapter {
+  readonly [checked]: true;
   /** What the app can do beyond receiving and sending. It is the same while a
    *  connection needs a new sign-in. */
   readonly features: readonly MessagingFeature[];
@@ -197,7 +201,7 @@ export function messagingAdapter<const F extends MessagingFeature = never>(adapt
   receives?: false;
   createClient(credential: Credential, kit: RuntimeKit): MessagingClient<F> & Without<F>;
 }): MessagingAdapter {
-  return adapter as MessagingAdapter;
+  return adapter as unknown as MessagingAdapter;
 }
 
 // Conditional, so that TypeScript resolves it before it types the parameters of
