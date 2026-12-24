@@ -259,6 +259,15 @@ describe("a renewal", () => {
     expect(second.expiresAt).toBeInstanceOf(Date);
   });
 
+  it("works at a server that gives a refresh token only for offline_access", async () => {
+    await start({ signIn: "page" });
+    server.refreshNeedsScope = true;
+    const { credential } = await signedIn();
+    server.refuseTokens();
+    const again = await renewed(credential);
+    expect(Result.isSuccess(again) && again.success.material.refreshToken).toBeTruthy();
+  });
+
   it("is refused once the person took the access back", async () => {
     await start({ signIn: "page" });
     const { credential } = await signedIn();
