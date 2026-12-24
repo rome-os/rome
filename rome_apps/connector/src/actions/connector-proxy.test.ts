@@ -543,3 +543,44 @@ describe("Notion routing", () => {
     expect(composioProxy).not.toHaveBeenCalled();
   });
 });
+
+describe("connector_proxy on one of several accounts", () => {
+  const calls = [
+    ["github", "/user", "github:call"],
+    ["slack", "/api/conversations.list", "slack:list_channels"],
+    ["notion", "/v1/users/me", "notion:call"],
+    ["gmail", "/gmail/v1/users/me/profile", "gmail:read"],
+    ["outlook", "/v1.0/me", "outlook:read"],
+    ["shopify", "/admin/api/2026-10/shop.json", "shopify:call"],
+  ] as const;
+
+  it.each(calls)("calls %s as the account named", async (toolkit, path, action) => {
+    await run({ toolkit, path, method: "GET", account: "yu@acme.com" });
+    expect(runAction).toHaveBeenCalledWith(action, expect.anything(), { account: "yu@acme.com" });
+  });
+
+  it("calls the store its host names, whatever account stands beside it", async () => {
+    await run({
+      toolkit: "shopify",
+      path: "/admin/api/2026-10/shop.json",
+      method: "GET",
+      host: "globex.myshopify.com",
+      account: "acme.myshopify.com",
+    });
+    expect(runAction).toHaveBeenCalledWith("shopify:call", expect.anything(), {
+      account: "globex.myshopify.com",
+    });
+  });
+
+  it("refuses an account for a toolkit that has one, and calls nothing", async () => {
+    const result = await run({ ...linearCall, account: "yu@acme.com" });
+    expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/without it/) });
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  it("says that the account of a call is among its arguments", () => {
+    expect(createAction(config, deps).inputSchema).toMatchObject({
+      properties: { account: { "x-account-of": "toolkit" } },
+    });
+  });
+});
