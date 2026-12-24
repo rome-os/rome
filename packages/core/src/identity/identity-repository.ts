@@ -14,6 +14,12 @@ export interface Account {
   accountId: string;
 }
 
+/** An account of a person's, and how it became theirs. */
+export interface PersonAccount extends Account {
+  /** Only connecting it to Rome says that it is theirs, and no code sent from it does. */
+  byConnecting?: true;
+}
+
 /** A person Rome knows. */
 export interface Person {
   id: string;
@@ -61,13 +67,21 @@ export class IdentityRepository {
 
   /** The person's accounts, the one given to them last first. Accounts given
    *  in the same second keep the order they were written in. */
-  accountsOfNewestFirst(personId: string): Account[] {
+  accountsOfNewestFirst(personId: string): PersonAccount[] {
     return this.db
-      .select({ platform: identityAccounts.platform, accountId: identityAccounts.accountId })
+      .select({
+        platform: identityAccounts.platform,
+        accountId: identityAccounts.accountId,
+        byConnecting: identityAccounts.byConnecting,
+      })
       .from(identityAccounts)
       .where(eq(identityAccounts.identityId, personId))
       .orderBy(desc(identityAccounts.createdAt), desc(sql`rowid`))
-      .all();
+      .all()
+      .map(({ byConnecting, ...account }) => ({
+        ...account,
+        ...(byConnecting ? { byConnecting } : {}),
+      }));
   }
 
   /** Inserts `person` with `accounts` as theirs, unless one of the accounts
@@ -93,7 +107,7 @@ export class IdentityRepository {
   /** Gives `account` to `personId` unless no such person exists or another
    *  person holds it. Returns `"unknown"` or `"taken"` for those, having
    *  written nothing, else null. */
-  insertAccount(personId: string, account: Account, now: Date): AccountRefusal | null {
+  insertAccount(personId: string, account: PersonAccount, now: Date): AccountRefusal | null {
     return this.db.transaction((tx) => insertAccountIn(tx, personId, account, now));
   }
 
@@ -125,16 +139,23 @@ export type AccountRefusal = "unknown" | "taken";
 
 /** Gives `account` to `personId` inside `exec`, the one place Identity's rule
  *  that an account has one person is written. Giving it to the person who
- *  holds it already is a no-op. Returns why it wrote nothing, else null. */
+ *  holds it already only forgets that connecting made it theirs, unless this is
+ *  a connect too. Returns why it wrote nothing, else null. */
 export function insertAccountIn(
   exec: Exec,
   personId: string,
-  account: Account,
+  account: PersonAccount,
   now: Date,
 ): AccountRefusal | null {
   if (!personKnown(exec, personId)) return "unknown";
   const holder = holderOf(exec, account);
-  if (holder !== null) return holder === personId ? null : "taken";
+  if (holder !== null) {
+    if (holder !== personId) return "taken";
+    if (!account.byConnecting) {
+      exec.update(identityAccounts).set({ byConnecting: false }).where(accountIs(account)).run();
+    }
+    return null;
+  }
   exec
     .insert(identityAccounts)
     .values({ ...account, identityId: personId, createdAt: now })

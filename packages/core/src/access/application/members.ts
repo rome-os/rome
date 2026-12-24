@@ -9,6 +9,7 @@ import {
   type Identity,
   identityWithinTx,
   type Person,
+  type PersonAccount,
   ROME_CLOUD_EMAIL_PLATFORM,
   type SyncIdentity,
 } from "../../identity/identity.js";
@@ -152,7 +153,7 @@ export async function listMembers({ identity, access }: MemberContext): Promise<
 export async function guardianWithAccounts({
   identity,
   access,
-}: MemberContext): Promise<{ person: Person; accounts: Account[] } | null> {
+}: MemberContext): Promise<{ person: Person; accounts: PersonAccount[] } | null> {
   const guardian = (await access.members()).find((m) => m.role === "guardian");
   const person = guardian && (await identity.person(guardian.personId));
   if (!person) return null;
@@ -366,13 +367,13 @@ function inviteMemberWithinTx({ identity, access }: SyncMemberContext, email: st
 }
 
 /** Gives the guardian's person `account`, as {@link giveAccount} does. */
-export function giveGuardian(identity: SyncIdentity, guardianId: string, account: Account) {
+export function giveGuardian(identity: SyncIdentity, guardianId: string, account: PersonAccount) {
   giveAccount(identity, guardianId, account);
 }
 
 /** Gives the person `account`. One another person holds moves to them, and
  *  the move is logged. */
-function giveAccount(identity: SyncIdentity, personId: string, account: Account) {
+function giveAccount(identity: SyncIdentity, personId: string, account: PersonAccount) {
   const holder = identity.personOf(account);
   if (holder?.id === personId) return;
   if (holder) {

@@ -3,9 +3,14 @@
 
 import { randomUUID } from "node:crypto";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { type Person, IdentityRepository, type Account } from "./identity-repository.js";
+import {
+  type Person,
+  IdentityRepository,
+  type Account,
+  type PersonAccount,
+} from "./identity-repository.js";
 
-export type { Person, Account };
+export type { Person, Account, PersonAccount };
 
 /**
  * The platform of a Rome Cloud sign-in's account: the email Rome Cloud
@@ -59,7 +64,7 @@ export class Identity {
 
   /** {@link accountsOf}, the account given to the person last first, so the
    *  first on a platform is the newest the person holds there. */
-  async accountsOfNewestFirst(personId: string): Promise<Account[]> {
+  async accountsOfNewestFirst(personId: string): Promise<PersonAccount[]> {
     return this.sync.accountsOfNewestFirst(personId);
   }
 
@@ -78,7 +83,7 @@ export class Identity {
    *  {@link UnknownPersonError} when no person has `personId`, and with
    *  {@link AccountTakenError} when the account belongs to another person.
    *  Giving it again is a no-op. */
-  async addAccount(personId: string, account: Account): Promise<void> {
+  async addAccount(personId: string, account: PersonAccount): Promise<void> {
     this.sync.addAccount(personId, account);
   }
 
@@ -122,7 +127,7 @@ export class SyncIdentity {
     return this.repository.accountsOf(personId);
   }
 
-  accountsOfNewestFirst(personId: string): Account[] {
+  accountsOfNewestFirst(personId: string): PersonAccount[] {
     return this.repository.accountsOfNewestFirst(personId);
   }
 
@@ -141,7 +146,7 @@ export class SyncIdentity {
    *  {@link UnknownPersonError} when no person has `personId`, and
    *  {@link AccountTakenError} when the account belongs to another person.
    *  Giving it again is a no-op. */
-  addAccount(personId: string, account: Account): void {
+  addAccount(personId: string, account: PersonAccount): void {
     const normal = normalizedAccount(account);
     const refused = this.repository.insertAccount(personId, normal, new Date());
     if (refused === "unknown") throw new UnknownPersonError(personId);
@@ -175,9 +180,9 @@ export function identityWithinTx(tx: DrizzleTx): SyncIdentity {
  *  trimmed and lowercased, so one address is one account however it was
  *  typed. Access normalizes a visitor's email the same way; Identity imports
  *  no other context, so the rule is repeated here. */
-export function normalizedAccount(account: Account): Account {
+export function normalizedAccount<A extends Account>(account: A): A {
   if (account.platform !== "email" && account.platform !== ROME_CLOUD_EMAIL_PLATFORM) {
     return account;
   }
-  return { platform: account.platform, accountId: account.accountId.trim().toLowerCase() };
+  return { ...account, accountId: account.accountId.trim().toLowerCase() };
 }
