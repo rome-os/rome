@@ -1247,7 +1247,7 @@ async function main() {
   // Set once the email adapter is created (further down). Lets the main-agent
   // runtime context surface Rome's own provisioned inbox address, which is read
   // live when the prefix is cached on the first turn (after boot/provision).
-  let emailAdapterRef: EmailAdapter | null = null;
+  let emailAdapterRef: Pick<EmailAdapter, "getAddress"> | null = null;
   const systemPrompts = createSystemPrompts({
     sources: createPromptSources({
       apps: appCatalog,

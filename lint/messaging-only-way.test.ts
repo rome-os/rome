@@ -19,6 +19,7 @@ describe("the way to a chat app's client", () => {
   it.each([
     "connection.useMessagingClient((client) => client.send(chatId, message));",
     "registry.receiveAll(hear);",
+    "descriptor.capabilities.messaging!.createClient(credential, kit).send(chatId, message);",
     'import type { AnyMessagingClient } from "../connections/messaging/adapter.js";',
   ])("refuses %s outside Messaging", (text) => {
     write("chats/send.ts", `\n${text}`);

@@ -9,14 +9,13 @@ import { fileURLToPath } from "node:url";
 
 /** What reaches a client, and the files that may name it: where it is made, and
  *  the one that uses it. */
-const WAYS_IN = /\b(useMessagingClient|receiveAll|AnyMessagingClient|LiveMessagingClient)\b/;
+const WAYS_IN =
+  /\b(useMessagingClient|receiveAll|AnyMessagingClient|LiveMessagingClient|messaging[!?]?\.createClient)\b/;
 const ALLOWED = new Set([
   "connections/held-messaging.ts",
   "connections/registry.ts",
   "connections/types.ts",
   "connections/test-fixtures.ts",
-  // It runs a client's receiving for the registry.
-  "connections/actor/messaging-client.ts",
 ]);
 
 /** Each line of `srcDir` that reaches a client without Messaging. */
