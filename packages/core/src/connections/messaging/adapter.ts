@@ -169,8 +169,8 @@ export interface AccountStatus {
   /** True while a read of those settings has not answered, so they may change
    *  within seconds. */
   checking?(): boolean;
-  /** The communities the account is in, such as the Discord servers Rome's bot
-   *  is in, for an app whose account is told apart by them. */
+  /** The communities the account is in, for an app whose account is told apart
+   *  by them. */
   communities?(): Community[];
   /** Why receiving is impaired while the sign-in stays good, or null. */
   degradation?(): CapabilityDegradation | null;

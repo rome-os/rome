@@ -288,6 +288,9 @@ describe("channelList", () => {
     });
     await send.activity!.begin({ chatId: "c-1" as ChatId, messageId: "m-1" });
     expect(show).toHaveBeenCalledWith("c-1", "m-1");
+    // The sign stands on a message, so work that names none shows nothing.
+    await expect(send.activity!.begin({ chatId: "c-1" as ChatId })).resolves.toBeNull();
+    expect(show).toHaveBeenCalledTimes(1);
   });
 
   it("delivers admitted, answerable messages to a subscription that outlives reconnects", async () => {
