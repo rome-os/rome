@@ -217,15 +217,17 @@ describe("mail collection", () => {
     function two(work: ConnectionState = "working", names = [ME, WORK]) {
       const mailbox = (id: string, name: string, account: string, state: () => ConnectionState) => {
         const read = rs.fn(async (_ids: string[], _signal: AbortSignal): Promise<PullRead[]> => []);
+        const address = rs.fn(async () => account);
         return {
           read,
+          address,
           held: { connectionId: id, kind: "google", account: name },
           connection: {
             id,
             connectionKind: "google",
             createdAt: MADE,
             state,
-            act: { pull: { read, address: async () => account } },
+            act: { pull: { read, address } },
           },
         };
       };
@@ -276,6 +278,22 @@ describe("mail collection", () => {
       await s.collect(event({ account: "Mei", emailAddress: WORK }, new Date()));
       expect(s.office.read).toHaveBeenCalledTimes(1);
       expect(s.home.read).not.toHaveBeenCalled();
+    });
+
+    it("does not take one mailbox for another that had its name before", async () => {
+      const s = two("working", [WORK, "New name"]);
+      await s.collect(s.of(WORK));
+      expect(s.office.read).toHaveBeenCalledTimes(1);
+      expect(s.home.read).not.toHaveBeenCalled();
+    });
+
+    it("finds a mailbox while another cannot say its address", async () => {
+      const s = two();
+      s.home.address.mockRejectedValue(new Error("429"));
+      await s.collect(event({ account: "Mei", emailAddress: WORK }, new Date()));
+      expect(s.office.read).toHaveBeenCalledTimes(1);
+      const lost = event({ account: "Mei", emailAddress: "gone@example.com" }, new Date());
+      await expect(s.collect(lost)).rejects.toThrow("429");
     });
 
     it("reads no mail of one that is disconnected in the other", async () => {

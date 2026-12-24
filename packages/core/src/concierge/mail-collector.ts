@@ -50,33 +50,43 @@ export async function collectMail(
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (mailboxes.length === 0) return "not_yet";
   const named = event.data.account;
-  const sameName = mailboxes.filter(
-    (each) => typeof named === "string" && sameAccount(each.account, named),
-  );
+  const isNamed = (its: { account: string }) =>
+    typeof named === "string" && sameAccount(its.account, named);
   // An account is named by what its sign-in says, which a reconnect may change and two
-  // may share. The mailbox's own address then tells.
-  const reached = (sameName.length > 0 ? sameName : mailboxes).flatMap(
-    ({ connectionId }) => connections.all().find(({ id }) => id === connectionId) ?? [],
-  );
+  // may share. So with several, the mailbox's own address tells, the named one asked first.
+  const [only] = mailboxes.length === 1 && isNamed(mailboxes[0]!) ? mailboxes : [];
+  const reached = [
+    ...mailboxes.filter(isNamed),
+    ...mailboxes.filter((its) => !isNamed(its)),
+  ].flatMap(({ connectionId }) => connections.all().find(({ id }) => id === connectionId) ?? []);
   // Its mailbox was disconnected since, which ended what Rome does with its mail.
   const possible = reached.filter(({ createdAt }) => createdAt <= event.publishedAt);
   if (possible.length === 0) return notCollected("of an earlier connection");
   let connection, pull;
   let waits = false;
+  const failures: unknown[] = [];
   for (const each of possible) {
     const its = await pullOf(connections, each.id);
-    if (!its) waits = true;
-    else if (
-      sameName.length === 1 ||
-      (await its.address(AbortSignal.timeout(READ_MS))) === account
-    ) {
-      connection = each;
-      pull = its;
-      break;
+    if (!its) {
+      waits = true;
+      continue;
     }
+    try {
+      if (!only && (await its.address(AbortSignal.timeout(READ_MS))) !== account) continue;
+    } catch (error) {
+      // One that cannot say its address does not keep the mail from another that can.
+      if (each.state() === "working") failures.push(error);
+      else waits = true;
+      continue;
+    }
+    connection = each;
+    pull = its;
+    break;
   }
-  if (!connection || !pull)
+  if (!connection || !pull) {
+    if (failures.length > 0) throw failures[0];
     return waits ? "not_yet" : notCollected("of a mailbox that is not connected");
+  }
   let mail;
   try {
     [mail] = await pull.read([messageId], AbortSignal.timeout(READ_MS));
