@@ -160,7 +160,7 @@ async function flushTelemetryThenExit(exitCode: number): Promise<never> {
     process.exit(exitCode);
   }
 }
-import { getDb, type DrizzleDb } from "./db/index.js";
+import { getDb, type DrizzleDb, type DrizzleTx } from "./db/index.js";
 import { runMigrations } from "./db/migrate.js";
 import { LinkedInStoreRepository } from "./db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "./db/repositories/whatsapp-store.js";
@@ -426,6 +426,7 @@ import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { DeviceActions } from "./app-host/device-actions.js";
 import { registerOlderDeviceActions } from "./app-host/device-agent-tools.js";
 import { moveSavedDeviceCalls } from "./app-host/moved-device-calls.js";
+import { nameOnlyAccount } from "./app-host/only-account-calls.js";
 import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
 import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
@@ -876,6 +877,8 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
+  let keepOnlyAccount: (tx: DrizzleTx, added: { id: string; connectionKind: string }) => void =
+    () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
@@ -888,6 +891,7 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
+          keepOnlyAccount(tx, record);
           if (event.granted) {
             announceConnected(record.connectionKind, record.id, event);
           }
@@ -1462,6 +1466,8 @@ async function main() {
     legacyActorOf,
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
+  keepOnlyAccount = (tx, added) =>
+    nameOnlyAccount({ held, routines: routinesRepo, engine: routineEngine }, tx, added);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
     resolveGuardianTimezone(settingsRepo),
   );
@@ -2964,11 +2970,12 @@ async function main() {
     },
     settingsRepo,
     chatSettings,
-    whatsAppSyncSink: refreshingAfter(
-      whatsAppStoreRepo,
-      ["upsertContacts", "upsertChats"],
-      refreshWhatsAppProfiles,
-    ),
+    whatsAppSyncSinkOf: (accountId) =>
+      refreshingAfter(
+        whatsAppStoreRepo.mirrorOf(accountId),
+        ["upsertContacts", "upsertChats"],
+        refreshWhatsAppProfiles,
+      ),
     // A Discord bot's slash commands read and change its chats' rules.
     discordCommandsOf: (connectionId) =>
       entrance.commands(

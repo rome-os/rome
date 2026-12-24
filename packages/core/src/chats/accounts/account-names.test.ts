@@ -50,7 +50,7 @@ describe("AccountNames", () => {
       sentinelLogRepo,
     });
 
-    await whatsAppStore.upsertContacts([
+    await whatsAppStore.mirrorOf("me@s.whatsapp.net").upsertContacts([
       { jid: PHONE, phoneNumber: "15550007777", name: "Ada Lovelace" },
       { jid: LID, phoneNumber: "15550007777" },
       { jid: NAMELESS, phoneNumber: "15550001111", name: "", notify: "", verifiedName: "" },

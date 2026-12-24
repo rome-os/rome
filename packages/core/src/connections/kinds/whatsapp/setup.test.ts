@@ -37,7 +37,7 @@ async function pairing(openSocket?: OpenWhatsAppSocket) {
   const commit = rs.fn(async (_grant: SetupGrant, _signal: AbortSignal) => {});
   const session = new SetupSession({
     fn: makeWhatsAppSetup({
-      syncSink: noSync,
+      syncSinkOf: () => noSync,
       openSocket: openSocket ?? whatsapp.openSocket,
       makeQrDataUrl: fakeQrDataUrl,
     }),
@@ -151,7 +151,7 @@ describe("makeWhatsAppSetup", () => {
 describe("WhatsApp setup discovery", () => {
   function makeRegistry(): SetupRegistry {
     const descriptor = createWhatsAppDescriptor({
-      syncSink: noSync,
+      syncSinkOf: () => noSync,
       openSocket: fakeWhatsApp().openSocket,
     });
     return {

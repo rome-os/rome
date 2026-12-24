@@ -25,6 +25,11 @@ const baileys =
  * reads describe a message through the same row mapper, so a line reads the
  * same sender, chat and attachments through either.
  *
+ * `query` reads what the channel's account synced, which `accountIdOf` names,
+ * or, while it answers null, the rows Rome knows no account of. The account
+ * reads are of a contact, whichever of Rome's accounts talked with them. A
+ * message that two accounts' mirrors hold is one message there.
+ *
  * The account reads are scoped by chat. A WhatsApp message hangs off the chat
  * it was said in, and a direct chat is addressed by the contact. A contact
  * reachable both as a phone JID and as a `@lid` JID has a chat under each, and
@@ -40,10 +45,14 @@ const baileys =
  *   Carrying it here would let a directory row preview a thumbs-up and open on
  *   the message it was aimed at.
  */
-export function whatsAppMessages(db: DrizzleDb): Messages {
-  const mirror = new WhatsAppStoreRepository(db);
+export function whatsAppMessages(
+  db: DrizzleDb,
+  accountIdOf: () => string | null = () => null,
+): Messages {
+  const store = new WhatsAppStoreRepository(db);
   return {
     async query({ chatId, since, after, limit }) {
+      const mirror = store.mirrorOf(accountIdOf() ?? "");
       const chat = chatId ? canonicalChat(chatId) : null;
       const rows = await readQueryWindow(
         (from, count, until) => mirror.fetchHistory(chat, from, count, until),
@@ -69,7 +78,11 @@ export function whatsAppMessages(db: DrizzleDb): Messages {
           FROM wa_messages m
           WHERE ${chats}
             AND m.chat_jid NOT LIKE '%@g.us'
-            AND coalesce(m.type, '') <> 'reaction'`;
+            AND coalesce(m.type, '') <> 'reaction'
+            AND NOT EXISTS (
+              SELECT 1 FROM wa_messages o
+              WHERE o.chat_jid = m.chat_jid AND o.id = m.id AND o.rowid < m.rowid
+            )`;
       },
       detail: {
         of: (key) => sql`(

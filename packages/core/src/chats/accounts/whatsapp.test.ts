@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "@rstest/core";
 import { createTestDb } from "../../test/db.js";
 import type { DrizzleDb } from "../../db/index.js";
-import { WhatsAppStoreRepository } from "../../db/repositories/whatsapp-store.js";
+import {
+  type WhatsAppMirror,
+  WhatsAppStoreRepository,
+} from "../../db/repositories/whatsapp-store.js";
 import { WhatsAppAccounts } from "./whatsapp.js";
 
 const PHONE = "15550007777@s.whatsapp.net";
@@ -22,6 +25,7 @@ describe("WhatsAppAccounts", () => {
   let db: DrizzleDb;
   let close: () => void;
   let repo: WhatsAppStoreRepository;
+  let mirror: WhatsAppMirror;
   let accounts: WhatsAppAccounts;
 
   beforeEach(() => {
@@ -29,20 +33,21 @@ describe("WhatsAppAccounts", () => {
     db = t.db;
     close = t.close;
     repo = new WhatsAppStoreRepository(db);
+    mirror = repo.mirrorOf("me@s.whatsapp.net");
     accounts = new WhatsAppAccounts(repo);
   });
 
   afterEach(() => close());
 
   it("keeps one id when a message lands on the other address", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: PHONE, phoneNumber: "15550007777", name: "One Contact" },
       { jid: LID, phoneNumber: "15550007777", name: "One Contact" },
     ]);
-    await repo.upsertMessages([message("a", PHONE, "2026-08-20T10:00:00Z", "on phone")]);
+    await mirror.upsertMessages([message("a", PHONE, "2026-08-20T10:00:00Z", "on phone")]);
     const before = (await accounts.resolve(PHONE))!.id;
 
-    await repo.upsertMessages([message("b", LID, "2026-08-21T10:00:00Z", "on lid")]);
+    await mirror.upsertMessages([message("b", LID, "2026-08-21T10:00:00Z", "on lid")]);
 
     expect((await accounts.resolve(PHONE))!.id).toBe(before);
     expect((await accounts.resolve(LID))!.id).toBe(before);
@@ -50,7 +55,7 @@ describe("WhatsAppAccounts", () => {
   });
 
   it("folds both addresses into a single account", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: PHONE, phoneNumber: "15550007777", name: "One Contact" },
       { jid: LID, phoneNumber: "15550007777" },
     ]);
@@ -67,7 +72,7 @@ describe("WhatsAppAccounts", () => {
   it("folds an address-book row that has not learned its phone number yet", async () => {
     // The store groups on the stored number, so these two rows stay separate
     // cards. They are still one account, and one account is one `Account`.
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "15550009999@s.whatsapp.net", name: "Split Contact" },
       { jid: "99900099999@lid", phoneNumber: "15550009999" },
     ]);
@@ -80,7 +85,7 @@ describe("WhatsAppAccounts", () => {
   });
 
   it("carries every stored address, and the derived id, on the one account", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "15550009999@s.whatsapp.net", name: "Split Contact" },
       { jid: "99900099999@lid", phoneNumber: "15550009999" },
     ]);
@@ -96,7 +101,7 @@ describe("WhatsAppAccounts", () => {
   });
 
   it("holds no name for an unnamed account, and still carries its number", async () => {
-    await repo.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777" }]);
+    await mirror.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777" }]);
 
     const page = await accounts.listAccounts({ limit: 50 });
     expect(page.accounts[0].name).toBeNull();
@@ -107,7 +112,7 @@ describe("WhatsAppAccounts", () => {
     // The two are joined by the caller — a fold lists the book and resolves the
     // addresses it already holds — so they must describe the same mirror, and a
     // whole directory should not cost a scan per call.
-    await repo.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
+    await mirror.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
     let reads = 0;
     const listContacts = repo.listContacts.bind(repo);
     repo.listContacts = async () => {
@@ -120,20 +125,20 @@ describe("WhatsAppAccounts", () => {
 
     // The sharing lasts exactly as long as the read: a later caller sees a
     // contact the first two could not have.
-    await repo.upsertContacts([{ jid: LID, phoneNumber: "15550008888", name: "Later" }]);
+    await mirror.upsertContacts([{ jid: LID, phoneNumber: "15550008888", name: "Later" }]);
     expect((await accounts.listAccounts({ limit: 50 })).accounts).toHaveLength(2);
   });
 
   it("resolves a device-suffixed JID and a bare phone number", async () => {
-    await repo.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
+    await mirror.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
 
     expect((await accounts.resolve("15550007777:7@s.whatsapp.net"))!.id).toBe(PHONE);
     expect((await accounts.resolve("+1 555-000-7777"))!.id).toBe(PHONE);
   });
 
   it("excludes group chats", async () => {
-    await repo.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
-    await repo.upsertChats([{ jid: "12345-67890@g.us", name: "Team", isGroup: true }]);
+    await mirror.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
+    await mirror.upsertChats([{ jid: "12345-67890@g.us", name: "Team", isGroup: true }]);
 
     const page = await accounts.listAccounts({ limit: 50 });
     expect(page.accounts.map((a) => a.id)).toEqual([PHONE]);
@@ -141,7 +146,7 @@ describe("WhatsAppAccounts", () => {
   });
 
   it("returns null for an unknown identifier", async () => {
-    await repo.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
+    await mirror.upsertContacts([{ jid: PHONE, phoneNumber: "15550007777", name: "One Contact" }]);
 
     expect(await accounts.resolve("15550001111@s.whatsapp.net")).toBeNull();
     expect(await accounts.resolve("00000000000@lid")).toBeNull();
@@ -149,7 +154,7 @@ describe("WhatsAppAccounts", () => {
   });
 
   it("answers a limit that is not a number with a page, not a false exhaustion", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "15550000001@s.whatsapp.net", phoneNumber: "15550000001", name: "Ada" },
       { jid: "15550000002@s.whatsapp.net", phoneNumber: "15550000002", name: "Bea" },
     ]);
@@ -162,15 +167,15 @@ describe("WhatsAppAccounts", () => {
   it("moves a named LID row onto the phone form once the mirror learns the number", async () => {
     // A documented open gap, pinned so the follow-up sees it move rather than
     // trusting an `AccountId` persisted before the number arrived.
-    await repo.upsertContacts([{ jid: "named-lid@lid", name: "Lia" }]);
+    await mirror.upsertContacts([{ jid: "named-lid@lid", name: "Lia" }]);
     expect((await accounts.resolve("named-lid@lid"))!.id).toBe("named-lid@lid");
 
-    await repo.upsertContacts([{ jid: "named-lid@lid", phoneNumber: "15551234567" }]);
+    await mirror.upsertContacts([{ jid: "named-lid@lid", phoneNumber: "15551234567" }]);
     expect((await accounts.resolve("named-lid@lid"))!.id).toBe("15551234567@s.whatsapp.net");
   });
 
   it("pages and filters by query", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "15550000001@s.whatsapp.net", phoneNumber: "15550000001", name: "Ada" },
       { jid: "15550000002@s.whatsapp.net", phoneNumber: "15550000002", name: "Bea" },
       { jid: "15550000003@s.whatsapp.net", phoneNumber: "15550000003", name: "Cy" },

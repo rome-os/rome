@@ -7,6 +7,8 @@ import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { pasted } from "../../connections/schemes.js";
 import type { Connection, ConnectionDescriptor } from "../../connections/types.js";
+import { channels as channelRecords } from "../../db/schema.js";
+import { WhatsAppStoreRepository } from "../../db/repositories/whatsapp-store.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
@@ -539,5 +541,49 @@ describe("joinLaterChannel", () => {
       expect(heard.map((event) => event.message.messageId)).toEqual(["to the second bot", "next"]),
     );
     expect(channels.filter((channel) => channel.name === `later-${second.id}`)).toHaveLength(1);
+  });
+});
+
+describe("channelList's WhatsApp history", () => {
+  let testDb: TestDb;
+
+  afterEach(() => {
+    testDb.close();
+  });
+
+  it("is what the channel's own account synced", async () => {
+    testDb = createTestDb();
+    const { db } = testDb;
+    const store = new WhatsAppStoreRepository(db);
+    const said = (id: string) => ({
+      id,
+      chatJid: "1555@s.whatsapp.net",
+      fromMe: false,
+      timestamp: new Date(1_000_000),
+      type: "text",
+      text: id,
+      hasMedia: false,
+    });
+    await store.mirrorOf("me@s.whatsapp.net").upsertMessages([said("to me")]);
+    await store.mirrorOf("other@s.whatsapp.net").upsertMessages([said("to the other")]);
+    db.insert(channelRecords)
+      .values({
+        id: "whatsapp",
+        connectionKind: "whatsapp",
+        platform: "whatsapp",
+        platformAccountId: "me@s.whatsapp.net",
+        createdAt: new Date(0),
+      })
+      .run();
+
+    const channels = channelList({
+      db,
+      whatsAppAccounts: noAccounts,
+      linkedInAccounts: noAccounts,
+    });
+    const whatsapp = channels.find((channel) => channel.name === "whatsapp")!;
+    const messages = await whatsapp.messages!.query({ since: new Date(0) });
+
+    expect(messages.map((message) => message.text)).toEqual(["to me"]);
   });
 });
