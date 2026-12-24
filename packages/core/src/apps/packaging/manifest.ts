@@ -13,6 +13,20 @@ import { widthUnits } from "./width-units.js";
 /** Display budget for `tagline`, shared with the social-card template. */
 export const TAGLINE_MAX_WIDTH_UNITS = 80;
 
+/** How many characters of `description` the list of apps an agent reads shows. */
+export const DESCRIPTION_LISTED_CHARS = 300;
+
+/** What to tell the author of an app whose `description` the list cuts, or null. */
+export function descriptionWarning(description: string): string | null {
+  const length = Array.from(description.trim()).length;
+  if (length <= DESCRIPTION_LISTED_CHARS) return null;
+  return (
+    `app.yaml description is ${length} characters. Agents see only the first ${DESCRIPTION_LISTED_CHARS} ` +
+    "when they look for an app. Say there what the app does and when to use it, and move how to " +
+    "use it into the descriptions of its actions and skills."
+  );
+}
+
 /** SQL identifier rule for `app.yaml#db.tablePrefix`; reused by manifest validation and the uninstall-purge primitive. */
 export const TABLE_PREFIX_PATTERN = /^[a-z][a-z0-9_]*$/;
 
