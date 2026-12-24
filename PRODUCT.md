@@ -12,10 +12,10 @@ The dashboard, the desktop shell and Rome Apps are web surfaces. The iOS app als
 
 ## Users
 
-**Design for a person who runs a business and is not technical.** They hand Rome work and judge it by the result. They know their customers, orders and calendar. They do not know what a token, a webhook, an MCP server or an agent trace is, and using Rome must not require it.
+**Design for a team whose people are not technical.** They share one Rome, hand it work and judge it by the result. They know their customers, orders and calendar. They do not know what a token, a webhook, an MCP server or an agent trace is, and using Rome must not require it.
 
-- The **guardian** owns the Rome, and **members** are their team. Members do almost everything the guardian does ([access](docs/product/access/README.md)). A **visitor** opens one shared app and needs to know nothing about Rome.
-- **Builders** write apps, read code and self-host. They get their depth one step further in, such as a trace behind a link. When the two groups need different things on one screen, the person who is not technical wins.
+- The **guardian** owns the Rome, and **members** are the rest of the team. Members do almost everything the guardian does ([access](docs/product/access/README.md)). A **visitor** opens one shared app and needs to know nothing about Rome.
+- **Builders** write apps, read code and self-host. They get their depth one step further in, such as a trace behind a link. When the two groups need different things on one screen, the team that is not technical wins.
 
 ## Product Purpose
 
