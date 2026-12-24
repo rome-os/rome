@@ -101,11 +101,12 @@ describe("SettingsPage failures", () => {
     const typed = (name as HTMLInputElement).value;
 
     act(() => fail(response(false, 503, { error: "Settings service unavailable" })));
-    expect(await screen.findByText("Settings service unavailable")).toBeTruthy();
+    // Each of the two switches the settings hold says so in its own row.
+    expect(await screen.findAllByText("Settings service unavailable")).toHaveLength(2);
     expect((screen.getByLabelText("Name apps use") as HTMLInputElement).value).toBe(typed);
     expect(screen.queryByRole("switch", { name: "Allow agent reports", hidden: true })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry", hidden: true }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry", hidden: true })[0]!);
     expect(
       await screen.findByRole("switch", { name: "Allow agent reports", hidden: true }),
     ).toBeTruthy();

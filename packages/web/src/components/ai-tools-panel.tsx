@@ -972,9 +972,7 @@ export function AiToolsPanel({
   // card's height and the cards' order, so they draw once all three are known.
   // A read that fails holds nothing up.
   const cardsPending =
-    (status.isPending && status.errorUpdateCount === 0) ||
-    awaitsFirstRead(defaultProviderQuery) ||
-    showUsage === null;
+    awaitsFirstRead(status) || awaitsFirstRead(defaultProviderQuery) || showUsage === null;
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.

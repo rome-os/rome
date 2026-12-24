@@ -23,7 +23,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
 import { GitHubPanel, useGitHubLinkOutcome, useTeamGitHub } from "@/components/team-github";
-import { InlineSkeleton } from "@/components/inline-skeleton";
+import { InlineSkeleton, TextSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PlatformPanels, PlatformPanelsSkeleton } from "@/components/team-platforms";
 import { SlackPanels, useTeamSlack } from "@/components/team-slack";
@@ -179,6 +179,19 @@ export function TeamSection() {
     skeletonPanels +
     useRememberedCount("team.github", github.data && Number(github.data.member === true), 0);
 
+  // Members who never signed in have a line more, and the guardian with a name too.
+  const skeletonUnsigned = useRememberedCount(
+    "team.unsigned",
+    team.data &&
+      team.data.cloudEmailAccess.filter((email) => !team.data.joined.includes(email)).length,
+    0,
+  );
+  const guardianDetail = useRememberedCount(
+    "team.guardian-detail",
+    team.data && Number(Boolean(team.data.guardian?.name && team.data.guardian.email)),
+    1,
+  );
+
   if (team.isError) {
     return (
       <Card>
@@ -194,6 +207,23 @@ export function TeamSection() {
   }
 
   const pending = team.isPending;
+  // The words a member's line ends in, so it wraps as it will.
+  const memberPlaceholder = (unsigned: boolean) => ({
+    detail: unsigned && <TextSkeleton>{t("team.members.notSignedInHint")}</TextSkeleton>,
+    end: (
+      <>
+        <span data-slot="skeleton" className="animate-pulse rounded-full bg-muted">
+          <span className="invisible">
+            <StatusPill
+              tone="success"
+              label={unsigned ? t("team.members.notSignedIn") : t("team.members.active")}
+            />
+          </span>
+        </span>
+        <Skeleton className="size-[var(--control-h-sm)]" />
+      </>
+    ),
+  });
   // Which row is the reader's own is known only with their identity. The rows wait
   // for it when that row holds panels, so its extra height never leaves and returns.
   const rowsPending = pending || (skeletonOwnPanels > 0 && awaitsFirstRead(identity));
@@ -265,6 +295,16 @@ export function TeamSection() {
                   key={index}
                   mine={index === 0}
                   panels={index === 0 ? skeletonOwnPanels : skeletonPanels}
+                  {...(index === 0
+                    ? {
+                        detail: guardianDetail > 0 && <InlineSkeleton className="h-3 w-32" />,
+                        end: (
+                          <Badge variant="muted">
+                            <TextSkeleton>{t("team.discord.guardian")}</TextSkeleton>
+                          </Badge>
+                        ),
+                      }
+                    : memberPlaceholder(index >= skeletonPeople - skeletonUnsigned))}
                 />
               ))}
             </ul>
@@ -526,7 +566,7 @@ function TeamRow({
 }: {
   mark: ReactNode;
   name: ReactNode;
-  detail?: string;
+  detail?: ReactNode;
   /** Paints the detail when it asks the team to act. */
   detailTone?: "warning";
   /** A block on its own line under the row, as wide as it, such as the
@@ -561,16 +601,24 @@ function TeamRow({
 }
 
 /** A person's row while the team loads, over the `panels` it is expected to hold. */
-function TeamRowSkeleton({ mine, panels }: { mine: boolean; panels: number }) {
+function TeamRowSkeleton({
+  mine,
+  panels,
+  detail,
+  end = <Skeleton className="h-[var(--control-h-sm)] w-16" />,
+}: {
+  mine: boolean;
+  panels: number;
+  detail?: ReactNode;
+  end?: ReactNode;
+}) {
   return (
     <TeamRow
       mark={<Skeleton className="size-8 shrink-0 rounded-full" />}
       name={<InlineSkeleton className="h-3.5 w-40 max-w-full" />}
+      detail={detail}
       below={<PlatformPanelsSkeleton mine={mine} count={panels} />}
-      // The guardian's row ends in a badge, everyone else's in a menu button.
-      end={
-        <Skeleton className={mine ? "h-[var(--badge-h)] w-16" : "h-[var(--control-h-sm)] w-16"} />
-      }
+      end={end}
     />
   );
 }

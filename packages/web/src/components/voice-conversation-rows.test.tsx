@@ -53,6 +53,8 @@ function serve(
   available = true,
   answer: {
     preview?: () => Promise<Response>;
+    /** Fails every read of the settings. */
+    unreadable?: boolean;
     save?: () => Promise<void>;
     /** Holds a read after the first, answering what was saved when it was asked. */
     read?: () => Promise<void>;
@@ -71,6 +73,7 @@ function serve(
     calls.push({ method, path, body });
     if (path === "/api/voice-conversation") return Response.json({ available });
     if (path === "/api/voice-conversation/settings") {
+      if (answer.unreadable) return Response.json({ error: "down" }, { status: 503 });
       if (method === "PUT") {
         await answer.save?.();
         settings = body;
@@ -163,6 +166,12 @@ describe("the voice conversation rows in Settings", () => {
     expect(calls.filter((call) => call.path.endsWith("/preview"))).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Stop the sample" }));
     expect(screen.getByRole("button", { name: "Play a sample" })).toBeTruthy();
+  });
+
+  it("draws no placeholder choices once the settings failed to load", async () => {
+    const { view } = serve(true, { unreadable: true });
+    expect(await screen.findByText("Failed to load voice conversation settings")).toBeTruthy();
+    expect(view.container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 
   it("shows nothing where no voice conversation is offered", async () => {

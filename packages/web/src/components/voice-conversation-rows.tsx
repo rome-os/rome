@@ -91,6 +91,7 @@ export function VoiceConversationRows({
     if (hear) sample.play(next);
   };
   const failed = query.isError || mutation.isError;
+  const reading = awaitsFirstRead(query);
   const sampleLabel = sample.playing
     ? t("system.voiceConversation.stopSample")
     : t("system.voiceConversation.playSample");
@@ -142,7 +143,11 @@ export function VoiceConversationRows({
             >
               {/* The name only: the list says what each voice sounds like. */}
               <SelectValue
-                placeholder={<TextSkeleton>{VOICE_CONVERSATION_VOICES[0].id}</TextSkeleton>}
+                placeholder={
+                  reading ? (
+                    <TextSkeleton>{VOICE_CONVERSATION_VOICES[0].id}</TextSkeleton>
+                  ) : undefined
+                }
               >
                 {settings?.voice}
               </SelectValue>
@@ -179,7 +184,7 @@ export function VoiceConversationRows({
               id={`${uid}-speed`}
               aria-label={t("system.voiceConversation.speed.title")}
             >
-              <SelectValue placeholder={<TextSkeleton>1.1×</TextSkeleton>} />
+              <SelectValue placeholder={reading ? <TextSkeleton>1.1×</TextSkeleton> : undefined} />
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {VOICE_CONVERSATION_SPEEDS.map((speed) => (

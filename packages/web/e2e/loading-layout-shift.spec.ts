@@ -37,7 +37,7 @@ const NOTICEABLE = 0.01;
  * and adds up the shifts inside the page under test. The sidebar and the chat
  * behind the Settings dialog are not part of it.
  */
-async function openSlowly(page: Page, route: string, loaded: string): Promise<number> {
+async function slowAnswers(page: Page): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem("i18nextLng", "en");
     const state = window as unknown as { __shift: number; __pending: number; __served: number };
@@ -75,6 +75,11 @@ async function openSlowly(page: Page, route: string, loaded: string): Promise<nu
       }
     }).observe({ type: "layout-shift", buffered: true });
   });
+}
+
+/** Opens a page over slow answers and waits for it to settle. Gives its shift score. */
+async function openSlowly(page: Page, route: string, loaded: string): Promise<number> {
+  await slowAnswers(page);
   await page.goto(route);
   // A placeholder can hold the same words, so it does not count.
   await expect(
@@ -102,6 +107,20 @@ async function openSlowly(page: Page, route: string, loaded: string): Promise<nu
   return page.evaluate(() => (window as unknown as { __shift: number }).__shift);
 }
 
+/**
+ * Pages that swap a whole placeholder for their content, which the browser barely
+ * scores as a shift, each with headings that must stay where they first show.
+ */
+const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
+  { route: "/app-details/fitness-tracker", loaded: "v0.", headings: ["Manage", "Agents"] },
+  {
+    route: "/routines/routine-brief",
+    loaded: "daily_summary",
+    headings: ["What it runs", "Run history"],
+  },
+  { route: "/settings/team", loaded: "partner@example.com", headings: ["Pending invites"] },
+];
+
 for (const { name, ...use } of [
   // Touch makes controls and text larger, so a phone is more than a narrow window.
   { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
@@ -118,6 +137,35 @@ for (const { name, ...use } of [
         await first.close();
 
         expect(await openSlowly(await context.newPage(), route, loaded)).toBeLessThan(NOTICEABLE);
+      });
+    }
+    for (const { route, loaded, headings } of HEADINGS) {
+      test(`${route} keeps its headings in place`, async ({ context }) => {
+        test.setTimeout(120_000);
+        const first = await context.newPage();
+        await openSlowly(first, route, loaded);
+        await first.close();
+
+        const page = await context.newPage();
+        const tops = () =>
+          Promise.all(
+            headings.map(async (heading) => {
+              const box = await page
+                .getByRole("heading", { name: heading, includeHidden: true })
+                .boundingBox();
+              return Math.round(box?.y ?? Number.NaN);
+            }),
+          );
+        await slowAnswers(page);
+        await page.goto(route);
+        await page.getByRole("heading", { name: headings[0], includeHidden: true }).waitFor();
+        await expect(page.getByText(loaded).first()).toBeHidden();
+        const before = await tops();
+        await expect(page.getByText(loaded).first()).toBeVisible({ timeout: 45_000 });
+        await page.waitForTimeout(3_000);
+        for (const [index, top] of (await tops()).entries()) {
+          expect(Math.abs(top - before[index]!), headings[index]).toBeLessThanOrEqual(2);
+        }
       });
     }
   });

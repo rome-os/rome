@@ -905,6 +905,7 @@ function AdvancedSection({
   const { t } = useTranslation("settings");
   const [showEasterEgg, setShowEasterEgg] = useState(false);
   const sequenceRef = useRef(ADVANCED_EASTER_EGG_INITIAL_SEQUENCE);
+  const failure = loadError === null ? null : { message: loadError, onRetry };
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -922,19 +923,6 @@ function AdvancedSection({
   return (
     <Measure>
       <Section className="gap-8">
-        {loadError && (
-          <Card>
-            <CardContent className="flex flex-col items-start gap-3">
-              <p role="alert" className="text-ui text-destructive">
-                {loadError}
-              </p>
-              <Button type="button" size="sm" onClick={onRetry}>
-                <RefreshCw data-icon="inline-start" />
-                {t("page.retry")}
-              </Button>
-            </CardContent>
-          </Card>
-        )}
         <SettingsGroup title={t("system.title")}>
           <FormRows>
             <SystemVersionRow />
@@ -944,8 +932,18 @@ function AdvancedSection({
         </SettingsGroup>
         <VoiceSection />
         <FeaturesSection />
-        <AccessControlSection settings={settings} onSave={onSave} saving={saving} />
-        <DeveloperSettingsSection settings={settings} onSave={onSave} saving={saving} />
+        <AccessControlSection
+          settings={settings}
+          failure={failure}
+          onSave={onSave}
+          saving={saving}
+        />
+        <DeveloperSettingsSection
+          settings={settings}
+          failure={failure}
+          onSave={onSave}
+          saving={saving}
+        />
         {showEasterEgg && <AdvancedEasterEggOverlay onClose={() => setShowEasterEgg(false)} />}
       </Section>
     </Measure>
@@ -971,11 +969,18 @@ function PresentationModeRow() {
   );
 }
 
+/** Why the settings behind a row could not load, and how to ask again. */
+interface SettingsFailure {
+  message: string;
+  onRetry: () => void;
+}
+
 function SettingsToggleRow({
   title,
   description,
   label,
   checked,
+  failure = null,
   onChange,
   disabled,
 }: {
@@ -984,18 +989,31 @@ function SettingsToggleRow({
   label: string;
   /** Null while the value loads. */
   checked: boolean | null;
+  /** Shown in the row instead of its description and switch. */
+  failure?: SettingsFailure | null;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation("settings");
   const id = useId();
   return (
     <FormRow>
       <FormRowHeading>
         <FormRowLabel htmlFor={id}>{title}</FormRowLabel>
-        {description && <FormRowDescription>{description}</FormRowDescription>}
+        {failure ? (
+          <FormRowDescription role="alert" className="text-destructive-fg">
+            {failure.message}
+          </FormRowDescription>
+        ) : (
+          description && <FormRowDescription>{description}</FormRowDescription>
+        )}
       </FormRowHeading>
       <FormRowControl>
-        {checked === null ? (
+        {failure ? (
+          <Button type="button" variant="outline" size="sm" onClick={failure.onRetry}>
+            {t("page.retry")}
+          </Button>
+        ) : checked === null ? (
           <Skeleton className="h-4.5 w-8 rounded-full" />
         ) : (
           <Switch
@@ -1013,10 +1031,12 @@ function SettingsToggleRow({
 
 function DeveloperSettingsSection({
   settings,
+  failure,
   onSave,
   saving,
 }: {
   settings: SettingsData | null;
+  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1025,7 +1045,12 @@ function DeveloperSettingsSection({
   return (
     <SettingsGroup title={t("advanced.developerSettings.title")}>
       <FormRows>
-        <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
+        <AiToolUsageAdvancedSection
+          settings={settings}
+          failure={failure}
+          onSave={onSave}
+          saving={saving}
+        />
         <TierModelMappingsRow settings={settings} onSave={onSave} saving={saving} />
       </FormRows>
     </SettingsGroup>
@@ -1362,7 +1387,7 @@ function VoiceSection() {
   );
   // Until the first check ends, retries included. A failed one shows the group,
   // whose first row says so, and stays while it is asked again.
-  const checking = info.isPending && info.errorUpdateCount === 0;
+  const checking = awaitsFirstRead(info);
   if (checking ? remembered === 0 : !info.isError && info.data?.available === false) return null;
 
   return (
@@ -1397,10 +1422,12 @@ function FeaturesSection() {
 
 function AiToolUsageAdvancedSection({
   settings,
+  failure,
   onSave,
   saving,
 }: {
   settings: SettingsData | null;
+  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1419,6 +1446,7 @@ function AiToolUsageAdvancedSection({
       title={t("advanced.aiToolUsage.title")}
       label={t("advanced.aiToolUsage.toggleLabel")}
       checked={enabled}
+      failure={failure}
       onChange={toggle}
       disabled={saving}
     />
@@ -1511,10 +1539,12 @@ function AdvancedEasterEggOverlay({ onClose }: { onClose: () => void }) {
 
 function AccessControlSection({
   settings,
+  failure,
   onSave,
   saving,
 }: {
   settings: SettingsData | null;
+  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1529,6 +1559,7 @@ function AccessControlSection({
           description={t("advanced.feedback.agentReports.description")}
           label={t("advanced.feedback.agentReports.toggleLabel")}
           checked={settings && (settings["feedback.agentReportsEnabled"] ?? true)}
+          failure={failure}
           onChange={(enabled) => void onSave({ "feedback.agentReportsEnabled": enabled })}
           disabled={saving}
         />

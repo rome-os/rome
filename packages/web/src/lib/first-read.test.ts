@@ -21,3 +21,27 @@ it("waits for the first read only, not for a refetch after it failed", async () 
   await again;
   stop();
 });
+
+it("keeps waiting while a first read is retried by itself", async () => {
+  const client = new QueryClient();
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey: ["retried"],
+    retry: 1,
+    retryDelay: 20,
+    queryFn: async () => {
+      reads += 1;
+      if (reads === 1) throw new Error("down");
+      return "up";
+    },
+  });
+  const waited: boolean[] = [];
+  const stop = observer.subscribe((result) => {
+    if (result.failureCount === 1) waited.push(awaitsFirstRead(result));
+  });
+  await observer.refetch({ cancelRefetch: false });
+  expect(waited).toContain(true);
+  expect(waited).not.toContain(false);
+  expect(awaitsFirstRead(observer.getCurrentResult())).toBe(false);
+  stop();
+});
