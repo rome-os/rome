@@ -35,6 +35,11 @@ export const devicesStatusSchema = z.object({
 });
 export type DevicesStatus = z.infer<typeof devicesStatusSchema>;
 
+/** The devices as last read (`GET /api/devices/last`), so `status` may be old. Empty also
+ * before the first read. */
+export const lastDevicesSchema = devicesStatusSchema.pick({ devices: true });
+export type LastDevices = z.infer<typeof lastDevicesSchema>;
+
 /** The guardian's devices, without saying who is online. */
 export const deviceListSchema = z.object({
   devices: z.array(z.object({ id: z.string(), name: z.string(), platform: z.string().nullable() })),

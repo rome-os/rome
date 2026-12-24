@@ -18,7 +18,11 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-function renderDevices(load: () => unknown, start?: () => Response | Promise<Response>) {
+function renderDevices(
+  load: () => unknown,
+  start?: () => Response | Promise<Response>,
+  beforeRender?: () => void,
+) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (String(input) === "/api/devices/start" && init?.method === "POST" && start) return start();
     if (String(input) === "/api/devices")
@@ -27,6 +31,7 @@ function renderDevices(load: () => unknown, start?: () => Response | Promise<Res
       });
     return new Response("{}", { status: 503 });
   });
+  beforeRender?.();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -91,6 +96,50 @@ it("holds the devices page in place while the first read is pending", async () =
   // The service-recovery page waits for an answer that says the service needs it.
   expect(screen.queryByRole("heading", { name: "Connect a device" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+});
+
+describe("while the first read waits for the devices to answer", () => {
+  const last = (devices: unknown[]) => {
+    const answer = rs.mocked(fetch).getMockImplementation()!;
+    rs.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input) === "/api/devices/last"
+        ? new Response(JSON.stringify({ devices }), {
+            headers: { "Content-Type": "application/json" },
+          })
+        : answer(input, init),
+    );
+  };
+
+  it("shows the devices as last read, then who is online now", async () => {
+    let finish!: (status: unknown) => void;
+    const pending = new Promise((resolve) => (finish = resolve));
+    const mac = { id: "mac", name: "Mac", platform: "macos" };
+    renderDevices(
+      () => pending,
+      undefined,
+      () => last([{ ...mac, status: "connected" }]),
+    );
+    expect(await screen.findByText("Mac")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
+    finish({ connection: "online", devices: [{ ...mac, status: "not_connected" }] });
+    expect(await screen.findByText("Not connected")).toBeTruthy();
+    expect(screen.getAllByText("Mac")).toHaveLength(1);
+  });
+
+  it("does not take an empty last list for no devices", async () => {
+    renderDevices(
+      () => new Promise(() => {}),
+      undefined,
+      () => last([]),
+    );
+    await waitFor(() =>
+      expect(rs.mocked(fetch).mock.calls.map(([url]) => String(url))).toContain(
+        "/api/devices/last",
+      ),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("heading", { name: "Connect a device" })).toBeNull();
+  });
 });
 
 it("keeps the listed devices when a later read fails", async () => {
