@@ -492,6 +492,25 @@ describe("send_message to an account with an opaque id", () => {
 
     expectSent(chats, FIRST, "2002");
   });
+
+  it("resolves to: guardian to the sending account when it is the guardian's own", async () => {
+    const account = { platform: "whatsapp", id: "wa-1" };
+    const adapter = {
+      ...accounts(),
+      list: async () => [{ name: "whatsapp", platform: "whatsapp", account, sendable: true }],
+    };
+    const chats = host();
+    // Connecting a second number gave it to the guardian last.
+    const access = guardianWith([{ platform: "whatsapp", id: "wa-2" }, account]);
+
+    await executeSendMessage(
+      adapter,
+      { channel: "whatsapp", to: "guardian", text: "hi" },
+      { access, chats },
+    );
+
+    expectSent(chats, "whatsapp", "wa-1");
+  });
 });
 
 describe("send_message conversation recording", () => {

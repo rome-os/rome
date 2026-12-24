@@ -258,10 +258,11 @@ async function validateAttachmentSources(input: SendMessageInput): Promise<SendM
   return { ...input, attachments };
 }
 
-/** The guardian's address on `channel`: the newest of their accounts on the
- *  platform of the account it sends from. */
+/** The guardian's address on `channel`: the account it sends from when that is
+ *  their own, such as their WhatsApp number, which then writes to itself. Else
+ *  the newest of their accounts on its platform. */
 async function resolveGuardianThreadId(
-  channel: string,
+  { name: channel, account: from }: ChannelSummary,
   platform: string,
   deps: SendMessageRuntimeDeps,
 ): Promise<string> {
@@ -269,7 +270,8 @@ async function resolveGuardianThreadId(
     throw new Error(`Channel "${channel}" recipient "guardian" requires the host's access port`);
   }
   const accounts = await deps.access.guardianAccounts();
-  const account = accounts.find((candidate) => candidate.platform === platform);
+  const there = accounts.filter((candidate) => candidate.platform === platform);
+  const account = there.find(({ id }) => id === from?.id) ?? there[0];
   if (!account) throw new Error(`The guardian has no account on channel "${channel}"`);
   return account.id;
 }
@@ -334,6 +336,7 @@ function agentRecipient(channel: unknown, to: unknown): string | undefined {
 
 async function resolveChatThreadId(
   chat: SendMessageChatInput,
+  target: ChannelSummary,
   platform: string,
   deps: SendMessageRuntimeDeps,
 ): Promise<string> {
@@ -348,7 +351,7 @@ async function resolveChatThreadId(
         : `Channel "${chat.channel}" only supports to: "guardian"; use threadId for explicit recipients`,
     );
   }
-  if (to === "guardian") return resolveGuardianThreadId(chat.channel, platform, deps);
+  if (to === "guardian") return resolveGuardianThreadId(target, platform, deps);
   if (chat.threadId) return chat.threadId;
   throw new Error(`Channel "${chat.channel}" requires a threadId or to: "guardian"`);
 }
@@ -449,7 +452,7 @@ export async function executeSendMessage(
   if (!text && !hasAttachments && !hasParts) {
     throw new Error("At least one of `text`, `attachments`, or `parts` must be provided");
   }
-  const threadId = await resolveChatThreadId(chat, platform, deps);
+  const threadId = await resolveChatThreadId(chat, target, platform, deps);
   const channelUserId = chat.channelUserId ?? threadId;
 
   log.info("sending message", {
