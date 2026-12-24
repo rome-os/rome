@@ -397,6 +397,15 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
 });
 
 describe("webhooks", () => {
+  it("go with their subscription although Rome's mailbox changed since", async () => {
+    const { subscribe, unsubscribe, mailbox, github } = await rome();
+    await subscribe(WEB, "push");
+    mailbox.url = "https://relay.test/h/new.sig";
+    await unsubscribe(WEB);
+    await settle();
+    expect(github.hooksOf(HOOKS)).toEqual([]);
+  });
+
   it("are one for each repository and organization, and leave others' alone", async () => {
     const { subscribe, unsubscribe, github, happens, ids } = await rome();
     github.addHook(HOOKS, "https://ci.example/hook", ["push"]);
