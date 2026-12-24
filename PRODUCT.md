@@ -44,6 +44,8 @@ The test works at every layer, from the product down to one function. When a pro
 >
 > - *A list of services.* The user wants Rome to read their Gmail. They look for "Gmail", not for the technology that connects it. Show one list.
 > - *A sign-in that expires during a task.* The job is the task, not the sign-in. Ask for the sign-in in the chat, then finish the task.
+> - *An error message.* "Token expired" says what broke inside Rome. The user wants their mail read again. Say "Sign in to Gmail again".
+> - *A rare case that a review found.* Say what a user would be doing when it happens, and what they would lose. If you can tell that story, fix it. If you cannot, write it down and move on.
 
 ### Simple
 
