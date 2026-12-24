@@ -27,8 +27,10 @@ function setup(
     ["visitor-main", "visitor:ann"],
   ]);
   const following = {
-    sourceStatus: async () =>
-      typeof options.status === "function" ? options.status() : (options.status ?? "ready"),
+    sourceStatus: async (_source: string, connectionId: string) => ({
+      status: typeof options.status === "function" ? options.status() : (options.status ?? "ready"),
+      target: `${connectionId}@example.com`,
+    }),
     follow: async (change: Record<string, unknown>, owner: string) => {
       if (options.followFails) throw new Error("subscription failed");
       follows.push([change, owner]);
@@ -165,6 +167,7 @@ describe("automatic mail alerts", () => {
       [
         {
           source: "google",
+          target: "mail-1@example.com",
           kinds: { new_mail: true },
           delivery: { now: true, digest: true },
           chatId: "main",

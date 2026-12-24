@@ -120,11 +120,40 @@ const parseSettings = (value: unknown): FollowSettings =>
   Object.fromEntries(
     Object.entries(recordOf(value)).map(([owner, sources]) => [
       owner,
-      Object.fromEntries(
+      withMailboxKeys(
         Object.entries(recordOf(sources)).map(([key, setting]) => [key, parseSetting(setting)]),
       ),
     ]),
   );
+
+/**
+ * A mailbox's mail comes under its address in lower case, however it was
+ * followed. An older Rome could keep one mailbox twice, in another case. The
+ * one its mail went by stays: a follow before one that ended, then the one
+ * under its exact address, then the one under the source's name.
+ */
+function withMailboxKeys(settings: [string, FollowSetting][]): Record<string, FollowSetting> {
+  const mailboxOf = (key: string, { target }: FollowSetting) =>
+    `${key.split(":", 1)[0]}:${target?.toLowerCase()}`;
+  const rank = ([key, s]: [string, FollowSetting]) =>
+    (s.ended ? 3 : 0) + (key === mailboxOf(key, s) ? 0 : key.includes(":") ? 2 : 1);
+  const kept = new Map<string, [string, FollowSetting]>();
+  for (const each of settings) {
+    const mailbox = mailboxOf(...each);
+    const other = kept.get(mailbox);
+    if (!each[1].service && (!other || rank(each) < rank(other))) kept.set(mailbox, each);
+  }
+  return Object.fromEntries(
+    settings.flatMap((each): [string, FollowSetting][] => {
+      const [key, s] = each;
+      if (s.service) return [each];
+      if (kept.get(mailboxOf(key, s)) !== each) return [];
+      const setting = s.target ? { ...s, target: s.target.toLowerCase() } : s;
+      // One that ended leaves the source's name to the follow that comes next.
+      return [[s.ended && s.target ? mailboxOf(key, s) : key.toLowerCase(), setting]];
+    }),
+  );
+}
 
 /** The mailboxes followed before {@link FOLLOW_SETTINGS_KEY}, whose options were guidance alone. */
 const MAILBOXES = new Set(["google", "microsoft"]);
@@ -165,9 +194,10 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
   const settings: FollowSettings = {};
   const add = (value: unknown, ended: boolean) => {
     const f = recordOf(value);
-    const { source, target } = f;
-    if (typeof source !== "string" || typeof target !== "string") return;
+    const { source } = f;
+    if (typeof source !== "string" || typeof f.target !== "string") return;
     const mailbox = MAILBOXES.has(source);
+    const target = mailbox ? f.target.toLowerCase() : f.target;
     const kinds = stringsOf(f.kinds);
     const options = recordOf(f.options);
     const mine = (settings[wordsOf(f.owner) ?? GUARDIAN_OWNER] ??= {});
@@ -179,6 +209,8 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
       if (taken.target === target || mine[own]) return;
       named = own;
     } else if (taken?.target && taken.target !== target) mine[`${source}:${taken.target}`] = taken;
+    // For a mailbox followed once more, in another case, the last words hold.
+    if (mailbox && named !== own) delete mine[own];
     mine[named] = parseSetting({
       ...parseDelivery(f.delivery),
       ...(kinds.length === 0 ? { off: true } : {}),
@@ -200,7 +232,9 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
   };
   for (const follow of listed(following)) add(follow, false);
   for (const follow of listed(retired)) add(follow, true);
-  return settings;
+  return Object.fromEntries(
+    Object.entries(settings).map(([owner, mine]) => [owner, withMailboxKeys(Object.entries(mine))]),
+  );
 }
 
 /**
@@ -215,6 +249,9 @@ export function settingOfItem(
   const mine = follows[owner];
   const own = mine?.[`${item.source}:${item.target}`];
   if (own) return own;
+  // An address is one however the item has it.
+  const mailbox = mine?.[`${item.source}:${item.target}`.toLowerCase()];
+  if (mailbox && !mailbox.service) return mailbox;
   const setting = mine?.[item.source];
   return !setting?.target || setting.target.toLowerCase() === item.target.toLowerCase()
     ? setting

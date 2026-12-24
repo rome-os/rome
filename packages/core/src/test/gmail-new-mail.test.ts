@@ -324,15 +324,17 @@ describe("a follow or an event wait", () => {
 
   it("is told what is missing", async () => {
     const s = rome();
-    const { source, start, connect } = await s.boot();
+    const booted = await s.boot();
+    const { source: none, start, connect } = booted;
     await start();
-    expect(await source.ensure(true)).toEqual({
+    expect(await none.ensure(true)).toEqual({
       ok: false,
       error: "gmail_not_connected: Gmail is not connected.",
     });
-    expect(await source.status()).toMatchObject({ status: "not_connected" });
+    expect(await none.status()).toMatchObject({ status: "not_connected" });
     s.google.gateway = () => Response.json({ error: "no_gmail_access" }, { status: 403 });
     await connect({ scopes: ["openid"] });
+    const { source } = booted;
     expect(await source.status()).toMatchObject({ status: "not_connected" });
     for (const [body, status, error] of [
       [{ error: "no_gmail_access" }, 403, /This Google account has no mailbox/],

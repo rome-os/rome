@@ -119,6 +119,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       connections,
       subscribed: (id) => store.subscription(id) !== undefined,
       mailboxes: registry,
+      held,
       relayUrl: async () => world.relay,
     });
     registry.onClientChange(() => newMail.changed());
@@ -128,12 +129,13 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       kinds: new Map<string, Receiver>([[service, posted.receiver(service)]]),
       app: () => null,
     });
-    const source = newMail.sources().find((each) => each.kind === kind)!;
     return {
       registry,
       held,
       connections,
-      source,
+      get source() {
+        return newMail.sources().find((each) => each.kind === kind)!;
+      },
       start: async () => {
         connections.start();
         newMail.start();

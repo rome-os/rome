@@ -13,7 +13,7 @@ Following is asked when the collector takes the event, not when the mail arrived
 ## Collection acknowledges each mail
 
 The collector uses a durable `core:mail:<topic>` [subscription](../design/events.md) for each topic of the [mail watch](mail-watch.md).
-It [reads](pull.md) each mail through the connection of the account the event names, so a label is the one the mail has when it is read.
+It [reads](pull.md) each mail through the connection whose mailbox has the address the event names, so a label is the one the mail has when it is read.
 Publishing stores the event and its pending deliveries together. The collector hands the mail to Following, and answers `taken` once Following has stored it for everyone who follows the mailbox.
 It reads one message at a time per topic.
 After a failure, the retry delay starts at 30 seconds and doubles with up to 20% jitter, capped at one hour.

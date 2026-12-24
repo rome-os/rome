@@ -4,9 +4,8 @@
 
 import type { Following } from "./following.js";
 import { MAILBOXES } from "./new-mail.js";
-import type { HeldConnections } from "../connections/connection-layer/connections.js";
-import { sameAccount } from "../connections/connection-layer/following.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
+import type { Pull } from "../connections/pull.js";
 import { mailKey } from "../connections/mail-search.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
 import type { Event } from "../events/events.js";
@@ -15,15 +14,28 @@ import { createLogger } from "../logger.js";
 const log = createLogger("mail-collector");
 
 const READ_MS = 30_000;
+/** Why a mailbox is not the one a mail came to: it cannot say yet, or it is another. */
+const WAITS = "waits";
+const ANOTHER = "another";
 /** Mail nobody kept by the time it is read. */
 const NOT_KEPT = ["spam", "deleted"];
 
 export interface MailCollectorDeps {
   connections: PullConnections;
-  /** The accounts those connections reach, named as an event names them. */
-  held: Pick<HeldConnections, "all">;
   /** When its `send` throws, the mail is delivered, read and handed on again. */
   following: Pick<Following, "followed" | "send">;
+}
+
+/** The mailboxes being asked for their address now, by connection. */
+const asked = new Map<string, Promise<string>>();
+
+/** The mailbox's own address. Mails that come while it is being asked share the answer. */
+function addressOf(id: string, pull: Pull): Promise<string> {
+  const open = asked.get(id);
+  if (open) return open;
+  const answer = pull.address(AbortSignal.timeout(READ_MS)).finally(() => void asked.delete(id));
+  asked.set(id, answer);
+  return answer;
 }
 
 /**
@@ -31,7 +43,7 @@ export interface MailCollectorDeps {
  * nobody follows the mailbox. A failure throws, and the event is delivered again later.
  */
 export async function collectMail(
-  { connections, held, following }: MailCollectorDeps,
+  { connections, following }: MailCollectorDeps,
   event: Event,
 ): Promise<DeliveryAnswer> {
   const kind = MAILBOXES.find(({ topic }) => topic === event.topic)?.kind;
@@ -46,46 +58,34 @@ export async function collectMail(
     log.info("mail not collected", { kind, reason });
     return "rejected";
   };
-  const mailboxes = held.all().filter((each) => each.kind === kind);
+  const mailboxes = connections
+    .all()
+    .filter((each) => each.connectionKind === kind && each.state() !== null);
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (mailboxes.length === 0) return "not_yet";
-  const named = event.data.account;
-  const isNamed = (its: { account: string }) =>
-    typeof named === "string" && sameAccount(its.account, named);
-  // An account is named by what its sign-in says, which a reconnect may change and two
-  // may share. So the mailbox's own address tells, the named one asked first.
-  const reached = [
-    ...mailboxes.filter(isNamed),
-    ...mailboxes.filter((its) => !isNamed(its)),
-  ].flatMap(({ connectionId }) => connections.all().find(({ id }) => id === connectionId) ?? []);
   // Its mailbox was disconnected since, which ended what Rome does with its mail.
-  const possible = reached.filter(({ createdAt }) => createdAt <= event.publishedAt);
+  const possible = mailboxes.filter(({ createdAt }) => createdAt <= event.publishedAt);
   if (possible.length === 0) return notCollected("of an earlier connection");
-  let connection, pull;
-  let waits = false;
-  const failures: unknown[] = [];
-  for (const each of possible) {
-    const its = await pullOf(connections, each.id);
-    if (!its) {
-      waits = true;
-      continue;
-    }
-    try {
-      if ((await its.address(AbortSignal.timeout(READ_MS))) !== account) continue;
-    } catch (error) {
-      // One that cannot say its address does not keep the mail from another that can.
-      if (each.state() === "working") failures.push(error);
-      else waits = true;
-      continue;
-    }
-    connection = each;
-    pull = its;
-    break;
-  }
-  if (!connection || !pull) {
-    if (failures.length > 0) throw failures[0];
-    return waits ? "not_yet" : notCollected("of a mailbox that is not connected");
-  }
+  // The mailbox's own address tells which it is: an account's name may change. All are
+  // asked at once, so one that is slow or fails keeps no mail from another.
+  const found = await Promise.any(
+    possible.map(async (connection) => {
+      const pull = await pullOf(connections, connection.id);
+      if (!pull) throw WAITS;
+      const address = await addressOf(connection.id, pull).catch((error: unknown) => {
+        throw connection.state() === "working" ? error : WAITS;
+      });
+      if (address !== account) throw ANOTHER;
+      return { connection, pull };
+    }),
+  ).catch(({ errors }: AggregateError) => {
+    const failure = errors.find((each) => each !== WAITS && each !== ANOTHER);
+    if (failure) throw failure;
+    return errors.includes(WAITS) ? WAITS : ANOTHER;
+  });
+  if (found === WAITS) return "not_yet";
+  if (found === ANOTHER) return notCollected("of a mailbox that is not connected");
+  const { connection, pull } = found;
   let mail;
   try {
     [mail] = await pull.read([messageId], AbortSignal.timeout(READ_MS));

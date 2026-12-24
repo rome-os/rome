@@ -1517,12 +1517,12 @@ async function main() {
   // and, given `match`, probes them as the system.
   const eventSources = new EventSources({
     listSources: () => [
-      ...mailSources.map(({ topic, ensure }) => ({
+      ...MAILBOXES.map((mailbox) => ({
         appId: EVENT_PUBLISHER,
-        events: topic,
+        events: mailbox.topic,
         types: [],
         keys: [],
-        ensure: ({ dryRun }: { dryRun: boolean }) => ensure(dryRun),
+        ensure: (wait: { account?: string; dryRun: boolean }) => newMail.ensure(mailbox, wait),
       })),
       githubEvents.source(),
       ...appCatalog
@@ -2333,10 +2333,10 @@ async function main() {
     connections,
     subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
     mailboxes: connectionRegistry,
+    held,
     relayUrl: () => relayDepositUrl(),
   });
   connectionRegistry.onClientChange(() => newMail.changed());
-  const mailSources = newMail.sources();
   const formerGithubUrls = githubFormerUrls({
     store: new GithubWebhooks(db),
     connections,
@@ -2486,10 +2486,10 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
-  const collecting = { connections: connectionRegistry, held, following };
+  const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: createWatchSources(mailSources),
+    sources: createWatchSources(() => newMail.sources()),
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
