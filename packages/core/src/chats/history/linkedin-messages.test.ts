@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { countingDb, createTestDb, type TestDb } from "../../test/db.js";
 import { LinkedInStoreRepository } from "../../db/repositories/linkedin-store.js";
-import { linkedinMessages, linkedinThreadParticipants, linkedinThreads } from "../../db/schema.js";
+import {
+  channels as channelRecords,
+  linkedinMessages,
+  linkedinThreadParticipants,
+  linkedinThreads,
+} from "../../db/schema.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import type { DrizzleDb } from "../../db/index.js";
 import {
@@ -304,7 +309,20 @@ describe("linkedInMessages", () => {
       await store.mirrorOf("home").upsertMessages([said("t1", "to home")]);
       await store.mirrorOf("work").upsertMessages([said("t2", "to work")]);
 
-      const page = await linkedInMessages(testDb.db, () => "work").query({ since: new Date(0) });
+      testDb.db
+        .insert(channelRecords)
+        .values(
+          ["work", "home"].map((account) => ({
+            id: `channel-${account}`,
+            connectionKind: "linkedin",
+            platform: "linkedin",
+            platformAccountId: account,
+            createdAt: new Date(0),
+          })),
+        )
+        .run();
+
+      const page = await linkedInMessages(testDb.db, "channel-work").query({ since: new Date(0) });
 
       expect(page.map((message) => message.text)).toEqual(["to work"]);
     });

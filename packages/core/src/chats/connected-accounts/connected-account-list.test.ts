@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/messaging/message.js";
 import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
@@ -12,6 +12,7 @@ import { LinkedInStoreRepository } from "../../db/repositories/linkedin-store.js
 import { WhatsAppStoreRepository } from "../../db/repositories/whatsapp-store.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
+import { channelMessageOrder } from "../history/messages.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
 import type { ConnectionPortsDeps } from "./connection-ports.js";
 import {
@@ -516,7 +517,7 @@ describe("joinLaterChannel", () => {
     const joined: string[] = [];
     const heard: InboundEvent[] = [];
     registry.onUnlocked("chat", (connection) => {
-      const channel = joinLaterChannel({ ...ports, channels }, connection);
+      const channel = joinLaterChannel({ ...ports, db: testDb!.db, channels }, connection);
       if (!channel) return;
       joined.push(channel.name);
       channel.inbound!.subscribe(async (event) => {
@@ -545,56 +546,108 @@ describe("joinLaterChannel", () => {
   });
 });
 
-describe("channelList's mirrored history", () => {
+describe.each(["whatsapp", "linkedin"])("the stored history of %s", (kind) => {
+  const said = ["one", "two", "three"];
   let testDb: TestDb;
+  let registry: ConnectionRegistry;
+
+  beforeEach(async () => {
+    testDb = createTestDb();
+    const { db } = testDb;
+    registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+    registry.register(talkKind(kind, { receives: false }).descriptor);
+    for (const account of ["first", "second"]) {
+      // All in one second and one chat, so only the message ids tell them apart.
+      const at = new Date(1_000_000);
+      const ids = said.map((word) => `${word} to ${account}`);
+      await new WhatsAppStoreRepository(db).mirrorOf(account).upsertMessages(
+        ids.map((id) => ({
+          id,
+          chatJid: "1555@s.whatsapp.net",
+          fromMe: false,
+          timestamp: at,
+          type: "text",
+          text: id,
+          hasMedia: false,
+        })),
+      );
+      await new LinkedInStoreRepository(db).mirrorOf(account).upsertMessages(
+        ids.map((id) => ({
+          messageId: id,
+          threadId: "1555@s.whatsapp.net",
+          senderIsSelf: false,
+          sentAt: at,
+          text: id,
+        })),
+      );
+      db.insert(channelRecords)
+        .values({
+          id: account === "first" ? kind : "later",
+          connectionKind: kind,
+          platform: kind,
+          platformAccountId: account,
+          createdAt: new Date(0),
+        })
+        .run();
+    }
+  });
 
   afterEach(() => {
     testDb.close();
   });
 
-  it.each(["whatsapp", "linkedin"])("is what %s's own account synced", async (name) => {
-    testDb = createTestDb();
-    const { db } = testDb;
-    const at = new Date(1_000_000);
-    for (const [account, text] of [
-      ["me", "to me"],
-      ["other", "to the other"],
-    ] as const) {
-      await new WhatsAppStoreRepository(db).mirrorOf(account).upsertMessages([
-        {
-          id: text,
-          chatJid: "1555@s.whatsapp.net",
-          fromMe: false,
-          timestamp: at,
-          type: "text",
-          text,
-          hasMedia: false,
-        },
-      ]);
-      await new LinkedInStoreRepository(db)
-        .mirrorOf(account)
-        .upsertMessages([
-          { messageId: text, threadId: "t", senderIsSelf: false, sentAt: at, text },
-        ]);
-    }
-    db.insert(channelRecords)
-      .values({
-        id: name,
-        connectionKind: name,
-        platform: name,
-        platformAccountId: "me",
-        createdAt: new Date(0),
-      })
-      .run();
-
-    const channels = channelList({
-      db,
+  const listed = (later: boolean) =>
+    channelList({
+      db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
+      connections: portsOver(registry),
+      laterChannels: later ? [{ name: "later", connectionKind: kind }] : [],
     });
-    const channel = channels.find((each) => each.name === name)!;
-    const messages = await channel.messages!.query({ since: new Date(0) });
+  const history = (channels: ReturnType<typeof listed>, name: string) =>
+    channels.find((channel) => channel.name === name)!.messages!;
+  const all = { since: new Date(0) };
 
-    expect(messages.map((message) => message.text)).toEqual(["to me"]);
+  it("is each channel's own account's", async () => {
+    const channels = listed(true);
+
+    for (const [name, account] of [
+      [kind, "first"],
+      ["later", "second"],
+    ] as const) {
+      const messages = await history(channels, name).query(all);
+      expect(messages.map((message) => message.text)).toEqual([
+        `three to ${account}`,
+        `two to ${account}`,
+        `one to ${account}`,
+      ]);
+      expect(new Set(messages.map((message) => message.channel))).toEqual(new Set([name]));
+    }
+    // The first channel's timeline covers every account, so a second one would tell each twice.
+    expect(history(channels, "later").byAccount).toBeNull();
+  });
+
+  it("pages a later channel past messages of one second", async () => {
+    const later = history(listed(true), "later");
+    const chat = { ...all, chatId: "1555@s.whatsapp.net" as ChatId };
+    const [newest] = await later.query({ ...chat, limit: 1 });
+    const rest = await later.query({ ...chat, after: channelMessageOrder(newest!) });
+
+    expect([newest!, ...rest].map((message) => message.text)).toEqual([
+      "three to second",
+      "two to second",
+      "one to second",
+    ]);
+  });
+
+  it("comes with a channel that joins while Rome runs", async () => {
+    const channels = listed(false);
+    const connection = await registry.connect(kind);
+    joinLaterChannel(
+      { ...portsOver(registry, () => "later"), db: testDb.db, channels },
+      connection,
+    );
+
+    expect(await history(channels, "later").query(all)).toHaveLength(3);
   });
 });

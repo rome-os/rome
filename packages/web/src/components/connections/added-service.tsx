@@ -5,25 +5,45 @@ import { AccountActions, useDisconnect } from "@/components/connections/account-
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Button } from "@/components/ui/button";
-import { AttentionStatus, StatusIndicator } from "@/lib/connection-status";
+import { accountTitle, AttentionStatus, StatusIndicator } from "@/lib/connection-status";
 import type { Account, Kind } from "@/lib/connections-api";
 
 /** How many of the things a service does its page lists before Show all. */
 const LISTED = 10;
 
+/** What connects an account of a service added by its address: the dialog names its
+ *  host, and stays open while the service answers. */
+export const byAddress = (kind: Kind, account?: Account) =>
+  kind.host === undefined
+    ? null
+    : {
+        host: kind.host,
+        mark: <LinkMark />,
+        inDialog: true as const,
+        cancelOnLeave: true,
+        // The service cannot say who signs in, so the guardian has to know which
+        // of several accounts the sign-in is for.
+        ...(account && kind.accounts.length > 1 ? { name: accountTitle(kind, account) } : {}),
+      };
+
 /** The page of a service the guardian added by its address: what it lets the
- *  agent do, as the service says it, and its one account's actions. */
+ *  agent do, as the service says it, and its accounts. The one account of a service
+ *  that takes no other is the service, so its actions stand on the page itself. */
 export function AddedService({
   kind,
   account,
   mark,
+  accounts,
   onClose,
   onRefresh,
   onFlash,
 }: {
   kind: Kind;
+  /** The service's first account. */
   account: Account;
   mark: ReactNode;
+  /** The list of accounts; null for a service that has one and takes no other. */
+  accounts: ReactNode;
   onClose: () => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
@@ -37,7 +57,7 @@ export function AddedService({
     onFailed: onFlash,
   });
   const lines = kind.about?.lines ?? [];
-  const broken = account.status.state === "broken";
+  const broken = kind.accounts.every(({ status }) => status.state === "broken");
   // A broken account takes a new address where it takes its access again.
   const start = account.reconnect ?? account.changeAddress;
   const again = start &&
@@ -46,9 +66,7 @@ export function AddedService({
       name: kind.name,
       start: start.start,
       again: true,
-      cancelOnLeave: true,
-      host: kind.host,
-      mark: <LinkMark />,
+      ...byAddress(kind),
       onRefresh,
       onFlash,
     };
@@ -60,7 +78,7 @@ export function AddedService({
       detail={
         <div className="flex flex-wrap items-center gap-x-3">
           <p className="text-ui text-muted-foreground wrap-anywhere">{kind.host}</p>
-          {account.status.state === "working" ? (
+          {accounts ? null : account.status.state === "working" ? (
             <StatusIndicator
               status={{ label: t("connections.tile.connected"), tone: "success" }}
               className="gap-1 text-aux"
@@ -70,8 +88,9 @@ export function AddedService({
           )}
         </div>
       }
-      action={broken && again ? <TileConnect {...again} inDialog prominent /> : null}
+      action={broken && again && !accounts ? <TileConnect {...again} prominent /> : null}
     >
+      {accounts}
       {lines.length > 0 ? (
         <section className="space-y-2 text-ui text-foreground">
           <h3 className="font-medium">{t("connections.addByUrl.can")}</h3>
@@ -100,15 +119,17 @@ export function AddedService({
       ) : (
         <p className="text-ui text-muted-foreground">{t("connections.addByUrl.nothing")}</p>
       )}
-      <div className="flex">
-        <AccountActions
-          name={kind.name}
-          disconnect={disconnect}
-          disconnecting={disconnecting}
-          cost="address"
-          reconnect={again ? <TileConnect {...again} moves /> : null}
-        />
-      </div>
+      {accounts ? null : (
+        <div className="flex">
+          <AccountActions
+            name={kind.name}
+            disconnect={disconnect}
+            disconnecting={disconnecting}
+            cost="address"
+            reconnect={again ? <TileConnect {...again} moves /> : null}
+          />
+        </div>
+      )}
     </DetailPane>
   );
 }
