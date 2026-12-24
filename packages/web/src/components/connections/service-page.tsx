@@ -387,8 +387,8 @@ function Reconnect({
         {...byAddress(kind, account)}
         resume={
           // The running setup may be another button's: Shopify's own-app one, or
-          // Change URL. A service added by its address takes up none after a reload,
-          // as leaving the page cancels its setup.
+          // Change URL's. Neither service takes one up after a reload; pressing
+          // Reconnect starts it again.
           kind.kind === "shopify" || kind.host !== undefined
             ? undefined
             : runningSetup([connectionOf(account, connections)])
