@@ -30,7 +30,7 @@ export async function romeAccountNamed(
       .map(({ name, account }) => `"${name}"${account ? ` (${account.id})` : ""}`)
       .join(", ");
     throw new Error(
-      `Rome has several accounts on "${platform}": ${names}. Name the one to use as \`channel\`; \`<connections>\` shows which account each one is.`,
+      `Rome has several accounts on "${platform}": ${names}. Name the one to use as \`channel\`; \`<connections>\`, where you have it, shows which account each one is.`,
     );
   }
   return held[0];
