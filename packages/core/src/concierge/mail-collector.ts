@@ -50,12 +50,12 @@ export async function collectMail(
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (mailboxes.length === 0) return "not_yet";
   const named = event.data.account;
-  const mine = mailboxes.find(
+  const sameName = mailboxes.filter(
     (each) => typeof named === "string" && sameAccount(each.account, named),
   );
-  // An account is named by what its sign-in says, which a reconnect may change. The
-  // mailbox's own address then tells.
-  const reached = (mine ? [mine] : mailboxes).flatMap(
+  // An account is named by what its sign-in says, which a reconnect may change and two
+  // may share. The mailbox's own address then tells.
+  const reached = (sameName.length > 0 ? sameName : mailboxes).flatMap(
     ({ connectionId }) => connections.all().find(({ id }) => id === connectionId) ?? [],
   );
   // Its mailbox was disconnected since, which ended what Rome does with its mail.
@@ -66,7 +66,10 @@ export async function collectMail(
   for (const each of possible) {
     const its = await pullOf(connections, each.id);
     if (!its) waits = true;
-    else if (mine || (await its.address(AbortSignal.timeout(READ_MS))) === account) {
+    else if (
+      sameName.length === 1 ||
+      (await its.address(AbortSignal.timeout(READ_MS))) === account
+    ) {
       connection = each;
       pull = its;
       break;

@@ -214,12 +214,12 @@ describe("mail collection", () => {
 
   describe("with two mailboxes of one service", () => {
     const WORK = "me@work.example";
-    function two(work: ConnectionState = "working") {
-      const mailbox = (id: string, account: string, state: () => ConnectionState) => {
+    function two(work: ConnectionState = "working", names = [ME, WORK]) {
+      const mailbox = (id: string, name: string, account: string, state: () => ConnectionState) => {
         const read = rs.fn(async (_ids: string[], _signal: AbortSignal): Promise<PullRead[]> => []);
         return {
           read,
-          held: { connectionId: id, kind: "google", account },
+          held: { connectionId: id, kind: "google", account: name },
           connection: {
             id,
             connectionKind: "google",
@@ -230,8 +230,8 @@ describe("mail collection", () => {
         };
       };
       const states = { work };
-      const home = mailbox("google-1", ME, () => "working");
-      const office = mailbox("google-2", WORK, () => states.work);
+      const home = mailbox("google-1", names[0]!, ME, () => "working");
+      const office = mailbox("google-2", names[1]!, WORK, () => states.work);
       const both = [home, office];
       const collect = (each: Event) =>
         collectMail(
@@ -267,6 +267,13 @@ describe("mail collection", () => {
       const s = two();
       const renamed = event({ account: "Mei", emailAddress: WORK }, new Date());
       expect(await s.collect(renamed)).toBe("rejected");
+      expect(s.office.read).toHaveBeenCalledTimes(1);
+      expect(s.home.read).not.toHaveBeenCalled();
+    });
+
+    it("tells two of one name apart by their addresses", async () => {
+      const s = two("working", ["Mei", "Mei"]);
+      await s.collect(event({ account: "Mei", emailAddress: WORK }, new Date()));
       expect(s.office.read).toHaveBeenCalledTimes(1);
       expect(s.home.read).not.toHaveBeenCalled();
     });
