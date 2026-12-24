@@ -109,7 +109,7 @@ export class NewMail {
         connectionId,
         address: this.#addresses.get(connectionId) ?? account.toLowerCase(),
         ensure: (dryRun) => this.ensure(mailbox, { account, dryRun }),
-        status: () => this.#statusOf(connectionId, name(account)),
+        status: () => this.#statusOf(connectionId, label, name(account)),
       }));
     });
   }
@@ -121,9 +121,15 @@ export class NewMail {
     };
   }
 
-  async #statusOf(connectionId: string, label: string): Promise<MailStatus> {
+  async #statusOf(connectionId: string, label: string, name: string): Promise<MailStatus> {
     const pull = await pullOf(this.deps.mailboxes, connectionId);
-    if (!pull) return this.#notConnected(label);
+    if (!pull)
+      return name === label
+        ? this.#notConnected(label)
+        : {
+            status: "not_connected",
+            reason: `${name} needs reconnecting. Reconnect it in Settings → Connections.`,
+          };
     if (!(await this.deps.relayUrl())) return { status: "no_relay", reason: NO_RELAY };
     try {
       const account =
@@ -133,7 +139,7 @@ export class NewMail {
     } catch (error) {
       return {
         status: "error",
-        reason: `${label} did not say which account is connected: ${messageOf(error)}`,
+        reason: `${name} did not say which account is connected: ${messageOf(error)}`,
       };
     }
   }
@@ -159,7 +165,8 @@ export class NewMail {
         error: `${label} has more than one account, so name the one it is about: ${meant.map((each) => each.account).join(", ")}.`,
       };
     const broken = meant.find(({ state }) => state !== "working");
-    if (broken) {
+    // One that is broken does not decide for the others when all are asked about.
+    if (broken && !meant.some(({ state }) => state === "working")) {
       const name = nameIn(all, label)(broken.account);
       return {
         ok: false,

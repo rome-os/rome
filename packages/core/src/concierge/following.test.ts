@@ -1472,6 +1472,45 @@ describe("two mailboxes of one service", () => {
     s.stop();
   });
 
+  it("gives a mailbox that comes back beside another its own words again", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const second: { current?: MailStatus } = {};
+    const s = setup({ mailbox, second });
+    await s.following().follow({ source: "google", preference: "Invoices.", chatId: "calendar" });
+    // Another one takes its place, and with it its follow.
+    mailbox.current = ready(HOME);
+    await s.following().follow({ source: "google" });
+    await s.following().configure({ source: "google", preference: "My landlord." });
+    second.current = ready();
+    await s.following().follow({ source: "google", target: ME });
+    expect(live(s)).toEqual([
+      [ME, "Invoices."],
+      [HOME, "My landlord."],
+    ]);
+    // A third beside them starts with nothing of theirs, also once one is gone.
+    second.current = ready("third@example.com");
+    await s.following().follow({ source: "google", target: "third@example.com" });
+    expect(live(s)).toEqual([
+      [ME, "Invoices."],
+      [HOME, "My landlord."],
+      ["third@example.com", null],
+    ]);
+    s.stop();
+  });
+
+  it("shows the follow of a broken mailbox there, also while its address is not known", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const s = setup({ mailbox, second: { current: ready(HOME) } });
+    await s.following().follow({ source: "google", target: ME });
+    await s.following().follow({ source: "google", target: HOME });
+    mailbox.current = NOT_CONNECTED;
+    expect(await listed(s)).toEqual([
+      ["c1", `${ME} unavailable`],
+      ["c3", `${HOME} active`],
+    ]);
+    s.stop();
+  });
+
   it("never picks one that is not named", async () => {
     const s = setup({ second: { current: ready(HOME) } });
     const names = `more than one mailbox, so set target to the one it is about: ${ME}, ${HOME}`;
@@ -1480,6 +1519,7 @@ describe("two mailboxes of one service", () => {
       s.following().follow({ source: "google", target: "other@example.com" }),
     ).rejects.toThrow("Gmail has no mailbox other@example.com");
     await s.following().follow({ source: "google", target: ME });
+    await expect(s.following().unfollow("google", "")).rejects.toThrow(names);
     await s.following().follow({ source: "google", target: HOME });
     await expect(
       s.following().configure({ source: "google", delivery: { now: false } }),

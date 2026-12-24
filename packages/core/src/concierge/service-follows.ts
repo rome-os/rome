@@ -318,22 +318,22 @@ export function startServiceFollows(
   };
 
   /**
-   * The mailbox a follow takes mail from. A service's only mailbox also stands for a
-   * follow of the one connected before it, while its owner follows no other there.
+   * The mailbox a follow takes mail from. Where none has its address, it is the one it
+   * could be: a service's only mailbox, which also stands for the one connected before
+   * it, or the only one of several that Rome cannot read, whose address it may not know.
    */
   const mailboxOf = (
     sources: readonly WatchSource[],
-    follow: Follow,
+    { source, target }: Follow,
     mine: readonly Follow[],
   ): WatchSource | undefined => {
-    const [only, ...others] = sources.filter((s) => s.source === follow.source);
-    if (!only) return undefined;
-    const own = [only, ...others].find((s) => sameAddress(s.address, follow.target));
-    if (own || others.length > 0) return own;
-    const taken = mine.some(
-      (f) => f.source === follow.source && sameAddress(only.address, f.target),
-    );
-    return taken ? undefined : only;
+    const mailboxes = sources.filter((s) => s.source === source);
+    const own = mailboxes.find((s) => sameAddress(s.address, target));
+    if (own) return own;
+    const [one, ...others] = mailboxes
+      .filter((s) => mailboxes.length === 1 || s.status !== "ready")
+      .filter((s) => !mine.some((f) => f.source === source && sameAddress(s.address, f.target)));
+    return others.length > 0 ? undefined : one;
   };
 
   /** A source's name as people read it; one Rome does not know keeps its id. */
@@ -655,23 +655,29 @@ export function startServiceFollows(
       }
       const stored = await readStored();
       const mine = followsOf(stored, owner).filter((f) => f.source === source.source);
-      // The follow of a mailbox that is no longer connected moves to this one. One that
-      // cannot be read now may be any of them.
-      const left = mine.filter((f) =>
-        mailboxes.every((s) => s === source || (s.account && s.account !== f.target)),
-      );
+      const own = mine.find((f) => f.target === target);
+      const alone = mailboxes.length === 1;
       const existing =
-        mine.find((f) => f.target === target) ??
-        left.find((f) => f.key === source.source) ??
-        // A mailbox followed beside another kept its address as its key.
-        left[0];
-      const named = mine.some((f) => f !== existing && f.key === source.source);
+        own ??
+        // A service's only mailbox takes over the follow of the one before it.
+        (alone
+          ? (mine.find((f) => f.key === source.source) ??
+            // A mailbox followed beside another kept its address as its key.
+            mine[0])
+          : undefined);
+      // Followed before another one took its place, it starts from what it had then.
+      const { ended: _, ...before }: Partial<FollowSetting> =
+        (alone ? undefined : stored.follows[owner]?.[`${source.source}:${target}`]) ?? {};
       const base: FollowSetting = existing?.setting ?? {
         now: true,
         digest: true,
         preference: null,
         guidance: MAIL_GUIDANCE,
-        chat: await chatForNewFollow(change.chatId, owner),
+        ...before,
+        chat:
+          before.chat !== undefined && !change.chatId
+            ? before.chat
+            : await chatForNewFollow(change.chatId, owner),
         createdAt: Date.now(),
       };
       const next = keepMovedFrom(base, {
@@ -702,11 +708,10 @@ export function startServiceFollows(
           {
             owner,
             key:
-              existing?.target === target
-                ? existing.key
-                : named
-                  ? `${source.source}:${target}`
-                  : source.source,
+              own?.key ??
+              (alone || !mine.some((f) => f.key === source.source)
+                ? source.source
+                : `${source.source}:${target}`),
             setting: next,
           },
         ]),
@@ -739,8 +744,7 @@ export function startServiceFollows(
       // With no target it is the connected mailbox's follow, then the source's
       // own, then a mailbox left under its address.
       const mailboxes = mine.filter((f) => !f.setting.service);
-      const connected =
-        !target && mailboxes.length > 1 ? await mailboxesOf(sourceName).catch(() => []) : [];
+      const connected = target ? [] : await mailboxesOf(sourceName).catch(() => []);
       const account = connected.length > 0 ? mailboxNamed(connected, undefined).account : null;
       const existing = target
         ? mine.find((f) => f.target === target)

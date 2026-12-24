@@ -63,6 +63,8 @@ describe("new mail of two mailboxes of one service", () => {
     expect(
       await newMail.ensure(GMAIL!, { account: "me@home.example", dryRun: false }),
     ).toMatchObject({ error: expect.stringContaining("Gmail (me@home.example)") });
+    // The one that works answers for the service where no account is named.
+    expect(await newMail.ensure(GMAIL!, { dryRun: true })).toMatchObject({ ok: true });
     const [work, home, outlook] = newMail.sources();
     expect(await work!.status()).toEqual({ status: "ready", account: "me@work.example" });
     expect(home!.address).toBe("me@home.example");
