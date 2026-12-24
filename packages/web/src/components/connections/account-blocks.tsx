@@ -6,8 +6,8 @@ import { agentLabel } from "@rome/api-types/account-agents";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
 import { ChatRulesSection } from "@/components/connections/chat-rules-section";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
-import { DiscordServers } from "@/components/connections/discord-servers";
 import { SettingText, wordedSetting } from "@/components/connections/setting-text";
+import { SpaceBlock } from "@/components/connections/spaces";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { useTeamSlack } from "@/components/team-slack";
 import { Button } from "@/components/ui/button";
@@ -36,12 +36,17 @@ export function AccountBlocks({
   kind,
   account,
   connection,
+  connections,
+  onOpenSpace,
   onRefresh,
   onFlash,
 }: {
   kind: Kind;
   account: Account;
   connection: ApiConnection | undefined;
+  /** Those of the kind. */
+  connections: readonly ApiConnection[];
+  onOpenSpace: (spaceId: string) => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -60,10 +65,15 @@ export function AccountBlocks({
           onFlash={onFlash}
         />
       )}
-      {parts.communities === "servers" && <DiscordServers />}
-      {parts.communities === "workspace" && (
-        <WorkspaceRow accountId={connection?.account?.id ?? null} />
+      {parts.chats && connection && (
+        <SpaceBlock
+          service={kind.name}
+          connection={connection}
+          connections={connections}
+          onOpen={onOpenSpace}
+        />
       )}
+      {parts.workspace && <WorkspaceRow accountId={connection?.account?.id ?? null} />}
       {parts.agent && <AgentRow agent={parts.agent} />}
       {parts.toCheck.length > 0 && <ToCheckRow settings={parts.toCheck} service={kind.name} />}
       {parts.chatLink && <ChatLinkRow link={parts.chatLink} />}

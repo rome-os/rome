@@ -72,6 +72,7 @@ import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import { platformOf } from "@rome/api-types/platform";
+import type { ListedSpace, SpaceListening } from "@rome/api-types/spaces";
 import {
   CHAT_RULE_DEFAULTS,
   chatRuleDefaultsOf,
@@ -2035,6 +2036,30 @@ const mockTeamSlack: {
 /** The installations someone trusts in the mock. */
 const mockTrusted = new Set<string>();
 
+/** The spaces the person turned off, as `<account id>/<space id>`. */
+const mockSpacesOff = new Set(["100000000000000099/200000000000000002"]);
+
+function mockSpaces(): ListedSpace[] {
+  return connections.connections.flatMap(({ id, account, connectionKind, link, display }) => {
+    if (link !== "own_account" || id === null) return [];
+    const of = account ?? { platform: platformOf(connectionKind), id };
+    const name = Object.values(display)[0]?.displayName ?? null;
+    const spaces =
+      connectionKind === "discord_app"
+        ? [
+            { id: "200000000000000001", name: "Ray's Lab" },
+            { id: "200000000000000002", name: "Weekend Hikes" },
+            { id: "direct", name: "Direct messages" },
+          ]
+        : [{ id: of.id, name }];
+    return spaces.map((space) => ({
+      account: of,
+      ...space,
+      listening: !mockSpacesOff.has(`${of.id}/${space.id}`),
+    }));
+  });
+}
+
 /** A server icon for the mock, drawn inline so the mock needs no network. */
 const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#7cc4a4"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><path d="M18 70 L40 40 L54 58 L64 46 L80 70 Z" fill="#f4efe4"/><circle cx="68" cy="28" r="8" fill="#f4efe4"/></svg>',
@@ -2614,6 +2639,16 @@ export const handlers = [
       ],
     }),
   ),
+  // Where Rome listens: each server and the direct messages of its Discord bot,
+  // and every other account of its own as a whole.
+  http.get("/api/spaces", () => HttpResponse.json({ spaces: mockSpaces(), complete: true })),
+  http.patch("/api/spaces", async ({ request }) => {
+    const change = (await request.json()) as SpaceListening;
+    const key = `${change.account.id}/${change.id}`;
+    if (change.listening) mockSpacesOff.delete(key);
+    else mockSpacesOff.add(key);
+    return HttpResponse.json(change);
+  }),
   http.post("/api/connections/discord-app/install-link", () =>
     HttpResponse.json({ url: "https://discord.com/oauth2/authorize?client_id=mock" }),
   ),

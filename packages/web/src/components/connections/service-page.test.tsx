@@ -12,7 +12,7 @@ rs.mock("sonner", () => ({
 
 let calls: string[] = [];
 /** What the chat rules on a page read when they mount. */
-const EMPTY = { connections: [], agents: [], items: [] };
+const EMPTY = { connections: [], agents: [], items: [], spaces: [], complete: true };
 let answer: (url: string) => unknown = () => EMPTY;
 
 beforeAll(async () => {

@@ -2,19 +2,18 @@ import { Measure, Section } from "@rome-os/ui/page";
 import { ListCollection } from "@rome-os/ui/layout-list";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { CircleAlert, RefreshCw, Unplug } from "lucide-react";
 import { LinkMark } from "@/components/brand-icons/connector-icon";
 import { KindBadge, ServicePane } from "@/components/connections/service-page";
+import { SearchField } from "@/components/connections/search-field";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { resolveRoute, viewRoute } from "@/lib/connection-routes";
 import { StatusDot, StatusIndicator } from "@/lib/connection-status";
 import { isAddress } from "@/lib/service-address";
-import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
@@ -288,43 +287,11 @@ export function ConnectionsSection({
             {/* The list runs past the dialog, so its search stays in reach. */}
             <div className="sticky top-0 z-20 bg-app-canvas pt-1 pb-4">
               <div className="flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
-                    aria-hidden
-                  />
-                  <Input
-                    type="text"
-                    // A URL pasted here can hold a key, so the browser is asked not to
-                    // remember it.
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      // Escape clears, but not mid-IME-composition, where it cancels
-                      // the candidate buffer instead.
-                      if (event.key === "Escape" && !isImeCompositionEvent(event)) setQuery("");
-                    }}
-                    placeholder={t("connections.search.placeholder")}
-                    aria-label={t("connections.search.placeholder")}
-                    className="pl-8 pr-8"
-                  />
-                  {query ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      onClick={() => setQuery("")}
-                      aria-label={t("connections.search.clear")}
-                      title={t("connections.search.clear")}
-                      className="absolute inset-y-0 right-2 my-auto text-subtle-foreground hover:bg-surface-muted hover:text-foreground dark:hover:bg-surface-muted"
-                    >
-                      <X className="size-3.5" aria-hidden />
-                    </Button>
-                  ) : null}
-                </div>
+                <SearchField
+                  label={t("connections.search.placeholder")}
+                  value={query}
+                  onChange={setQuery}
+                />
                 {addByUrl ? (
                   <TileConnect
                     service="add-by-url"

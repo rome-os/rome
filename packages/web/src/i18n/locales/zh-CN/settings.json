@@ -198,7 +198,9 @@
       "heading": "账号",
       "signInExpired": "登录已过期",
       "accountUnknown": "Rome 无法确认这是哪个账号",
-      "needsSetup": "需要设置"
+      "needsSetup": "需要设置",
+      "search": "搜索账号",
+      "searchWithServers": "搜索账号和服务器"
     },
     "tile": {
       "connected": "已连接",
@@ -356,6 +358,26 @@
       "separator": "、",
       "more": "{{names}}，另有 {{more}} 个",
       "moreUncounted": "{{names}} 等"
+    },
+    "spaces": {
+      "heading": "Rome 在哪里回答",
+      "direct": "私信",
+      "unknownName": "名称未知",
+      "on": "已打开",
+      "off": "已关闭",
+      "repliesHere": "Rome 在这里回答",
+      "offMeans": "关闭时，Rome 不记录也不回答这里的新消息。",
+      "changeFailed": "更改没有成功，请重试。",
+      "loadFailed": "无法加载 Rome 在哪里回答。",
+      "retry": "重试",
+      "searchServers": "搜索服务器",
+      "noMatch": "没有与“{{query}}”匹配的结果。",
+      "partialExpired": "重新连接后才能列出全部，现在只有已关闭的。",
+      "partialSilent": "{{service}} 暂时没有回应，现在只能列出已关闭的。",
+      "silent": "暂时没有回应",
+      "servers_one": "{{count}} 个服务器",
+      "servers_other": "{{count}} 个服务器",
+      "someOff": "{{servers}}，{{off}} 处已关闭"
     }
   },
   "appKeys": {
@@ -603,11 +625,10 @@
       "addFailed": "无法打开 Discord，请重试。",
       "removeFailed": "无法移除 {{name}}，请重试。",
       "empty": "加到服务器后，就能在频道里 @Rome。",
-      "removeNamed": "移除 {{name}}",
       "removeTitle": "从 {{name}} 移除 Rome？",
       "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。",
       "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。",
-      "servers": "服务器"
+      "leave": "让 Rome 退出服务器"
     },
     "community": {
       "trust": {
