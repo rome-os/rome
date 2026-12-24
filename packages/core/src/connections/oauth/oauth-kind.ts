@@ -20,6 +20,7 @@ export interface OAuthKind {
   severalAccounts?: ConnectionDescriptor["severalAccounts"];
   /** The record's `subject` where a kind gives none. */
   accountIdOf?: ConnectionDescriptor["accountIdOf"];
+  knowsAgain?: ConnectionDescriptor["knowsAgain"];
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
@@ -39,8 +40,9 @@ export interface OAuthKind {
 /** What a connection records of the provider's account. */
 export interface AccountProfile {
   /** The record from the raw account Rome Cloud hands over. Throws when it does
-   *  not fit, which fails the grant before anything is saved. */
-  read(raw: unknown, scopes: readonly string[]): ProfileRecord;
+   *  not fit, which fails the grant before anything is saved. `answer` is what
+   *  Rome Cloud keeps of the provider's own answer to the sign-in, if anything. */
+  read(raw: unknown, scopes: readonly string[], answer?: unknown): ProfileRecord;
   /** What people see of a stored record. Throws when the record no longer
    *  fits, in place of showing it sparsely. */
   revive(record: ProfileRecord): ProfileDisplay;

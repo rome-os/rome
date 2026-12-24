@@ -319,7 +319,7 @@ const ledger: LedgerEntry[] = [
     channel: "telegram_user",
     agent: null,
     link: "delegate",
-    severalAccounts: false,
+    severalAccounts: true,
     ...chatRuleFields(CHAT_RULES.telegram),
   },
   {

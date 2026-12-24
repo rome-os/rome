@@ -261,7 +261,8 @@ async function validateAttachmentSources(input: SendMessageInput): Promise<SendM
 /** The guardian's address on the platform of the account it sends from: the
  *  newest of their accounts there. An account of their own that Rome is
  *  connected to, such as a WhatsApp number, writes to none of the others Rome
- *  is connected to. */
+ *  is connected to. Any other, such as a bot, counts only the first of those,
+ *  so connecting a second one does not move its messages there. */
 async function resolveGuardianThreadId(
   channels: ChannelsService,
   { name: channel, account: from }: ChannelSummary,
@@ -274,13 +275,16 @@ async function resolveGuardianThreadId(
   const accounts = await deps.access.guardianAccounts();
   const there = accounts.filter((candidate) => candidate.platform === platform);
   let account = there.at(0);
-  if (from && there.some(({ id }) => id === from.id)) {
+  if (there.length > 1) {
     const connected = new Set(
       (await channels.list()).flatMap((summary) =>
         summary.platform === platform && summary.account ? summary.account.id : [],
       ),
     );
-    account = there.find(({ id }) => id === from.id || !connected.has(id));
+    const fromOwn = there.some(({ id }) => id === from?.id);
+    const first = there.filter(({ id }) => connected.has(id)).at(-1);
+    const kept = fromOwn ? from : first;
+    account = there.find(({ id }) => id === kept?.id || !connected.has(id));
   }
   if (!account) throw new Error(`The guardian has no account on channel "${channel}"`);
   return account.id;

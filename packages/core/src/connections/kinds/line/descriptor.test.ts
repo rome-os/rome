@@ -18,6 +18,11 @@ import {
   qrSvg,
 } from "./descriptor.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import { createTestDb } from "../../../test/db.js";
+import { messagingOver } from "../../../test/fake-connections.js";
+import { accountHolder, kindReceiver } from "../../mailbox.js";
+import { ConnectionRegistry } from "../../registry.js";
+import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import type { ChatId } from "@rome-os/app-runtime";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
@@ -180,8 +185,66 @@ describe("directChatOf", () => {
 });
 
 describe("the LINE kind", () => {
-  it("holds one account per Rome, so it offers no other account", () => {
-    expect(createLineDescriptor({ webhookUrl: async () => null }).severalAccounts).toBeFalsy();
+  it("holds several accounts, each of which gets its own calls, also once another is gone", async () => {
+    const testDb = createTestDb();
+    const store = new DrizzleConnectionsRepository(testDb.db);
+    const registry = new ConnectionRegistry({ repository: store });
+    registry.register(
+      createLineDescriptor({ webhookUrl: async () => null, apiOf: (given) => fakeApi(given) }),
+    );
+    const messaging = messagingOver(registry, (id) => ({ platform: "line", id }), testDb.db);
+    const heard: string[] = [];
+    const nameOf = new Map<string, string>();
+    messaging.start((message, at) =>
+      Effect.sync(() => void heard.push(`${nameOf.get(at.id)}: ${message.content.text}`)),
+    );
+    const mailbox = kindReceiver(registry, "line", {
+      holderOf: accountHolder(store, registry, "line"),
+    });
+    /** LINE's call for a message someone sent to the account `botUserId`. */
+    const say = (botUserId: string, text: string) => {
+      const event = {
+        type: "message",
+        timestamp: Date.now(),
+        source: { type: "user", userId: "Uaiko" },
+        message: { id: `${botUserId}-${text}`, type: "text", text },
+      };
+      const body = new TextEncoder().encode(
+        JSON.stringify({ destination: botUserId, events: [event] }),
+      );
+      const signature = createHmac("sha256", "right").update(body).digest("base64");
+      return mailbox.receive({
+        path: [botUserId],
+        headers: { "x-line-signature": signature },
+        body,
+      });
+    };
+    const signIn = async (botUserId: string) => {
+      const connection = await registry.giveGrant(
+        "line",
+        undefined,
+        "bot",
+        { material: { channelId: "1", channelSecret: "right", botUserId }, expiresAt: "never" },
+        { botUserId, basicId: null, displayName: botUserId },
+        { newConnection: true },
+      );
+      nameOf.set(connection.id, botUserId);
+      return connection;
+    };
+
+    try {
+      const shop = await signIn("Ushop");
+      await signIn("Usupport");
+      expect(await say("Ushop", "one")).toBe("taken");
+      expect(await say("Usupport", "two")).toBe("taken");
+      await registry.remove(shop.id);
+      expect(await say("Ushop", "three")).toBe("rejected");
+      expect(await say("Usupport", "four")).toBe("taken");
+      expect(heard).toEqual(["Ushop: one", "Usupport: two", "Usupport: four"]);
+    } finally {
+      await registry.stopAll();
+      testDb.close();
+    }
   });
   it("is finished on the dashboard, whose form asks for the channel's id and secret", () => {
     expect(createLineDescriptor({ webhookUrl: async () => null }).finishesOn).toBe("web");

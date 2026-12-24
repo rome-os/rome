@@ -410,6 +410,30 @@ function makeRegistry(): ConnectionRegistry {
   return registry;
 }
 
+describe("several telegram_user accounts", () => {
+  it("adds another account beside the first, and renews the one that signs in again", async () => {
+    const registry = makeRegistry();
+    const signIn = (userId: string) =>
+      registry.giveGrant(
+        "telegram_user",
+        undefined,
+        "session",
+        validCred() as Credential,
+        { ...PROFILE, userId },
+        { newConnection: true },
+      );
+    const own = await signIn("u-1");
+    const work = await signIn("u-2");
+    expect(work.id).not.toBe(own.id);
+    expect((await signIn("u-1")).id).toBe(own.id);
+    expect(registry.find("telegram_user").map(({ id }) => id)).toEqual([own.id, work.id]);
+
+    await registry.remove(own.id);
+    expect(work.isUnlocked("chat")).toBe(true);
+    await registry.stopAll();
+  });
+});
+
 describe("telegram_user probe → grant degradation (registry)", () => {
   it("degrades the session grant within one probe interval when the session is remotely terminated", async () => {
     const clock = installTestClock();
