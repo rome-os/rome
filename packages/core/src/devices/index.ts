@@ -7,16 +7,16 @@ import { Clock, Effect, Fiber, Result } from "effect";
 import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
 import { reportOfAnswer } from "./answers.js";
-import type {
-  Device,
-  DeviceCall,
-  DeviceReport,
-  Devices,
-  DeviceTool,
-  ReportedTool,
-} from "./devices.js";
-import { notRun, unavailable } from "./outcomes.js";
-import { type Reported, reportsOf, storedReportOf, withoutTools } from "./reports.js";
+import type { Device, DeviceCall, Devices, DeviceTool } from "./devices.js";
+import { notRun } from "./outcomes.js";
+import {
+  type KnownReport,
+  type ReportedAbility,
+  type Reported,
+  reportsOf,
+  storedReportOf,
+  withoutTools,
+} from "./reports.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 import { type ListedDevice, type RomeNode, withRomeNode } from "./rome-node.js";
 
@@ -36,7 +36,7 @@ export interface DevicesDeps {
 
 /** `tools()` and `receiveReport()` never wait: they read and write only what
  *  Rome keeps, so `Effect.runSync` runs them. `list()` asks Rome Cloud, and
- *  waits up to three seconds more to learn who is online and what the devices
+ *  waits up to four seconds more to learn who is online and what the devices
  *  that do not report let Rome do. A later answer is still kept. */
 export function createDevices(deps: DevicesDeps): Devices {
   const store = new DeviceConnectionsRepository(deps.db);
@@ -79,7 +79,7 @@ export function createDevices(deps: DevicesDeps): Devices {
     return all.filter(({ id }) => !removed.has(id));
   };
 
-  const keep = (report: DeviceReport) =>
+  const keep = (report: KnownReport) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
       // A row of a removed device would keep its install's synced data on.
       if (removed.has(report.device)) return;
@@ -94,7 +94,7 @@ export function createDevices(deps: DevicesDeps): Devices {
       // It may have been removed, or have reported by itself, meanwhile.
       const device = current().find((each) => each.id === id);
       if (!device || reportsItself(device)) return;
-      const report = reportOfAnswer(id, info, device.report?.abilities ?? []);
+      const report = reportOfAnswer(id, info, device.report);
       if (report) yield* keep(report);
     });
 
@@ -140,7 +140,9 @@ export function createDevices(deps: DevicesDeps): Devices {
         let device = find();
         if (!device) {
           yield* refresh(node).pipe(
-            Effect.mapError(() => unavailable("Rome could not read the list of devices.")),
+            Effect.catchTag("NotListed", ({ cause }) =>
+              node.unusable(cause, "Rome could not read the list of devices from Rome Cloud."),
+            ),
           );
           device = find();
         }
@@ -163,18 +165,21 @@ export function createDevices(deps: DevicesDeps): Devices {
           );
         }
         const { ability, tool } = found;
-        if (!ability.on)
-          return yield* notRun(
-            "off",
-            `${ability.title} is off on ${name}: it is switched off there, or the device's system does not allow it. The person turns it on in the Rome app on that device.`,
-          );
+        if (!ability.on) return yield* isOff(ability, name);
         const wrong = misfit(call.args, tool.inputSchema);
         if (wrong)
           return yield* notRun("bad_arguments", `The arguments do not fit ${call.tool}: ${wrong}.`);
 
-        return yield* node.run(call, name).pipe(
+        return yield* node.run(call, name, tool.bytes).pipe(
           Effect.catchTag("NotRun", (failure) =>
             Effect.gen(function* () {
+              // A computer that was switched off since its last answer names no
+              // file transfers, as an old one does.
+              if (failure.reason === "unknown_tool" && !reportsItself(device)) {
+                yield* Effect.ignore(ask(node, device));
+                const now = toolOf(find()?.report, call.tool);
+                return yield* now && !now.ability.on ? isOff(now.ability, name) : failure;
+              }
               // Offline may also be a device that was removed elsewhere.
               if (failure.reason !== "offline") return yield* failure;
               const listed = yield* Effect.result(refresh(node));
@@ -248,6 +253,7 @@ export function createDevices(deps: DevicesDeps): Devices {
               ...(check?.audit?.state === "unavailable"
                 ? { problem: "It cannot write its log of what Rome asks, so it runs nothing." }
                 : {}),
+              ...(report?.needsUpdate ? { needsUpdate: true } : {}),
               ...(lastSeenAt ? { lastSeenAt: new Date(lastSeenAt).toISOString() } : {}),
               ...(report?.installId ? { installId: report.installId } : {}),
               ...(formerIds.length > 0 ? { formerIds } : {}),
@@ -279,6 +285,18 @@ export function createDevices(deps: DevicesDeps): Devices {
  *  which install it is. An older app that does not is asked in vain. */
 const reportsItself = ({ report }: { report?: Reported }) => report?.installId !== undefined;
 
+const isOff = ({ title, offBecause }: ReportedAbility, name: string) =>
+  notRun("off", `${title} is off on ${name}: ${TO_TURN_ON[offBecause ?? "unsaid"]}`);
+
+/** Why an ability is off, and the one step that helps. */
+const TO_TURN_ON = {
+  switched_off: "it is switched off there. The person turns it on in the Rome app on that device.",
+  not_allowed:
+    "the device's system does not allow it. The person allows it in that device's own settings.",
+  unsaid:
+    "it is switched off there, or the device's system does not allow it. The person turns it on in the Rome app on that device, or allows it in the device's own settings.",
+};
+
 /** The tool a call names, with its ability: one that is on, if any is. */
 function toolOf(report: Reported | undefined, name: string) {
   const having = (report?.abilities ?? []).flatMap((ability) => {
@@ -296,7 +314,7 @@ function toolsOf(reports: readonly Reported[]): readonly DeviceTool[] {
   for (const report of [...reports].sort((a, b) => b.at - a.at)) {
     for (const ability of report.abilities) {
       if (!ability.on) continue;
-      for (const { inputSchema, ...tool } of ability.tools) {
+      for (const { inputSchema, bytes: _bytes, ...tool } of ability.tools) {
         const same = tools.get(tool.name);
         if (same?.devices.some(({ device }) => device === report.device)) continue;
         tools.set(tool.name, {

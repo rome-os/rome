@@ -29,6 +29,7 @@ import { purgeAppUserData, resolveTablePrefixForPurge } from "../../apps/user-da
 import { appIdToPathSegment, assertValidAppId } from "../../apps/packaging/index.js";
 import { isPublishableSource, publishAppBundle, publishArtifactRoot } from "../../apps/publish.js";
 import { findUpgradeCandidates } from "../../apps/upgrade-detector.js";
+import { renderIconMark } from "../../apps/icon-mark.js";
 import { isInLauncher } from "../../apps/launcher.js";
 import { SIDEBAR_PINS_SETTING_KEY, sidebarPins, withPin } from "../../apps/sidebar.js";
 import { parseSkillFrontmatterResult } from "../../apps/packaging/skill-frontmatter.js";
@@ -168,6 +169,12 @@ function toInstalledAppCard(
     visitorChat,
     canManagePublicAccess: hasFrontend,
     iconUrl: view.iconAbsolutePath ? `/api/apps/${appIdToPathSegment(view.appId)}/icon` : null,
+    // Versioned by the install, as the home-screen icon is, so a new icon gets a new URL.
+    ...(view.iconAbsolutePath
+      ? {
+          markUrl: `/api/apps/${appIdToPathSegment(view.appId)}/icon?mark=${Date.parse(view.updatedAt)}`,
+        }
+      : {}),
     source: view.source,
     projectPath: deriveAppProjectPath(view.source),
     origin,
@@ -463,6 +470,14 @@ export function appsRoutes(deps: ApiDeps): Hono {
       return c.json({ error: `Unsupported icon type "${ext}"` }, 415);
     }
     try {
+      if (c.req.query("mark") !== undefined) {
+        const mark = await renderIconMark({ mime, bytes: await readFile(iconPath) });
+        return c.body(new Uint8Array(mark), 200, {
+          "Content-Type": "image/png",
+          "Content-Disposition": "attachment",
+          "Cache-Control": "public, max-age=86400",
+        });
+      }
       const [buffer, stats] = await Promise.all([readFile(iconPath), stat(iconPath)]);
       return c.body(buffer, 200, {
         "Content-Type": mime,

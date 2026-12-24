@@ -85,8 +85,10 @@ describe("when the devices are read", () => {
     const { list, reads } = slowList();
     const described = describedDevices({ list }, fail);
     const first = described.current();
+    expect(described.nameOf("first")).toBeUndefined();
     reads[0]!(phone("first"));
     expect(await first).toEqual(phone("first"));
+    expect(described.nameOf("first")).toBe("first");
     await described.current();
     expect(reads).toHaveLength(1);
 

@@ -47,7 +47,13 @@ Cloud account. An **ability** is one thing a device lets Rome do, such as
 Calendar, with one switch on the device and one or more tools. The Rome app
 labels the switch **Live access**. An ability is on when it is switched on there
 and the device does not report that its system denies it. Apple Health cannot tell,
-so it counts as allowed. A computer has two abilities under its one switch:
+so it counts as allowed. When it is off, `offBecause` says why, if the device tells:
+`not_allowed` when its system refuses, also with the switch off, and `switched_off`
+otherwise. Every text about an ability that is off names the one step that helps: the
+device's own settings for the first, the Rome app there for the second, and both when
+the device does not tell. `personal` says whether an ability reads the person's own
+data, as the device reports it. It only informs, and is absent when the device does
+not say. A computer has two abilities under its one switch:
 **Commands and files**, and **App windows**, which macOS must allow too.
 
 Core reaches devices through one module, `Devices`
@@ -55,8 +61,7 @@ Core reaches devices through one module, `Devices`
 their tools, call a tool, rename, remove, and take a device's report. Devices are a
 source of tools beside [connections](design/connections.md), and neither imports
 the other. `pnpm lint:imports` checks both. No code that uses a device asks for its
-platform, except where a chat looks for devices with folders. `pnpm lint:devices`
-checks that.
+platform, which `pnpm lint:devices` checks.
 
 - **Rome Cloud says which devices there are, and each device says what it lets
   Rome do.** While Rome Cloud is out of reach, the last list stands. After a restart
@@ -68,16 +73,21 @@ checks that.
   After a removal through Rome the phone is a new device.
 - **Each tool of a device is an action, `device:<tool>`,** for agents, routines and
   apps, whatever number of devices have it. A tool of an ability that is off is not
-  offered. These actions run only for the guardian's own turns and for work that no
-  person started, which
+  offered. These actions run for the guardian, for the members of this Rome and for
+  work that acts for no one person, and refuse everyone else, which
   [`device-actions.ts`](../packages/core/src/app-host/device-actions.ts) checks. It
   does not check the `rome-node` command in a shell.
 - **A call names its device,** by id, in the slot where a connected service's tool
   has its account. Without one it does not run, and the answer lists the devices
   that have the tool. Rome never picks a device or uses another in its place. The
   agent is told which device the guardian writes from.
-- **An outcome is true.** A call that did not run says why. A call that may have
-  reached the device without an answer says that its outcome is unknown. Rome
+- **An outcome is true.** A call that did not run says why, with the reason of
+  `NotRun` in front, such as `offline: …`. A call that may have reached the device
+  without an answer says `no_answer: …`, that its outcome is unknown. A failure of the
+  device itself comes in its own words. When Rome Node itself cannot be used, the
+  answer says whether it is not set up, not running or another version, and
+  `system:read_devices` says the same as `deviceService`, beside the last known devices. An
+  answer names its device by id, and by name when Rome knows it without asking. Rome
   sends nothing twice and keeps nothing for later, so the agent says so and the
   guardian asks again.
 - **Removing a device needs the guardian's approval when an agent asks for it.** It
@@ -100,25 +110,48 @@ report. It asks when Rome starts, each time the devices are listed, behind an ag
 turn when the last list is older than five minutes, and before a call for a tool that
 the computer is not known to have on.
 
-The answer names actions only. Their descriptions and schemas are in
-[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so a
-computer needs no update. A computer whose switch is off names none, and its known
-abilities then stay, turned off. App windows are on when the `computer_use`
-capability has the state `on`. A Mac app from before version 1.1.273 gives the same
-action names other arguments, so it gets no app window tools until it is updated.
+The answer describes the computer's abilities under `abilities`, each with its state
+and its tools, and `Devices` takes them as they are. A later version can therefore
+bring a new tool without a change to Rome. An ability that the answer leaves out
+stays as last known, turned off, and a computer whose switch is off leaves out all:
+they are then `switched_off`.
 
-The actions that Rome offers are the ones whose answer is text: `exec`, `fs.list`,
-`fs.mkdir`, and `computer.*` without screenshots. For files and screenshots agents
-use the `rome-node` command. The chat's device folders, and the state and start of
-the service in Settings, use the client of Rome Node beside `Devices`.
+Older versions give only the names of their actions. For those Rome uses its own copy
+of the descriptions,
+[`computer-abilities.ts`](../packages/rome-node-core/src/computer-abilities.ts), so they
+need no update. App windows are on when the `computer_use` capability has the state
+`on`, not allowed in the state `needs_permission`, and switched off in `not_set_up`. A Mac app from before version 1.1.273 gives the same action names other
+arguments, so it gets no app window tools until it is updated.
+
+A computer that runs actions but lacks a tool of that copy has `needsUpdate` in
+`Devices.list()`, kept with its report. No version number or platform is compared. Its
+card on the Devices page then asks to update Rome on that computer. While an older
+version is switched off, its answer does not show what it lacks, so the last known
+value stays.
+
+Bytes never pass through a call's arguments or an answer's text. They are files on
+Rome's disk, and the description of a tool says how they travel:
+
+- `fs.read` and `fs.write` copy one file of any size, as `rome-node cp` does, with
+  the same checks of size and SHA-256. No computer names them as actions: an older one has them
+  when `system.info` reports `transferVersion: 1`.
+- `computer.refresh` and `computer.act` go as binary frames, and the PNG that
+  `screenshot: true` asks for is the answer's body.
+
+A file that comes back is in a new folder under the system's temporary folder, which
+only Rome's user can open. The result names it in a `resource_link` block, and agents
+get its path in `files`. Rome does not delete it. A copy has no time limit while bytes
+move, but an app stops waiting for it after an hour. One that loses the computer has an unknown outcome, because the file can be in
+place before the last message is lost.
 
 ## Device status in Settings
 
 Settings → Devices shows the caller connection, connected device count, and each
 device's name, platform, and status. The status is the dot on the device's icon,
 with no words beside it. A device that is not connected also shows when it was
-last active, from the `last_used_at` of Cloud's device list, which moves each
-time the device signs in to Cloud. It tells apart devices with the same name.
+last active: the later of its last report to Rome and the `last_used_at` of Cloud's
+device list, which moves each time the device signs in to Cloud. It tells apart
+devices with the same name.
 **Link device** sits under the cards and opens a menu of platforms. macOS, iOS
 and Windows open the Rome download page, Linux opens the
 [Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Android
@@ -126,13 +159,18 @@ shows as coming soon. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
-refreshes every 15 seconds while open. `client.getDevicesStatus()` returns the
-same daemon-owned checks.
+refreshes every 15 seconds while open.
 
-It only connects to an existing daemon and returns `null` if none is running.
-Opening the page, polling, and refreshing never start or restart the daemon.
-The HTTP API reports `not_running` in that case, and the page shows an unknown
-device count. **Start service** explicitly starts the daemon on the Rome instance
+Learning who is online takes up to about four seconds. Until that first answer, an
+opened page shows the devices and statuses of the last read, from
+`GET /api/devices/last`. When Rome has none, it shows placeholder cards.
+
+The devices come from `Devices.list()`. Whether the service itself works, and
+**Start service**, are about no device, so they are in
+[`rome-node-service.ts`](../packages/core/src/desktops/rome-node-service.ts).
+Reading either connects only to an existing daemon. Opening the page, polling, and
+refreshing never start or restart it. Without one, the HTTP API reports
+`not_running`, and the page says so in place of the devices. **Start service** explicitly starts the daemon on the Rome instance
 through `POST /api/devices/start`. It does not authorize a computer, replace
 credentials, or restart an incompatible service. Device commands can also start it.
 Rome starts the daemon at instance startup or enrollment when caller credentials
@@ -308,19 +346,22 @@ both architectures.
 ## Chat device folders
 
 A new chat can work in a folder on a connected device instead of in a Rome
-project. With at least one authorized device, the composer's project selector
-opens on two levels: first Rome Cloud and each device, then Rome Cloud's
+project. With at least one device that has folders, or would after an update, the
+composer's project selector opens on two levels: first Rome Cloud and each device, then Rome Cloud's
 projects or that device's folders. The selector reads its projects and devices
-in one request, `GET /api/chat/locations`, so the menu draws once. Its device
-list is Cloud's list, which sends nothing to any device, so it shows no online
-status. It lists only devices that run rome-node, by their platform (macOS,
-Windows or Linux), so a phone is not offered. When Cloud's list fails or takes longer than 3 seconds, the answer has
-no devices and the menu keeps one level. In the Mac app, the computer the app
+in one request, `GET /api/chat/locations`, so the menu draws once. It lists the
+[devices](#devices-in-rome) that have the tool `fs.list` on, so a phone is not
+offered, nor a computer whose switch is off. A computer that is offline is listed
+once it has been online with this Rome, and the menu shows no online status. One that
+needs an update before it can list folders comes only with `?needsUpdate=1`, which
+the web app asks for and shows disabled. While
+Rome Cloud is out of reach, the last list stands. When the list takes longer than 6
+seconds, the answer has no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system
 folder dialog instead of the drawn folder list while the app connects it.
 Opening a device lists its folders with
-`fs.list`, through `GET /api/devices/:deviceId/files?path=`. That request is the
-only probe: an offline device, or one that needs an update, is marked then.
+`fs.list`, through `GET /api/devices/:deviceId/files?path=`. An offline device is
+marked then.
 The route leaves out entries whose name starts with a dot. With
 `includeHidden=1` it keeps them and marks each entry `hidden`; the web and iOS
 pickers ask for them, hide them, and show one again when a search matches it.
@@ -332,22 +373,23 @@ A chat holds a project or a device folder, never both, and
 
 Rome sets the folder only when it creates the chat. `POST /api/chat/sessions`
 takes `deviceFolder: { deviceId, path }`, lists the path once to check it, and
-stores the real path with the device name and platform from Cloud's list. The
+stores the real path with the device's name and platform, and with the folder's
+`AGENTS.md`, else its `CLAUDE.md`, which it reads once with `exec`. The
 session response returns `deviceFolder`, or `null`.
 
 The agent still runs on Rome, in `projects/default`. Every user message of the
 chat starts with a `<device_folder>` block that names the folder and the device,
-and tells the agent to run programs there with `rome-node device run <id> exec`
-and `cwd` set to the folder. The block repeats on every turn so that it stays in
+and tells the agent to work there with the `device:` actions: `device:exec` with
+`cwd` set to the folder, `device:fs.read` and `device:fs.write`. The block repeats on every turn so that it stays in
 context after compaction. Subagents get it from the turn's thread context. A
 fork chat copies the folder into its own session, and
 a deferred continuation reads it from its chat, so their later turns keep it.
 
 Limits:
 
-- The agent reaches the folder only through `exec`, so only agents with Bash can
-  use it. The caller waits 60 seconds at most, and a local timeout does not cancel
-  the remote program. Output is not streamed.
+- The agent reaches the folder only through `device:` actions, which run for the
+  team alone ([Devices in Rome](#devices-in-rome)). A program has about 60
+  seconds to answer, and a timeout does not cancel it. Output is not streamed.
 - The folder is the default `cwd` for the agent's commands, not a sandbox. `exec`
   runs as the device's OS user.
 - Only webchat chats and their fork chats store a device folder.
@@ -642,8 +684,8 @@ The daemon listens on loopback with a private local credential in `daemon.json`.
 Its port is derived from the configuration directory. The OS allows one listener,
 so concurrent launches cannot establish competing Gateway connections. Set
 `ROME_NODE_DAEMON_PORT` consistently for the caller and daemon if the port is occupied.
-The daemon owns this local interface. Rome Core exposes a sanitized
-`GET /api/devices` snapshot for Settings → Devices through the shared JS client.
+The daemon owns this local interface. Rome Core exposes the devices and
+the state of this service to Settings → Devices as `GET /api/devices`.
 
 On the target computer, `connect` defaults to the `rome-computer` PKCE flow with
 a temporary loopback callback listener. Over SSH or on a headless computer, run:
@@ -797,7 +839,7 @@ connection, and both persist across restarts.
   active app sessions, signals active remote command process groups, and switches the
   connection to a limited one. That connection is built without the executor, so no
   program, file or window control code is reachable from it. It answers `system.info` with
-  `computerUse: false` and an empty `actions` list. Every other request gets the error
+  `computerUse: false` and empty `actions` and `abilities` lists. Every other request gets the error
   `computer_use_off` as a normal reply, so a caller does not wait for a timeout.
   Binary requests get an error frame, and `system.info` leaves out `transferVersion`, so
   `rome-node cp` stops early. These refusals are not written to the audit log, because
@@ -935,6 +977,7 @@ also writes, and its write operations are reported with access `write`:
   it. Calendar asks iOS for full access to calendars.
 
 ```sh
+# From a shell. An agent calls `device:health.stats` with the same arguments.
 rome-node device run <iphone> health.stats --args '{"types":["stepCount","sleep","restingHeartRate","workouts"]}'
 rome-node device run <iphone> health.stats --args '{"type":"stepCount","start":"2026-11-03","end":"2026-11-09","interval":"day"}'
 rome-node device run <iphone> health.samples --args '{"type":"heartRate","limit":50}'
@@ -984,8 +1027,9 @@ device id and lists each capability with its title, prefix, `personal`,
 operations, `permission` (Health is always `unknown`, since HealthKit hides it),
 `live`, and for Health the source it `feeds`, `apple_health`. The device names
 the app install's personal-data origin as `originId`, and signing out reports an
-empty list first. Rome keeps an ability as on or off, so a denied `permission` reads
-as off. Each message the guardian sends carries the phone's device id
+empty list first. Rome keeps an ability with a denied `permission` as off and
+`not_allowed`, and one that is only not `live` as `switched_off`, as
+[Devices in Rome](#devices-in-rome) says. Each message the guardian sends carries the phone's device id
 in `x-rome-device`, so the agent knows which device they write from and can name it.
 
 The system sheet's text (`NSHealthShareUsageDescription`) says the same: the
@@ -1069,7 +1113,8 @@ for action arguments, examples, and result handling. Each command also accepts
 
 `rome-node device` reads the authorized device list from Cloud. It does not claim
 that listed devices are online. `device describe <id>` invokes `system.info`,
-which returns the computer name, platform, and supported actions.
+which returns the computer's name, platform and supported actions, and from a later
+version its [abilities](#what-a-computer-lets-rome-do) with the description of each tool.
 
 Use the selected device's `items[].id`. If the ID is missing in a later turn,
 read the list again before building the command. The CLI rejects the literal
@@ -1247,6 +1292,9 @@ replacement connection.
 
 ## Screen control on macOS
 
+An agent in Rome calls the `device:computer.*` actions, whose descriptions say how
+to use them. This section is for callers of the `rome-node` command.
+
 The Rome Mac app registers the `computer.*` actions for window control. A
 `rome-node connect` host offers no window control and answers them with
 `unsupported_action`. Any caller runs them like other device actions, with
@@ -1385,8 +1433,8 @@ Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,
 `guide`, the agent's instructions for window control, and `system.info` carries
 `usage` for each `computer.*` action. Both come from
 `packages/rome-node-core/src/computer-use/guide.ts`, which `rome-node help
-device run` also prints. Core's system prompt only points the agent to
-`rome-node device describe`. The capability reports `not_set_up` until the
+device run` also prints. Agents in Rome read the descriptions of the
+`device:computer.*` actions instead. The capability reports `not_set_up` until the
 person turns Computer Use on in the app, and the app checks no grant before
 that. It then reports `on` when Rome has both grants and `needs_permission`
 when one is missing. It reports `off` on a Mac that cannot run the helper, such

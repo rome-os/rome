@@ -16,19 +16,14 @@ const connectorSecret = (value: string) => {
   test.db.run(sql`INSERT INTO connector__settings VALUES ('githubWebhookSecret', ${value})`);
 };
 
-it("has no secret before the first subscription, then keeps the one it makes", () => {
-  const store = new GithubWebhooks(test.db);
-  expect(store.secret()).toBeUndefined();
-  const made = store.ensureSecret();
-  expect(made).toMatch(/^[0-9a-f]{64}$/);
-  expect(new GithubWebhooks(test.db).secret()).toBe(made);
-  expect(store.ensureSecret()).toBe(made);
+it("has no secret when no older Rome made one", () => {
+  expect(new GithubWebhooks(test.db).secret()).toBeUndefined();
 });
 
 it("takes over the Connector's secret once, and leaves it for an older version", () => {
   connectorSecret("made-by-the-connector");
   const store = new GithubWebhooks(test.db);
-  expect(store.ensureSecret()).toBe("made-by-the-connector");
+  expect(store.secret()).toBe("made-by-the-connector");
   expect(test.db.get(sql`SELECT value FROM connector__settings`)).toEqual({
     value: "made-by-the-connector",
   });

@@ -391,22 +391,15 @@ final class DemoBackend: RomeBackend {
         if let settings = demoChatSettings[chatId] { return settings }
         if chatId == Self.discordChatID {
             // Kept by another member: Settings name her, and the team edits them.
-            return ChatSettings(name: "plans", workingFolders: [], memory: ChatMemory(path: "memory/chats/channel_discord_app_301.md", content: "# plans\n\n- Keep fares in USD."), canEdit: true, owner: "Ana Silva", fixedName: true)
+            return ChatSettings(name: "plans", workingFolders: [], canEdit: true, owner: "Ana Silva", fixedName: true)
         }
         if chatId == conciergeChatID {
-            return ChatSettings(name: "Main chat", workingFolders: [], memory: ChatMemory(path: "memory/chats/concierge.md", content: ""))
+            return ChatSettings(name: "Main chat", workingFolders: [])
         }
         let name = topicChats.first { $0.id == chatId }?.name ?? ""
         return ChatSettings(
             name: name,
-            workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")],
-            memory: ChatMemory(path: "memory/chats/\(chatId).md", content: """
-            # \(name)
-
-            - Check with me before booking anything. (2026-11-28)
-            - Use metric units. (2026-11-28)
-            - May book hotels under $200 a night. (2026-12-03)
-            """)
+            workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")]
         )
     }
 
@@ -433,7 +426,14 @@ final class DemoBackend: RomeBackend {
     /// Asset URLs only, as the instance writes them: `/projects/asset/<name>?path=…`.
     func apiFile(path: String, query: String?) async throws -> Data {
         // App icons are SVG, as apps ship them.
-        if let svg = Self.appIcons[path] { return Data(svg.utf8) }
+        if let svg = Self.appIcons[path] {
+            guard query?.hasPrefix("mark=") == true else { return Data(svg.utf8) }
+            // The glyph without its tile, cropped, as an instance gives it.
+            let glyph = svg
+                .replacingOccurrences(of: ##"<rect width="24"[^>]*/>"##, with: "", options: .regularExpression)
+                .replacingOccurrences(of: ##"viewBox="0 0 24 24""##, with: ##"viewBox="4.5 4.5 15 15""##)
+            return Data(glyph.utf8)
+        }
         if path.hasPrefix("/chat/sessions/") { return try await chatOutputFile(path: path) }
         var components = URLComponents()
         components.percentEncodedQuery = query
@@ -1062,12 +1062,33 @@ final class DemoBackend: RomeBackend {
     }
 
     func chatSession(_ id: String) async throws -> ChatSession {
-        ChatSession(id: id, name: "", followsDefault: pinned[id] == nil, pinnedModel: pinned[id])
+        let pin = pinned[id]
+        return ChatSession(id: id, name: "", followsDefault: pin == nil, pinnedModel: pin, nextModel: pin?.model ?? Self.autoModel, autoModel: pin == nil ? nil : Self.autoModel, savedReasoningEffort: chats[id]?.triggerKind == "concierge" ? "medium" : nil)
     }
 
-    func followDefault(sessionId: String) async throws -> ChatSession {
+    private static let autoModel = "gpt-6.3-astra"
+
+    func modelOptions() async throws -> ModelOptions {
+        let signedIn = try await aiTools().defaultProvider?.signedIn
+        let option = { (id: String, name: String, common: Bool) in
+            let available = id.hasPrefix("anthropic") ? signedIn?.anthropic == true : signedIn?.openai == true || signedIn?.romeCredits == true
+            return ModelOptions.Option(id: id, name: name, common: common, available: available)
+        }
+        return ModelOptions(models: [
+            option("anthropic/claude-opus-5-6[1m]", "Opus 5.6", true),
+            option("anthropic/claude-opus-5-5[1m]", "Opus 5.5", false),
+            option("anthropic/claude-sonnet-5-6", "Sonnet 5.6", false),
+            option("anthropic/claude-haiku-5-5", "Haiku 5.5", false),
+            option("openai/gpt-6.3-astra", "GPT-6.3 Astra", true),
+            option("openai/gpt-6.2-sol", "GPT-6.2 Sol", false),
+            option("openai/gpt-6-luna", "GPT-6 Luna", false),
+        ])
+    }
+
+    func setModel(sessionId: String, _ selection: String) async throws -> ChatSession {
         try await pause(0.4)
-        pinned[sessionId] = nil
+        let option = try await modelOptions().models.first { $0.id == selection }
+        pinned[sessionId] = option.map { .init(by: "owner", providerId: String(selection.prefix { $0 != "/" }), selection: selection, model: $0.model, modelName: $0.name) }
         return try await chatSession(sessionId)
     }
 
@@ -1187,8 +1208,8 @@ final class DemoBackend: RomeBackend {
     func apps() async throws -> [InstalledApp] {
         try await pause(0.3)
         let few = [
-            InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), description: demoText("每天的小目标，连着打卡", "Small daily goals, one streak at a time"), iconUrl: "/api/apps/habits/icon", fullHref: "/full/apps/habits", origin: "local"),
-            InstalledApp(id: "packing", displayName: "Trip packing list", description: "What to bring to Kyoto, checked off as it goes in the bag", iconUrl: "/api/apps/packing/icon", fullHref: "/full/apps/packing", origin: "appstore"),
+            InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), description: demoText("每天的小目标，连着打卡", "Small daily goals, one streak at a time"), iconUrl: "/api/apps/habits/icon", markUrl: "/api/apps/habits/icon?mark=1", fullHref: "/full/apps/habits", origin: "local"),
+            InstalledApp(id: "packing", displayName: "Trip packing list", description: "What to bring to Kyoto, checked off as it goes in the bag", iconUrl: "/api/apps/packing/icon", markUrl: "/api/apps/packing/icon?mark=1", fullHref: "/full/apps/packing", origin: "appstore"),
             // Not running: it stays in the grid, dimmed.
             InstalledApp(id: "reading", displayName: "Reading log", fullHref: nil, origin: "local", status: "stopped"),
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),

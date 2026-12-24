@@ -190,16 +190,6 @@ import Testing
         #expect(settings.workingFolders[1].deviceName == "Mac")
     }
 
-    @Test func aChatsMemoryDecodes() throws {
-        let decode = { (json: String) in try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8)) }
-        // A newer instance also sends the file as notes, for older builds: the file wins.
-        let now = try decode(#"{"name":"Trip","workingFolders":[],"memory":{"path":"memory/chats/t.md","content":"- Discuss first."},"notes":"- Disc…","decisions":[]}"#)
-        #expect(now.memoryText == "- Discuss first.")
-        let old = try decode(#"{"name":"Trip","workingFolders":[],"notes":"Be brief.","decisions":[{"id":"d1","text":"Metric","source":"公制","at":"2026-12-03T09:00:00.000Z"}]}"#)
-        #expect(old.memoryText == "Be brief.\n\n- Metric")
-        #expect(ChatSettings(name: "Trip", workingFolders: []).memoryText.isEmpty)
-    }
-
     @Test func oneEditRightCoversEverySettingAndTheOwnerIsNamed() throws {
         let json = #"{"name":"Trip","workingFolders":[],"notes":"","decisions":[],"canEdit":false,"owner":"Ada"}"#
         let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8))

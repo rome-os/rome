@@ -35,7 +35,7 @@ Earlier versions stored the sender, subject and preview of each mail in a `sourc
 
 ## Recovery reads from the last place
 
-The [mail watch](mail-watch.md) checks after startup, after a connection change and every six hours, and reads what no announcement told of.
+The [mail watch](mail-watch.md) checks when a mailbox is connected and every six hours, also when a check fell due while Rome was off, and reads what no announcement told of.
 This is not a new polling source framework or a mailbox archive import.
 A first watch establishes its baseline rather than importing old mail.
 

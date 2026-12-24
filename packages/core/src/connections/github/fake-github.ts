@@ -1,7 +1,7 @@
-// GitHub's webhook API, as the account's `call` tool answers it, for tests.
+// GitHub and the gateway of Rome's GitHub App, as `fetch` reaches them, for tests. What
+// happens on a repository is posted wherever a webhook or a follow says.
 
-import type { ActionResult } from "../../apps/actions/types.js";
-import type { HttpCall } from "../http-call.js";
+import { createHmac } from "node:crypto";
 
 export interface FakeHook {
   id: number;
@@ -10,46 +10,123 @@ export interface FakeHook {
   config: { url: string; secret?: string };
 }
 
-/** One target's webhooks. `refuse` answers a call in GitHub's place. */
-export function fakeGithub(initial: Omit<FakeHook, "id">[] = []) {
-  const hooks: FakeHook[] = initial.map((hook, index) => ({ id: index + 1, ...hook }));
-  let nextId = hooks.length + 1;
+export interface Post {
+  url: string;
+  headers: Record<string, string>;
+  body: Uint8Array;
+}
+
+export const GATEWAY = "https://github.gateway.test";
+
+export function fakeGithub() {
+  /** Each target's webhooks, by its path in lower case, such as `/repos/acme/web`. */
+  const hooks = new Map<string, FakeHook[]>();
+  const app = {
+    /** Repositories that Rome's GitHub App is installed on, as GitHub spells them. */
+    installed: ["Acme/Web", "Acme/Api"],
+    follows: new Set<string>(),
+    deposit: { url: "", secret: "" },
+  };
   const calls: string[] = [];
+  const tokens: (string | null)[] = [];
+  let lastId = 0;
+  const hooksOf = (path: string) => {
+    const key = path.toLowerCase();
+    if (!hooks.has(key)) hooks.set(key, []);
+    return hooks.get(key)!;
+  };
+
+  const gateway = (method: string, body: Record<string, string>) => {
+    const repo = app.installed.find((each) => each.toLowerCase() === body.repo.toLowerCase());
+    if (method === "DELETE")
+      return Response.json({ removed: app.follows.delete(body.repo.toLowerCase()) });
+    if (!repo)
+      return Response.json(
+        { error: "not_installed", installUrl: "https://github.test/install" },
+        { status: 404 },
+      );
+    app.follows.add(repo.toLowerCase());
+    app.deposit = { url: body.depositUrl, secret: body.depositSecret };
+    return Response.json({ repo });
+  };
+
+  const api = (method: string, url: URL, body: Omit<FakeHook, "id">) => {
+    const [, target, id] = /^(.*?)(?:\/hooks(?:\/(\d+))?)?$/.exec(url.pathname)!;
+    if (!url.pathname.includes("/hooks"))
+      return Response.json({ full_name: "Acme/Web", login: "Acme" });
+    const there = hooksOf(target);
+    const index = there.findIndex((hook) => hook.id === Number(id));
+    if (id && index < 0) return Response.json({ message: "Not Found" }, { status: 404 });
+    if (body?.events?.includes("nonsense"))
+      return Response.json(
+        { message: "Validation Failed", errors: [{ message: "nonsense is not an event" }] },
+        { status: 422 },
+      );
+    if (method === "POST") {
+      there.push({ id: ++lastId, ...body });
+      return Response.json(there.at(-1), { status: 201 });
+    }
+    if (method === "PATCH") return Response.json(Object.assign(there[index], body));
+    if (method === "DELETE") {
+      there.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    const size = Number(url.searchParams.get("per_page"));
+    const from = (Number(url.searchParams.get("page")) - 1) * size;
+    return Response.json(there.slice(from, from + size));
+  };
+
   const github = {
-    hooks,
+    hooksOf,
+    app,
+    /** Every call, as `METHOD /path`. */
     calls,
-    refuse: (_call: HttpCall): { status: number; data: unknown } | undefined => undefined,
-    async call(call: HttpCall): Promise<ActionResult> {
-      const { method = "GET", path } = call;
-      calls.push(`${method} ${path}`);
-      const answer = (status: number, data: unknown): ActionResult => ({
-        status: "ok",
-        data: { status, data: structuredClone(data), headers: {} },
+    tokens,
+    addHook(target: string, url: string, events: string[], secret?: string) {
+      hooksOf(target).push({ id: ++lastId, active: true, events, config: { url, secret } });
+    },
+    /** Answers a call in GitHub's place. A throw is an answer that was lost. */
+    instead: (_call: string): Response | undefined => undefined,
+    /** As `instead`, once the call was carried out. */
+    after: (_call: string): Response | undefined => undefined,
+    fetch: async (input: URL | string, init: RequestInit = {}): Promise<Response> => {
+      const url = new URL(input);
+      const method = init.method ?? "GET";
+      const call = `${method} ${url.pathname}`;
+      calls.push(call);
+      tokens.push(new Headers(init.headers).get("authorization"));
+      const refused = github.instead(call);
+      if (refused) return refused;
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      const answer = url.origin === GATEWAY ? gateway(method, body) : api(method, url, body);
+      return github.after(call) ?? answer;
+    },
+    /** What is posted when `event` happens on `repo`. */
+    happens(repo: string, event: string, id: string, payload: object = {}): Post[] {
+      const body = new TextEncoder().encode(
+        JSON.stringify({ ...payload, repository: { full_name: repo } }),
+      );
+      const post = (url: string, secret = "", headers = {}): Post => ({
+        url,
+        body,
+        headers: {
+          "X-GitHub-Event": event,
+          "X-GitHub-Delivery": id,
+          "X-Hub-Signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+          ...headers,
+        },
       });
-      const refused = github.refuse(call);
-      if (refused) return answer(refused.status, refused.data);
-      const [, id] = /\/hooks\/(\d+)$/.exec(path) ?? [];
-      const index = hooks.findIndex((hook) => hook.id === Number(id));
-      if (id && index < 0) return answer(404, { message: "Not Found" });
-      switch (method) {
-        case "POST": {
-          const hook = { id: nextId++, ...(call.body as Omit<FakeHook, "id">) };
-          hooks.push(hook);
-          return answer(201, hook);
-        }
-        case "PATCH":
-          Object.assign(hooks[index], call.body);
-          return answer(200, hooks[index]);
-        case "DELETE":
-          hooks.splice(index, 1);
-          return answer(204, "");
-      }
-      if (!path.includes("/hooks"))
-        return answer(200, { full_name: "Acme/Widgets", login: "Acme" });
-      const query = new URL(path, "https://api.github.test").searchParams;
-      const size = Number(query.get("per_page"));
-      const from = (Number(query.get("page")) - 1) * size;
-      return answer(200, hooks.slice(from, from + size));
+      const viaApp = app.follows.has(repo.toLowerCase())
+        ? [post(app.deposit.url, app.deposit.secret, { "x-rome-github-app": "1" })]
+        : [];
+      return [`/repos/${repo}`, `/orgs/${repo.split("/")[0]}`]
+        .flatMap(hooksOf)
+        .filter(
+          ({ active, events }) =>
+            active !== false && (events.includes(event) || events.includes("*")),
+        )
+        .map(({ config }) => post(config.url, config.secret))
+        .concat(viaApp);
     },
   };
   return github;

@@ -816,6 +816,7 @@ export async function buildTestDeps(
     routinesRepo,
     routineRunsRepo,
     personalData: new PersonalDataRepository(db, PERSONAL_DATA_SOURCES),
+    describedDevices: { last: () => [], read: async () => [] },
     // Of a Rome that is not set up to reach devices.
     devices: createDevices({
       db,
@@ -854,18 +855,7 @@ export async function buildTestDeps(
     dashboardAccessStore,
     visitorAllowListSync,
     relayDrainer: new RelayDrainer([], async () => ({ status: 200 })),
-    nodeDevices: {
-      start: async () => {},
-      listFiles: async () => ({ ok: false, code: "offline" }),
-      createFolder: async () => ({ ok: false, code: "offline" }),
-      listDevices: async () => ({ devices: [] }),
-      runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
-      getStatus: async () => ({
-        connection: "not_configured",
-        checkedAt: new Date().toISOString(),
-        devices: [],
-      }),
-    },
+    romeNode: { state: async () => "not_configured", start: async () => null },
     connectionKinds: [],
     computerUse: {
       getStatus: async () => ({

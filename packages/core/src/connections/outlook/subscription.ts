@@ -1,13 +1,7 @@
 // The Graph subscription that has Microsoft announce an inbox's new mail to Rome
-// Cloud's gateway. What is new is read in watch.ts.
+// Cloud's gateway. What is new is read in events.ts.
 
 import { Effect } from "effect";
-import {
-  askMailGateway,
-  type MailCallFailed,
-  type MailWatchAsk,
-  type MailWatchStart,
-} from "../mail-watch.js";
 import type { Mailbox, OutlookFailure, OutlookResponse } from "./api.js";
 
 /** The inbox's new messages, as every subscription of a Rome names them. */
@@ -28,7 +22,7 @@ interface Target {
   clientState: string;
 }
 
-type Subscribed = { id: string; expirationDateTime: string } | { refused: OutlookResponse };
+type Subscribed = { id: string } | { refused: OutlookResponse };
 
 const renew = Effect.fnUntraced(function* (
   mailbox: Mailbox,
@@ -39,7 +33,7 @@ const renew = Effect.fnUntraced(function* (
     method: "PATCH",
     body: { expirationDateTime },
   });
-  return renewed.status === 200 ? { id, expirationDateTime } : { refused: renewed };
+  return renewed.status === 200 ? { id } : { refused: renewed };
 });
 
 const create = Effect.fnUntraced(function* (
@@ -58,9 +52,7 @@ const create = Effect.fnUntraced(function* (
     },
   });
   const id = (created.data as { id?: unknown } | null)?.id;
-  return created.status === 201 && typeof id === "string"
-    ? { id, expirationDateTime }
-    : { refused: created };
+  return created.status === 201 && typeof id === "string" ? { id } : { refused: created };
 });
 
 const remove = (mailbox: Mailbox, id: string) => mailbox.request(one(id), { method: "DELETE" });
@@ -93,7 +85,7 @@ const existing = Effect.fnUntraced(function* (mailbox: Mailbox) {
  * clientState (rome-cloud docs/microsoft-gateway.md).
  * https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions
  */
-const subscribe = Effect.fnUntraced(function* (
+export const subscribe = Effect.fnUntraced(function* (
   mailbox: Mailbox,
   target: Target,
   kept: { subscriptionId?: string; clientState?: string; notificationUrl?: string },
@@ -119,38 +111,4 @@ const subscribe = Effect.fnUntraced(function* (
   if (shared.notificationUrl === target.notificationUrl) return yield* renew(mailbox, shared.id);
   yield* remove(mailbox, shared.id);
   return yield* create(mailbox, target);
-});
-
-export const startOutlookWatch = Effect.fnUntraced(function* (
-  mailbox: Mailbox,
-  ask: MailWatchAsk,
-): Effect.fn.Return<MailWatchStart, MailCallFailed> {
-  const { ok, status, body } = yield* askMailGateway(ask, mailbox.token);
-  const text = (key: string) => (typeof body?.[key] === "string" ? (body[key] as string) : "");
-  const mailboxId = text("mailboxId");
-  const emailAddress = text("emailAddress");
-  const target = {
-    notificationUrl: text("notificationUrl"),
-    lifecycleNotificationUrl: text("lifecycleNotificationUrl"),
-    clientState: text("clientState"),
-  };
-  if (!ok || !mailboxId || !emailAddress || Object.values(target).includes(""))
-    return { ok: false, status, body };
-  if (!ask.deposit) return { ok: true, mailboxId, emailAddress };
-  const subscription = yield* subscribe(mailbox, target, ask.kept ?? {});
-  if ("refused" in subscription)
-    return {
-      ok: false,
-      status: subscription.refused.status,
-      body: { error: "graph_subscription_refused", graph: subscription.refused.data },
-    };
-  return {
-    ok: true,
-    mailboxId,
-    emailAddress,
-    subscriptionId: subscription.id,
-    clientState: target.clientState,
-    notificationUrl: target.notificationUrl,
-    expirationDateTime: subscription.expirationDateTime,
-  };
 });

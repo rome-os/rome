@@ -253,9 +253,9 @@ describe("buildDeviceFolderBlock", () => {
     expect(block).toBe(
       [
         "<device_folder>",
-        'Work in folder "/Users/ray/code/foo" on Rome node device "macbook" (id b1c4d8e4, macos). Your local working directory is NOT this folder.',
-        "Run programs there with `rome-node device run b1c4d8e4 exec` and cwd set to that folder.",
-        "To show a file from there in chat, copy it under your projects folder with `rome-node cp b1c4d8e4:<path> <local path>`, then call `core:show_file` on the copy.",
+        'Work in folder "/Users/ray/code/foo" on the device "macbook" (id b1c4d8e4, macos). Your local working directory is NOT this folder.',
+        "Work there with the `device:` actions, with b1c4d8e4 as account and full paths: `device:exec` runs a program, with cwd set to that folder, `device:fs.read` copies a file from there to Rome's disk, and `device:fs.write` copies one back.",
+        "To show a file from there in chat, call `device:fs.read`, copy the file it names in `files` under your projects folder, then call `core:show_file` on that copy.",
         "</device_folder>",
       ].join("\n"),
     );

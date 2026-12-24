@@ -23,7 +23,7 @@ import { heldConnections } from "../connections/held-connections.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
 import { ConnectionActions } from "../connections/connection-actions.js";
 import { DeviceActions } from "./device-actions.js";
-import { reachesGuardianOwn } from "./caller-notify.js";
+import { worksForTeam } from "../access/team.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { toolData } from "../connections/built-in-tool.js";
 import {
@@ -371,7 +371,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
   });
 });
 
-it("an app in a worker reaches a device only on a turn of the guardian's", async () => {
+it("an app in a worker reaches a device only on a turn of the team's", async () => {
   const ran: string[] = [];
   const deviceActions = new DeviceActions(
     {
@@ -392,7 +392,8 @@ it("an app in a worker reaches a device only on a turn of the guardian's", async
           return { content: [{ type: "text", text: "a line" }] };
         }),
     },
-    (turn) => reachesGuardianOwn(turn, async () => null),
+    ({ actor }) => worksForTeam(actor, { isCloudEmailAllowed: (email) => email === "m@x.test" }),
+    () => undefined,
   );
   const worker = peers(
     new WorkerRpcServer(
@@ -408,13 +409,17 @@ it("an app in a worker reaches a device only on a turn of the guardian's", async
     config: workflowConfig,
     execute: () => callAction("device:sketch.look", {}, { account: "dev-1" }),
   });
-  const as = (actor: { kind: string; accountId?: string }) =>
+  const as = (actor: { kind: string; accountId?: string; email?: string }) =>
     rome.actionEngine.run(workflowConfig.name, {}, { initiator: "test", actor: actor as never });
-  expect(await as({ kind: "visitor", accountId: "v" })).toMatchObject({
+  expect(await as({ kind: "visitor", accountId: "v", email: "v@x.test" })).toMatchObject({
     status: "error",
-    error: expect.stringContaining("guardian_only"),
+    error: expect.stringContaining("team_only"),
   });
   expect(ran).toEqual([]);
   expect(await as({ kind: "guardian" })).toMatchObject({ status: "ok", data: "a line" });
-  expect(ran).toEqual(["dev-1"]);
+  expect(await as({ kind: "visitor", accountId: "m", email: "m@x.test" })).toMatchObject({
+    status: "ok",
+    data: "a line",
+  });
+  expect(ran).toEqual(["dev-1", "dev-1"]);
 });

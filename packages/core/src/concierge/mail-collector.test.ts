@@ -1,7 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { ConnectionState } from "../connections/types.js";
 import type { PullRead } from "../connections/pull.js";
-import { MAIL_TOPICS } from "../connections/mail-watch.js";
 import { type Event, type EventData, Events } from "../events/events.js";
 import { createTestDb } from "../test/db.js";
 import { collectMail } from "./mail-collector.js";
@@ -11,7 +10,7 @@ const MADE = new Date("2026-12-20T00:00:00Z");
 const ME = "me@example.com";
 
 const event = (data: EventData = {}, publishedAt = new Date("2026-12-22T00:00:00Z")): Event => ({
-  topic: MAIL_TOPICS.google,
+  topic: "provider:event:gmail.new_message",
   id: `google:${ME}:m1`,
   publisher: "connector",
   data: { emailAddress: "Me@Example.com", messageId: "m1", ...data },
@@ -122,7 +121,7 @@ describe("mail collection", () => {
     const events = new Events(test.db);
     const s = setup({ followed: false });
     const heard = rs.fn();
-    events.listen(MAIL_TOPICS.google, heard);
+    events.listen("provider:event:gmail.new_message", heard);
     const subscriptions = new MailSubscriptions(events);
     subscriptions.register(s.collect);
     subscriptions.start();

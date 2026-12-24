@@ -91,6 +91,16 @@ type Capability = PhoneReport["connections"][number];
  *  Apple Health's, counts as given. */
 export const isOn = ({ live, permission }: Capability): boolean => live && permission !== "denied";
 
+/** Why Rome cannot use it. A phone tells `unknown` for a permission that its
+ *  system never asked for or does not reveal: turning the switch on asks. */
+const offBecause = (connection: Capability) =>
+  isOn(connection)
+    ? {}
+    : {
+        offBecause:
+          connection.permission === "denied" ? ("not_allowed" as const) : ("switched_off" as const),
+      };
+
 export function deviceReportOf({ device, connections }: PhoneReport): DeviceReport {
   return {
     device: device.id,
@@ -99,6 +109,8 @@ export function deviceReportOf({ device, connections }: PhoneReport): DeviceRepo
       id: connection.capability,
       title: connection.title,
       on: isOn(connection),
+      ...offBecause(connection),
+      personal: connection.personal,
       ...(connection.summary ? { summary: connection.summary } : {}),
       ...(connection.labels ? { labels: connection.labels } : {}),
       ...(connection.icon ? { icon: connection.icon } : {}),

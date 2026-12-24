@@ -134,10 +134,11 @@ struct AppsScreen: View {
     private func load() async {
         failed = false
         do {
-            let mine = AppLinks.mine(try await workspace.backend.apps())
+            let all = try await workspace.backend.apps()
+            let mine = AppLinks.mine(all)
             // Only a change redraws the grid.
             if apps != mine { apps = mine }
-            await workspace.shelve(mine)
+            await workspace.keepApps(all)
         } catch {
             if apps == nil { failed = true }
         }
@@ -399,6 +400,68 @@ struct AppIcon: View {
                 draw: { await AppIconImage.decode($0, side: side) }
             ) {
                 image = fresh
+            }
+        }
+    }
+}
+
+/// An app's glyph alone, without its icon's tile, in the foreground style, as
+/// a chat row shows it beside the other rows' `#`. The icon in gray where the
+/// instance gives no glyph.
+struct AppMark: View {
+    let app: InstalledApp
+    let backend: RomeBackend
+    var size: CGFloat = 18
+    /// The glyph as fetched last time, from disk, so it shows in the first frame.
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    init(app: InstalledApp, backend: RomeBackend, size: CGFloat = 18) {
+        self.app = app
+        self.backend = backend
+        self.size = size
+        _image = State(initialValue: Self.cached(app, instance: backend.displayOrigin))
+    }
+
+    static func cacheKey(_ app: InstalledApp) -> String { "app-mark-\(app.id)" }
+
+    /// The glyph kept from before, also while the apps list, which has its
+    /// URL, is not in yet; nil once the app has no icon.
+    private static func cached(_ app: InstalledApp, instance: String) -> UIImage? {
+        app.iconUrl == nil ? nil : CachedImage.cached(instance: instance, key: cacheKey(app))
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).renderingMode(.template).resizable().scaledToFit()
+            } else if app.markUrl != nil, !failed {
+                Color.clear
+            } else {
+                AppIcon(app: app, backend: backend, size: size).saturation(0)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+        .task(id: "\(app.id)|\(app.markUrl ?? "")") {
+            let key = Self.cacheKey(app)
+            let instance = backend.displayOrigin
+            image = Self.cached(app, instance: instance)
+            failed = false
+            guard let mark = app.markUrl, mark.hasPrefix("/api/"), let url = URLComponents(string: mark) else { return }
+            // The URL changes with the app's icon, so one drawn from this URL is current.
+            if image != nil, CachedImage.isStored(instance: instance, key: key, version: mark) { return }
+            let side = size
+            if let fresh = await CachedImage.refresh(
+                instance: instance, key: key, version: mark, account: backend.account,
+                fetch: { try await backend.apiFile(path: String(url.percentEncodedPath.dropFirst(4)), query: url.percentEncodedQuery) },
+                draw: { await AppIconImage.decode($0, side: side) }
+            ) {
+                image = fresh
+            } else if !Task.isCancelled {
+                // Another row of the same app may have stored it meanwhile.
+                image = CachedImage.cached(instance: instance, key: key) ?? image
+                failed = image == nil
             }
         }
     }

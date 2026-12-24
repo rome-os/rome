@@ -1,9 +1,10 @@
 // What Rome Cloud's signup survey hands to a new instance. Rome Cloud asks the
 // questions before the instance exists and returns the answers on the whoami
 // account as `survey`; the first Cloud sign-in turns them into the guardian's
-// and the agent's names, a short background note in memory, and, when they asked
-// Rome to follow a service, one message to the Concierge. Everything here is a pure read of that record: a missing or
-// partial survey (an older Cloud, an old row) reads as nothing, never an error.
+// and the agent's names, a short background note in memory, and, when they chose
+// a service to use with Rome, one message to the Concierge. Everything here is a
+// pure read of that record: a missing or partial survey (an older Cloud, an old
+// row) reads as nothing, never an error.
 
 import { readCloudProfile, type CloudProfile } from "./cloud-profile.js";
 
@@ -28,7 +29,7 @@ export interface OnboardingSurvey {
   profession: string | null;
   buildGoals: string[];
   buildDescription: string | null;
-  /** The services the guardian asked Rome to follow, by the name the survey uses. */
+  /** The services the guardian chose to use with Rome, by the name the survey uses. */
   watch: ("gmail" | "github")[];
 }
 
@@ -85,16 +86,16 @@ export function backgroundNote(survey: OnboardingSurvey | null): string | null {
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
-/** The services the signup survey can ask Rome to follow, by watch flag. */
+/** The services the signup survey offers, by watch flag. */
 const WATCHED_SERVICES = { gmail: "Gmail", github: "GitHub" } as const;
 
 /**
  * The one message the guardian's first sign-in sends into the Concierge's main
- * chat, as if they had typed it: "Help me follow Gmail and GitHub." Null when
- * the survey asked for no service, or there is no survey, so nothing is sent.
+ * chat, as if they had typed it: "Help me connect Gmail and GitHub." Null when
+ * the survey chose no service, or there is no survey, so nothing is sent.
  */
-export function followRequest(survey: OnboardingSurvey | null): string | null {
+export function connectRequest(survey: OnboardingSurvey | null): string | null {
   const names = (survey?.watch ?? []).map((flag) => WATCHED_SERVICES[flag]);
   if (names.length === 0) return null;
-  return `Help me follow ${names.join(" and ")}.`;
+  return `Help me connect ${names.join(" and ")}.`;
 }

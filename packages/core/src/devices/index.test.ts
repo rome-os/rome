@@ -1,6 +1,13 @@
 // The promises of Devices (devices.ts), against a real Rome Node whose Rome
 // Cloud, gateway and devices are the test's.
 
+import { createHash, randomFillSync } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { abilitiesOf } from "@rome-os/node-core";
+import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Result } from "effect";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -10,9 +17,11 @@ import {
   startRomeNode,
   type TestDevice,
   type TestRomeNode,
+  WithBytes,
 } from "../test/rome-node.js";
 import type { DeviceReport, Devices } from "./devices.js";
 import { createDevices } from "./index.js";
+import { failureOf } from "./outcomes.js";
 import { DeviceConnectionsRepository } from "./repository.js";
 
 let node: TestRomeNode;
@@ -165,6 +174,88 @@ describe("a device of any kind", () => {
   });
 });
 
+describe("when Rome Node cannot be used", () => {
+  const broken = (error: Error) => {
+    const fail = () => Promise.reject(error);
+    return createDevices({
+      db: testDb.db,
+      turnOffSyncedData: () => {},
+      createClient: () => ({
+        ...node.createClient(),
+        run: fail,
+        runBinary: fail,
+        copy: fail,
+        listDevices: fail,
+        renameDevice: fail,
+        getConnectionStatus: async () => null,
+      }),
+    });
+  };
+
+  it.each([
+    [new CallerConfigurationError("not_configured", "private path"), "not linked to Rome Cloud"],
+    [new DaemonVersionError(), "has to be restarted"],
+    [new Error("private path"), "can start it in Settings › Devices"],
+  ])("a call says why, and the step that helps (%s)", async (error, words) => {
+    const phone = node.signIn();
+    report(phone);
+    devices = broken(error);
+    const unavailable = { reason: "unavailable", message: expect.stringContaining(words) };
+    for (const device of [phone.id, "not-listed"])
+      expect(await call(device)).toMatchObject({ _tag: "NotRun", ...unavailable });
+    expect(phone.received).toEqual([]);
+  });
+
+  it("does not blame Rome Node when Rome Cloud is out of reach", async () => {
+    node.cloud = "down";
+    expect(await call("not-listed")).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("the list of devices from Rome Cloud"),
+    });
+  });
+
+  it("says so for an app window too, whose errors the client answers", () => {
+    const at = { device: "Mac", tool: "computer.act" };
+    const words = (code: string, details: Record<string, unknown>) =>
+      failureOf({ code, message: "", kind: "unavailable", details }, at);
+    expect(words("not_configured", { code: "not_configured" })).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("not linked to Rome Cloud"),
+    });
+    expect(words("gateway_unavailable", { code: "daemon_version_mismatch" })).toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("has to be restarted"),
+    });
+  });
+});
+
+describe("why an ability is off", () => {
+  const whyOf = async () => (await list())[0].abilities[0].offBecause;
+
+  it("stays as the device said it, after a restart too", async () => {
+    const phone = node.signIn();
+    for (const offBecause of ["not_allowed", "switched_off", undefined] as const) {
+      report(phone, [{ ...sketchpad, on: false, ...(offBecause ? { offBecause } : {}) }]);
+      start();
+      expect(await whyOf()).toBe(offBecause);
+      expect(await call(phone.id)).toMatchObject({ _tag: "NotRun", reason: "off" });
+    }
+    report(phone);
+    expect(await whyOf()).toBeUndefined();
+  });
+});
+
+describe("whether an ability reads the person's own data", () => {
+  it("is what the device last said, and absent when it does not say", async () => {
+    const phone = node.signIn();
+    for (const personal of [true, false, undefined]) {
+      report(phone, [{ ...sketchpad, ...(personal === undefined ? {} : { personal }) }]);
+      start();
+      expect((await list())[0].abilities[0].personal).toBe(personal);
+    }
+  });
+});
+
 describe("a call", () => {
   let phone: TestDevice;
   let other: TestDevice;
@@ -221,7 +312,13 @@ describe("a call", () => {
       reason: "off",
       message: "Sketchpad is off on this phone.",
     });
-    expect(phone.received).toHaveLength(2);
+    // Refused by its system after its last report.
+    phone.answer = () => new DeviceError("not_connected", "Turn it on in the Rome app.");
+    expect(await call(phone.id)).toMatchObject({
+      reason: "off",
+      message: expect.stringContaining("allows it in that device's own settings"),
+    });
+    expect(phone.received).toHaveLength(3);
   });
 
   it("says so when the device was removed from another place", async () => {
@@ -255,9 +352,10 @@ describe("a computer, which is asked", () => {
     expect(await list()).toMatchObject([
       { online: true, abilities: [{ id: "commands_and_files", on: true }] },
     ]);
-    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
+    const all = ["exec", "fs.list", "fs.read", "fs.write", "fs.mkdir"];
+    expect(names()).toEqual(all);
     start();
-    expect(names()).toEqual(["exec", "fs.list", "fs.mkdir"]);
+    expect(names()).toEqual(all);
     server.answer = () => ({ exitCode: 1, signal: null, stdout: "", stderr: "no" });
     expect(await call(server.id, ls, "exec")).toMatchObject({
       structuredContent: { exitCode: 1, stderr: "no" },
@@ -270,7 +368,9 @@ describe("a computer, which is asked", () => {
     const server = computer();
     await list();
     server.info = switchedOff;
-    expect(await list()).toMatchObject([{ abilities: [{ id: "commands_and_files", on: false }] }]);
+    expect(await list()).toMatchObject([
+      { abilities: [{ id: "commands_and_files", on: false, offBecause: "switched_off" }] },
+    ]);
     expect(tools()).toEqual([]);
     expect(await call(server.id, ls, "exec")).toMatchObject({ _tag: "NotRun", reason: "off" });
     expect(server.received).toEqual([]);
@@ -285,26 +385,152 @@ describe("a computer, which is asked", () => {
 
   it("offers app windows only where the system allows them", async () => {
     const actions = ["system.info", "exec", "computer.getApps", "computer.act"];
-    const window = (state: string, sessionApi = 8) => ({ id: "computer_use", state, sessionApi });
+    const window = (state: string, sessionApi = 8) => ({
+      id: "computer_use",
+      state,
+      sessionApi,
+      personal: true,
+    });
     const mac = computer({
       info: linux({ actions, capabilities: [window("needs_permission")] }),
     });
-    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
-      ["commands_and_files", true],
-      ["computer_use", false],
+    const why = async () => (await list())[0].abilities.map((each) => [each.id, each.offBecause]);
+    expect(await why()).toEqual([
+      ["commands_and_files", undefined],
+      ["computer_use", "not_allowed"],
     ]);
-    expect(names()).toEqual(["exec"]);
+    // It says so of its windows alone.
+    expect((await list())[0].abilities.map(({ personal }) => personal)).toEqual([undefined, true]);
+    expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
     mac.info = linux({ actions, capabilities: [window("on")] });
     await list();
-    expect(names()).toEqual(["exec", "computer.getApps", "computer.act"]);
+    expect(names()).toEqual(["exec", "fs.read", "fs.write", "computer.getApps", "computer.act"]);
     mac.answer = () => new DeviceError("request_timeout", "Input may have run.", "interrupted");
     expect(await call(mac.id, { session: "s", windowId: 1 }, "computer.act")).toMatchObject({
       _tag: "NoAnswer",
     });
+    mac.info = linux({ actions, capabilities: [window("not_set_up")] });
+    expect((await why())[1]).toEqual(["computer_use", "switched_off"]);
     // An older Mac app gives the same names other arguments.
     mac.info = linux({ actions, capabilities: [window("on", 5)] });
+    expect((await why())[1]).toEqual(["computer_use", undefined]);
+    expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
+  });
+
+  it.each([
+    ["the installed version", {}, undefined],
+    ["one that cannot list folders", { actions: ["system.info", "exec"] }, true],
+    ["one that cannot copy files", { transferVersion: undefined }, true],
+    ["a later version", { transferVersion: 2 }, undefined],
+    [
+      "one with older app windows",
+      {
+        actions: ["system.info", "exec", "fs.list", "fs.mkdir", "computer.getApps"],
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 5 }],
+      },
+      true,
+    ],
+    [
+      "one with later app windows",
+      {
+        actions: ["system.info", "exec", "fs.list", "fs.mkdir", "computer.getApps"],
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 99 }],
+      },
+      undefined,
+    ],
+  ])("says whether %s needs an update", async (_version, more, needsUpdate) => {
+    computer({ info: linux(more) });
+    expect((await list())[0].needsUpdate).toBe(needsUpdate);
+  });
+
+  it("needs its update until it is updated, also while offline or switched off", async () => {
+    const server = computer({ info: linux({ actions: ["system.info", "exec"] }) });
+    const needsUpdate = async () => (await list())[0].needsUpdate;
+    expect(await needsUpdate()).toBe(true);
+    server.online = false;
+    start();
+    expect(await needsUpdate()).toBe(true);
+    Object.assign(server, { online: true, info: switchedOff });
+    expect(await needsUpdate()).toBe(true);
+    // A new version describes its abilities, none while it is off.
+    server.info = { ...switchedOff, abilities: [] };
+    expect(await needsUpdate()).toBeUndefined();
+    server.info = linux();
+    expect(await needsUpdate()).toBeUndefined();
+  });
+
+  it("has what a new version says of itself, before what Rome knows of computers", async () => {
+    const later = {
+      ...linux({
+        actions: ["system.info", "exec", "sketch.draw"],
+        // A window contract that Rome does not know, whose tools are described.
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 99 }],
+      }),
+      abilities: [
+        { ...sketchpad, addedLater: true },
+        {
+          id: "commands_and_files",
+          title: "Commands",
+          on: true,
+          tools: [
+            {
+              name: "exec",
+              description: "Runs a line.",
+              readOnly: false,
+              inputSchema: { type: "object", required: ["line"] },
+            },
+            // Its bytes travel in a way that Rome does not know.
+            { ...sketchpad.tools[0], name: "fs.stream", bytes: { by: "stream" } },
+          ],
+        },
+        {
+          id: "computer_use",
+          title: "App windows",
+          on: true,
+          tools: [{ ...sketchpad.tools[0], name: "computer.getApps" }],
+        },
+      ],
+    };
+    const server = computer({ info: later });
+    expect((await list())[0].abilities).toMatchObject([
+      { id: "commands_and_files", title: "Commands", on: true },
+      { id: "computer_use", on: true },
+      { id: "sketchpad", title: "Sketchpad", on: true },
+    ]);
+    expect(names()).toEqual(["exec", "computer.getApps", "sketch.draw"]);
+    server.answer = (_tool, args) => ({ drawn: args });
+    expect(await call(server.id)).toMatchObject({ structuredContent: { drawn: { length: 3 } } });
+    expect(await call(server.id, { line: "ls" }, "exec")).toMatchObject({
+      content: expect.any(Array),
+    });
+    expect(await call(server.id, ls, "exec")).toMatchObject({ reason: "bad_arguments" });
+    expect(server.received.map(({ tool }) => tool)).toEqual(["sketch.draw", "exec"]);
+
+    server.info = { ...switchedOff, abilities: [] };
+    expect((await list())[0].abilities.map(({ id, on }) => [id, on])).toEqual([
+      ["commands_and_files", false],
+      ["computer_use", false],
+      ["sketchpad", false],
+    ]);
+    expect(await call(server.id)).toMatchObject({ _tag: "NotRun", reason: "off" });
+  });
+
+  it("has the same abilities whether it describes them or only names its actions", async () => {
+    const info = linux({
+      actions: ["system.info", "exec", "fs.list", "computer.getApps"],
+      capabilities: [{ id: "computer_use", state: "needs_permission", sessionApi: 8 }],
+    });
+    const server = computer({ info });
+    const named = [(await list())[0].abilities, tools()];
+    server.info = { ...info, abilities: abilitiesOf(info) };
+    expect([(await list())[0].abilities, tools()]).toEqual(named);
+    expect(named[0]).toHaveLength(2);
+  });
+
+  it("falls back to the names of its actions when it describes itself unreadably", async () => {
+    computer({ info: linux({ abilities: [{ id: "commands_and_files" }] }) });
     await list();
-    expect(names()).toEqual(["exec"]);
+    expect(names()).toEqual(["exec", "fs.list", "fs.read", "fs.write", "fs.mkdir"]);
   });
 
   it("has no answer for a command whose answer was lost, which is sent once", async () => {
@@ -338,6 +564,172 @@ describe("a computer, which is asked", () => {
   });
 });
 
+describe("a file of a device", () => {
+  /** Where Rome puts files in these tests, and the tests their own. */
+  let folder: string;
+  let before: string | undefined;
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "rome-test-files-"));
+    before = process.env.TMPDIR;
+    process.env.TMPDIR = folder;
+  });
+  afterEach(async () => {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  /** The file that a result names, on Rome's disk. */
+  const fileOf = (result: unknown) => {
+    const { content } = result as { content: { type: string; uri: string }[] };
+    const link = content.find(({ type }) => type === "resource_link");
+    return link && fileURLToPath(link.uri);
+  };
+  const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const mac = (more: Partial<TestDevice> = {}) =>
+    node.signIn({
+      info: {
+        actions: ["system.info", "computer.refresh"],
+        transferVersion: 1,
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 8 }],
+      },
+      ...more,
+    });
+
+  it("goes each way whole, larger than one message can be", async () => {
+    const machine = await node.signInThisMachine();
+    const bytes = randomFillSync(Buffer.alloc(40 * 1024 * 1024));
+    const copy = { bytes: bytes.byteLength, sha256: sha256(bytes) };
+    const [here, there] = [join(folder, "here.bin"), join(folder, "报告 1.bin")];
+    await writeFile(here, bytes);
+    expect(await call(machine.id, { file: here, path: there }, "fs.write")).toMatchObject({
+      structuredContent: { path: there, ...copy },
+    });
+    expect(sha256(await readFile(there))).toBe(copy.sha256);
+
+    const read = await call(machine.id, { path: there }, "fs.read");
+    expect(read).toMatchObject({
+      content: [{ type: "resource_link", name: "报告 1.bin", size: copy.bytes }],
+      structuredContent: copy,
+    });
+    const file = fileOf(read) as string;
+    expect(sha256(await readFile(file))).toBe(copy.sha256);
+  });
+
+  it("is not kept when the device cannot give or take it", async () => {
+    const machine = await node.signInThisMachine();
+    const path = join(folder, "missing", "a.txt");
+    const read = await call(machine.id, { path }, "fs.read");
+    expect(read).toMatchObject({ isError: true });
+    expect(JSON.stringify(read)).toContain("not_found");
+    const file = join(folder, "a.txt");
+    await writeFile(file, "a");
+    expect(await call(machine.id, { file, path }, "fs.write")).toMatchObject({ isError: true });
+    expect(await readdir(folder)).toEqual(["a.txt"]);
+  });
+
+  it("is not sent when Rome has none there", async () => {
+    const device = mac();
+    for (const file of ["a.txt", folder, join(folder, "a.txt")])
+      expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+        reason: "bad_arguments",
+      });
+    // Nor when the path on the device is not a full one.
+    const file = join(folder, "b.txt");
+    await writeFile(file, "b");
+    for (const path of ["b.txt", "~/b.txt", "C:b.txt"])
+      expect(await call(device.id, { file, path }, "fs.write")).toMatchObject({
+        reason: "bad_arguments",
+      });
+    expect(device.received).toEqual([]);
+  });
+
+  it("may have arrived when the line is cut, and is not sent again", async () => {
+    const device = mac({ answer: () => CUT_LINE });
+    const file = join(folder, "a.txt");
+    await writeFile(file, "a");
+    expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+      _tag: "NoAnswer",
+    });
+    expect(device.received).toHaveLength(1);
+    const away = mac({ online: false });
+    report(away);
+    expect(await call(away.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+      reason: "offline",
+    });
+  });
+
+  it("is not sent to a computer that was switched off since its last answer", async () => {
+    const device = mac();
+    await list();
+    device.info = { actions: [], computerUse: false };
+    const file = join(folder, "a.txt");
+    await writeFile(file, "a");
+    expect(await call(device.id, { file, path: "/tmp/a.txt" }, "fs.write")).toMatchObject({
+      _tag: "NotRun",
+      reason: "off",
+    });
+    expect(device.received).toEqual([]);
+  });
+
+  it("is copied to and from a computer that describes its tools", async () => {
+    const machine = await node.signInThisMachine();
+    const source = join(folder, "a.txt");
+    const there = join(folder, "there.txt");
+    await writeFile(source, "a");
+    await call(machine.id, { file: source, path: there }, "fs.write");
+    expect(await readFile(there, "utf8")).toBe("a");
+    const back = fileOf(await call(machine.id, { path: there }, "fs.read")) as string;
+    expect(await readFile(back, "utf8")).toBe("a");
+    // The same answer without the descriptions is an installed version's.
+    const described = tools();
+    const info = {
+      actions: ["system.info", "exec", "fs.list", "fs.mkdir"],
+      transferVersion: 1,
+    };
+    node.devices.delete(machine.id);
+    node.signIn({ info });
+    await list();
+    const words = (all: ReturnType<typeof tools>) => all.map(({ devices: _, ...tool }) => tool);
+    expect(words(tools())).toEqual(words(described));
+  });
+
+  it.each([
+    "computer.refresh",
+    "computer.act",
+  ])("is the picture that %s of a computer that describes its tools answers", async (tool) => {
+    const info = {
+      actions: ["system.info", "computer.refresh", "computer.act"],
+      capabilities: [{ id: "computer_use", state: "on", sessionApi: 8 }],
+    };
+    const picture = Buffer.from("a picture");
+    const device = mac({
+      info: { ...info, abilities: abilitiesOf(info) },
+      answer: () => new WithBytes({ windowId: 1 }, picture),
+    });
+    const result = await call(device.id, { session: "s", windowId: 1, screenshot: true }, tool);
+    expect(await readFile(fileOf(result) as string)).toEqual(picture);
+  });
+
+  it("is a window's picture, beside the answer's text", async () => {
+    const picture = Buffer.from("a picture");
+    const device = mac({ answer: () => new WithBytes({ windowId: 1 }, picture) });
+    const args = { session: "s", windowId: 1, screenshot: true };
+    const result = await call(device.id, args, "computer.refresh");
+    expect(result).toMatchObject({
+      content: [{ type: "text" }, { type: "resource_link", mimeType: "image/png" }],
+      structuredContent: { windowId: 1 },
+    });
+    const file = fileOf(result) as string;
+    expect(await readFile(file)).toEqual(picture);
+
+    device.answer = () => ({ windowId: 1 });
+    const plain = await call(device.id, { session: "s" }, "computer.refresh");
+    expect(fileOf(plain)).toBeUndefined();
+    expect(device.received).toHaveLength(2);
+  });
+});
+
 describe("the list", () => {
   it("says when each device last reached Rome or Rome Cloud, whichever is later", async () => {
     const [cloudLater, never] = [
@@ -366,6 +758,13 @@ describe("the list", () => {
     const late = node.signIn();
     report(late);
     expect((await list()).map(({ id }) => id)).toEqual([phone.id, late.id]);
+  });
+
+  it("says who is online while another device does not answer", async () => {
+    node.signIn();
+    node.signIn({ silent: true });
+    const listed = await Effect.runPromise(devices.list());
+    expect(listed.map(({ online }) => online)).toEqual([true, undefined]);
   });
 
   it("says who is offline, and why an online device runs nothing", async () => {

@@ -3,10 +3,14 @@ import { TERMINAL_COMMAND_PRESETS } from "./terminal-server.js";
 
 describe("TERMINAL_COMMAND_PRESETS", () => {
   it("logs in via `claude /login` — the watcher auto-drives the first-run choices", () => {
-    expect(TERMINAL_COMMAND_PRESETS["claude-login"]).toEqual({
+    expect(TERMINAL_COMMAND_PRESETS["claude-login"]).toMatchObject({
       cmd: "claude",
       args: ["/login"],
     });
+  });
+
+  it("runs the Claude login in a new empty folder, so its trust covers no files", () => {
+    expect(TERMINAL_COMMAND_PRESETS["claude-login"].emptyCwd).toBe(true);
   });
 
   it("exposes only the login preset — logout (Claude + Codex) is non-PTY", () => {

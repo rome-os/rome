@@ -19,6 +19,8 @@ interface DeviceConnection {
   labels?: Record<string, DeviceLabel>;
   device: { name: string | null };
   state: "working" | "off" | "broken";
+  /** `not_allowed`: the device's system refuses it, so the Rome app there cannot turn it on. */
+  offBecause?: "switched_off" | "not_allowed" | null;
 }
 
 /**
@@ -106,7 +108,9 @@ export default function DeviceConnectPage() {
         <p className="text-ui">
           {working
             ? t("deviceConnect.connected", { title, device })
-            : t("deviceConnect.onDevice", { title, device })}
+            : first?.offBecause === "not_allowed"
+              ? t("deviceConnect.notAllowed", { title, device })
+              : t("deviceConnect.onDevice", { title, device })}
         </p>
         <p className="text-ui text-muted-foreground">
           {t("deviceConnect.notAComputer")}{" "}

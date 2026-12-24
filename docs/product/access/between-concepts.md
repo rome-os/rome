@@ -53,7 +53,8 @@ Mei sends Lin a link, and Lin signs in through it with lin@example.com.
 
 Mei invited Lin to share the work of her Rome, so Lin does that work without waiting for Mei.
 
-- Never: a member handles billing, deletes this Rome, changes the guardian's own sign-in, or reaches what belongs to the guardian as a person, such as their personal data and their devices.
+- Never: a member handles billing, deletes this Rome, changes the guardian's own sign-in, or reaches what belongs to the guardian as a person, such as the personal data their devices have synced to Rome.
+- Always: a member uses the devices of this Rome as the guardian does, computers and phones alike, on the dashboard and through an agent. So Lin can ask Rome what is on Mei's calendar today, and Rome reads it from her iPhone. Someone an app is shared with, who has no role, does not.
 - Always: on a hosted Rome, only the person who owns it becomes its guardian. Lin opens a Rome that has no guardian yet, and is refused.
 
 ## 6. Always: an account that the platform says belongs to a trusted community counts with that community's default role, without anyone letting it in one by one

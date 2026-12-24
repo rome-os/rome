@@ -16,7 +16,11 @@ import { createTestRome, type TestRome } from "../test/kit/index.js";
 import { proposeRoutine } from "../test/propose-routine.js";
 import { startRomeNode, type TestDevice, type TestRomeNode } from "../test/rome-node.js";
 import { DeviceActions } from "./device-actions.js";
-import { registerOlderDeviceActions, runOnDeviceTool } from "./device-agent-tools.js";
+import {
+  type DeviceToolDeps,
+  registerOlderDeviceActions,
+  runOnDeviceTool,
+} from "./device-agent-tools.js";
 import { moveSavedDeviceCalls } from "./moved-device-calls.js";
 
 let node: TestRomeNode;
@@ -37,10 +41,15 @@ async function start() {
     turnOffSyncedData: () => {},
     createClient: node.createClient,
   });
-  const guardianOwn = async () => true;
-  const actions = new DeviceActions(devices, guardianOwn);
+  const forTeam = () => true;
+  const actions = new DeviceActions(devices, forTeam, () => undefined);
   rome.actionRegistry.provide(actions);
-  const deps = { devices, actions, guardianOwn };
+  const deps: DeviceToolDeps = {
+    devices,
+    romeNode: { state: async () => "online" },
+    actions,
+    forTeam,
+  };
   registerOlderDeviceActions(rome.actionRegistry, deps);
   rome.actionRegistry.register(runOnDeviceTool.action(deps));
   triggers = new Map();

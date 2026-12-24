@@ -11,10 +11,9 @@ import {
   isResolvedApp,
   type ResolvedApp,
 } from "./state.js";
-import { withoutSessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import { wrapHookSpan } from "../telemetry.js";
-import { loadAppHook } from "./hook-loader.js";
+import { asWorkOf, loadAppHook } from "./hook-loader.js";
 import {
   evaluateHookInvocation,
   createRootHookInvocationContext,
@@ -227,7 +226,7 @@ function dispatch(loaded: LoadedAppStartedHook): void {
   // starts keeps this context.
   void Promise.resolve()
     .then(() =>
-      withoutSessionActor(() =>
+      asWorkOf(undefined, () =>
         runWithHookInvocationContext(decision.nextContext, () =>
           wrapHookSpan(APP_STARTED_HOOK_NAME, hookTelemetryAttrs(decision), async () => {
             await loaded.hook.onAppStarted(structuredClone(loaded.event));

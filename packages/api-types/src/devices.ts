@@ -1,48 +1,58 @@
 import { z } from "zod";
 
+/** The state of Rome's device service, or why it cannot be used. */
+export const deviceServiceStateSchema = z.enum([
+  "not_running",
+  "not_configured",
+  "unavailable",
+  "incompatible",
+  "stopped",
+  "connecting",
+  "online",
+  "retrying",
+  "revoked",
+  "superseded",
+]);
+export type DeviceServiceState = z.infer<typeof deviceServiceStateSchema>;
+
+/** Why the device service did not start (`POST /api/devices/start`). */
+export type DeviceServiceStartError = "not_configured" | "incompatible" | "start_failed";
+
 export const devicesStatusSchema = z.object({
-  connection: z.enum([
-    "not_running",
-    "not_configured",
-    "unavailable",
-    "incompatible",
-    "stopped",
-    "connecting",
-    "online",
-    "retrying",
-    "revoked",
-    "superseded",
-  ]),
-  checkedAt: z.iso.datetime(),
+  connection: deviceServiceStateSchema,
   devices: z.array(
     z.object({
       id: z.string(),
       name: z.string(),
       platform: z.string().nullable(),
       status: z.enum(["connected", "not_connected", "unknown"]),
-      /**
-       * When the device last reached Rome Cloud with its sign-in. Null when it
-       * never has, absent from a device service that predates it.
-       */
-      lastUsedAt: z.iso.datetime().nullable().optional(),
-      /** The device's own audit log. While unavailable, the device refuses remote actions. */
-      audit: z
-        .object({
-          state: z.enum(["ok", "unavailable"]),
-          code: z.string().optional(),
-          message: z.string().optional(),
-        })
-        .optional(),
+      /** When the device last reached Rome or Rome Cloud. Absent when it never has. */
+      lastSeenAt: z.iso.datetime().optional(),
+      /** Why the device runs nothing now, though it is connected. */
+      problem: z.string().optional(),
+      /** Its Rome is too old for something Rome can do with such a device. */
+      needsUpdate: z.boolean().optional(),
     }),
   ),
 });
 export type DevicesStatus = z.infer<typeof devicesStatusSchema>;
+
+/** The devices as last read (`GET /api/devices/last`), so `status` may be old. Empty also
+ * before the first read. */
+export const lastDevicesSchema = devicesStatusSchema.pick({ devices: true });
+export type LastDevices = z.infer<typeof lastDevicesSchema>;
 
 /** The guardian's devices, without saying who is online. */
 export const deviceListSchema = z.object({
   devices: z.array(z.object({ id: z.string(), name: z.string(), platform: z.string().nullable() })),
 });
 export type DeviceList = z.infer<typeof deviceListSchema>;
+
+/** A device that the chat folder picker lists (`GET /api/chat/locations`). */
+export type FolderDevice = DeviceList["devices"][number] & {
+  /** Rome cannot list its folders until the Rome on it is updated. */
+  needsUpdate?: true;
+};
 
 /** One folder on a device, as `fs.list` reports it. */
 export const deviceFilesResponseSchema = z.object({

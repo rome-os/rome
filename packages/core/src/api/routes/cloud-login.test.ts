@@ -1016,7 +1016,7 @@ describe("/api/auth/cloud — the signup survey reaches a fresh seat", () => {
     });
 
     expect(startMainChat).toHaveBeenCalledTimes(1);
-    expect(startMainChat).toHaveBeenCalledWith("Help me follow Gmail and GitHub.");
+    expect(startMainChat).toHaveBeenCalledWith("Help me connect Gmail and GitHub.");
   });
 
   it("asks for only the services chosen, and uses the other-profession text in the background", async () => {
@@ -1035,7 +1035,7 @@ describe("/api/auth/cloud — the signup survey reaches a fresh seat", () => {
     });
 
     expect(guardianNotes()).toContain("- Profession: Beekeeper");
-    expect(startMainChat).toHaveBeenCalledWith("Help me follow Gmail.");
+    expect(startMainChat).toHaveBeenCalledWith("Help me connect Gmail.");
   });
 
   it("keeps the fallback names for an old row with no names and no watch", async () => {

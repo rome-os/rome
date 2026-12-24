@@ -1,8 +1,7 @@
 import XCTest
 
 /// The main Chat's header "…" offers Settings, which open with the name
-/// "Chat" fixed, its working folders and its memory, on the demo
-/// data. Each check keeps a screenshot.
+/// "Chat" fixed and its working folders, on the demo data. Each check keeps a screenshot.
 final class MainChatSettingsTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -41,7 +40,7 @@ final class MainChatSettingsTests: XCTestCase {
         XCTAssertTrue(folders.waitForExistence(timeout: 15), "Settings never opened")
         XCTAssertTrue(app.staticTexts["Chat"].exists)
         XCTAssertFalse(app.textFields["Name"].exists, "the main chat's name is not a field")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Memory")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Memory")).firstMatch.exists)
         keep("main-chat-settings")
     }
 

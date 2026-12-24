@@ -21,23 +21,26 @@ export interface TopicChatPin {
 }
 
 /**
- * The pin times that move pinned chat `id` one place up or down. `pins` are one
- * owner's pinned chats in list order. A list is ordered by pin time alone, so
- * the chat trades times with its neighbor. Pin times are stored in whole
- * seconds, so ones that would tie are set a second apart, always earlier and
- * never later: the next chat pinned still goes on top. Answers only the pins
- * whose time changes, and none when the chat is already at that end.
+ * The pin times that move pinned chat `id` right under pinned chat `after`, or
+ * to the top when `after` is null. `pins` are one owner's pinned chats in list
+ * order. A list is ordered by pin time alone, so the chats it passes trade
+ * times. Pin times are stored in whole seconds, so ones that would tie are set
+ * a second apart, always earlier and never later: the next chat pinned still
+ * goes on top. Answers only the pins whose time changes, and none when a chat
+ * named is not pinned or the chat is already there.
  */
-export function movePinnedChat(
+export function placePinnedChat(
   pins: readonly TopicChatPin[],
   id: string,
-  direction: "up" | "down",
+  after: string | null,
 ): TopicChatPin[] {
-  const from = pins.findIndex((pin) => pin.id === id);
-  const to = direction === "up" ? from - 1 : from + 1;
-  if (from === -1 || to < 0 || to >= pins.length) return [];
   const ids = pins.map((pin) => pin.id);
-  [ids[from], ids[to]] = [ids[to], ids[from]];
+  const from = ids.indexOf(id);
+  if (from === -1 || id === after || (after !== null && !ids.includes(after))) return [];
+  ids.splice(from, 1);
+  const to = after === null ? 0 : ids.indexOf(after) + 1;
+  if (to === from) return [];
+  ids.splice(to, 0, id);
   const before = new Map(pins.map((pin) => [pin.id, pin.pinnedAt]));
   let latest = Number.POSITIVE_INFINITY;
   return ids
@@ -46,6 +49,18 @@ export function movePinnedChat(
       return { id: pinId, pinnedAt: latest };
     })
     .filter((pin) => before.get(pin.id) !== pin.pinnedAt);
+}
+
+/** `placePinnedChat` one place up or down; none when the chat is already at that end. */
+export function movePinnedChat(
+  pins: readonly TopicChatPin[],
+  id: string,
+  direction: "up" | "down",
+): TopicChatPin[] {
+  const from = pins.findIndex((pin) => pin.id === id);
+  if (from === -1) return [];
+  if (direction === "down") return placePinnedChat(pins, id, pins[from + 1]?.id ?? id);
+  return placePinnedChat(pins, id, pins[from - 2]?.id ?? null);
 }
 
 /**

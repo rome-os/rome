@@ -22,9 +22,19 @@ export type GuardianOwnGate = (turn: ToolTurn) => Promise<boolean>;
 
 /** The error an action answers when its {@link GuardianOwnGate} refuses its turn. */
 export const GUARDIAN_OWN_REFUSED =
-  "guardian_only: Only the guardian reaches their own personal data and devices, and this " +
-  "turn is not the guardian's alone, so nothing was read or changed. Say so plainly: the " +
-  "guardian can ask Rome themselves.";
+  "guardian_only: Only the guardian reads the personal data their devices have synced to Rome, " +
+  "and this turn is not the guardian's alone, so nothing was read. A `device:` action you are " +
+  "offered may still read the same thing live, as a phone's calendar. With none, say so plainly: " +
+  "the guardian can ask Rome themselves.";
+
+/** Whether `turn` may reach this Rome's devices (access/team.ts
+ *  `worksForTeam`), as core's wiring hands it to a page's deps. */
+export type TeamGate = (turn: ToolTurn) => boolean;
+
+/** The error an action answers when its {@link TeamGate} refuses its turn. */
+export const TEAM_REFUSED =
+  "team_only: Only the guardian and the members of this Rome reach its devices, and this turn " +
+  "acts for neither, so nothing was read or changed. Say so plainly.";
 
 /** What `run` and `approval` get besides their input: the deps their page
  * was handed, and the turn the tool runs for. */
@@ -50,10 +60,10 @@ export interface AgentToolSpec<D, S extends z.ZodType> {
   /** The tool's arguments, each with a `.describe()` the agent reads. An
    *  argument that does not fit answers the agent with what is wrong. */
   input: S;
-  /** Present for a tool on what belongs to the guardian as a person, such as
-   *  their devices: the gate in its deps. A turn the gate refuses gets an
-   *  error and no approval card, and nothing runs. */
-  guardianOnly?: (deps: D) => GuardianOwnGate;
+  /** Present for a tool on what only the team reaches, such as this Rome's
+   *  devices: the gate in its deps. A turn the gate refuses gets an error and
+   *  no approval card, and nothing runs. */
+  teamOnly?: (deps: D) => TeamGate;
   /** Present when the guardian approves a call on a card first: the card's
    *  words for the parsed input, or undefined for an input that runs without
    *  approval. A call whose approval throws does not run. */
@@ -118,8 +128,8 @@ function toolAction<D, S extends z.ZodType>(spec: AgentToolSpec<D, S>, deps: D):
     schema: spec.input,
     execute: async (input) => {
       const turn = runningTurn();
-      if (spec.guardianOnly && !(await spec.guardianOnly(deps)(turn))) {
-        return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      if (spec.teamOnly && !spec.teamOnly(deps)(turn)) {
+        return { status: "error", error: TEAM_REFUSED };
       }
       return resultOf(await spec.run(input, { deps, turn }));
     },
@@ -136,7 +146,7 @@ function toolAction<D, S extends z.ZodType>(spec: AgentToolSpec<D, S>, deps: D):
       if (!parsed.success) return undefined;
       const turn = runningTurn();
       // A refused turn runs to the error `execute` answers it with.
-      if (spec.guardianOnly && !(await spec.guardianOnly(deps)(turn))) return undefined;
+      if (spec.teamOnly && !spec.teamOnly(deps)(turn)) return undefined;
       const words = await approval(parsed.data, { deps, turn });
       return words ? { kind: "generic", ...words } : undefined;
     },

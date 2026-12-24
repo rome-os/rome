@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { movePinnedChat, orderTopicChats, placePinnedChat } from "@rome/api-types/topic-chat-order";
 
 const NOW = Date.parse("2029-01-30T00:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -105,5 +105,35 @@ describe("movePinnedChat", () => {
       { id: "c", pinnedAt: 4000 },
       { id: "b", pinnedAt: 3000 },
     ]);
+  });
+});
+
+describe("placePinnedChat", () => {
+  const pins = [
+    { id: "a", pinnedAt: 9000 },
+    { id: "b", pinnedAt: 5000 },
+    { id: "c", pinnedAt: 3000 },
+    { id: "d", pinnedAt: 1000 },
+  ];
+
+  it("puts the chat under another or on top, and keeps the pins it does not pass", () => {
+    expect(placePinnedChat(pins, "a", "c")).toEqual([
+      { id: "b", pinnedAt: 9000 },
+      { id: "c", pinnedAt: 5000 },
+      { id: "a", pinnedAt: 3000 },
+    ]);
+    expect(placePinnedChat(pins, "c", null)).toEqual([
+      { id: "c", pinnedAt: 9000 },
+      { id: "a", pinnedAt: 5000 },
+      { id: "b", pinnedAt: 3000 },
+    ]);
+  });
+
+  it("changes nothing where the chat already is, or for a chat that is not pinned", () => {
+    expect(placePinnedChat(pins, "a", null)).toEqual([]);
+    expect(placePinnedChat(pins, "b", "a")).toEqual([]);
+    expect(placePinnedChat(pins, "b", "b")).toEqual([]);
+    expect(placePinnedChat(pins, "b", "other")).toEqual([]);
+    expect(placePinnedChat(pins, "other", "a")).toEqual([]);
   });
 });

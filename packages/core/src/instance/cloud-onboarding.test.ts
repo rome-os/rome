@@ -5,7 +5,7 @@
  * carries facts only, with every value escaped.
  */
 import { describe, expect, it } from "@rstest/core";
-import { backgroundNote, followRequest, readOnboardingSurvey } from "./cloud-onboarding.js";
+import { backgroundNote, connectRequest, readOnboardingSurvey } from "./cloud-onboarding.js";
 
 const FULL = {
   professionalBackground: "design",
@@ -73,7 +73,7 @@ describe("readOnboardingSurvey", () => {
     });
   });
 
-  it("asks to follow only what is exactly true", () => {
+  it("reads only a service chosen as exactly true", () => {
     expect(
       readOnboardingSurvey({ survey: { watch: { gmail: true, github: true } } })?.watch,
     ).toEqual(["gmail", "github"]);
@@ -113,17 +113,17 @@ describe("backgroundNote", () => {
   });
 });
 
-describe("followRequest", () => {
+describe("connectRequest", () => {
   const watching = (watch: unknown) =>
     readOnboardingSurvey({ survey: { guardianName: "Mei", watch } });
 
   it.each([
-    [{ gmail: true, github: true }, "Help me follow Gmail and GitHub."],
-    [{ gmail: true }, "Help me follow Gmail."],
-    [{ github: true }, "Help me follow GitHub."],
-    [{ gmail: true, github: false }, "Help me follow Gmail."],
+    [{ gmail: true, github: true }, "Help me connect Gmail and GitHub."],
+    [{ gmail: true }, "Help me connect Gmail."],
+    [{ github: true }, "Help me connect GitHub."],
+    [{ gmail: true, github: false }, "Help me connect Gmail."],
   ])("asks for %j as one plain sentence", (watch, text) => {
-    expect(followRequest(watching(watch))).toBe(text);
+    expect(connectRequest(watching(watch))).toBe(text);
   });
 
   it.each([
@@ -132,15 +132,15 @@ describe("followRequest", () => {
     ["a null watch, as an old row has", null],
     ["flags that are not exactly true", { gmail: "yes", github: 1 }],
   ])("sends nothing for %s", (_, watch) => {
-    expect(followRequest(watching(watch))).toBeNull();
+    expect(connectRequest(watching(watch))).toBeNull();
   });
 
   it("sends nothing without a survey", () => {
-    expect(followRequest(null)).toBeNull();
-    expect(followRequest(readOnboardingSurvey({}))).toBeNull();
+    expect(connectRequest(null)).toBeNull();
+    expect(connectRequest(readOnboardingSurvey({}))).toBeNull();
   });
 
   it("carries nothing but the services: no name, profession or goals", () => {
-    expect(followRequest(readOnboardingSurvey({ survey: FULL }))).toBe("Help me follow Gmail.");
+    expect(connectRequest(readOnboardingSurvey({ survey: FULL }))).toBe("Help me connect Gmail.");
   });
 });

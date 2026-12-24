@@ -1,6 +1,6 @@
 # Concierge Following
 
-How an event from a service the guardian follows reaches the Concierge, and the rules that keep every service difference in the [connection](../design/connections.md) and every message in the Concierge's own voice.
+How an event from a mailbox the guardian follows reaches the Concierge, and the rules that keep every service difference in the [connection](../design/connections.md) and every message in the Concierge's own voice.
 
 Following itself knows no service, connection or mail. A sender in Rome core gives it items with `send`, and it keeps, grades and delivers them. Three parts stand around it:
 
@@ -30,7 +30,7 @@ flowchart TD
         MailWatch["Mail watch<br/><i>verifies, reads what is new</i>"]
         Pull["Pull<br/><i>reads one mail</i>"]
     end
-    GitHubWatch["GitHub watch<br/><i>in core, verifies</i>"]
+    GitHubWatch["GitHub connection<br/><i>in core, verifies</i>"]
     subgraph Conn["Connection: connector app"]
         Ingest["Ingest<br/><i>verifies, dedupes</i>"]
     end
@@ -95,7 +95,7 @@ Gmail and Outlook are the sources a person can follow. Core delivers GitHub's ev
 
 ### Only a mailbox can be followed, and its connection owns what is special about it
 
-- **A mailbox's kind says how it is watched.** Service follows ask each mailbox's [watch](mail-watch.md) whether it is ready, which address it reads and whether its watch can start, and never branch on the service. A new mailbox is one more watch in core. [ADR](../adrs/watch-specifics-in-the-connection.md), [amended](../adrs/act-and-watch-live-in-core.md)
+- **A mailbox's kind says how it is watched.** Service follows ask each mailbox's [watch](mail-watch.md) whether it is ready, which address it reads and whether its watch can start, and never branch on the service. [ADR](../adrs/watch-specifics-in-the-connection.md), [amended](../adrs/act-and-watch-live-in-core.md)
 - **No app adds something to follow.** The manifest has no field for it.
 - **A follow of anything else ends, and its owner is told.** A minute after boot and every six hours, core ends each stored follow of a service that is no mailbox, such as GitHub, Notion or one an app provided. Its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language. `service-follows.ts` holds the names these services go by. What such a follow already had in the inbox is still delivered.
 - **Follows of Composio's Gmail (`gmail`) move to Rome's Gmail (`google`).** They wait until Gmail reads a mailbox, then follow it with their chat, owner and preference, and the chosen options become words. An owner who already follows Gmail keeps that follow alone. Routines and `defer` waits on the old source's events are not rewritten.

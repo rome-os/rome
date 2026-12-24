@@ -18,6 +18,7 @@ import {
   SimpleLogRecordProcessor,
 } from "@opentelemetry/sdk-logs";
 import { eq, sql } from "drizzle-orm";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { widgetEventRoutes } from "./widget-events.js";
 import {
@@ -26,6 +27,7 @@ import {
   openToolOf,
   runningTurnOf,
 } from "./webchat.js";
+import { folderAt, folderDevices, MACBOOK, OFFLINE } from "../../test/folder-devices.js";
 import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
 import { memoryTurnTiers, Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
@@ -1413,10 +1415,10 @@ describe("Webchat API", () => {
       await testDb.db
         .insert(guardianAuth)
         .values({ id: "seat", userId: "seat", passwordHash: "unused", createdAt: new Date() });
-      await runtime.sendAsGuardian(id, "Help me follow Gmail.");
+      await runtime.sendAsGuardian(id, "Help me connect Gmail.");
       const inputs3 = (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user");
       expect(inputs3).toHaveLength(3);
-      const said = inputs3.find((m) => m.content.includes("Help me follow Gmail."));
+      const said = inputs3.find((m) => m.content.includes("Help me connect Gmail."));
       expect(said).toBeDefined();
       const [{ sender_account_id: sender }] = testDb.db.all<{ sender_account_id: string | null }>(
         sql`SELECT sender_account_id FROM chat_messages WHERE key = ${said!.id}`,
@@ -2044,10 +2046,14 @@ describe("Webchat API", () => {
   });
 
   describe("chat locations", () => {
-    const mac = { id: "mac-1", name: "macbook", platform: "macos" };
-
-    it("answers the projects and Cloud's devices together", async () => {
-      deps.nodeDevices = { ...deps.nodeDevices, listDevices: async () => ({ devices: [mac] }) };
+    it("answers the projects and the devices with folders together", async () => {
+      const none = { id: "iphone-1", name: "iPhone", platform: "ios", abilities: [] };
+      const devices = folderDevices(() => OFFLINE);
+      deps.devices = {
+        ...deps.devices,
+        ...devices,
+        list: () => Effect.map(devices.list(), (all) => [none, ...all]),
+      };
       const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
 
       expect(res.status).toBe(200);
@@ -2057,42 +2063,44 @@ describe("Webchat API", () => {
       };
       expect(body.projects.rootPath).toBe(projectsRoot);
       expect(body.projects.projects.map((project) => project.name)).toEqual(["default"]);
-      expect(body.devices).toEqual([mac]);
+      expect(body.devices).toEqual([MACBOOK]);
+      expect(devices.callTool).not.toHaveBeenCalled();
     });
 
-    it("leaves out devices that offer no folders", async () => {
-      const iphone = { id: "iphone-1", name: "iPhone", platform: "ios" };
-      const unknown = { id: "old-1", name: "old", platform: null };
-      deps.nodeDevices = {
-        ...deps.nodeDevices,
-        listDevices: async () => ({ devices: [iphone, mac, unknown] }),
+    it("gives a computer that needs an update only to a client that asks for it", async () => {
+      const old = { id: "old-1", name: "Old", platform: "linux", abilities: [], needsUpdate: true };
+      const devices = folderDevices(() => OFFLINE);
+      const exec = {
+        name: "exec",
+        description: "",
+        readOnly: false,
+        ability: "commands_and_files",
       };
-      const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
-      expect(await res.json()).toMatchObject({ devices: [mac] });
-    });
-
-    it("answers without devices when Cloud's list is unavailable", async () => {
-      deps.nodeDevices = { ...deps.nodeDevices, listDevices: async () => null };
-      const res = await createWebchatRuntime(deps).routes.request("/chat/locations");
-      expect(await res.json()).toMatchObject({ devices: null });
-
-      deps.nodeDevices = {
-        ...deps.nodeDevices,
-        listDevices: async () => {
-          throw new Error("daemon gone");
-        },
+      deps.devices = {
+        ...deps.devices,
+        ...devices,
+        list: () => Effect.map(devices.list(), (all) => [...all, old]),
+        tools: () =>
+          Effect.map(devices.tools(), (all) => [
+            ...all,
+            { ...exec, devices: [{ device: old.id, inputSchema: {} }] },
+          ]),
       };
-      const failed = await createWebchatRuntime(deps).routes.request("/chat/locations");
-      expect(failed.status).toBe(200);
-      expect(await failed.json()).toMatchObject({ devices: null });
+      const { routes } = createWebchatRuntime(deps);
+      const idsAt = async (path: string) => {
+        const body = (await (await routes.request(path)).json()) as { devices: { id: string }[] };
+        return body.devices.map(({ id }) => id);
+      };
+      expect(await idsAt("/chat/locations")).toEqual([MACBOOK.id]);
+      expect(await idsAt("/chat/locations?needsUpdate=1")).toEqual([MACBOOK.id, old.id]);
     });
 
     it("does not wait past its budget for a slow device list", async () => {
       rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        deps.nodeDevices = { ...deps.nodeDevices, listDevices: () => new Promise(() => {}) };
+        deps.devices = { ...deps.devices, list: () => Effect.never };
         const pending = createWebchatRuntime(deps).routes.request("/chat/locations");
-        await rs.advanceTimersByTimeAsync(3_000);
+        await rs.advanceTimersByTimeAsync(6_000);
         const res = await pending;
         expect(res.status).toBe(200);
         expect(await res.json()).toMatchObject({ devices: null });
@@ -3239,29 +3247,15 @@ describe("Webchat API", () => {
   });
 
   describe("device folder", () => {
-    const folder = {
-      path: "/Users/ray/code/foo",
-      parent: "/Users/ray/code",
-      entries: [],
-      truncated: false,
+    const mockDevices = (answer: Parameters<typeof folderDevices>[0]) => {
+      const devices = folderDevices(answer);
+      deps.devices = { ...deps.devices, ...devices };
+      return devices.callTool;
     };
-    const mockDevices = (listFiles: TestDeps["nodeDevices"]["listFiles"]) => {
-      deps.nodeDevices = {
-        ...deps.nodeDevices,
-        listFiles: rs.fn(listFiles),
-        listDevices: async () => ({
-          devices: [{ id: "mac-1", name: "macbook", platform: "macos" }],
-        }),
-        // Creating a chat must not probe every device.
-        getStatus: rs.fn(async () => {
-          throw new Error("getStatus probes every device");
-        }),
-      };
-      return deps.nodeDevices.listFiles;
-    };
+    const folder = folderAt("/Users/ray/code/foo");
 
     it("stores the real path with a device snapshot and passes it to every turn", async () => {
-      const listFiles = mockDevices(async () => ({ ok: true, folder }));
+      const callTool = mockDevices(() => folder);
       let acquiredInit: SessionOpening | undefined;
       let sentOptions: SendTurnOptions | undefined;
       deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
@@ -3288,7 +3282,7 @@ describe("Webchat API", () => {
       const app = createWebchatRuntime(deps).routes;
       const expected = {
         deviceId: "mac-1",
-        deviceName: "macbook",
+        deviceName: "MacBook",
         platform: "macos",
         path: "/Users/ray/code/foo",
       };
@@ -3305,11 +3299,14 @@ describe("Webchat API", () => {
         projectPath: string;
       };
       // The device resolves paths against home and expands no `~`.
-      expect(listFiles).toHaveBeenCalledWith("mac-1", "code/foo");
+      expect(callTool).toHaveBeenCalledWith({
+        device: "mac-1",
+        tool: "fs.list",
+        args: { path: "code/foo" },
+      });
       expect(session.deviceFolder).toEqual(expected);
       expect(session.projectPath).toBe("default");
       expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder).toEqual(expected);
-      expect(deps.nodeDevices.getStatus).not.toHaveBeenCalled();
 
       const sendRes = await app.request(`/chat/sessions/${session.id}/turns`, {
         method: "POST",
@@ -3323,7 +3320,7 @@ describe("Webchat API", () => {
     });
 
     it("creates no session when the device cannot list the folder", async () => {
-      mockDevices(async () => ({ ok: false, code: "offline" }));
+      mockDevices(() => OFFLINE);
       const app = createWebchatRuntime(deps).routes;
       const res = await app.request("/chat/sessions", {
         method: "POST",
@@ -3336,7 +3333,7 @@ describe("Webchat API", () => {
     });
 
     it("rejects a device folder without a device or a path", async () => {
-      const listFiles = mockDevices(async () => ({ ok: true, folder }));
+      const callTool = mockDevices(() => folder);
       const app = createWebchatRuntime(deps).routes;
       for (const deviceFolder of [
         { deviceId: "mac-1" },
@@ -3350,11 +3347,11 @@ describe("Webchat API", () => {
         });
         expect(res.status).toBe(400);
       }
-      expect(listFiles).not.toHaveBeenCalled();
+      expect(callTool).not.toHaveBeenCalled();
     });
 
     it("rejects a device folder together with a project", async () => {
-      const listFiles = mockDevices(async () => ({ ok: true, folder }));
+      const callTool = mockDevices(() => folder);
       const app = createWebchatRuntime(deps).routes;
       const res = await app.request("/chat/sessions", {
         method: "POST",
@@ -3365,7 +3362,7 @@ describe("Webchat API", () => {
         }),
       });
       expect(res.status).toBe(400);
-      expect(listFiles).not.toHaveBeenCalled();
+      expect(callTool).not.toHaveBeenCalled();
       expect(await (await app.request("/chat/sessions")).json()).toEqual([]);
       const withDefault = await app.request("/chat/sessions", {
         method: "POST",
@@ -3379,15 +3376,11 @@ describe("Webchat API", () => {
     });
 
     it("reads the folder's AGENTS.md once, for the agent and never for the client", async () => {
-      mockDevices(async () => ({
-        ok: true,
-        folder: { ...folder, entries: [{ name: "AGENTS.md", type: "file" as const }] },
-      }));
-      const runAction = rs.fn(async () => ({
-        ok: true as const,
-        result: { exitCode: 0, stdout: "Run pnpm test before you commit.\n", stderr: "" },
-      }));
-      deps.nodeDevices = { ...deps.nodeDevices, runAction };
+      const callTool = mockDevices((tool) =>
+        tool === "fs.list"
+          ? folderAt("/Users/ray/code/foo", "AGENTS.md")
+          : { exitCode: 0, stdout: "Run pnpm test before you commit.\n", stderr: "" },
+      );
       const app = createWebchatRuntime(deps).routes;
       const res = await app.request("/chat/sessions", {
         method: "POST",
@@ -3396,12 +3389,7 @@ describe("Webchat API", () => {
       });
       const session = (await res.json()) as { id: string; deviceFolder: unknown };
       expect(session.deviceFolder).not.toHaveProperty("rules");
-      expect(runAction).toHaveBeenCalledTimes(1);
-      expect(runAction).toHaveBeenCalledWith("mac-1", "exec", {
-        command: "cat",
-        args: ["--", "AGENTS.md"],
-        cwd: "/Users/ray/code/foo",
-      });
+      expect(callTool.mock.calls.map(([call]) => call.tool)).toEqual(["fs.list", "exec"]);
       expect((await deps.webchatRepo.getSession(session.id))?.deviceFolder?.rules).toEqual({
         file: "AGENTS.md",
         text: "Run pnpm test before you commit.\n",
@@ -3409,13 +3397,13 @@ describe("Webchat API", () => {
     });
 
     it("starts a task chat in the project it names, with no device folder", async () => {
-      const listFiles = mockDevices(async () => ({ ok: true, folder }));
+      const callTool = mockDevices(() => folder);
       const { runtime } = createWebchatRuntime(deps);
       const id = await runtime.startChat({ projectPath: "alpha" }, "guardian");
       const session = await deps.webchatRepo.getSession(id);
       expect(session?.projectPath).toBe("alpha");
       expect(session?.deviceFolder ?? null).toBeNull();
-      expect(listFiles).not.toHaveBeenCalled();
+      expect(callTool).not.toHaveBeenCalled();
     });
 
     it("starts a task chat on Rome's model or on the one its owner named", async () => {
@@ -3443,9 +3431,7 @@ describe("Webchat API", () => {
     });
 
     it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
-      mockDevices(async (_deviceId, path) =>
-        path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },
-      );
+      mockDevices((_tool, { path }) => (path === "/gone" ? OFFLINE : folder));
       const { runtime } = createWebchatRuntime(deps);
       const id = await runtime.startChat(
         { deviceFolder: { deviceId: "mac-1", path: "~/code/foo" } },
@@ -3463,7 +3449,7 @@ describe("Webchat API", () => {
     });
 
     it("lists chats with their device folder", async () => {
-      mockDevices(async () => ({ ok: true, folder }));
+      mockDevices(() => folder);
       const app = createWebchatRuntime(deps).routes;
       await app.request("/chat/sessions", {
         method: "POST",
@@ -3476,7 +3462,7 @@ describe("Webchat API", () => {
       expect(list.map((session) => session.deviceFolder)).toEqual([
         {
           deviceId: "mac-1",
-          deviceName: "macbook",
+          deviceName: "MacBook",
           platform: "macos",
           path: "/Users/ray/code/foo",
         },

@@ -186,22 +186,22 @@ describe("NodeDevices", () => {
       <NodeDevices
         url="ws://rome.test/ws/node"
         devices={[
-          { ...devices[0]!, lastUsedAt: ago(60_000) },
+          { ...devices[0]!, lastSeenAt: ago(60_000) },
           {
             id: "p-1",
             name: "iPhone",
             platform: "ios",
             status: "not_connected",
-            lastUsedAt: ago(3 * 3_600_000),
+            lastSeenAt: ago(3 * 3_600_000),
           },
           {
             id: "p-2",
             name: "iPhone",
             platform: "ios",
             status: "not_connected",
-            lastUsedAt: ago(3 * 86_400_000),
+            lastSeenAt: ago(3 * 86_400_000),
           },
-          { id: "p-3", name: "iPhone", platform: "ios", status: "not_connected", lastUsedAt: null },
+          { id: "p-3", name: "iPhone", platform: "ios", status: "not_connected" },
         ]}
         navigation={navigation()}
       />,
@@ -221,10 +221,7 @@ describe("NodeDevices", () => {
     render(
       <NodeDevices
         url="ws://rome.test/ws/node"
-        devices={[
-          { ...devices[0]!, audit: { state: "unavailable", message: "read-only" } },
-          { ...devices[1]!, audit: { state: "ok" } },
-        ]}
+        devices={[{ ...devices[0]!, problem: "read-only" }, devices[1]!]}
         navigation={navigation()}
       />,
     );
@@ -232,6 +229,19 @@ describe("NodeDevices", () => {
     expect(alert.textContent).toContain("audit log is unavailable");
     expect(alert.getAttribute("title")).toBe("read-only");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("asks on a device's card to update the Rome on it", async () => {
+    serve([]);
+    render(
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={[{ ...devices[0]!, needsUpdate: true }, devices[1]!]}
+        navigation={navigation()}
+      />,
+    );
+    expect(await screen.findAllByText(/too old for some features/)).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows no card for activity from a device the account does not list", async () => {

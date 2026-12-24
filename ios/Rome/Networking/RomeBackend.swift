@@ -181,8 +181,11 @@ protocol RomeBackend: AnyObject, Sendable {
     func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws
     /// One chat as the server shows it, with whether it follows the default.
     func chatSession(_ id: String) async throws -> ChatSession
-    /// "Back to default": a pinned chat follows the default again.
-    func followDefault(sessionId: String) async throws -> ChatSession
+    /// The models a chat can be set to; not found on an older instance.
+    func modelOptions() async throws -> ModelOptions
+    /// Sets the model a chat runs from its next turn: an option's id, or
+    /// `ModelOptions.auto` to follow the default.
+    func setModel(sessionId: String, _ selection: String) async throws -> ChatSession
     /// The account's Rome credits; nil when the instance has none.
     func romeCredits() async throws -> RomeCreditsResponse.Credits?
     /// The terminal socket that runs Claude's login (`claude-login`), opened;
@@ -669,8 +672,13 @@ final class LiveBackend: RomeBackend {
         try await client.get("/chat/sessions/\(escape(id))")
     }
 
-    func followDefault(sessionId: String) async throws -> ChatSession {
-        try await client.post("/chat/sessions/\(escape(sessionId))/model/follow-default", as: ChatSession.self)
+    func modelOptions() async throws -> ModelOptions {
+        try await client.get("/models")
+    }
+
+    func setModel(sessionId: String, _ selection: String) async throws -> ChatSession {
+        let data = try await client.patch("/chat/sessions/\(escape(sessionId))/model", json: .object(["largeModelSelection": .string(selection)]))
+        do { return try JSONDecoder().decode(ChatSession.self, from: data) } catch { throw APIError.decoding }
     }
 
     func romeCredits() async throws -> RomeCreditsResponse.Credits? {
@@ -1091,7 +1099,8 @@ extension RomeBackend {
     func logOut(_ account: AIAccount, moveExisting: Bool) async throws { throw APIError.notFound }
     func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws { throw APIError.notFound }
     func chatSession(_ id: String) async throws -> ChatSession { throw APIError.notFound }
-    func followDefault(sessionId: String) async throws -> ChatSession { throw APIError.notFound }
+    func modelOptions() async throws -> ModelOptions { throw APIError.notFound }
+    func setModel(sessionId: String, _ selection: String) async throws -> ChatSession { throw APIError.notFound }
     func romeCredits() async throws -> RomeCreditsResponse.Credits? { nil }
     func claudeLoginSocket() -> LoginSocket? { nil }
     func answerInteraction(sessionId: String, toolUseId: String, output: JSONValue) async throws { throw APIError.notFound }

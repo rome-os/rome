@@ -633,6 +633,7 @@ describe("GET /apps", () => {
         status: "disabled",
         displayName: "Test App",
         iconUrl: "/api/apps/dormant/icon",
+        markUrl: "/api/apps/dormant/icon?mark=0",
       });
     } finally {
       testDb.close();
@@ -826,6 +827,11 @@ describe("GET /apps/:appId/icon", () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toBe("image/svg+xml");
+
+      // `?mark` is the glyph alone, always a PNG.
+      const mark = await app.request("/apps/dormant/icon?mark=0");
+      expect(mark.status).toBe(200);
+      expect(mark.headers.get("Content-Type")).toBe("image/png");
     } finally {
       await rm(iconRoot, { recursive: true, force: true });
       testDb.close();

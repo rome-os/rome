@@ -744,7 +744,7 @@
       "newFolderErrors": {
         "already_exists": "这里已有同名的文件或文件夹。",
         "invalid_name": "文件夹名称不能包含 / 或 \\。",
-        "upgrade_required": "请先在这台设备上更新 rome-node，才能新建文件夹。",
+        "upgrade_required": "请先在这台设备上更新 Rome，才能新建文件夹。",
         "offline": "设备离线。",
         "not_found": "这个文件夹已不存在。",
         "not_a_directory": "这个路径不是文件夹。",
@@ -754,11 +754,11 @@
       "thisDevice": "本机",
       "reasons": {
         "offline": "离线",
-        "upgrade_required": "需更新 rome-node"
+        "upgrade_required": "需要更新"
       },
       "errors": {
         "offline": "设备离线。",
-        "upgrade_required": "请先在这台设备上更新 rome-node，才能浏览文件夹。",
+        "upgrade_required": "请先在这台设备上更新 Rome，才能浏览文件夹。",
         "not_found": "这个文件夹已不存在。",
         "not_a_directory": "这个路径不是文件夹。",
         "permission_denied": "设备上的用户无权读取这个文件夹。",

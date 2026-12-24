@@ -25,7 +25,7 @@ import {
 } from "../../access/application/members.js";
 import {
   backgroundNote,
-  followRequest,
+  connectRequest,
   readOnboardingSurvey,
   type OnboardingSurvey,
 } from "../../instance/cloud-onboarding.js";
@@ -105,7 +105,7 @@ const DISCOVERY_RETRY_MS = 60_000;
 // an open redirector. Success bounces to the dashboard root (a hard navigation so
 // the SPA re-bootstraps with the new session). A sign-in that creates the seat
 // lands in the Concierge's main chat instead: setup is already complete, and
-// that chat is where it asks the Concierge to follow the services they chose.
+// that chat is where it asks the Concierge to connect the services they chose.
 // Failures return to /login, the cloud-default
 // sign-in entry: whatever the instance state, the retry affordance and the error
 // banner live there.
@@ -967,10 +967,10 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   // the guardian seat is created from the consenting cloud account, and setup
   // finishes right here: the names the guardian gave Rome Cloud's signup survey,
   // else the display name from the identity assertion and a preset agent
-  // identity. Then the Concierge is turned on, and when the survey asked Rome to
-  // follow a service, the guardian's request for it goes into the main chat, so
-  // the onboarding page is never shown on this path. Returns that chat's path,
-  // or null when the Concierge could not be started.
+  // identity. Then the Concierge is turned on, and when the survey chose a
+  // service to use with Rome, the guardian's request to connect it goes into
+  // the main chat, so the onboarding page is never shown on this path. Returns
+  // that chat's path, or null when the Concierge could not be started.
   async function createGuardianSeat(identity: CloudIdentity): Promise<string | null> {
     await createCloudGuardian(deps.db, identity.accountId, identity.email, identity.avatarUrl);
     const survey = await readSurvey();
@@ -997,7 +997,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     // the guardian lands in the chat without waiting for it.
     void deps.autoConnectEmail?.();
     try {
-      const started = await deps.concierge?.startMainChat(followRequest(survey));
+      const started = await deps.concierge?.startMainChat(connectRequest(survey));
       return started ? MAIN_CHAT_PATH : null;
     } catch (err) {
       log.warn("could not start the Concierge's main chat", {

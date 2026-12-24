@@ -1,17 +1,18 @@
 // The tools of the guardian's devices as actions, for agents, routines and
 // apps. An action is named `device:tool`, whatever devices have it, and the
 // device's id goes beside its arguments, where a connected service's tool has
-// its account. Here is checked that the guardian asks. The rest of an answer
+// its account. Here is checked that the turn is the team's. The rest of an answer
 // comes from Devices.
 
+import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 import { actionResultOf, ownArgs } from "../connections/connection-actions.js";
-import type { Devices, DeviceTool } from "../devices/devices.js";
+import type { Devices, DeviceTool, NoAnswer, NotRun, ToolResult } from "../devices/devices.js";
 import { createLogger } from "../logger.js";
 import {
-  GUARDIAN_OWN_REFUSED,
-  type GuardianOwnGate,
   runningTurn,
+  TEAM_REFUSED,
+  type TeamGate,
   type ToolTurn,
 } from "../apps/actions/agent-tool.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
@@ -30,20 +31,23 @@ const log = createLogger("device-actions");
 const SERVICE = "device";
 const PREFIX = `${SERVICE}:`;
 
-/** How long a caller waits for a device's tool: longer than Rome Node does, so
- *  that its answer comes first. */
-const CALL_TIMEOUT_MS = 90_000;
+/** How long a caller waits for a device's tool. Rome Node ends a call after about
+ *  a minute, and a copy that stalls as long, so this only bounds a large file on a
+ *  slow line. */
+const CALL_TIMEOUT_MS = 60 * 60_000;
 
 const failure = (error: string): ActionResult => ({ status: "error", error });
 
 const NONE_HAS_IT =
-  "No device has it on now, so nothing ran. system:read_devices lists the devices and what each lets you do. The guardian turns an ability on in the Rome app on that device.";
+  "No device has it on now, so nothing ran. system:read_devices lists the devices, what each lets you do, and what turns on what is off.";
 
 export class DeviceActions implements ActionSource {
   constructor(
     private readonly devices: Pick<Devices, "list" | "tools" | "callTool">,
-    /** Whether a turn may reach the guardian's devices. */
-    private readonly guardianOwn: GuardianOwnGate,
+    /** Whether a turn may reach the devices. */
+    private readonly forTeam: TeamGate,
+    /** A device's name, when it is known without asking. */
+    private readonly nameOf: (device: string) => string | undefined,
   ) {}
 
   list(): Action[] {
@@ -62,9 +66,9 @@ export class DeviceActions implements ActionSource {
   }
 
   /** Whether a turn is shown action `name`: which devices there are, and what
-   *  each lets Rome do, is for the guardian alone. */
-  async offeredTo(name: string, turn: ToolTurn): Promise<boolean> {
-    return !name.startsWith(PREFIX) || (await this.guardianOwn(turn));
+   *  each lets Rome do, is for the team alone. */
+  offeredTo(name: string, turn: ToolTurn): boolean {
+    return !name.startsWith(PREFIX) || this.forTeam(turn);
   }
 
   /** The devices that have the tool of action `name`, as an agent's list of
@@ -114,12 +118,25 @@ export class DeviceActions implements ActionSource {
       inputSchema: accountsOf(tool).find(({ account }) => account === device)?.inputSchema,
       refused: refusalOf(tool, device),
       ...(device === undefined ? { unnamed: true } : {}),
-      execute: (args) => this.call(toolName, device, args),
+      execute: async (args) => this.#withDevice(await this.call(toolName, device, args), device),
     });
     return {
       ...withAccounts({ config, execute: (args) => on().execute(args) }, on),
       ...(tool ? { inputSchema: accountsOf(tool)[0]?.inputSchema } : {}),
     };
+  }
+
+  /** The device as an answer names it: its id, with its name when known. */
+  called(device: string): { id: string; name?: string } {
+    const name = this.nameOf(device);
+    return { id: device, ...(name === undefined ? {} : { name }) };
+  }
+
+  /** The answer with the device that gave it, unless it has a `device` of its own. */
+  #withDevice(result: ActionResult, device: string | undefined): ActionResult {
+    if (result.status !== "ok" || device === undefined || !isPlainObject(result.data))
+      return result;
+    return { ...result, data: { device: this.called(device), ...result.data } };
   }
 
   /** Runs a tool for the running turn, or says why not. */
@@ -129,7 +146,7 @@ export class DeviceActions implements ActionSource {
     args: Record<string, unknown>,
   ): Promise<ActionResult> {
     const turn = runningTurn();
-    if (!(await this.guardianOwn(turn))) return failure(GUARDIAN_OWN_REFUSED);
+    if (!this.forTeam(turn)) return failure(TEAM_REFUSED);
     if (device === undefined)
       return failure(await this.#whichDevice(tool, askingDeviceOf(turn.channelContext)));
     try {
@@ -137,8 +154,8 @@ export class DeviceActions implements ActionSource {
         Effect.result(this.devices.callTool({ device, tool, args: ownArgs(args) })),
       );
       return Result.isSuccess(answer)
-        ? actionResultOf(answer.success)
-        : failure(answer.failure.message);
+        ? withFiles(actionResultOf(answer.success), answer.success)
+        : failure(whyNot(answer.failure));
     } catch (error) {
       // An answer, not a throw: a routine runs a throw again.
       log.error("device call failed in Rome", { tool, device, error });
@@ -164,6 +181,28 @@ export class DeviceActions implements ActionSource {
     ].join(" ");
   }
 }
+
+/** Why a call gave no result: a code that a caller can test for, then the words. */
+const whyNot = (failure: NotRun | NoAnswer): string =>
+  `${failure._tag === "NotRun" ? failure.reason : "no_answer"}: ${failure.message}`;
+
+/** The answer with the paths of the files that came with it, as `files`. */
+function withFiles(result: ActionResult, { content }: ToolResult): ActionResult {
+  const files = content.flatMap(({ type, uri }) =>
+    type === "resource_link" && typeof uri === "string" && uri.startsWith("file:")
+      ? [fileURLToPath(uri)]
+      : [],
+  );
+  if (result.status !== "ok" || files.length === 0) return result;
+  const { data } = result;
+  return {
+    ...result,
+    data: { ...(isPlainObject(data) ? data : {}), files },
+  };
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const accountsOf = (tool: DeviceTool | undefined) =>
   (tool?.devices ?? []).map(({ device, inputSchema }) => ({

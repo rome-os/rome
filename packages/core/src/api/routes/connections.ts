@@ -43,7 +43,7 @@ import {
   type ConnectionStatus,
   type NeededSetting,
 } from "../../connections/status.js";
-import type { ChatLink, Community } from "@rome/api-types/connection-kinds";
+import type { ChatLink, Community, KindAbout } from "@rome/api-types/connection-kinds";
 import type {
   Capability,
   CapabilityStatus,
@@ -145,6 +145,8 @@ export interface ConnectionView
   kindLabel: string;
   /** The host of a service the guardian added by its address. */
   host?: string;
+  /** What that service lets the agent do. */
+  about?: KindAbout;
   /** Working or broken. Null for a placeholder, and for a connection a
    *  disconnect kept with no access. */
   state: ConnectionState | null;
@@ -293,7 +295,9 @@ function buildConnectionView(
     connectionKind: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
-    ...(descriptor?.added ? { host: descriptor.added.host } : {}),
+    ...(descriptor?.added
+      ? { host: descriptor.added.host, about: { lines: [...descriptor.added.lets] } }
+      : {}),
     state: conn.state(),
     grants,
     display,

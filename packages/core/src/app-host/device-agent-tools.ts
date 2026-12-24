@@ -5,14 +5,14 @@
 // (`connect_service`). How a tool is declared:
 // docs/concepts/actions.md#core-agent-tools.
 
-import { deviceRenameSchema } from "@rome/api-types/devices";
+import { type DeviceServiceState, deviceRenameSchema } from "@rome/api-types/devices";
 import { Effect, Result } from "effect";
 import { z } from "zod";
 import {
   agentToolsOf,
-  GUARDIAN_OWN_REFUSED,
-  type GuardianOwnGate,
   runningTurn,
+  TEAM_REFUSED,
+  type TeamGate,
   toolError,
   type ToolTurn,
 } from "../apps/actions/agent-tool.js";
@@ -24,10 +24,12 @@ import type { DeviceActions } from "./device-actions.js";
 
 export interface DeviceToolDeps {
   devices: Pick<Devices, "list" | "tools" | "rename" | "remove">;
+  /** Rome Node itself, which is about no device. */
+  romeNode: { state(): Promise<DeviceServiceState> };
   /** Runs a device's tool, for the older names of it. */
-  actions: Pick<DeviceActions, "call">;
-  /** Whether a turn may reach the guardian's devices. */
-  guardianOwn: GuardianOwnGate;
+  actions: Pick<DeviceActions, "call" | "called">;
+  /** Whether a turn may reach the devices. */
+  forTeam: TeamGate;
 }
 
 const READ_DEVICES = "system:read_devices";
@@ -43,19 +45,23 @@ const deviceId = z.string().describe("The device's id, from system:read_devices.
 
 export const readDevices = agentTool({
   name: READ_DEVICES,
-  guardianOnly: (deps) => deps.guardianOwn,
-  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service. To operate a window on a Mac, run \`rome-node device describe <deviceId>\` in a shell first: it returns how to use the \`computer.*\` actions.`,
+  teamOnly: (deps) => deps.forTeam,
+  description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them, and whether they read the person's own data. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
   sideEffects: "read-only",
   input: z.object({}),
-  run: (_input, { deps, turn }) => describeDevices(deps.devices, turn),
+  run: (_input, { deps, turn }) => describeDevices(deps, turn),
 });
 
-async function describeDevices(devices: Pick<Devices, "list" | "tools">, turn: ToolTurn) {
-  const listed = await Effect.runPromise(devices.list());
+async function describeDevices({ devices, romeNode }: DeviceToolDeps, turn: ToolTurn) {
+  const [listed, service] = await Promise.all([
+    Effect.runPromise(devices.list()),
+    romeNode.state(),
+  ]);
   const tools = Effect.runSync(devices.tools());
   const asking = askingDeviceOf(turn.channelContext);
-  const note = noteOn(listed);
+  const note = noteOn(listed, service);
   return {
+    deviceService: service,
     ...(note ? { note } : {}),
     // Named even when it reports nothing, so that the agent does not reach for
     // another device in its place.
@@ -81,16 +87,18 @@ async function describeDevices(devices: Pick<Devices, "list" | "tools">, turn: T
 }
 
 function capabilityOf(
-  { id: kind, title, on }: Ability,
+  { id: kind, title, on, offBecause, personal }: Ability,
   device: { id: string; name: string },
   tools: readonly DeviceTool[],
 ) {
   const state = on ? "working" : "off";
-  const next = connectStep({ kind, title, device, state });
+  const next = connectStep({ kind, title, device, state, offBecause });
   return {
     kind,
     title,
     state,
+    ...(offBecause ? { offBecause } : {}),
+    personal: personal ?? "unknown",
     ...(next ? { next } : {}),
     operations: tools.flatMap((tool) => {
       const here = tool.devices.find((each) => each.device === device.id);
@@ -108,8 +116,32 @@ function capabilityOf(
   };
 }
 
+/** Why the list may be old and no device can be reached, by the state of Rome
+ *  Node, with the step that helps. */
+const SERVICE_NOTES: Partial<Record<DeviceServiceState, string>> = {
+  not_configured:
+    "Rome's device service is not set up, because this Rome is not linked to Rome Cloud, so Rome reaches no device. The guardian links it with Reconnect in Settings › Advanced › Diagnosis.",
+  not_running:
+    "Rome's device service is not running, so Rome cannot tell which devices are online. Settings › Devices can start it.",
+  incompatible:
+    "Another version of Rome's device service is still running, so Rome reaches no device. It has to be restarted: Settings › Devices says how.",
+  revoked:
+    "This Rome was removed from the Rome Cloud account, so it reaches no device. The guardian links it again with Reconnect in Settings › Advanced › Diagnosis.",
+  superseded:
+    "Another Rome took over this one's connection to Rome Cloud, so it reaches no device. Settings › Devices shows the state.",
+  retrying:
+    "Rome's device service has lost its connection to Rome Cloud and connects again by itself. Until then Rome reaches no device.",
+  unavailable:
+    "Rome's device service runs but cannot read the account's devices from Rome Cloud now. It tries again by itself.",
+};
+
 /** What to tell the guardian when the list does not speak for itself. */
-function noteOn(listed: readonly { online?: boolean }[]): string | undefined {
+function noteOn(
+  listed: readonly { online?: boolean }[],
+  service: DeviceServiceState,
+): string | undefined {
+  const broken = SERVICE_NOTES[service];
+  if (broken) return broken;
   if (listed.length === 0)
     return "No device is known. Either none is signed in to the account, or Rome could not read the list now: Settings › Devices says which.";
   if (listed.every(({ online }) => online === undefined))
@@ -121,7 +153,7 @@ function noteOn(listed: readonly { online?: boolean }[]): string | undefined {
  *  start of Rome (saved-device-calls.ts); agents' prompts may still name it. */
 export const runOnDeviceTool = agentTool({
   name: RUN_ON_DEVICE,
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description: `The older name of the \`device:\` actions, one for each thing a device does: call those instead, with the device's id as account. This one runs the same thing on the device named, and on no device when none is named. ${CHANGES}`,
   // A read is the common call.
   sideEffects: "read-only",
@@ -154,10 +186,11 @@ async function runOlder(
   actions: DeviceToolDeps["actions"],
   older: { name: string; slot: string },
   { tool, device, args }: { tool: string; device?: string; args: Record<string, unknown> },
-): Promise<{ device: { id: string }; result: unknown } | { error: string }> {
+): Promise<{ device: { id: string; name?: string }; result: unknown } | { error: string }> {
   const name = tool.replace(/^device:/, "");
   const answer = await actions.call(name, device || undefined, args);
-  if (answer.status === "ok" && device) return { device: { id: device }, result: answer.data };
+  if (answer.status === "ok" && device)
+    return { device: actions.called(device), result: answer.data };
   const error = answer.status === "error" ? answer.error : `${name} did not run.`;
   return {
     error: device
@@ -168,7 +201,7 @@ async function runOlder(
 
 export const renameDevice = agentTool({
   name: "system:rename_device",
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description:
     "Rename one of Rome's devices, such as calling a phone \"Work iPhone\". Use it when someone asks to rename or relabel a device. Only the name changes, and the device may be offline. Find the device's id with system:read_devices",
   sideEffects: "write",
@@ -185,12 +218,12 @@ export const renameDevice = agentTool({
 
 export const removeDevice = agentTool({
   name: "system:remove_device",
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description:
     "Remove one of Rome's devices, so Rome can no longer reach it or read what it offers. Use it when someone asks to remove, unlink or forget a device. The guardian approves it on a card first. Find the device's id with system:read_devices",
   sideEffects: "write",
   input: z.object({ deviceId }),
-  // Shown to the guardian alone, so it names the device whoever asked.
+  // Shown to the team alone, so it names the device whoever asked.
   approval: async (input, { deps }) => {
     const id = input.deviceId.trim();
     const listed = await Effect.runPromise(deps.devices.list());
@@ -247,8 +280,8 @@ export function registerOlderDeviceActions(
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
       const turn = runningTurn();
-      if (!(await deps.guardianOwn(turn))) return { status: "error", error: GUARDIAN_OWN_REFUSED };
-      return { status: "ok", data: await describeDevices(deps.devices, turn) };
+      if (!deps.forTeam(turn)) return { status: "error", error: TEAM_REFUSED };
+      return { status: "ok", data: await describeDevices(deps, turn) };
     },
   });
   registry.register({
@@ -272,8 +305,7 @@ export function registerOlderDeviceActions(
       additionalProperties: false,
     },
     execute: async (input) => {
-      if (!(await deps.guardianOwn(runningTurn())))
-        return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      if (!deps.forTeam(runningTurn())) return { status: "error", error: TEAM_REFUSED };
       const parsed = olderRunInput.safeParse(input);
       if (!parsed.success)
         return { status: "error", error: `Invalid input: ${z.prettifyError(parsed.error)}` };

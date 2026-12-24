@@ -744,7 +744,7 @@
       "newFolderErrors": {
         "already_exists": "Something with this name is already here.",
         "invalid_name": "A folder name can't contain / or \\.",
-        "upgrade_required": "Update rome-node on this device to create folders.",
+        "upgrade_required": "Update Rome on this device to create folders.",
         "offline": "The device is offline.",
         "not_found": "This folder no longer exists.",
         "not_a_directory": "This path is not a folder.",
@@ -754,11 +754,11 @@
       "thisDevice": "This device",
       "reasons": {
         "offline": "Offline",
-        "upgrade_required": "Update rome-node"
+        "upgrade_required": "Needs update"
       },
       "errors": {
         "offline": "The device is offline.",
-        "upgrade_required": "Update rome-node on this device to browse its folders.",
+        "upgrade_required": "Update Rome on this device to browse its folders.",
         "not_found": "This folder no longer exists.",
         "not_a_directory": "This path is not a folder.",
         "permission_denied": "The device's user cannot read this folder.",

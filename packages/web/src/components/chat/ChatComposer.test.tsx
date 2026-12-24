@@ -69,7 +69,7 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
     }
-    if (url === "/api/chat/locations") {
+    if (url === "/api/chat/locations?needsUpdate=1") {
       return Response.json({
         projects: {
           rootPath: "/projects",
@@ -950,14 +950,19 @@ describe("New chat draft", () => {
       fetchSpy.mock.calls
         .map(([input]) => String(input))
         .filter((url) => /\/api\/(chat\/locations|chat\/projects|devices)/.test(url));
-    await waitFor(() => expect(reads()).toEqual(["/api/chat/locations"]));
+    await waitFor(() => expect(reads()).toEqual(["/api/chat/locations?needsUpdate=1"]));
 
     fireEvent.click(screen.getByRole("button", { name: "Project" }));
     // The cached answer draws the first level at once; opening only refreshes it.
     expect(screen.getByRole("option", { name: /Rome Cloud/ })).toBeTruthy();
     expect(screen.getByRole("option", { name: /macbook/ })).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
-    await waitFor(() => expect(reads()).toEqual(["/api/chat/locations", "/api/chat/locations"]));
+    await waitFor(() =>
+      expect(reads()).toEqual([
+        "/api/chat/locations?needsUpdate=1",
+        "/api/chat/locations?needsUpdate=1",
+      ]),
+    );
   });
 
   it("drops a saved device folder when the composer opens with a project", async () => {

@@ -5,6 +5,7 @@
 import type { AgentEvent } from "@rome-os/app-runtime";
 import type { ModelReasoningEffort } from "./model-port.js";
 import type { AgentName, ContinuityKey, SessionId } from "./session.js";
+import type { TurnOrigin } from "./turn-lifecycle.js";
 
 /**
  * Port. The middleware installed apps put around producing a turn's reply.
@@ -18,6 +19,7 @@ export interface TurnMiddleware {
       sessionId: SessionId;
       agentName: AgentName;
       continuityKey: ContinuityKey;
+      origin: TurnOrigin;
       /** A middleware may rewrite these before the model reads them. */
       input: { prompt: string; reasoningEffort?: ModelReasoningEffort };
       /** Publishes the turn's content when a middleware answers it. */

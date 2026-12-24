@@ -67,9 +67,13 @@ function run(name: string, args: Record<string, unknown>, broken = false) {
 }
 /** Uses up units of the mailbox's limit, as whoever reads threads does. */
 async function use(units: number) {
-  for (; units >= 120; units -= 120) await act.watch!.read("/gmail/v1/users/me/threads/t");
+  for (; units >= 120; units -= 120)
+    await act.callTool!("read", { path: "/gmail/v1/users/me/threads/t" });
   for (; units > 0; units -= 20)
-    await act.watch!.read("/gmail/v1/users/me/messages/m", { format: "metadata" });
+    await act.callTool!("read", {
+      path: "/gmail/v1/users/me/messages/m",
+      query: { format: "metadata" },
+    });
   fetched = [];
 }
 const ids = (count: number) => Array.from({ length: count }, (_, index) => `m${index}`);
@@ -105,10 +109,11 @@ describe("pull actions", () => {
     expect((held as { data: { waitMs: number } }).data.waitMs).toBeGreaterThan(50_000);
     expect(fetched).toEqual([]);
 
-    const arrived = await act.watch!.read("/gmail/v1/users/me/messages/new", {
-      format: "metadata",
+    const arrived = await act.callTool!("read", {
+      path: "/gmail/v1/users/me/messages/new",
+      query: { format: "metadata" },
     });
-    expect(arrived).toMatchObject({ status: 200 });
+    expect(arrived).toMatchObject({ structuredContent: { status: 200 } });
     expect(fetched).toEqual(["new"]);
   });
 

@@ -76,14 +76,19 @@ const PENDING: ReadonlyArray<{ from: readonly string[]; to: readonly string[]; w
     why: "The agent's connection tools tell it where the GitHub App is installed.",
   },
   {
-    from: ["api/deps.ts", "api/routes/app-api.ts", "db/repositories/github-webhooks.ts"],
-    to: ["connections/github/watch.ts"],
-    why: "GitHub's events arrive and are stored through types and a header its watch declares.",
+    from: ["api/deps.ts", "db/repositories/github-webhooks.ts"],
+    to: ["connections/github/former-urls.ts"],
+    why: "What takes deliveries at the URLs an older Rome gave out names what it needs of the API and the database.",
   },
   {
-    from: ["api/routes/settings.ts", "db/repositories/github-app-watches.ts"],
-    to: ["connections/github-app/watch.ts"],
-    why: "What the GitHub App watches is stored in a shape and under a key its watch declares.",
+    from: ["api/routes/app-api.ts"],
+    to: ["connections/github/events.ts"],
+    why: "A delivery on this Rome's own address is told by GitHub's header.",
+  },
+  {
+    from: ["db/repositories/github-app-watches.ts"],
+    to: ["connections/github/events.ts", "connections/github/subscriptions.ts"],
+    why: "What an older Rome followed through the GitHub App becomes subscriptions under the ids GitHub's action gives.",
   },
   {
     from: ["app-host/github-watch-calls.ts"],

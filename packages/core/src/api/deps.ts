@@ -11,17 +11,18 @@ import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
+import type { DescribedDevices } from "../device-abilities/described-devices.js";
 import type { Devices } from "../devices/devices.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
 import type { CloudProfileService } from "../instance/cloud-profile.js";
-import type { createNodeDevicesService } from "../devices/node-devices.js";
+import type { RomeNodeService } from "../desktops/rome-node-service.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
 import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
-import type { GithubWatch } from "../connections/github/watch.js";
+import type { GithubFormerUrls } from "../connections/github/former-urls.js";
 import type { NotionPages } from "../connections/notion/pages.js";
 import type { ConnectionSource } from "./connection-source.js";
 import type { Person } from "../identity/identity.js";
@@ -192,6 +193,8 @@ export interface ApiDeps {
   personalData: PersonalDataRepository;
   /** The guardian's phones and computers. */
   devices: Devices;
+  /** The last list of them that was read, for a page that must not wait. */
+  describedDevices: Pick<DescribedDevices, "last" | "read">;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */
@@ -217,10 +220,8 @@ export interface ApiDeps {
   appsRoot?: string;
   settingsRepo: SettingsRepository;
   feedback: FeedbackRelay;
-  nodeDevices: Pick<
-    ReturnType<typeof createNodeDevicesService>,
-    "getStatus" | "start" | "listFiles" | "createFolder" | "listDevices" | "runAction"
-  >;
+  /** Rome Node itself, for Settings › Devices. */
+  romeNode: RomeNodeService;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;
   /** The guardian's Rome Cloud account, whose signup survey a first sign-in reads. */
@@ -360,7 +361,7 @@ export interface ApiDeps {
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
   /** Takes GitHub's deliveries to this Rome's public address. */
-  githubWatch?: Pick<GithubWatch, "receive">;
+  githubFormerUrls?: Pick<GithubFormerUrls, "receive">;
   /** The pages shared with a working Notion connection, shown on its view
    *  in Settings. Agents read Notion themselves, so only the dashboard's
    *  list is given it. */

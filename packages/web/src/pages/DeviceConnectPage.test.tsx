@@ -60,13 +60,19 @@ describe("DeviceConnectPage", () => {
     renderAt("device", listing([phoneDevice]));
     expect(await screen.findByRole("heading", { name: "Connect Device" })).toBeTruthy();
     expect(screen.getByText("Your Rome reads this phone's battery and network.")).toBeTruthy();
-    expect(screen.getByText(/Connect Device on iPhone: open the Rome app there/)).toBeTruthy();
+    expect(screen.getByText(/On iPhone, open Rome and let it use Device\./)).toBeTruthy();
     expect(screen.getByText(/It doesn't add a computer/)).toBeTruthy();
     expect(
       screen
         .getByRole("link", { name: "Manage computers in Settings › Devices" })
         .getAttribute("href"),
     ).toBe("/settings/devices");
+  });
+
+  it("names the device's settings alone when its system refuses the capability", async () => {
+    renderAt("device", listing([{ ...phoneDevice, offBecause: "not_allowed" }]));
+    expect(await screen.findByText(/Allow it in that device's settings\./)).toBeTruthy();
+    expect(screen.queryByText(/open Rome/)).toBeNull();
   });
 
   it("uses the device's words in the guardian's language", async () => {

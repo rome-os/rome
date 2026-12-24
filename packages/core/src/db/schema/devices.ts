@@ -16,7 +16,8 @@ export const deviceConnections = sqliteTable(
     title: text("title").notNull(),
     // The command prefix, without the dot, such as `health`.
     prefix: text("prefix").notNull(),
-    personal: integer("personal", { mode: "boolean" }).notNull(),
+    // Its tools read the person's own data. Null when the device does not say.
+    personal: integer("personal", { mode: "boolean" }),
     // Each operation as the device reports it: name, access, and the optional
     // description, input schema and examples.
     operations: text("operations", { mode: "json" })
@@ -52,6 +53,9 @@ export const deviceConnections = sqliteTable(
     // stays the same across its sign-ins while the device id does not. Null
     // for an app that reports none.
     originId: text("origin_id"),
+    // The device's app is too old for something Rome can do with such a device.
+    // The same in all rows of a device.
+    needsUpdate: integer("needs_update", { mode: "boolean" }).notNull().default(false),
     // When a report last listed the row.
     lastSeenAt: integer("last_seen_at").notNull(),
   },

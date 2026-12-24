@@ -10,7 +10,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 ## Concepts
 
-**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `provider:event:google.gmail_new_message`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
+**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `provider:event:gmail.new_message`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
 
 **Can a failed event delay another?** Each event retries independently. Each mail topic has one active read. When a read fails, the next due message can run while the failed one waits to retry.
 
@@ -20,7 +20,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 | Word | What it is |
 | --- | --- |
-| Topic | One kind of happening, named by a string such as `provider:event:google.gmail_new_message`. |
+| Topic | One kind of happening, named by a string such as `provider:event:gmail.new_message`. |
 | Event | One happening on a topic, with its data, its publisher, the time it was published, and its event id when it has one. |
 | Data | What an event carries: a JSON object. Data over 256 KB is owed to no subscription. |
 | Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |
@@ -50,7 +50,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A publish is all or nothing. If a write fails partway, `publish` throws and keeps nothing: no event, nothing owed, no listener called. Inside a caller's transaction only the publish's own part is undone, so a caller that catches the error and commits keeps nothing of it, and trying again is not taken for a repeat.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
    - Apps can supply an event id through the SDK's `EventPublisher`. Without one each publish creates a new event.
-   - The Connector passes the outbox id unchanged on every attempt: Composio's event id or, in its absence, a webhook id. The [GitHub watch](../architecture/github-watch.md) uses GitHub's delivery id. The [mail watch](../architecture/mail-watch.md) combines the provider, mailbox and message id. For Gmail the mailbox is the email address, so it stays in the event id after the data is cleared.
+   - The Connector passes the outbox id unchanged on every attempt: Composio's event id or, in its absence, a webhook id. [Connections](connections.md) combines the service, the account and the service's own id, such as [GitHub's delivery id](../architecture/github-watch.md) or a [mail's id](../architecture/mail-watch.md). The account can be an email address, so it stays in the event id after the data is cleared.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
    - The same event id published more than eight days after the first is a new event. Listeners get it and every subscription owes it, also one that still owes the first: each keeps its own data.
 
@@ -89,7 +89,7 @@ It uses no other part of Rome.
 
 ### Chosen
 
-- **`publish` is synchronous and joins the caller's transaction.** better-sqlite3 runs a transaction without waiting, so only a synchronous call can join one. This is for Watch once it moves into core: a reader can then save where it read up to and publish what it read in one step, and never publish twice or lose an event between the two. No caller joins a transaction yet.
+- **`publish` is synchronous and joins the caller's transaction.** better-sqlite3 runs a transaction without waiting, so only a synchronous call can join one. Connections joins one: it saves how far it has followed a service and publishes what it learned in one step, so it never publishes twice or loses an event between the two.
 - **Each event is kept once, and what each subscription owes is kept apart.** Table `events` holds one row per event, with its data while a subscription owes it; table `event_deliveries` holds one small row per subscription and event it still owes, with no copy of the data. Pub/Sub keeps a message once per topic and its acknowledgements per subscription in the same way. The event row is also what catches a repeat: it is kept eight days, and longer while a subscription owes it. Its data is kept only while a subscription owes the event: a publish that no subscription owes keeps `{}`, and the last taken or rejected answer clears it in the same write. Listeners get the data from memory. Its sequence number names one publish, so a rolled-back publish and a committed retry with the same id are told apart. SQLite can give a rolled-back publish's number to the next publish, so listeners are told only after the outermost transaction ends, only about the last publish of each number in it, and only if that publish's row exists. Subscriptions are not stored; code makes them at boot.
 - **A subscription answers each event, and taken or rejected deletes the subscription's owed row for it**; not yet keeps the row for a later try, and the event itself stays. This is as in Pub/Sub and SQS FIFO. An offset, as Kafka keeps, says only that everything before a point is done, so one mailbox's stuck mail would hold up every mailbox behind it.
 - **Events lives inside Rome, not in a separate broker.** Rome is one process on SQLite, and only a write in the same database can join the caller's transaction.

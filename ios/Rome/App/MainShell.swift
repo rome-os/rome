@@ -708,7 +708,7 @@ struct MainShell: View {
     private func openLinkedApp(_ id: String, page: URL?, start: URL?) async {
         var app = workspace.apps.first { $0.id == id }
         if app == nil, let all = try? await workspace.backend.apps() {
-            await workspace.shelve(AppLinks.mine(all))
+            await workspace.keepApps(all)
             app = all.first { $0.id == id }
         }
         if let app {

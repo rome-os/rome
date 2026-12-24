@@ -1,10 +1,25 @@
 // What devices last reported, between the table's rows and the module's form.
 
-import type { Ability, DeviceReport, ReportedTool } from "./devices.js";
-import type { StoredReport } from "./report.js";
+import type { ComputerBytes } from "@rome-os/node-core";
+import type { Ability, Device, DeviceReport, ReportedTool } from "./devices.js";
+import type { Permission, StoredReport } from "./report.js";
 import type { DeviceConnection } from "./repository.js";
 
-export type ReportedAbility = DeviceReport["abilities"][number];
+/** A tool with how its bytes travel, which callers need not know: to them they
+ *  are files. */
+export interface KnownTool extends ReportedTool {
+  readonly bytes?: ComputerBytes;
+}
+
+export type ReportedAbility = Omit<DeviceReport["abilities"][number], "tools"> & {
+  readonly tools: readonly KnownTool[];
+};
+
+/** A report, with what the module knows of its tools. */
+export type KnownReport = Omit<DeviceReport, "abilities"> & {
+  readonly abilities: readonly ReportedAbility[];
+  readonly needsUpdate?: Device["needsUpdate"];
+};
 
 /** One device's last report. */
 export interface Reported {
@@ -14,6 +29,7 @@ export interface Reported {
   readonly platform?: string;
   readonly installId?: string;
   readonly at: number;
+  readonly needsUpdate?: boolean;
   readonly abilities: readonly ReportedAbility[];
 }
 
@@ -29,6 +45,7 @@ export function reportsOf(rows: readonly DeviceConnection[]): ReadonlyMap<string
       ...(platform ? { platform } : {}),
       ...(row.originId ? { installId: row.originId } : {}),
       at: Math.max(before?.at ?? 0, Date.parse(row.lastSeenAt)),
+      ...(row.needsUpdate ? { needsUpdate: true } : {}),
       abilities: [...(before?.abilities ?? []), abilityOf(row)],
     });
   }
@@ -36,11 +53,14 @@ export function reportsOf(rows: readonly DeviceConnection[]): ReadonlyMap<string
 }
 
 function abilityOf(row: DeviceConnection): ReportedAbility {
+  const offBecause = row.on ? undefined : offBecauseOf(row.permission);
   return {
     id: row.capability,
     title: row.title,
     ...(row.summary ? { summary: row.summary } : {}),
     on: row.on,
+    ...(offBecause ? { offBecause } : {}),
+    ...(row.personal === null ? {} : { personal: row.personal }),
     labels: row.labels,
     ...(row.icon ? { icon: row.icon } : {}),
     ...(row.feeds ? { syncs: row.feeds } : {}),
@@ -48,9 +68,19 @@ function abilityOf(row: DeviceConnection): ReportedAbility {
   };
 }
 
+function offBecauseOf(permission: string): Ability["offBecause"] {
+  if (permission === "denied") return "not_allowed";
+  return permission === "granted" || permission === "not_needed" ? "switched_off" : undefined;
+}
+
+function permissionOf({ on, offBecause }: ReportedAbility): Permission {
+  if (on || !offBecause) return "unknown";
+  return offBecause === "not_allowed" ? "denied" : "granted";
+}
+
 /** Older apps report a tool's name alone, and examples beside the schema,
  *  where JSON Schema has a keyword for them. */
-function toolOf(operation: DeviceConnection["operations"][number]): ReportedTool {
+function toolOf(operation: DeviceConnection["operations"][number]): KnownTool {
   return {
     name: operation.name,
     description: operation.description ?? "",
@@ -60,15 +90,14 @@ function toolOf(operation: DeviceConnection["operations"][number]): ReportedTool
       ...operation.input,
       ...(operation.examples?.length ? { examples: operation.examples } : {}),
     },
+    ...(operation.bytes ? { bytes: operation.bytes } : {}),
   };
 }
 
-/** A report as the table keeps it. Its name, platform, prefix and `personal`,
- *  which a report does not say, come from the list or stay as `rows` has them.
- *  Why an ability is off is not kept: one that the system denies reads as
- *  switched off. */
+/** A report as the table keeps it. Its name, platform and prefix, which a
+ *  report does not say, come from the list or stay as `rows` has them. */
 export function storedReportOf(
-  report: DeviceReport,
+  report: KnownReport,
   listed: { name?: string; platform?: string } | undefined,
   rows: readonly DeviceConnection[],
 ): StoredReport {
@@ -82,20 +111,22 @@ export function storedReportOf(
       ...(platform ? { platform } : {}),
       ...(report.installId ? { originId: report.installId } : {}),
     },
+    ...(report.needsUpdate ? { needsUpdate: true } : {}),
     connections: report.abilities.map((ability) => {
       const row = before.find(({ capability }) => capability === ability.id);
       return {
         capability: ability.id,
         title: ability.title,
         prefix: row?.prefix ?? ability.tools[0]?.name.split(".")[0] ?? ability.id,
-        personal: row?.personal ?? false,
+        ...(ability.personal === undefined ? {} : { personal: ability.personal }),
         operations: ability.tools.map((tool) => ({
           name: tool.name,
           access: tool.readOnly ? ("read" as const) : ("write" as const),
           ...(tool.description ? { description: tool.description } : {}),
           input: { ...tool.inputSchema },
+          ...(tool.bytes ? { bytes: tool.bytes } : {}),
         })),
-        permission: "unknown" as const,
+        permission: permissionOf(ability),
         live: ability.on,
         ...(ability.syncs ? { feeds: ability.syncs } : {}),
         ...(ability.summary ? { summary: ability.summary } : {}),

@@ -2,31 +2,143 @@
 // chat or a topic chat's working folder names it, and reading its rules file
 // once, so the agent follows the folder's AGENTS.md as it would locally.
 
-import type {
-  DeviceFilesErrorCode,
-  DeviceFilesResponse,
-  DeviceFolder,
-  DeviceFolderRules,
-  DeviceList,
-  StoredDeviceFolder,
+import { Effect } from "effect";
+import {
+  type DeviceFilesErrorCode,
+  type DeviceFilesResponse,
+  type DeviceFolder,
+  type DeviceFolderCreateErrorCode,
+  type DeviceFolderRules,
+  type FolderDevice,
+  deviceFilesResponseSchema,
+  deviceFolderCreatedSchema,
+  type StoredDeviceFolder,
 } from "@rome/api-types/devices";
+import type { Devices, NoAnswer, NotRun } from "../devices/devices.js";
 
-/** What checking a device folder needs from the device connection (devices/node-devices.ts). */
-export interface DeviceFolderDevices {
-  listFiles(
-    deviceId: string,
-    path?: string,
-  ): Promise<{ ok: true; folder: DeviceFilesResponse } | { ok: false; code: DeviceFilesErrorCode }>;
-  listDevices(): Promise<DeviceList | null>;
+/** What a chat needs from the devices for the folders on them. */
+export type DeviceFolderDevices = Pick<Devices, "callTool" | "list" | "tools">;
+
+type Called = { ok: true; value: unknown } | { ok: false; code: string };
+
+/** Calls one of the tools for folders. The code is the device's own when the
+ * tool failed there. */
+function call(
+  devices: DeviceFolderDevices,
+  device: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<Called> {
+  return Effect.runPromise(
+    Effect.matchEffect(devices.callTool({ device, tool, args }), {
+      onSuccess: ({ structuredContent, isError, content }): Effect.Effect<Called> =>
+        Effect.succeed(
+          isError
+            ? { ok: false, code: /^\w+(?=: )/.exec(String(content[0]?.text))?.[0] ?? "unavailable" }
+            : { ok: true, value: structuredContent },
+        ),
+      onFailure: (failure) =>
+        Effect.map(
+          notCalledCode(devices, device, failure),
+          (code): Called => ({ ok: false, code }),
+        ),
+    }),
+  );
 }
 
-/** What reading a device folder's rules file needs from the device connection. */
-export interface DeviceFolderReader {
-  runAction(
-    deviceId: string,
-    action: string,
-    args: unknown,
-  ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }>;
+function notCalledCode(
+  devices: DeviceFolderDevices,
+  id: string,
+  failure: NotRun | NoAnswer,
+): Effect.Effect<string> {
+  if (failure._tag === "NoAnswer") return Effect.succeed("unavailable");
+  switch (failure.reason) {
+    case "offline":
+    case "no_such_device":
+      return Effect.succeed("offline");
+    case "bad_arguments":
+      return Effect.succeed("invalid_args");
+    case "unknown_tool":
+      // A device with other tools on has a version without this one. One with
+      // none lets Rome do nothing.
+      return Effect.map(devices.tools(), (tools) =>
+        tools.some((tool) => tool.devices.some(({ device }) => device === id))
+          ? "upgrade_required"
+          : "unavailable",
+      );
+    default:
+      return Effect.succeed("unavailable");
+  }
+}
+
+const listErrors = new Set<string>([
+  "offline",
+  "upgrade_required",
+  "not_found",
+  "not_a_directory",
+  "permission_denied",
+]);
+const createErrors = new Set<string>([...listErrors, "already_exists", "invalid_name"]);
+
+/** Lists one folder on a device, its home folder without `path`. */
+export async function listFolder(
+  devices: DeviceFolderDevices,
+  deviceId: string,
+  path?: string,
+): Promise<{ ok: true; folder: DeviceFilesResponse } | { ok: false; code: DeviceFilesErrorCode }> {
+  const called = await call(devices, deviceId, "fs.list", path ? { path } : {});
+  if (!called.ok)
+    return {
+      ok: false,
+      code: listErrors.has(called.code) ? (called.code as DeviceFilesErrorCode) : "unavailable",
+    };
+  const folder = deviceFilesResponseSchema.safeParse(called.value);
+  return folder.success ? { ok: true, folder: folder.data } : { ok: false, code: "unavailable" };
+}
+
+/** Creates the folder `name` in `parent` on a device. */
+export async function createFolder(
+  devices: DeviceFolderDevices,
+  deviceId: string,
+  parent: string,
+  name: string,
+): Promise<{ ok: true; path: string } | { ok: false; code: DeviceFolderCreateErrorCode }> {
+  const called = await call(devices, deviceId, "fs.mkdir", { parent, name });
+  if (!called.ok) {
+    if (called.code === "invalid_args") return { ok: false, code: "invalid_name" };
+    return {
+      ok: false,
+      code: createErrors.has(called.code)
+        ? (called.code as DeviceFolderCreateErrorCode)
+        : "unavailable",
+    };
+  }
+  const created = deviceFolderCreatedSchema.safeParse(called.value);
+  return created.success
+    ? { ok: true, path: created.data.path }
+    : { ok: false, code: "unavailable" };
+}
+
+/** The devices a chat can work in a folder of: those that let Rome list one, and
+ * those that would after an update. */
+export function devicesWithFolders(devices: DeviceFolderDevices): Promise<FolderDevice[]> {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      // The list first: reading it is how Rome learns what a new computer has.
+      const all = yield* devices.list();
+      const tools = yield* devices.tools();
+      const having = (some: typeof tools) =>
+        new Set(some.flatMap((tool) => tool.devices.map(({ device }) => device)));
+      const listing = having(tools.filter(({ name }) => name === "fs.list"));
+      // One with no tool on may only be switched off, which no update changes.
+      const on = having(tools);
+      return all.flatMap(({ id, name, platform, needsUpdate }): FolderDevice[] => {
+        const device = { id, name, platform: platform ?? null };
+        if (listing.has(id)) return [device];
+        return needsUpdate && on.has(id) ? [{ ...device, needsUpdate: true }] : [];
+      });
+    }),
+  );
 }
 
 export type ResolvedDeviceFolder =
@@ -45,18 +157,6 @@ export function homeRelativePath(path: string): string | undefined {
 }
 
 /**
- * The platforms rome-node runs on, which are the only devices with `fs.list`.
- * Cloud's list carries no actions, and every rome-node since before `fs.list`
- * reports one of these. A phone reports `ios` and has no folders to offer.
- */
-const FOLDER_PLATFORMS = new Set(["macos", "windows", "linux"]);
-
-/** Whether a device from Cloud's list can offer folders to work in. */
-export function offersFolders(device: DeviceList["devices"][number]): boolean {
-  return device.platform !== null && FOLDER_PLATFORMS.has(device.platform);
-}
-
-/**
  * Checks that `path` is a folder Rome can use on device `deviceId`: the
  * device is online, lets Rome run actions (a device with remote execution
  * turned off refuses the listing), and lists the folder. Answers the real path
@@ -68,14 +168,16 @@ export async function resolveDeviceFolder(
   deviceId: string,
   path: string,
 ): Promise<ResolvedDeviceFolder> {
-  // The listing is the only request to the device; the name and platform
-  // come from Cloud's list, which probes nothing.
-  const [listing, list] = await Promise.all([
-    devices.listFiles(deviceId, homeRelativePath(path)),
-    devices.listDevices(),
-  ]);
+  const find = () =>
+    Effect.runPromise(devices.list()).then(
+      (all) => all.find(({ id }) => id === deviceId),
+      () => undefined,
+    );
+  const first = find();
+  const listing = await listFolder(devices, deviceId, homeRelativePath(path));
   if (!listing.ok) return listing;
-  const device = list?.devices.find((item) => item.id === deviceId);
+  // The listing may have been what started Rome Node, which the list does not.
+  const device = (await first) ?? (await find());
   return {
     ok: true,
     folder: {
@@ -94,7 +196,7 @@ export function deviceFolderErrorReason(code: string): string {
     case "offline":
       return "the device is offline";
     case "upgrade_required":
-      return "rome-node on the device is too old to list folders";
+      return "the Rome program on the device is too old to list folders";
     case "not_found":
       return "the folder does not exist on the device";
     case "not_a_directory":
@@ -110,26 +212,24 @@ export function deviceFolderErrorReason(code: string): string {
 export const DEVICE_FOLDER_RULES_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
 
 /**
- * The program that prints `file`, one of {@link DEVICE_FOLDER_RULES_FILES},
- * in the working folder on `platform`. The whole file: rome-node cuts no exec
- * output, and one whose reply would pass its 32 MiB frame fails with
- * `output_too_large`, which leaves the chat with no rules file.
+ * The programs that print `file`, in the order tried: which one a device has is
+ * known only by starting it. The whole file: rome-node cuts no exec output, and
+ * one whose reply would pass its 32 MiB frame fails with `output_too_large`,
+ * which leaves the chat with no rules file.
  */
-function readCommand(platform: string | null, file: (typeof DEVICE_FOLDER_RULES_FILES)[number]) {
-  return platform === "windows" || platform === "win32"
-    ? { command: "cmd.exe", args: ["/d", "/c", "type", file] }
-    : { command: "cat", args: ["--", file] };
-}
+const printing = (file: string) => [
+  { command: "cat", args: ["--", file] },
+  { command: "cmd.exe", args: ["/d", "/c", "type", file] },
+];
 
 /**
- * Reads the whole root rules file of `folder`, AGENTS.md else CLAUDE.md,
- * once, with one `exec` on the device.
+ * Reads the whole root rules file of `folder`, AGENTS.md else CLAUDE.md, once.
  * `listing` is the folder's listing when it is at hand: a file it does not
  * show is not asked for. Null when the folder has neither file or the device
  * cannot read it; a folder without rules is still a folder to work in.
  */
 export async function readDeviceFolderRules(
-  reader: DeviceFolderReader,
+  devices: DeviceFolderDevices,
   folder: DeviceFolder,
   listing?: DeviceFilesResponse,
 ): Promise<DeviceFolderRules | null> {
@@ -140,20 +240,19 @@ export async function readDeviceFolderRules(
       (entry) => entry.name === name && (entry.type === "file" || entry.type === "symlink"),
     );
   for (const file of DEVICE_FOLDER_RULES_FILES.filter(listed)) {
-    const ran = await reader.runAction(folder.deviceId, "exec", {
-      ...readCommand(folder.platform, file),
-      cwd: folder.path,
-    });
-    if (!ran.ok) {
-      // A device that is gone or refuses to run anything answers the same for
-      // the next file.
-      if (ran.code !== "exec_failed") return null;
-      continue;
+    for (const program of printing(file)) {
+      const ran = await call(devices, folder.deviceId, "exec", { ...program, cwd: folder.path });
+      if (!ran.ok) {
+        if (ran.code === "exec_failed") continue;
+        // A device that is gone or refuses to run anything answers the same for
+        // the next file.
+        return null;
+      }
+      const result = ran.value as { exitCode?: unknown; stdout?: unknown } | undefined;
+      if (result?.exitCode === 0 && typeof result.stdout === "string" && result.stdout.trim())
+        return { file, text: result.stdout };
+      break;
     }
-    const result = ran.result as { exitCode?: unknown; stdout?: unknown } | null;
-    if (result?.exitCode !== 0 || typeof result.stdout !== "string") continue;
-    if (!result.stdout.trim()) continue;
-    return { file, text: result.stdout };
   }
   return null;
 }

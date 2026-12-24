@@ -3,6 +3,7 @@
 
 import type { Effect } from "effect";
 import { z } from "zod";
+import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
 import type { ConnectionDescriptor, GrantName, ProfileDisplay, ProfileRecord } from "../types.js";
@@ -21,7 +22,13 @@ export interface OAuthKind {
   oldCalls?: ConnectionDescriptor["oldCalls"];
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
   /** The service its accounts' tools are of. */
-  adapter(access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">): ServiceAdapter;
+  adapter(
+    access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
+    /** For a service that posts its events to Rome. */
+    posted: PostedEvents,
+    /** Rome Cloud's gateway for the provider, where it has one. */
+    gatewayUrl?: string,
+  ): ServiceAdapter;
   /** Where it is reached (`ConnectionDescriptor.address`). */
   address: NonNullable<ConnectionDescriptor["address"]>;
 }

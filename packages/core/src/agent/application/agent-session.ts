@@ -23,6 +23,7 @@ import {
   endedTurn,
   type AgentTurnFailedBeforeStart,
   type TurnLifecycle,
+  type TurnOrigin,
 } from "../domain/turn-lifecycle.js";
 import type { TurnMiddleware } from "../domain/turn-middleware.js";
 import { shapedResult, type AnswerShape, type ReadAnswerShape } from "../domain/answer-shape.js";
@@ -2411,6 +2412,11 @@ interface ImplArgs {
   deviceRulesOwed?: boolean;
 }
 
+const originOf = (sink: Pick<TurnSink, "actor" | "tier">): TurnOrigin => ({
+  ...(sink.actor ? { actor: sink.actor } : {}),
+  tier: sink.tier,
+});
+
 interface TurnSink {
   turnId: string;
   /** The turn's prompt carries the `<continuation>` notice, which stays due
@@ -3902,22 +3908,25 @@ class AgentSessionImpl implements AgentSession {
     const startedAt = new Date(startedAtMs).toISOString();
     sink.lifecycleStartedAtMs = startedAtMs;
     sink.lifecycleStartedAt = startedAt;
-    this.deps.turnLifecycle.started({
-      type: "agent-turn-started",
-      version: 1,
-      turn: createAgentTurnRef({
-        sessionId: this.sessionId,
-        turnId: sink.turnId,
-        agentName: this.key.agentName,
-        channelThreadKey: this.key.channelThreadKey,
-        threadContext: sink.threadContext ?? this.threadContext,
-        parent: sink.lifecycleParent,
-      }),
-      timing: { startedAt },
-      input: {
-        promptLength: input.prompt.length,
+    this.deps.turnLifecycle.started(
+      {
+        type: "agent-turn-started",
+        version: 1,
+        turn: createAgentTurnRef({
+          sessionId: this.sessionId,
+          turnId: sink.turnId,
+          agentName: this.key.agentName,
+          channelThreadKey: this.key.channelThreadKey,
+          threadContext: sink.threadContext ?? this.threadContext,
+          parent: sink.lifecycleParent,
+        }),
+        timing: { startedAt },
+        input: {
+          promptLength: input.prompt.length,
+        },
       },
-    });
+      originOf(sink),
+    );
   }
 
   private dispatchTurnFinished(sink: TurnSink, terminal?: StreamAgentEvent): void {
@@ -3954,31 +3963,34 @@ class AgentSessionImpl implements AgentSession {
       stoppedByRome: sink.lifecycleInterrupted,
     };
 
-    this.deps.turnLifecycle.ended({
-      type: "agent-turn-finished",
-      version: 1,
-      turn: createAgentTurnRef({
-        sessionId: this.sessionId,
-        turnId: sink.turnId,
-        agentName: this.key.agentName,
-        channelThreadKey: this.key.channelThreadKey,
-        threadContext: sink.threadContext ?? this.threadContext,
-        parent: sink.lifecycleParent,
-      }),
-      timing: buildRequiredTiming({
-        startedAt,
-        finishedAt,
-        durationMs,
-      }),
-      ...endedTurn(ending, this.modelSession.providerId),
-      metrics: {
-        toolCallCount: this.currentTurnToolCallCount,
-        skillWritten: this.currentTurnSkillWritten,
+    this.deps.turnLifecycle.ended(
+      {
+        type: "agent-turn-finished",
+        version: 1,
+        turn: createAgentTurnRef({
+          sessionId: this.sessionId,
+          turnId: sink.turnId,
+          agentName: this.key.agentName,
+          channelThreadKey: this.key.channelThreadKey,
+          threadContext: sink.threadContext ?? this.threadContext,
+          parent: sink.lifecycleParent,
+        }),
+        timing: buildRequiredTiming({
+          startedAt,
+          finishedAt,
+          durationMs,
+        }),
+        ...endedTurn(ending, this.modelSession.providerId),
+        metrics: {
+          toolCallCount: this.currentTurnToolCallCount,
+          skillWritten: this.currentTurnSkillWritten,
+        },
+        // A `now` input stopped it, not its owner: the next turn carries its work.
+        ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
+        ...(sink.contextCompactions ? { contextCompactions: sink.contextCompactions } : {}),
       },
-      // A `now` input stopped it, not its owner: the next turn carries its work.
-      ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
-      ...(sink.contextCompactions ? { contextCompactions: sink.contextCompactions } : {}),
-    });
+      originOf(sink),
+    );
   }
 
   /**
@@ -4801,6 +4813,7 @@ class AgentSessionImpl implements AgentSession {
         sessionId: this.sessionId,
         agentName: this.key.agentName,
         continuityKey: this.key.channelThreadKey,
+        origin: originOf(sink),
         input: mwInput,
         emit: (event) => {
           if (sink.done) return;

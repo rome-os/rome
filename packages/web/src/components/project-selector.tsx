@@ -79,7 +79,7 @@ interface ProjectSelectorProps {
    * the lock over while it is open.
    */
   modal?: boolean;
-  /** Cloud's devices, or null when Rome could not read them. Empty keeps one level. */
+  /** The devices with folders, or null when Rome could not read them. Empty keeps one level. */
   devices?: PickerDevice[] | null;
   /** The draft's device folder. It excludes a project: the draft holds one or the other. */
   deviceFolder?: DraftDeviceFolder | null;
@@ -804,8 +804,8 @@ function LocationList({
             </CommandItem>
           ) : null}
           {visibleDevices.map((device) => {
-            // Known only after the device was opened: the list probes nothing.
-            const reason = deviceErrorById[device.id];
+            // Any other reason is known only once the device was opened.
+            const reason = device.needsUpdate ? "upgrade_required" : deviceErrorById[device.id];
             const selected = deviceFolder?.deviceId === device.id;
             return (
               <CommandItem
@@ -830,7 +830,7 @@ function LocationList({
                   ) : null}
                 </span>
                 {reason ? (
-                  <span className="shrink-0 text-aux text-subtle-foreground">
+                  <span className="shrink-0 text-aux text-muted-foreground">
                     {t(`project.devices.reasons.${reason}`)}
                   </span>
                 ) : (

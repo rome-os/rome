@@ -117,50 +117,6 @@ describe("the triage agent", () => {
   });
 });
 
-describe("the Concierge's rules for what cannot be followed", () => {
-  const section = () => {
-    const prompt = concierge.systemPromptPrefix;
-    const rule =
-      prompt
-        .split("\n")
-        .find((line) =>
-          line.startsWith("- When asked to follow something the list cannot follow:"),
-        ) ?? "";
-    expect(rule).not.toBe("");
-    return rule;
-  };
-
-  it("says the limit first, telling apart not connected, connected but not followable, and unsupported", () => {
-    const rules = section();
-    expect(rules).toContain("first say in one bubble that it cannot, and why");
-    expect(rules).toContain("not connected: name it and call `connect_service`");
-    expect(rules).toContain(
-      "connected but nothing to follow: say whether you can still act through it",
-    );
-    expect(rules).toContain("or not supported");
-  });
-
-  it("offers at most two ways, and asks for details only after one is picked", () => {
-    const rules = section();
-    expect(rules).toContain("offer at most two concrete ways");
-    expect(rules).toContain("ask details only after they pick");
-  });
-
-  it("prefers Rome's own means, and asks before a change to many outside items", () => {
-    const rules = section();
-    expect(rules).toContain(
-      "preferring Rome's own (a `defer` check, a scheduled task) over changing the outside service",
-    );
-    expect(rules).toContain("say how many and which, and wait for their yes");
-    // A generic routine never posts into a Concierge chat.
-    expect(concierge.systemPromptPrefix).toContain(
-      "Never set up a generic routine that posts into this chat",
-    );
-    // Service-neutral: a calendar appears only as an example.
-    expect(rules.match(/calendar/gi)?.length ?? 0).toBeLessThanOrEqual(1);
-  });
-});
-
 describe("the triage prompt", () => {
   it("uses kind names for event shape and relationship fields for whom it concerns", () => {
     expect(agent.systemPromptPrefix).toContain(

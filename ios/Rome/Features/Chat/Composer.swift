@@ -17,6 +17,9 @@ struct Composer: View {
     @Binding var focused: Bool
     /// Photos and videos to send with the message; nil leaves out the +.
     var attachments: ComposerAttachments? = nil
+    /// The chat's model, which the open field names and changes; nil where it
+    /// picks none: a task chat, and a new chat before its first message.
+    var model: ChatModel? = nil
     /// The instance's voice input; nil (demo data, previews) shows no control.
     var voiceInput: VoiceInputService? = nil
     /// The chat this field writes in, so voice input stopped by leaving it
@@ -49,6 +52,16 @@ struct Composer: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
+    /// `ComposerModelPanel` is open over the field.
+    @State private var choosingModel = false
+    @State private var place = ComposerPlace()
+    /// Under the screen's top edge and over the field, for `ComposerModelPanel`.
+    private var roomAbove: CGFloat {
+        let top = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
+        return place.top - top - 16
+    }
+    /// Only the open field shows the model: a resting one stays plain.
+    private var showsModel: Bool { model != nil && usesRows && !voice.active && !callHere }
     @State private var multiline = false
     @State private var composerWidth: CGFloat = 300
     @State private var editorHeight: CGFloat?
@@ -173,6 +186,31 @@ struct Composer: View {
             field
         }
         .animation(shapeAnimation, value: callHere)
+        .overlay(alignment: .topTrailing) {
+            ZStack(alignment: .bottomTrailing) {
+                if choosingModel, let model {
+                    let room = roomAbove
+                    let shortest = ComposerModelPanel.shortest
+                    // A tap anywhere else closes it, and does nothing more.
+                    Color.clear.contentShape(Rectangle())
+                        .frame(width: 3000, height: 3000)
+                        .offset(x: 1500, y: 1500)
+                        .onTapGesture { choosingModel = false }
+                        .accessibilityHidden(true)
+                    ComposerModelPanel(model: model, maxHeight: min(ComposerModelPanel.tallest, max(room, shortest))) { choosingModel = false }
+                        // Over a long draft with no room above it, it covers some of that.
+                        .offset(y: max(0, shortest - room))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.3, anchor: .init(x: 0.7, y: 1.1)).combined(with: .opacity))
+                }
+            }
+            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.26, extraBounce: 0.08), value: choosingModel)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { place.top = $0 }
+        .onChange(of: showsModel) { _, shows in if !shows { choosingModel = false } }
+        .onChange(of: text) { choosingModel = false }
+        .onChange(of: onScreen) { choosingModel = false }
+        .sensoryFeedback(.selection, trigger: model?.store.pickingModel) { _, picking in picking != nil }
     }
 
     /// The field itself: the notices, the photos, the text and its controls.
@@ -285,8 +323,20 @@ struct Composer: View {
                     .clipped()
                     .allowsHitTesting(showsExpansion)
                     .accessibilityHidden(!showsExpansion)
+                    if showsModel, let model {
+                        ComposerModelButton(model: model, open: $choosingModel)
+                            .frame(height: 36)
+                            .transition(.opacity)
+                    }
                     HStack(spacing: 8) { controls }
                 }
+                // Clear of the +.
+                .padding(.leading, 51)
+                // The name put in as the field opens moves with the field:
+                // alone it would hang under its edge until that settles. As
+                // wide as the field, or the name would slide in from the side.
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .geometryGroup()
                 .padding(.trailing, 7)
                 .padding(.bottom, usesRows ? 7 : controlPadding)
             }
@@ -900,4 +950,11 @@ struct CameraPicker: UIViewControllerRepresentable {
             parent.dismiss()
         }
     }
+}
+
+/// Where the composer's top edge is on the screen. Not observed: it moves with
+/// each frame of the keyboard, and only an opening list reads it.
+@MainActor
+private final class ComposerPlace {
+    var top: CGFloat = 0
 }

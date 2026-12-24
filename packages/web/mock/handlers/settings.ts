@@ -4,6 +4,8 @@ import type {
   DeviceFolderCreated,
   DeviceList,
   DevicesStatus,
+  FolderDevice,
+  LastDevices,
 } from "@rome/api-types/devices";
 import { validateCustomAnthropicEnv } from "@rome/api-types/anthropic-compatible-env";
 import {
@@ -552,11 +554,11 @@ function macFiles(path: string | null, includeHidden: boolean): DeviceFilesRespo
 }
 
 /** Same devices as `/api/devices` below, without status: the picker probes none. */
-export const pickerDevices: DeviceList["devices"] = [
+export const pickerDevices: FolderDevice[] = [
   { id: "mac", name: "MacBook Pro", platform: "macos" },
   { id: "linux", name: "Development workstation", platform: "linux" },
   { id: "windows", name: "Windows PC", platform: "windows" },
-  { id: "build", name: "Build server", platform: "linux" },
+  { id: "build", name: "Build server", platform: "linux", needsUpdate: true },
   { id: "iphone-a", name: "iPhone 18", platform: "ios" },
   { id: "iphone-b", name: "iPhone 18", platform: "ios" },
 ];
@@ -570,14 +572,15 @@ const statusDevices: DevicesStatus["devices"] = [
     name: "Windows PC",
     platform: "windows",
     status: "not_connected",
-    lastUsedAt: fromNow(-2 * HOUR),
+    lastSeenAt: fromNow(-2 * HOUR),
   },
   {
     id: "build",
     name: "Build server",
     platform: "linux",
     status: "not_connected",
-    lastUsedAt: fromNow(-12 * DAY),
+    lastSeenAt: fromNow(-12 * DAY),
+    needsUpdate: true,
   },
   // Two phones with one name, told apart by when each was last active.
   {
@@ -585,14 +588,14 @@ const statusDevices: DevicesStatus["devices"] = [
     name: "iPhone 18",
     platform: "ios",
     status: "not_connected",
-    lastUsedAt: fromNow(-25 * MINUTE),
+    lastSeenAt: fromNow(-25 * MINUTE),
   },
   {
     id: "iphone-b",
     name: "iPhone 18",
     platform: "ios",
     status: "not_connected",
-    lastUsedAt: fromNow(-3 * DAY),
+    lastSeenAt: fromNow(-3 * DAY),
   },
 ];
 
@@ -639,10 +642,12 @@ export const settingsHandlers = [
     return HttpResponse.json({ path } satisfies DeviceFolderCreated, { status: 201 });
   }),
   http.post("/api/devices/start", () => new HttpResponse(null, { status: 204 })),
+  http.get("/api/devices/last", () =>
+    HttpResponse.json({ devices: statusDevices } satisfies LastDevices),
+  ),
   http.get("/api/devices", () =>
     HttpResponse.json({
       connection: "online",
-      checkedAt: new Date().toISOString(),
       devices: statusDevices,
     } satisfies DevicesStatus),
   ),

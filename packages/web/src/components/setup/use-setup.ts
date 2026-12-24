@@ -45,9 +45,9 @@ export interface SetupRunner {
   state: SetupState | null;
   busy: boolean;
   error: string | null;
-  /** `address` names the service `startAt` adds, or the new address of the one
-   *  it reconnects. */
-  start: (force?: boolean, address?: string) => void;
+  /** `to` is the service `startAt` adds, or the new address of the one it
+   *  reconnects. */
+  start: (force?: boolean, to?: { address: string; name?: string }) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;
   /** Drop all local setup state (cid, state, busy, error). The card calls this
@@ -114,14 +114,14 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   }, [activeCid, cid]);
 
   const start = useCallback(
-    (force = false, address?: string) => {
+    (force = false, to?: { address: string; name?: string }) => {
       setBusy(true);
       setError(null);
       generationRef.current += 1;
       const generation = generationRef.current;
       void (async () => {
         const result = startAt
-          ? await startSetupAt(startAt, { force, chatId, address })
+          ? await startSetupAt(startAt, { force, chatId, ...to })
           : await startSetup(idOrKind, grant, { force });
         const dropped = generation !== generationRef.current;
         if (unmountedRef.current || dropped) {

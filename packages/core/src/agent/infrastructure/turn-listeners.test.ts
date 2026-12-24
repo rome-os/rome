@@ -33,7 +33,7 @@ describe("TurnListeners", () => {
     });
     listeners.listen({ ended: () => heard.push("third") });
 
-    listeners.ended(ended("turn-1"));
+    listeners.ended(ended("turn-1"), { tier: "team" });
 
     expect(heard).toEqual(["first", "third", "apps ended"]);
   });

@@ -61,7 +61,7 @@ export async function notifyRecipient(
 
 /**
  * Whether work with `context` may reach what belongs to the guardian as a
- * person, such as their personal data and their devices (product rule:
+ * person, such as their personal data (product rule:
  * docs/product/access/between-concepts.md, requirement 5). The guardian's own
  * work may; a member, a session that names no one, and every other actor may
  * not. Work with no actor is either work no person started or a turn that

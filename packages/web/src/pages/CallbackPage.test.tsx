@@ -160,7 +160,7 @@ describe("CallbackPage return-leg routing", () => {
     const iss = "https://auth.example.com/tenant?a=1";
     renderCallback(`?code=c%2B1&state=s-direct&iss=${encodeURIComponent(iss)}`);
 
-    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(await screen.findByText("Signed in")).toBeTruthy();
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/api/setups/return"));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ state: "s-direct", code: "c+1", iss });
   });
@@ -194,7 +194,7 @@ describe("CallbackPage return-leg routing", () => {
     renderCallbackAndTrackLanding("?handoff=h-gh&state=s-gh-live");
 
     // Every connect opens this page in a tab of its own: no second Settings.
-    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(await screen.findByText("Signed in")).toBeTruthy();
     expect(screen.queryByTestId("landed-on")).toBeNull();
     // The tab that started the connect hears how it ended.
     expect(toast).not.toHaveBeenCalled();
@@ -331,7 +331,7 @@ describe("CallbackPage identity routing", () => {
     // redeem or the grant can still fail — so this page must not claim the
     // connection exists. It cannot wait for `done` either: `/api/setups/:cid`
     // stays private, so an anonymous browser has nothing to poll.
-    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(await screen.findByText("Signed in")).toBeTruthy();
     expect(screen.queryByText(/Connected/)).toBeNull();
     // Nowhere to send it — the page has to be the ending.
     expect(screen.queryByTestId("landed-on")).toBeNull();
@@ -359,7 +359,7 @@ describe("CallbackPage identity routing", () => {
     rs.stubGlobal("location", { ...window.location, replace });
     renderCallbackAndTrackLanding("?handoff=h-same&state=s-same");
 
-    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(await screen.findByText("Signed in")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
   });
 
@@ -374,18 +374,8 @@ describe("CallbackPage identity routing", () => {
     rs.stubGlobal("location", { ...window.location, replace });
     renderCallbackAndTrackLanding("?handoff=h-here&state=s-here");
 
-    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(await screen.findByText("Signed in")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
-  });
-
-  it("treats a visitor as a dashboard session too", async () => {
-    // The check reads `!== "anonymous"` rather than enumerating the kinds that
-    // count: a visitor is as much a browser session as a guardian.
-    stubFetch({ setupReturn: failedGithubSetup, identity: identity("visitor") });
-    renderCallbackAndTrackLanding("?handoff=h-vis&state=s-vis");
-
-    expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.getByText("Return to login")).toBeTruthy();
   });
 
   const failedGithubSetup = () =>
@@ -400,26 +390,19 @@ describe("CallbackPage identity routing", () => {
       { status: 200 },
     );
 
-  it("tells a sessionless browser the CONNECTION failed, with no login link", async () => {
-    stubFetch({ setupReturn: failedGithubSetup, identity: identity("anonymous") });
-    renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-ext");
+  it.each([
+    "anonymous",
+    "guardian",
+  ])("tells a browser of %s the CONNECTION failed, with no login link", async (kind) => {
+    stubFetch({ setupReturn: failedGithubSetup, identity: identity(kind) });
+    renderCallbackAndTrackLanding(`?handoff=h-denied&state=s-denied-${kind}`);
 
-    // The generic error view offers "Return to login" — the wrong instruction
-    // for someone who was connecting an account, in a browser that has no
-    // session to return to.
+    // The generic error view offers "Return to login", the wrong instruction for
+    // someone who was connecting an account.
     expect(await screen.findByText("Connection failed")).toBeTruthy();
     expect(screen.getByText(/Authorization was declined/i)).toBeTruthy();
     expect(screen.queryByText("Return to login")).toBeNull();
     expect(screen.queryByTestId("landed-on")).toBeNull();
-  });
-
-  it("keeps the existing error view for a browser that does have a session", async () => {
-    stubFetch({ setupReturn: failedGithubSetup, identity: identity("guardian") });
-    renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-web");
-
-    expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.getByText("Return to login")).toBeTruthy();
-    expect(screen.queryByText("Connection failed")).toBeNull();
   });
 
   it("never probes identity on the sign-in leg", async () => {
@@ -536,7 +519,7 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
     stubGithubAppConnect([2]);
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-some");
 
-    expect(await screen.findByText("Authorization received", {}, { timeout: 3000 })).toBeTruthy();
+    expect(await screen.findByText("Signed in", {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.queryByTestId("landed-on")).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });
@@ -547,7 +530,7 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
     stubGithubAppConnect(["fail"]);
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-fail");
 
-    expect(await screen.findByText("Authorization received", {}, { timeout: 3000 })).toBeTruthy();
+    expect(await screen.findByText("Signed in", {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.queryByTestId("landed-on")).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });

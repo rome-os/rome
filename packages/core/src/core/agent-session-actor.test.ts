@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type TurnOrigin,
   createSessions,
   createModelResolver,
   romeSessionTracing,
@@ -36,6 +37,9 @@ function gate() {
   });
   return { promise, resolve };
 }
+
+/** Who started each turn, as its listeners were told. */
+const origins: TurnOrigin[] = [];
 
 async function withRunningSession(
   run: (value: {
@@ -125,7 +129,11 @@ async function withRunningSession(
       }),
       networkMcpServers: () => ({}),
       skillCatalog: { list: () => [], find: () => undefined },
-      turnLifecycle: { started: noop, ended: noop, couldNotStart: noop } as never,
+      turnLifecycle: {
+        started: (_event, origin) => origins.push(origin),
+        ended: noop,
+        couldNotStart: noop,
+      },
       readAnswerShape: () => {
         throw new Error("unexpected output schema");
       },
@@ -180,6 +188,14 @@ async function withRunningSession(
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+it("tells the listeners of a turn who started it", async () => {
+  origins.length = 0;
+  await withRunningSession(async ({ facts }) => {
+    expect(origins).toEqual([{ actor: facts.actor(), tier: "team" }]);
+    expect(facts.actor()?.kind).toBe("visitor");
+  });
+});
 
 for (const reason of ["user-stop", "superseded"] as const) {
   it(`keeps visitor identity and revokes handoff liveness before ${reason} acknowledgement`, async () => {

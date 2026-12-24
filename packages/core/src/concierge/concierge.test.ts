@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { folderAt, folderDevices, OFFLINE } from "../test/folder-devices.js";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
 import { and, eq } from "drizzle-orm";
 import { threadIdOf } from "../apps/repositories/approvals.js";
@@ -587,7 +588,8 @@ function setup(
       service,
       {
         listen: (listener: TurnLifecycleListener) => {
-          if (listener.ended) listeners.push(listener.ended);
+          const { ended } = listener;
+          if (ended) listeners.push((event) => ended(event, { tier: "rome" }));
           if (listener.couldNotStart) failedBeforeStartListeners.push(listener.couldNotStart);
           return () => {};
         },
@@ -4575,18 +4577,9 @@ describe("Concierge tools", () => {
   });
 
   describe("working folders", () => {
-    const mac = { id: "mac-1", name: "MacBook", platform: "macos" };
-    const listing = (path: string) => ({
-      ok: true as const,
-      folder: { path, parent: null, entries: [], truncated: false },
-    });
-
     it("topic_update sets the chat's working folders, and its next turn lists them", async () => {
       const s = setup();
-      s.service.deps.devices = {
-        listFiles: rs.fn(async () => listing("/Users/ray/code/rome")),
-        listDevices: async () => ({ devices: [mac] }),
-      };
+      s.service.deps.devices = folderDevices(() => folderAt("/Users/ray/code/rome"));
       s.turnIn(TOPIC_CHAT);
       const result = await s.tool("topic_update", {
         addWorkingFolders: [
@@ -4777,16 +4770,13 @@ describe("Concierge tools", () => {
       expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([site]);
       expect(s.sessions.get(TOPIC_CHAT)?.name).toBe("Rome work");
       // Another chat's list changes while this one adds: both changes stay.
-      s.service.deps.devices = {
-        listFiles: async () => {
-          s.sessions.set(TOPIC_CHAT, {
-            ...s.sessions.get(TOPIC_CHAT),
-            workingFolders: [site, { kind: "project", path: "default" }],
-          });
-          return listing("/Users/ray/code/other");
-        },
-        listDevices: async () => ({ devices: [mac] }),
-      };
+      s.service.deps.devices = folderDevices(() => {
+        s.sessions.set(TOPIC_CHAT, {
+          ...s.sessions.get(TOPIC_CHAT),
+          workingFolders: [site, { kind: "project", path: "default" }],
+        });
+        return folderAt("/Users/ray/code/other");
+      });
       const added = await s.tool("topic_update", {
         addWorkingFolders: [{ kind: "device", deviceId: "mac-1", path: "~/code/other" }],
       });
@@ -4803,10 +4793,7 @@ describe("Concierge tools", () => {
       expect(missing.isError).toBe(true);
       expect(missing.content[0].text).toContain("Not in the list");
       // A device that is offline is refused with the reason.
-      s.service.deps.devices = {
-        listFiles: async () => ({ ok: false as const, code: "offline" as const }),
-        listDevices: async () => ({ devices: [mac] }),
-      };
+      s.service.deps.devices = folderDevices(() => OFFLINE);
       const offline = await s.tool("topic_update", {
         addWorkingFolders: [{ kind: "device", deviceId: "mac-1", path: "/tmp/x" }],
       });
@@ -4817,8 +4804,8 @@ describe("Concierge tools", () => {
 
     it("keeps a device folder already listed while its device is offline when the dialog saves", async () => {
       const s = setup();
-      const listFiles = rs.fn(async () => ({ ok: false as const, code: "offline" as const }));
-      s.service.deps.devices = { listFiles, listDevices: async () => ({ devices: [mac] }) };
+      const devices = folderDevices(() => OFFLINE);
+      s.service.deps.devices = devices;
       const kept = {
         kind: "device",
         deviceId: "mac-1",
@@ -4834,7 +4821,7 @@ describe("Concierge tools", () => {
         ],
         expectedWorkingFolders: [kept],
       });
-      expect(listFiles).not.toHaveBeenCalled();
+      expect(devices.callTool).not.toHaveBeenCalled();
       expect(s.sessions.get(TOPIC_CHAT)?.workingFolders).toEqual([
         { kind: "project", path: "rome-oss" },
         kept,
@@ -4866,20 +4853,14 @@ describe("Concierge tools", () => {
       const s = setup();
       const site = { kind: "project", path: "rome-oss" };
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), workingFolders: [site] });
-      s.service.deps.devices = {
+      s.service.deps.devices = folderDevices(() => {
         // topic_update adds a folder while the device answers.
-        listFiles: async () => {
-          s.sessions.set(TOPIC_CHAT, {
-            ...s.sessions.get(TOPIC_CHAT),
-            workingFolders: [site, { kind: "project", path: "default" }],
-          });
-          return {
-            ok: true as const,
-            folder: { path: "/code/x", parent: null, entries: [], truncated: false },
-          };
-        },
-        listDevices: async () => ({ devices: [mac] }),
-      };
+        s.sessions.set(TOPIC_CHAT, {
+          ...s.sessions.get(TOPIC_CHAT),
+          workingFolders: [site, { kind: "project", path: "default" }],
+        });
+        return folderAt("/code/x");
+      });
       await expect(
         s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
           name: "Renamed",
@@ -5022,12 +5003,7 @@ describe("Concierge tools", () => {
 
   it("starts no topic chat when a picked working folder is refused", async () => {
     const s = setup();
-    s.service.deps.devices = {
-      listFiles: async () => ({ ok: false as const, code: "offline" as const }),
-      listDevices: async () => ({
-        devices: [{ id: "mac-1", name: "MacBook", platform: "macos" }],
-      }),
-    };
+    s.service.deps.devices = folderDevices(() => OFFLINE);
     await expect(
       s.service.startTopicChat("guardian", undefined, [
         { kind: "device", deviceId: "mac-1", path: "/tmp/x" },
@@ -9189,12 +9165,12 @@ describe("Concierge first sign-in and connection notices", () => {
   it("makes the Concierge's main chat and sends the guardian's message into it", async () => {
     const s = setup({ startEvents: false });
 
-    const chatId = await s.service.startMainChat("Help me follow Gmail.");
+    const chatId = await s.service.startMainChat("Help me connect Gmail.");
 
     expect(chatId).toBe(CONCIERGE_CHAT);
     expect(s.settingsWrites).toEqual([]);
     expect(s.chats.sendAsGuardian).toHaveBeenCalledTimes(1);
-    expect(s.chats.sendAsGuardian).toHaveBeenCalledWith(CONCIERGE_CHAT, "Help me follow Gmail.");
+    expect(s.chats.sendAsGuardian).toHaveBeenCalledWith(CONCIERGE_CHAT, "Help me connect Gmail.");
     // The message is the guardian's own, so no system turn or input is made for it.
     expect(s.backendTurns).toEqual([]);
   });
@@ -9214,7 +9190,7 @@ describe("Concierge first sign-in and connection notices", () => {
       throw new Error("no model");
     });
 
-    expect(await s.service.startMainChat("Help me follow Gmail.")).toBe(CONCIERGE_CHAT);
+    expect(await s.service.startMainChat("Help me connect Gmail.")).toBe(CONCIERGE_CHAT);
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 

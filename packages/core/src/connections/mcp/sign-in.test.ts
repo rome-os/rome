@@ -78,12 +78,11 @@ const renewed = (credential: Credential) =>
   Effect.runPromise(Effect.result(renewAccess(server.address, credential)));
 
 describe("a server without a sign-in", () => {
-  it("connects at once, with its tools and its own name", async () => {
+  it("connects at once, with its tools", async () => {
     await start({});
     const who = person();
     expect(await signedIn(who)).toMatchObject({
       credential: { material: {}, expiresAt: "never" },
-      reportedName: "stand-in",
       tools: [{ name: "search", annotations: { readOnlyHint: true } }, { name: "write" }],
     });
     expect([...who.forms, ...who.pages]).toEqual([]);
@@ -92,13 +91,30 @@ describe("a server without a sign-in", () => {
   it("says so when the address is no MCP server, without the address", async () => {
     await start({});
     const why = await failureOf(person(), server.address.replace("/mcp", "/secret-key"));
-    expect(why).toBe(`${server.host} cannot be used as an MCP server: it answered HTTP 404`);
+    expect(why).toContain(`${server.host} answered, but Rome found no service to connect`);
+    expect(why).not.toContain("secret-key");
+  });
+
+  it("does not blame the address when the server refuses access or connecting", async () => {
+    await start({ signIn: "key" });
+    const said = { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Plan too small" } };
+    server.instead = ({ token }) => (token === "small" ? { status: 403, body: said } : undefined);
+    const who = person({ keys: ["small", "the-key"] });
+    await signedIn(who);
+    expect(JSON.stringify(who.forms)).toContain(
+      `${server.host} refused access. It answered \\"Plan too small\\". Check that your account or key may use it.`,
+    );
+    await start({});
+    server.instead = ({ id }) => ({ status: 200, body: { ...said, id } });
+    expect(await failureOf(person())).toBe(
+      `${server.host} did not let Rome connect. It answered "Plan too small".`,
+    );
   });
 
   it("says so when nothing answers", async () => {
     await start({});
     await server.close();
-    expect(await failureOf(person())).toContain("ECONNREFUSED");
+    expect(await failureOf(person())).toContain("could not reach");
     await start({});
   });
 });
@@ -107,8 +123,7 @@ describe("a server with a sign-in page", () => {
   it("registers Rome, sends the person there and signs in with the code", async () => {
     await start({ signIn: "page" });
     const who = person();
-    const { credential, tools, onPage } = await signedIn(who);
-    expect(onPage).toBe(true);
+    const { credential, tools } = await signedIn(who);
     const asked = new URL(who.pages[0]).searchParams;
     expect(asked.get("redirect_uri")).toBe(RETURN_TO);
     expect(asked.get("resource")).toBe(server.address);
@@ -222,11 +237,11 @@ describe("a server that works without a sign-in and offers one", () => {
 describe("a server with a key", () => {
   it("asks again until the server takes the key", async () => {
     await start({ signIn: "key" });
-    const who = person({ keys: ["wrong", ` ${server.key} `] });
+    const who = person({ keys: ["wrong", ` Bearer ${server.key} `] });
     const { credential, tools } = await signedIn(who);
     expect(who.forms.map(({ error }) => error)).toEqual([
       undefined,
-      `${server.host} refused this key`,
+      `${server.host} refused this key. Copy the whole key and paste it again.`,
     ]);
     expect(tools).toHaveLength(2);
     expect(server.requests.at(-1)?.token).toBe(server.key);

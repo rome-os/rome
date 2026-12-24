@@ -1,15 +1,18 @@
 import { Effect } from "effect";
 import { type Context, Hono } from "hono";
-import { CallerConfigurationError, DaemonVersionError } from "@rome-os/node-core/client";
 import {
   type DeviceFilesErrorCode,
   type DeviceFolderCreateErrorCode,
   type DeviceList,
   type DeviceManageErrorCode,
+  type DeviceServiceStartError,
+  type DevicesStatus,
+  type LastDevices,
   deviceFolderCreateSchema,
   deviceRenameSchema,
 } from "@rome/api-types/devices";
-import type { NoAnswer, NotRun } from "../../devices/devices.js";
+import type { Device, NoAnswer, NotRun } from "../../devices/devices.js";
+import { createFolder, listFolder } from "../../webchat/device-folder.js";
 import type { ApiDeps } from "../deps.js";
 
 const filesErrorStatus = {
@@ -32,6 +35,12 @@ function isFolderName(name: string): boolean {
   return name.trim() === name && name !== "." && name !== ".." && !/[\\/\0]/.test(name);
 }
 
+const startErrorStatus = {
+  not_configured: 409,
+  incompatible: 409,
+  start_failed: 503,
+} as const satisfies Record<DeviceServiceStartError, number>;
+
 const manageErrorStatus = {
   device_not_found: 404,
   invalid_device_name: 400,
@@ -51,11 +60,38 @@ async function answerChange(c: Context, change: Effect.Effect<void, NotRun | NoA
   return error ? c.json({ error }, manageErrorStatus[error]) : c.body(null, 204);
 }
 
-export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): Hono {
+const statusOf = ({ id, name, platform, online, lastSeenAt, problem, needsUpdate }: Device) => ({
+  id,
+  name,
+  platform: platform ?? null,
+  status:
+    online === undefined
+      ? ("unknown" as const)
+      : online
+        ? ("connected" as const)
+        : ("not_connected" as const),
+  lastSeenAt,
+  problem,
+  needsUpdate,
+});
+
+export function devicesRoutes(
+  deps: Pick<ApiDeps, "devices" | "describedDevices" | "romeNode">,
+): Hono {
   const app = new Hono();
   app.get("/devices", async (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json(await deps.nodeDevices.getStatus());
+    const [connection, devices] = await Promise.all([
+      deps.romeNode.state(),
+      deps.describedDevices.read(),
+    ]);
+    return c.json({ connection, devices: devices.map(statusOf) } satisfies DevicesStatus);
+  });
+  // What the page shows while the read above waits for the devices to answer.
+  app.get("/devices/last", (c) => {
+    c.header("Cache-Control", "no-store");
+    const devices = deps.describedDevices.last();
+    return c.json({ devices: devices.map(statusOf) } satisfies LastDevices);
   });
   // Names the device a routine runs on. While Rome Cloud is out of reach these
   // are the devices it listed last.
@@ -72,7 +108,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): H
   // a search matches one.
   app.get("/devices/:deviceId/files", async (c) => {
     c.header("Cache-Control", "no-store");
-    const result = await deps.nodeDevices.listFiles(
+    const result = await listFolder(
+      deps.devices,
       c.req.param("deviceId"),
       c.req.query("path") || undefined,
     );
@@ -90,7 +127,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): H
     const body = deviceFolderCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success || !isFolderName(body.data.name))
       return c.json({ error: "invalid_name" }, 400);
-    const result = await deps.nodeDevices.createFolder(
+    const result = await createFolder(
+      deps.devices,
       c.req.param("deviceId"),
       body.data.parent,
       body.data.name,
@@ -112,18 +150,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices">): H
   });
   app.post("/devices/start", async (c) => {
     c.header("Cache-Control", "no-store");
-    try {
-      await deps.nodeDevices.start();
-      return c.body(null, 204);
-    } catch (error) {
-      if (error instanceof CallerConfigurationError && error.code === "not_configured") {
-        return c.json({ error: "not_configured" }, 409);
-      }
-      if (error instanceof DaemonVersionError) {
-        return c.json({ error: "incompatible" }, 409);
-      }
-      return c.json({ error: "start_failed" }, 503);
-    }
+    const error = await deps.romeNode.start();
+    return error ? c.json({ error }, startErrorStatus[error]) : c.body(null, 204);
   });
   return app;
 }

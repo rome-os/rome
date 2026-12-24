@@ -1,6 +1,6 @@
-import { MAIL_TOPICS } from "../connections/mail-watch.js";
 import type { Handler, Subscription } from "../events/deliveries.js";
 import type { Events } from "../events/events.js";
+import { MAILBOXES } from "./new-mail.js";
 
 // Each provider reads from one connected account. A slow read on one topic
 // must not occupy a slot on another, and a failed message retries independently.
@@ -11,7 +11,7 @@ export class MailSubscriptions {
   private started = false;
 
   constructor(events: Events) {
-    this.subscriptions = Object.values(MAIL_TOPICS).map((topic) =>
+    this.subscriptions = MAILBOXES.map(({ topic }) =>
       events.subscribe(topic, `core:mail:${topic}`),
     );
   }

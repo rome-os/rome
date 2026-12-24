@@ -25,6 +25,7 @@ import { makeEmailDescriptor } from "../connections/kinds/email/descriptor.js";
 import { makeTelegramDescriptor } from "../connections/kinds/telegram/descriptor.js";
 import { makeTelegramUserDescriptor } from "../connections/kinds/telegram-user/descriptor.js";
 import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
+import type { PostedEvents } from "../connections/posted-events.js";
 import {
   makeSlackAppDescriptor,
   type SlackAppDescriptorDeps,
@@ -57,6 +58,10 @@ export interface BuiltinConnectionDeps {
   /** Rome's own Slack app: its Web API client, Rome Cloud, and how to drain a
    *  workspace's relay mailbox. Absent, the kind is not offered. */
   slackApp?: SlackAppDescriptorDeps;
+  /** The relay side of the services that post their events to Rome. */
+  postedEvents: PostedEvents;
+  /** Rome Cloud's gateways, which pass on what the providers announce. */
+  gatewayUrls: Partial<Record<OAuthProvider, string>>;
 }
 
 /**
@@ -118,41 +123,48 @@ export function registerBuiltinConnections(
   };
   for (const provider of OAUTH_PROVIDERS) {
     registry.register(
-      makeOAuthProviderDescriptor(provider, {
-        blockedBy: () => otherGithubConnected(provider),
-        beginRedirect: (opts) =>
-          createRomeCloudOAuthStartRedirect(deps.db, provider, {
-            ...opts,
-            reconnect: true,
-            intent: "connect",
-          }),
-        redeem: async (handoff, state) => {
-          const redeemed = await redeemRomeCloudOAuthHandoff(deps.db, handoff, state);
-          const credential = credentialFromBundle(redeemed.tokens);
-          if (!credential) {
-            throw new Error("OAuth redemption produced no usable credential for the grant ledger.");
-          }
-          const profile = grantProfileFromBundle(
-            redeemed.provider,
-            redeemed.tokens,
-            redeemed.profile ?? {},
-          );
-          // Omit an empty profile so the grant records no `{}` identity outcome
-          // (parity with the redeem route's sparse-profile handling).
-          return { credential, profile: Object.keys(profile).length > 0 ? profile : undefined };
-        },
-        refresh: ROME_CLOUD_REFRESHABLE_PROVIDERS.has(provider)
-          ? async (refreshToken) => {
-              const credential = credentialFromBundle(
-                await refreshRomeCloudOAuthGrant(provider, refreshToken),
+      makeOAuthProviderDescriptor(
+        provider,
+        {
+          blockedBy: () => otherGithubConnected(provider),
+          beginRedirect: (opts) =>
+            createRomeCloudOAuthStartRedirect(deps.db, provider, {
+              ...opts,
+              reconnect: true,
+              intent: "connect",
+            }),
+          redeem: async (handoff, state) => {
+            const redeemed = await redeemRomeCloudOAuthHandoff(deps.db, handoff, state);
+            const credential = credentialFromBundle(redeemed.tokens);
+            if (!credential) {
+              throw new Error(
+                "OAuth redemption produced no usable credential for the grant ledger.",
               );
-              if (!credential) {
-                throw new Error("OAuth refresh produced no usable credential.");
-              }
-              return credential;
             }
-          : undefined,
-      }),
+            const profile = grantProfileFromBundle(
+              redeemed.provider,
+              redeemed.tokens,
+              redeemed.profile ?? {},
+            );
+            // Omit an empty profile so the grant records no `{}` identity outcome
+            // (parity with the redeem route's sparse-profile handling).
+            return { credential, profile: Object.keys(profile).length > 0 ? profile : undefined };
+          },
+          refresh: ROME_CLOUD_REFRESHABLE_PROVIDERS.has(provider)
+            ? async (refreshToken) => {
+                const credential = credentialFromBundle(
+                  await refreshRomeCloudOAuthGrant(provider, refreshToken),
+                );
+                if (!credential) {
+                  throw new Error("OAuth refresh produced no usable credential.");
+                }
+                return credential;
+              }
+            : undefined,
+        },
+        deps.postedEvents,
+        deps.gatewayUrls[provider],
+      ),
     );
   }
 }

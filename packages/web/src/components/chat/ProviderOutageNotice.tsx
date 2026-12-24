@@ -57,7 +57,7 @@ export function ProviderOutageNotice({
       {chatIds.length > 0 && (
         <ul className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-aux">
           {chatIds.map((chatId) => (
-            <li key={chatId}>
+            <li key={chatId} className="min-w-0">
               <TaskLink id={chatId} />
             </li>
           ))}

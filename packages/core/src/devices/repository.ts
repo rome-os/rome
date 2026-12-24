@@ -14,11 +14,14 @@ export interface DeviceConnection {
   capability: string;
   title: string;
   prefix: string;
-  personal: boolean;
+  /** Whether its tools read the person's own data, or null when not said. */
+  personal: boolean | null;
   operations: DeviceOperation[];
   /** Its Live access switch is on and the device's system does not deny it. A
    *  permission the device cannot tell, as Apple Health's, counts as given. */
   on: boolean;
+  /** Whether the device's system allows it, as `StoredReport` has it. */
+  permission: string;
   /** What the capability also syncs to, as the device names it, or null. */
   feeds: string | null;
   /** What it lets Rome do, in English, as its page says, or null. */
@@ -27,6 +30,8 @@ export interface DeviceConnection {
   labels: Record<string, DeviceLabel>;
   /** The icon the device names for its card, or null. */
   icon: string | null;
+  /** The device's app is too old for something Rome can do with it. */
+  needsUpdate: boolean;
   lastSeenAt: string;
 }
 
@@ -79,7 +84,7 @@ export class DeviceConnectionsRepository {
           platform: report.device.platform ?? null,
           title: connection.title,
           prefix: connection.prefix,
-          personal: connection.personal,
+          personal: connection.personal ?? null,
           operations: connection.operations,
           permission: connection.permission,
           live: connection.live,
@@ -88,6 +93,7 @@ export class DeviceConnectionsRepository {
           labels: connection.labels ?? null,
           icon: connection.icon ?? null,
           originId: originId ?? null,
+          needsUpdate: report.needsUpdate ?? false,
           lastSeenAt: now,
         };
         tx.insert(deviceConnections)
@@ -195,10 +201,12 @@ function toConnection(row: Row): DeviceConnection {
     personal: row.personal,
     operations: row.operations,
     on: row.live && row.permission !== "denied",
+    permission: row.permission,
     feeds: row.feeds,
     summary: row.summary,
     labels: row.labels ?? {},
     icon: row.icon,
+    needsUpdate: row.needsUpdate,
     lastSeenAt: new Date(row.lastSeenAt).toISOString(),
   };
 }

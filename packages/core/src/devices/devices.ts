@@ -1,6 +1,7 @@
 // The interface of Rome's devices module, fixed 2026-12-23. Changed since,
 // the same day: `formerIds` added; for step 2, `lastReportAt` became
-// `lastSeenAt`, and bytes became files.
+// `lastSeenAt`, and bytes became files. `offBecause`
+// and `personal` added.
 //
 // A device is a phone or a computer the person signed in to their Rome Cloud
 // account. Devices are a source of tools beside connections and apps. The
@@ -51,6 +52,9 @@ export interface Device {
   readonly lastSeenAt?: string;
   /** Why it runs nothing now, though it is online. */
   readonly problem?: string;
+  /** Its Rome is too old for something Rome can do with such a device, so the
+   *  person should update it there. As last learned from the device. */
+  readonly needsUpdate?: boolean;
   /** The phone itself, the same after a new sign-in. Synced data is kept by it. */
   readonly installId?: string;
   /** The ids this same phone had before it signed in again, known by its
@@ -66,6 +70,13 @@ export interface Ability extends AbilityText {
   readonly id: string;
   /** Rome can use it: it is switched on, and the device's system allows it. */
   readonly on: boolean;
+  /** Only when off, and when the device says why. `not_allowed`: the device's
+   *  system refuses it, so its switch in the Rome app does not help. It is said
+   *  first when the switch is off too. */
+  readonly offBecause?: "switched_off" | "not_allowed";
+  /** Its tools read the person's own data, such as their health or calendar.
+   *  Absent when the device does not say. */
+  readonly personal?: boolean;
   /** The same text by language, such as `zh-CN`. */
   readonly labels?: Readonly<Record<string, AbilityText>>;
   readonly icon?: string;

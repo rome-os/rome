@@ -1,0 +1,1 @@
+ALTER TABLE `device_connections` ADD `needs_update` integer DEFAULT false NOT NULL;

@@ -25,8 +25,6 @@ struct DrawerView: View {
     @State private var renameFailed = false
     /// One rename at a time, so an older answer never lands over a newer name.
     @State private var savingName = false
-    /// Settings from a row's menu, while its sheet is up.
-    @State private var settings: ChatSettingsRequest?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var folded: Bool { workspace.topics.folded }
@@ -103,17 +101,18 @@ struct DrawerView: View {
         .contextMenu { topicMenu(chat, pinned: false, archived: true) }
     }
 
-    /// The same items as the chat's header "…" (`TopicHeaderMenu`), and
-    /// Rename: Settings, Pin, Rename, Archive and Delete; an archived chat only
-    /// Unarchive and Delete; an app's main chat and a chat on a connection
-    /// only Settings and Pin. No row has swipe actions: these are seldom used,
+    /// The same items as the chat's header "…" (`TopicHeaderMenu`), with
+    /// Rename for Settings: Pin, Rename, Archive and Delete; an archived chat
+    /// only Unarchive and Delete; an app's main chat and a chat on a connection
+    /// only Pin. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {
         ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true, onConnection: chat.connection != nil, row: true).items, id: \.self) { item in
             switch item {
             case .settings:
-                Button { settings = ChatSettingsRequest(chatId: chat.id, appMain: chat.appMain == true, connection: chat.connection) } label: { Label("Settings", systemImage: "gearshape") }
+                // Only the header's "…" has it.
+                EmptyView()
             case .pin:
                 TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
             case .rename:
@@ -334,9 +333,6 @@ struct DrawerView: View {
             .alert("Could not rename chat", isPresented: $renameFailed) {
                 Button("OK", role: .cancel) {}
             }
-            .sheet(item: $settings) { asked in
-                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
-            }
 
             // The open Rome behind its latest release, or updating in the
             // background, for a guardian and a visitor alike.
@@ -474,7 +470,7 @@ struct DrawerItem<Icon: View>: View {
 }
 
 /// One topic chat, as the web lists it: its mark in the icon column (the
-/// app's icon for an app chat, with a small pin on its corner when it is
+/// app's glyph for an app chat, with a small pin on its corner when it is
 /// pinned, else a pin when it is pinned, else `#`), its name, and how many
 /// replies wait unread.
 struct TopicItem: View {
@@ -490,7 +486,7 @@ struct TopicItem: View {
     var ground = Palette.drawer
     /// An archived chat's name, in the muted text color.
     var muted = false
-    /// An app chat's app, whose icon leads the row, as on the web.
+    /// An app chat's app, whose glyph leads the row, as on the web.
     var app: InstalledApp? = nil
     var backend: RomeBackend? = nil
     let action: () -> Void
@@ -525,7 +521,7 @@ struct TopicItem: View {
                             if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
                         }
                     } else if let app, let backend {
-                        AppIcon(app: app, backend: backend, size: 20)
+                        AppMark(app: app, backend: backend)
                             .overlay(alignment: .topTrailing) {
                                 if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
                             }

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@rstest/core";
 import { z } from "zod";
-import { approvalOf, callTool, GUARDIAN_TURN, guardianOwnGate } from "./agent-tool-contract.js";
-import { agentToolsOf, type GuardianOwnGate, toolError } from "./agent-tool.js";
+import { approvalOf, callTool, GUARDIAN_TURN } from "./agent-tool-contract.js";
+import { agentToolsOf, type TeamGate, toolError } from "./agent-tool.js";
 import { decidesApprovalPerCall } from "./types.js";
 
 interface Deps {
   names: Map<string, string>;
-  guardianOwn: GuardianOwnGate;
+  forTeam: TeamGate;
 }
 
 const agentTool = agentToolsOf<Deps>();
@@ -38,10 +38,9 @@ const showThing = agentTool({
   run: async ({ thingId }) => ({ thingId }),
 });
 
-// Of the dashboard chats, only the guardian's own is private to them.
 const deps = (): Deps => ({
   names: new Map([["t-1", "Old"]]),
-  guardianOwn: guardianOwnGate(GUARDIAN_TURN.channelContext!.threadId!),
+  forTeam: ({ actor }) => actor?.kind === "guardian",
 });
 
 describe("an agent tool's action", () => {
@@ -143,13 +142,13 @@ describe("an agent tool's action", () => {
   });
 });
 
-describe("a guardian-only agent tool", () => {
+describe("a team-only agent tool", () => {
   const runs: string[] = [];
-  const renameOwnThing = agentTool({
-    name: "system:rename_own_thing",
-    description: "Rename one of the guardian's things",
+  const renameSharedThing = agentTool({
+    name: "system:rename_shared_thing",
+    description: "Rename a thing of the team's",
     sideEffects: "write",
-    guardianOnly: (deps) => deps.guardianOwn,
+    teamOnly: (deps) => deps.forTeam,
     input: z.object({ thingId: z.string(), name: z.string() }),
     approval: ({ name }) => ({ title: "Rename", summary: name }),
     run: async (input) => {
@@ -158,45 +157,25 @@ describe("a guardian-only agent tool", () => {
     },
   });
   const input = { thingId: "t-1", name: "New" };
-  const card = { kind: "generic", title: "Rename", summary: "New" };
 
-  // A turn with more than one person's input acts for no one, as work no
-  // person started does: only where no one but the guardian reads it.
-  const shared = { channel: "webchat", threadId: "team-chat" };
-  it.each([
-    ["the guardian's turn", GUARDIAN_TURN],
-    ["the guardian's turn in a shared chat", { ...GUARDIAN_TURN, channelContext: shared }],
-    ["work no person started, with no chat", {}],
-    [
-      "a turn for no one in the guardian's private chat",
-      { channelContext: GUARDIAN_TURN.channelContext },
-    ],
-  ] as const)("runs for %s and shows its card", async (_, turn) => {
+  it("runs for a turn its gate lets through and shows its card", async () => {
     runs.length = 0;
-
-    expect(await approvalOf(renameOwnThing, deps(), input, turn)).toEqual(card);
-    expect(await callTool(renameOwnThing, deps(), input, turn)).toEqual({
-      status: "ok",
-      data: input,
+    expect(await approvalOf(renameSharedThing, deps(), input)).toEqual({
+      kind: "generic",
+      title: "Rename",
+      summary: "New",
     });
+    expect(await callTool(renameSharedThing, deps(), input)).toEqual({ status: "ok", data: input });
     expect(runs).toEqual(["t-1"]);
   });
 
-  it.each([
-    [
-      "a member",
-      { ...GUARDIAN_TURN, actor: { kind: "visitor", accountId: "lin", email: "l@x.test" } },
-    ],
-    ["someone signed in as no one", { ...GUARDIAN_TURN, actor: { kind: "anonymous" } }],
-    ["more than one person, in a shared chat", { channelContext: shared }],
-    ["no one, in a connection's thread", { channelContext: { channel: "slack", threadId: "C1" } }],
-  ] as const)("refuses a turn for %s, with no card, and runs nothing", async (_, turn) => {
+  it("refuses any other turn, with no card, and runs nothing", async () => {
     runs.length = 0;
-
-    expect(await approvalOf(renameOwnThing, deps(), input, turn)).toBeUndefined();
-    expect(await callTool(renameOwnThing, deps(), input, turn)).toEqual({
+    const turn = { ...GUARDIAN_TURN, actor: { kind: "anonymous" } } as const;
+    expect(await approvalOf(renameSharedThing, deps(), input, turn)).toBeUndefined();
+    expect(await callTool(renameSharedThing, deps(), input, turn)).toEqual({
       status: "error",
-      error: expect.stringMatching(/^guardian_only:/),
+      error: expect.stringMatching(/^team_only:/),
     });
     expect(runs).toEqual([]);
   });
