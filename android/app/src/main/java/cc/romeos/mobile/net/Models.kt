@@ -215,6 +215,15 @@ data class ChatSession(
     val followsDefault: Boolean? = null,
     /** The model it is pinned to while it does not follow the default. */
     val pinnedModel: PinnedModel? = null,
+    /** The model its next turn runs; null in a list, from an older server, or when Rome cannot name it. */
+    val nextModel: String? = null,
+    /** Its name; absent from an older server. */
+    val nextModelName: String? = null,
+    /** The model it would run on Auto while its owner's pick runs; null on Auto, where [nextModel] is Auto's. */
+    val autoModel: String? = null,
+    val autoModelName: String? = null,
+    /** The effort it stores and runs every turn at, as a task chat does its depth's; null when it stores none, or from an older server. */
+    val savedReasoningEffort: String? = null,
 ) {
     /** Older servers omit the kind. Use the same fallback as the iOS drawer. */
     fun chatKind(mainId: String?): String = kind ?: when {
@@ -237,6 +246,31 @@ data class ChatSession(
         /** The model's name; absent from an older server. */
         val modelName: String? = null,
     )
+}
+
+/** `GET /models`: what a chat's model menu offers, in the order to show it. */
+@Serializable
+data class ModelOptions(val models: List<Option> = emptyList()) {
+    @Serializable
+    data class Option(
+        /** The model's provider and its own id: `openai/gpt-6.3-astra`. */
+        val id: String,
+        val name: String,
+        /** Shown before "More models". */
+        val common: Boolean = false,
+        /** False when no signed-in account runs it. */
+        val available: Boolean = true,
+    ) {
+        val provider: String get() = id.substringBefore('/')
+
+        /** The id a chat records for the model it runs. */
+        val model: String get() = id.substringAfter('/')
+    }
+
+    companion object {
+        /** What a chat's model is set to for it to follow the default. */
+        const val AUTO = "auto"
+    }
 }
 
 /** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */
@@ -617,14 +651,6 @@ data class SidebarPin(val type: String, val id: String)
  */
 data class AccountIdentity(val guardian: Boolean, val name: String?, val avatarUrl: String? = null)
 
-/** A decision an older instance recorded in a chat, in one line. */
-@Serializable
-data class ChatDecision(val text: String = "")
-
-/** A chat's memory file: its path from the memory folder's root, and what it holds, empty when there is none. */
-@Serializable
-data class ChatMemory(val path: String = "", val content: String = "")
-
 /**
  * `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's settings, the main
  * chat's or a topic chat's. The main chat's name is always "Main chat".
@@ -633,20 +659,9 @@ data class ChatMemory(val path: String = "", val content: String = "")
 data class ChatSettings(
     val name: String = "",
     val workingFolders: List<WorkingFolder> = emptyList(),
-    /** The chat's memory file, to read (docs/domains/chats.md#chat-memory). Absent from older instances, which keep [notes] and [decisions]. */
-    val memory: ChatMemory? = null,
-    /** An older instance's notes for the chat's work. */
-    val notes: String? = null,
-    /** What an older instance recorded in the chat, oldest first. */
-    val decisions: List<ChatDecision>? = null,
     /** The chat keeps its name, a chat on a connection's, which is its platform's. */
     val fixedName: Boolean? = null,
-) {
-    /** What the chat keeps for its work: the memory file, or an older instance's notes and decisions, a line each. */
-    val memoryText: String
-        get() = memory?.content
-            ?: listOf(notes.orEmpty(), decisions.orEmpty().joinToString("\n") { "- ${it.text}" }).filter { it.isNotEmpty() }.joinToString("\n\n")
-}
+)
 
 /** What a settings save sends: a null field stays as it is. */
 data class ChatSettingsUpdate(

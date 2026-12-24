@@ -1,7 +1,5 @@
 package cc.romeos.mobile.chat
 
-import cc.romeos.mobile.net.ChatDecision
-import cc.romeos.mobile.net.ChatMemory
 import cc.romeos.mobile.net.ChatSettings
 import cc.romeos.mobile.net.ChatSettingsUpdate
 import cc.romeos.mobile.net.WorkingFolder
@@ -42,13 +40,6 @@ class ChatSettingsChangesTest {
         assertEquals("Trip", merged.name)
         assertEquals(listOf(site, mac), merged.workingFolders)
         assertNull(ChatSettingsChanges.afterConflict(loaded, loaded.copy(name = "Renamed")))
-    }
-
-    @Test fun theMemoryReadsTheFileOrAnOlderInstancesInstructions() {
-        val old = loaded.copy(notes = "Ask first", decisions = listOf(ChatDecision("Metric")))
-        assertEquals("Ask first\n\n- Metric", old.memoryText)
-        assertEquals("- Discuss first.", old.copy(memory = ChatMemory("memory/chats/t.md", "- Discuss first.")).memoryText)
-        assertEquals("", loaded.memoryText)
     }
 
     @Test fun aFolderIsAddedOnce() {

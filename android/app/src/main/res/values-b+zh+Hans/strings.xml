@@ -407,9 +407,6 @@
     <string name="working_folders">工作目录</string>
     <string name="working_folders_footer">Rome 会在其中一个目录里开始这个聊天的任务。</string>
     <string name="remove_folder">移除 %1$s</string>
-    <string name="chat_memory">记忆</string>
-    <string name="chat_memory_footer">Rome 在这个聊天和它的任务里照此行事。要修改，直接在聊天里告诉 Rome。</string>
-    <string name="chat_memory_none">这个聊天还没有记下内容。</string>
     <string name="settings_load_failed">无法载入这个聊天的设置。</string>
     <string name="settings_changed_meanwhile">设置刚被改过，请检查后再保存。</string>
     <string name="settings_save_failed">保存失败，请重试</string>
@@ -722,7 +719,13 @@
     <string name="routine_turn_on_failed">开启失败</string>
     <string name="routine_turn_on_offline">连接不上你的 Rome</string>
 
-    <!-- Provider failure cards and the pinned-model hint (CHAT-GAPS #12) -->
+    <!-- The chat's model, in the composer (CHAT-GAPS #32) -->
+    <string name="model">模型</string>
+    <string name="model_auto">自动</string>
+    <string name="more_models">更多模型</string>
+    <string name="model_change_failed">没能更换模型，请重试。</string>
+
+    <!-- Provider failure cards (CHAT-GAPS #12) -->
     <string name="failure_needs_you">等你处理</string>
     <string name="failure_model_unavailable">模型不可用</string>
     <string name="failure_paused">已暂停</string>
@@ -766,14 +769,6 @@
     <string name="failure_credits_body">所有聊天都改用 Rome 额度，停下的那一轮会接着跑。</string>
     <string name="failure_switch_body">这个聊天改用 %1$s 继续，停下的那一轮会接着跑。</string>
     <string name="failure_others_move">你的其他聊天也会切到 %1$s。</string>
-    <string name="pinned_you_picked">你选了 %1$s</string>
-    <string name="pinned_on">在 %1$s 上</string>
-    <string name="pinned_back_to_default">改回默认</string>
-    <string name="pinned_back_question">改回默认？</string>
-    <string name="pinned_confirm_follows">这个聊天从下一次回复起改用你的默认。</string>
-    <string name="pinned_confirm_stops">这个聊天从下一次回复起不再用 %1$s，改用你的默认 %2$s。</string>
-    <string name="pinned_confirm_moves">这个聊天从下一次回复起，从 %1$s 改用你的默认 %2$s。</string>
-    <string name="pinned_follow_failed">没能改回默认，请重试。</string>
     <plurals name="failure_tasks_waiting">
         <item quantity="other">%1$d 个任务在等待</item>
     </plurals>

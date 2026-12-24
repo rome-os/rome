@@ -19,6 +19,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
+import cc.romeos.mobile.net.ModelOptions
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.ChatGptLogin
@@ -165,6 +166,15 @@ class Workspace(
     val activity: StateFlow<Map<String, JsonObject>> = _activity.asStateFlow()
     private val activityAt = mutableMapOf<String, Double>()
 
+    private val _modelOptions = MutableStateFlow<ModelOptions?>(null)
+    /** The models a chat can be set to; null until read, and on a Rome from before the list. */
+    val modelOptions: StateFlow<ModelOptions?> = _modelOptions.asStateFlow()
+
+    /** Reads the models again, since a login changes which ones run. A failed read keeps what is shown. */
+    fun readModels() {
+        scope.launch { runCatching { api.modelOptions() }.onSuccess { _modelOptions.value = it } }
+    }
+
     private val _agentPage = MutableStateFlow<AgentTab?>(null)
     /** The Agent page of the Concierge chat on screen, on this tab; null while closed. */
     val agentPage: StateFlow<AgentTab?> = _agentPage.asStateFlow()
@@ -248,6 +258,7 @@ class Workspace(
                     readAgentName()
                     readVoiceInput()
                     readAccount()
+                    readModels()
                 }
                 else -> Unit
             }
@@ -970,6 +981,17 @@ class Workspace(
         transcripts?.remove(chatId)
         _archived.value = _archived.value.filter { it.id != chatId }
         return true
+    }
+
+    /** Archives a task chat and leaves it. Returns whether the server took it. */
+    suspend fun archiveTask(chatId: String): Boolean = changeTopic { api.archiveChat(chatId) }.also { if (it) leaveTask(chatId) }
+
+    /** Deletes a task chat for good and leaves it. Returns whether the server took it. */
+    suspend fun deleteTask(chatId: String): Boolean = changeTopic { api.deleteChat(chatId) }.also { if (it) leaveTask(chatId) }
+
+    private fun leaveTask(chatId: String) {
+        setPages(_pages.value.filterNot { it is Screen.Task && it.store.sessionId == chatId })
+        readSessions()
     }
 
     /** A topic chat archived or deleted: it leaves the list, and when it is on screen, the main Chat shows. */

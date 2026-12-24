@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -209,10 +210,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
             },
             // Settings rise over the open drawer, which is still there when they close, as on iOS.
             onAppSettings = workspace::openSettings,
-            onSettings = { chat ->
-                workspace.openChatSettings(ChatSettingsRequest(chat.id, appMain = chat.appMain))
-                closeDrawer()
-            },
             romeUpdate = app.romeUpdate,
             onApps = {
                 workspace.openApps()
@@ -402,6 +399,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             navigation = {
                                                 IconButton(onClick = workspace::back) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
+                                            actions = { TaskChatMenu(workspace, openTask.sessionId, name ?: stringResource(R.string.task_chat), session) },
                                         )
                                     }
                                 },
@@ -444,6 +442,8 @@ fun ChatScreen(
     drawerVisible: Boolean = false,
     title: @Composable () -> Unit = {},
     navigation: @Composable () -> Unit = {},
+    /** At the end of the top app bar: a task chat's menu. */
+    actions: @Composable RowScope.() -> Unit = {},
     /**
      * A header floating over the transcript (a Concierge chat's), in place of the top app bar.
      * While a reply chain is in focus it gets the chain's close action.
@@ -528,8 +528,6 @@ fun ChatScreen(
                     ) {
                         // A new topic chat starts in the working folders, and with the app, picked here.
                         if (store.blank) NewTopicRow(workspace, state.startFailure)
-                        // A pinned chat always says so, an empty one too: its last row, as the transcript would have it.
-                        state.rows.firstNotNullOfOrNull { it as? TranscriptRow.PinnedHint }?.let { PinnedHintLine(it.hint, store, workspace) }
                     }
                     // The gliding rows draw over both lists, clipped to the transcript as the lists are.
                     state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
@@ -553,7 +551,6 @@ fun ChatScreen(
                             side = side,
                             handoff = handoff,
                             covered = layer != null,
-                            showsHint = footer == null,
                         )
                         layer?.let { view ->
                             ThreadLayer(
@@ -657,7 +654,7 @@ fun ChatScreen(
     val content = if (compactEditing) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()
     if (header == null) {
         Scaffold(
-            topBar = { if (!compactEditing) TopAppBar(title = title, navigationIcon = navigation) },
+            topBar = { if (!compactEditing) TopAppBar(title = title, navigationIcon = navigation, actions = actions) },
             // The chat body and composer already account for the keyboard and navigation bar.
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
         ) { padding ->
@@ -717,8 +714,6 @@ private fun Transcript(
     bottom: Dp = 0.dp,
     /** Its padding on each side, which keeps its rows in the readable column. */
     side: Dp = Layout.PagePadding,
-    /** Whether the pinned-model hint shows: not over an archived chat's bar. */
-    showsHint: Boolean = true,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
@@ -726,11 +721,7 @@ private fun Transcript(
     LaunchedEffect(nearTop, state.hasOlder, rows.size, state.olderPageResets) { if (nearTop && state.hasOlder) store.loadOlder() }
     // New rows at the bottom come into view while the list follows the newest row. The list
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
-    // The pinned-model hint stays the last row: the newest row above it is what came, and the hint
-    // coming or going is followed too.
-    val bottomKey = rows.firstOrNull { it !is TranscriptRow.PinnedHint }?.key
-    val hinted = rows.firstOrNull() is TranscriptRow.PinnedHint
-    LaunchedEffect(bottomKey, hinted) { if (scroll.following && !covered) list.animateScrollToItem(0) }
+    LaunchedEffect(rows.firstOrNull()?.key) { if (scroll.following && !covered) list.animateScrollToItem(0) }
     // The rows the chat opens on lay out whole in its first frame, as on iOS. Parsed a few
     // frames later, as rows that come in afterwards are, the replies would first draw empty
     // and short, with more rows squeezed in between, and then grow and push them away.
@@ -753,7 +744,7 @@ private fun Transcript(
             val parseNow = remember { !opening.passed }
             Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
                 CompositionLocalProvider(LocalTranscriptList provides list) {
-                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow, showsHint = showsHint)
+                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
                 }
             }
         }
@@ -782,8 +773,6 @@ private fun TranscriptRowView(
     onQuote: ((String, String?, String) -> Unit)?,
     inLayer: Boolean = false,
     parseNow: Boolean = inLayer,
-    /** Whether the pinned-model hint shows: not in an archived chat, which reads only. */
-    showsHint: Boolean = true,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     // The chat's page on the dashboard, signed in, full screen.
@@ -813,8 +802,6 @@ private fun TranscriptRowView(
         is TranscriptRow.Notice -> NoticeLine(row.text)
         is TranscriptRow.ProviderFailure -> Box(card) { ProviderFailureCard(row.part, row.messageId, store, workspace) }
         is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
-        // An archived chat reads only: no Back to default.
-        is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
         is TranscriptRow.Connect -> Box(card) { ConnectCard(row, workspace) }
         is TranscriptRow.AiTools -> Box(card) { AiToolsCard(row, workspace, store) }
@@ -831,8 +818,6 @@ private fun TranscriptRowView(
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
     TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.ProviderOutage -> 14.dp
-    // Its own 48 dp target makes the room above it.
-    is TranscriptRow.PinnedHint -> 0.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

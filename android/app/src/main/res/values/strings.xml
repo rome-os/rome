@@ -411,9 +411,6 @@
     <string name="working_folders">Working folders</string>
     <string name="working_folders_footer">Rome starts this chat\'s tasks in one of these folders.</string>
     <string name="remove_folder">Remove %1$s</string>
-    <string name="chat_memory">Memory</string>
-    <string name="chat_memory_footer">Rome follows this in this chat and its tasks. To change it, tell Rome in the chat.</string>
-    <string name="chat_memory_none">Nothing saved for this chat yet.</string>
     <string name="settings_load_failed">Couldn\'t load this chat\'s settings.</string>
     <string name="settings_changed_meanwhile">These settings changed meanwhile. Check them and save again.</string>
     <string name="settings_save_failed">Couldn\'t save. Try again</string>
@@ -731,7 +728,13 @@
     <string name="routine_turn_on_failed">Could not turn it on</string>
     <string name="routine_turn_on_offline">Could not reach your Rome</string>
 
-    <!-- Provider failure cards and the pinned-model hint (CHAT-GAPS #12) -->
+    <!-- The chat's model, in the composer (CHAT-GAPS #32) -->
+    <string name="model">Model</string>
+    <string name="model_auto">Auto</string>
+    <string name="more_models">More models</string>
+    <string name="model_change_failed">Could not change the model. Try again.</string>
+
+    <!-- Provider failure cards (CHAT-GAPS #12) -->
     <string name="failure_needs_you">Needs you</string>
     <string name="failure_model_unavailable">Model unavailable</string>
     <string name="failure_paused">Paused</string>
@@ -775,14 +778,6 @@
     <string name="failure_credits_body">Every chat runs on Rome credits, and the stopped turn picks up again.</string>
     <string name="failure_switch_body">This chat continues on %1$s, and the stopped turn picks up again.</string>
     <string name="failure_others_move">Your other chats move to %1$s too.</string>
-    <string name="pinned_you_picked">You picked %1$s</string>
-    <string name="pinned_on">On %1$s</string>
-    <string name="pinned_back_to_default">Back to default</string>
-    <string name="pinned_back_question">Back to the default?</string>
-    <string name="pinned_confirm_follows">This chat follows your default from its next reply.</string>
-    <string name="pinned_confirm_stops">This chat stops using %1$s and follows your default, %2$s, from its next reply.</string>
-    <string name="pinned_confirm_moves">This chat moves from %1$s to %2$s, your default, from its next reply.</string>
-    <string name="pinned_follow_failed">Could not go back to the default. Try again.</string>
     <plurals name="failure_tasks_waiting">
         <item quantity="one">%1$d task waiting</item>
         <item quantity="other">%1$d tasks waiting</item>

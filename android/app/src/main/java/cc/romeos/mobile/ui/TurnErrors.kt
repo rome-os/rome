@@ -132,7 +132,7 @@ fun ChatNoticeBanner(notice: ChatNotice?, modifier: Modifier = Modifier) {
     ) {
         val text = when (shown) {
             ChatNotice.ResendFailed -> stringResource(R.string.resend_failed)
-            ChatNotice.FollowDefaultFailed -> stringResource(R.string.pinned_follow_failed)
+            ChatNotice.ModelFailed -> stringResource(R.string.model_change_failed)
             ChatNotice.StopFailed, null -> stringResource(R.string.stop_failed)
         }
         Row(

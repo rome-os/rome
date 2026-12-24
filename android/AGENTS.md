@@ -39,7 +39,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **A provider failure card (`provider_failure`) stands for its turn.** The error part written beside it, the turn's failed-trace line and the failed mark on the guardian's message draw nothing; the card, its buttons and its settled line are the server's to decide (`chat/ProviderFailure.kt`). A press goes to `/ai-tools/provider-failures/<messageId>/…` and the card waits for the server to settle it.
 
-**A chat that does not follow the default ends with its hint** (`Row.PinnedHint`, "On ChatGPT · Back to default"). `ChatStore` adds it after the transcript's rows, so a list index still names one row; code that looks for the newest row skips it.
+**Messages and model picks leave in the order they were made.** `ChatStore` queues both (`waiting`): messages go side by side, a pick alone, so a message runs on the model that showed when it was sent. Send either only through the queue. A read of the chat that overlaps a pick may hold the model from before, so it is dropped (`holdChat`).
 
 **Android blurs nothing behind a view.** A see-through surface over the chat shows the chat sharp and, under it, its own shadow as a pale box. A control that floats over a page is a `GlassSurface` (`ui/Backdrop.kt`) inside `LocalBackdrop`, with the page a `backdropSource`: the page draws itself into a layer once more, and the control draws that layer blurred inside its shape. Android 11 and older cannot blur a layer, so there the control is opaque.
 
