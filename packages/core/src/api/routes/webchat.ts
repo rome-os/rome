@@ -33,7 +33,7 @@ import {
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import {
   deviceFolderErrorReason,
-  offersFolders,
+  devicesWithFolders,
   readDeviceFolderRules,
   resolveDeviceFolder,
 } from "../../webchat/device-folder.js";
@@ -1292,7 +1292,8 @@ const ENQUEUE_DRAIN_TIMEOUT_MS = 60_000;
 const TURN_STREAM_KEEPALIVE_INTERVAL_MS = 15_000;
 // The chat locations wait this long for Cloud's device list. Past it they
 // answer without devices, so a slow Cloud never holds back the projects.
-const LOCATIONS_DEVICE_LIST_BUDGET_MS = 3_000;
+// `Devices.list()` waits up to 4 seconds for a device that hangs, once it has read Cloud's list.
+const LOCATIONS_DEVICE_LIST_BUDGET_MS = 6_000;
 
 /** `promise`'s value, or null when it takes longer than `ms` or rejects. */
 function withinBudget<T>(promise: Promise<T>, ms: number): Promise<T | null> {
@@ -3344,15 +3345,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/projects", async (c) => c.json(await projectCatalog()));
 
   // Everything the new-chat location menu shows, in one answer, so the menu
-  // draws once. `devices` is null when Cloud's list is unavailable or slow,
-  // and leaves out devices with no folders, such as phones.
+  // draws once. `devices` is null when their list is slow, and leaves out
+  // devices with no folders, such as phones.
   app.get("/chat/locations", async (c) => {
     c.header("Cache-Control", "no-store");
-    const [projects, list] = await Promise.all([
+    const [projects, devices] = await Promise.all([
       projectCatalog(),
-      withinBudget(deps.nodeDevices.listDevices(), LOCATIONS_DEVICE_LIST_BUDGET_MS),
+      withinBudget(devicesWithFolders(deps.devices), LOCATIONS_DEVICE_LIST_BUDGET_MS),
     ]);
-    return c.json({ projects, devices: list?.devices.filter(offersFolders) ?? null });
+    return c.json({ projects, devices });
   });
 
   app.post("/chat/projects", async (c) => {
@@ -3408,15 +3409,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
       // Store the real path the device reports, plus a name and platform
       // snapshot, so the prompt names the folder even while the device is offline.
-      const resolved = await resolveDeviceFolder(deps.nodeDevices, deviceId, path);
+      const resolved = await resolveDeviceFolder(deps.devices, deviceId, path);
       if (!resolved.ok) return answer({ error: resolved.code }, 409);
       // The folder's rules file is read once, here: the agent runs on Rome, so
       // nothing else would load the AGENTS.md it would follow on the device.
-      const rules = await readDeviceFolderRules(
-        deps.nodeDevices,
-        resolved.folder,
-        resolved.listing,
-      );
+      const rules = await readDeviceFolderRules(deps.devices, resolved.folder, resolved.listing);
       deviceFolder = { ...resolved.folder, ...(rules ? { rules } : {}) };
     }
     // Time-ordered, so new chats sit together in the id index (RFC 9562).

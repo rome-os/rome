@@ -11,6 +11,7 @@ import {
   deviceRenameSchema,
 } from "@rome/api-types/devices";
 import type { NoAnswer, NotRun } from "../../devices/devices.js";
+import { createFolder, listFolder } from "../../webchat/device-folder.js";
 import type { ApiDeps } from "../deps.js";
 
 const filesErrorStatus = {
@@ -58,7 +59,7 @@ async function answerChange(c: Context, change: Effect.Effect<void, NotRun | NoA
   return error ? c.json({ error }, manageErrorStatus[error]) : c.body(null, 204);
 }
 
-export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices" | "romeNode">): Hono {
+export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "romeNode">): Hono {
   const app = new Hono();
   app.get("/devices", async (c) => {
     c.header("Cache-Control", "no-store");
@@ -93,7 +94,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices" | "r
   // a search matches one.
   app.get("/devices/:deviceId/files", async (c) => {
     c.header("Cache-Control", "no-store");
-    const result = await deps.nodeDevices.listFiles(
+    const result = await listFolder(
+      deps.devices,
       c.req.param("deviceId"),
       c.req.query("path") || undefined,
     );
@@ -111,7 +113,8 @@ export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "nodeDevices" | "r
     const body = deviceFolderCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success || !isFolderName(body.data.name))
       return c.json({ error: "invalid_name" }, 400);
-    const result = await deps.nodeDevices.createFolder(
+    const result = await createFolder(
+      deps.devices,
       c.req.param("deviceId"),
       body.data.parent,
       body.data.name,

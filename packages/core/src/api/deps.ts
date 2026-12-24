@@ -15,7 +15,6 @@ import type { Devices } from "../devices/devices.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
 import type { CloudProfileService } from "../instance/cloud-profile.js";
-import type { createNodeDevicesService } from "../devices/node-devices.js";
 import type { RomeNodeService } from "../desktops/rome-node-service.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
 import type { ConciergeService } from "../concierge/service.js";
@@ -220,10 +219,6 @@ export interface ApiDeps {
   feedback: FeedbackRelay;
   /** Rome Node itself, for Settings › Devices. */
   romeNode: RomeNodeService;
-  nodeDevices: Pick<
-    ReturnType<typeof createNodeDevicesService>,
-    "listFiles" | "createFolder" | "listDevices" | "runAction"
-  >;
   /** Starts what needs a linked instance: node caller, relay mailbox, favor sync. Never rejects. */
   provisionAfterLink?: () => Promise<void>;
   /** The guardian's Rome Cloud account, whose signup survey a first sign-in reads. */

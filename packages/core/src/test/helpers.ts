@@ -855,12 +855,6 @@ export async function buildTestDeps(
     visitorAllowListSync,
     relayDrainer: new RelayDrainer([], async () => ({ status: 200 })),
     romeNode: { state: async () => "not_configured", start: async () => null },
-    nodeDevices: {
-      listFiles: async () => ({ ok: false, code: "offline" }),
-      createFolder: async () => ({ ok: false, code: "offline" }),
-      listDevices: async () => ({ devices: [] }),
-      runAction: async () => ({ ok: false, code: "target_unavailable", message: "offline" }),
-    },
     connectionKinds: [],
     computerUse: {
       getStatus: async () => ({

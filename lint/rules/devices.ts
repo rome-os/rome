@@ -75,26 +75,8 @@ export const deviceRules: ImportRule[] = [
   },
 ];
 
-/** What only computers use today. */
-const STEP_2 = "#4082 step 2";
-
 /** Crossings that remain until their ticket lands. */
-export const deviceCrossings: ListedCrossing[] = [
-  {
-    rule: "devices-used-by-interface",
-    from: "api/deps.ts",
-    to: "devices/node-devices.ts",
-    ticket: STEP_2,
-    why: "A chat lists, makes and reads folders on a computer through the node client's service.",
-  },
-  {
-    rule: "devices-used-by-interface",
-    from: "index.ts",
-    to: "devices/node-devices.ts",
-    ticket: STEP_2,
-    why: "It makes the node client's service, which chats' device folders still use.",
-  },
-];
+export const deviceCrossings: ListedCrossing[] = [];
 
 /** A platform that code in `file` names, allowed until its ticket lands. */
 export interface ListedPlatform {
@@ -106,11 +88,4 @@ export interface ListedPlatform {
 
 /** Every device is treated the same, so no code that uses one asks for its
  * platform. `pnpm lint:devices` checks it. */
-export const listedPlatforms: ListedPlatform[] = ["macos", "windows", "linux", "win32"].map(
-  (platform) => ({
-    file: "webchat/device-folder.ts",
-    platform,
-    ticket: STEP_2,
-    why: "Only computers have folders, and Rome Cloud's list does not say what a device can do, so a chat goes by the platform.",
-  }),
-);
+export const listedPlatforms: ListedPlatform[] = [];

@@ -27,8 +27,8 @@ function errorCode(error: unknown): DeviceFilesErrorCode {
 }
 
 /**
- * Folder browsing for the project selector. Opening a device is its only
- * probe. Folders load one `fs.list` at a time, and a newer request discards
+ * Folder browsing for the project selector. Only opening a device says whether
+ * it answers. Folders load one `fs.list` at a time, and a newer request discards
  * the answer of an older one.
  */
 export function useDeviceFolderBrowser(menuOpen: boolean) {

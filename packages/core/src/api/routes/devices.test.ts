@@ -4,19 +4,13 @@ import { devicesStatusSchema } from "@rome/api-types/devices";
 import type { Devices } from "../../devices/devices.js";
 import { createDevices } from "../../devices/index.js";
 import { createRomeNodeService, type RomeNodeService } from "../../desktops/rome-node-service.js";
-import { createNodeDevicesService } from "../../devices/node-devices.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
-import { startRomeNode, type TestRomeNode } from "../../test/rome-node.js";
+import { DeviceError, startRomeNode, type TestRomeNode } from "../../test/rome-node.js";
 import { CallerConfigurationError } from "@rome-os/node-core/client";
-
-/** The folder routes, which read the node service alone. */
-const routesOver = (nodeDevices: ReturnType<typeof createNodeDevicesService>) =>
-  devicesRoutes({ nodeDevices, devices: {} as Devices, romeNode: {} as RomeNodeService });
 
 describe("starting Rome Node", () => {
   const startWith = (start: RomeNodeService["start"]) =>
     devicesRoutes({
-      nodeDevices: {} as ReturnType<typeof createNodeDevicesService>,
       devices: {} as Devices,
       romeNode: { state: async () => "not_running", start },
     });
@@ -45,243 +39,15 @@ describe("starting Rome Node", () => {
   });
 });
 
-describe("device folder listing", () => {
-  const folder = {
-    path: "/Users/ray/code",
-    parent: "/Users/ray",
-    entries: [{ name: "rome", type: "dir" }],
-    truncated: false,
-  };
-
-  it("runs fs.list with the path and returns the folder uncached", async () => {
-    const run = rs.fn(async () => ({
-      type: "response" as const,
-      ok: true as const,
-      result: folder,
-    }));
-    const service = createNodeDevicesService(() => ({
-      disconnect() {},
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      run,
-    }));
-    const app = routesOver(service);
-    const response = await app.request("/devices/mac/files?path=%2FUsers%2Fray%2Fcode");
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual(folder);
-    expect(run).toHaveBeenCalledWith("mac", "fs.list", { path: "/Users/ray/code" });
-    await app.request("/devices/mac/files");
-    expect(run).toHaveBeenLastCalledWith("mac", "fs.list", {});
-    service.close();
-  });
-
-  it.each([
-    ["unsupported_action", 409, "upgrade_required"],
-    ["target_unavailable", 503, "offline"],
-    ["not_found", 404, "not_found"],
-    ["not_a_directory", 400, "not_a_directory"],
-    ["permission_denied", 403, "permission_denied"],
-    ["unknown_outcome", 503, "unavailable"],
-  ] as const)("maps the device error %s", async (code, status, error) => {
-    const service = createNodeDevicesService(() => ({
-      disconnect() {},
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      run: async () => ({
-        type: "response" as const,
-        ok: false as const,
-        error: { code, message: "private detail" },
-      }),
-    }));
-    const response = await routesOver(service).request("/devices/mac/files");
-    expect(response.status).toBe(status);
-    expect(await response.json()).toEqual({ error });
-    service.close();
-  });
-
-  it("reports a malformed reply or a client failure as unavailable", async () => {
-    const malformed = createNodeDevicesService(() => ({
-      disconnect() {},
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      run: async () => ({ type: "response" as const, ok: true as const, result: { path: 1 } }),
-    }));
-    expect(await malformed.listFiles("mac")).toEqual({ ok: false, code: "unavailable" });
-    malformed.close();
-    const failing = createNodeDevicesService(() => ({
-      disconnect() {},
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      run: async () => {
-        throw new CallerConfigurationError("not_configured", "secret");
-      },
-    }));
-    expect(await failing.listFiles("mac")).toEqual({ ok: false, code: "unavailable" });
-    failing.close();
-  });
-});
-
-describe("hidden entries", () => {
-  const service = (entries: { name: string; type: string }[]) =>
-    createNodeDevicesService(() => ({
-      disconnect() {},
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      run: async () => ({
-        type: "response" as const,
-        ok: true as const,
-        result: { path: "/Users/ray", parent: "/Users", entries, truncated: false },
-      }),
-    }));
-
-  it("leaves dot entries out unless asked, then marks each entry", async () => {
-    const nodeDevices = service([
-      { name: ".config", type: "dir" },
-      { name: "code", type: "dir" },
-      { name: ".zshrc", type: "file" },
-    ]);
-    const app = routesOver(nodeDevices);
-    const plain = await (await app.request("/devices/mac/files")).json();
-    expect(plain.entries).toEqual([{ name: "code", type: "dir" }]);
-    const all = await (await app.request("/devices/mac/files?includeHidden=1")).json();
-    expect(all.entries).toEqual([
-      { name: ".config", type: "dir", hidden: true },
-      { name: "code", type: "dir", hidden: false },
-      { name: ".zshrc", type: "file", hidden: true },
-    ]);
-    nodeDevices.close();
-  });
-});
-
-describe("new device folder", () => {
-  const serviceFor = (run: (...args: unknown[]) => Promise<unknown>) =>
-    createNodeDevicesService(() => ({
-      disconnect() {},
-      listDevices: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      run: run as never,
-    }));
-  const post = (app: ReturnType<typeof devicesRoutes>, body: unknown) =>
-    app.request("/devices/mac/folders", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-  it("runs fs.mkdir in the parent and returns the new path", async () => {
-    const run = rs.fn(async () => ({
-      type: "response" as const,
-      ok: true as const,
-      result: { path: "/Users/ray/code/notes" },
-    }));
-    const nodeDevices = serviceFor(run);
-    const response = await post(routesOver(nodeDevices), {
-      parent: "/Users/ray/code",
-      name: "notes",
-    });
-    expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ path: "/Users/ray/code/notes" });
-    expect(run).toHaveBeenCalledWith("mac", "fs.mkdir", {
-      parent: "/Users/ray/code",
-      name: "notes",
-    });
-    nodeDevices.close();
-  });
-
-  it.each([
-    { parent: "/a", name: "x/y" },
-    { parent: "/a", name: "x\\y" },
-    { parent: "/a", name: ".." },
-    { parent: "/a", name: " padded " },
-    { parent: "", name: "x" },
-    null,
-  ])("refuses %j without contacting the device", async (body) => {
-    const run = rs.fn();
-    const nodeDevices = serviceFor(run);
-    const response = await post(routesOver(nodeDevices), body);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "invalid_name" });
-    expect(run).not.toHaveBeenCalled();
-    nodeDevices.close();
-  });
-
-  it.each([
-    ["already_exists", 409, "already_exists"],
-    ["unsupported_action", 409, "upgrade_required"],
-    ["target_unavailable", 503, "offline"],
-    ["permission_denied", 403, "permission_denied"],
-    ["invalid_args", 400, "invalid_name"],
-    ["fs_failed", 503, "unavailable"],
-  ] as const)("maps the device error %s", async (code, status, error) => {
-    const nodeDevices = serviceFor(async () => ({
-      type: "response" as const,
-      ok: false as const,
-      error: { code, message: "private detail" },
-    }));
-    const response = await post(routesOver(nodeDevices), { parent: "/a", name: "b" });
-    expect(response.status).toBe(status);
-    expect(await response.json()).toEqual({ error });
-    nodeDevices.close();
-  });
-});
-
-describe("device list for the folder picker", () => {
-  it("reads Cloud's list without probing any device", async () => {
-    const service = createNodeDevicesService(() => ({
-      disconnect() {},
-      run: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      listDevices: async () => ({
-        items: [
-          { id: "mac", device_name: "macbook", platform: "macos", token: "secret" },
-          { id: "pc", platform: 3 },
-        ],
-      }),
-    }));
-    expect(await service.listDevices()).toEqual({
-      devices: [
-        { id: "mac", name: "macbook", platform: "macos" },
-        { id: "pc", name: "pc", platform: null },
-      ],
-    });
-    service.close();
-  });
-
-  it("answers null when the caller cannot reach the list", async () => {
-    const service = createNodeDevicesService(() => ({
-      disconnect() {},
-      run: rs.fn(),
-      renameDevice: rs.fn(),
-      removeDevice: rs.fn(),
-      listDevices: async () => {
-        throw new CallerConfigurationError("not_configured", "secret");
-      },
-    }));
-    expect(await service.listDevices()).toBeNull();
-    service.close();
-  });
-});
-
 describe("device list, rename and remove", () => {
   let node: TestRomeNode;
   let testDb: TestDb;
   let app: ReturnType<typeof devicesRoutes>;
-  let nodeDevices: ReturnType<typeof createNodeDevicesService>;
 
   beforeEach(async () => {
     node = await startRomeNode();
     testDb = createTestDb();
-    nodeDevices = createNodeDevicesService(node.createClient);
     app = devicesRoutes({
-      nodeDevices,
       romeNode: createRomeNodeService(node.createClient),
       devices: createDevices({
         db: testDb.db,
@@ -291,7 +57,6 @@ describe("device list, rename and remove", () => {
     });
   });
   afterEach(async () => {
-    nodeDevices.close();
     await node.close();
     testDb.close();
   });
@@ -409,5 +174,101 @@ describe("device list, rename and remove", () => {
     expect(await answerOf(await rename(mac.id, "Mac"))).toEqual(unavailable);
     expect(await answerOf(await remove(mac.id))).toEqual(unavailable);
     expect(node.devices.size).toBe(1);
+  });
+
+  const COMPUTER = { actions: ["system.info", "exec", "fs.list", "fs.mkdir"] };
+  const signInMac = (answer: () => unknown) =>
+    node.signIn({ name: "Mac", platform: "macos", info: COMPUTER, answer });
+  const makeFolder = (id: string, body: unknown) =>
+    app.request(`/devices/${id}/folders`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("lists a folder of a computer uncached, and its home folder without a path", async () => {
+    const folder = {
+      path: "/Users/ray/code",
+      parent: "/Users/ray",
+      entries: [{ name: "rome", type: "dir" }],
+      truncated: false,
+    };
+    const mac = signInMac(() => folder);
+    const response = await app.request(`/devices/${mac.id}/files?path=%2FUsers%2Fray%2Fcode`);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await answerOf(response)).toEqual([200, folder]);
+    await app.request(`/devices/${mac.id}/files`);
+    expect(mac.received).toEqual([
+      { tool: "fs.list", args: { path: "/Users/ray/code" } },
+      { tool: "fs.list", args: {} },
+    ]);
+  });
+
+  it("leaves dot entries out unless asked, then marks each entry", async () => {
+    const mac = signInMac(() => ({
+      path: "/Users/ray",
+      parent: "/Users",
+      entries: [
+        { name: ".config", type: "dir" },
+        { name: "code", type: "dir" },
+        { name: ".zshrc", type: "file" },
+      ],
+      truncated: false,
+    }));
+    const entriesAt = async (query: string) =>
+      (await (await app.request(`/devices/${mac.id}/files${query}`)).json()).entries;
+    expect(await entriesAt("")).toEqual([{ name: "code", type: "dir" }]);
+    expect(await entriesAt("?includeHidden=1")).toEqual([
+      { name: ".config", type: "dir", hidden: true },
+      { name: "code", type: "dir", hidden: false },
+      { name: ".zshrc", type: "file", hidden: true },
+    ]);
+  });
+
+  it("creates a folder and answers its path", async () => {
+    const mac = signInMac(() => ({ path: "/Users/ray/code/notes" }));
+    const body = { parent: "/Users/ray/code", name: "notes" };
+    expect(await answerOf(await makeFolder(mac.id, body))).toEqual([
+      201,
+      { path: "/Users/ray/code/notes" },
+    ]);
+    expect(mac.received).toEqual([{ tool: "fs.mkdir", args: body }]);
+  });
+
+  it.each([
+    { parent: "/a", name: "x/y" },
+    { parent: "/a", name: "x\\y" },
+    { parent: "/a", name: ".." },
+    { parent: "/a", name: " padded " },
+    { parent: "", name: "x" },
+    null,
+  ])("refuses to create %j without contacting the device", async (body) => {
+    const mac = signInMac(() => ({}));
+    expect(await answerOf(await makeFolder(mac.id, body))).toEqual([
+      400,
+      { error: "invalid_name" },
+    ]);
+    expect(mac.received).toEqual([]);
+  });
+
+  it.each([
+    ["not_found", 404, "not_found"],
+    ["not_a_directory", 400, "not_a_directory"],
+    ["permission_denied", 403, "permission_denied"],
+    ["unsupported_action", 409, "upgrade_required"],
+    ["fs_failed", 503, "unavailable"],
+    ["already_exists", 409, "already_exists"],
+    ["invalid_args", 400, "invalid_name"],
+  ] as const)("answers the device's error %s without its words", async (code, status, error) => {
+    const mac = signInMac(() => new DeviceError(code, "private detail"));
+    expect(await answerOf(await makeFolder(mac.id, { parent: "/a", name: "b" }))).toEqual([
+      status,
+      { error },
+    ]);
+    if (code === "already_exists" || code === "invalid_args") return;
+    expect(await answerOf(await app.request(`/devices/${mac.id}/files`))).toEqual([
+      status,
+      { error },
+    ]);
   });
 });

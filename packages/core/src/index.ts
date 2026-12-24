@@ -19,7 +19,6 @@ import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
 import { romeToolPorts } from "./core/rome-tool-ports.js";
-import { createNodeDevicesService } from "./devices/node-devices.js";
 import { createRomeNodeService } from "./desktops/rome-node-service.js";
 import type { Admission, MessageEntry } from "./chats/connected-accounts/admission.js";
 import {
@@ -712,7 +711,6 @@ async function main() {
     for (const spec of PERSONAL_DATA_SOURCES)
       personalDataRepo.setState(spec.source, originId, "off");
   };
-  const nodeDevices = createNodeDevicesService();
   const deviceModule = createDevices({ db, turnOffSyncedData: turnOriginOff });
   // Set once the routine engine runs.
   let followDevices: ((devices: readonly Device[]) => void) | undefined;
@@ -1662,7 +1660,7 @@ async function main() {
     settingsRepo,
     chatMemory: createChatMemory(),
     // Checks a device folder a topic chat's Settings add as a working folder.
-    devices: nodeDevices,
+    devices,
     // What an app chat tells the Concierge about its app.
     describeApp: (appId) => describeApp(appCatalog, appId),
     reactInChat: async (chat, messageId, emoji) => {
@@ -3577,7 +3575,6 @@ async function main() {
       provisionAfterLink: () => provisionAfterLink(),
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
-      nodeDevices,
       romeNode,
       channelsService,
       chatSettings,
@@ -4102,7 +4099,6 @@ async function main() {
     // Before the model providers close, so a triage they cut off is not taken for a failed one.
     serviceFollows.stop();
     following.stop();
-    nodeDevices.close();
 
     if (internalApi) {
       try {
