@@ -104,6 +104,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       claimMailbox: () => () => {},
       connectionsTo: (service) =>
         held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
+      hasSyncState: (id) => store.syncStateOf(id) !== null,
       cloudSecret: () => cloudSecretOf(db),
     });
     const notHere = () => Promise.reject(new Error("this test connects by giving a grant"));
@@ -465,6 +466,21 @@ describe("webhooks", () => {
     expect(github.hooksOf("/orgs/acme")).toEqual([]);
   });
 
+  it("tell of nothing more once unsubscribed from, although GitHub keeps them", async () => {
+    const { subscribe, unsubscribe, github, deliver, happens, ids } = await rome();
+    await subscribe(WEB, "push");
+    await subscribe({ repo: "Acme/Api" }, "push");
+    const late = github.happens("Acme/Web", "push", "g1");
+    github.instead = (call) =>
+      call.startsWith("DELETE") ? Response.json({ message: "no" }, { status: 403 }) : undefined;
+    await unsubscribe(WEB);
+    await settle();
+    expect(await deliver(late)).toEqual([200]);
+    expect(await happens("Acme/Web", "push", "g2")).toEqual([200]);
+    expect(await happens("Acme/Api", "push", "g3")).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g3"]);
+  });
+
   it("are found past the first page", async () => {
     const { subscribe, github, url } = await rome({ older: true });
     for (let i = 0; i < 100; i++) github.addHook(HOOKS, `https://ci.example/${i}`, ["push"]);
@@ -733,6 +749,19 @@ describe("Rome's GitHub App, by its one URL", () => {
     ])
       expect(await deliver(github.happens("Acme/Service", event, id, renamed))).toEqual([200]);
     expect(ids()).toEqual(["github:octocat:g1", "github:octocat:g2"]);
+  });
+
+  it("tells a repository that took another's name from the one that had it", async () => {
+    const { subscribe, github, deliver, ids } = await rome(APP);
+    await subscribe(WEB, "push");
+    await subscribe({ repo: "Acme/Api" }, "issues");
+    const taken = { repository: { id: 2, full_name: "Acme/Web" } };
+    expect(await deliver(github.happens("Acme/Api", "push", "g1", taken))).toEqual([200]);
+    expect(await deliver(github.happens("Acme/Api", "issues", "g2", taken))).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g2"]);
+    const isNew = { repository: { id: 3, full_name: "Acme/Web" } };
+    expect(await deliver(github.happens("Acme/Web", "push", "g3", isNew))).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g2", "github:octocat:g3"]);
   });
 
   it("gives no account another's repository while it does not know the id of its own", async () => {

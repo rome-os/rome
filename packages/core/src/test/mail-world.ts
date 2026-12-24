@@ -82,6 +82,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       claimMailbox: () => claims.claim(),
       connectionsTo: (name) =>
         held.all().flatMap((each) => (each.service === name ? each.connectionId : [])),
+      hasSyncState: (id) => store.syncStateOf(id) !== null,
       cloudSecret: () => cloudSecretOf(db),
     });
     const refresh = async (): Promise<Credential> => {

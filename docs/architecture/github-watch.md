@@ -44,7 +44,7 @@ Each delivery is signed in `x-hub-signature-256` over the exact body. GitHub sig
 
 The relay is told `taken` once Events has the event, and for GitHub's test of a new webhook. It is told `rejected` for a wrong signature, a delivery with no event name or id, or one that no connection follows, and `not_yet` while GitHub was not told of the current subscriptions, and for up to two minutes while a connection starts. The relay keeps a delivery for a day. While the sign-in is broken, deliveries are still taken and published, as a delivery is its own proof and the stored `syncState` is enough to read it.
 
-Rome publishes the events that someone is subscribed to now, and the rest is `taken` without being published. The GitHub App sends every event of a repository, and a webhook goes on after its last subscription while the sign-in is broken. Published as well: the events that a webhook had before Rome recorded them, and what a webhook that Rome did not record delivers.
+Rome publishes the events that someone is subscribed to now. While the account is subscribed to anything, the rest is `taken` without being published: the GitHub App sends every event of a repository, and a webhook goes on after its last subscription while the sign-in is broken. The events that a webhook had before Rome recorded them are published too, for as long as someone is subscribed on its target.
 
 ## Subscribing
 
@@ -86,5 +86,7 @@ What comes to `…/h/abc/github` and is not signed with the older secret goes to
 `watch_state` holds the older secret under the kind `github`. An older Rome also followed repositories through the GitHub App, under `github_app`. At the first start with that connection, each becomes a subscription to `*`, every event of its repository, and its older record goes in the same transaction. `core:github_unsubscribe` ends it.
 
 At start Rome publishes the GitHub events that the Connector app had stored and not published yet, under their own ids. The app may still publish the same ones, and Events drops the repeat.
+
+The first round after the upgrade records GitHub's id of each repository followed through the GitHub App. One that was renamed in the day before has none, as the gateway knows no older names. When another repository is followed too, its events are rejected until the gateway stops posting them within the day. Subscribe to the new name, as after any rename.
 
 An older version does not know the new URL and rejects what is posted there. Its `core:github_unsubscribe` finds no subscription made since, as the ids then had no account. After a downgrade, subscribe again for each repository and organization, those followed through the GitHub App too. The next upgrade joins the webhooks into one when someone subscribes on their target.

@@ -88,7 +88,11 @@ function rome() {
         };
       }),
   };
-  const world = { mailbox: "https://relay.example/h/box.sig" as string | null, held: [ID] };
+  const world = {
+    mailbox: "https://relay.example/h/box.sig" as string | null,
+    held: [ID],
+    otherFollowed: false,
+  };
   const claims = new MailboxClaims(() => {});
   /** Rome's own process: a restart makes these anew. */
   const boot = () => {
@@ -96,6 +100,7 @@ function rome() {
       mailboxUrl: async () => world.mailbox,
       claimMailbox: () => claims.claim(),
       connectionsTo: (name) => (name === "forge" ? world.held : []),
+      hasSyncState: (id) => id === "other" && world.otherFollowed,
       cloudSecret: () => "cloud",
     });
     const deliver = routeByUrl({
@@ -151,6 +156,7 @@ function rome() {
     /** Has a second connection follow, for which only `p2` is. Answers how to stop it. */
     async followBeside() {
       world.held = [ID, "other"];
+      world.otherFollowed = true;
       const read = ({ body }: { body: Uint8Array | null }, known: Known<object>) =>
         JSON.parse(Buffer.from(body ?? []).toString()).id === "p2"
           ? { ...known, events: [] }
@@ -237,6 +243,13 @@ it("has a request sent again that is also for a connection that is away, and no 
   await follow(push("a/b"));
   expect(await post({ id: "p1" })).toBe(503);
   await pass(2 * 60_000);
+  expect(await post({ id: "p1" })).toBe(200);
+});
+
+it("waits at a boot for no connection that follows nothing", async () => {
+  const { follow, post, world } = rome();
+  world.held = [ID, "other"];
+  await follow(push("a/b"));
   expect(await post({ id: "p1" })).toBe(200);
 });
 

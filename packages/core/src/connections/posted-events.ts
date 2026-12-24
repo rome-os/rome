@@ -95,6 +95,9 @@ export interface PostedEventsDeps {
   claimMailbox(): () => void;
   /** See {@link PostedEvents.connectionsTo}. */
   connectionsTo(service: string): readonly string[];
+  /** Whether a `syncState` is stored for the connection. With none, its service was asked for
+   *  nothing, so no request is for it. */
+  hasSyncState(connectionId: string): boolean;
   /** See {@link CloudEndpoint}. */
   cloudSecret(): string;
 }
@@ -144,6 +147,8 @@ export class PostedEvents {
   receiver(service: string): { receive(request: MailboxDelivery): Promise<MailboxAnswer> } {
     return {
       receive: async (request) => {
+        for (const [id, { backBy }] of this.#followers)
+          if (backBy !== null && backBy <= Date.now()) this.#followers.delete(id);
         const answers = await Promise.all(
           this.connectionsTo(service).map((id) => this.#show(id, request)),
         );
@@ -166,10 +171,10 @@ export class PostedEvents {
     request: MailboxDelivery,
   ): Promise<{ mayBeOwn: boolean; answer: MailboxAnswer }> {
     const follower = this.#followers.get(connectionId);
-    const until = follower ? follower.backBy : this.#startedBy;
-    if (until !== null && until <= Date.now()) return { mayBeOwn: false, answer: "rejected" };
-    // Nothing says yet what it follows.
-    if (!follower) return { mayBeOwn: true, answer: "not_yet" };
+    if (!follower)
+      return this.#startedBy <= Date.now()
+        ? { mayBeOwn: false, answer: "rejected" }
+        : { mayBeOwn: this.deps.hasSyncState(connectionId), answer: "not_yet" };
     const { posts, settled, backBy } = follower;
     const mayBeOwn = this.#read(follower, request) !== null;
     if (backBy !== null) return { mayBeOwn, answer: "not_yet" };

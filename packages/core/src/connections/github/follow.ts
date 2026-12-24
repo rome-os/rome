@@ -88,25 +88,38 @@ const why = (error: GithubRefused | NoAnswer | NotSent) =>
       ? error.message
       : "no answer came";
 
-/** The targets a delivery is of. A repository that was renamed can be two of them, by its older
- *  name and by its new one. Empty for one that was not recorded. */
-function targetsOf(
+/** The keys of the targets a delivery is of. A repository that was renamed can be two of them, by
+ *  its older name and by its new one. */
+function keysOf(
   targets: GithubKept["targets"],
   { headers }: MailboxDelivery,
-  data: Record<string, unknown>,
-): [string, Followed][] {
-  const all = Object.entries(targets);
+  { repository, organization }: Record<string, unknown>,
+  isOwn: boolean,
+): string[] {
+  const { id, full_name } = (repository ?? {}) as { id?: unknown; full_name?: unknown };
+  const named = keyOf({ repo: String(full_name) });
+  const which = (fits: (followed: Followed, key: string) => boolean) =>
+    Object.keys(targets).filter((key) => fits(targets[key], key));
+
   if (headerOf(headers, GATEWAY_HEADER) === undefined) {
-    const id = Number(headerOf(headers, HOOK_ID_HEADER));
-    return all.filter(([, { hook }]) => hook?.id === id);
+    const hookId = Number(headerOf(headers, HOOK_ID_HEADER));
+    const recorded = which(({ hook }) => hook?.id === hookId);
+    if (recorded.length > 0) return recorded;
+    // The answer that told of the webhook was lost, or it was ended since.
+    const { login } = (organization ?? {}) as { login?: unknown };
+    return [named, keyOf({ org: String(login) })];
   }
-  const repository = data.repository as { id?: unknown; full_name?: unknown } | undefined;
-  const named = keyOf({ repo: String(repository?.full_name) });
-  // What the GitHub App delivers is of none that has a webhook, which delivers the same event.
-  return all.filter(
-    ([key, { hook, repositoryId }]) =>
-      !hook && (key === named || (repositoryId !== undefined && repositoryId === repository?.id)),
+  // A target with a webhook has the same event from that.
+  const byId = which(
+    ({ hook, repositoryId }, key) =>
+      !hook && (repositoryId === undefined ? key === named : repositoryId === id),
   );
+  if (byId.length > 0) return byId;
+  // Another repository may have taken the name that was subscribed to.
+  const byName = which(({ hook }, key) => !hook && key === named);
+  if (byName.length > 0 || !isOwn) return byName;
+  // Renamed, and signed for this connection before any id was recorded.
+  return which(({ hook, repositoryId }) => !hook && repositoryId === undefined);
 }
 
 /** Reads a delivery, whichever way it comes. */
@@ -119,13 +132,13 @@ export const readGithubRequest: ReadWebhookRequest<GithubKept> = (
   const event = own ?? readDelivery(request, cloudSecret);
   if (!event) return null;
   if (event === "ping") return { data, syncBy, events: [] };
-  const targets = targetsOf(data.targets, request, event.data);
-  // Signed with Rome's one secret, it is some other account's. Signed with this connection's
-  // own, it comes from a webhook that was not recorded, or a repository renamed since.
-  if (targets.length === 0) return own ? { data, syncBy, events: [event] } : null;
-  const isWanted = targets.some(([key, { hook }]) => {
+  const keys = keysOf(data.targets, request, event.data, own !== null);
+  // Signed with Rome's one secret, it is some other account's.
+  if (!own && !keys.some((key) => key in data.targets)) return null;
+  const isWanted = keys.some((key) => {
     const events = wanted.flatMap((each) => (keyOf(targetOf(each)) === key ? each.event : []));
-    return events.length > 0 && covers([...events, ...(hook?.earlier ?? [])], event.name);
+    const earlier = data.targets[key]?.hook?.earlier ?? [];
+    return events.length > 0 && covers([...events, ...earlier], event.name);
   });
   return { data, syncBy, events: isWanted ? [event] : [] };
 };
