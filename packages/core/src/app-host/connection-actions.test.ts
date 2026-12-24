@@ -308,7 +308,10 @@ it("a routine is saved with the account it means, or not at all", async () => {
       },
       { kind: "person" },
     );
-  expect(await save({})).toMatchObject({ error: expect.stringContaining("ann, bob") });
+  expect(await save({})).toMatchObject({
+    error: expect.stringContaining("ann, bob"),
+    actionAccounts: ["ann", "bob"],
+  });
   // Each account's own schema decides.
   expect(await save({ account: "bob" })).toMatchObject({ error: expect.stringContaining("page") });
   accounts.pop();

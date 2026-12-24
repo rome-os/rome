@@ -493,7 +493,11 @@ export class SetupManager {
         origin: () => managed.origin,
       },
     );
-    return { connectionId: connection.id };
+    const asked = target.connectionId;
+    return {
+      connectionId: connection.id,
+      ...(asked && asked !== connection.id ? { insteadOf: asked } : {}),
+    };
   }
 }
 

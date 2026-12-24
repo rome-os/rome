@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, like, sql } from "drizzle-orm";
 import { v4 as uuid } from "uuid";
 import { routineRuns, routines } from "../schema.js";
-import type { DrizzleDb } from "../index.js";
+import type { DrizzleDb, DrizzleTx } from "../index.js";
 import { actorOfOwner } from "../../access/owner-actor.js";
 import {
   currentSessionActor,
@@ -187,6 +187,35 @@ export class RoutinesRepository {
       .set({ account: to })
       .where(and(like(routines.actionName, "device:%"), inArray(routines.account, [...from])))
       .returning();
+  }
+
+  /** Writes `account`, the only one `service` has, in each routine that means it and
+   *  names none: as its action's account, and as its trigger's. A paused routine and an
+   *  agent's wait too. Answers those routines. */
+  nameOnlyAccount(tx: DrizzleTx, service: string, account: string): Routine[] {
+    return tx
+      .select()
+      .from(routines)
+      .all()
+      .flatMap((row) => {
+        const trigger = row.trigger as Trigger;
+        const ofAction = row.account === null && row.actionName.startsWith(`${service}:`);
+        const ofEvent =
+          trigger.type === "event-bus" &&
+          trigger.account === undefined &&
+          trigger.eventName.trim().startsWith(`provider:event:${service}.`);
+        if (!ofAction && !ofEvent) return [];
+        const named = {
+          ...row,
+          ...(ofAction ? { account } : {}),
+          ...(ofEvent ? { trigger: { ...trigger, account } } : {}),
+        };
+        tx.update(routines)
+          .set({ account: named.account, trigger: named.trigger })
+          .where(eq(routines.id, row.id))
+          .run();
+        return [toRoutine(named)];
+      });
   }
 
   async findAll() {

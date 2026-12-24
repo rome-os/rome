@@ -31,7 +31,6 @@ import {
   disconnectingGrant,
   givenGrant,
   reachedAccount,
-  reachesAnotherAccount,
   renewedGrant,
   sameAccount,
 } from "./connection.js";
@@ -509,10 +508,14 @@ export class ConnectionRegistry {
    *  mid-setup rather than resurrecting into `find()[0]`); omit it for an
    *  offerable placeholder (reuse the first existing connection of the connection kind,
    *  else mint one), or omit it with `opts.newConnection` to mint a new
-   *  connection of the kind. Refused while the
+   *  connection of the kind. Where the kind holds several accounts, the account the
+   *  grant reaches decides over all of these: the connection that has it is fixed, and
+   *  an account no connection has gets a new one. So the answer may be another
+   *  connection than the one addressed, which then stays as it was.
+   *  Refused while the
    *  connection, or a kind it excludes, is still disconnecting (a sign-in
-   *  then grants nothing and is not refused), and when it
-   *  reaches another account than the connection it fills. A connection
+   *  then grants nothing and is not refused), and, where the kind holds one
+   *  account, when it reaches another than the connection it fills. A connection
    *  holds one grant, so the grant's name changes nothing. */
   async giveGrant(
     connectionKind: string,
@@ -653,21 +656,25 @@ export class ConnectionRegistry {
     }
     const account =
       registered && profile !== undefined ? accountOf(registered.descriptor, profile) : undefined;
-    // A connection's account never changes, so a grant that reaches another
-    // account than the one `conn` reaches is refused: the guardian disconnects
-    // it first (docs/design/connections.md).
-    if (registered && account && conn) {
-      const held = (await this.store.grantOf(conn.id)) ?? NO_GRANT;
-      if (reachesAnotherAccount(registered.descriptor, held, account)) {
-        if (opts.signIn) return conn;
-        // A grant that addresses no connection, on a kind that holds several
-        // accounts, is adding an account: it mints beside the one it found.
-        if (connectionId || !registered.descriptor.severalAccounts) {
-          throw new Error(
-            `${label(connectionKind)} is connected to another account. Disconnect it in Settings → Connections first, then connect this account.`,
-          );
+    // A connection's account never changes (docs/design/connections.md).
+    if (registered && account) {
+      const { descriptor } = registered;
+      const held =
+        conn && reachedAccount(descriptor, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
+      if (!held || !sameAccount(held, account)) {
+        const known = descriptor.severalAccounts
+          ? await this.ofKindReaching(connectionKind, account)
+          : undefined;
+        if (known) conn = known;
+        else if (conn && held) {
+          if (opts.signIn) return conn;
+          if (!descriptor.severalAccounts) {
+            throw new Error(
+              `${label(connectionKind)} is connected to another account. Disconnect it in Settings → Connections first, then connect this account.`,
+            );
+          }
+          conn = undefined;
         }
-        conn = undefined;
       }
     }
     const minting = !conn;
@@ -737,12 +744,31 @@ export class ConnectionRegistry {
     connectionId: ConnectionId,
     account: GrantAccount,
   ): Promise<void> {
-    const other =
-      (await this.store.reaching(account, connectionId)) ??
-      (await this.unrecordedReaching(account, connectionId));
+    const other = await this.reaching(account, connectionId);
     if (other) {
       throw new AccountAlreadyConnectedError(descriptor.connectionKind, account.accountId, other);
     }
+  }
+
+  /** The connection of `connectionKind` that reaches `account`. */
+  private async ofKindReaching(
+    connectionKind: string,
+    account: GrantAccount,
+  ): Promise<ConnectionImpl | undefined> {
+    const id = await this.reaching(account);
+    const conn = id === null ? undefined : this.connections.get(id);
+    return conn?.connectionKind === connectionKind ? conn : undefined;
+  }
+
+  /** The Connection, of any kind and other than `exceptId`, that reaches `account`. */
+  private async reaching(
+    account: GrantAccount,
+    exceptId: ConnectionId = "",
+  ): Promise<ConnectionId | null> {
+    return (
+      (await this.store.reaching(account, exceptId)) ??
+      (await this.unrecordedReaching(account, exceptId))
+    );
   }
 
   /** The Connection, other than `exceptId`, whose held grant has no stored

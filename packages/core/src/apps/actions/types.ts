@@ -38,6 +38,8 @@ export interface AccountAction extends Action {
   readonly refused?: string;
   /** Set when it is refused because the call must name an account and does not. */
   readonly unnamed?: true;
+  /** With `unnamed`: the accounts a call can name, where the service has several. */
+  readonly accounts?: readonly string[];
 }
 
 const MISSING_TOOL = Symbol("missing-tool");

@@ -16,8 +16,10 @@ const connectionsWith = (...accounts: string[]) => ({
 });
 
 it("asks for an account only once there are several, and lists them", () => {
-  expect(eventAccountFor(connectionsWith(), MAIL)).toEqual({});
-  expect(eventAccountFor(connectionsWith("yu@acme.com"), MAIL)).toEqual({});
+  expect(eventAccountFor(connectionsWith(), MAIL)).toEqual({ accounts: [] });
+  expect(eventAccountFor(connectionsWith("yu@acme.com"), MAIL)).toEqual({
+    accounts: ["yu@acme.com"],
+  });
   const several = eventAccountFor(connectionsWith("yu@acme.com", "yu@home.com"), ` ${MAIL} `);
   expect(several.accounts).toEqual(["yu@acme.com", "yu@home.com"]);
   expect(several.error).toContain("yu@acme.com, yu@home.com");

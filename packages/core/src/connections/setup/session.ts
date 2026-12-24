@@ -252,13 +252,10 @@ export class SetupSession {
         // The one durable write; `done` is set only after it resolves.
         Effect.map(
           promised((signal) => this.#deps.commit(grant, signal)),
-          (committed): SetupState => {
-            const connectionId = committed?.connectionId;
-            return {
-              status: "done",
-              grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
-            };
-          },
+          (committed): SetupState => ({
+            status: "done",
+            grant: { summary: grant.summary, ...committed },
+          }),
         ),
       ),
       Effect.matchCause({
