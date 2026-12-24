@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
-import type * as connections from "../../connections/message.js";
+import type * as connections from "../../connections/messaging/message.js";
 import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";

@@ -37,13 +37,13 @@ describe("a chat switched off", () => {
     const { admit } = heard({ enabled: false });
 
     const answers = await Promise.all([
-      admit("conn-1", "discord", message("hi", "ambient")),
-      admit("conn-1", "discord", message("what is left?", "mention")),
-      admit("conn-1", "discord", message("/stop", "ambient")),
-      admit("conn-1", "discord", message("/stop")),
-      admit("conn-1", "discord", message("/stop", "mention")),
-      admit("conn-1", "discord", message("/stop", "reply")),
-      admit("conn-1", "discord", message("/stop", "bot_thread")),
+      admit("conn-1", "discord", message("hi", "ambient"), true),
+      admit("conn-1", "discord", message("what is left?", "mention"), true),
+      admit("conn-1", "discord", message("/stop", "ambient"), true),
+      admit("conn-1", "discord", message("/stop"), true),
+      admit("conn-1", "discord", message("/stop", "mention"), true),
+      admit("conn-1", "discord", message("/stop", "reply"), true),
+      admit("conn-1", "discord", message("/stop", "bot_thread"), true),
     ]);
 
     expect(answers).toEqual([false, false, false, false, true, true, true]);
@@ -52,13 +52,26 @@ describe("a chat switched off", () => {
   it("is heard where the chat cannot be switched off, as a direct message cannot", async () => {
     const { admit } = heard({ enabled: false, offersEnabled: false });
 
-    expect(await admit("conn-1", "discord", message("hi", "direct"))).toBe(true);
+    expect(await admit("conn-1", "discord", message("hi", "direct"), true)).toBe(true);
   });
 
   it("reads no settings for a kind whose chats cannot be switched off", async () => {
     const { admit, get } = heard({ enabled: false });
 
-    expect(await admit("conn-1", "telegram", message("hi", "ambient"))).toBe(true);
+    expect(await admit("conn-1", "telegram", message("hi", "ambient"), true)).toBe(true);
+    expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("a space where Rome does not listen", () => {
+  it("counts as switched off for every kind, whatever the chat's own setting", async () => {
+    const { admit, get } = heard({ enabled: true, offersEnabled: false });
+
+    for (const kind of ["discord", "telegram"]) {
+      expect(await admit("conn-1", kind, message("hi", "direct"), false)).toBe(false);
+      expect(await admit("conn-1", kind, message("/stop", "ambient"), false)).toBe(false);
+      expect(await admit("conn-1", kind, message("/stop", "direct"), false)).toBe(true);
+    }
     expect(get).not.toHaveBeenCalled();
   });
 });
@@ -67,6 +80,6 @@ describe("a chat switched on", () => {
   it("is heard", async () => {
     const { admit } = heard({ enabled: true });
 
-    expect(await admit("conn-1", "discord", message("hi", "ambient"))).toBe(true);
+    expect(await admit("conn-1", "discord", message("hi", "ambient"), true)).toBe(true);
   });
 });

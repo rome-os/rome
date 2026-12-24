@@ -58,7 +58,7 @@ import { type HistoryRange, PrivateMessageRefused } from "../../messaging/adapte
 import { type DiscordGet, readDiscordHistory, type WireChannel } from "./discord-history.js";
 import { botReadsHistory } from "./discord-permissions.js";
 import { discordAttachment } from "./discord-attachment.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import type { Command, CommandSpec, Commands } from "../../command.js";
 
 // discord.js loads when a Discord connection first needs it, not with every boot.

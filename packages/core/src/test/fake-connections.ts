@@ -11,7 +11,7 @@ import type {
 import { settled } from "../connections/actor/messaging-client.js";
 import { AccountNotConnected } from "../connections/errors.js";
 import { connectionMessaging } from "../connections/held-messaging.js";
-import type { Message } from "../connections/message.js";
+import type { Message } from "../connections/messaging/message.js";
 import { UnheardSpaces } from "../connections/messaging/unheard-spaces.js";
 import type { LiveMessagingClient } from "../connections/types.js";
 import { promised } from "../connections/promised.js";
@@ -40,8 +40,8 @@ export function portsOver(
   registry: HeldRegistry,
   channelOf: ChannelOf = (connection) => connection.connectionKind,
   accountOf: (connectionId: string) => Account | null = () => null,
+  messaging = messagingOver(registry, accountOf),
 ): ConnectionPortsDeps & { messaging: ReturnType<typeof connectionMessaging> } {
-  const messaging = messagingOver(registry, accountOf);
   return { registry, messaging, arrivals: arrivals(messaging, channelOf), channelOf, accountOf };
 }
 

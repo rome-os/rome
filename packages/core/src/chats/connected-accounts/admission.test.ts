@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import type * as connections from "../../connections/message.js";
+import type * as connections from "../../connections/messaging/message.js";
 import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
@@ -201,8 +201,14 @@ describe("OrderedAdmission", () => {
     const hear = async (message: ChannelMessage) => {
       heard.push(message.messageId);
     };
-    const stuck = admission.deliver(connection, inbound("stuck"), hear, undefined);
-    const next = admission.deliver(connection, inbound("next"), hear, undefined);
+    const stuck = admission.deliver(connection, inbound("stuck"), hear, {
+      listening: true,
+      installation: undefined,
+    });
+    const next = admission.deliver(connection, inbound("next"), hear, {
+      listening: true,
+      installation: undefined,
+    });
     await expect(stuck).rejects.toBeInstanceOf(AdmissionTimedOut);
     await expect(next).resolves.toBeUndefined();
     expect(heard).toEqual(["next"]);
@@ -231,7 +237,7 @@ describe("OrderedAdmission", () => {
         async (message, entry) => {
           heard.push([message.messageId, entry]);
         },
-        installation,
+        { listening: true, installation },
       );
     }
     // The entry hears the sender's installation as given, and none when absent.
@@ -252,7 +258,7 @@ describe("OrderedAdmission", () => {
         async (message) => {
           heard.push(message.messageId);
         },
-        undefined,
+        { listening: true, installation: undefined },
       ),
     ).resolves.toBeUndefined();
     expect(heard).toEqual([]);

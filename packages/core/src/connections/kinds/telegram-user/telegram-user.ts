@@ -9,7 +9,7 @@ import {
 import type { NewMessageEvent } from "telegram/events/NewMessage.js";
 import type { StringSession } from "telegram/sessions/StringSession.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { promised } from "../../promised.js";
 import type { Attachment, OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";

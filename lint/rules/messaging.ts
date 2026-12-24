@@ -8,11 +8,7 @@ import type { ImportRule } from "../import-rules.js";
 const MESSAGING = "connections/messaging/";
 
 /** What Messaging may import of the rest of Connections. */
-const ALLOWED: ReadonlySet<string> = new Set([
-  "connections/errors.ts",
-  "connections/message.ts",
-  "connections/types.ts",
-]);
+const ALLOWED: ReadonlySet<string> = new Set(["connections/errors.ts", "connections/types.ts"]);
 
 const fromMessaging = (from: string): boolean =>
   from.startsWith(MESSAGING) && !/\.test\.tsx?$/.test(from);

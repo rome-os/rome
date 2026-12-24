@@ -4,15 +4,20 @@
 
 import { Effect } from "effect";
 import type { ConnectionMessaging } from "../../connections/held-messaging.js";
-import type { Message } from "../../connections/message.js";
+import type { Message } from "../../connections/messaging/message.js";
 import { promised } from "../../connections/promised.js";
 import type { Connection } from "../../connections/types.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("channel-ports");
 
-/** Settles once the message is accepted. */
-export type HearsArrival = (connection: Connection, message: Message) => Promise<void>;
+/** Settles once the message is accepted. `listening` is whether Rome listens in the
+ *  space it was said in. */
+export type HearsArrival = (
+  connection: Connection,
+  message: Message,
+  listening: boolean,
+) => Promise<void>;
 
 export interface Arrivals {
   /** Gives `hears` every message of `channel` from now on. A channel has one
@@ -28,7 +33,7 @@ export function arrivals(
   const ports = new Map<string, HearsArrival>();
   /** Connections already reported as backing no channel. */
   const reported = new Set<string>();
-  messaging.start((message, on) =>
+  messaging.start((message, on, listening) =>
     Effect.suspend(() => {
       const connection = messaging.connectionOf(on);
       if (!connection) return Effect.void;
@@ -46,7 +51,7 @@ export function arrivals(
         return Effect.void;
       }
       const hears = ports.get(channel);
-      return hears ? promised(() => hears(connection, message)) : Effect.void;
+      return hears ? promised(() => hears(connection, message, listening)) : Effect.void;
     }),
   );
   return { onChannel: (channel, hears) => void ports.set(channel, hears) };

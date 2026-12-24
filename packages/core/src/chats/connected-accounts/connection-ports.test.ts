@@ -8,7 +8,7 @@ import {
 } from "./connection-ports.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
-import type * as connections from "../../connections/message.js";
+import type * as connections from "../../connections/messaging/message.js";
 import { legacyMessage, makePasteTalk } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf } from "../../test/db.js";
 import { portsOver, fakeRegistry } from "../../test/fake-connections.js";

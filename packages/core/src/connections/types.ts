@@ -29,7 +29,7 @@ import type {
 } from "./errors.js";
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { OldCalls } from "./connection-layer/old-calls.js";
-import type { Message } from "./message.js";
+import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
 import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";

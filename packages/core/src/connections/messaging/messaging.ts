@@ -6,7 +6,7 @@
 import type { Account, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Effect } from "effect";
 import { AccountNotConnected } from "../errors.js";
-import type { Message } from "../message.js";
+import type { Message } from "./message.js";
 import type { LiveMessagingClient } from "../types.js";
 import type { MessagingFeature, MessagingFeatures } from "./adapter.js";
 import { type AccountSpaces, accountSpaces } from "./spaces.js";
@@ -81,8 +81,11 @@ export const METHODS: {
 export function createMessaging(held: HeldAccounts, unheard: UnheardSpaces): Messaging {
   return {
     ...accountSpaces(held, unheard),
-    // Rome hears every space alike: Chats does not leave any out yet.
-    start: (hear) => held.receive((message, on) => hear(message, on, true)),
+    start: (hear) =>
+      held.receive((message, on) => {
+        const id = message.where.space ?? on.id;
+        return hear(message, on, !unheard.has({ account: on, id }));
+      }),
     send: (from, chatId, message) =>
       Effect.suspend(
         () =>

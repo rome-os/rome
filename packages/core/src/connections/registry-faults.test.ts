@@ -15,7 +15,7 @@ import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import type { DrizzleTx, SqliteExec } from "../db/index.js";
 import type { ChatId } from "@rome-os/app-runtime";
-import type * as connections from "./message.js";
+import type * as connections from "./messaging/message.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository, StoredConnection } from "./repository.js";

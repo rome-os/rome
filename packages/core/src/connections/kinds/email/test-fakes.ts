@@ -1,6 +1,6 @@
 import type { ChannelMessage, ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { settled } from "../../actor/messaging-client.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { EmailAdapter, type EmailAdapterDeps } from "./email.js";
 
 /** An `EmailAdapter` as a test drives it: with promises, and handing each

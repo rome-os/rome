@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
 import { fakeKit, acting, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";

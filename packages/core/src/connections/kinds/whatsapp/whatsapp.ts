@@ -15,7 +15,7 @@ import type {
   SendRefused,
 } from "@rome-os/app-runtime";
 import { Deferred, Effect, type Scope } from "effect";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { promised } from "../../promised.js";
 import type { Attachment, OutgoingMessage } from "../../../types.js";
 import type {

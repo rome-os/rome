@@ -37,7 +37,7 @@ import {
 } from "./connection.js";
 import type { ConnectionEventHandler } from "./events.js";
 import type { ConnectionRecord, ConnectionsRepository } from "./repository.js";
-import type { Message } from "./message.js";
+import type { Message } from "./messaging/message.js";
 import {
   AccountAlreadyConnectedError,
   CredentialRejected,

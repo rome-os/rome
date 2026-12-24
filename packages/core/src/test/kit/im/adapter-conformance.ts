@@ -20,7 +20,7 @@ import type { MessageRepository } from "../../../chats/storage/message-repositor
 import { type Place, placeIn } from "../../../chats/storage/place.js";
 import { EMAIL_PLATFORM } from "../../../connections/email-chat-adapter.js";
 import { inboundRecording } from "../../../connections/inbound-recording.js";
-import type * as connections from "../../../connections/message.js";
+import type * as connections from "../../../connections/messaging/message.js";
 import { createTestDb, type TestDb } from "../../helpers.js";
 import { deferred, type VisibleMessage } from "./peer.js";
 

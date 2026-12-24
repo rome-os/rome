@@ -21,7 +21,7 @@ import { runSlackEffect } from "./run.js";
 import type { SlackAppCloud } from "./rome-cloud.js";
 import { bodyOf, fakeSlackCloud, fakeWorker, onTestClock, testClock } from "./test-fakes.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { RecordingStopped } from "../../types.js";
 import { drainable } from "../../test-fixtures.js";
 

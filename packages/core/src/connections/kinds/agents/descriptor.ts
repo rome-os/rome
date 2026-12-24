@@ -17,7 +17,7 @@
 import { Effect } from "effect";
 import { type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { messageAsText, refuseUnshownParts } from "../../outbound/send-refusals.js";
 import { z } from "zod";
 import {

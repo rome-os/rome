@@ -7,7 +7,7 @@
 // (lint/rules/contexts.ts): what an app receives is built here and nowhere else.
 
 import type { ChannelMessage, MessageAddressing } from "@rome-os/app-runtime";
-import type { Message } from "../../connections/message.js";
+import type { Message } from "../../connections/messaging/message.js";
 import {
   type AddressedRomeBy,
   addressedRomeBy,
