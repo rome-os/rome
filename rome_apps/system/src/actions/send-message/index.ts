@@ -402,14 +402,15 @@ async function sendingAs(
     summaries.filter(
       (summary) => summary.sendable && summary.platform && summary.platform === target?.platform,
     ).length > 1;
+  if (several && target?.shownAs) {
+    const { service, account } = target.shownAs;
+    return account ? `${service} · ${account}` : service;
+  }
   // An account's channel can be an id, which says nothing to a person.
-  const service =
-    CHANNEL_LABELS[named] ??
-    (target && (several || ID.test(named))
-      ? (CHANNEL_LABELS[target.platform ?? ""] ?? target.shownAs?.service ?? target.platform)
-      : undefined) ??
-    named;
-  return several && target?.shownAs?.account ? `${service} · ${target.shownAs.account}` : service;
+  const label = (name: string) => CHANNEL_LABELS[name];
+  if (!target || !ID.test(named)) return label(named) ?? named;
+  const { platform: on = named, shownAs } = target;
+  return label(on) ?? shownAs?.service ?? on;
 }
 
 /** What `system:send_message` takes: a message naming the account to send as by its

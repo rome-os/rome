@@ -666,12 +666,17 @@ describe("send_message preview", () => {
     const work = held("whatsapp", "whatsapp", "WhatsApp", "+15550001");
     const home = held(HOME, "whatsapp", "WhatsApp", "+15550002");
     const news = held(NEWS, "linkedin", "LinkedIn", null);
+    const linkedin = held("linkedin", "linkedin", "LinkedIn", "Ann");
+    const personal = held("telegram_user", "telegram", "Telegram account", "Ann (@ann)");
     const left = { name: "old", platform: "telegram", sendable: false };
 
     it.each([
       { accounts: [bot, left], channel: BOT, shown: "Telegram" },
       { accounts: [work, bot], channel: "whatsapp", shown: "WhatsApp" },
       { accounts: [news], channel: NEWS, shown: "LinkedIn" },
+      { accounts: [linkedin], channel: "linkedin", shown: "linkedin" },
+      { accounts: [linkedin, news], channel: NEWS, shown: "LinkedIn" },
+      { accounts: [bot, personal], channel: BOT, shown: "Telegram bot · Rome (@rome_bot)" },
       { accounts: [work, home], channel: "whatsapp", shown: "WhatsApp · +15550001" },
       { accounts: [work, home], channel: HOME, shown: "WhatsApp · +15550002" },
       { accounts: [work, home], channel: "gone", shown: "gone" },
