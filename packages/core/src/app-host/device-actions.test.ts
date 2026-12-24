@@ -6,10 +6,11 @@ import { dirname } from "node:path";
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import type { SessionActor } from "../access/session-actor.js";
+import { worksForTeam } from "../access/team.js";
 import { withAskingDevice } from "../apps/actions/asking-device.js";
 import type { TurnFacts } from "../agent/index.js";
 import { romeToolPorts } from "../core/rome-tool-ports.js";
-import { GUARDIAN_OWN_REFUSED, type ToolTurn } from "../apps/actions/agent-tool.js";
+import { TEAM_REFUSED, type ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ThreadContext } from "../core/types.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import type { DeviceReport, Devices } from "../devices/devices.js";
@@ -26,7 +27,6 @@ import {
   type TestRomeNode,
   WithBytes,
 } from "../test/rome-node.js";
-import { reachesGuardianOwn } from "./caller-notify.js";
 import { DeviceActions } from "./device-actions.js";
 
 let node: TestRomeNode;
@@ -49,7 +49,7 @@ beforeEach(async () => {
   });
   actions = new DeviceActions(
     devices,
-    (turn) => reachesGuardianOwn(turn, async () => null),
+    ({ actor }) => worksForTeam(actor, { isCloudEmailAllowed: (email) => email === MEMBER.email }),
     (device) => names.get(device),
   );
   rome.actionRegistry.provide(actions);
@@ -83,7 +83,10 @@ const report = (device: TestDevice, on = true, inputSchema: object = schemaOf("l
 
 const DRAW = "device:sketch.draw";
 const GUARDIAN = { kind: "guardian" } as SessionActor;
-const VISITOR = { kind: "visitor", accountId: "v" } as SessionActor;
+const MEMBER = { kind: "visitor", accountId: "m", email: "member@x.test" } as const;
+/** Someone an app is shared with, who is not on the team. */
+const VISITOR = { kind: "visitor", accountId: "v", email: "v@x.test" } as const;
+const COMMUNITY = { kind: "community", role: "member" } as SessionActor;
 const chat = { channel: "webchat", threadId: "chat-1" } as ThreadContext;
 const draw = (device?: string, over: Record<string, unknown> = {}, args: object = { length: 3 }) =>
   rome.actionEngine.run(DRAW, args as Record<string, unknown>, {
@@ -214,12 +217,13 @@ it("answers why a call did not run, or that its outcome is unknown, and calls on
   expect(phone.received).toHaveLength(2);
 });
 
-it("runs for the guardian alone, and tells no one else which devices there are", async () => {
+it("runs for the team, and tells no one else which devices there are", async () => {
   const phone = node.signIn();
   report(phone);
-  for (const over of [{ actor: VISITOR }, { actor: undefined }])
+  const outside: SessionActor[] = [VISITOR, COMMUNITY, { kind: "anonymous" }];
+  for (const actor of outside)
     for (const device of [phone.id, undefined])
-      expect(await errorOf(draw(device, over))).toBe(GUARDIAN_OWN_REFUSED);
+      expect(await errorOf(draw(device, { actor }))).toBe(TEAM_REFUSED);
   expect(phone.received).toEqual([]);
   const { inputSchema: _, ...seen } = rome.actionRegistry.get(DRAW)!;
   expect(JSON.stringify([seen, rome.actionRegistry.accountFor(DRAW)])).not.toContain(phone.id);
@@ -239,13 +243,16 @@ it("runs for the guardian alone, and tells no one else which devices there are",
       DRAW,
     );
   };
-  expect(await shown({ actor: GUARDIAN, channelContext: chat })).toBeDefined();
-  expect(await shown({ actor: VISITOR, channelContext: chat })).toBeUndefined();
-  expect(await shown({ channelContext: chat })).toBeUndefined();
-  // A routine of the guardian's, which no chat is behind.
+  for (const actor of outside) expect(await shown({ actor, channelContext: chat })).toBeUndefined();
+  // The third is a turn of several members' messages, which acts for no one.
+  for (const actor of [GUARDIAN, MEMBER, undefined]) {
+    expect(await shown({ actor, channelContext: chat })).toBeDefined();
+    expect(await draw(phone.id, { actor })).toMatchObject({ status: "ok" });
+  }
+  // A routine that no person made, which no chat is behind.
   const fired = { length: 3, __triggerPayload: { at: "now" } };
   await draw(phone.id, { actor: undefined, channelContext: undefined }, fired);
-  expect(phone.received).toEqual([{ tool: "sketch.draw", args: { length: 3 } }]);
+  expect(phone.received).toEqual(Array(4).fill({ tool: "sketch.draw", args: { length: 3 } }));
 });
 
 it("shows no card for a routine that names no device, and tells no device's id", async () => {

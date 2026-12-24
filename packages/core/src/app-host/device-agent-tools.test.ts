@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import type { SessionActor } from "../access/session-actor.js";
+import { worksForTeam } from "../access/team.js";
 import { withAskingDevice } from "../apps/actions/asking-device.js";
 import type { ThreadContext } from "../core/types.js";
 import type { Devices } from "../devices/devices.js";
@@ -11,7 +12,6 @@ import { createDevices } from "../devices/index.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { createTestRome, type TestRome } from "../test/kit/index.js";
 import { startRomeNode, type TestDevice, type TestRomeNode } from "../test/rome-node.js";
-import { reachesGuardianOwn } from "./caller-notify.js";
 import { DeviceActions } from "./device-actions.js";
 import {
   type DeviceToolDeps,
@@ -35,13 +35,13 @@ beforeEach(async () => {
     turnOffSyncedData: () => {},
     createClient: node.createClient,
   });
-  const guardianOwn: DeviceToolDeps["guardianOwn"] = (turn) =>
-    reachesGuardianOwn(turn, async () => null);
+  const forTeam: DeviceToolDeps["forTeam"] = ({ actor }) =>
+    worksForTeam(actor, { isCloudEmailAllowed: (email) => email === MEMBER.email });
   deps = {
     devices,
     romeNode: { state: async () => "online" },
-    actions: new DeviceActions(devices, guardianOwn, () => "Pad"),
-    guardianOwn,
+    actions: new DeviceActions(devices, forTeam, () => "Pad"),
+    forTeam,
   };
   for (const tool of deviceTools) rome.actionRegistry.register(tool.action(deps));
   registerOlderDeviceActions(rome.actionRegistry, deps);
@@ -69,7 +69,9 @@ const report = (device: TestDevice, on = true) =>
   );
 
 const GUARDIAN = { kind: "guardian" } as SessionActor;
-const VISITOR = { kind: "visitor", accountId: "v" } as SessionActor;
+const MEMBER = { kind: "visitor", accountId: "m", email: "member@x.test" } as const;
+/** Someone an app is shared with, who is not on the team. */
+const VISITOR = { kind: "visitor", accountId: "v", email: "v@x.test" } as const;
 const chat = { channel: "webchat", threadId: "chat-1" } as ThreadContext;
 const call = (name: string, args: Record<string, unknown> = {}, over: object = {}) =>
   rome.actionEngine.run(name, args, {
@@ -143,8 +145,9 @@ describe.each(["system:read_devices", "core:device_describe"])("%s", (name) => {
     expect(phone.received).toEqual([]);
   });
 
-  it("is refused to anyone but the guardian", async () => {
-    expect(await errorOf(call(name, {}, { actor: VISITOR }))).toMatch(/^guardian_only:/);
+  it("answers a member, and no one outside the team", async () => {
+    expect(await call(name, {}, { actor: MEMBER })).toMatchObject({ status: "ok" });
+    expect(await errorOf(call(name, {}, { actor: VISITOR }))).toMatch(/^team_only:/);
   });
 });
 
@@ -216,12 +219,14 @@ describe.each([
     expect(phone.received).toEqual([]);
   });
 
-  it("is refused to anyone but the guardian", async () => {
+  it("runs for a member, and for no one outside the team", async () => {
     const phone = node.signIn();
     report(phone);
     const saved = { operation: "sketch.draw", [device]: phone.id };
-    expect(await errorOf(call(name, saved, { actor: VISITOR }))).toMatch(/^guardian_only:/);
+    expect(await errorOf(call(name, saved, { actor: VISITOR }))).toMatch(/^team_only:/);
     expect(phone.received).toEqual([]);
+    expect(await call(name, saved, { actor: MEMBER })).toMatchObject({ status: "ok" });
+    expect(phone.received).toHaveLength(1);
   });
 });
 
@@ -253,12 +258,25 @@ describe("renaming and removing", () => {
     await expect.poll(() => node.devices.has(phone.id)).toBe(false);
   });
 
-  it("is refused to anyone but the guardian, with no approval asked", async () => {
+  it("lets a member do both, the removal once approved", async () => {
+    const phone = node.signIn({ name: "Phone" });
+    const over = { actor: MEMBER };
+    expect(await rename(phone.id, "Ours", over)).toMatchObject({ data: { renamed: true } });
+    expect(await call("system:remove_device", { deviceId: phone.id }, over)).toMatchObject({
+      status: "pending_approval",
+    });
+    const [approval] = await rome.repos.approvals.findPending();
+    await rome.repos.approvals.resolvePending(approval!.id, "approve", "visitor:m");
+    await rome.approvalHandler.onApproved(approval!.id);
+    await expect.poll(() => node.devices.has(phone.id)).toBe(false);
+  });
+
+  it("is refused to anyone outside the team, with no approval asked", async () => {
     const phone = node.signIn({ name: "Phone" });
     const over = { actor: VISITOR };
-    expect(await errorOf(rename(phone.id, "Mine", over))).toMatch(/^guardian_only:/);
+    expect(await errorOf(rename(phone.id, "Mine", over))).toMatch(/^team_only:/);
     expect(await errorOf(call("system:remove_device", { deviceId: phone.id }, over))).toMatch(
-      /^guardian_only:/,
+      /^team_only:/,
     );
     expect(node.devices.get(phone.id)!.name).toBe("Phone");
   });

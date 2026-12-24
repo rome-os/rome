@@ -73,8 +73,8 @@ platform, which `pnpm lint:devices` checks.
   After a removal through Rome the phone is a new device.
 - **Each tool of a device is an action, `device:<tool>`,** for agents, routines and
   apps, whatever number of devices have it. A tool of an ability that is off is not
-  offered. These actions run only for the guardian's own turns and for work that no
-  person started, which
+  offered. These actions run for the guardian, for the members of this Rome and for
+  work that acts for no one person, and refuse everyone else, which
   [`device-actions.ts`](../packages/core/src/app-host/device-actions.ts) checks. It
   does not check the `rome-node` command in a shell.
 - **A call names its device,** by id, in the slot where a connected service's tool
@@ -376,7 +376,7 @@ a deferred continuation reads it from its chat, so their later turns keep it.
 Limits:
 
 - The agent reaches the folder only through `device:` actions, which run for the
-  guardian alone ([Devices in Rome](#devices-in-rome)). A program has about 60
+  team alone ([Devices in Rome](#devices-in-rome)). A program has about 60
   seconds to answer, and a timeout does not cancel it. Output is not streamed.
 - The folder is the default `cwd` for the agent's commands, not a sandbox. `exec`
   runs as the device's OS user.

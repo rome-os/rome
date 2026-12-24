@@ -10,9 +10,9 @@ import { Effect, Result } from "effect";
 import { z } from "zod";
 import {
   agentToolsOf,
-  GUARDIAN_OWN_REFUSED,
-  type GuardianOwnGate,
   runningTurn,
+  TEAM_REFUSED,
+  type TeamGate,
   toolError,
   type ToolTurn,
 } from "../apps/actions/agent-tool.js";
@@ -28,8 +28,8 @@ export interface DeviceToolDeps {
   romeNode: { state(): Promise<DeviceServiceState> };
   /** Runs a device's tool, for the older names of it. */
   actions: Pick<DeviceActions, "call" | "called">;
-  /** Whether a turn may reach the guardian's devices. */
-  guardianOwn: GuardianOwnGate;
+  /** Whether a turn may reach the devices. */
+  forTeam: TeamGate;
 }
 
 const READ_DEVICES = "system:read_devices";
@@ -45,7 +45,7 @@ const deviceId = z.string().describe("The device's id, from system:read_devices.
 
 export const readDevices = agentTool({
   name: READ_DEVICES,
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description: `See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health, or running commands on a computer, with the \`device:\` actions that read or change them, and whether they read the person's own data. ${CHANGES} Use it when someone asks which devices there are, whether a device is online, or what Rome can reach on them, and to find the id a \`device:\` action takes as its account. Turn on a device connection with connect_service.`,
   sideEffects: "read-only",
   input: z.object({}),
@@ -153,7 +153,7 @@ function noteOn(
  *  start of Rome (saved-device-calls.ts); agents' prompts may still name it. */
 export const runOnDeviceTool = agentTool({
   name: RUN_ON_DEVICE,
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description: `The older name of the \`device:\` actions, one for each thing a device does: call those instead, with the device's id as account. This one runs the same thing on the device named, and on no device when none is named. ${CHANGES}`,
   // A read is the common call.
   sideEffects: "read-only",
@@ -201,7 +201,7 @@ async function runOlder(
 
 export const renameDevice = agentTool({
   name: "system:rename_device",
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description:
     "Rename one of Rome's devices, such as calling a phone \"Work iPhone\". Use it when someone asks to rename or relabel a device. Only the name changes, and the device may be offline. Find the device's id with system:read_devices",
   sideEffects: "write",
@@ -218,12 +218,12 @@ export const renameDevice = agentTool({
 
 export const removeDevice = agentTool({
   name: "system:remove_device",
-  guardianOnly: (deps) => deps.guardianOwn,
+  teamOnly: (deps) => deps.forTeam,
   description:
     "Remove one of Rome's devices, so Rome can no longer reach it or read what it offers. Use it when someone asks to remove, unlink or forget a device. The guardian approves it on a card first. Find the device's id with system:read_devices",
   sideEffects: "write",
   input: z.object({ deviceId }),
-  // Shown to the guardian alone, so it names the device whoever asked.
+  // Shown to the team alone, so it names the device whoever asked.
   approval: async (input, { deps }) => {
     const id = input.deviceId.trim();
     const listed = await Effect.runPromise(deps.devices.list());
@@ -280,7 +280,7 @@ export function registerOlderDeviceActions(
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
       const turn = runningTurn();
-      if (!(await deps.guardianOwn(turn))) return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      if (!deps.forTeam(turn)) return { status: "error", error: TEAM_REFUSED };
       return { status: "ok", data: await describeDevices(deps, turn) };
     },
   });
@@ -305,8 +305,7 @@ export function registerOlderDeviceActions(
       additionalProperties: false,
     },
     execute: async (input) => {
-      if (!(await deps.guardianOwn(runningTurn())))
-        return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      if (!deps.forTeam(runningTurn())) return { status: "error", error: TEAM_REFUSED };
       const parsed = olderRunInput.safeParse(input);
       if (!parsed.success)
         return { status: "error", error: `Invalid input: ${z.prettifyError(parsed.error)}` };

@@ -155,7 +155,7 @@ export function connectionToolWorkerCalls(
       }
       const action = STATIC_ACTIONS.has(name) ? actions.get(name) : toolAction(name, account);
       if (!action) return { status: "error", error: `${name} is unavailable.` };
-      // As the calling turn, since a device answers the guardian's turns alone.
+      // As the calling turn, since a device answers the team's turns alone.
       return actionExecutionContext.run(
         {
           executionId: "",

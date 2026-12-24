@@ -24,6 +24,20 @@ export function isOnTeam(
 }
 
 /**
+ * Whether work that acts for `actor` may use what the team shares and nobody
+ * else has, such as this Rome's devices. Work that acts for no one may: it is
+ * Rome's own, or a turn of several team members' messages. A turn that a
+ * community account or something from outside started is held to its tier's
+ * list of actions before this is asked (tier-actions.ts).
+ */
+export function worksForTeam(
+  actor: SessionActor | undefined,
+  allowList: DashboardAllowList,
+): boolean {
+  return actor === undefined || isOnTeam(actor, allowList);
+}
+
+/**
  * Whether the person's own signed-in session made the request: a dashboard
  * admin always, the guardian unless a loopback caller, such as an agent's
  * shell, acts as their seat.

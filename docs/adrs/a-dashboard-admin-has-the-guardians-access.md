@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-11-24
 - **Concept**: [Access — Team](../design/access.md), [Access control](../design/access.md)
-- **Superseded in part by**: [No member's turn reaches the guardian's own person](no-members-turn-reaches-the-guardians-own-person.md), for what a member's agent turn reads of the guardian's personal data and devices
+- **Superseded in part by**: [No member's turn reaches the guardian's own person](no-members-turn-reaches-the-guardians-own-person.md), for what a member's agent turn reads of the guardian's personal data
 - **Supersedes**: the sentence "Approvals stay with the guardian" in [A Concierge for each person](a-concierge-for-each-person.md)
 
 ## Context

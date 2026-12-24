@@ -56,7 +56,7 @@ export interface RomeToolPortsDeps {
   actionEngine: ActionEngine;
   /** Whether a turn is shown action `name`, one its agent may call. When absent,
    *  it always is. */
-  offeredTo?: (name: string, turn: ToolTurn) => Promise<boolean>;
+  offeredTo?: (name: string, turn: ToolTurn) => boolean;
   /** The connected service whose tool action `name` is, as the turn in `thread` reads it. */
   connectedServiceOf?: (
     name: string,
@@ -165,7 +165,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       const offered = await Promise.all(
         permittedActions(turn).map(async (action) => {
           const { name } = action.config;
-          if (deps.offeredTo && !(await deps.offeredTo(name, caller))) return [];
+          if (deps.offeredTo && !deps.offeredTo(name, caller)) return [];
           const connectedService = deps.connectedServiceOf?.(name, thread);
           return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
         }),

@@ -4,6 +4,7 @@
 - **Date**: 2026-12-16
 - **Concept**: [Access](../design/access.md), [Personal data](../personal-data.md)
 - **Supersedes in part**: the sentence "A dashboard admin reads the guardian's personal data and device connections" in [A dashboard admin has the guardian's access](a-dashboard-admin-has-the-guardians-access.md), for agent turns
+- **Superseded in part by**: [Members use the devices through an agent](members-use-the-devices-through-an-agent.md), for devices
 
 ## Context
 
@@ -23,5 +24,5 @@ The `/api` routes are an open question. `GET /api/personal-data/*` and `GET /api
 
 Future diffs must respect:
 
-- A new action on the guardian's personal data or devices asks the `guardianOwn` gate core's wiring hands it (`reachesGuardianOwn`) and refuses a turn the gate refuses. An agent tool sets `guardianOnly`.
+- A new action on the guardian's personal data asks the `guardianOwn` gate core's wiring hands it (`reachesGuardianOwn`) and refuses a turn the gate refuses.
 - The check is "not the guardian", so an actor kind added later is refused until someone decides otherwise.
