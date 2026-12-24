@@ -1,11 +1,13 @@
 // Two Gmail accounts behind the one URL and secret that Rome Cloud's gateway keeps for a Rome.
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
 import { mailWorld, ME, pass, RELAY } from "./mail-world.js";
 
 rs.mock("../instance/instance-identity.js", () => ({ cloudBearer: async () => "instance" }));
 
 const WORK = "yu@acme.com";
+const THIRD = "mei@school.example";
 const GATEWAY = "https://google.gateway.test";
 const TOPIC = "provider:event:gmail.new_message";
 
@@ -20,7 +22,7 @@ afterEach(() => {
 
 /** Rome with both accounts connected. An access token is the account's address. */
 async function rome() {
-  const mails: Record<string, string[]> = { [ME]: [], [WORK]: [] };
+  const mails: Record<string, string[]> = { [ME]: [], [WORK]: [], [THIRD]: [] };
   /** Whose tokens Google refuses. */
   const refused = new Set<string>();
   const gateway = { url: "", secret: "", watched: new Set<string>() };
@@ -68,6 +70,24 @@ async function rome() {
     work,
     now: () => now,
     told: () => world.told.map(({ data }) => `${data.account} ${data.messageId}`),
+    /** Turns on a routine for new mail of `account`, and answers the mails it ran on. */
+    fired: async (account: string) => {
+      const ran: unknown[] = [];
+      const routines = new EventBusTriggerProvider(world.events, { update: async () => {} });
+      await routines.activate(
+        {
+          id: account,
+          name: "mail",
+          enabled: true,
+          trigger: { type: "event-bus", eventName: TOPIC, account },
+          actionName: "noop",
+          args: {},
+          createdAt: new Date(),
+        },
+        async (payload) => void ran.push(payload.messageId),
+      );
+      return () => ran;
+    },
     /** A new mail, and what the gateway posts of it. */
     arrive: (email: string, id: string) => {
       mails[email].push(id);
@@ -94,6 +114,46 @@ it("tells of each mailbox's mail as its own account's", async () => {
   expect(asked()).toHaveLength(1);
   expect(await arrive(WORK, "w1")).toBe(200);
   expect(told()).toEqual([`${ME} m1`, `${WORK} w1`]);
+});
+
+it("fires a routine only on mail of the account it names", async () => {
+  const { arrive, fired } = await rome();
+  const heard = await fired(WORK);
+  await arrive(ME, "m1");
+  expect(heard()).toEqual([]);
+  await arrive(WORK, "w1");
+  await pass(0);
+  expect(heard()).toEqual(["w1"]);
+});
+
+it("adds the account that a reconnect of a broken one signed in to, beside it", async () => {
+  const { arrive, told, world, refused, now, me, work, fired } = await rome();
+  const heard = await fired(ME);
+  refused.add(ME);
+  world.renews = false;
+  await arrive(ME, "m1");
+  await pass(0);
+  const third = await now().connect({ id: me, email: THIRD, token: THIRD });
+  await pass(60_000);
+  expect(third).not.toBe(me);
+  expect(now().registry.get(me).state()).toBe("broken");
+  expect(
+    now()
+      .held.all()
+      .map(({ connectionId, account }) => [connectionId, account]),
+  ).toEqual([
+    [me, ME],
+    [work, WORK],
+    [third, THIRD],
+  ]);
+  await arrive(THIRD, "t1");
+  expect(told()).toEqual([`${THIRD} t1`]);
+  // What names the broken account waits for that one.
+  expect(heard()).toEqual([]);
+  refused.clear();
+  await now().connect({ id: me, token: ME });
+  await pass(0);
+  expect(heard()).toEqual(["m1"]);
 });
 
 it("goes on for one account while the other is broken, over a restart, and after it is gone", async () => {

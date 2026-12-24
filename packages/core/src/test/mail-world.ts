@@ -94,15 +94,14 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       };
     };
     const notHere = () => Promise.reject(new Error("no sign-in in this test"));
-    registry.register({
-      ...makeOAuthProviderDescriptor(
+    registry.register(
+      makeOAuthProviderDescriptor(
         kind,
         { beginRedirect: notHere, redeem: notHere, refresh },
         posted,
         gateway,
       ),
-      severalAccounts: true,
-    });
+    );
     const connections = new RomeConnections({
       held,
       claimApproval: async () => false,
