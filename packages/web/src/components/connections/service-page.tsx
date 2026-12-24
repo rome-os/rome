@@ -386,7 +386,12 @@ function Reconnect({
         size="sm"
         {...byAddress(kind, account)}
         resume={
-          kind.kind === "shopify" ? undefined : runningSetup([connectionOf(account, connections)])
+          // The running setup may be another button's: Shopify's own-app one, or
+          // Change URL's. Neither service takes one up after a reload; pressing
+          // Reconnect starts it again.
+          kind.kind === "shopify" || kind.host !== undefined
+            ? undefined
+            : runningSetup([connectionOf(account, connections)])
         }
         onConnected={() => {
           installStep?.connected();
