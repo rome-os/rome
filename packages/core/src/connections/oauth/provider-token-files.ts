@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CopiedAccount, ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
@@ -114,9 +114,9 @@ export async function clearProviderTokenFile(provider: OAuthProvider): Promise<v
   await unlinkIfPresent(getProviderTokenFilePath(provider));
 }
 
-/** Holds the token of each GitHub account that is not the default, and nothing else. The
- *  shell wrapper reads it too. */
-const otherGithubTokensDir = () => `${getProviderTokenFilePath("github")}s`;
+/** Holds the token of each GitHub account that is not the default, and nothing else. It is
+ *  there while Rome has such an account, working or not. The shell wrapper reads it too. */
+const otherGithubTokensDir = () => `${getProviderTokenFilePath("github")}.others`;
 
 /** The file of one of them there, or null for an account whose login is not known. */
 function otherGithubTokenName({ login }: ProfileRecord): string | null {
@@ -132,11 +132,10 @@ export async function syncOtherGithubTokenFiles(accounts: readonly CopiedAccount
     if (name && contents) files.set(name, contents);
   }
   const dir = otherGithubTokensDir();
+  if (accounts.length === 0) return rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true, mode: 0o770 });
   for (const [name, contents] of files) await writeFileAtomic(join(dir, name), contents);
-  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
+  const names = await readdir(dir);
   for (const name of names) if (!files.has(name)) await unlinkIfPresent(join(dir, name));
 }
 

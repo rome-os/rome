@@ -25,8 +25,8 @@ const shell = (command: string) =>
   });
 const run = (command: string) => shell(command).stdout;
 const connectMona = () => {
-  mkdirSync(join(dir, "tokens"));
-  writeFileSync(join(dir, "tokens", "mona"), "gho_mona\n");
+  mkdirSync(join(dir, "token.others"));
+  writeFileSync(join(dir, "token.others", "mona"), "gho_mona\n");
 };
 
 it.each(["gh", "git"])("%s uses the default account, or the one GH_TOKEN names", (command) => {
@@ -48,4 +48,20 @@ it.each(["gh", "git"])("%s does not run as the default account for an older toke
   const { status, stdout, stderr } = shell(`GH_TOKEN=gho_mona_before ${command}`);
   expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
   expect(stderr).toContain("unset GH_TOKEN");
+});
+
+it.each([
+  "gh",
+  "git",
+])("%s does not run as the default account while another is broken", (command) => {
+  mkdirSync(join(dir, "token.others"));
+  const { status, stdout } = shell(`GH_TOKEN=gho_mona ${command}`);
+  expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
+  expect(run(command)).toBe("gho_default");
+});
+
+it.each(["set -f", "shopt -s failglob"])("works the same after %s", (setting) => {
+  expect(run(`${setting}; GH_TOKEN=gho_own gh`)).toBe("gho_default");
+  connectMona();
+  expect(run(`${setting}; GH_TOKEN=gho_mona gh`)).toBe("gho_mona");
 });

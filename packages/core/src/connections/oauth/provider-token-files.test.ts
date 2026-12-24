@@ -99,12 +99,14 @@ describe("provider token files", () => {
     const mona = { material: { accessToken: "gho_mona" }, profile: { login: "Mona" } };
     const broken = { profile: { login: "hubot" } };
     await syncOtherGithubTokenFiles([mona, broken]);
-    const others = join(tempDir, "github-oauth-tokens");
+    const others = join(tempDir, "github-oauth-token.others");
     expect(readdirSync(others)).toEqual(["mona"]);
     expect(readFileSync(join(others, "mona"), "utf8")).toBe("gho_mona\n");
 
-    await syncOtherGithubTokenFiles([]);
+    await syncOtherGithubTokenFiles([broken]);
     expect(readdirSync(others)).toEqual([]);
+    await syncOtherGithubTokenFiles([]);
+    expect(existsSync(others)).toBe(false);
     expect(readFileSync(getProviderTokenFilePath("github"), "utf8")).toBe("gho_first\n");
     expect(readFileSync(join(tempDir, "github-oauth-token-backup"), "utf8")).toBe("mine");
   });
@@ -117,7 +119,9 @@ describe("provider token files", () => {
     expect(githubTokenUsage([first])).toEqual([null]);
     expect(githubTokenUsage([first, second])).toEqual([
       expect.stringContaining("default"),
-      expect.stringContaining(`token=$(cat "${join(tempDir, "github-oauth-tokens", "mona")}") &&`),
+      expect.stringContaining(
+        `token=$(cat "${join(tempDir, "github-oauth-token.others", "mona")}") &&`,
+      ),
     ]);
     const broken = { ...second, works: false };
     expect(githubTokenUsage([first, broken])).toEqual([expect.any(String), null]);
