@@ -238,6 +238,33 @@ final class HeldProtocol: URLProtocol, @unchecked Sendable {
         #expect(workspace.apps.isEmpty)
     }
 
+    /// A chat with an app that ships with Rome has its glyph, though the
+    /// guardian's own apps leave that app out.
+    @Test func aBuiltInAppsMarkIsKept() async {
+        let client = APIClient(origin: URL(string: "https://me.romeos.cc")!, token: { nil })
+        let workspace = Workspace(
+            backend: LiveBackend(client: client, account: AccountGeneration().stamp()), instanceName: "Mine", host: "me.romeos.cc", accountLabel: "a",
+            drafts: DraftStore(root: base.appending(path: "Drafts", directoryHint: .isDirectory), instance: "me.romeos.cc")
+        )
+        defer { try? FileManager.default.removeItem(at: base) }
+        let all = [
+            InstalledApp(id: "skills", iconUrl: "/api/apps/skills/icon", markUrl: "/api/apps/skills/icon?mark=1", origin: "builtin"),
+            InstalledApp(id: "habits", iconUrl: "/api/apps/habits/icon", markUrl: "/api/apps/habits/icon?mark=2", origin: "local"),
+        ]
+        // A member's read keeps the glyphs and no list.
+        workspace.keepMarks(all)
+        #expect(workspace.appsCache == nil)
+        #expect(workspace.installedApp("habits").markUrl == "/api/apps/habits/icon?mark=2")
+        await workspace.keepApps(all)
+        #expect(workspace.apps.map(\.id) == ["habits"])
+        #expect(workspace.installedApp("skills").markUrl == "/api/apps/skills/icon?mark=1")
+        #expect(workspace.installedApp("habits").markUrl == "/api/apps/habits/icon?mark=2")
+        #expect(workspace.installedApp("gone").markUrl == nil)
+        // A later read of the marks alone wins over the kept list.
+        workspace.keepMarks([InstalledApp(id: "habits", iconUrl: "/api/apps/habits/icon", markUrl: "/api/apps/habits/icon?mark=3", origin: "local")])
+        #expect(workspace.installedApp("habits").markUrl == "/api/apps/habits/icon?mark=3")
+    }
+
     /// The language seen on an instance belongs to the account that saw it.
     @Test func theLanguageSeenIsNotKeptForAnEndedAccount() async {
         let defaults = UserDefaults(suiteName: "language-\(UUID())")!

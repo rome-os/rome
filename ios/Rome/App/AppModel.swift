@@ -267,7 +267,7 @@ final class Workspace {
         // After a write from an app's menu, every screen shows the list as it now is.
         appActions.reloadApps = { [weak self] in
             guard let self, let apps = try? await self.backend.apps() else { return nil }
-            await self.shelve(AppLinks.mine(apps))
+            await self.keepApps(apps)
             return apps
         }
     }
@@ -439,11 +439,16 @@ final class Workspace {
 
     /// App `appId` as the apps list last had it. One it does not hold, such
     /// as an app that ships with Rome, which Apps leaves out, goes by `name`
-    /// and the icon path the instance gives every app with one.
+    /// and the icon path the instance gives every app with one, with the
+    /// glyph the last read gave it.
     func installedApp(_ appId: String, name: String? = nil) -> InstalledApp {
-        if let app = apps.first(where: { $0.id == appId }) { return app }
+        if var app = apps.first(where: { $0.id == appId }) {
+            // A read that kept only the marks may be newer than the list.
+            app.markUrl = appMarks[appId] ?? app.markUrl
+            return app
+        }
         let segment = appId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? appId
-        return InstalledApp(id: appId, displayName: name, iconUrl: "/api/apps/\(segment)/icon")
+        return InstalledApp(id: appId, displayName: name, iconUrl: "/api/apps/\(segment)/icon", markUrl: appMarks[appId])
     }
 
     /// The app a Concierge chat goes by, its icon and name in place of the
@@ -665,8 +670,10 @@ final class Workspace {
         archivedTopics.refresh()
         Task {
             if role == .unknown { await readRole() }
-            // The widget shows this instance's apps, even before Apps opens.
-            if isGuardian, let apps = try? await backend.apps() { await shelve(AppLinks.mine(apps)) }
+            guard let apps = try? await backend.apps() else { return }
+            // Everyone's chat rows show their app's glyph. The guardian's
+            // widget shows this instance's apps, even before Apps opens.
+            if isGuardian { await keepApps(apps) } else { keepMarks(apps) }
         }
         await openConcierge()
     }
@@ -838,6 +845,25 @@ final class Workspace {
     /// look apps up in it. Nil until the first read.
     private(set) var appsCache: [InstalledApp]?
     var apps: [InstalledApp] { appsCache ?? [] }
+
+    /// Every app's `markUrl` by id, the apps `appsCache` leaves out included:
+    /// a chat can be with an app that ships with Rome.
+    private(set) var appMarks: [String: String] = [:]
+
+    /// Keeps a fresh read of every app: the marks of all, and the list of the
+    /// guardian's own.
+    func keepApps(_ all: [InstalledApp]) async {
+        keepMarks(all)
+        await shelve(AppLinks.mine(all))
+    }
+
+    /// The marks alone, for a read that leaves the kept list as it is. A read
+    /// that ends after its account did keeps nothing.
+    func keepMarks(_ all: [InstalledApp]) {
+        guard backend.account.isCurrent else { return }
+        let marks = Dictionary(all.compactMap { app in app.markUrl.map { (app.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        if appMarks != marks { appMarks = marks }
+    }
 
     /// Keeps the apps list; an unchanged list leaves it as it is, and a read
     /// that ends after its account did keeps nothing.

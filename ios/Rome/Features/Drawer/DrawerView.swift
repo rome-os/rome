@@ -470,7 +470,7 @@ struct DrawerItem<Icon: View>: View {
 }
 
 /// One topic chat, as the web lists it: its mark in the icon column (the
-/// app's icon for an app chat, with a small pin on its corner when it is
+/// app's glyph for an app chat, with a small pin on its corner when it is
 /// pinned, else a pin when it is pinned, else `#`), its name, and how many
 /// replies wait unread.
 struct TopicItem: View {
@@ -486,7 +486,7 @@ struct TopicItem: View {
     var ground = Palette.drawer
     /// An archived chat's name, in the muted text color.
     var muted = false
-    /// An app chat's app, whose icon leads the row, as on the web.
+    /// An app chat's app, whose glyph leads the row, as on the web.
     var app: InstalledApp? = nil
     var backend: RomeBackend? = nil
     let action: () -> Void
@@ -521,7 +521,7 @@ struct TopicItem: View {
                             if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
                         }
                     } else if let app, let backend {
-                        AppIcon(app: app, backend: backend, size: 20)
+                        AppMark(app: app, backend: backend)
                             .overlay(alignment: .topTrailing) {
                                 if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
                             }

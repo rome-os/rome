@@ -151,6 +151,11 @@ export interface InstalledAppCard {
   installedAt?: string | null;
   /** Root-relative icon URL, or `null` when the manifest declares no icon. */
   iconUrl: string | null;
+  /**
+   * The icon's glyph alone, black on nothing, for a client to tint, as a chat
+   * list row does. Missing when the app has no icon or the instance predates it.
+   */
+  markUrl?: string;
   /** Optional on the wire; consumers must default to `[]`. */
   suggestedChannelBindings?: SuggestedChannelBinding[];
 }

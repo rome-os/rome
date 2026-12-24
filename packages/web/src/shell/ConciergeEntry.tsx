@@ -18,7 +18,15 @@ import {
   PinOff,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  type HTMLAttributes,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -99,6 +107,24 @@ function UnreadCorner({ count, label }: { count: number; label: string }) {
     >
       {label}
     </Badge>
+  );
+}
+
+/** A platform's logo or an app's glyph alone, in the color of a topic chat's `#`. */
+function TintedMark({ url, ...data }: { url: string } & HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span
+      {...data}
+      aria-hidden
+      className="size-4 shrink-0"
+      style={{
+        backgroundColor: "currentColor",
+        maskImage: `url("${url}")`,
+        maskSize: "contain",
+        maskRepeat: "no-repeat",
+        maskPosition: "center",
+      }}
+    />
   );
 }
 
@@ -555,19 +581,7 @@ function ConciergeTopicEntry({
             {/* A pinned app chat keeps its app's icon, with a small pin on
               its top right corner. */}
             {connection?.markUrl ? (
-              // The platform's logo alone, in the color of a topic chat's `#`.
-              <span
-                aria-hidden
-                data-topic-connection-mark
-                className="size-4 shrink-0"
-                style={{
-                  backgroundColor: "currentColor",
-                  maskImage: `url("${connection.markUrl}")`,
-                  maskSize: "contain",
-                  maskRepeat: "no-repeat",
-                  maskPosition: "center",
-                }}
-              />
+              <TintedMark data-topic-connection-mark url={connection.markUrl} />
             ) : connection ? (
               <ServiceMark
                 iconUrl={connection.iconUrl}
@@ -576,13 +590,15 @@ function ConciergeTopicEntry({
                 fallback={<MessagesSquare aria-hidden className="size-4 shrink-0" />}
               />
             ) : chat.appId ? (
-              app?.iconUrl ? (
+              app?.markUrl ? (
+                <TintedMark data-topic-app-icon url={app.markUrl} />
+              ) : app?.iconUrl ? (
                 <img
                   src={app.iconUrl}
                   alt=""
                   aria-hidden
                   data-topic-app-icon
-                  className="size-4 shrink-0 rounded-4 object-cover"
+                  className="size-4 shrink-0 rounded-4 object-cover grayscale"
                 />
               ) : (
                 <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />
