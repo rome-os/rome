@@ -210,7 +210,7 @@ describe("two Slack workspaces on one Rome", () => {
       wakes: wiring.links,
     }).subscribe(async () => {});
     registry.onUnlocked("chat", (connection) => {
-      const later = joinLaterChannel({ ...ports, channels }, connection);
+      const later = joinLaterChannel({ ...ports, db, channels }, connection);
       if (later) recorder.addChannels([later]);
     });
     return {
