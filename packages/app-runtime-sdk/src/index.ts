@@ -2819,12 +2819,19 @@ export interface AppConnectionsCapability {
   }): Promise<AppConnectionInvokeResult<T>>;
 }
 
+/** An account of the guardian's, and how it became theirs. */
+export interface GuardianAccount extends Account {
+  /** Connecting it to Rome made it the guardian's: until then nothing had said
+   *  that it is, such as a code sent from it. */
+  byConnecting?: true;
+}
+
 /** Who has a role in this Rome, as an app may ask. Vocabulary: docs/design/access.md. */
 export interface Access {
   /** Every account of the guardian's, the one given to the guardian last
    *  first, so the first on a platform is the newest there. Empty while
    *  Rome has no guardian. */
-  guardianAccounts(): Promise<Account[]>;
+  guardianAccounts(): Promise<GuardianAccount[]>;
 }
 
 export interface RomeAppContext {

@@ -1,0 +1,1 @@
+ALTER TABLE `identity_accounts` ADD `by_connecting` integer DEFAULT false NOT NULL;

@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { guardianSeatCreated, memberContext, seatAccounts } from "./access/application/members.js";
+import { ownAccountConnected } from "./access/application/own-account-connect.js";
 import { appAccess } from "./apps/app-access-port.js";
 import {
   accountCodeContext,
@@ -60,6 +61,23 @@ describe("the guardian's accounts as apps read them", () => {
         { platform: "agents", id: "ep-atlas" },
       ]),
     );
+  });
+
+  it("tells an account connecting made theirs from one that was theirs before", async () => {
+    const connect = async (accountId: string) =>
+      testDb.db.transaction(
+        await ownAccountConnected().prepare({ platform: "telegram", accountId }),
+      );
+    await createIdentity(testDb.db).addAccount(guardianId, {
+      platform: "telegram",
+      accountId: "1",
+    });
+    for (const accountId of ["1", "2"]) await connect(accountId);
+
+    expect((await guardianAccounts()).filter(({ platform }) => platform === "telegram")).toEqual([
+      { platform: "telegram", id: "2", byConnecting: true },
+      { platform: "telegram", id: "1" },
+    ]);
   });
 
   it("puts the account given last first, so a stale id on the same platform does not win", async () => {

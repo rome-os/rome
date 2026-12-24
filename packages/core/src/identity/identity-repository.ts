@@ -14,6 +14,12 @@ export interface Account {
   accountId: string;
 }
 
+/** An account of a person's, and how it became theirs. */
+export interface PersonAccount extends Account {
+  /** Connecting it to Rome made it theirs: until then nothing had said that it is. */
+  byConnecting?: true;
+}
+
 /** A person Rome knows. */
 export interface Person {
   id: string;
@@ -61,13 +67,21 @@ export class IdentityRepository {
 
   /** The person's accounts, the one given to them last first. Accounts given
    *  in the same second keep the order they were written in. */
-  accountsOfNewestFirst(personId: string): Account[] {
+  accountsOfNewestFirst(personId: string): PersonAccount[] {
     return this.db
-      .select({ platform: identityAccounts.platform, accountId: identityAccounts.accountId })
+      .select({
+        platform: identityAccounts.platform,
+        accountId: identityAccounts.accountId,
+        byConnecting: identityAccounts.byConnecting,
+      })
       .from(identityAccounts)
       .where(eq(identityAccounts.identityId, personId))
       .orderBy(desc(identityAccounts.createdAt), desc(sql`rowid`))
-      .all();
+      .all()
+      .map(({ byConnecting, ...account }) => ({
+        ...account,
+        ...(byConnecting ? { byConnecting } : {}),
+      }));
   }
 
   /** Inserts `person` with `accounts` as theirs, unless one of the accounts
@@ -93,7 +107,7 @@ export class IdentityRepository {
   /** Gives `account` to `personId` unless no such person exists or another
    *  person holds it. Returns `"unknown"` or `"taken"` for those, having
    *  written nothing, else null. */
-  insertAccount(personId: string, account: Account, now: Date): AccountRefusal | null {
+  insertAccount(personId: string, account: PersonAccount, now: Date): AccountRefusal | null {
     return this.db.transaction((tx) => insertAccountIn(tx, personId, account, now));
   }
 
@@ -129,7 +143,7 @@ export type AccountRefusal = "unknown" | "taken";
 export function insertAccountIn(
   exec: Exec,
   personId: string,
-  account: Account,
+  account: PersonAccount,
   now: Date,
 ): AccountRefusal | null {
   if (!personKnown(exec, personId)) return "unknown";

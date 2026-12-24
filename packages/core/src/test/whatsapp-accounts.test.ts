@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { guardianSeatCreated, memberContext } from "../access/application/members.js";
 import { ownAccountConnected } from "../access/application/own-account-connect.js";
 import type { ChannelMessage } from "@rome-os/app-runtime";
+import { executeSendMessage } from "../../../../rome_apps/system/src/actions/send-message/index.js";
+import { appAccess } from "../apps/app-access-port.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
 import { saidByOwnOtherAccount } from "../chats/connected-accounts/own-accounts-talking.js";
 import { whatsAppMessages } from "../chats/history/whatsapp-messages.js";
@@ -16,6 +18,11 @@ import { SetupManager } from "../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { WhatsAppStoreRepository } from "../db/repositories/whatsapp-store.js";
 import { guardianAuth } from "../db/schema.js";
+import {
+  accountCodeContext,
+  accountCodeIssued,
+  accountCodeRedeemed,
+} from "../identity/application/account-codes.js";
 import { entrance } from "../participation/entrance.js";
 import { accountEntryPort } from "../wiring/entry.js";
 import { createTestDb, type TestDb } from "./db.js";
@@ -138,6 +145,53 @@ describe("two WhatsApp numbers", () => {
 
     const again = await scan(WORK);
     expect(await history(again.id)).toEqual(["to work"]);
+  });
+
+  it("keeps what the first sends the guardian where it went when the second connects", async () => {
+    const { scan, channels } = setUp();
+    const { db } = testDb;
+    db.insert(guardianAuth)
+      .values({ id: "seat", userId: "owner", passwordHash: "", createdAt: new Date() })
+      .run();
+    const guardian = await guardianSeatCreated(memberContext(db), { accounts: [] });
+    const connect = async (number: string) => {
+      const connection = await scan(number);
+      const account = { platform: "whatsapp", accountId: `${number}@s.whatsapp.net` };
+      db.transaction(await ownAccountConnected().prepare(account));
+      return connection;
+    };
+    const work = await connect(WORK);
+    const sentTo = async () => {
+      const send = rs.fn(async (_message: { sessionId: string }) => ({}) as never);
+      const list = async () =>
+        channels.all().flatMap(({ id, platform, platformAccountId, connectionId }) => {
+          const account = { platform, id: platformAccountId! };
+          return connectionId ? [{ name: id, platform, account, sendable: true }] : [];
+        });
+      await executeSendMessage(
+        { list } as never,
+        { channel: channels.idOf(work.id)!, to: "guardian", text: "Good morning" },
+        {
+          access: appAccess(db),
+          chats: {
+            ensureChannelChat: async ({ threadId }: { threadId: string }) => ({ id: threadId }),
+            send,
+          } as never,
+        },
+      );
+      return send.mock.calls[0]?.[0].sessionId;
+    };
+
+    // The guardian writes from HOME, which a code made theirs.
+    const { code } = await accountCodeIssued(accountCodeContext(db), guardian.id);
+    const home = { platform: "whatsapp", accountId: `${HOME}@s.whatsapp.net` };
+    await accountCodeRedeemed(accountCodeContext(db), code, home);
+    expect(await sentTo()).toBe(home.accountId);
+    await connect(HOME);
+    expect(await sentTo()).toBe(home.accountId);
+    // A number that is theirs only because Rome holds it changes nothing either.
+    await connect("15550003");
+    expect(await sentTo()).toBe(home.accountId);
   });
 
   // Both are the guardian's, so the agents of the two would answer each other. WhatsApp
