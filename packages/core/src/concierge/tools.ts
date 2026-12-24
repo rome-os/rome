@@ -34,7 +34,7 @@ import {
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
-import { KIND_ALIASES } from "../connections/connect-card.js";
+import { ANOTHER_ACCOUNT, KIND_ALIASES } from "../connections/connect-card.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import {
   CONNECT_SERVICE_FORMER_NAMES,
@@ -2893,7 +2893,10 @@ export async function buildConciergeTools(
             );
           }
           if (connector.state === "working") {
-            return { connected: true, note: "Already connected; no card shown." };
+            return {
+              connected: true,
+              note: `Already connected; no card shown. ${ANOTHER_ACCOUNT}`,
+            };
           }
           // GitHub's GitHub App is named as Settings shows it, "GitHub", on the
           // card and where no card shows. Only the shown name changes: the

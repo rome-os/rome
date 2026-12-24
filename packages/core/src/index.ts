@@ -858,12 +858,15 @@ async function main() {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionIntros || !descriptor) return;
       if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      // Both GitHub kinds go by GitHub, as on the Connections page.
+      const label = isOAuthProvider(connectionKind)
+        ? connectCardLabel(connectionKind)
+        : (descriptor.label ?? connectionKind);
+      const all = held.all().filter((each) => each.kind === connectionKind);
+      const named = all.length > 1 && all.find((each) => each.connectionId === connectionId);
       void connectionIntros.connected({
         kind: connectionKind,
-        // Both GitHub kinds go by GitHub, as on the Connections page.
-        label: isOAuthProvider(connectionKind)
-          ? connectCardLabel(connectionKind)
-          : (descriptor.label ?? connectionKind),
+        label: named ? `${label} (${named.account})` : label,
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,

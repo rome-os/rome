@@ -149,8 +149,8 @@ describe("the mail a dream reads", () => {
       mailbox: { connectionId: "o" },
       cursor: null,
       notRead: [
-        { source: "Outlook", reason: expect.stringContaining("reconnecting") },
-        { source: "Gmail", reason: "not_working: reconnect" },
+        { source: "Outlook (old@y.io)", reason: expect.stringContaining("reconnecting") },
+        { source: "Gmail (me@x.io)", reason: "not_working: reconnect" },
       ],
     });
     const reads = createMailReadsRepository(db());

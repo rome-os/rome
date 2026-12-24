@@ -96,7 +96,8 @@ export function createAction(
       const notRead: { source: string; reason: string }[] = [];
       const failed = (mailbox: Mailbox, reason: string) => {
         log.warn("dream could not read a mailbox", { source: mailbox.kind, reason });
-        notRead.push({ source: mailbox.label, reason });
+        const { label, account } = mailbox;
+        notRead.push({ source: account ? `${label} (${account})` : label, reason });
       };
 
       let position: Position;
