@@ -153,6 +153,16 @@ import UIKit
         #expect(surface.hitTest(CGPoint(x: 100, y: 60), with: nil) == nil)
     }
 
+    /// It would be sent with the words.
+    @Test func aDraftThatComesBackUnderTheFingerStartsNoHold() {
+        let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
+        surface.holds = true
+        let finger = surface.hitTest(CGPoint(x: 100, y: 25), with: nil)
+        #expect(finger?.gestureRecognizerShouldBegin(UILongPressGestureRecognizer()) == true)
+        surface.holds = false
+        #expect(finger?.gestureRecognizerShouldBegin(UILongPressGestureRecognizer()) == false)
+    }
+
     /// Listening that stops by itself under the finger leaves nothing to send.
     @Test func aDroppedHoldEndsInNothing() async {
         let press = HoldPress(delay: .milliseconds(1))

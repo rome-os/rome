@@ -51,8 +51,8 @@ struct HoldField: UIViewRepresentable {
         view.holds = holds && context.environment.isEnabled
     }
 
-    /// Asked only as a finger goes down, so a hold goes on though listening
-    /// makes the field one that starts none. With VoiceOver, touches stay the
+    /// Asked only until a hold starts, so it goes on though listening makes
+    /// the field one that starts none. With VoiceOver, touches stay the
     /// text view's.
     final class Surface: UIView {
         var holds = false
@@ -60,6 +60,10 @@ struct HoldField: UIViewRepresentable {
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             holds && !UIAccessibility.isVoiceOverRunning && super.point(inside: point, with: event)
         }
+
+        /// Asked once more before a touch counts: a draft that came back under
+        /// the finger would be sent with the words.
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool { holds }
     }
 
     @MainActor
