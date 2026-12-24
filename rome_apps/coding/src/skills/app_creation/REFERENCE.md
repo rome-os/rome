@@ -686,6 +686,7 @@ authoritative reference):
 | `trigger.rrule` | string | recurring | iCal RRULE, e.g. `FREQ=DAILY`, `FREQ=WEEKLY;BYDAY=MO,WE,FR`. Mutually exclusive with `date`. `FREQ=MONTHLY` must pin `BYMONTHDAY=N`. |
 | `trigger.date` | `"YYYY-MM-DD"` | one-off | Mutually exclusive with `rrule`. Omit both to fire once at the next `localTime`; the routine stores that date. |
 | `trigger.eventName` | string | event-bus | Watchable event type — find it with `system:search_event_catalog`, which also returns each type's `payloadSchema` (JSON Schema for the fields a `trigger.filter` dot-path can match). |
+| `trigger.account` | string | no | The account whose events fire it, when `eventName` is an event of a connected service such as new mail. With one account you may leave it out. |
 | `actionName` | string | yes | Canonical `<app-id>:<local-name>` action id to invoke at trigger time. |
 | `account` | string | no | The account it runs on, when `actionName` is a connected service's tool such as `shopify:call`. With one account you may leave it out. |
 | `args` | `Record<string, unknown>` | no | A single arg object (not an array); defaults to `{}`. To fan out, create one routine per arg set. |
