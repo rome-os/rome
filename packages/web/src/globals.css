@@ -557,7 +557,7 @@ button.rome-upgrade-row:hover {
 }
 
 [data-task-link-name] {
-  @apply pl-4.5;
+  padding-left: calc(14px + var(--rome-space-1));
 }
 
 [data-task-link-mark] > * {
