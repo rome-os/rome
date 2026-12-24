@@ -132,15 +132,17 @@ const parseSettings = (value: unknown): FollowSettings =>
  * an older Rome could keep beside it in another case.
  */
 function withMailboxKeys(settings: [string, FollowSetting][]): Record<string, FollowSetting> {
-  const addressOf = (key: string, { target }: FollowSetting) =>
-    `${key.split(":", 1)[0]}:${target}`.toLowerCase();
+  const written = settings.map(([key, s]): [string, FollowSetting] =>
+    s.service
+      ? [key, s]
+      : [key.toLowerCase(), { ...s, ...(s.target ? { target: s.target.toLowerCase() } : {}) }],
+  );
+  const mailboxOf = (key: string, { target }: FollowSetting) => `${key.split(":", 1)[0]}:${target}`;
   const followed = new Set(
-    settings.filter(([, s]) => !s.service && !s.ended).map(([key, s]) => addressOf(key, s)),
+    written.filter(([, s]) => !s.service && !s.ended).map(([key, s]) => mailboxOf(key, s)),
   );
   return Object.fromEntries(
-    settings
-      .filter(([key, s]) => s.service || !s.ended || !followed.has(addressOf(key, s)))
-      .map(([key, s]) => [s.service ? key : key.toLowerCase(), s]),
+    written.filter(([key, s]) => s.service || !s.ended || !followed.has(mailboxOf(key, s))),
   );
 }
 

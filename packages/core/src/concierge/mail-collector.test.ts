@@ -212,7 +212,7 @@ describe("mail collection", () => {
     function two(work: ConnectionState = "working") {
       const mailbox = (id: string, account: string, state: () => ConnectionState) => {
         const read = rs.fn(async (_ids: string[], _signal: AbortSignal): Promise<PullRead[]> => []);
-        const address = rs.fn(async (_signal: AbortSignal) => account);
+        const address = rs.fn(async () => account);
         return {
           read,
           address,
@@ -283,8 +283,10 @@ describe("mail collection", () => {
       s.home.address.mockReturnValue(new Promise(() => {}));
       await s.collect(s.of(WORK));
       expect(s.office.read).toHaveBeenCalledTimes(1);
-      // Nor does the question stay open, for each mail one more.
-      expect(s.home.address.mock.calls[0]![0].aborted).toBe(true);
+      // Nor does the next mail ask it once more.
+      await s.collect(s.of(WORK, "m2"));
+      expect(s.office.read).toHaveBeenCalledTimes(2);
+      expect(s.home.address).toHaveBeenCalledTimes(1);
     });
 
     it("reads no mail of one that is disconnected in the other", async () => {

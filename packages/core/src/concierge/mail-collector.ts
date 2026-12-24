@@ -5,6 +5,7 @@
 import type { Following } from "./following.js";
 import { MAILBOXES } from "./new-mail.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
+import type { Pull } from "../connections/pull.js";
 import { mailKey } from "../connections/mail-search.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
 import type { Event } from "../events/events.js";
@@ -23,6 +24,17 @@ export interface MailCollectorDeps {
   connections: PullConnections;
   /** When its `send` throws, the mail is delivered, read and handed on again. */
   following: Pick<Following, "followed" | "send">;
+}
+
+const asked = new WeakMap<Pull, Promise<string>>();
+
+/** The mailbox's own address. Mails that come while it is being asked share the answer. */
+function addressOf(pull: Pull): Promise<string> {
+  const open = asked.get(pull);
+  if (open) return open;
+  const answer = pull.address(AbortSignal.timeout(READ_MS)).finally(() => void asked.delete(pull));
+  asked.set(pull, answer);
+  return answer;
 }
 
 /**
@@ -55,13 +67,11 @@ export async function collectMail(
   if (possible.length === 0) return notCollected("of an earlier connection");
   // The mailbox's own address tells which it is: an account's name may change. All are
   // asked at once, so one that is slow or fails keeps no mail from another.
-  const asking = new AbortController();
-  const signal = AbortSignal.any([asking.signal, AbortSignal.timeout(READ_MS)]);
   const found = await Promise.any(
     possible.map(async (connection) => {
       const pull = await pullOf(connections, connection.id);
       if (!pull) throw WAITS;
-      const address = await pull.address(signal).catch((error: unknown) => {
+      const address = await addressOf(pull).catch((error: unknown) => {
         throw connection.state() === "working" ? error : WAITS;
       });
       if (address !== account) throw ANOTHER;
@@ -72,8 +82,6 @@ export async function collectMail(
     if (failure) throw failure;
     return errors.includes(WAITS) ? WAITS : ANOTHER;
   });
-  // The others need not answer any more.
-  asking.abort();
   if (found === WAITS) return "not_yet";
   if (found === ANOTHER) return notCollected("of a mailbox that is not connected");
   const { connection, pull } = found;

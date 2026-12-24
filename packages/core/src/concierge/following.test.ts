@@ -1180,6 +1180,20 @@ describe("the follows of an older version", () => {
     s.stop();
   });
 
+  it("ends the follow stored in another case when another mailbox takes its place", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const s = setup({ mailbox });
+    await s.following().follow({ source: "google" });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const written = ME.toUpperCase();
+    seed(s, { guardian: { [`google:${written}`]: { ...guardian!.google!, target: written } } });
+    mailbox.current = ready("new@example.com");
+    await s.following().follow({ source: "google" });
+    expect(await s.core.followed("google", ME)).toBe(false);
+    expect(await s.core.followed("google", "new@example.com")).toBe(true);
+    s.stop();
+  });
+
   it("forgets what another service's ended follow kept by its exact name", async () => {
     const s = setup();
     seed(s, {
