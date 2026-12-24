@@ -577,12 +577,17 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     c.header("Cache-Control", "no-store");
     if (!otherKinds) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
+    const addsByUrl = deps.addedServices !== undefined && (await remoteMcpOffered());
     // Which kinds the list shows is decided here, not in the dashboard or
     // the iOS app, which draw `kinds` as given (docs/design/connections.md).
     const kinds = [
       ...kindEntries(connections, {
         excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
-        offers: (kind) => offersKind(registry, kind),
+        // An added service is in `connections` only once it has an account.
+        offers: (kind) => {
+          const added = registry.getDescriptor(kind)?.added;
+          return added ? addsByUrl && !added.open : offersKind(registry, kind);
+        },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(await otherKinds).flat(),
@@ -593,9 +598,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     return c.json({
       kinds: withAbout(kinds, language),
       connections,
-      ...(deps.addedServices && (await remoteMcpOffered())
-        ? { addByUrl: { start: "/api/connections/added" } }
-        : {}),
+      ...(addsByUrl ? { addByUrl: { start: "/api/connections/added" } } : {}),
     });
   });
 

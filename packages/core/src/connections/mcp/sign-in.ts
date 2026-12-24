@@ -27,6 +27,8 @@ import { fetchUntil, readServer, SignInAsked, whyNotConnected } from "./server.j
 export interface SignedIn {
   credential: Credential;
   tools: readonly ServiceTool[];
+  /** The server works without a sign-in and offers none. */
+  open?: true;
 }
 
 export interface SignInTarget {
@@ -90,6 +92,8 @@ export const signIn = (
   ctx: Pick<SetupContext, "step" | "renewing"> & {
     /** The server refused what Rome had for this address. */
     refused?: boolean;
+    /** Another account than the one Rome has there. */
+    adding?: boolean;
   },
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
@@ -105,7 +109,7 @@ export const signIn = (
 
   /** As {@link discover}, or null when there is nothing Rome can use. A reconnect
    *  fails when that is only because nobody answered: going on would replace the
-   *  sign-in it renews with none. */
+   *  sign-in it renews with none. So does adding an account, which needs a sign-in. */
   const discoverOffer = <A>(ask: (fetchFn: FetchLike) => Promise<A>) =>
     Effect.suspend(() => {
       let unanswered = 0;
@@ -119,7 +123,7 @@ export const signIn = (
       ).pipe(
         Effect.orElseSucceed(() => null),
         Effect.flatMap((found) =>
-          !found && unanswered > 0 && ctx.renewing
+          !found && unanswered > 0 && (ctx.renewing || ctx.adding)
             ? Effect.fail(
                 new Error(`The sign-in at ${host} cannot be reached now. Try again later.`),
               )
@@ -272,8 +276,13 @@ export const signIn = (
       return (yield* byPage(server, open)) ?? (yield* byKey);
     }
     const server = yield* offered;
+    if (!server && ctx.adding)
+      return yield* Effect.fail(
+        new Error(`${host} works without a sign-in, so it has no other account to add.`),
+      );
     // Going without a sign-in is no choice where that is what the server refused.
-    if (!server || !(ctx.refused || (yield* wantsSignIn)))
+    if (!server) return { credential: keyCredential(), ...open, open: true as const };
+    if (!(ctx.refused || ctx.adding || (yield* wantsSignIn)))
       return { credential: keyCredential(), ...open };
     // No key here, as the server never asked for one.
     return (

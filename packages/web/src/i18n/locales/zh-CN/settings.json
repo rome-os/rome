@@ -244,6 +244,14 @@
         "cancelled": "已取消"
       },
       "forms": {
+        "added_service_account": {
+          "instructions": "这个服务不会告诉 Rome 你登录的是哪个账号。请给这个账号起个名字，比如你登录时用的邮箱。之后不能修改。",
+          "fields": {
+            "account": {
+              "label": "账号名称"
+            }
+          }
+        },
         "added_service_sign_in": {
           "instructions": "这个服务不登录也能用。想用到你自己账号里的内容，请登录。",
           "fields": {

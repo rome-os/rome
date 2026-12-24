@@ -119,7 +119,7 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
         // exactly as the real `grant` does inside its transaction.
         imports.push({ id: conn.id, grant, credential, profile });
         origins.push(opts?.origin?.());
-        opts?.inTx?.(FAKE_TX);
+        opts?.inTx?.(FAKE_TX, "c1");
         return conn;
       }),
   };

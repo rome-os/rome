@@ -532,7 +532,7 @@ describe("Notion text a guardian recognizes", () => {
 });
 
 describe("the approval card of a Notion change", () => {
-  const { approval } = adapter.tools().find(({ name }) => name === "write")!.rome!;
+  const { approval } = adapter.tools("c1").find(({ name }) => name === "write")!.rome!;
   const card = (args: Record<string, unknown>) => approval!.card(args, "Acme");
 
   it("shows the exact change", () => {

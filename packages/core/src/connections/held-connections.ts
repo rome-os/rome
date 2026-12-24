@@ -50,7 +50,7 @@ export function heldConnections(
             label: labelOf(descriptor),
             account: accountOf(descriptor, profile),
             scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
-            tools: descriptor.adapter.tools(),
+            tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
           },

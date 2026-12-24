@@ -1562,12 +1562,23 @@ export const connections = sqliteTable("connections", {
 });
 
 // A service the person added by its address. `id` is its connection kind and
-// its service id, and never changes. The row is written and deleted in the
-// transaction of the service's connection.
+// its service id, and never changes. The row is written with the service's first
+// connection and deleted with its last.
 export const addedServices = sqliteTable("added_services", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  // The full URL. It may hold a key, so it is kept as closely as a credential.
+  // The full URL of the last sign-in, where the next account signs in. It may hold
+  // a key, so it is kept as closely as a credential.
+  address: text("address").notNull(),
+});
+
+// What Rome keeps of one account of an added service. Accounts can have other
+// tools, and one that moved to a new URL leaves the others at the old one.
+export const addedServiceAccounts = sqliteTable("added_service_accounts", {
+  connectionId: text("connection_id")
+    .primaryKey()
+    .references(() => connections.id, { onDelete: "cascade" }),
+  // Kept as closely as the service's own.
   address: text("address").notNull(),
   tools: text("tools", { mode: "json" }).notNull(), // ServiceTool[]
   toolsReadAt: integer("tools_read_at", { mode: "timestamp" }).notNull(),

@@ -36,7 +36,8 @@ export const remoteMcp = (
   ...its,
   renewAccess,
   events: () => [],
-  createClient: (address, credential) => makeClient(address, credential, its.tools),
+  createClient: (address, credential, connectionId) =>
+    makeClient(address, credential, () => its.tools(connectionId)),
 });
 
 /** A request that came to nothing. */
@@ -56,7 +57,7 @@ const staysOpen = (error: unknown) =>
 function makeClient(
   address: string,
   credential: Credential,
-  tools: ServiceAdapter["tools"],
+  tools: () => ReturnType<ServiceAdapter["tools"]>,
 ): ServiceClient {
   const { host } = new URL(address);
   const closed = Deferred.makeUnsafe<never, Failed>();

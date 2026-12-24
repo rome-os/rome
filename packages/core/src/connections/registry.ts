@@ -83,8 +83,9 @@ export type SetupAdmission =
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
-  /** A participant run in the grant's transaction (an own-account connect's write). */
-  inTx?: (tx: DrizzleTx) => void;
+  /** A participant run in the grant's transaction (an own-account connect's write),
+   *  with the connection the grant is written to. */
+  inTx?: (tx: DrizzleTx, connectionId: ConnectionId) => void;
   /** Connect a new connection of the connection kind rather than fill its
    *  first one. Only read when no connection id is addressed. A kind that
    *  holds one account takes none while it holds a connection. */
@@ -712,7 +713,7 @@ export class ConnectionRegistry {
           ? { kind: "connected", connection: record, profile, account, granted: true, ...from }
           : { kind: "fixed", connection: { id, connectionKind }, profile, account, ...from },
       );
-      opts.inTx?.(tx);
+      opts.inTx?.(tx, id);
     };
     const target = conn ?? new ConnectionImpl(record, registered!.descriptor, this);
     // A minted connection is listed before its capabilities start, so an
