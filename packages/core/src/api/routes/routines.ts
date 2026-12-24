@@ -195,8 +195,15 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     }
     if (result.status === "error") {
       if (result.existingId) return keyTaken(result.existingId);
-      const { error, eventAccounts } = result;
-      return c.json({ error, ...(eventAccounts ? { eventAccounts } : {}) }, 400);
+      const { error, eventAccounts, actionAccounts } = result;
+      return c.json(
+        {
+          error,
+          ...(eventAccounts ? { eventAccounts } : {}),
+          ...(actionAccounts ? { actionAccounts } : {}),
+        },
+        400,
+      );
     }
     const id = result.data.routineId;
     const [inserted] = await deps.db.select().from(routines).where(eq(routines.id, id));

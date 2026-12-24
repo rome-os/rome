@@ -27,6 +27,8 @@ export type CreateRoutineResult =
       existingId?: string;
       /** The accounts to choose from, when the trigger must name one. */
       eventAccounts?: readonly string[];
+      /** The accounts to choose from, when the action must run on a named one. */
+      actionAccounts?: readonly string[];
     };
 
 /** Who asks for the routine. Absent, it is read from the running action: the
@@ -185,7 +187,10 @@ export interface ActionExistenceChecker {
     account?: string,
   ): string | null | Promise<string | null>;
   /** The account a call of the action means, or why it reaches none. */
-  accountFor?(name: string, account?: string): Awaitable<{ account?: string; error?: string }>;
+  accountFor?(
+    name: string,
+    account?: string,
+  ): Awaitable<{ account?: string; error?: string; accounts?: readonly string[] }>;
   /** The action's full ID, for a routine saved under the name it was asked by. */
   getCanonicalName?(name: string): string | undefined | Promise<string | undefined>;
 }
@@ -469,7 +474,10 @@ export async function createRoutine(
   }
   const input = parsed.data;
   const action = await checkRoutineAction(deps, { ...input, args: input.args ?? {} }, creator);
-  if (!action.ok) return { status: "error", error: action.error };
+  if (!action.ok) {
+    const { error, actionAccounts } = action;
+    return { status: "error", error, ...(actionAccounts ? { actionAccounts } : {}) };
+  }
   const { actionName, account, args } = action.value;
 
   const named = checkRoutineName(input.name);
@@ -563,7 +571,10 @@ export async function checkRoutineAction(
     args: rawArgs,
   }: { actionName: string; account?: string; args: Record<string, unknown> },
   creator: RoutineCreator = creatorOfRunningAction(),
-): Promise<Checked<{ actionName: string; account?: string; args: Record<string, unknown> }>> {
+): Promise<
+  | { ok: true; value: { actionName: string; account?: string; args: Record<string, unknown> } }
+  | { ok: false; error: string; actionAccounts?: readonly string[] }
+> {
   // A blank/whitespace actionName fails the exact lookup in actionEngine.run on
   // every fire; reject and persist the trimmed full ID.
   const askedName = rawActionName.trim();
@@ -616,7 +627,10 @@ export async function checkRoutineAction(
   // Saved with the account it means now, so an account connected later never
   // leaves the routine with a choice to make.
   const meant = (await deps.actionRegistry.accountFor?.(actionName, call.account)) ?? {};
-  if (meant.error !== undefined) return { ok: false, error: meant.error };
+  if (meant.error !== undefined) {
+    const { error, accounts } = meant;
+    return { ok: false, error, ...(accounts ? { actionAccounts: accounts } : {}) };
+  }
   const { account } = meant;
   // Every fire passes these stored args to the action, so args its input
   // schema rejects would fail every fire.

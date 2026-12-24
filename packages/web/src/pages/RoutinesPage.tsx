@@ -1404,6 +1404,40 @@ function ActionArgsHelp({ action }: { action: ActionCatalogEntry }) {
   );
 }
 
+/** Which of a service's accounts an event or an action is about. */
+function AccountField({
+  id,
+  label,
+  accounts,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  accounts: readonly string[];
+  value: string;
+  onChange: (account: string) => void;
+}) {
+  const { t } = useTranslation("routines");
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger id={id}>
+          <SelectValue placeholder={t("modal.placeholders.account")} />
+        </SelectTrigger>
+        <SelectContent>
+          {accounts.map((account) => (
+            <SelectItem key={account} value={account}>
+              {account}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
 function CreateRoutineModal({
   onClose,
   onCreated,
@@ -1418,6 +1452,8 @@ function CreateRoutineModal({
   const [serverError, setServerError] = useState("");
   // The accounts the event can be about, once the server says one must be chosen.
   const [eventAccounts, setEventAccounts] = useState<string[]>([]);
+  // The accounts the action can run on, likewise.
+  const [actionAccounts, setActionAccounts] = useState<string[]>([]);
 
   // Live action catalog — fetched fresh on every modal open (the hook mounts
   // with the modal and uses staleTime 0) so mid-session app installs show up.
@@ -1472,6 +1508,7 @@ function CreateRoutineModal({
           eventAccount: z.string(),
           sourcePattern: z.string(),
           actionName: z.string(),
+          actionAccount: z.string(),
           argsText: z.string(),
         })
         .superRefine((v, ctx) => {
@@ -1595,6 +1632,7 @@ function CreateRoutineModal({
       eventAccount: "",
       sourcePattern: "",
       actionName: "",
+      actionAccount: "",
       argsText: "{}",
     },
     validators: { onChange: schema, onSubmit: schema },
@@ -1643,6 +1681,7 @@ function CreateRoutineModal({
         name: value.name.trim(),
         trigger,
         actionName: value.actionName.trim(),
+        ...(value.actionAccount ? { account: value.actionAccount } : {}),
         args,
         enabled: true,
       };
@@ -1660,6 +1699,11 @@ function CreateRoutineModal({
             setServerError(t("modal.errors.eventAccountRequired"));
             return;
           }
+          if (Array.isArray(data.actionAccounts)) {
+            setActionAccounts(data.actionAccounts);
+            setServerError(t("modal.errors.actionAccountRequired"));
+            return;
+          }
           setServerError(data.error || t("modal.errors.createFailed"));
           return;
         }
@@ -1670,6 +1714,12 @@ function CreateRoutineModal({
       }
     },
   });
+
+  // Another action may be another service's, whose accounts are its own.
+  function forgetActionAccount() {
+    form.setFieldValue("actionAccount", "");
+    setActionAccounts([]);
+  }
 
   return (
     <Dialog open onClose={onClose} ariaLabel={t("modal.title")} size="md">
@@ -1950,23 +2000,13 @@ function CreateRoutineModal({
                     {eventAccounts.length > 0 && (
                       <form.Field name="eventAccount">
                         {(field) => (
-                          <Field>
-                            <FieldLabel htmlFor="routine-eventaccount">
-                              {t("modal.fields.eventAccount")}
-                            </FieldLabel>
-                            <Select value={field.state.value} onValueChange={field.handleChange}>
-                              <SelectTrigger id="routine-eventaccount">
-                                <SelectValue placeholder={t("modal.placeholders.eventAccount")} />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {eventAccounts.map((account) => (
-                                  <SelectItem key={account} value={account}>
-                                    {account}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </Field>
+                          <AccountField
+                            id="routine-eventaccount"
+                            label={t("modal.fields.eventAccount")}
+                            accounts={eventAccounts}
+                            value={field.state.value}
+                            onChange={field.handleChange}
+                          />
                         )}
                       </form.Field>
                     )}
@@ -2027,6 +2067,7 @@ function CreateRoutineModal({
                             invalid={invalid}
                             onSelect={(entry) => {
                               field.handleChange(entry.name);
+                              forgetActionAccount();
                               field.handleBlur();
                               // Seed the args template only while the user
                               // hasn't typed their own args (still empty, "{}",
@@ -2048,7 +2089,10 @@ function CreateRoutineModal({
                             <Input
                               id="routine-actionname"
                               value={field.state.value}
-                              onChange={(e) => field.handleChange(e.target.value)}
+                              onChange={(e) => {
+                                field.handleChange(e.target.value);
+                                forgetActionAccount();
+                              }}
                               onBlur={field.handleBlur}
                               placeholder={t("modal.placeholders.actionName")}
                               className="font-mono"
@@ -2066,6 +2110,20 @@ function CreateRoutineModal({
                     );
                   }}
                 </form.Field>
+
+                {actionAccounts.length > 0 && (
+                  <form.Field name="actionAccount">
+                    {(field) => (
+                      <AccountField
+                        id="routine-actionaccount"
+                        label={t("modal.fields.actionAccount")}
+                        accounts={actionAccounts}
+                        value={field.state.value}
+                        onChange={field.handleChange}
+                      />
+                    )}
+                  </form.Field>
+                )}
 
                 {selectedAction && <ActionArgsHelp action={selectedAction} />}
 
