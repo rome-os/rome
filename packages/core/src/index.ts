@@ -2964,11 +2964,12 @@ async function main() {
     },
     settingsRepo,
     chatSettings,
-    whatsAppSyncSink: refreshingAfter(
-      whatsAppStoreRepo,
-      ["upsertContacts", "upsertChats"],
-      refreshWhatsAppProfiles,
-    ),
+    whatsAppSyncSinkOf: (accountId) =>
+      refreshingAfter(
+        whatsAppStoreRepo.mirrorOf(accountId),
+        ["upsertContacts", "upsertChats"],
+        refreshWhatsAppProfiles,
+      ),
     // A Discord bot's slash commands read and change its chats' rules.
     discordCommandsOf: (connectionId) =>
       entrance.commands(

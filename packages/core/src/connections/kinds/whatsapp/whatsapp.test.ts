@@ -107,7 +107,7 @@ describe("WhatsAppAdapter", () => {
   /** An adapter whose sockets are signed in as `user`, syncing to `syncSink`. */
   function connectAs(user: typeof SELF & { lid?: string; name?: string }, syncSink = noSync) {
     whatsapp = fakeWhatsApp(user);
-    adapter = new WhatsAppAdapter({ syncSink, openSocket: whatsapp.openSocket });
+    adapter = new WhatsAppAdapter({ syncSinkOf: () => syncSink, openSocket: whatsapp.openSocket });
   }
 
   /** Links the adapter and answers its socket. */

@@ -163,7 +163,7 @@ function discord(): Harness {
 
 function whatsapp(): Harness {
   const { sockets, openSocket } = fakeWhatsApp({ id: "15550000000@s.whatsapp.net" });
-  const adapter = new WhatsAppAdapter({ syncSink: noSync, openSocket });
+  const adapter = new WhatsAppAdapter({ syncSinkOf: () => noSync, openSocket });
   whatsappRuntime.runFork(adapter.run(createWhatsAppAuthState(null, () => Effect.void)));
   const sent = () => sockets.flatMap((socket) => socket.sent.map(({ content }) => content));
   return {
