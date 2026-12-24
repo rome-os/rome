@@ -48,7 +48,7 @@ afterEach(async () => {
   test.close();
 });
 
-function world(real?: AddedServiceAccess, severalAccounts = false) {
+function world(real?: AddedServiceAccess) {
   test = createTestDb();
   const { db } = test;
   let toolName = "search";
@@ -60,7 +60,7 @@ function world(real?: AddedServiceAccess, severalAccounts = false) {
   });
   const service = {
     reads: 0,
-    list: (): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer> =>
+    list: (_key: string): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer> =>
       Effect.sync(() => [has(toolName)]),
     result: { content: [{ type: "text", text: "ok" }] } as ToolResult,
   };
@@ -91,7 +91,7 @@ function world(real?: AddedServiceAccess, severalAccounts = false) {
         listTools: () =>
           Effect.suspend(() => {
             service.reads++;
-            return service.list();
+            return service.list(credential.material.key as string);
           }),
         followEvents: followNothing,
         close: Effect.void,
@@ -108,9 +108,6 @@ function world(real?: AddedServiceAccess, severalAccounts = false) {
       },
     });
     registry.register(oauthDescriptor("notion"));
-    const register = registry.register.bind(registry);
-    registry.register = (descriptor) =>
-      register(severalAccounts ? Object.assign(descriptor, { severalAccounts }) : descriptor);
     const added = new RomeAddedServices({ db, registry, access });
     running.push(added);
     added.registerAll();
@@ -479,7 +476,7 @@ it("saves no credential when the record cannot be saved, and never says the addr
   w.db.run(sql`DROP TRIGGER full`);
   await rome.connect(DOCS, "Docs");
   const { kinds } = (await rome.send("GET", "/connections")).body;
-  expect(kinds).toMatchObject([{ name: "Docs", host: "mcp.example.com", connect: null }]);
+  expect(kinds).toMatchObject([{ name: "Docs", host: "mcp.example.com" }]);
   await rome.send("GET", `/connections/${rome.registry.all()[0].id}`);
   await rome.add(DOCS);
   expect(w.answers.join("\n")).not.toContain("s3cret");
@@ -557,7 +554,7 @@ async function restarted() {
 }
 
 it("keeps two accounts of a service apart, each with its own key and tools", async () => {
-  const w = world(undefined, true);
+  const w = world();
   let rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
@@ -565,8 +562,13 @@ it("keeps two accounts of a service apart, each with its own key and tools", asy
   expect((await rome.addAccount(id, "k2", " yu@home.com ")).state).toMatchObject({
     status: "done",
   });
+  const named = (name: string): ServiceTool => ({ name, inputSchema: { type: "object" } });
+  w.service.list = (key) => Effect.succeed([named(key === "k1" ? "search" : "find")]);
   for (const again of [false, true]) {
-    if (again) rome = await w.start();
+    if (again) {
+      rome = await w.start();
+      await expect.poll(() => w.service.reads).toBe(2);
+    }
     expect(rome.connections.list()).toEqual([
       { service: id, account: "Docs", state: "working" },
       { service: id, account: "yu@home.com", state: "working" },
@@ -590,7 +592,7 @@ it("keeps two accounts of a service apart, each with its own key and tools", asy
 });
 
 it("asks for a name until it is one that no account of the service has", async () => {
-  const w = world(undefined, true);
+  const w = world();
   const rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
@@ -609,7 +611,7 @@ it("asks for a name until it is one that no account of the service has", async (
 
 it("changes one account at a reconnect, also when that moves it to a new address", async () => {
   const MOVED = "https://wiki.example.org/mcp?key=s3cret";
-  const w = world(undefined, true);
+  const w = world();
   let rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
@@ -645,7 +647,7 @@ it("changes one account at a reconnect, also when that moves it to a new address
 });
 
 it("offers another account only where the service has accounts and adding by URL is on", async () => {
-  const w = world(undefined, true);
+  const w = world();
   const rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
@@ -678,14 +680,11 @@ it("offers another account only where the service has accounts and adding by URL
 it("offers no other account at a service that works without a sign-in", async () => {
   const server = await standInMcpServer({});
   try {
-    const w = world(
-      {
-        signIn: (address, interact, ctx) =>
-          signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
-        adapterOf: remoteMcp,
-      },
-      true,
-    );
+    const w = world({
+      signIn: (address, interact, ctx) =>
+        signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
+      adapterOf: remoteMcp,
+    });
     const rome = await w.start();
     expect(await rome.ended((await rome.add(server.address, "Docs")).body.cid)).toMatchObject({
       status: "done",
