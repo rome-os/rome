@@ -25,6 +25,7 @@ function setup(
     scopes?: string[];
     mail?: Partial<PullRead>;
     followed?: boolean;
+    address?: string;
   } = {},
 ) {
   const connection = {
@@ -61,7 +62,7 @@ function setup(
         connectionKind: "google",
         createdAt: MADE,
         state: () => connection.state,
-        act: { pull: { read } },
+        act: { pull: { read, address: async () => options.address ?? ME } },
       },
     ],
     getDescriptor: () => ({
@@ -205,6 +206,10 @@ describe("mail collection", () => {
     const s = setup();
     expect(await s.collect(event({ account: "Gmail" }))).toBe("taken");
     expect(s.read).toHaveBeenCalledTimes(1);
+    // What is left is another mailbox: its own mail was waiting when it was disconnected.
+    const other = setup({ address: "other@example.com" });
+    expect(await other.collect(event({ account: "Gmail" }))).toBe("rejected");
+    expect(other.read).not.toHaveBeenCalled();
   });
 
   describe("with two mailboxes of one service", () => {
@@ -220,7 +225,7 @@ describe("mail collection", () => {
             connectionKind: "google",
             createdAt: MADE,
             state,
-            act: { pull: { read } },
+            act: { pull: { read, address: async () => account } },
           },
         };
       };
@@ -256,6 +261,14 @@ describe("mail collection", () => {
       await s.collect(s.of(ME, "h1"));
       expect(s.home.read).toHaveBeenLastCalledWith(["h1"], expect.anything());
       expect(s.office.read).toHaveBeenCalledTimes(1);
+    });
+
+    it("knows a mailbox whose account is named otherwise by now", async () => {
+      const s = two();
+      const renamed = event({ account: "Mei", emailAddress: WORK }, new Date());
+      expect(await s.collect(renamed)).toBe("rejected");
+      expect(s.office.read).toHaveBeenCalledTimes(1);
+      expect(s.home.read).not.toHaveBeenCalled();
     });
 
     it("reads no mail of one that is disconnected in the other", async () => {

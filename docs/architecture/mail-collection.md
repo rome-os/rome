@@ -21,7 +21,7 @@ The stored retry time survives a restart. Gmail and Outlook run independently.
 A mailbox that is disconnected or needs reconnecting returns `not_yet` without logging a failure or reading mail, and holds up no other mailbox.
 It follows the same retry schedule. A connection that is made or fixed calls `retryNow()`, which makes pending mail eligible immediately.
 A handler that is slow to answer is logged, and the next message on that topic waits for it.
-Mail that is spam, deleted or gone by the time it is read is answered rejected, and so is mail of a mailbox that is disconnected while others of the service are connected, and mail published before the current connection was made: disconnecting the earlier one ended what Rome does with its mail.
+Mail that is spam, deleted or gone by the time it is read is answered rejected, and so is mail of a mailbox that is disconnected while another of the service is connected, and mail published before the current connection was made: disconnecting the earlier one ended what Rome does with its mail.
 
 The raw provider event remains available to routines and event waits unchanged.
 A mail follow has no routine of its own. One made before is removed at the next follow check.

@@ -50,18 +50,30 @@ export async function collectMail(
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (mailboxes.length === 0) return "not_yet";
   const named = event.data.account;
-  const mailbox =
-    mailboxes.find((each) => typeof named === "string" && sameAccount(each.account, named)) ??
-    // An account is named by what its sign-in says, which a reconnect may change. The mail
-    // of a mailbox since disconnected is not found in the one that is left.
-    (mailboxes.length === 1 ? mailboxes[0] : undefined);
-  if (!mailbox) return notCollected("of a mailbox that is not connected");
-  const connection = connections.all().find(({ id }) => id === mailbox.connectionId);
-  if (!connection) return "not_yet";
+  const mine = mailboxes.find(
+    (each) => typeof named === "string" && sameAccount(each.account, named),
+  );
+  // An account is named by what its sign-in says, which a reconnect may change. The
+  // mailbox's own address then tells.
+  const reached = (mine ? [mine] : mailboxes).flatMap(
+    ({ connectionId }) => connections.all().find(({ id }) => id === connectionId) ?? [],
+  );
   // Its mailbox was disconnected since, which ended what Rome does with its mail.
-  if (connection.createdAt > event.publishedAt) return notCollected("of an earlier connection");
-  const pull = await pullOf(connections, connection.id);
-  if (!pull) return "not_yet";
+  const possible = reached.filter(({ createdAt }) => createdAt <= event.publishedAt);
+  if (possible.length === 0) return notCollected("of an earlier connection");
+  let connection, pull;
+  let waits = false;
+  for (const each of possible) {
+    const its = await pullOf(connections, each.id);
+    if (!its) waits = true;
+    else if (mine || (await its.address(AbortSignal.timeout(READ_MS))) === account) {
+      connection = each;
+      pull = its;
+      break;
+    }
+  }
+  if (!connection || !pull)
+    return waits ? "not_yet" : notCollected("of a mailbox that is not connected");
   let mail;
   try {
     [mail] = await pull.read([messageId], AbortSignal.timeout(READ_MS));
