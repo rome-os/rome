@@ -103,14 +103,14 @@ describe("account code admission", () => {
     // What a channel's subscribers hear, and so what Chats records.
     const heard: ChannelMessage[] = [];
     const ordered = new OrderedAdmission(admit);
-    const deliver = (m: ChannelMessage) =>
+    const deliver = (m: ChannelMessage, listening = true) =>
       ordered.deliver(
         { id: "conn", connectionKind: "slack_app" },
         m,
         async (h) => {
           heard.push(h);
         },
-        { listening: true, installation: undefined },
+        { listening, installation: undefined },
       );
     const later = (ms: number) => {
       clock.now = new Date(clock.now.getTime() + ms);
@@ -133,6 +133,20 @@ describe("account code admission", () => {
     expect(await answers(1)).toEqual([ACCOUNT_CODE_ANSWERS.added]);
     expect(sent[0].chatId).toBe("D1");
     expect(heard).toEqual([]);
+  });
+
+  it("voids a code said where Rome does not listen, adds nothing, and says nothing", async () => {
+    const { ctx, identity, deliver, sent, answers } = setup();
+    const ann = await identity.createPerson({ accounts: [] });
+    const { code } = await accountCodeIssued(ctx, ann.id);
+
+    await deliver(message(code), false);
+    expect(await identity.personOf(ANN_SLACK)).toBeNull();
+    expect(sent).toEqual([]);
+
+    await deliver(message(code, { messageId: "m2" }));
+    expect(await identity.personOf(ANN_SLACK)).toBeNull();
+    expect(await answers(1)).toEqual([ACCOUNT_CODE_ANSWERS.used]);
   });
 
   it("refuses the same code a second time and answers", async () => {

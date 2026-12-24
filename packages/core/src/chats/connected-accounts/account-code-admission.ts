@@ -62,17 +62,18 @@ export interface AccountCodeAdmissionDeps {
  * for the sender's account, answers, and keeps the message from the chat. It
  * voids every other code the message carries, and in every other message
  * every code, and admits the message unless its text is a code alone in a
- * shared chat on an own account. Admits every message that carries no code
- * without a database read.
+ * shared chat on an own account. Where Rome does not listen, it only voids, and
+ * answers nothing. Admits every message that carries no code without a database
+ * read.
  */
 export function accountCodeAdmission(deps: AccountCodeAdmissionDeps): Admission {
-  return async (connectionId, connectionKind, message) => {
+  return async (connectionId, connectionKind, message, listening) => {
     const codes = accountCodesSeenIn(message);
     if (codes.length === 0) return true;
     const ownAccount = deps.linkOf(connectionKind) === "own_account";
     const direct = message.thread?.kind === "dm";
     const wholeText = looksLikeAccountCode(message.text);
-    if (!ownAccount || !direct || !wholeText) {
+    if (!listening || !ownAccount || !direct || !wholeText) {
       for (const code of codes) await accountCodeVoided(deps.codes, code);
       log.info("account code voided", { connectionId, codes: codes.length });
       return !(ownAccount && wholeText);
