@@ -31,6 +31,18 @@ function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): st
   return labelOf(descriptor);
 }
 
+const scopesOf = ({ scopes }: ProfileRecord): readonly unknown[] =>
+  Array.isArray(scopes) ? scopes : [];
+
+/** Whether the sign-in left out a permission that a tool of the kind needs, so
+ *  that its calls are refused until the person signs in again and allows it. */
+export const lacksPermission = (
+  { adapter }: ConnectionDescriptor,
+  profile: ProfileRecord,
+): boolean =>
+  adapter?.tools().some(({ rome }) => rome?.permission?.granted(scopesOf(profile)) === false) ??
+  false;
+
 /** The connections of `registry` whose kinds have an adapter, read each time. */
 export function heldConnections(
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">,
@@ -49,7 +61,7 @@ export function heldConnections(
             service: descriptor.serviceId,
             label: labelOf(descriptor),
             account: accountOf(descriptor, profile),
-            scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
+            scopes: scopesOf(profile),
             tools: descriptor.adapter.tools(),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
