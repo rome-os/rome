@@ -128,21 +128,28 @@ const parseSettings = (value: unknown): FollowSettings =>
 
 /**
  * A mailbox's mail comes under its address in lower case, however it was
- * followed. One that ended gives way to the follow of the same mailbox, which
- * an older Rome could keep beside it in another case.
+ * followed. An older Rome could keep one mailbox twice, in another case. The
+ * one its mail went by stays: a follow before one that ended, then the one
+ * under its exact address, then the one under the source's name.
  */
 function withMailboxKeys(settings: [string, FollowSetting][]): Record<string, FollowSetting> {
-  const written = settings.map(([key, s]): [string, FollowSetting] =>
-    s.service
-      ? [key, s]
-      : [key.toLowerCase(), { ...s, ...(s.target ? { target: s.target.toLowerCase() } : {}) }],
-  );
-  const mailboxOf = (key: string, { target }: FollowSetting) => `${key.split(":", 1)[0]}:${target}`;
-  const followed = new Set(
-    written.filter(([, s]) => !s.service && !s.ended).map(([key, s]) => mailboxOf(key, s)),
-  );
+  const mailboxOf = (key: string, { target }: FollowSetting) =>
+    `${key.split(":", 1)[0]}:${target?.toLowerCase()}`;
+  const rank = ([key, s]: [string, FollowSetting]) =>
+    (s.ended ? 3 : 0) + (key === mailboxOf(key, s) ? 0 : key.includes(":") ? 2 : 1);
+  const kept = new Map<string, [string, FollowSetting]>();
+  for (const each of settings) {
+    const mailbox = mailboxOf(...each);
+    const other = kept.get(mailbox);
+    if (!each[1].service && (!other || rank(each) < rank(other))) kept.set(mailbox, each);
+  }
   return Object.fromEntries(
-    written.filter(([key, s]) => s.service || !s.ended || !followed.has(mailboxOf(key, s))),
+    settings.flatMap((each): [string, FollowSetting][] => {
+      const [key, s] = each;
+      if (s.service) return [each];
+      if (kept.get(mailboxOf(key, s)) !== each) return [];
+      return [[key.toLowerCase(), s.target ? { ...s, target: s.target.toLowerCase() } : s]];
+    }),
   );
 }
 

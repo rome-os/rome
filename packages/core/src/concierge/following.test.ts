@@ -1180,6 +1180,27 @@ describe("the follows of an older version", () => {
     s.stop();
   });
 
+  it.each([
+    "first",
+    "last",
+  ])("keeps one follow of a mailbox stored twice, the other case %s", async (place) => {
+    const s = setup();
+    await s.following().follow({ source: "google", preference: "Work." });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const written = ME.toUpperCase();
+    const other = {
+      [`google:${written}`]: { ...guardian!.google!, target: written, preference: null },
+    };
+    seed(s, {
+      guardian: place === "first" ? { ...other, ...guardian } : { ...guardian, ...other },
+    });
+    await s.following().configure({ source: "google", target: ME, chatId: "calendar" });
+    expect(guardianFollows(s)).toMatchObject([{ target: ME, preference: "Work." }]);
+    expect(await s.following().unfollow("google", ME)).toEqual({ removed: true });
+    expect(await s.core.followed("google", ME)).toBe(false);
+    s.stop();
+  });
+
   it("ends the follow stored in another case when another mailbox takes its place", async () => {
     const mailbox: { current: MailStatus } = { current: ready() };
     const s = setup({ mailbox });
