@@ -31,7 +31,7 @@ function harness() {
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   const { sockets, openSocket } = fakeWhatsApp();
-  registry.register(createWhatsAppDescriptor({ syncSink: noSync, openSocket }));
+  registry.register(createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket }));
   const setupManager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = { connectionRegistry: registry, setupManager } as unknown as ApiDeps;
   const app = new Hono().route("/", setupsRoutes(deps));

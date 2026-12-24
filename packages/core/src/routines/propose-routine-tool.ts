@@ -27,6 +27,9 @@ export interface RoutineActivationGate {
   /** Why a routine on the action must name an account, or a device, and which it
    * can name. Null when it may leave the account out. */
   accountToName(actionName: string): string | null;
+  /** Why an event routine cannot be about `account`, or must name one. Null when it can
+   * fire as drafted. */
+  eventAccountError(eventName: string, account?: string): string | null;
   /** The key to create this tool call's routine with — derived from the
    * current Rome turn, the same way the webchat drain derives the card's key.
    * Undefined when no turn is running. */
@@ -247,6 +250,9 @@ function buildEventTriggerFromInput(
   }
 
   const trigger: EventBusTriggerT = { type: "event-bus", eventName };
+  if (typeof o.eventAccount === "string" && o.eventAccount.trim()) {
+    trigger.account = o.eventAccount.trim();
+  }
   if (filter.length > 0) trigger.filter = filter;
   return { ok: true, trigger };
 }
@@ -361,6 +367,11 @@ export function proposeRoutineTools(input: {
             description:
               'Event routines (kind: event) only — required there. The exact bus event type to watch, from system:search_event_catalog, e.g. "provider:event:gmail.new_message".',
           },
+          eventAccount: {
+            type: "string",
+            description:
+              "Event routines only, for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account.",
+          },
           filter: {
             type: "array",
             description:
@@ -450,6 +461,22 @@ export function proposeRoutineTools(input: {
               {
                 type: "text",
                 text: `No card was shown and no routine was created: ${unnamed} Call propose_routine again with account set.`,
+              },
+            ],
+            isError: true,
+          };
+        }
+        const { trigger } = result.draft;
+        const wrongAccount =
+          trigger.type === "event-bus"
+            ? gate.eventAccountError(trigger.eventName, trigger.account)
+            : null;
+        if (wrongAccount) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `No card was shown and no routine was created: ${wrongAccount} Call propose_routine again with eventAccount corrected.`,
               },
             ],
             isError: true,

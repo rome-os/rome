@@ -124,6 +124,7 @@
       "daysOfWeek": "Days of week",
       "dayOfMonth": "Day of month",
       "eventName": "Event name",
+      "eventAccount": "Account",
       "sourcePattern": "Source pattern (optional)",
       "actionName": "Action name",
       "argsJson": "Args (JSON object)"
@@ -132,6 +133,7 @@
       "name": "Daily standup reminder",
       "startDate": "Pick a date",
       "eventName": "order.created",
+      "eventAccount": "Choose an account",
       "sourcePattern": "deploy_*",
       "actionName": "send_reminder",
       "argsJson": "{\"message\": \"Time for standup!\"}"
@@ -164,6 +166,7 @@
       "argSchema": "Arg \"{{path}}\" {{message}}",
       "invalidJson": "Invalid JSON in args",
       "argsObject": "Args must be a JSON object, not an array or primitive",
+      "eventAccountRequired": "This service has more than one account. Choose the one whose events run the routine.",
       "eventNameRequired": "Event name is required",
       "startDateRequired": "Date is required for one-off schedules",
       "weekdayRequired": "Pick at least one weekday",

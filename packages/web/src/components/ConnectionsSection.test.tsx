@@ -26,7 +26,13 @@ beforeAll(async () => {
 });
 
 /** What the chat rules on an account's page read when they mount. */
-const QUIET = JSON.stringify({ connections: [], agents: [], items: [] });
+const QUIET = JSON.stringify({
+  connections: [],
+  agents: [],
+  items: [],
+  spaces: [],
+  complete: true,
+});
 
 /** Every request the section made, as `METHOD url`. */
 let requests: string[];

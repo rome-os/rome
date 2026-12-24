@@ -109,6 +109,25 @@ describe("EventBusTriggerProvider", () => {
     expect(deadlineTimerFor(provider, routine.id)).not.toBe(first);
   });
 
+  it("fires a routine that names an account on that account's events only", async () => {
+    const fired: Record<string, unknown[]> = { work: [], any: [] };
+    const trigger = { type: "event-bus", eventName: "mail" } as const;
+    const work = buildRoutine({ id: "work", trigger: { ...trigger, account: "yu@acme.com" } });
+    await provider.activate(work, async ({ account }) => void fired.work.push(account));
+    await provider.activate(
+      buildRoutine({ id: "any", trigger }),
+      async ({ account }) => void fired.any.push(account),
+    );
+    publish(bus, { name: "mail", payload: { account: "yu@home.com" } });
+    publish(bus, { name: "mail", payload: { account: "Yu@acme.com" } });
+    publish(bus, { name: "mail", payload: {} });
+    await flush();
+    expect(fired).toEqual({
+      work: ["Yu@acme.com"],
+      any: ["yu@home.com", "Yu@acme.com", undefined],
+    });
+  });
+
   it("ends a once wait whose deadline passed while Rome was down when it activates", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({

@@ -336,6 +336,20 @@ describe("changing a routine", () => {
     );
   });
 
+  it("keeps the old trigger when the new one must name an account", async () => {
+    const routineId = await createSendRoutine();
+    const before = (await routines.findById(routineId))?.trigger;
+    deps.eventAccountFor = (_eventName, account) => (account ? { account } : { error: "Two." });
+    const trigger = { type: "event-bus", eventName: "provider:event:gmail.new_message" };
+
+    expect(await change({ routineId, trigger })).toMatchObject({ status: "error", error: "Two." });
+    expect((await routines.findById(routineId))?.trigger).toEqual(before);
+
+    const named = { ...trigger, account: "yu@home.com" };
+    expect(await change({ routineId, trigger: named })).toMatchObject({ status: "ok" });
+    expect((await routines.findById(routineId))?.trigger).toEqual(named);
+  });
+
   it("changes what it does, replacing its arguments", async () => {
     const routineId = await createSendRoutine();
 

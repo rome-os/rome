@@ -198,7 +198,9 @@
       "heading": "Accounts",
       "signInExpired": "Sign-in expired",
       "accountUnknown": "Rome can't tell which account this is",
-      "needsSetup": "Needs setup"
+      "needsSetup": "Needs setup",
+      "search": "Search accounts",
+      "searchWithServers": "Search accounts and servers"
     },
     "tile": {
       "connected": "Connected",
@@ -356,6 +358,26 @@
       "separator": ", ",
       "more": "{{names}} and {{more}} more",
       "moreUncounted": "{{names}} and more"
+    },
+    "spaces": {
+      "heading": "Where Rome replies",
+      "direct": "Direct messages",
+      "unknownName": "Unknown name",
+      "on": "On",
+      "off": "Off",
+      "repliesHere": "Rome replies here",
+      "offMeans": "While off, Rome does not record or answer new messages here.",
+      "changeFailed": "Could not change it. Try again.",
+      "loadFailed": "Could not load where Rome replies.",
+      "retry": "Retry",
+      "searchServers": "Search servers",
+      "noMatch": "No results for “{{query}}”.",
+      "partialExpired": "Reconnect to list every place. Only places that are off are shown.",
+      "partialSilent": "{{service}} is not answering. Only places that are off are shown.",
+      "silent": "Not answering",
+      "servers_one": "{{count}} server",
+      "servers_other": "{{count}} servers",
+      "someOff": "{{servers}}, {{off}} off"
     }
   },
   "appKeys": {
@@ -603,11 +625,10 @@
       "addFailed": "Couldn't open Discord. Try again.",
       "removeFailed": "Couldn't remove {{name}}. Try again.",
       "empty": "Add Rome to a server to @mention it in channels.",
-      "removeNamed": "Remove {{name}}",
       "removeTitle": "Remove Rome from {{name}}?",
       "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
       "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history.",
-      "servers": "Servers"
+      "leave": "Remove Rome from server"
     },
     "community": {
       "trust": {

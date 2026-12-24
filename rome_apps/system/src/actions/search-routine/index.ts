@@ -71,7 +71,7 @@ function summarizeTrigger(trigger: Trigger): string {
     case "webhook":
       return `webhook at /${trigger.path}`;
     case "event-bus":
-      return `on event ${trigger.eventName}`;
+      return `on event ${trigger.eventName}${trigger.account ? ` of ${trigger.account}` : ""}`;
     case "poll":
       return `poll ${trigger.source} every ${trigger.interval}`;
     case "manual":

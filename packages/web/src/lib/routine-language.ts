@@ -21,6 +21,8 @@ export interface ScheduleTrigger {
 export interface EventBusTrigger {
   type: "event-bus";
   eventName: string;
+  // The connected account whose events fire it, when the routine names one.
+  account?: string;
   sourcePattern?: string;
   // Fires on the first matching event only (an agent's `defer` event wait).
   once?: boolean;
@@ -253,7 +255,8 @@ function humanizeEventName(eventName: string): string {
 }
 
 export function describeEvent(trigger: EventBusTrigger): string {
-  const base = humanizeEventName(trigger.eventName);
+  const event = humanizeEventName(trigger.eventName);
+  const base = trigger.account ? `${event} in ${trigger.account}` : event;
   if (trigger.sourcePattern) return `${base} (from ${trigger.sourcePattern})`;
   return base;
 }

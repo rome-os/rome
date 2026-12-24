@@ -12,7 +12,7 @@ rs.mock("sonner", () => ({
 
 let calls: string[] = [];
 /** What the chat rules on a page read when they mount. */
-const EMPTY = { connections: [], agents: [], items: [] };
+const EMPTY = { connections: [], agents: [], items: [], spaces: [], complete: true };
 let answer: (url: string) => unknown = () => EMPTY;
 
 beforeAll(async () => {
@@ -160,10 +160,31 @@ describe("a service with several accounts", () => {
     const onClose = rs.fn();
     renderService("t2", [bot("t1", "@b_bot"), bot("t2", "@a_bot")], { onClose });
     expect(screen.getByRole("heading", { name: "@a_bot" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Chat rules" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Chat rules/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect @a_bot" }));
     confirmDisconnect();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+});
+
+describe("an account's chat rules", () => {
+  const rulesRow = () => screen.getByRole("button", { name: /^Chat rules/ });
+
+  it("opens those of the account it is on", async () => {
+    renderService("t2", [bot("t1", "@b_bot"), bot("t2", "@a_bot")]);
+    fireEvent.click(rulesRow());
+    expect(screen.getByRole("heading", { name: "Chat rules" })).toBeTruthy();
+    await waitFor(() =>
+      expect(calls.some((call) => /chat-settings\?.*connectionId=t2/.test(call))).toBe(true),
+    );
+    expect(screen.getByText("@a_bot")).toBeTruthy();
+  });
+
+  it("closes them once the account is gone", () => {
+    const { show } = renderService("telegram", [bot("t1", "@b_bot")]);
+    fireEvent.click(rulesRow());
+    show([bot("t2", "@a_bot")]);
+    expect(screen.queryByRole("heading", { name: "Chat rules" })).toBeNull();
   });
 });
 

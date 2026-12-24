@@ -114,8 +114,9 @@ to bypass a card error or rejection.
      `tzMode` is required: use `"floating"` for a recurring reminder that follows
      the guardian's current timezone, or `"fixed"` for a zone-anchored event.
      Use `"fixed"` for a dated one-off. Confirm the chosen behavior in the summary.
-   - Event: `trigger: { type: "event-bus", eventName, filter }`, using the
-     discovered event name and schema-backed filters. Omit `filter` if absent.
+   - Event: `trigger: { type: "event-bus", eventName, account, filter }`, using the
+     discovered event name and schema-backed filters. Omit `filter` if absent, and
+     `account` unless the service has several accounts.
    - Manual: `trigger: { type: "manual" }`, with no schedule or event fields.
 4. Check the action result. Only report the routine as created after success.
    If a timeout or unclear result leaves creation uncertain, discover and read

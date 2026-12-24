@@ -41,7 +41,7 @@ import type { ChatSettingsPort } from "../connections/types.js";
 export interface BuiltinConnectionDeps {
   settingsRepo: SettingsRepository;
   chatSettings: ChatSettingsPort;
-  whatsAppSyncSink: WhatsAppSyncSink;
+  whatsAppSyncSinkOf: (accountId: string) => WhatsAppSyncSink;
   /** The commands a Discord Connection's bot offers. */
   discordCommandsOf?: (connectionId: string) => Commands;
   /** Rome Cloud mail client for the Email adapter. */
@@ -95,7 +95,7 @@ export function registerBuiltinConnections(
   registry.register(makeAgentsDescriptor());
   registry.register(
     createWhatsAppDescriptor({
-      syncSink: deps.whatsAppSyncSink,
+      syncSinkOf: deps.whatsAppSyncSinkOf,
     }),
   );
   // Rome Cloud-OAuth provider connection state (github/slack/

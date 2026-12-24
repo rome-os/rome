@@ -123,12 +123,16 @@ export interface WhatsAppContactRow {
 type WhatsAppContactAliasRow = Omit<WhatsAppContactRow, "aliases">;
 
 /**
- * Durable store for the WhatsApp address-book mirror (contacts, chats, recent
- * message history). Writes are fed by the adapter as a {@link WhatsAppSyncSink};
- * reads back the contact list and recent history.
+ * What one of Rome's WhatsApp accounts has synced: its contacts, chats and
+ * recent message history. Writes are fed by the adapter as a
+ * {@link WhatsAppSyncSink}. `account` is WhatsApp's own id for the account, or
+ * empty for the rows Rome knows no account of.
  */
-export class WhatsAppStoreRepository implements WhatsAppSyncSink {
-  constructor(private db: DrizzleDb) {}
+export class WhatsAppMirror implements WhatsAppSyncSink {
+  constructor(
+    private readonly db: DrizzleDb,
+    private readonly account: string,
+  ) {}
 
   async upsertContacts(contacts: WaContactInput[]): Promise<void> {
     if (contacts.length === 0) return;
@@ -138,6 +142,7 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
         .insert(waContacts)
         .values(
           chunk.map((c) => ({
+            account: this.account,
             jid: c.jid,
             phoneNumber: c.phoneNumber ?? null,
             name: c.name ?? null,
@@ -151,7 +156,7 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
         // coalesce(excluded, existing) so a partial `contacts.update` (e.g. a
         // bare presence/name delta) never wipes a field we already learned.
         .onConflictDoUpdate({
-          target: waContacts.jid,
+          target: [waContacts.account, waContacts.jid],
           set: {
             phoneNumber: sql`coalesce(excluded.phone_number, phone_number)`,
             name: sql`coalesce(excluded.name, name)`,
@@ -172,6 +177,7 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
         .insert(waChats)
         .values(
           chunk.map((c) => ({
+            account: this.account,
             jid: c.jid,
             name: c.name ?? null,
             isGroup: c.isGroup,
@@ -182,7 +188,7 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
           })),
         )
         .onConflictDoUpdate({
-          target: waChats.jid,
+          target: [waChats.account, waChats.jid],
           set: {
             name: sql`coalesce(excluded.name, name)`,
             isGroup: sql`excluded.is_group`,
@@ -210,6 +216,7 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
         .insert(waMessages)
         .values(
           chunk.map((m) => ({
+            account: this.account,
             id: m.id,
             chatJid: m.chatJid,
             senderJid: m.senderJid ?? null,
@@ -224,7 +231,7 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
           })),
         )
         .onConflictDoUpdate({
-          target: [waMessages.chatJid, waMessages.id],
+          target: [waMessages.account, waMessages.chatJid, waMessages.id],
           set: {
             type: sql`excluded.type`,
             text: sql`excluded.text`,
@@ -236,15 +243,78 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
   }
 
   /**
-   * The synced address book, newest-conversation-first then alphabetical.
+   * Recent mirrored messages for the channel-level history action. Returns a
+   * bounded chronological slice, enriched with chat and sender display fields:
+   * the newest `limit` at or after `since`, oldest first.
+   */
+  async fetchHistory(
+    threadJid: string | null,
+    since: Date,
+    limit: number = HISTORY_READ_LIMIT,
+    /** Only messages at or before this second. */
+    until?: Date,
+  ): Promise<WaHistoryMessage[]> {
+    const sinceSeconds = Math.floor(since.getTime() / 1000);
+    // The `+` keeps SQLite on the chat's index: read by the account's, one chat
+    // costs a walk over every chat's messages.
+    const scopeClause =
+      threadJid != null
+        ? sql`+m.account = ${this.account} AND m.chat_jid = ${threadJid}`
+        : sql`m.account = ${this.account}`;
+    const untilClause = until
+      ? sql`AND m.timestamp <= ${Math.floor(until.getTime() / 1000)}`
+      : sql``;
+    const rows = (await this.db.all(sql`
+      SELECT ${waHistoryColumns()}
+      FROM wa_messages m
+      ${WA_HISTORY_JOINS}
+      WHERE ${scopeClause} AND m.timestamp >= ${sinceSeconds} ${untilClause}
+      ORDER BY m.timestamp DESC, m.rowid DESC
+      LIMIT ${Math.min(limit, HISTORY_READ_LIMIT)}
+    `)) as Array<Record<string, unknown>>;
+
+    return rows.map(waHistoryRow).reverse();
+  }
+}
+
+/** The value of text `column` in the most recently updated row of a group that
+ *  has one. The time is padded so that it sorts as text. */
+function latest(column: SQL): SQL {
+  return sql`substr(max(printf('%012d', updated_at) || nullif(${column}, '')), 13)`;
+}
+
+/** The WhatsApp mirrors of all of Rome's accounts. */
+export class WhatsAppStoreRepository {
+  constructor(private readonly db: DrizzleDb) {}
+
+  /** The mirror of the account WhatsApp knows as `account`. */
+  mirrorOf(account: string): WhatsAppMirror {
+    return new WhatsAppMirror(this.db, account);
+  }
+
+  /**
+   * The synced address book of every account, newest-conversation-first then
+   * alphabetical. A contact two accounts hold is listed once.
    * Reads the table whole; callers paginate the result themselves.
    */
   async listContacts(): Promise<WhatsAppContactRow[]> {
     const rows = (await this.db.all(sql`
-      WITH wa_threads AS (
-        SELECT jid FROM wa_contacts
+      WITH contacts AS (
+        SELECT jid,
+          ${latest(sql`phone_number`)} AS phone_number,
+          ${latest(sql`name`)} AS name,
+          ${latest(sql`notify`)} AS notify,
+          ${latest(sql`verified_name`)} AS verified_name,
+          ${latest(sql`img_url`)} AS img_url
+        FROM wa_contacts GROUP BY jid
+      ),
+      chats AS (
+        SELECT jid, ${latest(sql`name`)} AS name, max(is_group) AS is_group FROM wa_chats GROUP BY jid
+      ),
+      wa_threads AS (
+        SELECT jid FROM contacts
         UNION
-        SELECT jid FROM wa_chats WHERE is_group = 1 OR jid LIKE '%@g.us'
+        SELECT jid FROM chats WHERE is_group = 1 OR jid LIKE '%@g.us'
       )
       SELECT
         t.jid AS jid,
@@ -264,8 +334,8 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
            ORDER BY m.timestamp DESC, m.rowid DESC LIMIT 1) AS lastMessagePreview,
         (SELECT COUNT(*) FROM wa_messages m WHERE m.chat_jid = t.jid) AS messageCount
       FROM wa_threads t
-      LEFT JOIN wa_contacts c ON c.jid = t.jid
-      LEFT JOIN wa_chats ch ON ch.jid = t.jid
+      LEFT JOIN contacts c ON c.jid = t.jid
+      LEFT JOIN chats ch ON ch.jid = t.jid
       WHERE NOT (
         t.jid LIKE '%@lid'
         AND c.phone_number IS NULL
@@ -293,35 +363,6 @@ export class WhatsAppStoreRepository implements WhatsAppSyncSink {
     }));
 
     return consolidateByAccount(mapped);
-  }
-
-  /**
-   * Recent mirrored messages for the channel-level history action. Returns a
-   * bounded chronological slice, enriched with chat and sender display fields:
-   * the newest `limit` at or after `since`, oldest first.
-   */
-  async fetchHistory(
-    threadJid: string | null,
-    since: Date,
-    limit: number = HISTORY_READ_LIMIT,
-    /** Only messages at or before this second. */
-    until?: Date,
-  ): Promise<WaHistoryMessage[]> {
-    const sinceSeconds = Math.floor(since.getTime() / 1000);
-    const threadClause = threadJid != null ? sql`AND m.chat_jid = ${threadJid}` : sql``;
-    const untilClause = until
-      ? sql`AND m.timestamp <= ${Math.floor(until.getTime() / 1000)}`
-      : sql``;
-    const rows = (await this.db.all(sql`
-      SELECT ${waHistoryColumns()}
-      FROM wa_messages m
-      ${WA_HISTORY_JOINS}
-      WHERE m.timestamp >= ${sinceSeconds} ${threadClause} ${untilClause}
-      ORDER BY m.timestamp DESC, m.rowid DESC
-      LIMIT ${Math.min(limit, HISTORY_READ_LIMIT)}
-    `)) as Array<Record<string, unknown>>;
-
-    return rows.map(waHistoryRow).reverse();
   }
 }
 
@@ -351,9 +392,9 @@ const WA_HISTORY_FIELDS: ReadonlyArray<readonly [string, SQL]> = [
 
 /** The joins {@link WA_HISTORY_FIELDS} read through, after `FROM wa_messages m`. */
 export const WA_HISTORY_JOINS = sql`
-  LEFT JOIN wa_chats ch ON ch.jid = m.chat_jid
-  LEFT JOIN wa_contacts cc ON cc.jid = m.chat_jid
-  LEFT JOIN wa_contacts sc ON sc.jid = m.sender_jid`;
+  LEFT JOIN wa_chats ch ON ch.account = m.account AND ch.jid = m.chat_jid
+  LEFT JOIN wa_contacts cc ON cc.account = m.account AND cc.jid = m.chat_jid
+  LEFT JOIN wa_contacts sc ON sc.account = m.account AND sc.jid = m.sender_jid`;
 
 function waHistoryColumns(): SQL {
   return sql.join(

@@ -1,5 +1,6 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { ListedSpace } from "@rome/api-types/spaces";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { LinkMark, ServiceMark } from "@/components/brand-icons/connector-icon";
@@ -8,7 +9,8 @@ import {
   disconnectCost,
   useDisconnect,
 } from "@/components/connections/account-actions";
-import { AccountBlocks, AccountChatRules } from "@/components/connections/account-blocks";
+import { ChatRulesSection } from "@/components/connections/chat-rules-section";
+import { AccountBlocks } from "@/components/connections/account-blocks";
 import { AddedService } from "@/components/connections/added-service";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
@@ -24,6 +26,19 @@ import {
 import { accountParts, hasParts } from "@/lib/account-parts";
 import { accountHasPage, connectionOf, type ConnectionView } from "@/lib/connection-routes";
 import { accountTitle, AttentionStatus } from "@/lib/connection-status";
+import { SearchField } from "@/components/connections/search-field";
+import {
+  ListeningWord,
+  matches,
+  NoMatch,
+  OpeningRow,
+  PlaceRow,
+  SEARCH_FROM,
+  spaceName,
+  SpacePane,
+} from "@/components/connections/spaces";
+import { useMounted } from "@/hooks/use-mounted";
+import { type AccountSpaces, DIRECT_MESSAGES, spacesOf, useSpaces } from "@/lib/spaces";
 import { type Account, type ApiConnection, type Kind, runningSetup } from "@/lib/connections-api";
 
 /** A kind's mark, as core names its icon. */
@@ -39,13 +54,25 @@ export function KindBadge({ kind, className }: { kind: Kind; className?: string 
   );
 }
 
+/** What opens inside a service's page, and its search. None has an address of its own. */
+interface Inside {
+  onOpenSpace: (accountId: string, space: ListedSpace) => void;
+  onOpenChatRules: (accountId: string) => void;
+  /** What the page's list is searched for, kept while a place is open. */
+  query: string;
+  onQuery: (query: string) => void;
+}
+
 /** What each part of a service's page gets from whoever shows the page. */
-interface PageProps {
+interface PageProps extends Inside {
   kind: Kind;
   connections: readonly ApiConnection[];
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }
+
+const ofKind = (kind: Kind, connections: readonly ApiConnection[]) =>
+  connections.filter(({ connectionKind }) => connectionKind === kind.kind);
 
 /**
  * A service's page, or the page of one of its several accounts, as a pane in
@@ -64,7 +91,7 @@ export function ServicePane({
   onOpen,
   onOpenAccount,
   ...page
-}: Omit<PageProps, "kind"> & {
+}: Omit<PageProps, "kind" | keyof Inside> & {
   view: ConnectionView;
   /** Shown above the page, such as the Shopify store to finish connecting. */
   notice?: ReactNode;
@@ -75,12 +102,70 @@ export function ServicePane({
   /** Opens an account just added, once the list has it. */
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
+  const { t } = useTranslation("settings");
   const { kind, account } = view;
-  const props = { ...page, kind };
+  // The place open from an account's list. It has no address of its own.
+  const [opened, setOpened] = useState<{ accountId: string; space: ListedSpace } | null>(null);
+  // The account whose chat rules are open.
+  const [rulesOf, setRulesOf] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const props = {
+    ...page,
+    kind,
+    onOpenSpace: (accountId: string, space: ListedSpace) => setOpened({ accountId, space }),
+    onOpenChatRules: setRulesOf,
+    query,
+    onQuery: setQuery,
+  };
+  const connections = ofKind(kind, page.connections);
+  const spaces = useSpaces(connections).data;
+  const inside = kind.accounts.find(({ id }) => id === opened?.accountId);
+  const connection = inside && connectionOf(inside, connections);
+  const now = spaces && connection && spacesOf(spaces, connection);
+  const listed = now?.places.find(({ id }) => id === opened?.space.id);
+  // A list with only what is off leaves out the place just turned on.
+  const space = listed ?? (now?.partial ? opened?.space : undefined);
+  const gone = opened !== null && spaces !== undefined && !space;
+  useEffect(() => {
+    if (gone) setOpened(null);
+  }, [gone]);
   const added = kind.host === undefined ? undefined : kind.accounts[0];
   if (added) {
     return (
       <AddedService {...props} account={added} mark={<KindBadge kind={kind} />} onClose={onClose} />
+    );
+  }
+  const ruled = kind.accounts.find(({ id }) => id === rulesOf);
+  if (ruled) {
+    return (
+      <DetailPane
+        label={t("channels.conversationSettings.chatRules.title")}
+        onClose={() => setRulesOf(null)}
+        backLabel={account ? accountTitle(kind, ruled) : kind.name}
+        mark={<KindBadge kind={kind} />}
+        detail={
+          <p className="text-ui text-muted-foreground wrap-anywhere">{accountTitle(kind, ruled)}</p>
+        }
+      >
+        <ChatRulesSection connectionId={ruled.id} />
+      </DetailPane>
+    );
+  }
+  if (space && inside && connection) {
+    return (
+      <SpacePane
+        key={space.id}
+        space={space}
+        connection={connection}
+        mark={<KindBadge kind={kind} />}
+        backLabel={kind.accounts.length > 1 ? accountTitle(kind, inside) : kind.name}
+        status={<AttentionStatus account={inside} />}
+        reconnect={<Reconnect {...props} account={inside} />}
+        onChanged={(listening) =>
+          setOpened((was) => was && { ...was, space: { ...was.space, listening } })
+        }
+        onClose={() => setOpened(null)}
+      />
     );
   }
   if (account) return <AccountPane {...props} account={account} onClose={onClose} />;
@@ -210,7 +295,7 @@ function AddAccount({
   onRefresh,
   onFlash,
   onOpenAccount,
-}: Omit<PageProps, "connections"> & {
+}: Omit<PageProps, "connections" | keyof Inside> & {
   start: string;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
@@ -315,78 +400,142 @@ function OnlyAccount({
   installStep,
   ...props
 }: PageProps & { account: Account; installStep: InstallStep }) {
-  const { kind, connections, onRefresh, onFlash } = props;
-  const parts = accountParts(kind, account, connectionOf(account, connections));
+  const { kind, connections, onOpenSpace, onRefresh, onFlash } = props;
   return (
-    <>
-      <List className="overflow-hidden rounded-12 border border-border">
-        <ListRow className="min-h-13 flex-wrap bg-surface-muted/60">
-          <ListRowContent className="min-w-32">
-            <ListRowTitle className="font-medium wrap-anywhere">
-              {accountTitle(kind, account)}
-            </ListRowTitle>
-            <AttentionStatus account={account} />
-          </ListRowContent>
-          {/* The only account is the service to the guardian, so the confirm names that. */}
-          <Actions {...props} account={account} name={kind.name} installStep={installStep} />
-        </ListRow>
-        <AccountBlocks
-          kind={kind}
-          account={account}
-          connection={connectionOf(account, connections)}
-          onRefresh={onRefresh}
-          onFlash={onFlash}
-        />
-      </List>
-      {parts.chatRules ? <AccountChatRules connectionId={account.id} /> : null}
-    </>
+    <List className="overflow-hidden rounded-12 border border-border">
+      <ListRow className="min-h-13 flex-wrap bg-surface-muted/60">
+        <ListRowContent className="min-w-32">
+          <ListRowTitle className="font-medium wrap-anywhere">
+            {accountTitle(kind, account)}
+          </ListRowTitle>
+          <AttentionStatus account={account} />
+        </ListRowContent>
+        {/* The only account is the service to the guardian, so the confirm names that. */}
+        <Actions {...props} account={account} name={kind.name} installStep={installStep} />
+      </ListRow>
+      <AccountBlocks
+        kind={kind}
+        account={account}
+        connection={connectionOf(account, connections)}
+        connections={ofKind(kind, connections)}
+        onOpenSpace={(space) => onOpenSpace(account.id, space)}
+        onOpenChatRules={() => props.onOpenChatRules(account.id)}
+        query={props.query}
+        onQuery={props.onQuery}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+      />
+    </List>
   );
 }
 
 /** Several accounts, one row each. A row opens the account's page, and one with
- *  nothing inside holds Disconnect instead. */
+ *  nothing inside holds Disconnect instead. A long list has a search, which also
+ *  finds the servers inside the accounts. */
 function AccountRows({ onOpen, ...props }: PageProps & { onOpen: (accountId: string) => void }) {
-  const { kind, connections } = props;
+  const { t } = useTranslation("settings");
+  const { kind, connections, onOpenSpace, query, onQuery } = props;
+  const page = useSpaces(ofKind(kind, connections)).data;
   const calm = (account: Account) => (account.status.state === "working" ? 1 : 0);
   const accounts = kind.accounts
-    .map((account) => ({ account, title: accountTitle(kind, account) }))
+    .map((account) => {
+      const connection = connectionOf(account, connections);
+      const chats = accountParts(kind, account, connection).chats;
+      return {
+        account,
+        title: accountTitle(kind, account),
+        spaces: page && connection && chats ? spacesOf(page, connection) : null,
+      };
+    })
     .sort((a, b) => calm(a.account) - calm(b.account) || a.title.localeCompare(b.title));
+  const servers = accounts.flatMap(({ account, title, spaces }) =>
+    (spaces?.places ?? [])
+      .filter(({ id }) => id !== DIRECT_MESSAGES)
+      .map((space) => ({ account, title, space })),
+  );
+  const found = accounts.filter(({ title }) => matches(title, query));
+  const foundServers = query.trim()
+    ? servers.filter(({ space }) => matches(spaceName(space, t), query))
+    : [];
   return (
-    <List className="overflow-hidden rounded-12 border border-border">
-      {accounts.map(({ account, title }) =>
-        accountHasPage(kind, account, connections) ? (
-          <ListRow
-            key={account.id}
-            role="group"
-            aria-label={title}
-            className="relative min-h-13 transition-colors has-[>[data-open]:hover]:bg-surface-hover"
-          >
-            {/* The name opens the account from anywhere on the row but Reconnect. */}
-            <button
-              type="button"
-              data-open=""
-              onClick={() => onOpen(account.id)}
-              className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 focus-visible:after:outline focus-visible:after:-outline-offset-1 focus-visible:after:outline-ring/50"
+    <>
+      {accounts.length + servers.length >= SEARCH_FROM ? (
+        <SearchField
+          label={t(
+            servers.length > 0
+              ? "connections.accounts.searchWithServers"
+              : "connections.accounts.search",
+          )}
+          value={query}
+          onChange={onQuery}
+        />
+      ) : null}
+      <List className="overflow-hidden rounded-12 border border-border">
+        {found.map(({ account, title, spaces }) =>
+          accountHasPage(kind, account, connections) ? (
+            <OpeningRow
+              key={account.id}
+              label={title}
+              onOpen={() => onOpen(account.id)}
+              end={
+                calm(account) && spaces?.whole ? <ListeningWord space={spaces.whole} /> : undefined
+              }
+              action={<Reconnect {...props} account={account} />}
             >
               <span className="block wrap-anywhere">{title}</span>
-              <AttentionStatus account={account} />
-            </button>
-            <span className="relative z-10 flex shrink-0 items-center">
-              <Reconnect {...props} account={account} />
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
-          </ListRow>
-        ) : (
-          <ListRow key={account.id} role="group" aria-label={title} className="min-h-13 flex-wrap">
-            <ListRowContent className="min-w-32">
-              <ListRowTitle className="wrap-anywhere">{title}</ListRowTitle>
-              <AttentionStatus account={account} />
-            </ListRowContent>
-            <Actions {...props} account={account} name={title} />
-          </ListRow>
-        ),
-      )}
-    </List>
+              {calm(account) ? (
+                <PlacesSummary spaces={spaces} />
+              ) : (
+                <AttentionStatus account={account} />
+              )}
+            </OpeningRow>
+          ) : (
+            <ListRow
+              key={account.id}
+              role="group"
+              aria-label={title}
+              className="min-h-13 flex-wrap"
+            >
+              <ListRowContent className="min-w-32">
+                <ListRowTitle className="wrap-anywhere">{title}</ListRowTitle>
+                <AttentionStatus account={account} />
+              </ListRowContent>
+              <Actions {...props} account={account} name={title} />
+            </ListRow>
+          ),
+        )}
+        {foundServers.map(({ account, title, space }) => (
+          <PlaceRow
+            key={`${account.id}/${space.id}`}
+            space={space}
+            of={title}
+            onOpen={() => onOpenSpace(account.id, space)}
+          />
+        ))}
+        {found.length + foundServers.length === 0 ? <NoMatch query={query} /> : null}
+      </List>
+    </>
+  );
+}
+
+/** How many servers an account is in, and in how many places Rome is off. */
+function PlacesSummary({ spaces }: { spaces: AccountSpaces | null }) {
+  const { t } = useTranslation("settings");
+  if (!spaces || spaces.whole) return null;
+  const { places, partial } = spaces;
+  if (places.length === 0 && !partial) return null;
+  const servers = t("connections.spaces.servers", {
+    count: places.filter(({ id }) => id !== DIRECT_MESSAGES).length,
+  });
+  const off = places.filter(({ listening }) => !listening).length;
+  return (
+    <span className="block text-aux text-muted-foreground">
+      {partial
+        ? t("connections.spaces.silent")
+        : off > 0
+          ? t("connections.spaces.someOff", { servers, off })
+          : servers}
+    </span>
   );
 }
 
@@ -396,18 +545,12 @@ function AccountPane({
   onClose,
   ...props
 }: PageProps & { account: Account; onClose: () => void }) {
-  const { kind, connections, onRefresh, onFlash } = props;
+  const { kind, connections, onOpenSpace, onRefresh, onFlash } = props;
   const connection = connectionOf(account, connections);
   const parts = accountParts(kind, account, connection);
   const title = accountTitle(kind, account);
   // A disconnect can end after the guardian has gone to another page.
-  const open = useRef(false);
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
+  const open = useMounted();
   return (
     <DetailPane
       label={title}
@@ -426,18 +569,22 @@ function AccountPane({
         />
       }
     >
-      {hasParts({ ...parts, chatRules: false }) ? (
+      {hasParts(parts) ? (
         <List className="overflow-hidden rounded-12 border border-border">
           <AccountBlocks
             kind={kind}
             account={account}
             connection={connection}
+            connections={ofKind(kind, connections)}
+            onOpenSpace={(space) => onOpenSpace(account.id, space)}
+            onOpenChatRules={() => props.onOpenChatRules(account.id)}
+            query={props.query}
+            onQuery={props.onQuery}
             onRefresh={onRefresh}
             onFlash={onFlash}
           />
         </List>
       ) : null}
-      {parts.chatRules ? <AccountChatRules connectionId={account.id} /> : null}
     </DetailPane>
   );
 }

@@ -25,6 +25,7 @@ import { validateActionArgs } from "../apps/actions/validate-action-args.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { EventSources } from "../events/event-sources.js";
 import { chatRoutineKeyForToolUse } from "../routines/chat-routine-key.js";
+import type { CreateRoutineDeps } from "../routines/create.js";
 import { runDefer } from "../routines/defer.js";
 import {
   proposeRoutineTools,
@@ -65,6 +66,7 @@ export interface RomeToolPortsDeps {
   /** App-declared event sources: an event `defer` subscribes through them.
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
+  eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
   /** Whose a dashboard chat is, for a wake scheduled in one. */
   webchatRepo?: Pick<WebChatRepository, "getSession">;
   /** The tools Rome adds for an agent. When absent, a session carries none. */
@@ -262,9 +264,12 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               return result.data;
             },
             prepareEventWait: eventSources
-              ? (eventName, filter) =>
-                  eventSources.prepareWait(eventName, filter, (name, args) =>
-                    actionEngine.run(name, args, agentRunContext(turn)),
+              ? (eventName, filter, account) =>
+                  eventSources.prepareWait(
+                    eventName,
+                    filter,
+                    (name, args) => actionEngine.run(name, args, agentRunContext(turn)),
+                    account,
                   )
               : undefined,
           });
@@ -291,6 +296,8 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       const meant = action && onAccount(action);
       return (meant?.unnamed && meant.refused) || null;
     },
+    eventAccountError: (eventName, account) =>
+      deps.eventAccountFor?.(eventName, account).error ?? null,
     // The live turn's id is the one the webchat drain sees on its handle.
     routineKeyFor: (toolUseId) => {
       const turnId = turn.turnId();

@@ -2,7 +2,7 @@
  * Contract between the WhatsApp adapter (the producer of Baileys sync events)
  * and whatever persists them. The adapter translates Baileys' `Contact` /
  * `Chat` / `WAMessage` shapes into these plain DTOs and hands them to a
- * `WhatsAppSyncSink`; `WhatsAppStoreRepository` is the production sink, and
+ * `WhatsAppSyncSink`; `WhatsAppMirror` is the production sink, and
  * tests pass a fake. Keeping the contract here (not in the db layer) lets the
  * adapter stay free of any database dependency and makes its unit tests trivial.
  */
@@ -63,6 +63,7 @@ export interface WaHistoryMessage {
   reactsToId: string | null;
 }
 
+/** Takes what one account syncs. */
 export interface WhatsAppSyncSink {
   upsertContacts(contacts: WaContactInput[]): Promise<void>;
   upsertChats(chats: WaChatInput[]): Promise<void>;
