@@ -704,9 +704,9 @@ describe("GET /connections, Rome's GitHub App", () => {
     registry.register({ ...fixture.descriptor, connectionKind: "github" });
     const conn = await registry.connect("github_app", "GitHub");
     await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
-    const asked: boolean[] = [];
-    const githubAppInstall = async (connected: boolean) => {
-      asked.push(connected);
+    const asked: (string | null)[] = [];
+    const githubAppInstall = async (connectionId: string | null) => {
+      asked.push(connectionId);
       return {
         url: "https://github.com/apps/rome-os/installations/new",
         installations: 0,
@@ -728,7 +728,7 @@ describe("GET /connections, Rome's GitHub App", () => {
     });
     expect(byKind("github").install).toBeUndefined();
     // Asked once, for the working connection.
-    expect(asked).toEqual([true]);
+    expect(asked).toEqual([conn.id]);
     expect(byKind("github_app").status).toEqual({
       state: "needs-setup",
       settings: [

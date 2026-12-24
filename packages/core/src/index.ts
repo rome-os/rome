@@ -2355,6 +2355,7 @@ async function main() {
     gatewayUrl: config.githubGatewayUrl,
     registry: connectionRegistry,
     connections,
+    accountOf: (id) => held.all().find((each) => each.connectionId === id)?.account,
   });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));

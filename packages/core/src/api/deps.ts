@@ -362,9 +362,9 @@ export interface ApiDeps {
   setupManager?: SetupManager;
   /** Services the person adds by their address. Absent, none can be added. */
   addedServices?: Pick<AddedServices, "prepare" | "newAddress">;
-  /** Where to install Rome's GitHub App and how many installations the
-   *  `github_app` connection reaches, shown on its view. */
-  githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
+  /** Where to install Rome's GitHub App and how many installations a
+   *  working `github_app` connection reaches, shown on its view. */
+  githubAppInstall?: (connectionId: string | null) => Promise<GithubAppInstall>;
   /** Takes GitHub's deliveries to this Rome's public address. */
   githubFormerUrls?: Pick<GithubFormerUrls, "receive">;
   /** The pages shared with a working Notion connection, shown on its view
