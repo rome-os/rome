@@ -9,7 +9,7 @@
 // All factories produce plain objects — no singletons, safe to call per test.
 
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
-import type * as connections from "./message.js";
+import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import { Deferred, Effect, type Scope } from "effect";
 import type { ServiceClient } from "./service-adapter.js";

@@ -13,7 +13,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import type { Credential, RuntimeKit, SecretRecord } from "../../types.js";
 import { createWhatsAppDescriptor } from "./descriptor.js";
 import { createWhatsAppAuthState } from "./auth-state.js";

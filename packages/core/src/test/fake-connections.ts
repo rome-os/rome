@@ -11,7 +11,7 @@ import type {
 import { settled } from "../connections/actor/messaging-client.js";
 import { AccountNotConnected } from "../connections/errors.js";
 import { connectionMessaging } from "../connections/held-messaging.js";
-import type { Message } from "../connections/message.js";
+import type { Message } from "../connections/messaging/message.js";
 import { UnheardSpaces } from "../connections/messaging/unheard-spaces.js";
 import type { LiveMessagingClient } from "../connections/types.js";
 import { promised } from "../connections/promised.js";

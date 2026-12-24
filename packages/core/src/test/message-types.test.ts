@@ -12,7 +12,7 @@ import type { FeishuAdapter } from "../connections/kinds/feishu/feishu.js";
 import type { TelegramAdapter } from "../connections/kinds/telegram/telegram.js";
 import type { TelegramUserAdapter } from "../connections/kinds/telegram-user/telegram-user.js";
 import type { WhatsAppAdapter } from "../connections/kinds/whatsapp/whatsapp.js";
-import type { Message } from "../connections/message.js";
+import type { Message } from "../connections/messaging/message.js";
 import { type Addressed, addressing } from "../participation/addressing.js";
 import { type MessagingClient } from "../connections/messaging/adapter.js";
 

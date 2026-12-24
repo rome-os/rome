@@ -21,7 +21,7 @@ import type { OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
 import { KeyedMutex } from "../../../lib/keyed-mutex.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
 import type {
   ChatDescriptor,

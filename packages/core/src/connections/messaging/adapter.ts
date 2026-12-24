@@ -13,7 +13,7 @@ import type {
 import type { Community, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, Disconnected } from "../errors.js";
-import type { Message } from "../message.js";
+import type { Message } from "./message.js";
 import type { CapabilityDegradation, Credential, RuntimeKit } from "../types.js";
 
 declare const checked: unique symbol;
