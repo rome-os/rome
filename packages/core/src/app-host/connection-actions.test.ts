@@ -63,7 +63,7 @@ async function bank() {
   });
   const accounts = [
     account("ann", [send, read, forApps]),
-    account("bob", [send, tool("read", ["id", "page"])]),
+    account("bob", [send, tool("read", ["id", "page"], { annotations: read.annotations })]),
   ];
   rome = await createTestRome();
   const connections = new RomeConnections({
