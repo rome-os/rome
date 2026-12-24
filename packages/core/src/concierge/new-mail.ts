@@ -68,7 +68,7 @@ export interface NewMailDeps {
 export class NewMail {
   readonly #changed = Effect.runSync(Queue.sliding<void>(1));
   #running?: Fiber.Fiber<never>;
-  /** The address each mailbox gave, by connection. It never changes. */
+  /** The address each mailbox gave last, by connection, for while it cannot say. */
   readonly #addresses = new Map<string, string>();
 
   constructor(private readonly deps: NewMailDeps) {}
@@ -132,8 +132,7 @@ export class NewMail {
           };
     if (!(await this.deps.relayUrl())) return { status: "no_relay", reason: NO_RELAY };
     try {
-      const account =
-        this.#addresses.get(connectionId) ?? (await pull.address(AbortSignal.timeout(ADDRESS_MS)));
+      const account = await pull.address(AbortSignal.timeout(ADDRESS_MS));
       this.#addresses.set(connectionId, account);
       return { status: "ready", account };
     } catch (error) {

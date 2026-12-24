@@ -7,10 +7,16 @@ const [GMAIL] = MAILBOXES;
 /** Two Gmail mailboxes, of which the second is in `state`. */
 function setup(state: "working" | "needs_reconnect" = "working") {
   const accounts = [
-    { service: "gmail", account: "me@work.example", state: "working" as const },
+    {
+      service: "gmail",
+      account: "me@work.example",
+      state: "working" as "working" | "needs_reconnect",
+    },
     { service: "gmail", account: "me@home.example", state },
   ];
   const subscribed = new Set<string>();
+  /** What a mailbox says, where that is not its account. */
+  const addresses: Record<string, string> = {};
   const held = accounts.map(({ account }, i) => ({
     connectionId: `c${i + 1}`,
     kind: "google",
@@ -28,14 +34,17 @@ function setup(state: "working" | "needs_reconnect" = "working") {
         accounts.map(({ account, state }, i) => ({
           id: `c${i + 1}`,
           connectionKind: "google",
-          act: state === "working" ? { pull: { address: async () => account } } : undefined,
+          act:
+            state === "working"
+              ? { pull: { address: async () => addresses[`c${i + 1}`] ?? account } }
+              : undefined,
         })),
       getDescriptor: () => ({ adapter: { pulls: { granted: () => true } } }),
       grantOf: async () => ({ profile: { scopes: [] } }),
     } as never,
     relayUrl: async () => "https://relay.test",
   });
-  return { newMail, subscribed, accounts };
+  return { newMail, subscribed, accounts, addresses };
 }
 
 describe("new mail of two mailboxes of one service", () => {
@@ -61,6 +70,17 @@ describe("new mail of two mailboxes of one service", () => {
     for (const dryRun of [true, false])
       expect(await newMail.ensure(GMAIL!, { account: "Mei", dryRun })).toMatchObject({ ok: false });
     expect(subscribed.size).toBe(0);
+  });
+
+  it("gives a mailbox the address it says now, and the last one while it cannot say", async () => {
+    const { newMail, accounts, addresses } = setup();
+    const [work] = newMail.sources();
+    await work!.status();
+    addresses.c1 = "me@new.example";
+    expect(await work!.status()).toEqual({ status: "ready", account: "me@new.example" });
+    accounts[0]!.state = "needs_reconnect";
+    expect(await work!.status()).toMatchObject({ status: "not_connected" });
+    expect(newMail.sources()[0]!.address).toBe("me@new.example");
   });
 
   it("goes on for one while the other needs reconnecting, which is named", async () => {
