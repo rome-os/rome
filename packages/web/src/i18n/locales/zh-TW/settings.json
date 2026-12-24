@@ -247,7 +247,7 @@
       },
       "forms": {
         "added_service_account": {
-          "instructions": "這個服務不會告訴 Rome 你登入的是哪個帳號。請給這個帳號取個名字，例如你登入時用的電子郵件。之後不能修改。",
+          "instructions": "這個服務不會告訴 Rome 你登入的是哪個帳號。請給這個帳號起個名字，比如你登入時用的電子郵件。之後不能修改。",
           "fields": {
             "account": {
               "label": "帳號名稱"
