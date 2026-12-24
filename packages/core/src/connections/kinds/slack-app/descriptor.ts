@@ -295,7 +295,9 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
       }
       const { teamId } = material as Partial<SlackAppMaterial>;
       const others = deps.othersConnected();
-      // A grant that names no workspace has none at the Worker to let go of.
+      // Which workspace this grant had is unknown, and letting go of all
+      // would end the others: whatever the Worker holds of it goes with the
+      // last connection.
       if (others && !teamId) return;
       yield* (others && teamId ? deps.cloud.release(teamId) : deps.cloud.disconnect()).pipe(
         Effect.mapError(

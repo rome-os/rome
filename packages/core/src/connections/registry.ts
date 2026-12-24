@@ -1294,7 +1294,7 @@ class ConnectionImpl implements Connection {
    *  most {@link DRAIN_TIMEOUT_MS}) and the service sends no more events, it takes back at the platform what
    *  the grant gave, in a limited number of tries. What that covers past
    *  Rome, such as a token a renewal still running mints, is the kind's
-   *  business: a gateway lets go of every token it gave this instance.
+   *  business: a gateway may let go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
     const { revokeAccess } = accessOf(this.descriptor);

@@ -21,6 +21,7 @@ import {
   SLACK_SIGNATURE_HEADER,
 } from "../connections/kinds/slack-app/deposit.js";
 import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
+import { SlackCredentialRefused } from "../connections/kinds/slack-app/errors.js";
 import { slackReadGates } from "../connections/kinds/slack-app/read-gate.js";
 import type {
   SlackAppCloud,
@@ -102,12 +103,18 @@ describe("two Slack workspaces on one Rome", () => {
     const { db } = testDb;
     const { cloud, held, approveNext } = gateway();
     const sent: Array<{ teamId: string; channel: string }> = [];
+    /** Workspaces whose sign-in Slack refuses. */
+    const refused = new Set<string>();
     const api: SlackAppClient = {
       readGates: slackReadGates,
       postMessage: (teamId, { channel }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
+          if (refused.has(teamId))
+            return Effect.fail(
+              new SlackCredentialRefused({ code: "token_revoked", message: "token_revoked" }),
+            );
           sent.push({ teamId, channel });
-          return { ts: "1700000001.000100" };
+          return Effect.succeed({ ts: "1700000001.000100" });
         }),
       openDirectMessage: () => Effect.succeed(DM),
       addReaction: () => Effect.void,
@@ -208,6 +215,7 @@ describe("two Slack workspaces on one Rome", () => {
     });
     return {
       sent,
+      refused,
       held,
       registry,
       records,
@@ -271,6 +279,26 @@ describe("two Slack workspaces on one Rome", () => {
     await hear("T_ACME", "still here");
     await acme.channel.send!.send(DM, { text: "hi" });
     expect(sent.at(-1)?.teamId).toBe("T_ACME");
+  });
+
+  it("keeps a broken one's workspace while the other is disconnected", async () => {
+    const { connect, held, refused, registry } = await rome();
+    const acme = await connect("T_ACME");
+    const home = await connect("T_HOME");
+    refused.add("T_HOME");
+    await home.channel.send!.send(DM, { text: "hi" }).catch(() => {});
+    await rs.waitFor(() => expect(registry.get(home.id)?.state()).toBe("broken"));
+    await registry.disconnect(acme.id);
+    expect([...held.keys()]).toEqual(["T_HOME"]);
+  });
+
+  it("gives back everything when both are disconnected at once", async () => {
+    const { connect, held, registry } = await rome();
+    const acme = await connect("T_ACME");
+    const home = await connect("T_HOME");
+    held.set("T_LEFT", workspace("T_LEFT", 9));
+    await Promise.all([registry.disconnect(acme.id), registry.disconnect(home.id)]);
+    expect([...held.keys()]).toEqual([]);
   });
 
   it("gives back a workspace no connection has with the last one disconnected", async () => {
