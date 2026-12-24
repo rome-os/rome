@@ -23,6 +23,7 @@ export type Permission = "granted" | "denied" | "not_needed" | "unknown";
 
 export interface StoredReport {
   device: { id: string; name?: string; platform?: string; originId?: string };
+  needsUpdate?: boolean;
   connections: {
     capability: string;
     title: string;

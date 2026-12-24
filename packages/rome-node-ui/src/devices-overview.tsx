@@ -117,6 +117,9 @@ function Identity({
             {m.card.auditUnavailable}
           </span>
         )}
+        {device.needsUpdate && (
+          <span className="block text-aux text-muted-foreground">{m.card.needsUpdate}</span>
+        )}
       </span>
     </span>
   );

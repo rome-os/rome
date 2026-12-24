@@ -231,6 +231,19 @@ describe("NodeDevices", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
+  it("asks on a device's card to update the Rome on it", async () => {
+    serve([]);
+    render(
+      <NodeDevices
+        url="ws://rome.test/ws/node"
+        devices={[{ ...devices[0]!, needsUpdate: true }, devices[1]!]}
+        navigation={navigation()}
+      />,
+    );
+    expect(await screen.findAllByText(/too old for some features/)).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows no card for activity from a device the account does not list", async () => {
     serve([row(2), row(1, { peer: "removed-device" })]);
     render(

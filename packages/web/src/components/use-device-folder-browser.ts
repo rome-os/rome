@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   DeviceFilesErrorCode,
   DeviceFilesResponse,
-  DeviceList,
+  FolderDevice,
 } from "@rome/api-types/devices";
 import { ChatApiError, listDeviceFiles } from "@/lib/chat-api";
 
-export type PickerDevice = DeviceList["devices"][number];
+export type PickerDevice = FolderDevice;
 
 export interface DeviceBrowse {
   device: PickerDevice;

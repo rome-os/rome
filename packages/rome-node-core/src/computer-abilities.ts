@@ -311,18 +311,39 @@ const OFF_BECAUSE: Record<string, DescribedAbility["offBecause"]> = {
   needs_permission: "not_allowed",
 };
 
+/** What `system.info` says of what the computer can run. */
+export interface ComputerAnswer {
+  actions: readonly string[];
+  /** Absent for a computer without file transfers. */
+  transferVersion?: number;
+  capabilities: readonly { id: string; state: string; sessionApi?: number; personal?: boolean }[];
+}
+
+/** Whether the computer's version is too old for a tool of an ability it has. One
+ *  that runs nothing now does not show its version. */
+export function lacksTools({
+  actions,
+  transferVersion = 0,
+  capabilities,
+}: ComputerAnswer): boolean {
+  return COMPUTER_ABILITIES.some(({ id, sessionApi, tools }) => {
+    const named = tools.filter(({ name }) => actions.includes(name));
+    if (named.length === 0) return false;
+    const theirs = capabilities.find((capability) => capability.id === id)?.sessionApi ?? 0;
+    if (sessionApi !== undefined && theirs !== sessionApi) return theirs < sessionApi;
+    return tools.some((tool) =>
+      tool.bytes?.by === "copy" ? transferVersion < TRANSFER_VERSION : !named.includes(tool),
+    );
+  });
+}
+
 /** The abilities of a computer whose `system.info` says this, each with those of
  *  its tools that it has. */
 export function abilitiesOf({
   actions,
   transferVersion,
   capabilities,
-}: {
-  actions: readonly string[];
-  /** Absent for a computer without file transfers. */
-  transferVersion?: number;
-  capabilities: readonly { id: string; state: string; sessionApi?: number; personal?: boolean }[];
-}): DescribedAbility[] {
+}: ComputerAnswer): DescribedAbility[] {
   return COMPUTER_ABILITIES.flatMap(({ tools, sessionApi, ...ability }) => {
     const capability = capabilities.find(({ id }) => id === ability.id);
     if (sessionApi !== capability?.sessionApi) return [];

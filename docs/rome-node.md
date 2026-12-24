@@ -123,6 +123,12 @@ need no update. App windows are on when the `computer_use` capability has the st
 `on`, not allowed in the state `needs_permission`, and switched off in `not_set_up`. A Mac app from before version 1.1.273 gives the same action names other
 arguments, so it gets no app window tools until it is updated.
 
+A computer that runs actions but lacks a tool of that copy has `needsUpdate` in
+`Devices.list()`, kept with its report. No version number or platform is compared. Its
+card on the Devices page then asks to update Rome on that computer. While an older
+version is switched off, its answer does not show what it lacks, so the last known
+value stays.
+
 Bytes never pass through a call's arguments or an answer's text. They are files on
 Rome's disk, and the description of a tool says how they travel:
 
@@ -346,14 +352,15 @@ projects or that device's folders. The selector reads its projects and devices
 in one request, `GET /api/chat/locations`, so the menu draws once. It lists the
 [devices](#devices-in-rome) that have the tool `fs.list` on, so a phone is not
 offered, nor a computer whose switch is off. A computer that is offline is listed
-once it has been online with this Rome, and the menu shows no online status. While
+once it has been online with this Rome, and the menu shows no online status. One that
+needs an update before it can list folders is shown disabled in the web app. While
 Rome Cloud is out of reach, the last list stands. When the list takes longer than 6
 seconds, the answer has no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system
 folder dialog instead of the drawn folder list while the app connects it.
 Opening a device lists its folders with
-`fs.list`, through `GET /api/devices/:deviceId/files?path=`. An offline device, or
-one that needs an update, is marked then.
+`fs.list`, through `GET /api/devices/:deviceId/files?path=`. An offline device is
+marked then.
 The route leaves out entries whose name starts with a dot. With
 `includeHidden=1` it keeps them and marks each entry `hidden`; the web and iOS
 pickers ask for them, hide them, and show one again when a search matches it.

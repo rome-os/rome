@@ -60,7 +60,7 @@ async function answerChange(c: Context, change: Effect.Effect<void, NotRun | NoA
   return error ? c.json({ error }, manageErrorStatus[error]) : c.body(null, 204);
 }
 
-const statusOf = ({ id, name, platform, online, lastSeenAt, problem }: Device) => ({
+const statusOf = ({ id, name, platform, online, lastSeenAt, problem, needsUpdate }: Device) => ({
   id,
   name,
   platform: platform ?? null,
@@ -72,6 +72,7 @@ const statusOf = ({ id, name, platform, online, lastSeenAt, problem }: Device) =
         : ("not_connected" as const),
   lastSeenAt,
   problem,
+  needsUpdate,
 });
 
 export function devicesRoutes(

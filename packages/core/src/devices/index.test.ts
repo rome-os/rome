@@ -417,6 +417,48 @@ describe("a computer, which is asked", () => {
     expect(names()).toEqual(["exec", "fs.read", "fs.write"]);
   });
 
+  it.each([
+    ["the installed version", {}, undefined],
+    ["one that cannot list folders", { actions: ["system.info", "exec"] }, true],
+    ["one that cannot copy files", { transferVersion: undefined }, true],
+    ["a later version", { transferVersion: 2 }, undefined],
+    [
+      "one with older app windows",
+      {
+        actions: ["system.info", "exec", "fs.list", "fs.mkdir", "computer.getApps"],
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 5 }],
+      },
+      true,
+    ],
+    [
+      "one with later app windows",
+      {
+        actions: ["system.info", "exec", "fs.list", "fs.mkdir", "computer.getApps"],
+        capabilities: [{ id: "computer_use", state: "on", sessionApi: 99 }],
+      },
+      undefined,
+    ],
+  ])("says whether %s needs an update", async (_version, more, needsUpdate) => {
+    computer({ info: linux(more) });
+    expect((await list())[0].needsUpdate).toBe(needsUpdate);
+  });
+
+  it("needs its update until it is updated, also while offline or switched off", async () => {
+    const server = computer({ info: linux({ actions: ["system.info", "exec"] }) });
+    const needsUpdate = async () => (await list())[0].needsUpdate;
+    expect(await needsUpdate()).toBe(true);
+    server.online = false;
+    start();
+    expect(await needsUpdate()).toBe(true);
+    Object.assign(server, { online: true, info: switchedOff });
+    expect(await needsUpdate()).toBe(true);
+    // A new version describes its abilities, none while it is off.
+    server.info = { ...switchedOff, abilities: [] };
+    expect(await needsUpdate()).toBeUndefined();
+    server.info = linux();
+    expect(await needsUpdate()).toBeUndefined();
+  });
+
   it("has what a new version says of itself, before what Rome knows of computers", async () => {
     const later = {
       ...linux({

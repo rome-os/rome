@@ -9,7 +9,7 @@ import {
   type DeviceFolder,
   type DeviceFolderCreateErrorCode,
   type DeviceFolderRules,
-  type DeviceList,
+  type FolderDevice,
   deviceFilesResponseSchema,
   deviceFolderCreatedSchema,
   type StoredDeviceFolder,
@@ -119,17 +119,24 @@ export async function createFolder(
     : { ok: false, code: "unavailable" };
 }
 
-/** The devices a chat can work in a folder of: those that let Rome list one. */
-export function devicesWithFolders(devices: DeviceFolderDevices): Promise<DeviceList["devices"]> {
+/** The devices a chat can work in a folder of: those that let Rome list one, and
+ * those that would after an update. */
+export function devicesWithFolders(devices: DeviceFolderDevices): Promise<FolderDevice[]> {
   return Effect.runPromise(
     Effect.gen(function* () {
       // The list first: reading it is how Rome learns what a new computer has.
       const all = yield* devices.list();
-      const tool = (yield* devices.tools()).find(({ name }) => name === "fs.list");
-      const having = new Set(tool?.devices.map(({ device }) => device));
-      return all
-        .filter(({ id }) => having.has(id))
-        .map(({ id, name, platform }) => ({ id, name, platform: platform ?? null }));
+      const tools = yield* devices.tools();
+      const having = (some: typeof tools) =>
+        new Set(some.flatMap((tool) => tool.devices.map(({ device }) => device)));
+      const listing = having(tools.filter(({ name }) => name === "fs.list"));
+      // One with no tool on may only be switched off, which no update changes.
+      const on = having(tools);
+      return all.flatMap(({ id, name, platform, needsUpdate }): FolderDevice[] => {
+        const device = { id, name, platform: platform ?? null };
+        if (listing.has(id)) return [device];
+        return needsUpdate && on.has(id) ? [{ ...device, needsUpdate: true }] : [];
+      });
     }),
   );
 }

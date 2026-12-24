@@ -4,6 +4,7 @@ import type {
   DeviceFolderCreated,
   DeviceList,
   DevicesStatus,
+  FolderDevice,
   LastDevices,
 } from "@rome/api-types/devices";
 import { validateCustomAnthropicEnv } from "@rome/api-types/anthropic-compatible-env";
@@ -553,11 +554,11 @@ function macFiles(path: string | null, includeHidden: boolean): DeviceFilesRespo
 }
 
 /** Same devices as `/api/devices` below, without status: the picker probes none. */
-export const pickerDevices: DeviceList["devices"] = [
+export const pickerDevices: FolderDevice[] = [
   { id: "mac", name: "MacBook Pro", platform: "macos" },
   { id: "linux", name: "Development workstation", platform: "linux" },
   { id: "windows", name: "Windows PC", platform: "windows" },
-  { id: "build", name: "Build server", platform: "linux" },
+  { id: "build", name: "Build server", platform: "linux", needsUpdate: true },
   { id: "iphone-a", name: "iPhone 18", platform: "ios" },
   { id: "iphone-b", name: "iPhone 18", platform: "ios" },
 ];
@@ -579,6 +580,7 @@ const statusDevices: DevicesStatus["devices"] = [
     platform: "linux",
     status: "not_connected",
     lastSeenAt: fromNow(-12 * DAY),
+    needsUpdate: true,
   },
   // Two phones with one name, told apart by when each was last active.
   {

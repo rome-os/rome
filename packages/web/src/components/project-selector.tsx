@@ -804,8 +804,8 @@ function LocationList({
             </CommandItem>
           ) : null}
           {visibleDevices.map((device) => {
-            // Known only after the device was opened: the list does not say it.
-            const reason = deviceErrorById[device.id];
+            // Any other reason is known only once the device was opened.
+            const reason = device.needsUpdate ? "upgrade_required" : deviceErrorById[device.id];
             const selected = deviceFolder?.deviceId === device.id;
             return (
               <CommandItem

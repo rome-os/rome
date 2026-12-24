@@ -74,7 +74,7 @@ describe("device list, rename and remove", () => {
   const remove = (id: string) => app.request(`/devices/${id}`, { method: "DELETE" });
   const answerOf = async (response: Response) => [response.status, await response.json()];
 
-  it("shows who is online, when each was last seen, and what keeps one from working", async () => {
+  it("shows who is online, when each was last seen, what keeps one from working, and which needs an update", async () => {
     const mac = node.signIn({
       name: "Mac",
       platform: "macos",
@@ -104,6 +104,8 @@ describe("device list, rename and remove", () => {
         // Rome just asked it what it lets Rome do.
         lastSeenAt: expect.any(String),
         problem: expect.any(String),
+        // It cannot list folders.
+        needsUpdate: true,
       },
       {
         id: phone.id,

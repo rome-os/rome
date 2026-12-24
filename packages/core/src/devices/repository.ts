@@ -30,6 +30,8 @@ export interface DeviceConnection {
   labels: Record<string, DeviceLabel>;
   /** The icon the device names for its card, or null. */
   icon: string | null;
+  /** The device's app is too old for something Rome can do with it. */
+  needsUpdate: boolean;
   lastSeenAt: string;
 }
 
@@ -91,6 +93,7 @@ export class DeviceConnectionsRepository {
           labels: connection.labels ?? null,
           icon: connection.icon ?? null,
           originId: originId ?? null,
+          needsUpdate: report.needsUpdate ?? false,
           lastSeenAt: now,
         };
         tx.insert(deviceConnections)
@@ -203,6 +206,7 @@ function toConnection(row: Row): DeviceConnection {
     summary: row.summary,
     labels: row.labels ?? {},
     icon: row.icon,
+    needsUpdate: row.needsUpdate,
     lastSeenAt: new Date(row.lastSeenAt).toISOString(),
   };
 }

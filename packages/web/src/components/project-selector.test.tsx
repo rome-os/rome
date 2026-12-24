@@ -505,14 +505,14 @@ describe("project selector devices", () => {
     expect((screen.getByPlaceholderText("Folder name") as HTMLInputElement).value).toBe("code");
   });
 
-  it("disables a device that needs a rome-node update after it answers", async () => {
+  it("disables a device that needs an update after it answers", async () => {
     stubDevices(macFiles);
     const user = userEvent.setup();
     render(<Harness onPickDeviceFolder={rs.fn()} />);
 
     await user.click(await screen.findByRole("option", { name: /old-linux/ }));
     expect(
-      await screen.findByText("Update rome-node on this device to browse its folders."),
+      await screen.findByText("Update Rome on this device to browse its folders."),
     ).toBeTruthy();
     expect(
       (
@@ -523,8 +523,22 @@ describe("project selector devices", () => {
     ).toBe(true);
     await user.click(screen.getByRole("button", { name: "Back" }));
     const old = await screen.findByRole("option", { name: /old-linux/ });
-    await waitFor(() => expect(old.textContent).toContain("Update rome-node"));
+    await waitFor(() => expect(old.textContent).toContain("Needs update"));
     expect(old.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("shows at once which device needs an update", async () => {
+    render(
+      <Harness
+        onPickDeviceFolder={rs.fn()}
+        devices={[defaultDevices[0]!, { ...defaultDevices[1]!, needsUpdate: true }]}
+      />,
+    );
+    const old = await screen.findByRole("option", { name: /old-linux/ });
+    expect(old.textContent).toContain("Needs update");
+    expect(old.getAttribute("aria-disabled")).toBe("true");
+    const mac = screen.getByRole("option", { name: /macbook/ });
+    expect(mac.getAttribute("aria-disabled")).not.toBe("true");
   });
 
   it("shows the picked folder on the trigger and marks its device", async () => {

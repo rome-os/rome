@@ -54,10 +54,26 @@ describe("devicesWithFolders", () => {
   it("goes by what a device lets Rome do, whatever its platform", async () => {
     const tablet = signIn({ name: "Tablet", platform: "slate" });
     node.signIn({ name: "iPhone" });
-    signIn({ name: "Old computer", info: { actions: ["system.info", "exec"] } });
     expect(await devicesWithFolders(devices)).toEqual([
       { id: tablet.id, name: "Tablet", platform: "slate" },
     ]);
+  });
+
+  it("marks a computer that cannot list folders until it is updated", async () => {
+    const old = signIn({ name: "Old", info: { actions: ["system.info", "exec"] } });
+    // It needs an update too, but not to list folders.
+    const older = signIn({ name: "No new folder", info: { actions: ["exec", "fs.list"] } });
+    const listed = await devicesWithFolders(devices);
+    expect(listed).toHaveLength(2);
+    expect(listed).toContainEqual({
+      id: old.id,
+      name: "Old",
+      platform: "macos",
+      needsUpdate: true,
+    });
+    expect(listed).toContainEqual({ id: older.id, name: "No new folder", platform: "macos" });
+    old.info = OFF;
+    expect(await namesWithFolders()).toEqual(["No new folder"]);
   });
 
   it("keeps a computer that is offline, also after a restart, and leaves out one switched off", async () => {

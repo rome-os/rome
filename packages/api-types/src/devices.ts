@@ -30,6 +30,8 @@ export const devicesStatusSchema = z.object({
       lastSeenAt: z.iso.datetime().optional(),
       /** Why the device runs nothing now, though it is connected. */
       problem: z.string().optional(),
+      /** Its Rome is too old for something Rome can do with such a device. */
+      needsUpdate: z.boolean().optional(),
     }),
   ),
 });
@@ -45,6 +47,12 @@ export const deviceListSchema = z.object({
   devices: z.array(z.object({ id: z.string(), name: z.string(), platform: z.string().nullable() })),
 });
 export type DeviceList = z.infer<typeof deviceListSchema>;
+
+/** A device that the chat folder picker lists (`GET /api/chat/locations`). */
+export type FolderDevice = DeviceList["devices"][number] & {
+  /** Rome cannot list its folders until the Rome on it is updated. */
+  needsUpdate?: true;
+};
 
 /** One folder on a device, as `fs.list` reports it. */
 export const deviceFilesResponseSchema = z.object({
