@@ -1,6 +1,6 @@
 # Concierge Following
 
-How an event from a service the guardian follows reaches the Concierge, and the rules that keep every service difference in the [connection](../design/connections.md) and every message in the Concierge's own voice.
+How an event from a mailbox the guardian follows reaches the Concierge, and the rules that keep every service difference in the [connection](../design/connections.md) and every message in the Concierge's own voice.
 
 Following itself knows no service, connection or mail. A sender in Rome core gives it items with `send`, and it keeps, grades and delivers them. Three parts stand around it:
 

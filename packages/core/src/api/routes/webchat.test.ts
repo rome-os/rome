@@ -1415,10 +1415,10 @@ describe("Webchat API", () => {
       await testDb.db
         .insert(guardianAuth)
         .values({ id: "seat", userId: "seat", passwordHash: "unused", createdAt: new Date() });
-      await runtime.sendAsGuardian(id, "Help me follow Gmail.");
+      await runtime.sendAsGuardian(id, "Help me connect Gmail.");
       const inputs3 = (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user");
       expect(inputs3).toHaveLength(3);
-      const said = inputs3.find((m) => m.content.includes("Help me follow Gmail."));
+      const said = inputs3.find((m) => m.content.includes("Help me connect Gmail."));
       expect(said).toBeDefined();
       const [{ sender_account_id: sender }] = testDb.db.all<{ sender_account_id: string | null }>(
         sql`SELECT sender_account_id FROM chat_messages WHERE key = ${said!.id}`,

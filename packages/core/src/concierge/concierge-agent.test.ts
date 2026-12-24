@@ -43,7 +43,7 @@ describe("the Concierge agent", () => {
       "# Talking with the guardian\n",
       "# Yourself or a task\n",
       "# Tasks\n",
-      "# Connectors and following\n",
+      "# Connectors\n",
       "# Inputs you receive\n",
     ].map((heading) => prompt.indexOf(heading));
     expect(order.every((at) => at > 0)).toBe(true);
@@ -636,42 +636,44 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("preserves saved follow settings before applying the requested changes", () => {
-    const rule = line("  - Defaults:");
+  it("changes mail alerts at once, through the actions, with no settings card", () => {
+    const alerts = section("## Mail alerts");
     for (const text of [
-      "for a new follow, the catalog defaults",
-      "its saved `kinds[].on`, `options`, `preference` and `delivery`",
-      "keep saved false values, empty lists and a cleared preference",
-      "a catalog default only for what it lacks",
-      "with the guardian's asked-for changes on top",
+      "make it at once, with no card",
+      "with `core:concierge_follow`",
+      "`kinds: { new_mail: true }`",
+      "`preference`, in their words",
+      "read that first and keep what still holds",
+      "`{ now: false, digest: true }`",
+      "pass this chat's id as `chatId`",
+      "`core:concierge_following_configure` with `quietHours`",
+      "with `core:concierge_unfollow`",
+    ])
+      expect(alerts).toContain(text);
+    expect(prompt).not.toContain("What can you watch for me?");
+  });
+
+  it("takes following any other service as a request, once it is connected", () => {
+    const rule = line("- Asked to follow or watch a service");
+    for (const text of [
+      "treat it as any other request",
+      "never say that it cannot be followed",
+      "connect it first",
+      "ask in one line what they want to know",
     ])
       expect(rule).toContain(text);
   });
 
-  it("uses the follow settings card after the Concierge connect card succeeds", () => {
-    const following = section("# Connectors and following");
-    for (const text of [
-      "call `connect_service` with its kind or name",
-      '`<service_connected service="…"/>` arrives',
-      "ask with ONE `ask_question` card built from the service's watch catalog",
-      "Never save a follow before their answer",
-      "Ask for the target first when the catalog needs one the guardian has not named",
-      "call `core:concierge_follow` (new) or `core:concierge_following_configure` (change)",
-    ])
-      expect(following).toContain(text);
-  });
-
-  it("reads what is connected from the header, not the following list, before a task", () => {
-    const following = section("# Connectors and following");
+  it("reads what is connected from the header before a task", () => {
+    const connectors = section("# Connectors");
     for (const text of [
       "The `<connections>` header lists each one Rome holds a connection to",
       "A service it does not list is not connected",
       "what a call answers counts over it",
-      "`core:concierge_following_list` is for following",
-      "Before a task that needs an outside service, check the header, not the list",
+      "Before a task that needs an outside service, check the header",
     ])
-      expect(following).toContain(text);
-    expect(following).not.toContain("connect_card");
+      expect(connectors).toContain(text);
+    expect(connectors).not.toContain("connect_card");
   });
 
   it("forwards a task's connect card as it forwards a question", () => {
@@ -681,14 +683,14 @@ describe("the Concierge agent", () => {
   });
 
   it("sends a repository GitHub cannot find to the GitHub App's repository picker, without retrying", () => {
-    const following = section("# Connectors and following");
+    const connectors = section("# Connectors");
     for (const text of [
       "When GitHub answers a repository as not found",
       "the header shows `github_app` `working`",
       "Rome's GitHub App is most likely not installed on that repository: don't retry",
       '[Settings → Connections → GitHub](/settings/connections/github) → "Pick repositories on GitHub"',
     ])
-      expect(following).toContain(text);
+      expect(connectors).toContain(text);
   });
 
   it("reads history and checks unfinished work on quota recovery", () => {
