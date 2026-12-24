@@ -147,7 +147,7 @@ describe("a LinkedIn connect", () => {
     const whoami: { current: object } = { current: withMemberId };
     registry.register(
       createLinkedInDescriptor({
-        syncSink: {} as LinkedInSyncSink,
+        syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
         run: fakeOpencli(async () => ({

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { countingDb, createTestDb, type TestDb } from "../../test/db.js";
+import { LinkedInStoreRepository } from "../../db/repositories/linkedin-store.js";
 import { linkedinMessages, linkedinThreadParticipants, linkedinThreads } from "../../db/schema.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import type { DrizzleDb } from "../../db/index.js";
@@ -274,6 +275,81 @@ describe("linkedInMessages", () => {
     expect(refs(page)).toEqual(expected);
     expect(await messages.count(scope)).toBe(page.length);
     expect(await messages.latest(scope)).toEqual(page[0] ?? null);
+  });
+
+  describe("with two of Rome's accounts", () => {
+    const thread = (threadId: string) => ({
+      threadId,
+      threadUrl: `https://www.linkedin.com/messaging/thread/${threadId}/`,
+      unread: false,
+    });
+    const said = (threadId: string, messageId: string, senderIsSelf = false, text = messageId) => ({
+      threadId,
+      messageId,
+      senderIsSelf,
+      sentAt: new Date(1_000_000),
+      text,
+    });
+    const between = (self: string, other: string) => [
+      { participantId: self, isSelf: true },
+      { participantId: other, isSelf: false },
+    ];
+    let store: LinkedInStoreRepository;
+
+    beforeEach(() => {
+      store = new LinkedInStoreRepository(testDb.db);
+    });
+
+    it("queries what the channel's account synced, and nothing of another account", async () => {
+      await store.mirrorOf("home").upsertMessages([said("t1", "to home")]);
+      await store.mirrorOf("work").upsertMessages([said("t2", "to work")]);
+
+      const page = await linkedInMessages(testDb.db, () => "work").query({ since: new Date(0) });
+
+      expect(page.map((message) => message.text)).toEqual(["to work"]);
+    });
+
+    it("reads a contact's history over both, a message both hold once, as last synced", async () => {
+      for (const [account, text] of [
+        ["home", "first text"],
+        ["work", "edited text"],
+      ] as const) {
+        const mirror = store.mirrorOf(account);
+        await mirror.upsertThreads([thread("t")]);
+        await mirror.upsertThreadParticipants("t", between("self", "ada"));
+        await mirror.upsertMessages([said("t", "m", false, text)]);
+      }
+
+      const ada = [{ channel: "linkedin", addresses: ["ada"] }];
+      const page = await accountReads(testDb.db).read({ accounts: ada, limit: WHOLE_HISTORY });
+
+      expect(page.map((entry) => entry.body)).toEqual(["edited text"]);
+    });
+
+    it("reads one of Rome's accounts as a contact of the other by their own thread only", async () => {
+      const home = store.mirrorOf("home");
+      const work = store.mirrorOf("work");
+      await home.upsertThreads([thread("both"), thread("t-ada")]);
+      await home.upsertThreadParticipants("both", between("H", "W"));
+      await home.upsertThreadParticipants("t-ada", between("H", "ada"));
+      await home.upsertMessages([said("both", "hi", true), said("t-ada", "secret")]);
+      await work.upsertThreads([thread("both")]);
+      await work.upsertThreadParticipants("both", between("W", "H"));
+      await work.upsertMessages([said("both", "hi")]);
+
+      const read = (address: string) =>
+        accountReads(testDb.db).read({
+          accounts: [{ channel: "linkedin", addresses: [address] }],
+          limit: WHOLE_HISTORY,
+        });
+
+      expect((await read("H")).map((entry) => [entry.ref, entry.direction])).toEqual([
+        ["both:hi", "inbound"],
+      ]);
+      expect((await read("W")).map((entry) => [entry.ref, entry.direction])).toEqual([
+        ["both:hi", "outbound"],
+      ]);
+    });
   });
 
   it("serves concurrent latest and read calls from one store pass", async () => {

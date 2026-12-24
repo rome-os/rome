@@ -70,7 +70,11 @@ export function channelList(deps: {
       accounts: deps.whatsAppAccounts,
       messages: whatsAppMessages(deps.db, () => accountIdOf("whatsapp")),
     },
-    { name: "linkedin", accounts: deps.linkedInAccounts, messages: linkedInMessages(deps.db) },
+    {
+      name: "linkedin",
+      accounts: deps.linkedInAccounts,
+      messages: linkedInMessages(deps.db, () => accountIdOf("linkedin")),
+    },
   ];
   const connections = deps.connections;
   const ports = new Map(
