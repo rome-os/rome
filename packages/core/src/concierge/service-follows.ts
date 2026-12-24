@@ -672,7 +672,7 @@ export function startServiceFollows(
         (alone && mine.length === 1 ? mine[0] : undefined);
       // Followed before another one took its place, it starts from what it had then.
       const left =
-        existing || mine.length === 0
+        existing || (alone && mine.length === 0)
           ? undefined
           : stored.follows[owner]?.[`${source.source}:${target}`];
       const { ended: _, ...before } = left ?? {

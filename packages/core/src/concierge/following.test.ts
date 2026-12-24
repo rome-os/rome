@@ -1594,6 +1594,22 @@ describe("two mailboxes of one service", () => {
     s.stop();
   });
 
+  it("gives a mailbox its own words again also when the one in its place is followed no more", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const second: { current?: MailStatus } = {};
+    const s = setup({ mailbox, second });
+    await s.following().follow({ source: "google", preference: "Invoices.", chatId: "calendar" });
+    mailbox.current = ready(HOME);
+    await s.following().follow({ source: "google" });
+    await s.following().unfollow("google", HOME);
+    second.current = ready();
+    await s.following().follow({ source: "google", target: ME });
+    expect(guardianFollows(s)).toMatchObject([
+      { target: ME, preference: "Invoices.", chat: "calendar" },
+    ]);
+    s.stop();
+  });
+
   it("starts a mailbox anew when several were followed before it", async () => {
     const mailbox: { current: MailStatus } = { current: ready() };
     const second: { current?: MailStatus } = { current: ready(HOME) };
