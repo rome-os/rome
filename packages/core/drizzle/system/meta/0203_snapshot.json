@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d7a26c03-c181-425a-878f-5012c9588b17",
+  "id": "9196c203-9a83-4841-9db6-bf141f18d4d1",
   "prevId": "1f5c3706-834e-4acf-995e-73080801f4af",
   "tables": {
     "account_codes": {
@@ -5873,12 +5873,24 @@
             "timestamp"
           ],
           "isUnique": false
+        },
+        "idx_wa_messages_account_ts": {
+          "name": "idx_wa_messages_account_ts",
+          "columns": [
+            "account",
+            "timestamp"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "wa_messages_chat_jid_id_account_pk": {
-          "columns": ["chat_jid", "id", "account"],
+          "columns": [
+            "chat_jid",
+            "id",
+            "account"
+          ],
           "name": "wa_messages_chat_jid_id_account_pk"
         }
       },

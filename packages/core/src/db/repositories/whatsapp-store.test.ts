@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { describe, it, expect, beforeEach, afterEach } from "@rstest/core";
 import { createTestDb, identityConnectionKindOf } from "../../test/db.js";
 import type { DrizzleDb } from "../index.js";
@@ -448,6 +449,15 @@ describe("WhatsAppStoreRepository", () => {
       expect(await repo.listContacts()).toEqual([
         expect.objectContaining({ jid: "77@lid", name: "Ada", phoneNumber: "111" }),
       ]);
+    });
+
+    it("names a contact as the account that heard of it last does", async () => {
+      const jid = "77@s.whatsapp.net";
+      await mirror.upsertContacts([{ jid, name: "Zoe Old" }]);
+      await db.run(sql`UPDATE wa_contacts SET updated_at = 1000`);
+      await repo.mirrorOf("home@s.whatsapp.net").upsertContacts([{ jid, name: "Ada New" }]);
+
+      expect((await repo.listContacts()).map((contact) => contact.name)).toEqual(["Ada New"]);
     });
   });
 });

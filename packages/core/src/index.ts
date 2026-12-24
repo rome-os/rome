@@ -3093,7 +3093,6 @@ async function main() {
     db,
     whatsAppAccounts,
     linkedInAccounts,
-    accountOfChannel: (name) => channelRecords.accountOf(name),
     connections: portsDeps,
     connectionAccounts: {
       [AGENTS_KIND]: agentsAccounts(listedAgents),

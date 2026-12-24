@@ -29,6 +29,7 @@ DROP TABLE `wa_messages`;--> statement-breakpoint
 ALTER TABLE `__new_wa_messages` RENAME TO `wa_messages`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
 CREATE INDEX `idx_wa_messages_chat_ts` ON `wa_messages` (`chat_jid`,`timestamp`);--> statement-breakpoint
+CREATE INDEX `idx_wa_messages_account_ts` ON `wa_messages` (`account`,`timestamp`);--> statement-breakpoint
 CREATE TABLE `__new_wa_chats` (
 	`account` text DEFAULT '' NOT NULL,
 	`jid` text NOT NULL,

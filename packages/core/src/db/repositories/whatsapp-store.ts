@@ -255,7 +255,12 @@ export class WhatsAppMirror implements WhatsAppSyncSink {
     until?: Date,
   ): Promise<WaHistoryMessage[]> {
     const sinceSeconds = Math.floor(since.getTime() / 1000);
-    const threadClause = threadJid != null ? sql`AND m.chat_jid = ${threadJid}` : sql``;
+    // The `+` keeps SQLite on the chat's index: read by the account's, one chat
+    // costs a walk over every chat's messages.
+    const scopeClause =
+      threadJid != null
+        ? sql`+m.account = ${this.account} AND m.chat_jid = ${threadJid}`
+        : sql`m.account = ${this.account}`;
     const untilClause = until
       ? sql`AND m.timestamp <= ${Math.floor(until.getTime() / 1000)}`
       : sql``;
@@ -263,13 +268,19 @@ export class WhatsAppMirror implements WhatsAppSyncSink {
       SELECT ${waHistoryColumns()}
       FROM wa_messages m
       ${WA_HISTORY_JOINS}
-      WHERE m.account = ${this.account} AND m.timestamp >= ${sinceSeconds} ${threadClause} ${untilClause}
+      WHERE ${scopeClause} AND m.timestamp >= ${sinceSeconds} ${untilClause}
       ORDER BY m.timestamp DESC, m.rowid DESC
       LIMIT ${Math.min(limit, HISTORY_READ_LIMIT)}
     `)) as Array<Record<string, unknown>>;
 
     return rows.map(waHistoryRow).reverse();
   }
+}
+
+/** The value of text `column` in the most recently updated row of a group that
+ *  has one. The time is padded so that it sorts as text. */
+function latest(column: SQL): SQL {
+  return sql`substr(max(printf('%012d', updated_at) || nullif(${column}, '')), 13)`;
 }
 
 /** The WhatsApp mirrors of all of Rome's accounts. */
@@ -289,12 +300,16 @@ export class WhatsAppStoreRepository {
   async listContacts(): Promise<WhatsAppContactRow[]> {
     const rows = (await this.db.all(sql`
       WITH contacts AS (
-        SELECT jid, max(phone_number) AS phone_number, max(name) AS name, max(notify) AS notify,
-          max(verified_name) AS verified_name, max(img_url) AS img_url
+        SELECT jid,
+          ${latest(sql`phone_number`)} AS phone_number,
+          ${latest(sql`name`)} AS name,
+          ${latest(sql`notify`)} AS notify,
+          ${latest(sql`verified_name`)} AS verified_name,
+          ${latest(sql`img_url`)} AS img_url
         FROM wa_contacts GROUP BY jid
       ),
       chats AS (
-        SELECT jid, max(name) AS name, max(is_group) AS is_group FROM wa_chats GROUP BY jid
+        SELECT jid, ${latest(sql`name`)} AS name, max(is_group) AS is_group FROM wa_chats GROUP BY jid
       ),
       wa_threads AS (
         SELECT jid FROM contacts

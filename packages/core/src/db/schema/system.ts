@@ -341,10 +341,11 @@ export const waMessages = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
-    // The account last in the key, and not in the index: a contact's history
-    // spans Rome's accounts.
+    // The account last in the key, and not in the chat index: a contact's
+    // history spans Rome's accounts.
     primaryKey({ columns: [table.chatJid, table.id, table.account] }),
     index("idx_wa_messages_chat_ts").on(table.chatJid, table.timestamp),
+    index("idx_wa_messages_account_ts").on(table.account, table.timestamp),
   ],
 );
 
