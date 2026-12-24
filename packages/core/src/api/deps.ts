@@ -97,6 +97,7 @@ import type {
 } from "@rome-os/app-runtime";
 import type { FavorService } from "../favors/index.js";
 import type { Act, ConnectionRegistry, SetupManager } from "../connections/index.js";
+import type { Messaging } from "../connections/messaging/messaging.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
@@ -134,6 +135,8 @@ export interface ApiDeps {
   /** The channels this Rome has, by name. */
   channelsService: ChannelsService;
   chatSettings: DashboardChatSettings;
+  /** The spaces of Rome's own accounts, and in which of them it listens. */
+  messaging: Pick<Messaging, "spaces" | "setListening">;
   actionEngine: ActionEngine;
   actionLoader: Pick<ActionLoader, "get" | "getRegistryLoadFailures">;
   db: DrizzleDb;

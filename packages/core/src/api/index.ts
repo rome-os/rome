@@ -40,6 +40,7 @@ import { agentsRoutes } from "./routes/agents.js";
 import { skillsRoutes } from "./routes/skills.js";
 import { discordCliRoutes } from "./routes/discord-cli.js";
 import { chatSettingsRoutes } from "./routes/chat-settings.js";
+import { spacesRoutes } from "./routes/spaces.js";
 import { connectionsRoutes } from "./routes/connections.js";
 import { requestRomeCloudAccount, setupStartDeps, setupsRoutes } from "./routes/setups.js";
 import { approvalsRoutes } from "./routes/approvals.js";
@@ -207,6 +208,7 @@ export function buildApp(
   api.route("/", showcasePresetRoutes());
   api.route("/", favorRoutes(deps));
   api.route("/", chatSettingsRoutes(deps));
+  api.route("/", spacesRoutes(deps));
   api.route("/", approvalsRoutes(deps));
   api.route("/", settingsRoutes(deps));
   api.route("/", voiceInputRoutes(deps));
