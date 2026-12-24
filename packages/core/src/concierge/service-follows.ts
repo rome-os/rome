@@ -759,7 +759,8 @@ export function startServiceFollows(
       const stored = await readStored();
       const target = rawTarget.trim();
       const mine = followsOf(stored, owner).filter((f) => f.source === sourceName);
-      // With no target it is the connected mailbox's follow, else the only one there is.
+      // With no target it is the connected mailbox's follow, or the only one there is
+      // while none can say its address.
       const mailboxes = mine.filter((f) => !f.setting.service);
       const connected = target
         ? []
@@ -771,9 +772,8 @@ export function startServiceFollows(
         throw new Error(
           `More than one mailbox is followed, so set target to the one it is about: ${mailboxes.map((f) => f.target).join(", ")}.`,
         );
-      const existing = target
-        ? own
-        : (own ?? mine.find((f) => f.key === sourceName) ?? mailboxes[0]);
+      const existing =
+        target || account ? own : (mine.find((f) => f.key === sourceName) ?? mailboxes[0]);
       // What an ended follow kept is delivered no more either.
       const ended = Object.entries(stored.follows[owner] ?? {}).filter(
         ([key, setting]) =>

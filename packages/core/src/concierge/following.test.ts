@@ -1624,6 +1624,18 @@ describe("two mailboxes of one service", () => {
     s.stop();
   });
 
+  it("leaves the follow of a disconnected one when the other is unfollowed twice", async () => {
+    const second: { current?: MailStatus } = { current: ready(HOME) };
+    const s = setup({ second });
+    await s.following().follow({ source: "google", target: ME });
+    await s.following().follow({ source: "google", target: HOME, preference: "My landlord." });
+    second.current = undefined;
+    expect(await s.following().unfollow("google", "")).toEqual({ removed: true });
+    expect(await s.following().unfollow("google", "")).toEqual({ removed: false });
+    expect(live(s)).toEqual([[HOME, "My landlord."]]);
+    s.stop();
+  });
+
   it("starts a mailbox anew when several were followed before it", async () => {
     const mailbox: { current: MailStatus } = { current: ready() };
     const second: { current?: MailStatus } = { current: ready(HOME) };
