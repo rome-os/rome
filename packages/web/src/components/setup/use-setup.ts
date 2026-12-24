@@ -13,6 +13,7 @@ import {
   startSetup,
   startSetupAt,
   submitSetupInput,
+  type SetupDoneView,
   type SetupState,
 } from "@/lib/setup-api";
 
@@ -31,10 +32,9 @@ export interface UseSetupOptions {
   /** A live setup id discovered on the connection response — the hook
    *  re-attaches to it (polls its state) instead of starting fresh. */
   activeCid?: string | null;
-  /** Fired once when the setup reaches `done`, with the connection it
-   *  connected when core reports it — the card refreshes connections so the
-   *  slot flips to connected. */
-  onDone?: (connectionId: string | null) => void;
+  /** Fired once when the setup reaches `done`, with what it
+   *  connected — the card refreshes connections so the slot flips to connected. */
+  onDone?: (done: SetupDoneView) => void;
 }
 
 // Poll interval while the setup awaits an external event.
@@ -82,7 +82,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       setState(next);
       if (next.status === "done" && !doneFiredRef.current) {
         doneFiredRef.current = true;
-        onDone?.(next.grant?.connectionId ?? null);
+        onDone?.(next.grant ?? {});
       }
     },
     [onDone],

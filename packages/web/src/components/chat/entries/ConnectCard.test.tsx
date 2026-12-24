@@ -548,6 +548,29 @@ describe("ConnectCard for a Rome connection", () => {
     await waitFor(() => expect(notices()).toHaveLength(1));
   });
 
+  it("still offers Reconnect when another account was reached", async () => {
+    broken = true;
+    fresh = { kind: "dashboard", start: START };
+    routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
+    routes["GET /api/setups/setup-1"] = () => ({ state: asksPhone });
+    routes["POST /api/setups/setup-1/input"] = () => ({
+      accepted: true,
+      state: { status: "done", grant: { connectionId: "conn-2", insteadOf: "conn-1" } },
+    });
+    renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Reconnect Mail" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+1555");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(calls.filter((call) => call.key === "GET /api/concierge/connectors").length).toBe(2),
+    );
+    expect(await screen.findByRole("button", { name: "Reconnect Mail" })).toBeTruthy();
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
   it("fixes a broken account as Settings does, starting over", async () => {
     broken = true;
     fresh = OAUTH;
