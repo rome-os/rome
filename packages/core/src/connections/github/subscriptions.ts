@@ -208,14 +208,15 @@ export function githubSubscriptions({
     },
 
     /** Ends what `subscribe` made for the target, and deletes the webhooks an older Rome made
-     *  there, which nobody recorded. Ending what is not subscribed is a success. `account` may be
-     *  left out while GitHub has at most one, and then what accounts that are gone left ends
-     *  too. */
-    async unsubscribe(target: GithubTarget, account?: string): Promise<ActionResult> {
+     *  there, which nobody recorded. Ending what is not subscribed is a success. `named` may be
+     *  left out while GitHub has at most one account. With none connected, what the accounts that
+     *  are gone left ends. */
+    async unsubscribe(target: GithubTarget, named?: string): Promise<ActionResult> {
+      let account = named;
       if (account === undefined) {
         const meant = await Effect.runPromise(Effect.result(accountFor(undefined)));
-        if (Result.isFailure(meant) && meant.failure.reason === "which_account")
-          return failure(meant.failure.message);
+        if (Result.isSuccess(meant)) account = meant.success;
+        else if (meant.failure.reason === "which_account") return failure(meant.failure.message);
       }
       const mine = subscriptions().filter(
         (each) =>

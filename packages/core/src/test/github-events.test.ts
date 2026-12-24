@@ -919,6 +919,24 @@ describe("two accounts on one repository", () => {
     expect(store.subscriptionsTo("github")).toHaveLength(1);
   });
 
+  it("keep what they subscribed to while the other one, alone, unsubscribes", async () => {
+    const { connect, connection, disconnect, subscribeAs, unsubscribe, happens, ids } =
+      await rome();
+    const mona = await connect("mona");
+    await subscribeAs("octocat", "push");
+    await subscribeAs("mona", "push");
+    await disconnect(connection.id);
+    expect(await unsubscribe(WEB)).toMatchObject({ status: "ok", data: { deleted: 1 } });
+    await connect("octocat");
+    await settle();
+    await happens("Acme/Web", "push", "g1");
+    expect(ids()).toEqual(["github:octocat:g1"]);
+
+    await disconnect(mona.id);
+    await disconnect((await connect("octocat")).id);
+    expect(await unsubscribe(WEB)).toMatchObject({ status: "ok", data: { deleted: 1 } });
+  });
+
   it("wait apart from each other", async () => {
     const { connect, wait } = await rome();
     await connect("mona");
