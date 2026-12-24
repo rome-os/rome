@@ -3346,14 +3346,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   // Everything the new-chat location menu shows, in one answer, so the menu
   // draws once. `devices` is null when their list is slow, and leaves out
-  // devices with no folders, such as phones.
+  // devices with no folders, such as phones. One that lists none until it is
+  // updated comes only with `needsUpdate=1`: a client that does not ask, as the
+  // phone apps, would show it like any other.
   app.get("/chat/locations", async (c) => {
     c.header("Cache-Control", "no-store");
     const [projects, devices] = await Promise.all([
       projectCatalog(),
       withinBudget(devicesWithFolders(deps.devices), LOCATIONS_DEVICE_LIST_BUDGET_MS),
     ]);
-    return c.json({ projects, devices });
+    const shown =
+      c.req.query("needsUpdate") === "1"
+        ? devices
+        : devices?.filter((device) => !device.needsUpdate);
+    return c.json({ projects, devices: shown ?? null });
   });
 
   app.post("/chat/projects", async (c) => {

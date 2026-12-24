@@ -346,14 +346,15 @@ both architectures.
 ## Chat device folders
 
 A new chat can work in a folder on a connected device instead of in a Rome
-project. With at least one device that has folders, the composer's project selector
-opens on two levels: first Rome Cloud and each device, then Rome Cloud's
+project. With at least one device that has folders, or would after an update, the
+composer's project selector opens on two levels: first Rome Cloud and each device, then Rome Cloud's
 projects or that device's folders. The selector reads its projects and devices
 in one request, `GET /api/chat/locations`, so the menu draws once. It lists the
 [devices](#devices-in-rome) that have the tool `fs.list` on, so a phone is not
 offered, nor a computer whose switch is off. A computer that is offline is listed
 once it has been online with this Rome, and the menu shows no online status. One that
-needs an update before it can list folders is shown disabled in the web app. While
+needs an update before it can list folders comes only with `?needsUpdate=1`, which
+the web app asks for and shows disabled. While
 Rome Cloud is out of reach, the last list stands. When the list takes longer than 6
 seconds, the answer has no devices and the menu keeps one level. In the Mac app, the computer the app
 runs on lists first, marked "This device", and opening it shows the system

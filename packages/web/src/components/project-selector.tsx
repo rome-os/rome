@@ -830,7 +830,7 @@ function LocationList({
                   ) : null}
                 </span>
                 {reason ? (
-                  <span className="shrink-0 text-aux text-subtle-foreground">
+                  <span className="shrink-0 text-aux text-muted-foreground">
                     {t(`project.devices.reasons.${reason}`)}
                   </span>
                 ) : (

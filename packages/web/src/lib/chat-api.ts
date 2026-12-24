@@ -536,7 +536,7 @@ export async function createSession(input: CreateSessionInput): Promise<ChatSess
 
 /** Projects and the devices with folders for the new-chat location menu. */
 export async function listChatLocations(): Promise<ChatLocations> {
-  const res = await fetch("/api/chat/locations", { credentials: "include" });
+  const res = await fetch("/api/chat/locations?needsUpdate=1", { credentials: "include" });
   return jsonOrThrow<ChatLocations>(res);
 }
 

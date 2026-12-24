@@ -327,7 +327,7 @@ function renderChatComponent(
         ? (homeData?.postTurn?.() ?? Response.json({ turnId: "turn-1" }))
         : Response.json([]);
     }
-    if (url === "/api/chat/locations") {
+    if (url === "/api/chat/locations?needsUpdate=1") {
       return Response.json({
         projects: {
           rootPath: "/projects",

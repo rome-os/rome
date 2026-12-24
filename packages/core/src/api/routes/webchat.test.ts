@@ -2067,6 +2067,34 @@ describe("Webchat API", () => {
       expect(devices.callTool).not.toHaveBeenCalled();
     });
 
+    it("gives a computer that needs an update only to a client that asks for it", async () => {
+      const old = { id: "old-1", name: "Old", platform: "linux", abilities: [], needsUpdate: true };
+      const devices = folderDevices(() => OFFLINE);
+      const exec = {
+        name: "exec",
+        description: "",
+        readOnly: false,
+        ability: "commands_and_files",
+      };
+      deps.devices = {
+        ...deps.devices,
+        ...devices,
+        list: () => Effect.map(devices.list(), (all) => [...all, old]),
+        tools: () =>
+          Effect.map(devices.tools(), (all) => [
+            ...all,
+            { ...exec, devices: [{ device: old.id, inputSchema: {} }] },
+          ]),
+      };
+      const { routes } = createWebchatRuntime(deps);
+      const idsAt = async (path: string) => {
+        const body = (await (await routes.request(path)).json()) as { devices: { id: string }[] };
+        return body.devices.map(({ id }) => id);
+      };
+      expect(await idsAt("/chat/locations")).toEqual([MACBOOK.id]);
+      expect(await idsAt("/chat/locations?needsUpdate=1")).toEqual([MACBOOK.id, old.id]);
+    });
+
     it("does not wait past its budget for a slow device list", async () => {
       rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
