@@ -767,16 +767,18 @@ export async function buildTestDeps(
   });
 
   const ogImageStore = createOgImageStore(mkdtempSync(join(tmpdir(), "rome-og-test-")));
+  const messaging = messagingOver(connections, undefined, db);
   const channelsService = createChannelsService({
     channels: () => channels,
     registry: connections,
-    messaging: messagingOver(connections),
+    messaging,
     channelOf: kindChannelOf,
   });
 
   return {
     channelsService,
     chatSettings: emptyChatSettings,
+    messaging,
     actionEngine,
     actionLoader,
     db,

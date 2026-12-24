@@ -3583,6 +3583,7 @@ async function main() {
       romeNode,
       channelsService,
       chatSettings,
+      messaging,
       actionEngine,
       actionLoader,
       guardianPerson: async () => (await guardianWithAccounts(memberContext(db)))?.person ?? null,

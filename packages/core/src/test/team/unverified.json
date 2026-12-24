@@ -131,6 +131,7 @@
     "PATCH /api/memory/file",
     "PATCH /api/projects/file",
     "PATCH /api/routines/:id",
+    "PATCH /api/spaces",
     "POST /api/action-executions/:id/cancel",
     "POST /api/actions/executions/:id/cancel",
     "POST /api/ai-tools/claude/logout",
