@@ -24,8 +24,9 @@ export interface MessageWhere {
   readonly space?: string;
   /** The platform thread it was said in, when it was said in one: the chat
    *  the thread was opened under, and the account that started it when the
-   *  platform says. A thread that lives inside its chat also gives `id`, the platform's id for the thread, by which a read reaches
-   *  the thread's own messages; `chatId` is then the chat it lives in. */
+   *  platform says. A thread that lives inside its chat also gives `id`, the
+   *  platform's id for the thread, by which a read reaches the thread's own
+   *  messages; `chatId` is then the chat it lives in. */
   readonly thread?: {
     readonly parentChatId: ChatId;
     readonly startedBy?: string;
