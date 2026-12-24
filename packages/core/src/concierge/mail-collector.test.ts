@@ -278,6 +278,13 @@ describe("mail collection", () => {
       await expect(s.collect(lost)).rejects.toThrow("429");
     });
 
+    it("does not wait for another that is slow to say its address", async () => {
+      const s = two();
+      s.home.address.mockReturnValue(new Promise(() => {}));
+      await s.collect(s.of(WORK));
+      expect(s.office.read).toHaveBeenCalledTimes(1);
+    });
+
     it("reads no mail of one that is disconnected in the other", async () => {
       const s = two();
       expect(await s.collect(s.of("gone@example.com"))).toBe("rejected");

@@ -13,6 +13,9 @@ import { createLogger } from "../logger.js";
 const log = createLogger("mail-collector");
 
 const READ_MS = 30_000;
+/** Why a mailbox is not the one a mail came to: it cannot say yet, or it is another. */
+const WAITS = "waits";
+const ANOTHER = "another";
 /** Mail nobody kept by the time it is read. */
 const NOT_KEPT = ["spam", "deleted"];
 
@@ -50,32 +53,26 @@ export async function collectMail(
   // Its mailbox was disconnected since, which ended what Rome does with its mail.
   const possible = mailboxes.filter(({ createdAt }) => createdAt <= event.publishedAt);
   if (possible.length === 0) return notCollected("of an earlier connection");
-  // The mailbox's own address tells which it is: an account's name may change.
-  let connection, pull;
-  let waits = false;
-  const failures: unknown[] = [];
-  for (const each of possible) {
-    const its = await pullOf(connections, each.id);
-    if (!its) {
-      waits = true;
-      continue;
-    }
-    try {
-      if ((await its.address(AbortSignal.timeout(READ_MS))) !== account) continue;
-    } catch (error) {
-      // One that cannot say its address does not keep the mail from another that can.
-      if (each.state() === "working") failures.push(error);
-      else waits = true;
-      continue;
-    }
-    connection = each;
-    pull = its;
-    break;
-  }
-  if (!connection || !pull) {
-    if (failures.length > 0) throw failures[0];
-    return waits ? "not_yet" : notCollected("of a mailbox that is not connected");
-  }
+  // The mailbox's own address tells which it is: an account's name may change. All are
+  // asked at once, so one that is slow or fails keeps no mail from another.
+  const found = await Promise.any(
+    possible.map(async (connection) => {
+      const pull = await pullOf(connections, connection.id);
+      if (!pull) throw WAITS;
+      const address = await pull.address(AbortSignal.timeout(READ_MS)).catch((error: unknown) => {
+        throw connection.state() === "working" ? error : WAITS;
+      });
+      if (address !== account) throw ANOTHER;
+      return { connection, pull };
+    }),
+  ).catch(({ errors }: AggregateError) => {
+    const failure = errors.find((each) => each !== WAITS && each !== ANOTHER);
+    if (failure) throw failure;
+    return errors.includes(WAITS) ? WAITS : ANOTHER;
+  });
+  if (found === WAITS) return "not_yet";
+  if (found === ANOTHER) return notCollected("of a mailbox that is not connected");
+  const { connection, pull } = found;
   let mail;
   try {
     [mail] = await pull.read([messageId], AbortSignal.timeout(READ_MS));

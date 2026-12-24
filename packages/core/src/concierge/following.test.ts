@@ -99,7 +99,7 @@ function setup(
     /** The guardian's language setting. */
     language?: string;
     /** What Gmail says of its mailbox now: a test may change it. */
-    mailbox?: { current: MailStatus };
+    mailbox?: { current: MailStatus; address?: string };
     /** A second Gmail mailbox, connected as `c3`, while it says something. */
     second?: { current?: MailStatus; address?: string };
     /** The run before a restart, stopped with `crash`: this one starts on its database and settings. */
@@ -239,7 +239,10 @@ function setup(
   const serviceFollows = startServiceFollows(service, core, {
     actions: deps.actions,
     sources: createWatchSources(() => [
-      mailSource("google", "Gmail", () => mailbox.current, { connectionId: "c1" }),
+      mailSource("google", "Gmail", () => mailbox.current, {
+        connectionId: "c1",
+        address: options.mailbox?.address,
+      }),
       ...(options.second?.current
         ? [
             mailSource("google", "Gmail", () => options.second!.current!, {
@@ -1532,6 +1535,32 @@ describe("two mailboxes of one service", () => {
       .configure({ source: "google", target: ME.toUpperCase(), preference: "Work." });
     expect(live(s)).toEqual([[ME, "Work."]]);
     expect(await s.following().unfollow("google", ME.toUpperCase())).toEqual({ removed: true });
+    s.stop();
+  });
+
+  it("takes a mailbox's own address before the name of a broken sign-in", async () => {
+    const s = setup({
+      mailbox: { current: NOT_CONNECTED, address: HOME },
+      second: { current: ready(HOME) },
+    });
+    await s.following().follow({ source: "google", target: HOME });
+    expect(await listed(s)).toEqual([["c1"], ["c3", `${HOME} active`]]);
+    s.stop();
+  });
+
+  it("ends no other follow for one that is broken, and asks when it cannot tell", async () => {
+    const mailbox: { current: MailStatus } = { current: ready() };
+    const second: { current?: MailStatus } = { current: ready(HOME) };
+    const s = setup({ mailbox, second });
+    await s.following().follow({ source: "google", target: ME });
+    await s.following().follow({ source: "google", target: HOME });
+    // One is disconnected, and Rome cannot tell which the broken one is.
+    second.current = undefined;
+    mailbox.current = NOT_CONNECTED;
+    await expect(s.following().unfollow("google", "")).rejects.toThrow(
+      "More than one mailbox is followed",
+    );
+    expect(live(s)).toHaveLength(2);
     s.stop();
   });
 

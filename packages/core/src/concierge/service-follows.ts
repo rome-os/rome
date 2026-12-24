@@ -248,6 +248,11 @@ export function validateDelivery(input: unknown): Partial<ConciergeFollowDeliver
 const sameAddress = (one: string | undefined, other: string) =>
   one?.toLowerCase() === other.toLowerCase();
 
+/** The mailbox with `address`. What it says itself goes before what its sign-in says. */
+const mailboxAt = (mailboxes: readonly WatchSource[], address: string) =>
+  mailboxes.find((s) => sameAddress(s.account, address)) ??
+  mailboxes.find((s) => s.status !== "ready" && sameAddress(s.address, address));
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -307,7 +312,7 @@ export function startServiceFollows(
   const mailboxNamed = (mailboxes: WatchSource[], target: string | undefined): WatchSource => {
     const [first, ...others] = mailboxes as [WatchSource, ...WatchSource[]];
     if (others.length === 0) return first;
-    const named = target && mailboxes.find((s) => sameAddress(s.address, target));
+    const named = target && mailboxAt(mailboxes, target);
     if (named) return named;
     const all = mailboxes.map((s) => s.address ?? "one that is not ready").join(", ");
     throw new Error(
@@ -319,7 +324,10 @@ export function startServiceFollows(
 
   /** The mailbox a follow takes mail from, if it is connected and Rome knows its address. */
   const mailboxOf = (sources: readonly WatchSource[], { source, target }: Follow) =>
-    sources.find((s) => s.source === source && sameAddress(s.address, target));
+    mailboxAt(
+      sources.filter((s) => s.source === source),
+      target,
+    );
 
   /** Where the list shows a follow: at its mailbox, else at one it could be, such as one
    *  whose address Rome cannot read, so that it can still be seen and ended. */
@@ -738,18 +746,20 @@ export function startServiceFollows(
       const stored = await readStored();
       const target = rawTarget.trim();
       const mine = followsOf(stored, owner).filter((f) => f.source === sourceName);
-      // With no target it is the connected mailbox's follow, then the source's
-      // own, then a mailbox left under its address.
+      // With no target it is the connected mailbox's follow, else the only one there is.
       const mailboxes = mine.filter((f) => !f.setting.service);
       const connected = target
         ? []
         : (await watchSources.read(true)).filter((s) => s.source === sourceName);
-      const account = connected.length > 0 ? mailboxNamed(connected, undefined).account : null;
+      const address = connected.length > 0 ? mailboxNamed(connected, undefined).address : undefined;
+      const own = mine.find((f) => sameAddress(target || address, f.target));
+      if (!target && !own && mailboxes.length > 1)
+        throw new Error(
+          `More than one mailbox is followed, so set target to the one it is about: ${mailboxes.map((f) => f.target).join(", ")}.`,
+        );
       const existing = target
-        ? mine.find((f) => sameAddress(f.target, target))
-        : (mailboxes.find((f) => account && f.target === account) ??
-          mine.find((f) => f.key === sourceName) ??
-          mailboxes[0]);
+        ? own
+        : (own ?? mine.find((f) => f.key === sourceName) ?? mailboxes[0]);
       // What an ended follow kept is delivered no more either.
       const ended = Object.entries(stored.follows[owner] ?? {}).filter(
         ([key, setting]) =>
