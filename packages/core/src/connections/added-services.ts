@@ -9,7 +9,7 @@
 // One fiber for each record reads the service's tools again. It starts with the
 // record, or with Rome, and ends when the record is deleted or Rome stops.
 
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { Cause, Effect, Fiber, Queue, Schedule, type Scope } from "effect";
 import { z } from "zod";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
@@ -418,7 +418,7 @@ export class RomeAddedServices implements AddedServices {
       .from(addedServiceAccounts)
       .innerJoin(connections, eq(connections.id, connectionId))
       .where(eq(connections.connectionKind, id))
-      .orderBy(asc(connections.createdAt), asc(connections.id))
+      .orderBy(asc(connections.createdAt), asc(sql`${connections}.rowid`))
       .all()
       .map((each) => {
         const stored = storedTools.safeParse(each.tools);
@@ -538,7 +538,9 @@ export class RomeAddedServices implements AddedServices {
           return [...byName.values()].map(whatItDoes);
         },
         get open() {
-          return registry.find(id).some(({ profile }) => profile.open === true);
+          // The next account signs in where the oldest one is.
+          const [oldest] = record()?.accounts.keys() ?? [];
+          return registry.find(id).find((each) => each.id === oldest)?.profile.open === true;
         },
       },
       get label() {

@@ -75,6 +75,7 @@ function world(real?: AddedServiceAccess, severalAccounts = false) {
         return {
           credential: { material: { key }, expiresAt: "never" as const },
           tools: [has(toolName)],
+          ...(key === "none" ? { open: true } : {}),
         };
       }),
     adapterOf: (its) => ({
@@ -644,7 +645,23 @@ it("offers another account only where the service has accounts and adding by URL
     (await rome.send("GET", "/connections")).body.kinds.find(
       (each: { kind: string }) => each.kind === id,
     ).connect;
-  expect(await offered()).toEqual({ start: `/api/connections/${id}/start` });
+  const start = { start: `/api/connections/${id}/start` };
+  expect(await offered()).toEqual(start);
+  // The next account signs in where the first is, whatever the second moved to.
+  await rome.addAccount(id, "k2", "Home");
+  const [, home] = rome.registry.all();
+  const { cid } = (await rome.send("POST", `/connections/${home.id}/start`, { address: WIKI }))
+    .body;
+  await rome.input(cid, { key: "none" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(await offered()).toEqual(start);
+  await rome.addAccount(id, "k3", "Work");
+  expect(
+    w
+      .rows()
+      .map(({ address }) => address)
+      .sort(),
+  ).toEqual([DOCS, DOCS, WIKI].sort());
   setGateOverride(REMOTE_MCP_GATE, false);
   expect(await offered()).toBeNull();
   expect((await rome.send("POST", `/connections/${id}/start`)).status).toBe(404);

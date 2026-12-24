@@ -93,6 +93,19 @@ it("lists each tool once, with the accounts that have it and the schema of each"
   expect(reads).toMatchObject({ needsApproval: false, accounts: [{ account: "ann@x.com" }] });
 });
 
+it("calls a tool one that only reads when it only reads in every account", () => {
+  const readOnly = (...hints: (boolean | undefined)[]) => {
+    const { connections, accounts, account } = bank();
+    const tools = hints.map((readOnlyHint) => ({ ...read, annotations: { readOnlyHint } }));
+    accounts.splice(0, 2, ...tools.map((tool, i) => account(`${i}@x.com`, [tool])));
+    return connections.tools()[0].annotations?.readOnlyHint === true;
+  };
+  expect(readOnly(true, true)).toBe(true);
+  for (const other of [false, undefined]) {
+    expect([readOnly(true, other), readOnly(other, true)]).toEqual([false, false]);
+  }
+});
+
 it("checks a call against the tools and the schema of its own account", async () => {
   const { refused, calls } = bank();
   expect(await refused({ account: "bob@x.com", tool: "read", args: {} })).toMatchObject({
