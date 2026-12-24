@@ -16,7 +16,7 @@ import {
 } from "./db.js";
 import * as schema from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
-import type * as connections from "../connections/message.js";
+import type * as connections from "../connections/messaging/message.js";
 import { legacyMessage } from "../connections/test-fixtures.js";
 import { givenGrant } from "../connections/connection.js";
 import type { GrantValue } from "../connections/grant.js";

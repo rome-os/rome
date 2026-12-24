@@ -4,7 +4,7 @@
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { createLogger } from "../../logger.js";
 import { CredentialRejected, Disconnected } from "../errors.js";
-import type { Message } from "../message.js";
+import type { Message } from "../messaging/message.js";
 import type { MessagingClient, ReceiveFault } from "../messaging/adapter.js";
 import { makeFiberRuntime } from "./fibers.js";
 

@@ -74,7 +74,11 @@ struct ComposerTextView: UIViewRepresentable {
             if view.isFirstResponder { context.coordinator.showBinding(in: view) } else { view.text = text }
         }
         view.named = named
-        if view.placeholder != placeholder { view.placeholder = placeholder }
+        if view.placeholder != placeholder {
+            // A hold changes it in an open field.
+            if onReturn != nil, view.text.isEmpty { view.crossfade() }
+            view.placeholder = placeholder
+        }
         view.accessibilityLabel = placeholder
         view.onPasteImages = onPasteImages
         view.onReturn = onReturn
@@ -249,6 +253,14 @@ final class PastingTextView: UITextView {
     /// placeholder redraws only when the field turns empty or stops being so.
     override var attributedText: NSAttributedString! {
         didSet { if (oldValue?.length ?? 0 == 0) != (attributedText?.length ?? 0 == 0) { setNeedsDisplay() } }
+    }
+
+    /// Fades what the field shows now into what it is about to show.
+    func crossfade() {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.18
+        layer.add(fade, forKey: "crossfade")
     }
 
     override func layoutSubviews() {

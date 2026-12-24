@@ -44,7 +44,7 @@ import { type SlackReadGates, slackReadGates } from "./read-gate.js";
 import { type SlackAppCloud, SlackCloud } from "./rome-cloud.js";
 import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
 import { CredentialRejected } from "../../errors.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { PrivateMessageRefused } from "../../messaging/adapter.js";
 
 const log = createLogger("slack-app");

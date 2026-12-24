@@ -6,7 +6,7 @@
 import type { Account, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Effect } from "effect";
 import { AccountNotConnected } from "../errors.js";
-import type { Message } from "../message.js";
+import type { Message } from "./message.js";
 import type { LiveMessagingClient } from "../types.js";
 import type { MessagingFeature, MessagingFeatures } from "./adapter.js";
 import { type AccountSpaces, accountSpaces } from "./spaces.js";

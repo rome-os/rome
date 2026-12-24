@@ -3,7 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { Clock, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { LineAdapter, REPLY_TOKEN_MS, splitText } from "./adapter.js";
 import type { LineApi, LineOutgoing } from "./api.js";
 import { refusal } from "./errors.js";

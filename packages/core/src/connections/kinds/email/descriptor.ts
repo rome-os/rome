@@ -112,7 +112,7 @@ export interface EmailDescriptorDeps {
    * the old `emailAdapterRef = email` assignment played. Optional so tests don't
    * need to supply it.
    */
-  onAdapterBuilt?: (adapter: EmailAdapter) => void;
+  onAdapterBuilt?: (adapter: Pick<EmailAdapter, "getAddress">) => void;
 }
 
 /**

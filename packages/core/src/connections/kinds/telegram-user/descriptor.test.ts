@@ -29,7 +29,7 @@ import type { Credential, ProfileRecord, SecretRecord } from "../../types.js";
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 
 const fakeState: {
   startError: Error | null;

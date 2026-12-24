@@ -92,6 +92,17 @@ final class SpokenTextRevealer {
     /// During a hold the text around the words is dimmer than they are, and
     /// the newest words stay in view when the field scrolls.
     var holding = false
+    /// The finger is on Cancel: the words fade back. The text around them
+    /// stays after a cancel, so it does not fade.
+    var cancelling = false {
+        didSet { if cancelling != oldValue { run() } }
+    }
+    /// How opaque the words are, on the way to `cancelling`'s value.
+    private var strength: CGFloat = 1
+    private var strengthAt: TimeInterval?
+    /// What is left of the words on Cancel, and how long they take to get there.
+    static let cancelled: CGFloat = 0.32
+    static let cancelFade: TimeInterval = 0.2
 
     /// `onDraw` gets the field's whole text each time it changes.
     init(view: PastingTextView, before: String, after: String, onDraw: @escaping (String) -> Void) {
@@ -107,14 +118,29 @@ final class SpokenTextRevealer {
     /// The text heard, as it goes in at the cursor.
     func show(_ insertion: String) {
         reveal.setTarget(insertion, now: CACurrentMediaTime())
+        run()
+    }
+
+    /// Draws now, and once a frame until nothing is left to change.
+    private func run() {
         draw()
-        if link == nil, !reveal.settled(at: CACurrentMediaTime()) {
-            let link = CADisplayLink(target: self, selector: #selector(frame))
-            // A 280 ms fade reads smoothly at 60 Hz; ProMotion's 120 Hz only costs layout.
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-            link.add(to: .main, forMode: .common)
-            self.link = link
-        }
+        guard link == nil, !settled(at: CACurrentMediaTime()) else { return }
+        let link = CADisplayLink(target: self, selector: #selector(frame))
+        // A 280 ms fade reads smoothly at 60 Hz; ProMotion's 120 Hz only costs layout.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    private func settled(at now: TimeInterval) -> Bool {
+        reveal.settled(at: now) && strength == (cancelling ? Self.cancelled : 1)
+    }
+
+    private func fade(to now: TimeInterval) {
+        let elapsed = now - (strengthAt ?? now)
+        strengthAt = now
+        let step = CGFloat(elapsed / Self.cancelFade) * (1 - Self.cancelled)
+        strength = cancelling ? max(Self.cancelled, strength - step) : min(1, strength + step)
     }
 
     /// Stops drawing and shows every word heard, in plain text, so typing
@@ -135,10 +161,12 @@ final class SpokenTextRevealer {
     @objc private func frame() {
         let now = CACurrentMediaTime()
         reveal.advance(to: now)
+        fade(to: now)
         draw()
-        if reveal.settled(at: now) {
+        if settled(at: now) {
             link?.invalidate()
             link = nil
+            strengthAt = nil
         }
     }
 
@@ -157,13 +185,17 @@ final class SpokenTextRevealer {
             text.addAttribute(.foregroundColor, value: dim, range: NSRange(location: 0, length: start))
             text.addAttribute(.foregroundColor, value: dim, range: NSRange(location: wordsEnd, length: text.length - wordsEnd))
         }
+        let alpha = color.cgColor.alpha * strength
+        if strength < 1 {
+            text.addAttribute(.foregroundColor, value: color.withAlphaComponent(alpha), range: NSRange(location: start, length: wordsEnd - start))
+        }
         var end = wordsEnd
         for index in reveal.shown.indices.reversed() {
             let opacity = reveal.opacity(at: index, now: now)
             guard opacity < 1 else { break }
             let length = (String(reveal.shown[index].character) as NSString).length
             end -= length
-            text.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.cgColor.alpha * opacity), range: NSRange(location: end, length: length))
+            text.addAttribute(.foregroundColor, value: color.withAlphaComponent(alpha * opacity), range: NSRange(location: end, length: length))
         }
         view.attributedText = text
         if holding, view.isScrollEnabled {

@@ -1,6 +1,6 @@
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import type * as connections from "../../../connections/message.js";
+import type * as connections from "../../../connections/messaging/message.js";
 import { DISCORD_USER, DiscordPeer } from "./discord.js";
 import type { Peer } from "./peer.js";
 import { TELEGRAM_CHAT, TelegramPeer } from "./telegram.js";

@@ -19,7 +19,7 @@ import {
   inboundRecording,
   RAISES_BACKING_UP,
 } from "../connections/inbound-recording.js";
-import type * as connections from "../connections/message.js";
+import type * as connections from "../connections/messaging/message.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { type MailboxRead, RecordingStopped } from "../connections/types.js";

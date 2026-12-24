@@ -10,7 +10,7 @@ import type {
   OutgoingMessage,
 } from "@rome-os/app-runtime";
 import { createLogger } from "../../../logger.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { promised } from "../../promised.js";
 import { SendRefused } from "@rome-os/app-runtime";
 import {
