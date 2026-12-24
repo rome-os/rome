@@ -143,6 +143,11 @@ import {
 
 const bootstrap: BootstrapState = { phase: "ready" };
 
+/** `?as=member` on the mock dashboard's URL signs in a member who has linked no GitHub account. */
+const asMember =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("as") === "member";
+
 const identity: DashboardIdentity = {
   kind: "guardian",
   userId: "mock-guardian",
@@ -151,6 +156,13 @@ const identity: DashboardIdentity = {
   email: "demo@example.com",
   canSwitchAccount: true,
   cloudDashboardUrl: "https://romeos.cc/dashboard",
+};
+const memberIdentity: DashboardIdentity = {
+  kind: "visitor",
+  accountId: "mock-member",
+  email: "partner@example.com",
+  displayName: null,
+  avatarUrl: null,
 };
 
 const skills: SkillSummary[] = [
@@ -2100,7 +2112,7 @@ export const handlers = [
     }),
   ),
   http.get("/api/bootstrap", () => HttpResponse.json(bootstrap)),
-  http.get("/api/auth/me", () => HttpResponse.json(identity)),
+  http.get("/api/auth/me", () => HttpResponse.json(asMember ? memberIdentity : identity)),
   // A fresh code each time, in the shape core gives one, valid for ten minutes.
   http.post("/api/account-codes", () => {
     const letters = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -2657,7 +2669,13 @@ export const handlers = [
   ),
   // Settings → Team: the GitHub row is a member's own, and the mock signs in
   // as the guardian, who has none.
-  http.get("/api/team/github", () => HttpResponse.json({ member: false })),
+  http.get("/api/team/github", () =>
+    HttpResponse.json(
+      asMember
+        ? { member: true, available: true, choice: "undecided", account: null }
+        : { member: false },
+    ),
+  ),
   // Settings → Team: the signed-in person's Discord account and the team's.
   // Connect opens Discord's page; Disconnect clears the account, Connect brings
   // it back on the next read, so both rows of the mock can be seen.

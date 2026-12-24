@@ -2,9 +2,10 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 /**
  * Pages whose loading placeholders stand in for the content at its own size, each
- * with words it shows only once loaded, so an error or an empty page cannot pass.
+ * with words it shows only once loaded, so an error or an empty page cannot pass. `tab`
+ * is opened first where the page shows it.
  */
-const ROUTES: { route: string; loaded: string }[] = [
+const ROUTES: { route: string; loaded: string; tab?: string }[] = [
   { route: "/settings/general", loaded: "Log out" },
   // No AI account, so Rome credits stand above the account cards.
   { route: "/settings/general?aiTools=none", loaded: "Rome credits" },
@@ -30,7 +31,8 @@ const ROUTES: { route: string; loaded: string }[] = [
   { route: "/settings/advanced?recaps=on", loaded: "Length threshold" },
   { route: "/apps", loaded: "Fitness Tracker" },
   { route: "/routines", loaded: "Morning brief" },
-  { route: "/memory", loaded: "IDENTITY.md" },
+  // On a phone the sync status is behind a tab.
+  { route: "/memory", loaded: "Not connected to any source", tab: "Overview" },
 ];
 
 /**
@@ -42,12 +44,22 @@ const NOTICEABLE = 0.01;
 /**
  * Slows every API read by its own amount, so answers land one after another,
  * and adds up the shifts inside the page under test. The sidebar and the chat
- * behind the Settings dialog are not part of it.
+ * behind the Settings dialog are not part of it. `held` keeps every answer back
+ * until `__release` is called.
  */
-async function slowAnswers(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+async function slowAnswers(page: Page, { held = false } = {}): Promise<void> {
+  await page.addInitScript((held) => {
     localStorage.setItem("i18nextLng", "en");
-    const state = window as unknown as { __shift: number; __pending: number; __served: number };
+    const state = window as unknown as {
+      __shift: number;
+      __pending: number;
+      __served: number;
+      __release: () => void;
+    };
+    const released = new Promise<void>((resolve) => {
+      state.__release = resolve;
+      if (!held) resolve();
+    });
     state.__shift = 0;
     state.__pending = 0;
     state.__served = 0;
@@ -62,6 +74,7 @@ async function slowAnswers(page: Page): Promise<void> {
       state.__pending += 1;
       try {
         const response = await fetchNow(input, init);
+        await released;
         await new Promise((resolve) => setTimeout(resolve, 600 + hash));
         return response;
       } finally {
@@ -81,7 +94,7 @@ async function slowAnswers(page: Page): Promise<void> {
         }
       }
     }).observe({ type: "layout-shift", buffered: true });
-  });
+  }, held);
 }
 
 /** Loaded words on the page under test. A placeholder can hold the same ones, so it does not count. */
@@ -93,12 +106,8 @@ function content(page: Page, words: string): Locator {
     .first();
 }
 
-/** Opens a page over slow answers and waits for it to settle. Gives its shift score. */
-async function openSlowly(page: Page, route: string, loaded: string): Promise<number> {
-  await slowAnswers(page);
-  await page.goto(route);
-  await expect(content(page, loaded)).toBeVisible({ timeout: 45_000 });
-  // Quiet for a second after the first answers: a read can start another.
+/** Waits until no read is on its way for a second: one that ends can start another. */
+async function settle(page: Page): Promise<void> {
   let quietSince = Date.now();
   await expect
     .poll(
@@ -113,6 +122,38 @@ async function openSlowly(page: Page, route: string, loaded: string): Promise<nu
       { timeout: 45_000, intervals: [100] },
     )
     .toBeGreaterThan(1_000);
+}
+
+/** Opens a page over slow answers and waits for it to settle. Gives its shift score. */
+async function openSlowly(
+  page: Page,
+  { route, loaded, tab }: { route: string; loaded: string; tab?: string },
+): Promise<number> {
+  await slowAnswers(page);
+  await page.goto(route);
+  if (tab) {
+    const option = page.getByRole("radio", { name: tab });
+    // The page is up once it shows the tab, or what the tab would open.
+    await expect(option.or(page.getByRole("status", { name: /loading/i })).first()).toBeAttached();
+    await page.waitForTimeout(300);
+    if (await option.isVisible()) {
+      await option.click();
+      // Opening the tab swaps the view, which is not a shift while loading.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                (window as unknown as { __shift: number }).__shift = 0;
+                resolve();
+              }),
+            ),
+          ),
+      );
+    }
+  }
+  await expect(content(page, loaded)).toBeVisible({ timeout: 45_000 });
+  await settle(page);
   return page.evaluate(() => (window as unknown as { __shift: number }).__shift);
 }
 
@@ -128,6 +169,12 @@ const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
     headings: ["What it runs", "Run history"],
   },
   { route: "/settings/team", loaded: "partner@example.com", headings: ["Pending invites"] },
+  // A member, whose own row also holds GitHub and its choice.
+  {
+    route: "/settings/team?as=member",
+    loaded: "partner@example.com",
+    headings: ["Pending invites"],
+  },
   {
     route: "/settings/advanced?voice=signed-out&recaps=on",
     loaded: "Length threshold",
@@ -140,31 +187,40 @@ const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
   },
 ];
 
-for (const { name, ...use } of [
+for (const { name, only, ...use } of [
   // Touch makes controls and text larger, so a phone is more than a narrow window.
   { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
   // Where the most text wraps.
   { name: "small phone", viewport: { width: 320, height: 800 }, hasTouch: true, isMobile: true },
+  // Where an account card's actions wrap under its name.
+  {
+    name: "small tablet",
+    only: "/settings/general",
+    viewport: { width: 600, height: 900 },
+    hasTouch: true,
+    isMobile: true,
+  },
   { name: "desktop", viewport: { width: 1280, height: 900 } },
 ]) {
   test.describe(name, () => {
     test.use(use);
-    for (const { route, loaded } of ROUTES) {
+    for (const entry of ROUTES.filter(({ route }) => !only || route === only)) {
+      const { route } = entry;
       test(`${route} does not move while it loads`, async ({ context }) => {
         test.setTimeout(120_000);
         // The first visit tells this browser how long each list is.
         const first = await context.newPage();
-        await openSlowly(first, route, loaded);
+        await openSlowly(first, entry);
         await first.close();
 
-        expect(await openSlowly(await context.newPage(), route, loaded)).toBeLessThan(NOTICEABLE);
+        expect(await openSlowly(await context.newPage(), entry)).toBeLessThan(NOTICEABLE);
       });
     }
-    for (const { route, loaded, headings } of HEADINGS) {
+    for (const { route, loaded, headings } of only ? [] : HEADINGS) {
       test(`${route} keeps its headings in place`, async ({ context }) => {
         test.setTimeout(120_000);
         const first = await context.newPage();
-        await openSlowly(first, route, loaded);
+        await openSlowly(first, { route, loaded });
         await first.close();
 
         const page = await context.newPage();
@@ -177,13 +233,15 @@ for (const { name, ...use } of [
               return Math.round(box?.y ?? Number.NaN);
             }),
           );
-        await slowAnswers(page);
+        await slowAnswers(page, { held: true });
         await page.goto(route);
-        await page.getByRole("heading", { name: headings[0], includeHidden: true }).waitFor();
-        await expect(content(page, loaded)).toBeHidden();
+        for (const heading of headings) {
+          await page.getByRole("heading", { name: heading, includeHidden: true }).waitFor();
+        }
         const before = await tops();
+        await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
         await expect(content(page, loaded)).toBeVisible({ timeout: 45_000 });
-        await page.waitForTimeout(3_000);
+        await settle(page);
         for (const [index, top] of (await tops()).entries()) {
           expect(Math.abs(top - before[index]!), headings[index]).toBeLessThanOrEqual(2);
         }

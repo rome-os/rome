@@ -174,10 +174,28 @@ export function TeamSection() {
     discord.data && slack.data && Number(discord.data.on === true) + slackWorkspaces,
     0,
   );
-  // A member's own row holds one more, for GitHub.
-  const skeletonOwnPanels =
-    skeletonPanels +
-    useRememberedCount("team.github", github.data && Number(github.data.member === true), 0);
+  // A member's own row holds one more, for GitHub, with a choice under it until one is linked.
+  const skeletonGitHub = useRememberedCount(
+    "team.github",
+    github.data && (github.data.member ? (github.data.account ? 1 : 2) : 0),
+    0,
+  );
+  const skeletonOwnPanels = skeletonPanels + Number(skeletonGitHub > 0);
+  // Which row is the reader's own: the guardian's comes first, then the members in order.
+  const ownEmail = identity.data?.kind === "visitor" ? identity.data.email.toLowerCase() : null;
+  const skeletonOwnRow = useRememberedCount(
+    "team.own-row",
+    identity.data && team.data
+      ? ownEmail === null
+        ? 0
+        : Math.max(
+            0,
+            team.data.cloudEmailAccess.findIndex((email) => email.toLowerCase() === ownEmail) +
+              (team.data.guardian ? 1 : 0),
+          )
+      : undefined,
+    0,
+  );
 
   // Members who never signed in have a line more, and the guardian with a name too.
   const skeletonUnsigned = useRememberedCount(
@@ -293,8 +311,9 @@ export function TeamSection() {
               {Array.from({ length: skeletonPeople }, (_, index) => (
                 <TeamRowSkeleton
                   key={index}
-                  mine={index === 0}
-                  panels={index === 0 ? skeletonOwnPanels : skeletonPanels}
+                  mine={index === skeletonOwnRow}
+                  panels={index === skeletonOwnRow ? skeletonOwnPanels : skeletonPanels}
+                  githubChoice={index === skeletonOwnRow && skeletonGitHub > 1}
                   {...(index === 0
                     ? {
                         detail: guardianDetail > 0 && <InlineSkeleton className="h-3 w-32" />,
@@ -336,6 +355,7 @@ export function TeamSection() {
                       <PlatformPanelsSkeleton
                         mine={mine}
                         count={mine ? skeletonOwnPanels : skeletonPanels}
+                        githubChoice={mine && skeletonGitHub > 1}
                       />
                     ) : (
                       (platformsOn || githubHere) && (
@@ -629,11 +649,13 @@ function TeamRow({
 function TeamRowSkeleton({
   mine,
   panels,
+  githubChoice,
   detail,
   end = <Skeleton className="h-[var(--control-h-sm)] w-16" />,
 }: {
   mine: boolean;
   panels: number;
+  githubChoice?: boolean;
   detail?: ReactNode;
   end?: ReactNode;
 }) {
@@ -642,7 +664,7 @@ function TeamRowSkeleton({
       mark={<Skeleton className="size-8 shrink-0 rounded-full" />}
       name={<InlineSkeleton className="h-3.5 w-40 max-w-full" />}
       detail={detail}
-      below={<PlatformPanelsSkeleton mine={mine} count={panels} />}
+      below={<PlatformPanelsSkeleton mine={mine} count={panels} githubChoice={githubChoice} />}
       end={end}
     />
   );

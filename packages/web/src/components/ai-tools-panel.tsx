@@ -664,19 +664,23 @@ const QUOTA_NOTE = 8;
 function AiToolCardSkeleton({
   shape,
   provider,
-  usage,
+  height,
 }: {
   shape: number;
   provider: string;
-  /** The height the usage tiles last had here, whose reset times can wrap. */
-  usage: CSSProperties | undefined;
+  /** The height the card here last had, since its actions and reset times can wrap. */
+  height: CSSProperties | undefined;
 }) {
   const { t } = useTranslation("settings");
   const card = shape % QUOTA_NOTE;
   const connected = card !== CARD_SIGNED_OUT;
   const usageLines = card - CARD_USAGE;
   return (
-    <div aria-hidden className="overflow-hidden rounded-12 border border-border bg-surface">
+    <div
+      aria-hidden
+      className="overflow-hidden rounded-12 border border-border bg-surface"
+      style={height}
+    >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
         <div className="flex min-w-0 grow basis-60 items-center gap-3">
           <Skeleton className="size-10 shrink-0" />
@@ -713,7 +717,7 @@ function AiToolCardSkeleton({
               <InlineSkeleton className="h-3.5 w-40 max-w-full" />
             </p>
           ) : null}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" style={usage}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UsageWindowTile
               label={t("aiTools.usage.fiveHour")}
               window={undefined}
@@ -1336,9 +1340,9 @@ export function AiToolsPanel({
     useRememberedCount(`${shapesKey}.second`, cardShapes?.[1], CARD_SIGNED_OUT),
   ];
 
-  const usageHeights = [
-    useRememberedHeight(`${shapesKey}.usage`, "first"),
-    useRememberedHeight(`${shapesKey}.usage`, "second"),
+  const cardHeights = [
+    useRememberedHeight(`${shapesKey}.card`, "first"),
+    useRememberedHeight(`${shapesKey}.card`, "second"),
   ];
 
   const creditsPending =
@@ -1396,7 +1400,7 @@ export function AiToolsPanel({
                 <AiToolCardSkeleton
                   key={provider.id}
                   shape={placeholderShapes[index] ?? CARD_SIGNED_OUT}
-                  usage={usageHeights[index]?.placeholder}
+                  height={cardHeights[index]?.placeholder}
                   provider={t(`aiTools.providers.${provider.i18nKey}.name` as const)}
                 />
               ))
@@ -1604,6 +1608,7 @@ export function AiToolsPanel({
             return (
               <div
                 key={provider.id}
+                ref={cardHeights[index]?.measure}
                 data-ai-tool-card={provider.statusKey}
                 className={`overflow-hidden rounded-12 border bg-surface ${
                   connected || needsReauth ? "border-border" : "border-dashed border-border-strong"
@@ -1658,10 +1663,7 @@ export function AiToolsPanel({
                     {provider.statusKey === "codex" && status.authMode === "chatgpt" && (
                       <ChatgptCreditsUsage usage={status.usage} />
                     )}
-                    <div
-                      ref={usageHeights[index]?.measure}
-                      className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-                    >
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <UsageWindowTile
                         label={t("aiTools.usage.fiveHour")}
                         window={status.usage?.error ? undefined : status.usage?.fiveHour}
