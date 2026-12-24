@@ -258,6 +258,7 @@ export class SetupManager {
       fn,
       commit: (given, signal) => this.#commit(managed, given, signal),
       renewing: target.connectionId !== undefined,
+      ...(target.connectionId ? { connectionId: target.connectionId } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
     });

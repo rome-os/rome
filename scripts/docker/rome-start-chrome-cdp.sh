@@ -25,6 +25,8 @@ TIMEZONE="${ROME_CHROME_TIMEZONE:-America/Los_Angeles}"
 CHROME_LANG="${ROME_CHROME_LANG:-en-US}"
 CHROME_FULLSCREEN="${ROME_CHROME_FULLSCREEN:-0}"
 PROXY_URL="${ROME_CHROME_PROXY_URL:-}"
+# A second Chrome logs elsewhere, so it leaves the first one's logs alone.
+LOG_DIR="${ROME_CHROME_LOG_DIR:-/tmp}"
 ENABLE_STEALTH="${ROME_CHROME_ENABLE_STEALTH:-1}"
 DISABLE_SANDBOX="${ROME_CHROME_DISABLE_SANDBOX:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -221,7 +223,7 @@ ensure_cdp_proxy() {
   fi
 
   info "forwarding ${BIND_ADDRESS}:${CDP_PORT} to 127.0.0.1:${CHROME_INTERNAL_PORT}"
-  socat TCP-LISTEN:"${CDP_PORT}",bind="${BIND_ADDRESS}",reuseaddr,fork TCP:127.0.0.1:"${CHROME_INTERNAL_PORT}" >/tmp/chrome-cdp-proxy.log 2>&1 &
+  socat TCP-LISTEN:"${CDP_PORT}",bind="${BIND_ADDRESS}",reuseaddr,fork TCP:127.0.0.1:"${CHROME_INTERNAL_PORT}" >"$LOG_DIR/chrome-cdp-proxy.log" 2>&1 &
   SOCAT_PID=$!
 }
 
@@ -232,8 +234,8 @@ wait_for_internal_cdp() {
       return 0
     fi
     if [[ -n "$CHROME_PID" ]] && ! kill -0 "$CHROME_PID" 2>/dev/null; then
-      err "Chrome exited before CDP became available; last lines of /tmp/chrome-ui.log:"
-      tail -n 5 /tmp/chrome-ui.log >&2 || true
+      err "Chrome exited before CDP became available; last lines of $LOG_DIR/chrome-ui.log:"
+      tail -n 5 "$LOG_DIR/chrome-ui.log" >&2 || true
       return 1
     fi
     sleep 0.2
@@ -251,7 +253,7 @@ wait_for_external_cdp() {
       return 0
     fi
     if [[ -n "$SOCAT_PID" ]] && ! kill -0 "$SOCAT_PID" 2>/dev/null; then
-      err "CDP proxy exited unexpectedly; see /tmp/chrome-cdp-proxy.log"
+      err "CDP proxy exited unexpectedly; see $LOG_DIR/chrome-cdp-proxy.log"
       return 1
     fi
     sleep 0.2
@@ -277,7 +279,7 @@ start_stealth_guard() {
     CHROME_LANG="$CHROME_LANG" \
     CHROME_USER_AGENT="$CHROME_USER_AGENT" \
     SCRIPT_DIR="$SCRIPT_DIR" \
-    "$stealth_script" >/tmp/chrome-stealth.log 2>&1 &
+    "$stealth_script" >"$LOG_DIR/chrome-stealth.log" 2>&1 &
   STEALTH_PID=$!
 
   local attempt=0
@@ -287,7 +289,7 @@ start_stealth_guard() {
       return 0
     fi
     if ! kill -0 "$STEALTH_PID" 2>/dev/null; then
-      err "CDP stealth guard exited unexpectedly; see /tmp/chrome-stealth.log"
+      err "CDP stealth guard exited unexpectedly; see $LOG_DIR/chrome-stealth.log"
       rm -f "$stealth_ready_file"
       return 1
     fi
@@ -295,7 +297,7 @@ start_stealth_guard() {
     attempt=$((attempt + 1))
   done
 
-  err "CDP stealth guard did not become ready; see /tmp/chrome-stealth.log"
+  err "CDP stealth guard did not become ready; see $LOG_DIR/chrome-stealth.log"
   rm -f "$stealth_ready_file"
   return 1
 }
@@ -317,7 +319,7 @@ start_chrome_instance() {
   fi
 
   info "starting Google Chrome on display ${DISPLAY} with CDP ${BIND_ADDRESS}:${CDP_PORT}"
-  "$BROWSER_BINARY" "${chrome_args[@]}" "$CHROME_URL" >/tmp/chrome-ui.log 2>&1 &
+  "$BROWSER_BINARY" "${chrome_args[@]}" "$CHROME_URL" >"$LOG_DIR/chrome-ui.log" 2>&1 &
   CHROME_PID=$!
   CHROME_STARTED_AT=$SECONDS
 
