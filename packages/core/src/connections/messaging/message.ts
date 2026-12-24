@@ -11,8 +11,8 @@ import type { Attachment, ChatId } from "@rome-os/app-runtime";
 
 /** Where a message was said, as the platform names it. */
 export interface MessageWhere {
-  /** The chat it was said in. A platform thread that is a chat of its own,
-   *  as on Discord, is this chat. */
+  /** The chat it was said in. Where a platform thread is a chat of its own,
+   *  it is this chat. */
   readonly chatId: ChatId;
   /** A direct message between the sender and the account that received it,
    *  or a group, channel or other chat with more readers. */
@@ -24,8 +24,7 @@ export interface MessageWhere {
   readonly space?: string;
   /** The platform thread it was said in, when it was said in one: the chat
    *  the thread was opened under, and the account that started it when the
-   *  platform says. A thread that lives inside its chat, as on Slack, also
-   *  gives `id`, the platform's id for the thread, by which a read reaches
+   *  platform says. A thread that lives inside its chat also gives `id`, the platform's id for the thread, by which a read reaches
    *  the thread's own messages; `chatId` is then the chat it lives in. */
   readonly thread?: {
     readonly parentChatId: ChatId;
@@ -44,7 +43,7 @@ export interface MessageSender {
   /** The picture the platform shows for the sender, as a URL. Absent where
    *  the platform does not tell. */
   readonly avatarUrl?: string;
-  /** The platform says a bot account said it, as with a Discord webhook.
+  /** The platform says a bot account said it, as with a webhook.
    *  Absent where the platform does not tell. */
   readonly isBot?: boolean;
   /** The platform says an app posted it, whichever account it posted as.
