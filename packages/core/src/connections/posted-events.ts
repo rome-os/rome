@@ -72,8 +72,8 @@ export interface PostedEventsDeps {
   mailboxUrl(): Promise<string | null>;
   /** Keeps the relay mailbox drained until the function it returns is called. */
   claimMailbox(): () => void;
-  /** Whether `connectionId` is a connection of `service`, also one that needs a new sign-in. */
-  holds(service: string, connectionId: string): boolean;
+  /** See {@link PostedEvents.connectionsTo}. */
+  connectionsTo(service: string): readonly string[];
 }
 
 interface Post {
@@ -91,12 +91,22 @@ export class PostedEvents {
 
   constructor(private readonly deps: PostedEventsDeps) {}
 
+  /** The ids of the connections of `service`, the one connected first leading, also those
+   *  that need a new sign-in. */
+  connectionsTo(service: string): readonly string[] {
+    return this.deps.connectionsTo(service);
+  }
+
   /** Takes the requests below `service`'s name in the relay mailbox. */
   receiver(service: string): { receive(request: MailboxDelivery): Promise<MailboxAnswer> } {
     return {
       receive: async (request) => {
         const [connectionId, ...below] = request.path ?? [];
-        if (!connectionId || below.length > 0 || !this.deps.holds(service, connectionId)) {
+        if (
+          !connectionId ||
+          below.length > 0 ||
+          !this.connectionsTo(service).includes(connectionId)
+        ) {
           log.warn("mailbox request rejected: its connection is gone", { service });
           return "rejected";
         }

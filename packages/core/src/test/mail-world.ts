@@ -75,8 +75,8 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
     const posted = new PostedEvents({
       mailboxUrl: async () => world.relay,
       claimMailbox: () => claims.claim(),
-      holds: (name, id) =>
-        held.all().some((each) => each.service === name && each.connectionId === id),
+      connectionsTo: (name) =>
+        held.all().flatMap((each) => (each.service === name ? each.connectionId : [])),
     });
     const refresh = async (): Promise<Credential> => ({
       material: { accessToken: `renewed ${++world.renewals}`, refreshToken: "r" },

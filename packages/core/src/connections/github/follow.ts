@@ -82,6 +82,8 @@ const why = (error: GithubRefused | NoAnswer | NotSent) =>
 
 export function followGithub(
   ask: AskGithub<CredentialRejected | NoAnswer | NotSent>,
+  /** The ids of the connections to GitHub, the one connected first leading. */
+  connected: () => readonly string[],
   /** Present when GitHub is connected by repository. */
   gateway?: GithubGateway,
 ): PostingService<GithubKept> {
@@ -99,9 +101,9 @@ export function followGithub(
         : before.hook
           ? Effect.andThen(
               removeHook(ask, target, before.hook.id),
-              removeMadeHooks(ask, target, url),
+              removeMadeHooks(ask, target, url, connected),
             )
-          : removeMadeHooks(ask, target, url);
+          : removeMadeHooks(ask, target, url, connected);
     const unanswered: Settled = {
       followed: { ...before, sure: false },
       refused: [],
@@ -163,6 +165,7 @@ export function followGithub(
             secret,
             known: before?.hook,
             rewrite: !stands,
+            connected: connected(),
           });
           // Each goes only now that the one that stays delivers, so no event is ever missing.
           let left = false;
