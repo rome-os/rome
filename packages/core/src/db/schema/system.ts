@@ -1574,6 +1574,22 @@ export const connectionSyncStates = sqliteTable("connection_sync_states", {
   state: text("state", { mode: "json" }).notNull(),
 });
 
+// The spaces of Rome's own accounts where it does not listen, so a space with no
+// row is listened to. A row belongs to the account and not to its connection: it
+// outlives a disconnect, and Rome leaving the space. `name` is the space's name as
+// the app last gave it, for when the app cannot.
+export const unheardSpaces = sqliteTable(
+  "unheard_spaces",
+  {
+    platform: text("platform").notNull(),
+    accountId: text("account_id").notNull(),
+    spaceId: text("space_id").notNull(),
+    name: text("name"),
+    since: integer("since", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.platform, table.accountId, table.spaceId] })],
+);
+
 // One row per channel a Connection backs: Rome's presence on a platform, with
 // an id minted once and never changed. The first channel of a connection kind takes
 // the connection kind's name as its id, and later ones get an opaque id. A linkable

@@ -46,6 +46,7 @@ The guardian's phones and computers are not connections. [Devices](../rome-node.
 | Setting | One choice on the platform that a connection needs, such as LINE's Use webhook or the repositories a GitHub App is installed on. |
 | Setting to check | A setting the connection needs that Rome cannot read on the platform, such as LINE's greeting message. The connection names it and where it is changed, for the guardian to make sure of, and it never changes the state. |
 | Community | One place an official app's account is in, such as a Discord server Rome's bot was added to, named as the platform names it now. The connection's account is told apart by its communities, since the app's own account is the same on every Rome. |
+| Space | A group of an account's chats that Rome listens to together or not at all. A chat is in exactly one. Rome's Discord account has one for each server and one for its direct messages, and an account that its app does not divide is one space. Only an account made for Rome has spaces, never the guardian's own. |
 | Chat link | A link that opens a chat with the account on its platform, with its QR code, such as a LINE account's add-friend link. |
 | Broken | Only reconnecting fixes the connection, as when the platform stops accepting the access after someone changes a Feishu app's secret, or Rome cannot tell which account the access reaches. Rome can neither hear nor speak. |
 | Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. No kind offers this today. |

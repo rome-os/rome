@@ -12,7 +12,7 @@ import { recordedChannelOf } from "../chats/connected-accounts/connection-ports.
 import type { RomeAccounts } from "../chats/connected-accounts/rome-accounts.js";
 import type { Connection } from "../connections/types.js";
 import { kindChannelOf } from "../test/db.js";
-import { portsOver, fakeRegistry } from "../test/fake-connections.js";
+import { portsOver, fakeRegistry, messagingOver } from "../test/fake-connections.js";
 import { connectionMessaging } from "../connections/index.js";
 
 // The name-keyed service app actions send and read through, in the main
@@ -357,7 +357,7 @@ describe("ChannelsService — chats", () => {
     return createChannelsService({
       channels: () => [] as unknown as Channels,
       registry,
-      messaging: connectionMessaging(registry, accounts.accountOf),
+      messaging: messagingOver(registry, accounts.accountOf),
       channelOf: kindChannelOf,
       accounts,
     });

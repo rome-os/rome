@@ -5,10 +5,16 @@
 import type { Account, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Effect } from "effect";
 import type { MessagingFeature, MessagingFeatures } from "./messaging/adapter.js";
-import { createMessaging, type HeldAccounts, type Messaging } from "./messaging/messaging.js";
+import {
+  createMessaging,
+  type HeldAccount,
+  type HeldAccounts,
+  type Messaging,
+} from "./messaging/messaging.js";
+import type { UnheardSpaces } from "./messaging/unheard-spaces.js";
 import { platformOf } from "./platform.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Connection } from "./types.js";
+import type { Connection, ConnectionDescriptor } from "./types.js";
 
 type Named = Pick<Connection, "id" | "connectionKind">;
 
@@ -21,10 +27,21 @@ export interface ConnectionMessaging extends Messaging {
   connectionOf(account: Account): Connection | null;
 }
 
+/** What Settings shows the account as, or null for a profile that does not read. */
+function shownName(descriptor: ConnectionDescriptor, { profile }: Connection): string | null {
+  try {
+    const shown = descriptor.reviveProfile?.(profile);
+    return shown?.displayName ?? shown?.handle ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** `recorded` is the account a connection's grant named, or null. */
 export function connectionMessaging(
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveAll">,
   recorded: (connectionId: string) => Account | null,
+  unheard: UnheardSpaces,
 ): ConnectionMessaging {
   const accountOf = ({ id, connectionKind }: Named): Account =>
     recorded(id) ?? { platform: platformOf(connectionKind), id };
@@ -33,23 +50,32 @@ export function connectionMessaging(
       const held = accountOf(connection);
       return held.platform === account.platform && held.id === account.id;
     }) ?? null;
+  const heldBy = (connection: Connection): HeldAccount | null => {
+    const adapter = registry.getDescriptor(connection.connectionKind)?.capabilities.messaging;
+    return adapter
+      ? { features: adapter.features, use: (call) => connection.useMessagingClient(call) }
+      : null;
+  };
   const held: HeldAccounts = {
     find(account) {
       const connection = connectionOf(account);
-      const adapter =
-        connection && registry.getDescriptor(connection.connectionKind)?.capabilities.messaging;
-      if (!connection || !adapter) return null;
-      return {
-        features: adapter.features,
-        use: (call) => connection.useMessagingClient(call),
-      };
+      return connection && heldBy(connection);
     },
+    own: () =>
+      registry.all().flatMap((connection) => {
+        const descriptor = registry.getDescriptor(connection.connectionKind);
+        const account = heldBy(connection);
+        if (!account || descriptor?.link !== "own_account" || connection.state() === null)
+          return [];
+        const name = shownName(descriptor, connection);
+        return [{ ...account, account: accountOf(connection), name }];
+      }),
     receive: (hear) =>
       registry.receiveAll((connection, message) =>
         Effect.suspend(() => hear(message, accountOf(connection))),
       ),
   };
-  return { ...createMessaging(held), accountOf, connectionOf };
+  return { ...createMessaging(held, unheard), accountOf, connectionOf };
 }
 
 /** Sends as the account of `connection`. */

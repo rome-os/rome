@@ -57,6 +57,7 @@ describe("the dashboard's entry step", () => {
       requester: async () => undefined,
       isOn: () => false,
       isTrusted: async () => false,
+      serverRemoved: async () => {},
       person: async () => null,
       accounts: {
         of: async () => null,

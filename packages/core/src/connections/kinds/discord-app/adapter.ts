@@ -30,6 +30,10 @@ export function isDiscordFrame(headers: Record<string, string>): boolean {
   );
 }
 
+/** The space of all the bot's direct messages. Every other space is a server, by
+ *  its Discord id. */
+export const DIRECT_MESSAGES_SPACE = "direct";
+
 const SNOWFLAKE = /^\d{1,20}$/;
 
 /** One message as the Worker deposits it (rome-cloud docs/discord-gateway.md). */
@@ -136,6 +140,7 @@ export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: st
     where: {
       chatId: deposit.channelId as ChatId,
       kind: direct ? "direct" : "group",
+      space: deposit.serverId ?? DIRECT_MESSAGES_SPACE,
       ...(!direct && deposit.channelName ? { name: deposit.channelName } : {}),
       // A Discord thread is a chat of its own, opened under a channel.
       ...(deposit.parentId ? { thread: { parentChatId: deposit.parentId as ChatId } } : {}),

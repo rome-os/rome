@@ -9,8 +9,10 @@ import { AccountNotConnected } from "../errors.js";
 import type { Message } from "../message.js";
 import type { LiveMessagingClient } from "../types.js";
 import type { MessagingFeature, MessagingFeatures } from "./adapter.js";
+import { type AccountSpaces, accountSpaces } from "./spaces.js";
+import type { UnheardSpaces } from "./unheard-spaces.js";
 
-export interface Messaging {
+export interface Messaging extends AccountSpaces {
   /** Receives on every account, those connected later included. `hear` gets each
    *  message, the account it reached, and whether Rome listens where it was
    *  said. The app is told "received" once `hear` succeeds. Call it once, before
@@ -40,6 +42,9 @@ export type Hear = (
 export interface HeldAccounts {
   /** Null when no connection of Rome's reaches the account. */
   find(account: Account): HeldAccount | null;
+  /** Rome's own accounts, those that need a new sign-in included, and none that
+   *  belongs to a person. */
+  own(): HeldOwnAccount[];
   /** Gives each message of every account to `hear`, a chat's in order. */
   receive(hear: (message: Message, on: Account) => Effect.Effect<void, Error>): void;
 }
@@ -52,8 +57,15 @@ export interface HeldAccount {
   use<A>(call: (client: LiveMessagingClient) => Effect.Effect<A, Error>): Effect.Effect<A, Error>;
 }
 
+export interface HeldOwnAccount extends HeldAccount {
+  readonly account: Account;
+  /** What the account is shown as, or null when nothing says. */
+  readonly name: string | null;
+}
+
 /** Every method of each feature. */
 const METHODS: { readonly [F in MessagingFeature]: ReadonlyArray<keyof MessagingFeatures[F]> } = {
+  spaces: ["list"],
   reactions: ["add", "remove"],
   typing: ["show"],
   working: ["show"],
@@ -64,9 +76,10 @@ const METHODS: { readonly [F in MessagingFeature]: ReadonlyArray<keyof Messaging
   attachments: ["save"],
 };
 
-export function createMessaging(held: HeldAccounts): Messaging {
+export function createMessaging(held: HeldAccounts, unheard: UnheardSpaces): Messaging {
   return {
-    // Rome listens everywhere: nothing turns that off yet.
+    ...accountSpaces(held, unheard),
+    // Rome hears every space alike: Chats does not leave any out yet.
     start: (hear) => held.receive((message, on) => hear(message, on, true)),
     send: (from, chatId, message) =>
       Effect.suspend(

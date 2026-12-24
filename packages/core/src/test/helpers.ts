@@ -770,7 +770,7 @@ export async function buildTestDeps(
   const channelsService = createChannelsService({
     channels: () => channels,
     registry: connections,
-    messaging: connectionMessaging(connections, () => null),
+    messaging: messagingOver(connections),
     channelOf: kindChannelOf,
   });
 
@@ -993,7 +993,7 @@ import { createNodeClient, createNodeConfig } from "@rome-os/node-core/client";
 import { PersonalDataRepository } from "../personal-data/repository.js";
 import { PERSONAL_DATA_SOURCES } from "../personal-data/sources/index.js";
 import { portsOver, type HeldRegistry } from "./fake-connections.js";
-import { connectionMessaging } from "../connections/index.js";
+import { messagingOver } from "./fake-connections.js";
 export interface SpanHarness {
   exporter: InMemorySpanExporter;
   shutdown(): Promise<void>;
