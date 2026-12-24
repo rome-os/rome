@@ -41,7 +41,7 @@ export const searchEventCatalogInputSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Only with `match`, for events of a connected account, such as GitHub's: whose events. It counts for every result, so let `query` name that one service. May be left out while the service has one account.",
+      "Only with `match`, for events of a connected account, such as GitHub's: whose events. May be left out while the service has one account.",
     ),
 });
 

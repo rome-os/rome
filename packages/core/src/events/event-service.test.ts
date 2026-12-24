@@ -78,22 +78,27 @@ describe("EventService.search", () => {
     });
   });
 
-  it("with match and an account, asks about that account's events", async () => {
+  it("with match and an account, asks its service although another one does not know it", async () => {
     const ensure = rs.fn(async () => ({ ok: true as const, subscription: "active" }));
     const sources = new EventSources({
-      listSources: () => [{ appId: "rome", events: "mail", types: ["mail"], keys: [], ensure }],
+      listSources: () => [{ appId: "rome", events: "mail.*", types: ["a", "b"], keys: [], ensure }],
       isKnownEventType: () => true,
-      eventAccountFor: (_eventName, account) => (account ? { account } : {}),
+      eventAccountFor: (eventName, account) =>
+        eventName === "mail.a" ? { error: `No ${account}` } : account ? { account } : {},
     });
     const service = new EventService(testEvents().events, new EventCatalog(), {
       sources,
       run: rs.fn<RunEnsureAction>(),
     });
-    await service.publish({ name: "mail", source: "rome", payload: { id: "1" } });
-    await service.search("mail", 10, { match: { id: "1" }, account: "yu@acme.com" });
+    const { entries } = await service.search("mail", 10, {
+      match: { id: "1" },
+      account: "yu@acme.com",
+    });
+    expect(ensure).toHaveBeenCalledTimes(1);
     expect(ensure).toHaveBeenCalledWith(
-      expect.objectContaining({ account: "yu@acme.com", dryRun: true }),
+      expect.objectContaining({ eventName: "mail.b", account: "yu@acme.com", dryRun: true }),
     );
+    expect(entries.find(({ eventType }) => eventType === "mail.b")?.active).toBe(true);
   });
 
   it("stops probing after the first failure", async () => {
