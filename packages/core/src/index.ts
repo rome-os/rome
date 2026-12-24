@@ -2485,7 +2485,7 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
-  const collecting = { connections: connectionRegistry, held, following };
+  const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
   const serviceFollows = startServiceFollows(concierge, following, {
     sources: createWatchSources(() => newMail.sources()),

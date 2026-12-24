@@ -4,8 +4,6 @@
 
 import type { Following } from "./following.js";
 import { MAILBOXES } from "./new-mail.js";
-import type { HeldConnections } from "../connections/connection-layer/connections.js";
-import { sameAccount } from "../connections/connection-layer/following.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { mailKey } from "../connections/mail-search.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
@@ -20,8 +18,6 @@ const NOT_KEPT = ["spam", "deleted"];
 
 export interface MailCollectorDeps {
   connections: PullConnections;
-  /** The accounts those connections reach, named as an event names them. */
-  held: Pick<HeldConnections, "all">;
   /** When its `send` throws, the mail is delivered, read and handed on again. */
   following: Pick<Following, "followed" | "send">;
 }
@@ -31,7 +27,7 @@ export interface MailCollectorDeps {
  * nobody follows the mailbox. A failure throws, and the event is delivered again later.
  */
 export async function collectMail(
-  { connections, held, following }: MailCollectorDeps,
+  { connections, following }: MailCollectorDeps,
   event: Event,
 ): Promise<DeliveryAnswer> {
   const kind = MAILBOXES.find(({ topic }) => topic === event.topic)?.kind;
@@ -46,21 +42,15 @@ export async function collectMail(
     log.info("mail not collected", { kind, reason });
     return "rejected";
   };
-  const mailboxes = held.all().filter((each) => each.kind === kind);
+  const mailboxes = connections
+    .all()
+    .filter((each) => each.connectionKind === kind && each.state() !== null);
   // The mail waits, and a connection that is made or fixed asks for it again.
   if (mailboxes.length === 0) return "not_yet";
-  const named = event.data.account;
-  const isNamed = (its: { account: string }) =>
-    typeof named === "string" && sameAccount(its.account, named);
-  // An account is named by what its sign-in says, which a reconnect may change and two
-  // may share. So the mailbox's own address tells, the named one asked first.
-  const reached = [
-    ...mailboxes.filter(isNamed),
-    ...mailboxes.filter((its) => !isNamed(its)),
-  ].flatMap(({ connectionId }) => connections.all().find(({ id }) => id === connectionId) ?? []);
   // Its mailbox was disconnected since, which ended what Rome does with its mail.
-  const possible = reached.filter(({ createdAt }) => createdAt <= event.publishedAt);
+  const possible = mailboxes.filter(({ createdAt }) => createdAt <= event.publishedAt);
   if (possible.length === 0) return notCollected("of an earlier connection");
+  // The mailbox's own address tells which it is: an account's name may change.
   let connection, pull;
   let waits = false;
   const failures: unknown[] = [];
