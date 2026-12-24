@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,23 +18,34 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const run = (command: string) =>
-  spawnSync("bash", ["--norc", "-c", `. "${SCRIPT}"\n${command}`], {
+const shell = (command: string) =>
+  spawnSync("bash", ["--norc", "-c", `. "$1"\n${command}`, "bash", SCRIPT], {
     env: { PATH: `${dir}:/usr/bin:/bin`, ROME_GITHUB_TOKEN_FILE: join(dir, "token") },
     encoding: "utf8",
-  }).stdout;
+  });
+const run = (command: string) => shell(command).stdout;
+const connectMona = () => {
+  mkdirSync(join(dir, "tokens"));
+  writeFileSync(join(dir, "tokens", "mona"), "gho_mona\n");
+};
 
 it.each(["gh", "git"])("%s uses the default account, or the one GH_TOKEN names", (command) => {
-  writeFileSync(join(dir, "token-mona"), "gho_mona\n");
+  connectMona();
   expect(run(command)).toBe("gho_default");
   expect(run(`GH_TOKEN= ${command}`)).toBe("gho_default");
+  expect(run(`GH_TOKEN=gho_default ${command}`)).toBe("gho_default");
   expect(run(`GH_TOKEN=gho_mona ${command}`)).toBe("gho_mona");
 });
 
-it.each(["gh", "git"])("%s overwrites a GH_TOKEN that is no account of this Rome", (command) => {
+it.each(["gh", "git"])("%s overwrites a GH_TOKEN while Rome has one account", (command) => {
   expect(run(`GH_TOKEN=gho_own ${command}`)).toBe("gho_default");
-  writeFileSync(join(dir, "token-mona"), "gho_mona\n");
-  expect(run(`export GH_TOKEN=gho_own; ${command}`)).toBe("gho_default");
   rmSync(join(dir, "token"));
-  expect(run(`GH_TOKEN=gho_own ${command}`)).toBe("");
+  expect(run(`export GH_TOKEN=gho_own; ${command}`)).toBe("");
+});
+
+it.each(["gh", "git"])("%s does not run as the default account for an older token", (command) => {
+  connectMona();
+  const { status, stdout, stderr } = shell(`GH_TOKEN=gho_mona_before ${command}`);
+  expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
+  expect(stderr).toContain("unset GH_TOKEN");
 });

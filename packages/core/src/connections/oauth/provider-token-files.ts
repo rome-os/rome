@@ -1,5 +1,5 @@
 import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { CopiedAccount, ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import type { OAuthProvider } from "./oauth-providers.js";
@@ -114,34 +114,30 @@ export async function clearProviderTokenFile(provider: OAuthProvider): Promise<v
   await unlinkIfPresent(getProviderTokenFilePath(provider));
 }
 
-/** Where the token of a GitHub account that is not the default lies, or null for one
- *  whose login is not known. */
-function otherGithubTokenPath({ login }: ProfileRecord): string | null {
-  return typeof login === "string" && /^[\w-]+$/.test(login)
-    ? `${getProviderTokenFilePath("github")}-${login.toLowerCase()}`
-    : null;
+/** Holds the token of each GitHub account that is not the default, and nothing else. The
+ *  shell wrapper reads it too. */
+const otherGithubTokensDir = () => `${getProviderTokenFilePath("github")}s`;
+
+/** The file of one of them there, or null for an account whose login is not known. */
+function otherGithubTokenName({ login }: ProfileRecord): string | null {
+  return typeof login === "string" && /^[\w-]+$/.test(login) ? login.toLowerCase() : null;
 }
 
-/** Makes the token files beside GitHub's default one those of `accounts`, and removes any
- *  other. */
+/** Makes the token files of the accounts that are not the default those of `accounts`. */
 export async function syncOtherGithubTokenFiles(accounts: readonly CopiedAccount[]): Promise<void> {
   const files = new Map<string, string>();
   for (const { material, profile } of accounts) {
-    const path = otherGithubTokenPath(profile);
+    const name = otherGithubTokenName(profile);
     const contents = material && serializeProviderTokenFile("github", material);
-    if (path && contents) files.set(path, contents);
+    if (name && contents) files.set(name, contents);
   }
-  for (const [path, contents] of files) await writeFileAtomic(path, contents);
-
-  const main = getProviderTokenFilePath("github");
-  const names = await readdir(dirname(main)).catch((error: NodeJS.ErrnoException) => {
+  const dir = otherGithubTokensDir();
+  for (const [name, contents] of files) await writeFileAtomic(join(dir, name), contents);
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [];
     throw error;
   });
-  for (const name of names) {
-    const path = join(dirname(main), name);
-    if (name.startsWith(`${basename(main)}-`) && !files.has(path)) await unlinkIfPresent(path);
-  }
+  for (const name of names) if (!files.has(name)) await unlinkIfPresent(join(dir, name));
 }
 
 /** How an agent uses each of `accounts` with `gh` and `git`. One account needs no words, and
@@ -154,10 +150,10 @@ export function githubTokenUsage(
   return accounts.map(({ profile, works }, index) => {
     if (!works) return null;
     if (index === 0) return "`gh` and `git` use it by default";
-    const path = otherGithubTokenPath(profile);
+    const name = otherGithubTokenName(profile);
     return (
-      path &&
-      `run each \`gh\` and \`git\` as it by reading its token anew, for example: token=$(cat "${path}") && GH_TOKEN=$token gh pr list`
+      name &&
+      `run each \`gh\` and \`git\` as it by reading its token anew, for example: token=$(cat "${join(otherGithubTokensDir(), name)}") && GH_TOKEN=$token gh pr list`
     );
   });
 }

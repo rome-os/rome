@@ -93,16 +93,20 @@ describe("provider token files", () => {
     expect(existsSync(getProviderTokenFilePath(provider))).toBe(false);
   });
 
-  it("keeps one file for each other GitHub account, beside the default one", async () => {
+  it("keeps one file for each other GitHub account, and touches nothing beside them", async () => {
     await syncProviderTokenFile("github", { accessToken: "gho_first" });
+    writeFileSync(join(tempDir, "github-oauth-token-backup"), "mine");
     const mona = { material: { accessToken: "gho_mona" }, profile: { login: "Mona" } };
     const broken = { profile: { login: "hubot" } };
     await syncOtherGithubTokenFiles([mona, broken]);
-    expect(readdirSync(tempDir).sort()).toEqual(["github-oauth-token", "github-oauth-token-mona"]);
-    expect(readFileSync(join(tempDir, "github-oauth-token-mona"), "utf8")).toBe("gho_mona\n");
+    const others = join(tempDir, "github-oauth-tokens");
+    expect(readdirSync(others)).toEqual(["mona"]);
+    expect(readFileSync(join(others, "mona"), "utf8")).toBe("gho_mona\n");
 
     await syncOtherGithubTokenFiles([]);
-    expect(readdirSync(tempDir)).toEqual(["github-oauth-token"]);
+    expect(readdirSync(others)).toEqual([]);
+    expect(readFileSync(getProviderTokenFilePath("github"), "utf8")).toBe("gho_first\n");
+    expect(readFileSync(join(tempDir, "github-oauth-token-backup"), "utf8")).toBe("mine");
   });
 
   it("tells how to use each account once there are several", () => {
@@ -113,7 +117,7 @@ describe("provider token files", () => {
     expect(githubTokenUsage([first])).toEqual([null]);
     expect(githubTokenUsage([first, second])).toEqual([
       expect.stringContaining("default"),
-      expect.stringContaining(`token=$(cat "${join(tempDir, "github-oauth-token-mona")}") &&`),
+      expect.stringContaining(`token=$(cat "${join(tempDir, "github-oauth-tokens", "mona")}") &&`),
     ]);
     const broken = { ...second, works: false };
     expect(githubTokenUsage([first, broken])).toEqual([expect.any(String), null]);
