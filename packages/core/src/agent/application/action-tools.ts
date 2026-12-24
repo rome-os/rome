@@ -118,7 +118,7 @@ export function actionTools(
           account: {
             type: "string",
             description:
-              "Only for the action of a connected service or a device: the account to run it on, as the action's description lists it, or the device's id for a `device:` action. May be left out while a service has one account, never for a device. Never put it in json_args, which go to the service or device as they are.",
+              "Only for the action of a connected service or a device: the account to run it on, as the action's description lists it, or the device's id for a `device:` action. May be left out while a service has one account, never for a device. Never put it in json_args, which go to the service or device as they are, unless the action lists account among its own arguments.",
           },
         },
         required: ["action_name", "json_args"],
