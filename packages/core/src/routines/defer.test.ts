@@ -84,13 +84,20 @@ describe("runDefer", () => {
         deadlineMs: Date.UTC(2030, 0, 1),
         name: "CI",
         note: "Check the run and tell the guardian.",
-        event: { eventName: "provider:event:github.workflow_run", filter },
+        event: { eventName: "provider:event:github.workflow_run", account: "yu", filter },
       },
       { context: baseContext, createRoutine, prepareEventWait },
     );
 
     expect(calls).toEqual(["prepare", "create"]);
-    expect(prepareEventWait).toHaveBeenCalledWith("provider:event:github.workflow_run", filter);
+    expect(prepareEventWait).toHaveBeenCalledWith(
+      "provider:event:github.workflow_run",
+      filter,
+      "yu",
+    );
+    expect(createRoutine).toHaveBeenCalledWith(
+      expect.objectContaining({ trigger: expect.objectContaining({ account: "yu" }) }),
+    );
     expect(result).toEqual({
       ok: true,
       name: "CI",
@@ -120,7 +127,11 @@ describe("runDefer", () => {
         { context: baseContext, createRoutine, prepareEventWait },
       ),
     ).rejects.toThrow("GitHub refused the webhook on acme/widgets");
-    expect(prepareEventWait).toHaveBeenCalledWith("provider:event:github.workflow_run", []);
+    expect(prepareEventWait).toHaveBeenCalledWith(
+      "provider:event:github.workflow_run",
+      [],
+      undefined,
+    );
     expect(createRoutine).not.toHaveBeenCalled();
   });
 

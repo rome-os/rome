@@ -43,6 +43,7 @@ import type { WebhookInvocationsRepository } from "../apps/repositories/webhook-
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { ApprovalHandler } from "../apps/actions/approval-handler.js";
 import type { MainBackendTurnRunner } from "../app-host/backend-turn.js";
+import type { CreateRoutineDeps } from "../routines/create.js";
 import type { RoutineEngine } from "../routines/engine.js";
 import type { EventCatalog } from "../event-catalog.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
@@ -187,6 +188,7 @@ export interface ApiDeps {
    * has produced it. */
   backendTurnRunner: MainBackendTurnRunner;
   routineEngine: RoutineEngine;
+  eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
   /** Registry of event types producer apps can currently emit.
    * Read by routine creation to populate the event-bus trigger picker. */
   eventCatalog: EventCatalog;

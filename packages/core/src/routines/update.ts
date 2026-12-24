@@ -95,7 +95,12 @@ export async function changeRoutine(
   deps: Parameters<typeof updateRoutine>[0] &
     Pick<
       CreateRoutineDeps,
-      "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType" | "isTaskChat"
+      | "actionRegistry"
+      | "agentRunner"
+      | "resolveOneOffDate"
+      | "hasTriggerType"
+      | "eventAccountFor"
+      | "isTaskChat"
     >,
   id: string,
   request: RoutineChangeRequest,

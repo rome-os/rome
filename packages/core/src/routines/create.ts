@@ -21,7 +21,13 @@ const log = createLogger("create-routine");
 
 export type CreateRoutineResult =
   | { status: "ok"; data: { routineId: string } }
-  | { status: "error"; error: string; existingId?: string };
+  | {
+      status: "error";
+      error: string;
+      existingId?: string;
+      /** The accounts to choose from, when the trigger must name one. */
+      eventAccounts?: readonly string[];
+    };
 
 /** Who asks for the routine. Absent, it is read from the running action: the
  * app that called it, or the agent whose turn it is. A person's request names
@@ -69,6 +75,14 @@ const eventBusTriggerSchema = z.object({
     .string()
     .min(1)
     .describe("Watchable event type (find it with system:search_event_catalog)"),
+  account: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Only for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account",
+    ),
   sourcePattern: z.string().optional(),
   filter: z
     .array(z.object({ field: z.string().min(1), equals: z.string() }))
@@ -140,6 +154,12 @@ export interface CreateRoutineDeps {
   /** Answers whether an agent may call an action, with the same resolution as
    * the agent tool gate. Without it, agents cannot schedule explicit actions. */
   agentRunner?: { hasAction?(agentName: string, actionName: string): boolean | Promise<boolean> };
+  /** The account an event trigger means, spelled as its events name it, or why it means
+   * none (connections/connection-layer/event-account.ts). Absent, any name is kept. */
+  eventAccountFor?: (
+    eventName: string,
+    account?: string,
+  ) => { account?: string; error?: string; accounts?: readonly string[] };
   /** Whether this server fires triggers of a type. Absent, every type the
    * schema allows is taken. */
   hasTriggerType?: (type: string) => boolean;
@@ -481,7 +501,10 @@ export async function createRoutine(
   }
 
   const checkedTrigger = await checkRoutineTrigger(deps, input.trigger);
-  if (!checkedTrigger.ok) return { status: "error", error: checkedTrigger.error };
+  if (!checkedTrigger.ok) {
+    const { error, eventAccounts } = checkedTrigger;
+    return { status: "error", error, ...(eventAccounts ? { eventAccounts } : {}) };
+  }
   const trigger = checkedTrigger.value;
   const callerAppId = creator.kind === "action" ? creator.callerAppId : undefined;
 
@@ -618,9 +641,11 @@ export function checkRoutineName(rawName: string): Checked<string> {
 /** Whether a trigger can fire as asked, by the rules a new routine meets.
  * Answers the trigger to store, with "once at the next localTime" dated. */
 export async function checkRoutineTrigger(
-  deps: Pick<CreateRoutineDeps, "resolveOneOffDate" | "hasTriggerType">,
+  deps: Pick<CreateRoutineDeps, "resolveOneOffDate" | "hasTriggerType" | "eventAccountFor">,
   rawTrigger: CreateRoutineInput["trigger"],
-): Promise<Checked<Trigger>> {
+): Promise<
+  { ok: true; value: Trigger } | { ok: false; error: string; eventAccounts?: readonly string[] }
+> {
   if (deps.hasTriggerType && !deps.hasTriggerType(rawTrigger.type)) {
     return {
       ok: false,
@@ -630,6 +655,16 @@ export async function checkRoutineTrigger(
   const canonical = canonicalizeTrigger(rawTrigger);
   const triggerError = validateTrigger(canonical);
   if (triggerError) return { ok: false, error: triggerError };
+  if (canonical.type === "event-bus" && deps.eventAccountFor) {
+    const { account, error, accounts } = deps.eventAccountFor(
+      canonical.eventName,
+      canonical.account,
+    );
+    if (error !== undefined) {
+      return { ok: false, error, ...(accounts ? { eventAccounts: accounts } : {}) };
+    }
+    return { ok: true, value: { ...canonical, ...(account === undefined ? {} : { account }) } };
+  }
   return { ok: true, value: await deps.resolveOneOffDate(canonical) };
 }
 

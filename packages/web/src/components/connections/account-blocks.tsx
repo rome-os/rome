@@ -1,14 +1,13 @@
-import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Bot } from "lucide-react";
 import { agentLabel } from "@rome/api-types/account-agents";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
 import type { ListedSpace } from "@rome/api-types/spaces";
-import { ChatRulesSection } from "@/components/connections/chat-rules-section";
+import { DefaultRules } from "@/components/connections/chat-rules-section";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { SettingText, wordedSetting } from "@/components/connections/setting-text";
-import { SpaceBlock } from "@/components/connections/spaces";
+import { OpeningRow, SpaceBlock } from "@/components/connections/spaces";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { useTeamSlack } from "@/components/team-slack";
 import { Button } from "@/components/ui/button";
@@ -30,8 +29,8 @@ import {
 /**
  * What stands inside one account, as rows of its card. Every service has the
  * same blocks in the same order, each shown only where the account has it: the
- * step still to do, what Rome reaches, where it chats, and what to check at the
- * service. Which blocks an account has: `accountParts`.
+ * step still to do, what Rome reaches, where it chats and by which rules, and what
+ * to check at the service. Which blocks an account has: `accountParts`.
  */
 export function AccountBlocks({
   kind,
@@ -39,6 +38,7 @@ export function AccountBlocks({
   connection,
   connections,
   onOpenSpace,
+  onOpenChatRules,
   query,
   onQuery,
   onRefresh,
@@ -50,6 +50,7 @@ export function AccountBlocks({
   /** Those of the kind. */
   connections: readonly ApiConnection[];
   onOpenSpace: (space: ListedSpace) => void;
+  onOpenChatRules: () => void;
   query: string;
   onQuery: (query: string) => void;
   onRefresh: () => void;
@@ -82,6 +83,7 @@ export function AccountBlocks({
       )}
       {parts.workspace && <WorkspaceRow accountId={connection?.account?.id ?? null} />}
       {parts.agent && <AgentRow agent={parts.agent} />}
+      {parts.chatRules && <ChatRulesRow connection={connection} onOpen={onOpenChatRules} />}
       {parts.toCheck.length > 0 && <ToCheckRow settings={parts.toCheck} service={kind.name} />}
       {parts.chatLink && <ChatLinkRow link={parts.chatLink} />}
     </>
@@ -271,16 +273,21 @@ function ChatLinkRow({ link }: { link: ChatLink }) {
   );
 }
 
-/** One account's chat rules, under a heading of their own. */
-export function AccountChatRules({ connectionId }: { connectionId: string }) {
+/** Opens the account's chat rules, and says what its chats run on. */
+function ChatRulesRow({
+  connection,
+  onOpen,
+}: {
+  connection: ApiConnection | undefined;
+  onOpen: () => void;
+}) {
   const { t } = useTranslation("settings");
-  const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className="space-y-3 pt-3">
-      <h3 id={headingId} className="text-ui font-medium text-foreground">
-        {t("channels.conversationSettings.chatRules.title")}
-      </h3>
-      <ChatRulesSection connectionId={connectionId} />
-    </section>
+    <OpeningRow onOpen={onOpen}>
+      <span className="block">{t("channels.conversationSettings.chatRules.title")}</span>
+      <span className="block text-aux text-muted-foreground wrap-anywhere">
+        <DefaultRules connection={connection} />
+      </span>
+    </OpeningRow>
   );
 }

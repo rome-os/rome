@@ -312,6 +312,7 @@ import {
 import { ConnectionActions } from "./connections/connection-actions.js";
 import { RomeAddedServices } from "./connections/added-services.js";
 import { RomeConnections } from "./connections/connection-layer/connections.js";
+import { eventAccountFor } from "./connections/connection-layer/event-account.js";
 import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
@@ -1288,6 +1289,8 @@ async function main() {
       publish: (event) => eventService.publishNow(event),
     },
   });
+  const accountOfEvents = (eventName: string, account?: string) =>
+    eventAccountFor(connections, eventName, account);
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
   // Whether a turn reaches the devices: the team's, as on the Devices page.
@@ -1503,6 +1506,7 @@ async function main() {
         ),
     ],
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
+    eventAccountFor: accountOfEvents,
   });
   const mailSubscriptions = new MailSubscriptions(events);
   const eventService = new EventService(events, eventCatalog, {
@@ -1910,6 +1914,7 @@ async function main() {
           deviceActions.connectedServiceOf(name, thread),
         webchatRepo,
         eventSources,
+        eventAccountFor: accountOfEvents,
         sessionTools: (context) => buildConciergeTools(concierge, context),
         commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
@@ -2349,6 +2354,7 @@ async function main() {
       resolveOneOffDate: (trigger: Trigger) =>
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
+      eventAccountFor: accountOfEvents,
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     devices: deviceToolDeps,
@@ -2558,6 +2564,7 @@ async function main() {
     resolveOneOffDate: (trigger: Trigger) =>
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
+    eventAccountFor: accountOfEvents,
     isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
@@ -3610,6 +3617,7 @@ async function main() {
       approvalHandler,
       backendTurnRunner,
       routineEngine,
+      eventAccountFor: accountOfEvents,
       eventCatalog,
       routinesRepo,
       routineRunsRepo,

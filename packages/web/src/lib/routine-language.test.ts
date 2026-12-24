@@ -90,6 +90,9 @@ describe("describeEvent", () => {
     expect(
       describeEvent({ type: "event-bus", eventName: "provider:event:github.pull_request" }),
     ).toBe("the github pull request event happens");
+    expect(
+      describeEvent({ type: "event-bus", eventName: "gmail.new_message", account: "yu@acme.com" }),
+    ).toBe("the gmail new message event happens in yu@acme.com");
   });
 });
 

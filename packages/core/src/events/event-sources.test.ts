@@ -73,6 +73,32 @@ describe("EventSources", () => {
   });
 
   describe("prepareWait", () => {
+    it("hands its account to the source, and subscribes to nothing without one it needs", async () => {
+      const waits: unknown[] = [];
+      const mail: DeclaredEventSource = {
+        appId: "connector",
+        events: "mail",
+        keys: [],
+        types: [],
+        ensure: async (wait) => {
+          waits.push(wait);
+          return { ok: true, subscription: "created" };
+        },
+      };
+      const two = new EventSources({
+        listSources: () => [mail],
+        isKnownEventType: () => false,
+        eventAccountFor: (_event, account) => (account ? { account } : { error: "Which one?" }),
+      });
+      const run = rs.fn<RunEnsureAction>();
+      expect(await two.prepareWait("mail", [], run)).toEqual({ ok: false, error: "Which one?" });
+      expect(waits).toEqual([]);
+      expect(await two.prepareWait("mail", [], run, "yu@acme.com")).toMatchObject({ ok: true });
+      expect(waits).toEqual([
+        { eventName: "mail", filter: [], account: "yu@acme.com", dryRun: false },
+      ]);
+    });
+
     it("calls the ensure action and returns its subscription", async () => {
       const run = rs.fn<RunEnsureAction>(async () => ({
         status: "ok",

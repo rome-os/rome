@@ -38,6 +38,14 @@ const eventBusTriggerSchema = z.object({
     .string()
     .min(1)
     .describe("Watchable event type (find it with system:search_event_catalog)"),
+  account: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Only for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account",
+    ),
   sourcePattern: z.string().optional(),
   filter: z
     .array(z.object({ field: z.string().min(1), equals: z.string() }))

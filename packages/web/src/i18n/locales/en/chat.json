@@ -852,6 +852,7 @@
     "sendMessage": "Send a message",
     "action": "Action",
     "account": "Account",
+    "eventAccount": "Watches",
     "device": "Device"
   },
   "voiceConversation": {
