@@ -393,7 +393,32 @@ export function TeamSection() {
         <TeamCard title={t("team.invite.pendingTitle")} count={null}>
           <ul aria-hidden className="divide-y divide-border">
             {Array.from({ length: skeletonInvites }, (_, index) => (
-              <TeamRowSkeleton key={index} mine={false} panels={0} />
+              <TeamRowSkeleton
+                key={index}
+                mine={false}
+                panels={0}
+                detail={
+                  <TextSkeleton>
+                    {t("team.invite.sentMeta", {
+                      when: expiresIn(new Date(Date.now() + 6.5 * 86_400_000).toISOString()),
+                    })}
+                  </TextSkeleton>
+                }
+                end={
+                  <>
+                    <Button type="button" variant="outline" size="sm" disabled>
+                      <Link2 data-icon="inline-start" aria-hidden />
+                      {t("team.invite.copyAction")}
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" disabled>
+                      {t("team.invite.resendAction")}
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" disabled>
+                      {t("team.invite.revokeAction")}
+                    </Button>
+                  </>
+                }
+              />
             ))}
           </ul>
         </TeamCard>

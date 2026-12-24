@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { Measure, Section } from "@rome-os/ui/page";
 import {
+  type CSSProperties,
   Fragment,
   Suspense,
   useEffect,
@@ -88,6 +89,7 @@ import {
   type AnthropicCompatibleProviderSummary,
 } from "@rome/api-types/anthropic-compatible-providers";
 import type { RomeCreditsView } from "@rome/api-types/rome-credits";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
 
 const TerminalModal = lazy(() => import("@/components/terminal-modal"));
 const ChatGPTLoginModal = lazy(() =>
@@ -659,7 +661,16 @@ const USAGE_CREDITS_LINE = 2;
 const QUOTA_NOTE = 8;
 
 /** An account card while the accounts are read, at the height of the `CARD_*` shape. */
-function AiToolCardSkeleton({ shape, provider }: { shape: number; provider: string }) {
+function AiToolCardSkeleton({
+  shape,
+  provider,
+  usage,
+}: {
+  shape: number;
+  provider: string;
+  /** The height the usage tiles last had here, whose reset times can wrap. */
+  usage: CSSProperties | undefined;
+}) {
   const { t } = useTranslation("settings");
   const card = shape % QUOTA_NOTE;
   const connected = card !== CARD_SIGNED_OUT;
@@ -702,7 +713,7 @@ function AiToolCardSkeleton({ shape, provider }: { shape: number; provider: stri
               <InlineSkeleton className="h-3.5 w-40 max-w-full" />
             </p>
           ) : null}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" style={usage}>
             <UsageWindowTile
               label={t("aiTools.usage.fiveHour")}
               window={undefined}
@@ -1325,6 +1336,11 @@ export function AiToolsPanel({
     useRememberedCount(`${shapesKey}.second`, cardShapes?.[1], CARD_SIGNED_OUT),
   ];
 
+  const usageHeights = [
+    useRememberedHeight(`${shapesKey}.usage`, "first"),
+    useRememberedHeight(`${shapesKey}.usage`, "second"),
+  ];
+
   const creditsPending =
     showRomeCredits &&
     (cardsPending || (fetchesRomeCredits && noAccountLoggedIn && awaitsFirstRead(creditsQuery)));
@@ -1380,11 +1396,12 @@ export function AiToolsPanel({
                 <AiToolCardSkeleton
                   key={provider.id}
                   shape={placeholderShapes[index] ?? CARD_SIGNED_OUT}
+                  usage={usageHeights[index]?.placeholder}
                   provider={t(`aiTools.providers.${provider.i18nKey}.name` as const)}
                 />
               ))
             : null}
-          {(cardsPending ? [] : orderedProviders).map((provider) => {
+          {(cardsPending ? [] : orderedProviders).map((provider, index) => {
             const status = toolStatus[provider.statusKey];
             const isLoggedIn = status?.loggedIn === true;
             // Revoked credentials read as a distinct "needs re-login" badge (and
@@ -1641,7 +1658,10 @@ export function AiToolsPanel({
                     {provider.statusKey === "codex" && status.authMode === "chatgpt" && (
                       <ChatgptCreditsUsage usage={status.usage} />
                     )}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div
+                      ref={usageHeights[index]?.measure}
+                      className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                    >
                       <UsageWindowTile
                         label={t("aiTools.usage.fiveHour")}
                         window={status.usage?.error ? undefined : status.usage?.fiveHour}

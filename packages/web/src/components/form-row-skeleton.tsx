@@ -10,9 +10,12 @@ import { InlineSkeleton, TextSkeleton } from "@/components/inline-skeleton";
 
 /** One settings row while its content loads, at a loaded row's height. */
 export function FormRowSkeleton({
+  label,
   description = false,
   control = <Skeleton className="h-[var(--control-h-sm)] w-16" />,
 }: {
+  /** The label expected there, which wraps as it will. */
+  label?: string;
   /** Draws the line under the label, or the words expected there, which wrap as they will. */
   description?: boolean | string;
   control?: ReactNode;
@@ -22,7 +25,7 @@ export function FormRowSkeleton({
       <FormRowHeading>
         {/* A line of text, so it is as tall as the label on touch too. */}
         <div className="text-ui">
-          <InlineSkeleton className="h-4 w-28" />
+          {label ? <TextSkeleton>{label}</TextSkeleton> : <InlineSkeleton className="h-4 w-28" />}
         </div>
         {typeof description === "string" ? (
           <FormRowDescription>

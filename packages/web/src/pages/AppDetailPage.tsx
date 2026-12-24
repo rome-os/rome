@@ -38,6 +38,7 @@ import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { canChatWithApp, useAppLifecycle } from "@/hooks/use-app-lifecycle";
 import { useRememberedHeight } from "@/hooks/use-remembered-height";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 
 type CapabilityKey = keyof AppArtifactDetails;
 
@@ -127,6 +128,7 @@ export default function AppDetailPage() {
   const manageHeadingId = useId();
   const headerHeight = useRememberedHeight("app.header", appId);
   const manageHeight = useRememberedHeight("app.manage", appId);
+  const inventoryHeight = useRememberedHeight("app.inventory", appId);
   // Reuse the cached list rather than a per-app endpoint — a deep link just
   // triggers the list fetch, which already carries capabilityDetails. The
   // list-only hook keeps this page from firing the expensive updates probe
@@ -489,13 +491,18 @@ export default function AppDetailPage() {
                     <FormRowSkeleton key={row} description />
                   ))}
                 </div>
-                <div className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1">
+                {/* Unnamed: the kinds the app declares come first, which is not known yet. */}
+                <div
+                  className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1"
+                  style={inventoryHeight.placeholder}
+                >
                   {CAPABILITY_KEYS.map((key) => (
-                    <Panel
+                    <div
                       key={key}
-                      title={t(`capabilities.${key}`)}
-                      aside={<Skeleton className="h-5 w-6 rounded-full" />}
-                    />
+                      className="flex min-h-12 shrink-0 items-center rounded-12 border border-border bg-surface px-3 py-2"
+                    >
+                      <InlineSkeleton className="h-4 w-24" />
+                    </div>
                   ))}
                 </div>
               </div>
@@ -589,7 +596,10 @@ export default function AppDetailPage() {
             <div ref={manageHeight.measure} className="min-w-0 @4xl:col-start-2 @4xl:row-start-1">
               {renderManageSection(app)}
             </div>
-            <div className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1">
+            <div
+              ref={inventoryHeight.measure}
+              className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1"
+            >
               {capabilityOrder.map((key) => renderCapability(app, key))}
               {readme ? (
                 <Panel title={t("detail.readme")}>

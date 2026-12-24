@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 /**
  * Pages whose loading placeholders stand in for the content at its own size, each
@@ -84,18 +84,20 @@ async function slowAnswers(page: Page): Promise<void> {
   });
 }
 
+/** Loaded words on the page under test. A placeholder can hold the same ones, so it does not count. */
+function content(page: Page, words: string): Locator {
+  return page
+    .locator("[role=dialog] [data-slot=page], main")
+    .getByText(words)
+    .and(page.locator(":not([data-slot=skeleton])"))
+    .first();
+}
+
 /** Opens a page over slow answers and waits for it to settle. Gives its shift score. */
 async function openSlowly(page: Page, route: string, loaded: string): Promise<number> {
   await slowAnswers(page);
   await page.goto(route);
-  // A placeholder can hold the same words, so it does not count.
-  await expect(
-    page
-      .locator("[role=dialog] [data-slot=page], main")
-      .getByText(loaded)
-      .and(page.locator(":not([data-slot=skeleton])"))
-      .first(),
-  ).toBeVisible({ timeout: 45_000 });
+  await expect(content(page, loaded)).toBeVisible({ timeout: 45_000 });
   // Quiet for a second after the first answers: a read can start another.
   let quietSince = Date.now();
   await expect
@@ -119,7 +121,7 @@ async function openSlowly(page: Page, route: string, loaded: string): Promise<nu
  * scores as a shift, each with headings that must stay where they first show.
  */
 const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
-  { route: "/app-details/fitness-tracker", loaded: "v0.", headings: ["Manage", "Agents"] },
+  { route: "/app-details/fitness-tracker", loaded: "v0.", headings: ["Manage"] },
   {
     route: "/routines/routine-brief",
     loaded: "daily_summary",
@@ -141,6 +143,8 @@ const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
 for (const { name, ...use } of [
   // Touch makes controls and text larger, so a phone is more than a narrow window.
   { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+  // Where the most text wraps.
+  { name: "small phone", viewport: { width: 320, height: 800 }, hasTouch: true, isMobile: true },
   { name: "desktop", viewport: { width: 1280, height: 900 } },
 ]) {
   test.describe(name, () => {
@@ -176,9 +180,9 @@ for (const { name, ...use } of [
         await slowAnswers(page);
         await page.goto(route);
         await page.getByRole("heading", { name: headings[0], includeHidden: true }).waitFor();
-        await expect(page.getByText(loaded).first()).toBeHidden();
+        await expect(content(page, loaded)).toBeHidden();
         const before = await tops();
-        await expect(page.getByText(loaded).first()).toBeVisible({ timeout: 45_000 });
+        await expect(content(page, loaded)).toBeVisible({ timeout: 45_000 });
         await page.waitForTimeout(3_000);
         for (const [index, top] of (await tops()).entries()) {
           expect(Math.abs(top - before[index]!), headings[index]).toBeLessThanOrEqual(2);

@@ -1022,7 +1022,7 @@ function SettingsToggleRow({
             {t("page.retry")}
           </Button>
         ) : checked === null ? (
-          <Skeleton className="h-4.5 w-8 rounded-full" />
+          <Skeleton className="h-4.5 w-[var(--switch-width-md)] rounded-full" />
         ) : (
           <Switch
             id={id}

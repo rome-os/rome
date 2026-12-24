@@ -68,6 +68,8 @@ const NEEDS_RECONNECT: ReadonlySet<AuthStatus> = new Set(["revoked", "unknown", 
 /** One row with the overall health, for a `FormRows` group. The checks open in
  *  a side sheet, along with `details`, which mounts only while the sheet is
  *  open. */
+const RESULTS: DiagnosisResponse["status"][] = ["ok", "degraded"];
+
 export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(false);
@@ -100,11 +102,13 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
       }),
   });
   const d = query.data ?? null;
-  // A problem takes a longer line and a wider badge than a pass, so a browser
-  // that last saw one holds their place.
-  const holdsProblem =
-    useRememberedCount("system.degraded", d ? Number(d.status !== "ok") : undefined, 0) > 0 &&
-    query.isLoading;
+  // The last result's words hold the place of this one's, so the row wraps the same.
+  const lastResult = useRememberedCount(
+    "system.diagnosis",
+    d ? RESULTS.indexOf(d.status) : undefined,
+    -1,
+  );
+  const expected = query.isLoading ? RESULTS[lastResult] : undefined;
 
   return (
     <>
@@ -112,10 +116,10 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
         <FormRowHeading>
           <FormRowLabel>{t("advanced.diagnosis.title")}</FormRowLabel>
           <FormRowDescription>
-            {holdsProblem ? (
+            {expected ? (
               <>
                 <span className="sr-only">{t("advanced.diagnosis.loading")}</span>
-                <TextSkeleton>{t("advanced.diagnosis.summary.degraded")}</TextSkeleton>
+                <TextSkeleton>{t(`advanced.diagnosis.summary.${expected}`)}</TextSkeleton>
               </>
             ) : query.isLoading ? (
               t("advanced.diagnosis.loading")
@@ -127,9 +131,9 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
           </FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
-          {holdsProblem && (
+          {expected && (
             <Badge variant="muted">
-              <TextSkeleton>{t("advanced.diagnosis.status.degraded")}</TextSkeleton>
+              <TextSkeleton>{t(`advanced.diagnosis.status.${expected}`)}</TextSkeleton>
             </Badge>
           )}
           {d && (
