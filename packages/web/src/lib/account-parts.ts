@@ -6,6 +6,7 @@ import { canonicalAgent, MAIN_AGENT_ID, type AccountLink } from "@rome/api-types
 import type { ChatLink } from "@rome/api-types/connection-kinds";
 import { startPath } from "@rome/api-types/connection-kind-entries";
 import type { Account, ApiConnection, Kind, Setting } from "@/lib/connections-api";
+import { hasSpaces } from "@/lib/spaces";
 
 /** The part of an account Rome reaches, where the person can limit it. */
 export interface Reach {
@@ -30,9 +31,10 @@ export interface AccountParts {
   /** What the person still has to do at the service. */
   toDo: Setting[];
   reach: Reach | null;
-  /** The communities whose people can be let in: Discord's servers, or the one
-   *  Slack workspace the account is. */
-  communities: "servers" | "workspace" | null;
+  /** Whether the account is one people write to, which Rome listens in or not. */
+  chats: boolean;
+  /** Whether it is a Slack workspace, whose people can be let in together. */
+  workspace: boolean;
   /** Who answers in the account, when it is not Rome's main agent. */
   agent: { id: string | null; link: AccountLink } | null;
   chatRules: boolean;
@@ -51,13 +53,9 @@ export function accountParts(
   return {
     toDo: status.state === "needs-setup" ? status.settings : [],
     reach: broken ? null : reachOf(kind, account, connection),
-    communities: broken
-      ? null
-      : kind.kind === "discord_app"
-        ? "servers"
-        : kind.kind === "slack_app"
-          ? "workspace"
-          : null,
+    // An account no agent answers in says so instead.
+    chats: hasSpaces(connection) && connection?.agent !== null,
+    workspace: !broken && kind.kind === "slack_app",
     agent: unusualAgent(connection),
     chatRules: (connection?.chatRules?.length ?? 0) > 0,
     // While something has to be done at the service, only that is asked for.
