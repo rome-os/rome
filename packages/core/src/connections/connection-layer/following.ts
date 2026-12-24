@@ -319,13 +319,8 @@ export class Following {
     });
   }
 
-  #wantedOf({ service, account }: HeldConnection): EventSource[] {
-    const wanted: EventSource[] = [];
-    for (const { event, args, ...by } of this.deps.store.subscriptionsTo(service)) {
-      if (sameAccount(by.account, account) && !wanted.some(isSource({ event, args })))
-        wanted.push({ event, args });
-    }
-    return wanted;
+  #wantedOf(connection: HeldConnection): EventSource[] {
+    return wantedOf(this.deps.store, connection);
   }
 
   #save({ connectionId, service, account }: HeldConnection, { events, syncState }: Progress) {
@@ -400,6 +395,19 @@ export class Following {
       Effect.asVoid,
     );
   }
+}
+
+/** What is subscribed to of `connection` now, each source once. */
+export function wantedOf(
+  store: Pick<EventStore, "subscriptionsTo">,
+  { service, account }: Pick<HeldConnection, "service" | "account">,
+): EventSource[] {
+  const wanted: EventSource[] = [];
+  for (const { event, args, ...by } of store.subscriptionsTo(service)) {
+    if (sameAccount(by.account, account) && !wanted.some(isSource({ event, args })))
+      wanted.push({ event, args });
+  }
+  return wanted;
 }
 
 const isSource = (one: EventSource) => (other: EventSource) => isDeepStrictEqual(one, other);

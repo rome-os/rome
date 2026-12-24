@@ -5,7 +5,7 @@
 // one secret for each Rome, and a follow for a day. Contract: rome-cloud
 // docs/github-gateway.md.
 
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { cloudBearer } from "../../instance/instance-identity.js";
 import { CredentialRejected } from "../errors.js";
 import { GithubRefused } from "../github/webhooks.js";
@@ -27,6 +27,27 @@ export interface GithubGateway {
   follow(repo: string, to: CloudEndpoint): Asked<number | undefined>;
   /** Ending what is not followed is a success. */
   stop(repo: string): Asked;
+}
+
+/**
+ * The gateway keeps one follow of a repository for this Rome, however many of its connections
+ * want it. Returns what gives each connection a gateway of its own, whose `stop` leaves the
+ * follow while the repository `isWantedBeside` this one. It asks one thing at a time about a
+ * repository, so that no stop overtakes the follow of another connection.
+ */
+export function sharedFollows() {
+  const turns = new Map<string, Semaphore.Semaphore>();
+  const turnOf = (repo: string) => {
+    const key = repo.toLowerCase();
+    const turn = turns.get(key) ?? Semaphore.makeUnsafe(1);
+    turns.set(key, turn);
+    return turn.withPermits(1);
+  };
+  return (gateway: GithubGateway, isWantedBeside: (repo: string) => boolean): GithubGateway => ({
+    follow: (repo, to) => turnOf(repo)(gateway.follow(repo, to)),
+    stop: (repo) =>
+      turnOf(repo)(Effect.suspend(() => (isWantedBeside(repo) ? Effect.void : gateway.stop(repo)))),
+  });
 }
 
 export function githubGateway(gatewayUrl: string, userToken: string): GithubGateway {

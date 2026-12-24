@@ -98,6 +98,8 @@ export interface PostedEventsDeps {
   /** Whether a `syncState` is stored for the connection. With none, its service was asked for
    *  nothing, so no request is for it. */
   hasSyncState(connectionId: string): boolean;
+  /** See {@link PostedEvents.wantedBeside}. */
+  wantedBeside(kind: string, connectionId: string): readonly EventSource[];
   /** See {@link CloudEndpoint}. */
   cloudSecret(): string;
 }
@@ -140,6 +142,12 @@ export class PostedEvents {
    *  that need a new sign-in. */
   connectionsTo(service: string): readonly string[] {
     return this.deps.connectionsTo(service);
+  }
+
+  /** What is wanted now of the other connections of `kind`, for what they share at the
+   *  service. */
+  wantedBeside(kind: string, connectionId: string): readonly EventSource[] {
+    return this.deps.wantedBeside(kind, connectionId);
   }
 
   /** Takes the requests below `service`'s name in the relay mailbox. Every connection of the

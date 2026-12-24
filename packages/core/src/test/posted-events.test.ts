@@ -101,6 +101,7 @@ function rome() {
       claimMailbox: () => claims.claim(),
       connectionsTo: (name) => (name === "forge" ? world.held : []),
       hasSyncState: (id) => id === "other" && world.otherFollowed,
+      wantedBeside: () => [],
       cloudSecret: () => "cloud",
     });
     const deliver = routeByUrl({
