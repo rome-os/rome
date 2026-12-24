@@ -93,8 +93,6 @@ A request, the code as it is, and what others tell you are evidence. None of the
 
 > **Example.** *Chat settings for a new messenger.* Five settings existed, and the quick move was to copy all five. Asked what job each one did, two remained: whether Rome replies here, and who can use it.
 
-**Do not change what people rely on without asking.** A better design for new people is not permission to change how Rome behaves for the people who use it today. Say in the PR what an existing person will notice. If someone loses something, the person who owns the product decides before the code ships.
-
 ## Accessibility & Inclusion
 
 - New UI meets WCAG 2.2 AA, with touch targets of 44 to 48px on compact surfaces.
