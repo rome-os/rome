@@ -17,6 +17,7 @@ export interface OAuthKind {
    *  saved. */
   complete?(record: ProfileRecord, accessToken: string): Effect.Effect<ProfileRecord, Error>;
   accountText?: ConnectionDescriptor["accountText"];
+  severalAccounts?: ConnectionDescriptor["severalAccounts"];
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
