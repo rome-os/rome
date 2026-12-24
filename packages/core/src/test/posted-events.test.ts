@@ -148,6 +148,23 @@ function rome() {
       await stop();
       process = boot();
     },
+    /** Has a second connection follow, for which only `p2` is. Answers how to stop it. */
+    async followBeside() {
+      world.held = [ID, "other"];
+      const read = ({ body }: { body: Uint8Array | null }, known: Known<object>) =>
+        JSON.parse(Buffer.from(body ?? []).toString()).id === "p2"
+          ? { ...known, events: [] }
+          : null;
+      const fiber = Effect.runFork(
+        process.posted.follow("forge", "other", {
+          read,
+          sync: () =>
+            Effect.succeed({ data: {}, syncBy: Date.now() + HOUR, events: [], refused: [] }),
+        })({ wanted: [push("a/b")], syncState: null, save: () => Effect.void }),
+      );
+      await settle();
+      return () => Effect.runPromise(Fiber.interrupt(fiber));
+    },
     /** The status the relay gets: 200 taken, 400 rejected, 503 not yet. */
     async post(body: object, { url = forge.hook?.url, secret = forge.hook?.secret } = {}) {
       const text = JSON.stringify(body);
@@ -203,6 +220,24 @@ it("has a request sent again for two minutes at most while its connection is awa
   expect(await post({ id: "p1" })).toBe(400);
   await reboot();
   expect(await post({ id: "p1" })).toBe(503);
+});
+
+it("has a request sent again that is also for a connection that is away, and no other", async () => {
+  const { follow, followBeside, reboot, post } = rome();
+  await follow(push("a/b"));
+  const stopOther = await followBeside();
+  expect(await post({ id: "p2" })).toBe(200);
+  await stopOther();
+  expect(await post({ id: "p1" })).toBe(200);
+  expect(await post({ id: "p2" })).toBe(503);
+  await followBeside();
+  expect(await post({ id: "p2" })).toBe(200);
+  // After a boot, nothing says yet what the other one follows.
+  await reboot();
+  await follow(push("a/b"));
+  expect(await post({ id: "p1" })).toBe(503);
+  await pass(2 * 60_000);
+  expect(await post({ id: "p1" })).toBe(200);
 });
 
 it("has a request sent again while nothing follows", async () => {

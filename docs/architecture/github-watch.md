@@ -31,7 +31,7 @@ Both are the one service `github` of `Connections`. A consumer names an event an
 Each delivery is signed in `x-hub-signature-256` over the exact body. GitHub signs a webhook's with the secret of the connection that made it, and the gateway signs the GitHub App's with [this Rome's one secret for Rome Cloud](#where-github-posts). Every GitHub connection is shown each delivery and says from its content whether it is its own:
 
 - **From a webhook:** it is signed with the connection's own secret.
-- **From the GitHub App:** the connection follows its repository, by GitHub's id or by name. Several connections may follow one repository, and each takes the delivery.
+- **From the GitHub App:** the connection follows its repository through the app, by GitHub's id or by name. Several connections may follow one repository, and each takes the delivery.
 
 `Connections` publishes the body as GitHub sent it, with the connected account added.
 
@@ -44,7 +44,7 @@ Each delivery is signed in `x-hub-signature-256` over the exact body. GitHub sig
 
 The relay is told `taken` once Events has the event, and for GitHub's test of a new webhook. It is told `rejected` for a wrong signature, a delivery with no event name or id, or one that no connection follows, and `not_yet` while GitHub was not told of the current subscriptions, and for up to two minutes while a connection starts. The relay keeps a delivery for a day. While the sign-in is broken, deliveries are still taken and published, as a delivery is its own proof and the stored `syncState` is enough to read it.
 
-The GitHub App sends every event of a repository. Rome publishes those that someone subscribed to.
+Rome publishes the events that someone is subscribed to now, and the rest is `taken` without being published. The GitHub App sends every event of a repository, and a webhook goes on after its last subscription while the sign-in is broken. Published as well: the events that a webhook had before Rome recorded them, and what a webhook that Rome did not record delivers.
 
 ## Subscribing
 

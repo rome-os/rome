@@ -8,7 +8,7 @@ import { createLogger } from "../../logger.js";
 import type { CredentialRejected } from "../errors.js";
 import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
 import type { NotSent } from "../http-call.js";
-import { headerOf } from "../mailbox.js";
+import { headerOf, type MailboxDelivery } from "../mailbox.js";
 import type { CloudEndpoint, PostingService, ReadWebhookRequest } from "../posted-events.js";
 import { type EventSource, NoAnswer, type Progress } from "../service-adapter.js";
 import {
@@ -40,6 +40,9 @@ const TOGETHER_MS = 60_000;
 const AGAIN_MS = 60_000;
 const AT_ONCE = 4;
 
+/** The header a webhook names itself in. */
+const HOOK_ID_HEADER = "x-github-hook-id";
+
 const log = createLogger("github-events");
 
 /** What GitHub was told of one repository or organization. */
@@ -54,8 +57,6 @@ interface Followed {
   /** GitHub's id of a repository followed through the GitHub App. Absent in what an older Rome
    *  kept, until the gateway is asked again. */
   repositoryId?: number;
-  /** When the gateway first refused to follow it again. */
-  refusedAt?: number;
 }
 
 export interface GithubKept {
@@ -77,17 +78,6 @@ interface Settled {
   unanswered?: boolean;
 }
 
-/** The gateway goes on with a repository for this long after it last agreed to. */
-const FOLLOW_LASTS_MS = 24 * 60 * 60_000;
-
-/** Whether the gateway may still post the target's events under a name that is not known here:
- *  its repository was renamed before Rome learned its id. */
-const mayBeRenamed = ([key, { hook, repositoryId, refusedAt }]: [string, Followed]) =>
-  key.startsWith("repo:") &&
-  !hook &&
-  repositoryId === undefined &&
-  (refusedAt === undefined || Date.now() - refusedAt < FOLLOW_LASTS_MS);
-
 const covers = (events: readonly string[], event: string) =>
   events.includes(event) || events.includes(EVERY_EVENT);
 
@@ -98,28 +88,46 @@ const why = (error: GithubRefused | NoAnswer | NotSent) =>
       ? error.message
       : "no answer came";
 
+/** The targets a delivery is of. A repository that was renamed can be two of them, by its older
+ *  name and by its new one. Empty for one that was not recorded. */
+function targetsOf(
+  targets: GithubKept["targets"],
+  { headers }: MailboxDelivery,
+  data: Record<string, unknown>,
+): [string, Followed][] {
+  const all = Object.entries(targets);
+  if (headerOf(headers, GATEWAY_HEADER) === undefined) {
+    const id = Number(headerOf(headers, HOOK_ID_HEADER));
+    return all.filter(([, { hook }]) => hook?.id === id);
+  }
+  const repository = data.repository as { id?: unknown; full_name?: unknown } | undefined;
+  const named = keyOf({ repo: String(repository?.full_name) });
+  // What the GitHub App delivers is of none that has a webhook, which delivers the same event.
+  return all.filter(
+    ([key, { hook, repositoryId }]) =>
+      !hook && (key === named || (repositoryId !== undefined && repositoryId === repository?.id)),
+  );
+}
+
 /** Reads a delivery, whichever way it comes. */
 export const readGithubRequest: ReadWebhookRequest<GithubKept> = (
   request,
   { data, syncBy },
-  cloudSecret,
+  { wanted, cloudSecret },
 ) => {
   const own = readDelivery(request, data.secret);
   const event = own ?? readDelivery(request, cloudSecret);
   if (!event) return null;
   if (event === "ping") return { data, syncBy, events: [] };
-  if (!own || headerOf(request.headers, GATEWAY_HEADER) !== undefined) {
-    const { repository } = event.data as { repository?: { id?: unknown; full_name?: unknown } };
-    const followed =
-      Object.values(data.targets).find(
-        ({ repositoryId }) => repositoryId !== undefined && repositoryId === repository?.id,
-      ) ?? data.targets[keyOf({ repo: String(repository?.full_name) })];
-    // Signed with the connection's own secret, one that is not found was renamed.
-    if (!followed && !own && !Object.entries(data.targets).some(mayBeRenamed)) return null;
-    // The app sends every event of a repository.
-    if (followed && !covers(followed.events, event.name)) return { data, syncBy, events: [] };
-  }
-  return { data, syncBy, events: [event] };
+  const targets = targetsOf(data.targets, request, event.data);
+  // Signed with Rome's one secret, it is some other account's. Signed with this connection's
+  // own, it comes from a webhook that was not recorded, or a repository renamed since.
+  if (targets.length === 0) return own ? { data, syncBy, events: [event] } : null;
+  const isWanted = targets.some(([key, { hook }]) => {
+    const events = wanted.flatMap((each) => (keyOf(targetOf(each)) === key ? each.event : []));
+    return events.length > 0 && covers([...events, ...(hook?.earlier ?? [])], event.name);
+  });
+  return { data, syncBy, events: isWanted ? [event] : [] };
 };
 
 export function followGithub(
@@ -271,16 +279,7 @@ export function followGithub(
               }));
             return Effect.succeed({
               // Not sure, so that who subscribes again has GitHub asked again.
-              ...(before
-                ? {
-                    followed: {
-                      ...before,
-                      sure: false,
-                      checkedAt: now,
-                      ...(app ? { refusedAt: before.refusedAt ?? now } : {}),
-                    },
-                  }
-                : {}),
+              ...(before ? { followed: { ...before, sure: false, checkedAt: now } } : {}),
               refused: sources.map((source) => ({ source, message })),
             });
           },

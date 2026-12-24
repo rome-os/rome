@@ -50,11 +50,12 @@ export interface CloudEndpoint {
 
 /** Reads one request for one connection: what it tells of, or null when it is not for this
  *  one. The request and `known` say whose it is, and its URL does not. So it needs no sign-in.
+ *  Its events are those of `wanted`, as the service may still post what nobody wants any more.
  *  A request that only says that something is new answers no events, and a `syncBy` of now. */
 export type ReadWebhookRequest<Data> = (
   request: MailboxDelivery,
   known: Known<Data>,
-  cloudSecret: string,
+  by: { wanted: readonly EventSource[]; cloudSecret: string },
 ) => Told<Data> | null;
 
 /** What one service does itself. */
@@ -103,15 +104,18 @@ interface Post {
   answer: Deferred.Deferred<MailboxAnswer>;
 }
 
-/** One connection that takes its requests now. */
+/** One connection that takes its requests. */
 interface Follower<Data> {
   posts: Queue.Queue<Post>;
   read: ReadWebhookRequest<Data>;
+  wanted: readonly EventSource[];
   /** Null until the service first accepted something. Only the connection's loop writes it. */
   state: PostedSyncState<Data> | null;
   /** Whether the service has what is wanted. Until then no request is taken, as the first save
    *  tells Connections that it has, and one that is for nobody may be of what is being asked for. */
   settled: boolean;
+  /** Set once it takes none any more: until when it should take them again. */
+  backBy: number | null;
 }
 
 export class PostedEvents {
@@ -119,9 +123,8 @@ export class PostedEvents {
   // biome-ignore lint/suspicious/noExplicitAny: each service keeps data of its own.
   readonly #followers = new Map<string, Follower<any>>();
 
-  /** When each connection that took requests before should take them again. */
-  readonly #backBy = new Map<string, number>();
-  /** The same for one that took none yet. They all start together, however long Rome boots. */
+  /** Until when one that took none yet may start to. They all start together, however long Rome
+   *  boots. */
   #startedBy = Number.POSITIVE_INFINITY;
 
   /** Connections whose last round did not get through, so the service may have more or
@@ -146,7 +149,7 @@ export class PostedEvents {
         );
         // Once more for all when one that it is for could not take it: whoever took it drops
         // the repeat.
-        const own = answers.filter(({ isOwn }) => isOwn);
+        const own = answers.filter(({ mayBeOwn }) => mayBeOwn);
         for (const said of own.length > 0 ? own : answers)
           if (said.answer === "not_yet") return "not_yet";
         if (own.some(({ answer }) => answer === "taken")) return "taken";
@@ -161,20 +164,23 @@ export class PostedEvents {
   async #show(
     connectionId: string,
     request: MailboxDelivery,
-  ): Promise<{ isOwn: boolean; answer: MailboxAnswer }> {
+  ): Promise<{ mayBeOwn: boolean; answer: MailboxAnswer }> {
     const follower = this.#followers.get(connectionId);
-    if (!follower)
-      return {
-        isOwn: false,
-        answer:
-          Date.now() < (this.#backBy.get(connectionId) ?? this.#startedBy) ? "not_yet" : "rejected",
-      };
-    const { posts, read, state, settled } = follower;
-    if (!state || !read(request, state, this.deps.cloudSecret()))
-      return { isOwn: false, answer: settled ? "rejected" : "not_yet" };
+    const until = follower ? follower.backBy : this.#startedBy;
+    if (until !== null && until <= Date.now()) return { mayBeOwn: false, answer: "rejected" };
+    // Nothing says yet what it follows.
+    if (!follower) return { mayBeOwn: true, answer: "not_yet" };
+    const { posts, settled, backBy } = follower;
+    const mayBeOwn = this.#read(follower, request) !== null;
+    if (backBy !== null) return { mayBeOwn, answer: "not_yet" };
+    if (!mayBeOwn) return { mayBeOwn, answer: settled ? "rejected" : "not_yet" };
     const answer = Deferred.makeUnsafe<MailboxAnswer>();
     Queue.offerUnsafe(posts, { request, answer });
-    return { isOwn: true, answer: await Effect.runPromise(Deferred.await(answer)) };
+    return { mayBeOwn, answer: await Effect.runPromise(Deferred.await(answer)) };
+  }
+
+  #read<Data>({ read, state, wanted }: Follower<Data>, request: MailboxDelivery) {
+    return state && read(request, state, { wanted, cloudSecret: this.deps.cloudSecret() });
   }
 
   /** `ServiceClient.followEvents` of a connection of `service`. */
@@ -189,7 +195,12 @@ export class PostedEvents {
     });
     return ({ wanted, syncState, save }) =>
       Effect.gen({ self: this }, function* () {
-        const follower = yield* this.#take(connectionId, read, syncState as PostedSyncState<Data>);
+        const follower = yield* this.#take(
+          connectionId,
+          read,
+          wanted,
+          syncState as PostedSyncState<Data>,
+        );
         /** When the next round is due. */
         let due = 0;
         let saidNoRelay = false;
@@ -283,11 +294,16 @@ export class PostedEvents {
     connectionId: string,
     read: ReadWebhookRequest<Data>,
   ): ServiceClient["followEvents"] {
-    return ({ syncState, save }) =>
+    return ({ wanted, syncState, save }) =>
       Effect.gen({ self: this }, function* () {
         // The service accepted nothing, so nothing comes.
         if (!syncState) return yield* Effect.never;
-        const follower = yield* this.#take(connectionId, read, syncState as PostedSyncState<Data>);
+        const follower = yield* this.#take(
+          connectionId,
+          read,
+          wanted,
+          syncState as PostedSyncState<Data>,
+        );
         follower.settled = true;
         const answerNext = answerOne(follower.posts, (request) =>
           Effect.map(this.#readOne(follower, request, save), (own) => (own ? "taken" : "rejected")),
@@ -304,9 +320,9 @@ export class PostedEvents {
     save: (progress: Progress) => Effect.Effect<void>,
   ) {
     return Effect.gen({ self: this }, function* () {
-      const { read, state } = follower;
-      const told = state && read(request, state, this.deps.cloudSecret());
-      if (!told) return false;
+      const { state } = follower;
+      const told = this.#read(follower, request);
+      if (!state || !told) return false;
       const { events, data } = told;
       // A request never puts off a round.
       const next = { ...state, data, syncBy: Math.min(told.syncBy, state.syncBy) };
@@ -321,20 +337,27 @@ export class PostedEvents {
   #take<Data>(
     connectionId: string,
     read: ReadWebhookRequest<Data>,
+    wanted: readonly EventSource[],
     state: PostedSyncState<Data> | null,
   ) {
     return Effect.acquireRelease(
       Effect.gen({ self: this }, function* () {
         const posts = yield* Queue.unbounded<Post>();
-        const follower: Follower<Data> = { posts, read, state, settled: false };
+        const follower: Follower<Data> = {
+          posts,
+          read,
+          wanted,
+          state,
+          settled: false,
+          backBy: null,
+        };
         this.#followers.set(connectionId, follower);
         this.#startedBy = Math.min(this.#startedBy, Date.now() + BACK_WITHIN_MS);
         return { follower, release: this.deps.claimMailbox() };
       }),
       ({ follower, release }) =>
         Effect.gen({ self: this }, function* () {
-          this.#followers.delete(connectionId);
-          this.#backBy.set(connectionId, Date.now() + BACK_WITHIN_MS);
+          follower.backBy = Date.now() + BACK_WITHIN_MS;
           release();
           for (const { answer } of yield* Queue.clear(follower.posts))
             yield* Deferred.succeed(answer, "not_yet");
