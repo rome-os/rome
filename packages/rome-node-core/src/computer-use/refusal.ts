@@ -133,6 +133,17 @@ function guidance(
         "Ask the person to clear the covering window, then call computer.refresh again.",
       ];
     }
+    // This version's helper never sends it, but a remote Mac on an older Rome app does.
+    case "screen_covered": {
+      const blocker = details.occluder;
+      const owner = isWindowOccluder(blocker)
+        ? `A window from ${JSON.stringify(blocker.app)}`
+        : "Another app's window";
+      return [
+        "blocked",
+        `${owner} covers the Mac's screen at the level of the lock screen, so Rome cannot use its windows. The Mac is not locked. Ask the person to quit or hide that app, then try again.`,
+      ];
+    }
     case "accessibility_permission_required":
     case "screen_recording_permission_required":
     case "permissions_expired":

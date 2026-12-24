@@ -1676,7 +1676,8 @@ final class SelfTest {
             let target = WindowRow(id: 47, pid: 605, bounds: bounds)
             let rows = [overlay, stackRow(target.id, target.pid, bounds)]
             try WindowInput.verifyStack(rows, target: target, point: point, refreshRows: { rows },
-                                        isWindowServer: { _ in false }, notificationFrames: { _, _ in frames })
+                                        isWindowServer: { _ in false }, notificationFrames: { _, _ in frames },
+                                        executablePath: { _ in "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter" })
         }
         let document = CGRect(x: 10, y: 200, width: 480, height: 490)
         do {

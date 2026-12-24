@@ -11,6 +11,7 @@ it.each([
   ["security_prompt_active", "blocked", "password prompt"],
   ["screen_capture_prompt_active", "blocked", "clicking Allow"],
   ["console_unavailable", "unavailable", "unlock"],
+  ["screen_covered", "blocked", "is not locked"],
   ["app_blocked", "blocked", "allowed window"],
   ["blocked_app", "blocked", "allowed window"],
   ["window_occluded", "blocked", "covering window"],
@@ -96,4 +97,24 @@ it("carries only refusal metadata when reading an older device", () => {
     error: { details: { code: "app_blocked", completedSteps: 2, failedStep: 2 } },
   });
   expect(JSON.stringify(refusal)).not.toContain("private");
+});
+
+it("keeps the covering app's name in a reply from a Mac on an older Rome app", () => {
+  const occluder = {
+    pid: 505,
+    bundleId: "com.example.cover",
+    app: "Cover",
+    layer: 2147483631,
+    window: 4754,
+    bounds: [0, 0, 1920, 1080],
+  };
+  const reply = actionError("screen_covered", "", { code: "screen_covered", occluder });
+  expect(classifyComputerResponse("computer.getApps", reply)).toMatchObject({
+    error: {
+      code: "screen_covered",
+      kind: "blocked",
+      message: expect.stringMatching(/^A window from "Cover" covers .*The Mac is not locked\./),
+      details: { occluder },
+    },
+  });
 });
