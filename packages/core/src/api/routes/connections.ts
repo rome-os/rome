@@ -37,6 +37,7 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
+import { lacksPermission } from "../../connections/held-connections.js";
 import type { NotionPages } from "../../connections/notion/pages.js";
 import {
   connectionStatus,
@@ -518,6 +519,11 @@ async function finishConnectionViews(
     id ? registry.all().find((conn) => conn.id === id) : undefined;
   const accountSettings = (id: string | null): NeededSetting[] =>
     connectionOf(id)?.accountStatus().neededSettings?.() || [];
+  const permissionMissing = ({ id, state }: ConnectionViewBase): boolean => {
+    const conn = state === "working" ? connectionOf(id) : undefined;
+    const descriptor = conn && registry.getDescriptor(conn.connectionKind);
+    return descriptor ? lacksPermission(descriptor, conn.profile) : false;
+  };
   const accountChecking = (id: string | null): boolean =>
     connectionOf(id)?.accountStatus().checking?.() === true;
   const accountCommunities = (id: string | null): Community[] =>
@@ -547,6 +553,7 @@ async function finishConnectionViews(
       status: connectionStatus({
         grant: view.state,
         accountUnknown: view.accountUnknown === true,
+        permissionMissing: permissionMissing(view),
         settings,
       }),
     };

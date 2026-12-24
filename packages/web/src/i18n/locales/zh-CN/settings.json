@@ -198,6 +198,7 @@
       "heading": "账号",
       "signInExpired": "登录已过期",
       "accountUnknown": "Rome 无法确认这是哪个账号",
+      "permissionMissing": "有权限没有允许",
       "needsSetup": "需要设置",
       "search": "搜索账号",
       "searchWithServers": "搜索账号和服务器"
