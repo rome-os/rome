@@ -16,7 +16,7 @@ export interface Account {
 
 /** An account of a person's, and how it became theirs. */
 export interface PersonAccount extends Account {
-  /** Connecting it to Rome made it theirs: until then nothing had said that it is. */
+  /** Only connecting it to Rome says that it is theirs, and no code sent from it does. */
   byConnecting?: true;
 }
 
@@ -139,7 +139,8 @@ export type AccountRefusal = "unknown" | "taken";
 
 /** Gives `account` to `personId` inside `exec`, the one place Identity's rule
  *  that an account has one person is written. Giving it to the person who
- *  holds it already is a no-op. Returns why it wrote nothing, else null. */
+ *  holds it already only forgets that connecting made it theirs, unless this is
+ *  a connect too. Returns why it wrote nothing, else null. */
 export function insertAccountIn(
   exec: Exec,
   personId: string,
@@ -148,7 +149,13 @@ export function insertAccountIn(
 ): AccountRefusal | null {
   if (!personKnown(exec, personId)) return "unknown";
   const holder = holderOf(exec, account);
-  if (holder !== null) return holder === personId ? null : "taken";
+  if (holder !== null) {
+    if (holder !== personId) return "taken";
+    if (!account.byConnecting) {
+      exec.update(identityAccounts).set({ byConnecting: false }).where(accountIs(account)).run();
+    }
+    return null;
+  }
   exec
     .insert(identityAccounts)
     .values({ ...account, identityId: personId, createdAt: now })

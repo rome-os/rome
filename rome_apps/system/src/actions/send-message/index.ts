@@ -260,7 +260,7 @@ async function validateAttachmentSources(input: SendMessageInput): Promise<SendM
 
 /**
  * The guardian's address on the platform of the account it sends from: the newest
- * of their accounts there that is the sending one or was theirs before it was
+ * of their accounts there that is the sending one, or theirs by more than being
  * connected to Rome. So connecting an account moves no messages.
  *
  * A guardian with neither, as when a bot writes to someone who only connected

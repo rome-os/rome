@@ -188,8 +188,8 @@ export const identityAccounts = sqliteTable(
       .notNull()
       .references(() => identities.id, { onDelete: "cascade" }),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-    // The person signed in to Rome with it, and nothing had said before that it is theirs.
-    // False too for a row older than this column.
+    // Only connecting it to Rome says that it is theirs. A row older than this column
+    // is false, except for a second connected account.
     byConnecting: integer("by_connecting", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [

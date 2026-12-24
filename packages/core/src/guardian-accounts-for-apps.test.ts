@@ -63,19 +63,30 @@ describe("the guardian's accounts as apps read them", () => {
     );
   });
 
-  it("tells an account connecting made theirs from one that was theirs before", async () => {
+  it("tells an account only connecting says is theirs, until a code says so too", async () => {
     const connect = async (accountId: string) =>
       testDb.db.transaction(
         await ownAccountConnected().prepare({ platform: "telegram", accountId }),
       );
-    await createIdentity(testDb.db).addAccount(guardianId, {
-      platform: "telegram",
-      accountId: "1",
-    });
-    for (const accountId of ["1", "2"]) await connect(accountId);
-
-    expect((await guardianAccounts()).filter(({ platform }) => platform === "telegram")).toEqual([
+    const redeem = async (accountId: string) => {
+      const codes = accountCodeContext(testDb.db);
+      const { code } = await accountCodeIssued(codes, guardianId);
+      await accountCodeRedeemed(codes, code, { platform: "telegram", accountId });
+    };
+    const onTelegram = async () =>
+      (await guardianAccounts()).filter(({ platform }) => platform === "telegram");
+    await redeem("1");
+    await connect("1");
+    await connect("2");
+    expect(await onTelegram()).toEqual([
       { platform: "telegram", id: "2", byConnecting: true },
+      { platform: "telegram", id: "1" },
+    ]);
+
+    await redeem("2");
+    await connect("2");
+    expect(await onTelegram()).toEqual([
+      { platform: "telegram", id: "2" },
       { platform: "telegram", id: "1" },
     ]);
   });

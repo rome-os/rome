@@ -2821,8 +2821,8 @@ export interface AppConnectionsCapability {
 
 /** An account of the guardian's, and how it became theirs. */
 export interface GuardianAccount extends Account {
-  /** Connecting it to Rome made it the guardian's: until then nothing had said
-   *  that it is, such as a code sent from it. */
+  /** Only connecting it to Rome says that it is the guardian's, and no code sent
+   *  from it does. */
   byConnecting?: true;
 }
 

@@ -18,11 +18,7 @@ import { SetupManager } from "../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { WhatsAppStoreRepository } from "../db/repositories/whatsapp-store.js";
 import { guardianAuth } from "../db/schema.js";
-import {
-  accountCodeContext,
-  accountCodeIssued,
-  accountCodeRedeemed,
-} from "../identity/application/account-codes.js";
+import { createIdentity } from "../identity/identity.js";
 import { entrance } from "../participation/entrance.js";
 import { accountEntryPort } from "../wiring/entry.js";
 import { createTestDb, type TestDb } from "./db.js";
@@ -182,10 +178,9 @@ describe("two WhatsApp numbers", () => {
       return send.mock.calls[0]?.[0].sessionId;
     };
 
-    // The guardian writes from HOME, which a code made theirs.
-    const { code } = await accountCodeIssued(accountCodeContext(db), guardian.id);
+    // HOME is theirs already, as a number linked to them in an older build is.
     const home = { platform: "whatsapp", accountId: `${HOME}@s.whatsapp.net` };
-    await accountCodeRedeemed(accountCodeContext(db), code, home);
+    await createIdentity(db).addAccount(guardian.id, home);
     expect(await sentTo()).toBe(home.accountId);
     await connect(HOME);
     expect(await sentTo()).toBe(home.accountId);
