@@ -697,7 +697,6 @@ export function startServiceFollows(
         withChanges(stored, [
           // The one the account before left ended, when this goes back to that account.
           { owner, key: `${source.source}:${target}`, setting: null },
-          ...(own ? [{ owner, key: own.key, setting: null }] : []),
           // What the account before is still owed goes where its follow said.
           ...(existing && !own
             ? [
@@ -711,14 +710,10 @@ export function startServiceFollows(
           {
             owner,
             key:
-              // Its events find it only by the address as the mailbox writes it.
-              (
-                own
-                  ? own.key !== source.source
-                  : !alone && mine.some((f) => f.key === source.source)
-              )
-                ? `${source.source}:${target}`
-                : source.source,
+              own?.key ??
+              (alone || !mine.some((f) => f.key === source.source)
+                ? source.source
+                : `${source.source}:${target}`),
             setting: next,
           },
         ]),

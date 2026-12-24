@@ -1478,7 +1478,7 @@ describe("two mailboxes of one service", () => {
     s.stop();
   });
 
-  it("tells the mail of one whose address was stored in another case, once followed again", async () => {
+  it("tells the mail of one whose address was stored in another case", async () => {
     const s = setup({ second: { current: ready(HOME) } });
     await s.following().follow({ source: "google", target: ME });
     await s.following().follow({ source: "google", target: HOME, preference: "My landlord." });
@@ -1488,11 +1488,14 @@ describe("two mailboxes of one service", () => {
     s.settings.set(FOLLOW_SETTINGS_KEY, {
       guardian: { ...others, [`google:${written}`]: { ...home, target: written } },
     });
+    expect(await s.core.followed("google", HOME)).toBe(true);
+    await s.following().configure({ source: "google", target: HOME, preference: "My sister." });
+    expect(await s.core.followed("google", HOME)).toBe(true);
     await s.following().follow({ source: "google", target: HOME });
     expect(await s.core.followed("google", HOME)).toBe(true);
     expect(live(s)).toEqual([
       [ME, null],
-      [HOME, "My landlord."],
+      [HOME, "My sister."],
     ]);
     expect(guardianFollows(s)).toHaveLength(2);
     s.stop();

@@ -245,6 +245,8 @@ export class ConnectionIntros {
     try {
       const following = this.#deps.following();
       if (!following) return false;
+      // Also over the chat and delivery of one that was connected before: Rome says next, in this
+      // chat, that alerts are on.
       await following.follow(
         { source, target, kinds, delivery: { now: true, digest: true }, chatId },
         owner,

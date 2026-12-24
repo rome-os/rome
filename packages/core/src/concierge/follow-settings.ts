@@ -121,7 +121,11 @@ const parseSettings = (value: unknown): FollowSettings =>
     Object.entries(recordOf(value)).map(([owner, sources]) => [
       owner,
       Object.fromEntries(
-        Object.entries(recordOf(sources)).map(([key, setting]) => [key, parseSetting(setting)]),
+        Object.entries(recordOf(sources)).map(([key, value]) => {
+          const setting = parseSetting(value);
+          // A mailbox's mail comes under its address in lower case, however it was followed.
+          return [setting.service ? key : key.toLowerCase(), setting];
+        }),
       ),
     ]),
   );
@@ -165,9 +169,10 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
   const settings: FollowSettings = {};
   const add = (value: unknown, ended: boolean) => {
     const f = recordOf(value);
-    const { source, target } = f;
-    if (typeof source !== "string" || typeof target !== "string") return;
+    const { source } = f;
+    if (typeof source !== "string" || typeof f.target !== "string") return;
     const mailbox = MAILBOXES.has(source);
+    const target = mailbox ? f.target.toLowerCase() : f.target;
     const kinds = stringsOf(f.kinds);
     const options = recordOf(f.options);
     const mine = (settings[wordsOf(f.owner) ?? GUARDIAN_OWNER] ??= {});
