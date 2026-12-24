@@ -1,3 +1,4 @@
+import { isForSearch } from "@/components/connections/search-field";
 import { Dialog, DialogTitle } from "@/components/ui/dialog";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { SettingsBackContext, type SettingsBackStep } from "@/hooks/use-settings-back";
@@ -45,7 +46,11 @@ export default function SettingsDialog({
       // Spread, since the kit's prop list leaves this out: in a drilled-in view,
       // Escape steps back one level rather than leaving Settings.
       {...{
-        onEscapeKeyDown: (event: Event) => {
+        onEscapeKeyDown: (event: KeyboardEvent) => {
+          if (isForSearch(event)) {
+            event.preventDefault();
+            return;
+          }
           if (!back) return;
           event.preventDefault();
           back();
