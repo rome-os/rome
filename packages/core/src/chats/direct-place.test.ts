@@ -1,12 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
 import type { Account, ChatId, ChannelDirectMessaging } from "@rome-os/app-runtime";
-import {
-  type Channel,
-  AccountNotConnected,
-  type ChannelSend,
-} from "./connected-accounts/connected-account.js";
+import { type Channel, type ChannelSend } from "./connected-accounts/connected-account.js";
 import { send } from "./send.js";
 import { directPlace, resolveSendTarget, type SendDeps } from "./direct-place.js";
+import { AccountNotConnected } from "../connections/index.js";
 
 function channel(name: string, send: ChannelSend | null): Channel {
   return { name, send, inbound: null, accounts: null, messages: null, directory: null };

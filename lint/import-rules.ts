@@ -14,6 +14,7 @@ import { connectionLayerRules } from "./rules/connection-layer.js";
 import { contextCrossings, contextEntryRules, contextRules } from "./rules/contexts.js";
 import { deviceCrossings, deviceRules } from "./rules/devices.js";
 import { featureCrossings, featureRules } from "./rules/features.js";
+import { messagingRules } from "./rules/messaging.js";
 import { followingRules } from "./rules/following.js";
 import { kindCrossings, kindRules } from "./rules/kinds.js";
 import { layerRules, listedCrossings } from "./rules/layers.js";
@@ -258,6 +259,7 @@ export function runCli(): number {
     ...followingRules,
     ...kindRules,
     ...connectionLayerRules,
+    ...messagingRules,
     ...serviceRules,
     ...contextRules,
     ...contextEntryRules,

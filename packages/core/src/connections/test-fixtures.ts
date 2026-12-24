@@ -14,7 +14,7 @@ import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } fr
 import { Deferred, Effect, type Scope } from "effect";
 import type { ServiceClient } from "./service-adapter.js";
 import { actOf } from "./actor/act.js";
-import type { AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
+import type { AnyMessagingClient, MessagingFeatures, ReceiveFault } from "./messaging/adapter.js";
 import { receiveOn, settled } from "./actor/messaging-client.js";
 import type {
   Act,
@@ -167,7 +167,7 @@ type Answering<T> = T extends (...args: infer A) => Effect.Effect<infer R, infer
       ? { [K in keyof T]: Answering<T[K]> }
       : T;
 
-/** A talker whose calls answer promises, as `Connection.withMessagingClient` gives them. */
+/** A talker whose calls answer promises, as `settled` gives them. */
 export type AnsweringTalker = Answering<LiveMessagingClient>;
 
 /** A talker a test starts and stops, whose calls answer promises. */
@@ -490,7 +490,9 @@ export interface PasteTalkFixture {
   validCredential: () => Credential;
 }
 
-export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
+export function makePasteTalk(
+  opts?: FakeTalkerOptions & { features?: readonly (keyof MessagingFeatures)[] },
+): PasteTalkFixture {
   const talkerFactory = makeFakeTalkerFactory(opts);
 
   const descriptor: OwnKind = {
@@ -502,7 +504,7 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
     auth: pasted(),
     capabilities: {
       messaging: {
-        features: [],
+        features: opts?.features ?? [],
         createClient: (cred) => talkerFactory.build(cred),
       },
     },

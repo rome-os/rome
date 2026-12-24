@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
-import { type Connection } from "../../connections/types.js";
+import { connectionMessaging } from "../../connections/index.js";
+import { fakeRegistry } from "../../test/fake-connections.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";
 import {
   ANSWERED_KEPT,
@@ -62,18 +63,12 @@ function harness(
         }
       : {}),
   };
-  const connection = {
-    id: "conn-1",
-    connectionKind: options.kind ?? "slack_app",
-    withMessagingClient: (call: (live: typeof talker) => unknown) => call(talker),
-  } as unknown as Connection;
+  const registry = fakeRegistry([
+    { id: "conn-1", connectionKind: options.kind ?? "slack_app", client: talker },
+  ]);
   const tell = answerUnknownSenders({
-    registry: {
-      get: (id) => {
-        if (id !== connection.id) throw new Error(`unknown connection "${id}"`);
-        return connection;
-      },
-    },
+    registry,
+    messaging: connectionMessaging(registry, () => null),
     publicOrigin: () => (options.origin === undefined ? ORIGIN : options.origin),
     now: () => clock,
     ...(options.connectsOnTeam

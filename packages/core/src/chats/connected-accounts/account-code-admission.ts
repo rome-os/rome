@@ -11,7 +11,12 @@
  */
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
-import type { ConnectionRegistry } from "../../connections/index.js";
+import {
+  type ConnectionMessaging,
+  type ConnectionRegistry,
+  sendOn,
+  settled,
+} from "../../connections/index.js";
 import {
   AccountCodeExpiredError,
   type AccountCodeContext,
@@ -27,7 +32,6 @@ import { accountCodesIn, normalizedAccountCode } from "../../identity/account-co
 import { createLogger } from "../../logger.js";
 import type { AccountLinkOf } from "./account-links.js";
 import type { Admission, ReadBack } from "./admission.js";
-import { sendThrough } from "./connection-ports.js";
 
 const log = createLogger("account-code-admission");
 
@@ -47,6 +51,7 @@ export interface AccountCodeAdmissionDeps {
   linkOf: AccountLinkOf;
   /** The connection each answer goes out on. */
   registry: Pick<ConnectionRegistry, "get">;
+  messaging: Pick<ConnectionMessaging, "send" | "accountOf">;
   /** The platform of the account that sent `message` on Connection
    *  `connectionId`, as Identity stores it. */
   platformOf: (connectionId: string, message: ChannelMessage) => string;
@@ -88,7 +93,10 @@ export function accountCodeAdmission(deps: AccountCodeAdmissionDeps): Admission 
     // removed since the message arrived fails the answer, not admission.
     const text = ACCOUNT_CODE_ANSWERS[outcome];
     Promise.resolve()
-      .then(() => sendThrough(deps.registry.get(connectionId), message.chatId, { text }))
+      .then(() => {
+        const connection = deps.registry.get(connectionId);
+        return settled(sendOn(deps.messaging, connection, message.chatId, { text }));
+      })
       .catch(() => {
         // Provider errors may include the rejected request body. Do not log them.
         log.error("account code answer failed", { connectionId });

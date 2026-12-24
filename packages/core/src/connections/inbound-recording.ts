@@ -34,11 +34,6 @@ export interface InboundRecordingDeps {
   events: ChatEvents;
   /** Each channel's chat adapter, which hands over what the channel hears. */
   adapters: Pick<ChatAdapters, "of">;
-  /** Whether Rome listens to the account behind connection `connectionId`,
-   *  as its inbound port reads it. An account linked to an agent that is not
-   *  loaded is still listened to, so what it receives is recorded and
-   *  Participation decides whether anything answers it. */
-  listens?: (connectionId: string) => boolean;
   /** How long a message may wait to be recorded before its acceptance
    *  rejects. Defaults to {@link DELIVERY_ACCEPT_TIMEOUT_MS}. */
   acceptTimeoutMs?: number;
@@ -77,8 +72,7 @@ export interface InboundRecording {
    * Connection `connectionId`, is on record in its chat, whether recorded now
    * or found there already. Call it before the message is handed to the
    * channel's subscribers. It resolves at once when recording never covers
-   * `channel`, and when the message reaches an account Rome does not listen
-   * to. It rejects with RecordingStopped when `channel` is covered but
+   * `channel`. It rejects with RecordingStopped when `channel` is covered but
    * nobody listens now, as during a hook swap, and when recording stops
    * before the message is on record. It rejects when the message is dropped
    * or fails before it is on record, or is not on record within the timeout.
@@ -252,11 +246,6 @@ export function inboundRecording(
     // Its delivery was refused when recording stopped; a waiter now can only
     // be a redelivery under the new subscription, which records it.
     if (recording.get(via.channel) !== subscription) return null;
-    // What reaches an account Rome does not listen to never forms a chat.
-    if (deps.listens?.(via.connectionId) === false) {
-      settleInbound(message);
-      return null;
-    }
     const chat = deps.chats.start(message.chat, message.chatKind, message.chatName);
     // Inserted at once, and held until decided: its MessageSaid is queued
     // behind its place's earlier ones. A message already on record raises

@@ -29,6 +29,7 @@ import { arrivalOf, entrance } from "../participation/entrance.js";
 import { accountEntryPort } from "../wiring/entry.js";
 import { createTestDb, type TestDb } from "./db.js";
 import { Effect } from "effect";
+import { portsOver } from "./fake-connections.js";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -113,8 +114,7 @@ describe("an account nobody holds, through the Slack app connection", () => {
     const door = entrance(accountEntryPort({ db: testDb.db }));
     const ports = connectionPorts(
       {
-        registry,
-        channelOf: (connection) => connection.connectionKind,
+        ...portsOver(registry),
         // As index.ts wires it.
         entry: (_connectionId, message, installation) =>
           door.message({

@@ -59,6 +59,7 @@ import type { Clock } from "../../lib/clock.js";
 import type { ActionSubprocessRunner } from "../../apps/actions/action-subprocess.js";
 import { createEmptyLegacyArtifactBindings } from "../../apps/artifact-id.js";
 import { testChannelSurface } from "../channel-surface.js";
+import { portsOver } from "../fake-connections.js";
 
 // createTestRome — boot the real runtime wiring over an in-memory DB and a
 // temp profile, faking only genuine process edges (model provider, channel
@@ -318,7 +319,7 @@ async function buildHarness(
     db,
     whatsAppAccounts: noAccounts,
     linkedInAccounts: noAccounts,
-    connections: { registry: connections, channelOf: kindChannelOf },
+    connections: portsOver(connections),
   });
 
   // Chats as production wires it, so a continuation's reply is said through

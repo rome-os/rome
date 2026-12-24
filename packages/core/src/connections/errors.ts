@@ -126,3 +126,12 @@ export class ProviderOperationError extends Error {
     this.name = "ProviderOperationError";
   }
 }
+
+/** A send, or another call, through one of Rome's accounts that no working
+ *  connection reaches now. Nothing was sent. */
+export class AccountNotConnected extends Error {
+  constructor(readonly channel: string) {
+    super(`No connection backs channel "${channel}"`);
+    this.name = "AccountNotConnected";
+  }
+}

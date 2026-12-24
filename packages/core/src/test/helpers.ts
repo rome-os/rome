@@ -270,8 +270,7 @@ export class FakeTransport {
 
 /** The Connections a test channel list reads: one `test:<name>` Connection per
  *  fake transport, each with a live talker over its transport. */
-export type TestConnections = ConnectionPortsDeps["registry"] &
-  Pick<ConnectionRegistry, "get" | "all">;
+export type TestConnections = HeldRegistry & Pick<ConnectionRegistry, "get">;
 
 /**
  * Builds the test Connections. `talker` edits one connection kind's talker, for a test
@@ -287,15 +286,16 @@ export function createTestConnections(
   ) => talker,
 ): TestConnections {
   const connections = new Map<string, Connection>();
+  const talkers = new Map<string, LiveMessagingClient>();
   for (const [connectionKind, transport] of transports) {
     const id = `test:${connectionKind}`;
     const live = talker(connectionKind, talkerOver(transport));
+    talkers.set(connectionKind, live);
     connections.set(id, {
       id,
       connectionKind,
-      withMessagingClient: (call: (talker: LiveMessagingClient) => unknown) => settled(call(live)),
-      hearMessages: (handler: (message: connections.Message) => Promise<void>) =>
-        transport.listen(handler),
+      useMessagingClient: (call: (talker: LiveMessagingClient) => unknown) => call(live),
+      accountStatus: () => ({}),
       isUnlocked: (capability: string) => capability === "chat",
       status: () => ({ chat: { state: "unlocked" } }),
     } as unknown as Connection);
@@ -312,18 +312,21 @@ export function createTestConnections(
       return connection;
     },
     all: () => [...connections.values()],
-    getDescriptor: (connectionKind) =>
-      find(connectionKind)
-        ? ({
-            connectionKind,
-            auth: {},
-            capabilities: { messaging: { features: ["directChats"] } },
-          } as unknown as ConnectionDescriptor)
-        : null,
-    // Every test Connection is unlocked from the start, so a handler hears
-    // each of them at once, as the registry's replay does.
-    onUnlocked: (_capability, handler) => {
-      for (const connection of connections.values()) handler(connection);
+    getDescriptor: (connectionKind) => {
+      const live = talkers.get(connectionKind);
+      if (!live) return null;
+      const features = Object.keys(live).filter((name) => name !== "send");
+      return {
+        connectionKind,
+        auth: {},
+        capabilities: { messaging: { features } },
+      } as unknown as ConnectionDescriptor;
+    },
+    receiveAll: (receive) => {
+      for (const [connectionKind, transport] of transports) {
+        const connection = find(connectionKind)!;
+        transport.listen((message) => settled(receive(connection, message)));
+      }
     },
     registeredKinds: () => [...transports.keys()],
   };
@@ -355,7 +358,7 @@ function testChannels(
     db: deps.db,
     whatsAppAccounts: deps.whatsAppAccounts,
     linkedInAccounts: deps.linkedInAccounts,
-    connections: { registry: connections, channelOf: kindChannelOf },
+    connections: portsOver(connections),
   });
 }
 
@@ -767,6 +770,7 @@ export async function buildTestDeps(
   const channelsService = createChannelsService({
     channels: () => channels,
     registry: connections,
+    messaging: connectionMessaging(connections, () => null),
     channelOf: kindChannelOf,
   });
 
@@ -988,6 +992,8 @@ import { createDevices } from "../devices/index.js";
 import { createNodeClient, createNodeConfig } from "@rome-os/node-core/client";
 import { PersonalDataRepository } from "../personal-data/repository.js";
 import { PERSONAL_DATA_SOURCES } from "../personal-data/sources/index.js";
+import { portsOver, type HeldRegistry } from "./fake-connections.js";
+import { connectionMessaging } from "../connections/index.js";
 export interface SpanHarness {
   exporter: InMemorySpanExporter;
   shutdown(): Promise<void>;

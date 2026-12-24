@@ -84,6 +84,7 @@ describe("channels.send into a Concierge chat", () => {
       channels: () => [],
       own: [webchatChannel(repo)],
       registry: { list: () => [], find: () => [] } as never,
+      messaging: {} as never,
       channelOf: () => null,
     });
     const calls = chatWorkerCalls({
@@ -221,6 +222,7 @@ describe("channels.send into a task chat", () => {
       channels: () => [],
       own: [webchatChannel(repo)],
       registry: { list: () => [], find: () => [] } as never,
+      messaging: {} as never,
       channelOf: () => null,
     });
     const calls = chatWorkerCalls({

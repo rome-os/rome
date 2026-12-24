@@ -30,8 +30,7 @@ import type {
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./message.js";
-import type { Settled } from "./actor/messaging-client.js";
-import type { AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
+import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
 import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
@@ -90,7 +89,7 @@ export interface Act {
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
 
-/** A messaging client as `Connection.withMessagingClient` shows it. */
+/** A messaging client as its callers see it: receiving is the registry's. */
 export type LiveMessagingClient = Omit<AnyMessagingClient, "receive">;
 
 /** Per-grant view of a connection's authority. */
@@ -188,17 +187,17 @@ export interface Connection {
    *  reads whether the capability's instance exists. */
   isUnlocked(cap: Capability): boolean;
   /**
-   * Calls `call` with the messaging client of the live epoch and answers what it
-   * returns, or undefined while chat is locked. An Effect it returns is run,
-   * and the caller gets its promise. Receiving is the registry's. A
-   * `CredentialRejected` that `call` throws, or that its Effect fails with,
-   * runs the grant's fault flow before it reaches the caller. Read the client
-   * inside `call` only: a client held past it outlives a relock unguarded.
+   * Runs `call` on the messaging client that is live when the Effect starts, and
+   * fails with `AccountNotConnected` when none is. A `CredentialRejected` runs
+   * the grant's fault flow before it reaches the caller. Only Messaging
+   * (held-messaging.ts) calls it.
    */
-  withMessagingClient<T>(call: (client: LiveMessagingClient) => T): Settled<T> | undefined;
-  /** Hears each message the live client delivers until chat relocks, or null
-   *  while chat is locked. */
-  hearMessages(handler: (message: Message) => Promise<void>): (() => void) | null;
+  useMessagingClient<A>(
+    call: (client: LiveMessagingClient) => Effect.Effect<A, Error>,
+  ): Effect.Effect<A, Error>;
+  /** What the live messaging client last read about its account, and nothing
+   *  while there is none. */
+  accountStatus(): AccountStatus;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
 }

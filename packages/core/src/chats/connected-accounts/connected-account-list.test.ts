@@ -9,13 +9,14 @@ import { pasted } from "../../connections/schemes.js";
 import type { Connection, ConnectionDescriptor } from "../../connections/types.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
-import { AccountNotConnected } from "./connected-account.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
 import type { ConnectionPortsDeps } from "./connection-ports.js";
 import {
   type AnyMessagingClient,
   type MessagingFeatures,
 } from "../../connections/messaging/adapter.js";
+import { portsOver } from "../../test/fake-connections.js";
+import { AccountNotConnected } from "../../connections/index.js";
 
 const noAccounts: Accounts = {
   listAccounts: async () => ({ accounts: [] }),
@@ -99,46 +100,18 @@ describe("channelList", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     for (const descriptor of descriptors) registry.register(descriptor);
-    // The Connection ids the channel ports hear a talker on.
-    const subscribed: string[] = [];
-    const tracked = (connection: Connection): Connection =>
-      new Proxy(connection, {
-        get(target, property, receiver) {
-          if (property !== "hearMessages") {
-            const value = Reflect.get(target, property, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          }
-          return (handler: (message: connections.Message) => Promise<void>) => {
-            const detach = target.hearMessages(handler);
-            if (!detach) return detach;
-            subscribed.push(target.id);
-            return () => {
-              subscribed.splice(subscribed.indexOf(target.id), 1);
-              detach();
-            };
-          };
-        },
-      });
-    const watched: ConnectionPortsDeps["registry"] = {
-      find: (service) => registry.find(service).map(tracked),
-      getDescriptor: (service) => registry.getDescriptor(service),
-      onUnlocked: (capability, handler) =>
-        registry.onUnlocked(capability, (connection) => handler(tracked(connection))),
-      registeredKinds: () => registry.registeredKinds(),
-    };
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
       connections: {
-        registry: watched,
+        ...portsOver(registry),
         admit,
-        channelOf: kindChannelOf,
         ...(admission ? { admission } : {}),
       },
       ...(connectionAccounts ? { connectionAccounts } : {}),
     });
-    return { registry, channels, subscribed };
+    return { registry, channels };
   }
 
   it("gives every service with a Talk a channel, beside the read-backed ones", () => {
@@ -353,9 +326,9 @@ describe("channelList", () => {
     await rs.waitFor(() => expect(heard).toEqual(["both", "both", "second only"]));
   });
 
-  it("follows a Connection removed and connected again, holding only the live one", async () => {
+  it("follows a Connection removed and connected again", async () => {
     const service = talkKind("telegram");
-    const { registry, channels, subscribed } = setup([service.descriptor]);
+    const { registry, channels } = setup([service.descriptor]);
     const inbound = channels.find((channel) => channel.name === "telegram")!.inbound!;
     const heard: string[] = [];
     inbound.subscribe(async (event) => {
@@ -371,7 +344,6 @@ describe("channelList", () => {
     service.epochs[1]!.deliver?.(message({ messageId: "after reconnect" }));
 
     await rs.waitFor(() => expect(heard).toEqual(["after reconnect"]));
-    expect(subscribed).toEqual([second.id]);
   });
 
   it("hears one conversation's events in order, without waiting on another conversation", async () => {
@@ -530,18 +502,18 @@ describe("joinLaterChannel", () => {
     const first = await registry.connect("telegram");
     const channelOf = (connection: Pick<Connection, "id" | "connectionKind">) =>
       connection.id === first.id ? "telegram" : `later-${connection.id}`;
-    const admit = async () => true;
+    const ports = { ...portsOver(registry, channelOf), admit: async () => true };
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
-      connections: { registry, admit, channelOf },
+      connections: ports,
     });
     // What index.ts does: every channel a chat unlock adds, the hook hears.
     const joined: string[] = [];
     const heard: InboundEvent[] = [];
     registry.onUnlocked("chat", (connection) => {
-      const channel = joinLaterChannel({ registry, admit, channelOf, channels }, connection);
+      const channel = joinLaterChannel({ ...ports, channels }, connection);
       if (!channel) return;
       joined.push(channel.name);
       channel.inbound!.subscribe(async (event) => {
