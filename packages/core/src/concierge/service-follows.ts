@@ -441,22 +441,24 @@ export function startServiceFollows(
   /**
    * Moves the follows of Composio's Gmail to Rome's own, keeping each follow's
    * chat, owner and words. They wait until Gmail reads its only account, which
-   * they then follow. An owner who follows Gmail already keeps that follow alone.
+   * they then follow. An owner who follows Gmail already keeps that follow alone,
+   * and Composio's is dropped, also with several accounts.
    */
   const moveComposioGmail = async () => {
     const [gmail, ...others] = watchSources.last()?.filter((s) => s.source === "google") ?? [];
-    const account = gmail?.account;
-    if (!account || others.length > 0) return;
+    const several = others.length > 0;
+    const account = several ? undefined : gmail?.account;
+    if (!account && !several) return;
     const stored = await readStored();
     const old = followsIn(stored).filter((follow) => follow.source === COMPOSIO_GMAIL);
-    if (old.length === 0) return;
     let next = stored;
     for (const { owner, key, setting } of old) {
       const taken = followsOf(next, owner).some((follow) => follow.source === "google");
+      if (!taken && !account) continue;
       const { service: kept, guidance: _, ...rest } = setting;
       next = withChanges(next, [
         { owner, key, setting: null },
-        ...(taken
+        ...(taken || !account
           ? []
           : [
               {
@@ -471,6 +473,7 @@ export function startServiceFollows(
             ]),
       ]);
     }
+    if (next === stored) return;
     await writeStored(next);
     log.info("follows of Composio's Gmail moved", { follows: old.length });
   };

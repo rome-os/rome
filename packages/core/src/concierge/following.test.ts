@@ -1352,6 +1352,21 @@ describe("the follows of an older version", () => {
     ]);
     s.stop();
   });
+
+  it("drops Composio's beside two mailboxes too, once its owner follows one, and keeps it before", async () => {
+    const second: { current?: MailStatus } = { current: ready("me@home.example") };
+    const s = setup({ second });
+    seed(s, { guardian: { gmail: older({ preference: "Old wish." }) } });
+    await s.refresh();
+    expect(guardianFollows(s).map((f) => f.source)).toEqual(["gmail"]);
+    await s.following().follow({ source: "google", target: ME });
+    await s.refresh();
+    await s.following().unfollow("google", ME);
+    second.current = undefined;
+    await s.refresh();
+    expect(guardianFollows(s)).toEqual([]);
+    s.stop();
+  });
 });
 
 describe("delivery", () => {
