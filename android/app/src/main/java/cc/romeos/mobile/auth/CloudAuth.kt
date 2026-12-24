@@ -80,6 +80,9 @@ class CloudAuth(
     private var credential: CloudCredential? = null
     val hasCredential: Boolean get() = credential != null
 
+    /** The sign-in, for this phone's own connection to Rome Cloud's Gateway (`node/NodeHost.kt`). */
+    val deviceCredential: CloudCredential? get() = credential
+
     /** An unreadable credential must not look like an empty phone. Retry reads the same entry. */
     fun restoreCredential() {
         if (KEY_CREDENTIAL !in store.keys()) return
@@ -172,6 +175,9 @@ class CloudAuth(
                 ?.takeIf { opens(it.origin) }
         }
     }
+
+    /** Where the device Gateway is, which relays the Rome's requests to this phone; null while Rome Cloud has none. */
+    suspend fun gatewayUrl(): String? = parse(cloudRequest("v1/gateway/config"))?.string("gatewayUrl")
 
     /** Recheck after the account page closes. Only a refusal ends the sign-in. */
     suspend fun checkAccount() {
