@@ -55,7 +55,10 @@ const lostPlace = (status: number, data: Record<string, unknown>) =>
   [400, 404, 410].includes(status) ||
   /syncState/i.test((data.error as { code?: string } | undefined)?.code ?? "");
 
-export const readOutlookRequest = mailReader<OutlookPlace>("x-rome-microsoft-signature");
+export const readOutlookRequest = mailReader<OutlookPlace>(
+  "x-rome-microsoft-signature",
+  "mailboxId",
+);
 
 export const outlookMail = (
   mailbox: Mailbox,

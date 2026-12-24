@@ -35,7 +35,7 @@ interface HistoryRecord {
 
 const unread = (status: number) => new NoAnswer({ cause: new PullFailed("Gmail", status) });
 
-export const readGmailRequest = mailReader<GmailPlace>("x-rome-google-signature");
+export const readGmailRequest = mailReader<GmailPlace>("x-rome-google-signature", "emailAddress");
 
 export const gmailMail = (
   mailbox: Mailbox,

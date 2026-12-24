@@ -12,6 +12,7 @@ import { PostedEvents } from "../connections/posted-events.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import type { Credential } from "../connections/types.js";
+import { cloudSecretOf } from "../db/repositories/cloud-secret.js";
 import { EventSubscriptionsRepository } from "../db/repositories/event-subscriptions.js";
 import { type Event, Events } from "../events/events.js";
 import { MailboxClaims } from "../relay/mailbox-claims.js";
@@ -35,6 +36,8 @@ interface Call {
   method: string;
   url: URL;
   body: Record<string, unknown> | undefined;
+  /** The access token it came with. */
+  token: string | undefined;
 }
 
 export interface MailWorldOptions {
@@ -55,6 +58,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       method: init.method ?? "GET",
       url: new URL(input),
       body: init.body ? JSON.parse(String(init.body)) : undefined,
+      token: new Headers(init.headers).get("authorization")?.slice("Bearer ".length),
     };
     calls.push(call);
     return answer(call);
@@ -78,6 +82,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       claimMailbox: () => claims.claim(),
       connectionsTo: (name) =>
         held.all().flatMap((each) => (each.service === name ? each.connectionId : [])),
+      cloudSecret: () => cloudSecretOf(db),
     });
     const refresh = async (): Promise<Credential> => {
       if (!world.renews) throw new CredentialRejected();
@@ -87,14 +92,15 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       };
     };
     const notHere = () => Promise.reject(new Error("no sign-in in this test"));
-    registry.register(
-      makeOAuthProviderDescriptor(
+    registry.register({
+      ...makeOAuthProviderDescriptor(
         kind,
         { beginRedirect: notHere, redeem: notHere, refresh },
         posted,
         gateway,
       ),
-    );
+      severalAccounts: true,
+    });
     const connections = new RomeConnections({
       held,
       claimApproval: async () => false,
@@ -136,13 +142,19 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         await connections.stop();
         await registry.stopAll();
       },
-      connect: async (over: { id?: string; scopes?: string[] } = {}) => {
+      connect: async (
+        over: { id?: string; scopes?: string[]; email?: string; token?: string } = {},
+      ) => {
+        const email = over.email ?? ME;
         const { id } = await registry.giveGrant(
           kind,
           over.id,
           "user",
-          { material: { accessToken: "token", refreshToken: "r" }, expiresAt: "never" },
-          { subject: "me", email: ME, scopes: over.scopes ?? scopes },
+          {
+            material: { accessToken: over.token ?? "token", refreshToken: "r" },
+            expiresAt: "never",
+          },
+          { subject: email === ME ? "me" : email, email, scopes: over.scopes ?? scopes },
         );
         await settle();
         return id;

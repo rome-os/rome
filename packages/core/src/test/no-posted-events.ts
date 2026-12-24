@@ -5,4 +5,5 @@ export const NO_POSTED_EVENTS = new PostedEvents({
   mailboxUrl: async () => null,
   claimMailbox: () => () => {},
   connectionsTo: () => [],
+  cloudSecret: () => "cloud",
 });
