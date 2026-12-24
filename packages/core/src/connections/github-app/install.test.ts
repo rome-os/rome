@@ -17,7 +17,6 @@ const registryOf = (epoch: () => string | null) =>
   }) as unknown as Pick<ConnectionRegistry, "grantOf">;
 
 const ACCOUNTS: Record<string, string> = { c1: "octocat", c2: "mona" };
-const accountOf = (id: string) => ACCOUNTS[id];
 
 function setup(
   options: {
@@ -26,6 +25,7 @@ function setup(
     repositories?: { status: number; body: unknown };
     appPermissions?: { status: number; body: unknown };
     connected?: boolean;
+    goesAfterOneCall?: boolean;
   } = {},
 ) {
   let clock = 0;
@@ -49,7 +49,7 @@ function setup(
     gatewayUrl: GATEWAY,
     fetchImpl: fetchImpl as unknown as typeof fetch,
     registry: registryOf(() => (options.connected === false ? null : `grant-${signIn}`)),
-    accountOf,
+    accountOf: (id) => (options.goesAfterOneCall && askedAs.length > 0 ? undefined : ACCOUNTS[id]),
     connections: {
       callTool: ({ service, account, tool, args }) => {
         expect([service, tool, args.method]).toEqual(["github", "call", "GET"]);
@@ -184,7 +184,7 @@ describe("githubAppInstall", () => {
         gatewayUrl: GATEWAY,
         fetchImpl: async () => Response.json({ installUrl: INSTALL_URL }),
         registry: registryOf(() => "grant-1"),
-        accountOf,
+        accountOf: (id) => ACCOUNTS[id],
         connections: {
           callTool: ({ tool, args }) =>
             Effect.tryPromise({
@@ -246,6 +246,22 @@ describe("githubAppInstall", () => {
       "mona /user/installations?per_page=100",
       "mona /user/installations/2/repositories?per_page=3",
     ]);
+  });
+
+  it("asks nothing more for a connection that goes while it is read", async () => {
+    const { read, askedAs } = setup({
+      installations: { status: 200, body: TWO_INSTALLATIONS },
+      goesAfterOneCall: true,
+    });
+    await read("c1");
+    expect(askedAs).toEqual(["octocat /user/installations?per_page=100"]);
+  });
+
+  it("asks the gateway once for connections read together, and tells each", async () => {
+    const { read, calls } = setup();
+    for (const { url, accountPermissions } of await Promise.all([read("c1"), read("c2")]))
+      expect([url, accountPermissions]).toEqual([INSTALL_URL, expect.any(Array)]);
+    expect(calls(GATEWAY)).toHaveLength(1);
   });
 
   it("names each installation's account, and the first picked repositories with their count", async () => {

@@ -171,9 +171,17 @@ export function githubAppInstall(
   let url: string | null = null;
   let slug: string | null = null;
   let appAskedAt = -Infinity;
+  let appAnswer = Promise.resolve();
   async function installUrl(): Promise<string | null> {
-    if (url || now() - appAskedAt < APP_RETRY_MS) return url;
-    appAskedAt = now();
+    if (!url && now() - appAskedAt >= APP_RETRY_MS) {
+      appAskedAt = now();
+      appAnswer = askForApp();
+    }
+    // The page reads every connection at once, and each waits for the one answer.
+    await appAnswer;
+    return url;
+  }
+  async function askForApp(): Promise<void> {
     try {
       const response = await fetchImpl(new URL("/v1/app", options.gatewayUrl), {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -189,7 +197,6 @@ export function githubAppInstall(
     } catch {
       // Unanswered: no install button until the gateway answers.
     }
-    return url;
   }
 
   /** Names the connection's sign-in, or null without one. Each sign-in is another,
@@ -200,18 +207,21 @@ export function githubAppInstall(
     return grant ? `${connectionId}:${grant.grantEpoch}` : null;
   }
 
-  /** What GitHub answers the connection's account, or null when it refuses or takes
-   *  longer than `timeoutMs`. */
-  const githubGet = (
+  /** What GitHub answers the connection's account, or null when it refuses, takes longer
+   *  than `timeoutMs`, or the connection is gone: with no account named, the call would go
+   *  out as the one that is left. */
+  const githubGet = async (
     connectionId: string,
     path: string,
     timeoutMs = REQUEST_TIMEOUT_MS,
-  ): Promise<unknown> =>
-    Effect.runPromise(
+  ): Promise<unknown> => {
+    const account = accountOf(connectionId);
+    if (account === undefined) return null;
+    return Effect.runPromise(
       connections
         .callTool({
           service: "github",
-          account: accountOf(connectionId),
+          account,
           tool: "call",
           args: { method: "GET", path },
         })
@@ -224,6 +234,7 @@ export function githubAppInstall(
           Effect.catchCause(() => Effect.succeed(null)),
         ),
     );
+  };
 
   // An installation's picked repositories, kept by the sign-in, the
   // installation and its last update on GitHub: GitHub lists only the
