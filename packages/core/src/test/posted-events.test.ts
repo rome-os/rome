@@ -95,7 +95,7 @@ function rome() {
     const posted = new PostedEvents({
       mailboxUrl: async () => world.mailbox,
       claimMailbox: () => claims.claim(),
-      holds: (name, id) => name === "forge" && world.held.includes(id),
+      connectionsTo: (name) => (name === "forge" ? world.held : []),
     });
     const deliver = routeByUrl({
       byHeaders: async () => ({ status: 404 }),

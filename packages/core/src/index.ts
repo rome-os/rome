@@ -2929,8 +2929,8 @@ async function main() {
   const postedEvents = new PostedEvents({
     mailboxUrl: relayDepositUrl,
     claimMailbox: () => mailboxClaims.claim(),
-    holds: (service, connectionId) =>
-      held.all().some((each) => each.service === service && each.connectionId === connectionId),
+    connectionsTo: (service) =>
+      held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
   });
   for (const { service } of MAILBOXES)
     mailboxReceivers.set(service, postedEvents.receiver(service));

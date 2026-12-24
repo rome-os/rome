@@ -7,7 +7,8 @@ description: |
   the `topics` a routine's event-bus trigger binds to (one
   `provider:event:github.<event>` per requested event).
   Pass exactly one of `repo` (`owner/name`) or `org`, plus the `events` to
-  deliver (e.g. ['push', 'pull_request', 'issues'], or ['*'] for all). When one
+  deliver (e.g. ['push', 'pull_request', 'issues'], or ['*'] for all). With several
+  GitHub accounts connected, `account` names the one to subscribe through. When one
   event is refused, the error says which others were subscribed to. This is the GitHub
   equivalent of connector:connector_event_subscribe — use it instead of connector:connector_event_subscribe
   for GitHub. Requires GitHub connected in Settings → Connections and a relay

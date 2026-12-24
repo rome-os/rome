@@ -90,16 +90,18 @@ export function isFormerUrl(url: string | undefined, mailbox: string): boolean {
 }
 
 /** Tells Rome's webhooks by their URLs, from the `…/github/<connection id>` of one
- *  connection. A webhook of a connection that is gone counts too: Rome has one at a time. */
-function urlsBeside(url: string) {
+ *  connection. A webhook of a connection that is gone counts too, as nobody else ends it.
+ *  The others that are `connected` keep their own, and those an older Rome made are the
+ *  first one's: it had one account then. */
+function urlsBeside(url: string, connected: readonly string[]) {
   const service = url.slice(0, url.lastIndexOf("/"));
   const mailbox = service.slice(0, service.lastIndexOf("/"));
-  const isMade = (each: string | undefined) => each?.startsWith(`${service}/`) === true;
-  return {
-    isFormer: (each: string | undefined) => isFormerUrl(each, mailbox),
-    isMade,
-    isOurs: (each: string | undefined) => isMade(each) || isFormerUrl(each, mailbox),
-  };
+  const isMade = (each: string | undefined) =>
+    each?.startsWith(`${service}/`) === true &&
+    (each === url || !connected.includes(each.slice(service.length + 1)));
+  const isFirst = connected.length === 0 || url === `${service}/${connected[0]}`;
+  const isFormer = (each: string | undefined) => isFirst && isFormerUrl(each, mailbox);
+  return { isFormer, isMade, isOurs: (each: string | undefined) => isMade(each) || isFormer(each) };
 }
 
 /** All of `lists`, in one order. */
@@ -135,12 +137,14 @@ export const keepHook = <E>(
     known?: KnownHook;
     /** The webhook may have another secret, as GitHub does not tell. */
     rewrite: boolean;
+    /** The ids of the connections to GitHub, the one connected first leading. */
+    connected: readonly string[];
   },
 ): Effect.Effect<{ hook: KnownHook; others: number[] }, E | GithubRefused> =>
   Effect.gen(function* () {
     const { url, secret, known } = wanted;
     const hooksPath = `${pathOf(target)}/hooks`;
-    const { isFormer, isOurs } = urlsBeside(url);
+    const { isFormer, isOurs } = urlsBeside(url, wanted.connected);
     const rank = ({ id, config }: GithubHook) =>
       id === known?.id ? 0 : config?.url === url ? 1 : 2;
 
@@ -226,5 +230,9 @@ export const removeHooks = <E>(
 
 /** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`.
  *  One still at an older URL was not touched, and stays. */
-export const removeMadeHooks = <E>(ask: AskGithub<E>, target: GithubTarget, url: string) =>
-  Effect.asVoid(removeHooks(ask, target, urlsBeside(url).isMade));
+export const removeMadeHooks = <E>(
+  ask: AskGithub<E>,
+  target: GithubTarget,
+  url: string,
+  connected: readonly string[],
+) => Effect.asVoid(removeHooks(ask, target, urlsBeside(url, connected).isMade));

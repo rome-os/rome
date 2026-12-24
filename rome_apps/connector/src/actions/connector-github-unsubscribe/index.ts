@@ -23,6 +23,12 @@ const inputSchema = z
       .min(1)
       .optional()
       .describe("Organization to unsubscribe (org-wide hook). Pass either repo OR org."),
+    account: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("The GitHub account, by its login. Needed once several are connected."),
   })
   .refine((v) => Boolean(v.repo) !== Boolean(v.org), {
     message: "Pass exactly one of `repo` or `org`.",

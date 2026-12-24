@@ -45,12 +45,13 @@ The GitHub App sends every event of a repository. Rome publishes those that some
 
 | Who | Subscription ids | Ends |
 | --- | --- | --- |
-| `core:github_subscribe`, also reached through the Connector app's `connector_github_subscribe` | `github_subscribe:<target>:<event>` | with `core:github_unsubscribe`, which ends no one else's |
-| a `defer` on a GitHub event | `wait:<target>:<event>` | never by itself, so the next wait finds it |
+| `core:github_subscribe`, also reached through the Connector app's `connector_github_subscribe` | `github_subscribe:<account>:<target>:<event>` | with `core:github_unsubscribe`, which ends no one else's |
+| a `defer` on a GitHub event | `wait:<account>:<target>:<event>` | never by itself, so the next wait finds it |
 
 A check of a `defer` or a search of the event catalog asks GitHub nothing. It answers from the stored subscriptions and the state of the connection.
 
-- **One webhook for each target.** It delivers all that is subscribed to there. Rome tells its webhooks by their URLs and touches no other.
+- **The account may be left out while GitHub has one.** With several, a subscribe, an unsubscribe or a wait that names none is refused with their names.
+- **One webhook for each target and account.** It delivers all that the account is subscribed to there. Rome tells its webhooks by their URLs. It touches no other, and none of another connected account. Those an older version made belong to the account that was connected first.
 - **A webhook changes before another is deleted.** When GitHub refuses the change, nothing is deleted, and what was subscribed to before goes on.
 - **A target GitHub refuses holds back no other.** Its subscription is refused with GitHub's reason, and a webhook of an older version there stays as it is.
 - **Each target is compared with GitHub every six hours.** A webhook is written only when it is not as it should be. A follow is sent again, as the gateway keeps one for a day.
@@ -77,4 +78,4 @@ These events carry the same id as from the new URL, so one that comes both ways 
 
 At start Rome publishes the GitHub events that the Connector app had stored and not published yet, under their own ids. The app may still publish the same ones, and Events drops the repeat.
 
-An older version does not know the new URL and rejects what is posted there. After a downgrade, subscribe again for each repository and organization, those followed through the GitHub App too. The next upgrade joins the webhooks into one when someone subscribes on their target.
+An older version does not know the new URL and rejects what is posted there. Nor does it know the account in a subscription's id, so its `core:github_unsubscribe` finds none made since. After a downgrade, subscribe again for each repository and organization, those followed through the GitHub App too. The next upgrade joins the webhooks into one when someone subscribes on their target.

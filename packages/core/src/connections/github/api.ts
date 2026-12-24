@@ -151,7 +151,11 @@ export const github = (
       followEvents: posted.follow(
         "github",
         connectionId,
-        followGithub(askWith(api), gatewayUrl ? githubGateway(gatewayUrl, api.token) : undefined),
+        followGithub(
+          askWith(api),
+          () => posted.connectionsTo("github"),
+          gatewayUrl ? githubGateway(gatewayUrl, api.token) : undefined,
+        ),
       ),
       close: Effect.void,
     };
