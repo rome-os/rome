@@ -10,7 +10,8 @@ import type { AccountValue } from "./connected-accounts.js";
  *  `PATCH /api/spaces`, and its answer. */
 export interface SpaceListening {
   /** Rome's own account that has the space, as `account` of its entry in
-   *  `GET /api/connections`. */
+   *  `GET /api/connections`. Where that is null, since no grant named the
+   *  account, its id here is the connection's id. */
   account: AccountValue;
   /** The space's id within the account. An account that is one space has it
    *  under the account's own id. */
