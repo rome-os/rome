@@ -119,7 +119,7 @@ function mergeByKey(
 }
 
 /**
- * The chat rules of one connection's chats, on that connection's page. Every
+ * The chat rules of one connection's chats, on a page of their own. Every
  * chat runs on the connection's defaults, which one line states. The list
  * holds only the chats a guardian gave rules of their own, and a dialog adds
  * another. A kind that offers no rules shows no section, which the page
@@ -193,12 +193,7 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
   // Rome does not listen to a linkable account with no agent, whatever
   // agent a chat on it picks. A core that predates links omits `agent`.
   const silent = connection !== undefined && Boolean(connection.link) && connection.agent === null;
-  // A linkable account's agent answers each chat on it that has no agent
-  // of its own.
-  const accountAgent =
-    connection !== undefined && Boolean(connection.link) && typeof connection.agent === "string"
-      ? connection.agent
-      : undefined;
+  const accountAgent = accountAgentOf(connection);
 
   // Stable identity: every row takes this as a dependency, so an inline
   // function here would change on each render and churn their save closures.
@@ -246,10 +241,7 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
   }, [added, items, query]);
   const shownKeys = useMemo(() => new Set(shown.map(keyOf)), [shown]);
   const groups = useMemo(() => groupByContainer(shown), [shown]);
-  const defaults = connection?.chatRuleDefaults;
-  const defaultsSummary = defaults
-    ? defaultsLine(t, defaults, new Set(connection?.chatRules ?? []), accountAgent)
-    : "";
+  const defaultsSummary = defaultRules(t, connection);
   // A direct message offers only the session reset, so a kind that offers
   // another rule has group chats, which that rule's default is for.
   const groupDefaults = (connection?.chatRules ?? []).some((rule) => rule !== "session.reset");
@@ -1008,13 +1000,16 @@ function ChatRow({
   );
 }
 
-/** The values the connection's other chats run on, as one line. */
-function defaultsLine(
+/** The values the connection's chats run on unless one has rules of its own, as
+ *  one line. Empty while core says none. */
+export function defaultRules(
   t: TFunction<"settings">,
-  defaults: ChatSettings,
-  offered: ReadonlySet<ChatSettingField>,
-  accountAgent: string | undefined,
+  connection: ApiConnection | undefined,
 ): string {
+  const defaults = connection?.chatRuleDefaults;
+  if (!connection || !defaults) return "";
+  const offered = new Set(connection.chatRules);
+  const accountAgent = accountAgentOf(connection);
   const parts: string[] = [];
   if (offered.has("activation.mode")) {
     parts.push(t(`channels.conversationSettings.options.replyRule.${defaults.activation.mode}`));
@@ -1032,6 +1027,10 @@ function defaultsLine(
   if (offered.has("session.reset")) parts.push(resetSummary(t, defaults.session.reset));
   return parts.join(" · ");
 }
+
+/** A linkable account's agent answers each chat on it that has no agent of its own. */
+const accountAgentOf = (connection: ApiConnection | undefined): string | undefined =>
+  connection?.link && typeof connection.agent === "string" ? connection.agent : undefined;
 
 /** The rules a chat set for itself, as one line, in the order the panel lists them. */
 function changedSummary(

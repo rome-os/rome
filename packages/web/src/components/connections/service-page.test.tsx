@@ -160,7 +160,7 @@ describe("a service with several accounts", () => {
     const onClose = rs.fn();
     renderService("t2", [bot("t1", "@b_bot"), bot("t2", "@a_bot")], { onClose });
     expect(screen.getByRole("heading", { name: "@a_bot" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Chat rules" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Chat rules/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect @a_bot" }));
     confirmDisconnect();
     await waitFor(() => expect(onClose).toHaveBeenCalled());

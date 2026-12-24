@@ -9,7 +9,8 @@ import {
   disconnectCost,
   useDisconnect,
 } from "@/components/connections/account-actions";
-import { AccountBlocks, AccountChatRules } from "@/components/connections/account-blocks";
+import { ChatRulesSection } from "@/components/connections/chat-rules-section";
+import { AccountBlocks } from "@/components/connections/account-blocks";
 import { AddedService } from "@/components/connections/added-service";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
@@ -53,14 +54,19 @@ export function KindBadge({ kind, className }: { kind: Kind; className?: string 
   );
 }
 
-/** What each part of a service's page gets from whoever shows the page. */
-interface PageProps {
-  kind: Kind;
-  connections: readonly ApiConnection[];
+/** What opens inside a service's page, and its search. None has an address of its own. */
+interface Inside {
   onOpenSpace: (accountId: string, space: ListedSpace) => void;
+  onOpenChatRules: (accountId: string) => void;
   /** What the page's list is searched for, kept while a place is open. */
   query: string;
   onQuery: (query: string) => void;
+}
+
+/** What each part of a service's page gets from whoever shows the page. */
+interface PageProps extends Inside {
+  kind: Kind;
+  connections: readonly ApiConnection[];
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }
@@ -85,7 +91,7 @@ export function ServicePane({
   onOpen,
   onOpenAccount,
   ...page
-}: Omit<PageProps, "kind" | "onOpenSpace" | "query" | "onQuery"> & {
+}: Omit<PageProps, "kind" | keyof Inside> & {
   view: ConnectionView;
   /** Shown above the page, such as the Shopify store to finish connecting. */
   notice?: ReactNode;
@@ -96,14 +102,18 @@ export function ServicePane({
   /** Opens an account just added, once the list has it. */
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
+  const { t } = useTranslation("settings");
   const { kind, account } = view;
   // The place open from an account's list. It has no address of its own.
   const [opened, setOpened] = useState<{ accountId: string; space: ListedSpace } | null>(null);
+  // The account whose chat rules are open.
+  const [rulesOf, setRulesOf] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const props = {
     ...page,
     kind,
     onOpenSpace: (accountId: string, space: ListedSpace) => setOpened({ accountId, space }),
+    onOpenChatRules: setRulesOf,
     query,
     onQuery: setQuery,
   };
@@ -123,6 +133,23 @@ export function ServicePane({
   if (added) {
     return (
       <AddedService {...props} account={added} mark={<KindBadge kind={kind} />} onClose={onClose} />
+    );
+  }
+  const ruled = kind.accounts.find(({ id }) => id === rulesOf);
+  if (ruled) {
+    const several = kind.accounts.length > 1;
+    return (
+      <DetailPane
+        label={t("channels.conversationSettings.chatRules.title")}
+        onClose={() => setRulesOf(null)}
+        backLabel={several ? accountTitle(kind, ruled) : kind.name}
+        mark={<KindBadge kind={kind} />}
+        detail={
+          <p className="text-ui text-muted-foreground wrap-anywhere">{accountTitle(kind, ruled)}</p>
+        }
+      >
+        <ChatRulesSection connectionId={ruled.id} />
+      </DetailPane>
     );
   }
   if (space && inside && connection) {
@@ -269,7 +296,7 @@ function AddAccount({
   onRefresh,
   onFlash,
   onOpenAccount,
-}: Omit<PageProps, "connections" | "onOpenSpace" | "query" | "onQuery"> & {
+}: Omit<PageProps, "connections" | keyof Inside> & {
   start: string;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
@@ -375,7 +402,6 @@ function OnlyAccount({
   ...props
 }: PageProps & { account: Account; installStep: InstallStep }) {
   const { kind, connections, onOpenSpace, onRefresh, onFlash } = props;
-  const parts = accountParts(kind, account, connectionOf(account, connections));
   return (
     <>
       <List className="overflow-hidden rounded-12 border border-border">
@@ -395,13 +421,13 @@ function OnlyAccount({
           connection={connectionOf(account, connections)}
           connections={ofKind(kind, connections)}
           onOpenSpace={(space) => onOpenSpace(account.id, space)}
+          onOpenChatRules={() => props.onOpenChatRules(account.id)}
           query={props.query}
           onQuery={props.onQuery}
           onRefresh={onRefresh}
           onFlash={onFlash}
         />
       </List>
-      {parts.chatRules ? <AccountChatRules connectionId={account.id} /> : null}
     </>
   );
 }
@@ -546,7 +572,7 @@ function AccountPane({
         />
       }
     >
-      {hasParts({ ...parts, chatRules: false }) ? (
+      {hasParts(parts) ? (
         <List className="overflow-hidden rounded-12 border border-border">
           <AccountBlocks
             kind={kind}
@@ -554,6 +580,7 @@ function AccountPane({
             connection={connection}
             connections={ofKind(kind, connections)}
             onOpenSpace={(space) => onOpenSpace(account.id, space)}
+            onOpenChatRules={() => props.onOpenChatRules(account.id)}
             query={props.query}
             onQuery={props.onQuery}
             onRefresh={onRefresh}
@@ -561,7 +588,6 @@ function AccountPane({
           />
         </List>
       ) : null}
-      {parts.chatRules ? <AccountChatRules connectionId={account.id} /> : null}
     </DetailPane>
   );
 }
