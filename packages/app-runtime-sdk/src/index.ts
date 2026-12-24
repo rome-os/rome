@@ -3159,6 +3159,9 @@ export interface EventFilterCondition {
 export interface EventBusTrigger {
   type: "event-bus";
   eventName: string;
+  /** Whose events, for an event of a connected service. May be left out while the
+   * service has one account. */
+  account?: string;
   sourcePattern?: string;
   /** Payload conditions, AND-ed together. Absent or empty means fire on every
    * event of this name. */

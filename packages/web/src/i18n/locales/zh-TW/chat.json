@@ -852,6 +852,7 @@
     "sendMessage": "傳送訊息",
     "action": "動作",
     "account": "帳號",
+    "eventAccount": "監聽帳號",
     "device": "裝置"
   },
   "voiceConversation": {

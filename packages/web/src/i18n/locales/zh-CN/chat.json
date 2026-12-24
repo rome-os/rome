@@ -852,6 +852,7 @@
     "sendMessage": "发送消息",
     "action": "动作",
     "account": "账号",
+    "eventAccount": "监听账号",
     "device": "设备"
   },
   "voiceConversation": {

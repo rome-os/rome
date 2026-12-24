@@ -18,6 +18,8 @@ export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction"> & {
         ensure(wait: {
           eventName: string;
           filter: EventFilterCondition[];
+          /** The account whose events are waited for. Left out, the service has one. */
+          account?: string;
           dryRun: boolean;
         }): Promise<{ ok: true; subscription: string } | { ok: false; error: string }>;
       }
@@ -44,6 +46,9 @@ export interface EventSourcesDeps {
   listSources: () => DeclaredEventSource[];
   /** Whether a producer has emitted this type since boot. */
   isKnownEventType: (eventName: string) => boolean;
+  /** The account a wait on an event means, or why it means none
+   * (connections/connection-layer/event-account.ts). */
+  eventAccountFor?: (eventName: string, account?: string) => { account?: string; error?: string };
 }
 
 /**
@@ -94,7 +99,10 @@ export class EventSources {
     eventName: string,
     filter: EventFilterCondition[],
     run: RunEnsureAction,
+    asked?: string,
   ): Promise<EventWaitResult> {
+    const { account, error } = this.deps.eventAccountFor?.(eventName, asked) ?? {};
+    if (error !== undefined) return { ok: false, error };
     const source = this.sourceFor(eventName);
     if (!source) {
       if (this.deps.isKnownEventType(eventName)) return { ok: true };
@@ -110,7 +118,7 @@ export class EventSources {
     // two at once can drop each other's event.
     const result = await this.serialized(
       `${source.appId}:${source.ensureAction ?? source.events}`,
-      () => this.ensure(source, eventName, filter, run, false),
+      () => this.ensure(source, eventName, filter, run, false, account),
     );
     if (!result.ok) return result;
     return { ok: true, subscription: result.subscription as Subscription };
@@ -146,10 +154,13 @@ export class EventSources {
     filter: EventFilterCondition[],
     run: RunEnsureAction,
     dryRun: boolean,
+    account?: string,
   ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }> {
     const missing = missingKeys(source.keys, filter);
     if (missing) return { ok: false, error: `${eventName} needs ${missing}` };
-    if (source.ensure) return source.ensure({ eventName, filter, dryRun });
+    if (source.ensure) {
+      return source.ensure({ eventName, filter, ...(account ? { account } : {}), dryRun });
+    }
 
     const expected = dryRun ? ["active", "inactive"] : ["existing", "created"];
     // The manifest names the declaring app's own action, by its local name or
