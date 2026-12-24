@@ -12,7 +12,7 @@ import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
 import { isMissingTool } from "../../apps/actions/types.js";
-import { addedServiceAccounts, addedServices } from "../../db/schema/system.js";
+import { addedServiceAccounts, addedServices, connections } from "../../db/schema/system.js";
 import { createTestDb } from "../../test/db.js";
 import { REMOTE_MCP_GATE } from "../kinds-on-trial.js";
 import { type AddedServiceAccess, RomeAddedServices } from "../../connections/added-services.js";
@@ -184,7 +184,17 @@ function world(real?: AddedServiceAccess, severalAccounts = false) {
       kinds,
     };
   }
-  const rows = () => db.select().from(addedServices).all();
+  const rows = () =>
+    db
+      .select({
+        id: addedServices.id,
+        name: addedServices.name,
+        address: addedServiceAccounts.address,
+      })
+      .from(addedServices)
+      .innerJoin(connections, eq(connections.connectionKind, addedServices.id))
+      .innerJoin(addedServiceAccounts, eq(addedServiceAccounts.connectionId, connections.id))
+      .all();
   return {
     db,
     start,
@@ -285,7 +295,6 @@ it("gives another id when a service at another address holds the first", async (
   let rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
-  w.db.update(addedServices).set({ address: WIKI }).where(eq(addedServices.id, id)).run();
   w.db.update(addedServiceAccounts).set({ address: WIKI }).run();
   rome = await w.start();
   await rome.connect(DOCS, "More docs");
@@ -615,6 +624,15 @@ it("changes one account at a reconnect, also when that moves it to a new address
     expect(w.called).toEqual([`search ${DOCS} k1`, `search ${WIKI} k3`]);
   }
   for (const address of [DOCS, WIKI]) expect((await rome.add(address, "More")).status).toBe(409);
+
+  // What Rome kept of the moved account goes with it.
+  await rome.send(
+    "DELETE",
+    `/connections/${rome.registry.all().find((each) => each.id === home)!.id}`,
+  );
+  expect(w.rows()).toMatchObject([{ address: DOCS }]);
+  await rome.addAccount(id, "k4", "Home");
+  expect(w.rows()).toMatchObject([{ address: DOCS }, { address: DOCS }]);
 });
 
 it("offers another account only where the service has accounts and adding by URL is on", async () => {

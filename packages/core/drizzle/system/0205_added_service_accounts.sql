@@ -9,5 +9,6 @@ CREATE TABLE `added_service_accounts` (
 );
 --> statement-breakpoint
 INSERT INTO `added_service_accounts`("connection_id", "address", "tools", "tools_read_at") SELECT c.id, s.address, s.tools, s.tools_read_at FROM `added_services` s JOIN `connections` c ON c.connection_kind = s.id;--> statement-breakpoint
+ALTER TABLE `added_services` DROP COLUMN `address`;--> statement-breakpoint
 ALTER TABLE `added_services` DROP COLUMN `tools`;--> statement-breakpoint
 ALTER TABLE `added_services` DROP COLUMN `tools_read_at`;

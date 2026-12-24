@@ -236,7 +236,9 @@ describe("a server that works without a sign-in and offers one", () => {
     expect(await failureOf(person({ renewing: true }))).toBe(
       `The sign-in at ${server.host} cannot be reached now. Try again later.`,
     );
-    expect(await signedIn()).toMatchObject({ credential: { material: {} } });
+    const first = await signedIn();
+    expect(first).toMatchObject({ credential: { material: {} } });
+    expect(first.open).toBeUndefined();
   });
 
   it("asks for no key when it refuses to register Rome", async () => {

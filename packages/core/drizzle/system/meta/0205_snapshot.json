@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "48dc1f0f-fcfb-4951-9576-bcc7310472cb",
+  "id": "0780f296-9aeb-4e3d-a663-b8757528f7b5",
   "prevId": "ffa84f08-df24-4d81-8d75-57dee4e0a892",
   "tables": {
     "account_codes": {
@@ -333,13 +333,6 @@
         },
         "name": {
           "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "address": {
-          "name": "address",
           "type": "text",
           "primaryKey": false,
           "notNull": true,

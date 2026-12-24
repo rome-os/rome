@@ -583,10 +583,12 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const kinds = [
       ...kindEntries(connections, {
         excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
-        // An added service is in `connections` only once it has an account.
         offers: (kind) => {
           const added = registry.getDescriptor(kind)?.added;
-          return added ? addsByUrl && !added.open : offersKind(registry, kind);
+          if (!added) return offersKind(registry, kind);
+          // One that is being disconnected takes no other account.
+          const has = registry.find(kind).some((each) => each.state() !== null);
+          return addsByUrl && has && !added.open;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),

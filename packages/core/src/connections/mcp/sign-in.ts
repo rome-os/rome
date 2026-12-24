@@ -27,7 +27,7 @@ import { fetchUntil, readServer, SignInAsked, whyNotConnected } from "./server.j
 export interface SignedIn {
   credential: Credential;
   tools: readonly ServiceTool[];
-  /** The server works without a sign-in and offers none. */
+  /** The server works without a sign-in and said that it offers none. */
   open?: true;
 }
 
@@ -107,6 +107,9 @@ export const signIn = (
       Effect.tryPromise((signal) => ask(fetchUntil(signal))).pipe(Effect.timeout(SIGN_IN_LIMIT_MS)),
     );
 
+  /** Whether nobody answered what the server offers. */
+  let offerUnknown = false;
+
   /** As {@link discover}, or null when there is nothing Rome can use. A reconnect
    *  fails when that is only because nobody answered: going on would replace the
    *  sign-in it renews with none. So does adding an account, which needs a sign-in. */
@@ -122,6 +125,11 @@ export const signIn = (
         }),
       ).pipe(
         Effect.orElseSucceed(() => null),
+        Effect.tap((found) =>
+          Effect.sync(() => {
+            if (!found && unanswered > 0) offerUnknown = true;
+          }),
+        ),
         Effect.flatMap((found) =>
           !found && unanswered > 0 && (ctx.renewing || ctx.adding)
             ? Effect.fail(
@@ -281,7 +289,12 @@ export const signIn = (
         new Error(`${host} works without a sign-in, so it has no other account to add.`),
       );
     // Going without a sign-in is no choice where that is what the server refused.
-    if (!server) return { credential: keyCredential(), ...open, open: true as const };
+    if (!server)
+      return {
+        credential: keyCredential(),
+        ...open,
+        ...(offerUnknown ? {} : { open: true as const }),
+      };
     if (!(ctx.refused || ctx.adding || (yield* wantsSignIn)))
       return { credential: keyCredential(), ...open };
     // No key here, as the server never asked for one.

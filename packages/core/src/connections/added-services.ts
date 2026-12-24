@@ -9,7 +9,7 @@
 // One fiber for each record reads the service's tools again. It starts with the
 // record, or with Rome, and ends when the record is deleted or Rome stops.
 
-import { eq, or } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { Cause, Effect, Fiber, Queue, Schedule, type Scope } from "effect";
 import { z } from "zod";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
@@ -104,9 +104,7 @@ const READ_EVERY_MINUTES = 60;
 interface AddedService {
   id: string;
   name: string;
-  /** Where the next account signs in. */
-  address: string;
-  /** By connection. */
+  /** By connection, the oldest first. The next account signs in where that one did. */
   accounts: Map<string, { address: string; tools: readonly ServiceTool[] }>;
 }
 
@@ -124,6 +122,9 @@ const storedTools = z.array(
 
 const profileSchema = z.object({ account: z.string(), open: z.literal(true).optional() });
 const accountIn = (profile: ProfileRecord) => profileSchema.safeParse(profile).data?.account;
+
+const oldestAddress = (service: AddedService | null) =>
+  service?.accounts.values().next().value?.address;
 
 const REMOVED = "This service was removed. Add it again.";
 
@@ -202,9 +203,10 @@ export class RomeAddedServices implements AddedServices {
   ) {}
 
   registerAll(): void {
-    const { id, address } = addedServices;
-    for (const each of this.deps.db.select({ id, address }).from(addedServices).all())
-      this.deps.registry.register(this.#describe(each.id, new URL(each.address)));
+    for (const { id } of this.deps.db.select({ id: addedServices.id }).from(addedServices).all()) {
+      const address = oldestAddress(this.#record(id));
+      if (address) this.deps.registry.register(this.#describe(id, new URL(address)));
+    }
   }
 
   prepare(address: string, givenName: string): ReturnType<AddedServices["prepare"]> {
@@ -248,8 +250,8 @@ export class RomeAddedServices implements AddedServices {
     const account = { address, tools: storedTools.parse(added.tools), toolsReadAt: new Date() };
     try {
       tx.insert(addedServices)
-        .values({ id, name, address })
-        .onConflictDoUpdate({ target: addedServices.id, set: { name, address } })
+        .values({ id, name })
+        .onConflictDoUpdate({ target: addedServices.id, set: { name } })
         .run();
       tx.insert(addedServiceAccounts)
         .values({ connectionId, ...account })
@@ -416,6 +418,7 @@ export class RomeAddedServices implements AddedServices {
       .from(addedServiceAccounts)
       .innerJoin(connections, eq(connections.id, connectionId))
       .where(eq(connections.connectionKind, id))
+      .orderBy(asc(connections.createdAt), asc(connections.id))
       .all()
       .map((each) => {
         const stored = storedTools.safeParse(each.tools);
@@ -425,19 +428,19 @@ export class RomeAddedServices implements AddedServices {
     return { ...row, accounts: new Map(accounts) };
   }
 
-  /** The service that has the address `href`, or an account there. */
+  /** The service that has an account at the address `href`. */
   #at(exec: DrizzleDb | DrizzleTx, href: string): { id: string; name: string } | undefined {
     return exec
       .select({ id: addedServices.id, name: addedServices.name })
       .from(addedServices)
-      .leftJoin(connections, eq(connections.connectionKind, addedServices.id))
-      .leftJoin(addedServiceAccounts, eq(addedServiceAccounts.connectionId, connections.id))
-      .where(or(eq(addedServices.address, href), eq(addedServiceAccounts.address, href)))
+      .innerJoin(connections, eq(connections.connectionKind, addedServices.id))
+      .innerJoin(addedServiceAccounts, eq(addedServiceAccounts.connectionId, connections.id))
+      .where(eq(addedServiceAccounts.address, href))
       .get();
   }
 
   #addressOf(id: string): string | undefined {
-    return this.#record(id)?.address ?? this.#trying.get(id)?.url.href;
+    return oldestAddress(this.#record(id)) ?? this.#trying.get(id)?.url.href;
   }
 
   /** Why `name` cannot be the name of the service `id`, or null. */
@@ -488,16 +491,16 @@ export class RomeAddedServices implements AddedServices {
   #describe(id: string, url: URL): ConnectionDescriptor {
     const { access, registry } = this.deps;
     const record = () => this.#record(id);
-    const newestAddress = () => record()?.address ?? url.href;
+    const firstAddress = () => oldestAddress(record()) ?? url.href;
     const addressOf = (profile: ProfileRecord) => {
       const its = registry.find(id).find((each) => accountIn(each.profile) === accountIn(profile));
-      return (its && record()?.accounts.get(its.id)?.address) ?? newestAddress();
+      return (its && record()?.accounts.get(its.id)?.address) ?? firstAddress();
     };
     const connect = Effect.fnUntraced(
       { self: this },
       function* (interact: SetupInteraction, ctx: SetupContext) {
         const renewed = registry.find(id).find((each) => each.id === ctx.renewing);
-        const kept = renewed ? addressOf(renewed.profile) : newestAddress();
+        const kept = renewed ? addressOf(renewed.profile) : firstAddress();
         const address = ctx.address ?? kept;
         yield* Effect.acquireRelease(
           Effect.sync(() => this.#try(id, new URL(address))),
@@ -526,7 +529,7 @@ export class RomeAddedServices implements AddedServices {
       serviceId: id,
       added: {
         get host() {
-          return new URL(newestAddress()).host;
+          return new URL(firstAddress()).host;
         },
         get lets() {
           const accounts = [...(record()?.accounts.values() ?? [])];

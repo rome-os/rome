@@ -33,7 +33,7 @@ it("gives the account of each added service the address and the tools of the ser
     ["w", "https://wiki", "[]", 2],
   ]);
   expect(rows("added_services")).toEqual([
-    ["docs_1", "Docs", "https://docs"],
-    ["wiki_1", "Wiki", "https://wiki"],
+    ["docs_1", "Docs"],
+    ["wiki_1", "Wiki"],
   ]);
 });
