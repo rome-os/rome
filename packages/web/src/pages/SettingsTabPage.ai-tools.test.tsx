@@ -517,6 +517,27 @@ describe("AI Tools refresh", () => {
     expect(screen.queryByText(/Retry in a chat/)).toBeNull();
   });
 
+  it("holds the place of an unconfirmed quota's note on the next visit", async () => {
+    const claude = {
+      loggedIn: true,
+      authMethod: "claude.ai",
+      quotaExhausted: true,
+      quotaUnconfirmed: true,
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
+      const url = String(input);
+      return ok(url === "/api/ai-tools/status" ? { claude, codex: { loggedIn: false } } : {});
+    }) as typeof fetch);
+    const note = /Retry in a chat, or send a message, to check/;
+    render(<AiToolsPanel showUsage={false} />);
+    await screen.findByText("Quota status unknown");
+    cleanup();
+
+    rs.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+    render(<AiToolsPanel showUsage={false} />);
+    expect(screen.getByText(note).getAttribute("data-slot")).toBe("skeleton");
+  });
+
   it("keeps a refresh failure visible", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);

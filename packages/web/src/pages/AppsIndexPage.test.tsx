@@ -1119,6 +1119,24 @@ describe("AppsIndexPage ghost tiles", () => {
     expect(mySection.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3 * 2);
   });
 
+  it("draws no loading tiles once the first list read has failed", async () => {
+    localStorage.setItem("rome.loading-count.apps.local", "3");
+    let fail!: (value: Response) => void;
+    const read = new Promise<Response>((resolve) => {
+      fail = resolve;
+    });
+    rs.spyOn(globalThis, "fetch").mockImplementation(() => read.then((r) => r.clone()));
+    renderPage();
+    const mySection = screen.getByRole("region", { name: "My apps" });
+    expect(mySection.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3 * 2);
+
+    fail(Response.json({ error: "Apps are down" }, { status: 503 }));
+    expect(await screen.findByText("Apps are down")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0),
+    );
+  });
+
   it("seeds a chat draft from the New app ghost tile", async () => {
     const user = userEvent.setup();
     mockBackend({ installed: [] });

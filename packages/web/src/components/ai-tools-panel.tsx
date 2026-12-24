@@ -655,12 +655,15 @@ const CARD_USAGE = 2;
 // Added to CARD_USAGE for each line the usage block shows above its windows.
 const USAGE_ERROR_LINE = 1;
 const USAGE_CREDITS_LINE = 2;
+// Added to any shape for the note on a usage limit that could not be confirmed.
+const QUOTA_NOTE = 8;
 
 /** An account card while the accounts are read, at the height of the `CARD_*` shape. */
-function AiToolCardSkeleton({ shape }: { shape: number }) {
+function AiToolCardSkeleton({ shape, provider }: { shape: number; provider: string }) {
   const { t } = useTranslation("settings");
-  const connected = shape !== CARD_SIGNED_OUT;
-  const usageLines = shape - CARD_USAGE;
+  const card = shape % QUOTA_NOTE;
+  const connected = card !== CARD_SIGNED_OUT;
+  const usageLines = card - CARD_USAGE;
   return (
     <div aria-hidden className="overflow-hidden rounded-12 border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
@@ -682,6 +685,11 @@ function AiToolCardSkeleton({ shape }: { shape: number }) {
           className={`ml-auto h-[var(--control-h-md)] max-w-full ${connected ? "w-64" : "w-36"}`}
         />
       </div>
+      {shape >= QUOTA_NOTE ? (
+        <p className="border-t border-border p-4 text-ui">
+          <TextSkeleton>{t("aiTools.quotaUnknownNote", { provider })}</TextSkeleton>
+        </p>
+      ) : null}
       {usageLines >= 0 ? (
         <div className="border-t border-border p-4">
           {usageLines & USAGE_ERROR_LINE ? (
@@ -1266,16 +1274,24 @@ export function AiToolsPanel({
             (account?.authMethod === "stored-compatible" ||
               account?.authMethod === "environment" ||
               configuredAnthropicProvider?.hasApiKey === true);
+          const note =
+            !apiKey &&
+            account?.loggedIn === true &&
+            account.quotaExhausted === true &&
+            account.quotaUnconfirmed === true
+              ? QUOTA_NOTE
+              : 0;
           if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) {
             const showsCredits =
               statusKey === "codex" && account?.authMode === "chatgpt" && allowsChatgptCredits;
             return (
+              note +
               CARD_USAGE +
               (account?.usage?.error ? USAGE_ERROR_LINE : 0) +
               (showsCredits ? USAGE_CREDITS_LINE : 0)
             );
           }
-          return apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT;
+          return note + (apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT);
         });
   // A chat's sign-in panel shows no usage, so it keeps its own.
   const shapesKey = showHeader ? "ai-tools.settings" : "ai-tools.sign-in";
@@ -1328,6 +1344,7 @@ export function AiToolsPanel({
                 <AiToolCardSkeleton
                   key={provider.id}
                   shape={placeholderShapes[index] ?? CARD_SIGNED_OUT}
+                  provider={t(`aiTools.providers.${provider.i18nKey}.name` as const)}
                 />
               ))
             : null}
@@ -1932,7 +1949,7 @@ export function AiToolsPanel({
               {refreshError}
             </p>
           ) : null}
-          {cardsPending && placeholderShapes.some((shape) => shape >= CARD_USAGE) ? (
+          {cardsPending && placeholderShapes.some((shape) => shape % QUOTA_NOTE >= CARD_USAGE) ? (
             // On a phone the label wraps the heading onto a second line.
             <span aria-hidden className="invisible">
               <LastChecked at={new Date(Date.now() - 5 * 60_000).toISOString()} />

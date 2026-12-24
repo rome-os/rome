@@ -194,6 +194,9 @@ export function TeamSection() {
   }
 
   const pending = team.isPending;
+  // Which row is the reader's own is known only with their identity. The rows wait
+  // for it when that row holds panels, so its extra height never leaves and returns.
+  const rowsPending = pending || (skeletonOwnPanels > 0 && awaitsFirstRead(identity));
   const {
     cloudEmailAccess: emails = [],
     joined = [],
@@ -251,10 +254,10 @@ export function TeamSection() {
           ready={!pending}
           onCreated={() => void refresh()}
         />
-        {guardianRow && emails.length === 0 && (
+        {!rowsPending && guardianRow && emails.length === 0 && (
           <ul className="divide-y divide-border">{guardianRow}</ul>
         )}
-        {pending ? (
+        {rowsPending ? (
           <>
             <ul role="status" aria-label={t("page.loading")} className="divide-y divide-border">
               {Array.from({ length: skeletonPeople }, (_, index) => (

@@ -17,6 +17,7 @@ afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
+  localStorage.clear();
 });
 
 const DAY = 86_400_000;
@@ -445,6 +446,36 @@ describe("SettingsPage Team tab", () => {
     release();
     await user.click(await screen.findByRole("button", { name: "Retry" }));
     expect(((await inviteField()) as HTMLInputElement).value).toBe("lin@example.com");
+  });
+
+  it("keeps a member's own row in place until it is known which one is theirs", async () => {
+    localStorage.setItem("rome.loading-count.team.github", "1");
+    let identify!: (value: Response) => void;
+    const identity = new Promise<Response>((resolve) => {
+      identify = resolve;
+    });
+    const { team } = mockBackend();
+    const answer = rs.mocked(globalThis.fetch).getMockImplementation() as typeof fetch;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+      const path = String(input);
+      if (path === "/api/auth/me") return identity;
+      if (path === "/api/team/github") {
+        return ok({ member: true, available: true, choice: "undecided", account: null });
+      }
+      return answer(input, init);
+    }) as typeof fetch);
+    renderSettings("/settings/team");
+
+    const send = await screen.findByRole("button", { name: "Send invite" });
+    await userEvent.type(await inviteField(), "lin@example.com");
+    // The team is read, so an invite can go, but the rows still hold their place.
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole("status", { name: "Loading settings..." })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Members" })).toBeNull();
+
+    identify(ok({ kind: "visitor", email: team.cloudEmailAccess[0] }));
+    const members = await screen.findByRole("list", { name: "Members" });
+    expect(within(members).getByText("Connect more platforms")).toBeTruthy();
   });
 
   it("shows a failed load with a retry", async () => {

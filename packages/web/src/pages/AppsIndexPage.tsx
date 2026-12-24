@@ -295,7 +295,7 @@ export default function AppsIndexPage() {
   const { t } = useTranslation("apps");
   const { t: tCommon } = useTranslation("common");
   const navigate = useNavigate();
-  const { apps, error: appsError } = useAppsList();
+  const { apps, error: appsError, awaitsFirst } = useAppsList();
   const invalidateApps = useInvalidateApps();
   const lifecycle = useAppLifecycle(apps);
   const loadError = appsError ? appsError.message || t("installed.errors.loadFailed") : null;
@@ -627,12 +627,12 @@ export default function AppsIndexPage() {
             </EmptyStateAction>
           </EmptyState>
         ) : (
-          <div className="flex flex-col gap-6" aria-busy={apps === null}>
+          <div className="flex flex-col gap-6" aria-busy={awaitsFirst}>
             {showMySection ? (
               <Section aria-label={t("sections.my.title")}>
                 <SectionHeader title={t("sections.my.title")} count={myAppsCount} />
                 <div className={tileGridClass}>
-                  {apps === null
+                  {awaitsFirst
                     ? renderSkeletonTiles("my", mySkeletons)
                     : visibleMyApps.map((app) => renderInstalledTile(app))}
                   {/* Hidden while searching so the grid holds only matches. */}
@@ -651,7 +651,7 @@ export default function AppsIndexPage() {
               <Section aria-label={t("sections.appstore.title")}>
                 <SectionHeader title={t("sections.appstore.title")} count={storeAppsCount} />
                 <div className={tileGridClass}>
-                  {apps === null
+                  {awaitsFirst
                     ? renderSkeletonTiles("appstore", storeSkeletons)
                     : visibleStoreApps.map((app) => renderInstalledTile(app))}
                   {isSearching ? null : (
@@ -670,7 +670,7 @@ export default function AppsIndexPage() {
                 <SectionHeader title={t("sections.builtin.title")} count={builtinCount} />
                 <div className={tileGridClass}>
                   {visibleBuiltins.map((entry) => renderBuiltinTile(entry))}
-                  {apps === null
+                  {awaitsFirst
                     ? renderSkeletonTiles("builtin", builtinSkeletons)
                     : visibleBuiltinApps.map((app) => renderInstalledTile(app))}
                 </div>
