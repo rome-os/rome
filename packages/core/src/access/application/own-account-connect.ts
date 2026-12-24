@@ -24,7 +24,8 @@ export function ownAccountConnected(): {
       return (tx) => {
         const { identity, access } = memberContextWithinTx(tx);
         const guardian = access.members().find((member) => member.role === "guardian");
-        if (guardian) giveGuardian(identity, guardian.personId, { platform, accountId });
+        if (!guardian) return;
+        giveGuardian(identity, guardian.personId, { platform, accountId, byConnecting: true });
       };
     },
   };

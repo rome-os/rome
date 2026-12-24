@@ -12,7 +12,7 @@ import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
 import { isMissingTool } from "../../apps/actions/types.js";
-import { addedServices } from "../../db/schema/system.js";
+import { addedServiceAccounts, addedServices, connections } from "../../db/schema/system.js";
 import { createTestDb } from "../../test/db.js";
 import { REMOTE_MCP_GATE } from "../kinds-on-trial.js";
 import { type AddedServiceAccess, RomeAddedServices } from "../../connections/added-services.js";
@@ -60,7 +60,7 @@ function world(real?: AddedServiceAccess) {
   });
   const service = {
     reads: 0,
-    list: (): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer> =>
+    list: (_key: string): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer> =>
       Effect.sync(() => [has(toolName)]),
     result: { content: [{ type: "text", text: "ok" }] } as ToolResult,
   };
@@ -75,6 +75,7 @@ function world(real?: AddedServiceAccess) {
         return {
           credential: { material: { key }, expiresAt: "never" as const },
           tools: [has(toolName)],
+          ...(key === "none" ? { open: true } : {}),
         };
       }),
     adapterOf: (its) => ({
@@ -90,7 +91,7 @@ function world(real?: AddedServiceAccess) {
         listTools: () =>
           Effect.suspend(() => {
             service.reads++;
-            return service.list();
+            return service.list(credential.material.key as string);
           }),
         followEvents: followNothing,
         close: Effect.void,
@@ -144,6 +145,13 @@ function world(real?: AddedServiceAccess) {
       await input(cid, { key: "k1" });
       return ended(cid);
     };
+    /** Signs in to one more account of the service `id`, and gives it a name. */
+    const addAccount = async (id: string, key: string, account: string) => {
+      const { cid } = (await send("POST", `/connections/${id}/start`)).body;
+      await input(cid, { key });
+      await input(cid, { account });
+      return { cid, state: await ended(cid) };
+    };
     const connections = new RomeConnections({
       events: NO_EVENTS,
       held: heldConnections(registry),
@@ -169,11 +177,22 @@ function world(real?: AddedServiceAccess) {
       input,
       ended,
       connect,
+      addAccount,
       listed,
       kinds,
     };
   }
-  const rows = () => db.select().from(addedServices).all();
+  const rows = () =>
+    db
+      .select({
+        id: addedServices.id,
+        name: addedServices.name,
+        address: addedServiceAccounts.address,
+      })
+      .from(addedServices)
+      .innerJoin(connections, eq(connections.connectionKind, addedServices.id))
+      .innerJoin(addedServiceAccounts, eq(addedServiceAccounts.connectionId, connections.id))
+      .all();
   return {
     db,
     start,
@@ -274,7 +293,7 @@ it("gives another id when a service at another address holds the first", async (
   let rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
-  w.db.update(addedServices).set({ address: WIKI }).where(eq(addedServices.id, id)).run();
+  w.db.update(addedServiceAccounts).set({ address: WIKI }).run();
   rome = await w.start();
   await rome.connect(DOCS, "More docs");
   const [, other] = w.rows();
@@ -457,7 +476,7 @@ it("saves no credential when the record cannot be saved, and never says the addr
   w.db.run(sql`DROP TRIGGER full`);
   await rome.connect(DOCS, "Docs");
   const { kinds } = (await rome.send("GET", "/connections")).body;
-  expect(kinds).toMatchObject([{ name: "Docs", host: "mcp.example.com", connect: null }]);
+  expect(kinds).toMatchObject([{ name: "Docs", host: "mcp.example.com" }]);
   await rome.send("GET", `/connections/${rome.registry.all()[0].id}`);
   await rome.add(DOCS);
   expect(w.answers.join("\n")).not.toContain("s3cret");
@@ -533,6 +552,149 @@ async function restarted() {
   const fails = (tool: string) => call(rome, id, "Docs", tool).catch(() => {});
   return { w, rome, id, names, pass, fails };
 }
+
+it("keeps two accounts of a service apart, each with its own key and tools", async () => {
+  const w = world();
+  let rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const [{ id }] = w.rows();
+  w.changeTool("find");
+  expect((await rome.addAccount(id, "k2", " yu@home.com ")).state).toMatchObject({
+    status: "done",
+  });
+  const named = (name: string): ServiceTool => ({ name, inputSchema: { type: "object" } });
+  w.service.list = (key) => Effect.succeed([named(key === "k1" ? "search" : "find")]);
+  for (const again of [false, true]) {
+    if (again) {
+      rome = await w.start();
+      await expect.poll(() => w.service.reads).toBe(2);
+    }
+    expect(rome.connections.list()).toEqual([
+      { service: id, account: "Docs", state: "working" },
+      { service: id, account: "yu@home.com", state: "working" },
+    ]);
+    expect(rome.connections.tools()).toMatchObject([
+      { name: "search", accounts: [{ account: "Docs" }] },
+      { name: "find", accounts: [{ account: "yu@home.com" }] },
+    ]);
+    w.called.length = 0;
+    await call(rome, id, "Docs");
+    await call(rome, id, "yu@home.com", "find");
+    expect(w.called).toEqual([`search ${DOCS} k1`, `find ${DOCS} k2`]);
+  }
+
+  const [first, second] = rome.registry.all().map((each) => each.id);
+  await rome.send("DELETE", `/connections/${first}`);
+  await call(rome, id, "yu@home.com", "find");
+  expect(w.rows()).toMatchObject([{ id, name: "Docs" }]);
+  await rome.send("DELETE", `/connections/${second}`);
+  expect([w.rows(), rome.kinds()]).toEqual([[], []]);
+});
+
+it("asks for a name until it is one that no account of the service has", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const [{ id }] = w.rows();
+  const { cid, state } = await rome.addAccount(id, "k2", "dOCS");
+  expect(state).toMatchObject({ status: "awaiting-input", form: { id: "added_service_account" } });
+  expect(state.error).toContain("already named dOCS");
+  for (const account of ["", "x".repeat(81), "a\nb"]) {
+    await rome.input(cid, { account });
+    expect(await rome.ended(cid)).toMatchObject({ error: expect.any(String) });
+  }
+  expect(rome.connections.list()).toHaveLength(1);
+  await rome.input(cid, { account: "Home" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(rome.connections.list()).toMatchObject([{ account: "Docs" }, { account: "Home" }]);
+});
+
+it("changes one account at a reconnect, also when that moves it to a new address", async () => {
+  const MOVED = "https://wiki.example.org/mcp?key=s3cret";
+  const w = world();
+  let rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const [{ id }] = w.rows();
+  await rome.addAccount(id, "k2", "Home");
+  const [, home] = rome.registry.all().map((each) => each.id);
+  const { cid } = (await rome.send("POST", `/connections/${home}/start`, { address: MOVED })).body;
+  await rome.input(cid, { key: "k3" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  for (const again of [false, true]) {
+    if (again) rome = await w.start();
+    w.called.length = 0;
+    await call(rome, id, "Docs");
+    await call(rome, id, "Home");
+    expect(w.called).toEqual([`search ${DOCS} k1`, `search ${MOVED} k3`]);
+  }
+  for (const address of [DOCS, MOVED]) expect((await rome.add(address, "More")).status).toBe(409);
+  const [listed] = (await rome.send("GET", "/connections")).body.kinds;
+  expect(listed.host).toBe("mcp.example.com");
+  const hosts = listed.accounts.map((each: { name: string; host: string }) => [
+    each.name,
+    each.host,
+  ]);
+  expect(Object.fromEntries(hosts)).toEqual({ Docs: "mcp.example.com", Home: "wiki.example.org" });
+
+  // What Rome kept of the moved account goes with it.
+  await rome.send(
+    "DELETE",
+    `/connections/${rome.registry.all().find((each) => each.id === home)!.id}`,
+  );
+  expect(w.rows()).toMatchObject([{ address: DOCS }]);
+  await rome.addAccount(id, "k4", "Home");
+  expect(w.rows()).toMatchObject([{ address: DOCS }, { address: DOCS }]);
+});
+
+it("offers another account only where the service has accounts and adding by URL is on", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect(DOCS, "Docs");
+  const [{ id }] = w.rows();
+  const offered = async () =>
+    (await rome.send("GET", "/connections")).body.kinds.find(
+      (each: { kind: string }) => each.kind === id,
+    ).connect;
+  const start = { start: `/api/connections/${id}/start` };
+  expect(await offered()).toEqual(start);
+  // The next account signs in where the first is, whatever the second moved to.
+  await rome.addAccount(id, "k2", "Home");
+  const [, home] = rome.registry.all();
+  const { cid } = (await rome.send("POST", `/connections/${home.id}/start`, { address: WIKI }))
+    .body;
+  await rome.input(cid, { key: "none" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(await offered()).toEqual(start);
+  await rome.addAccount(id, "k3", "Work");
+  expect(
+    w
+      .rows()
+      .map(({ address }) => address)
+      .sort(),
+  ).toEqual([DOCS, DOCS, WIKI].sort());
+  setGateOverride(REMOTE_MCP_GATE, false);
+  expect(await offered()).toBeNull();
+  expect((await rome.send("POST", `/connections/${id}/start`)).status).toBe(404);
+});
+
+it("offers no other account at a service that works without a sign-in", async () => {
+  const server = await standInMcpServer({});
+  try {
+    const w = world({
+      signIn: (address, interact, ctx) =>
+        signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
+      adapterOf: remoteMcp,
+    });
+    const rome = await w.start();
+    expect(await rome.ended((await rome.add(server.address, "Docs")).body.cid)).toMatchObject({
+      status: "done",
+    });
+    const { kinds } = (await rome.send("GET", "/connections")).body;
+    expect(kinds).toMatchObject([{ kind: w.rows()[0].id, connect: null }]);
+  } finally {
+    await server.close();
+  }
+});
 
 it("reads the tools at the start and then every hour", async () => {
   const { w, names, pass } = await restarted();

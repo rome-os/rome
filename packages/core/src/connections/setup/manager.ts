@@ -485,9 +485,9 @@ export class SetupManager {
       given.credential,
       given.profile,
       {
-        inTx: (tx) => {
+        inTx: (tx, connectionId) => {
           joined?.(tx);
-          if (added) addedServices?.save(tx, target.connectionKind, added);
+          if (added) addedServices?.save(tx, target.connectionKind, connectionId, added);
         },
         ...(target.connectionId ? {} : { newConnection: true }),
         wanted: () => managed.session.takeGrant(),

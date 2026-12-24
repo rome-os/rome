@@ -196,7 +196,7 @@ describe("where the tools reach an app", () => {
 describe("feishu descriptor shape", () => {
   it("declares one `app` grant and a talker needing it", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
-    const tools = desc.adapter!.tools();
+    const tools = desc.adapter!.tools("c1");
     expect(desc.connectionKind).toBe("feishu");
     expect(desc.grant).toBe("app");
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -231,7 +231,7 @@ describe("feishu descriptor shape", () => {
   });
 
   it("describes its tools without another tool's name, which an app writes in another way", () => {
-    const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools();
+    const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools("c1");
     const said = tools.map(({ description, inputSchema }) =>
       JSON.stringify([description, inputSchema]),
     );

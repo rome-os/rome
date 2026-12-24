@@ -165,7 +165,7 @@ export interface NeededSetting {
 }
 
 /** Why only reconnecting fixes a broken connection. */
-export type BrokenReason = "access-refused" | "account-unknown";
+export type BrokenReason = "access-refused" | "account-unknown" | "permission-missing";
 
 /** Core's answer to how a connection stands (docs/design/connections.md). */
 export type ApiConnectionStatus =

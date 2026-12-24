@@ -27,6 +27,8 @@ import { fetchUntil, readServer, SignInAsked, whyNotConnected } from "./server.j
 export interface SignedIn {
   credential: Credential;
   tools: readonly ServiceTool[];
+  /** The server works without a sign-in and said that it offers none. */
+  open?: true;
 }
 
 export interface SignInTarget {
@@ -58,7 +60,13 @@ class PageSignIn implements OAuthClientProvider {
   }
 
   get clientMetadata() {
-    return { client_name: "Rome", redirect_uris: [this.redirectUrl] };
+    return {
+      client_name: "Rome",
+      redirect_uris: [this.redirectUrl],
+      // The SDK asks for `offline_access`, without which some servers give no
+      // refresh token, only when `refresh_token` is named here.
+      grant_types: ["authorization_code", "refresh_token"],
+    };
   }
   state = () => this.#state;
   discoveryState = () => this.server;
@@ -90,6 +98,8 @@ export const signIn = (
   ctx: Pick<SetupContext, "step" | "renewing"> & {
     /** The server refused what Rome had for this address. */
     refused?: boolean;
+    /** Another account than the one Rome has there. */
+    adding?: boolean;
   },
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
@@ -103,9 +113,12 @@ export const signIn = (
       Effect.tryPromise((signal) => ask(fetchUntil(signal))).pipe(Effect.timeout(SIGN_IN_LIMIT_MS)),
     );
 
+  /** Whether nobody answered what the server offers. */
+  let offerUnknown = false;
+
   /** As {@link discover}, or null when there is nothing Rome can use. A reconnect
    *  fails when that is only because nobody answered: going on would replace the
-   *  sign-in it renews with none. */
+   *  sign-in it renews with none. So does adding an account, which needs a sign-in. */
   const discoverOffer = <A>(ask: (fetchFn: FetchLike) => Promise<A>) =>
     Effect.suspend(() => {
       let unanswered = 0;
@@ -118,8 +131,13 @@ export const signIn = (
         }),
       ).pipe(
         Effect.orElseSucceed(() => null),
+        Effect.tap((found) =>
+          Effect.sync(() => {
+            if (!found && unanswered > 0) offerUnknown = true;
+          }),
+        ),
         Effect.flatMap((found) =>
-          !found && unanswered > 0 && ctx.renewing
+          !found && unanswered > 0 && (ctx.renewing || ctx.adding)
             ? Effect.fail(
                 new Error(`The sign-in at ${host} cannot be reached now. Try again later.`),
               )
@@ -272,8 +290,18 @@ export const signIn = (
       return (yield* byPage(server, open)) ?? (yield* byKey);
     }
     const server = yield* offered;
+    if (!server && ctx.adding)
+      return yield* Effect.fail(
+        new Error(`${host} works without a sign-in, so it has no other account to add.`),
+      );
     // Going without a sign-in is no choice where that is what the server refused.
-    if (!server || !(ctx.refused || (yield* wantsSignIn)))
+    if (!server)
+      return {
+        credential: keyCredential(),
+        ...open,
+        ...(offerUnknown ? {} : { open: true as const }),
+      };
+    if (!(ctx.refused || ctx.adding || (yield* wantsSignIn)))
       return { credential: keyCredential(), ...open };
     // No key here, as the server never asked for one.
     return (

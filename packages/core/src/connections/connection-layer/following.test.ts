@@ -106,6 +106,12 @@ function rome() {
           }),
         close: Effect.void,
       }),
+      followWhileBroken: (connectionId) => (ask) =>
+        Effect.suspend(() => {
+          const run = { ...ask, token: "none", connectionId, over: false };
+          runs.push(run);
+          return Effect.never.pipe(Effect.ensuring(Effect.sync(() => void (run.over = true))));
+        }),
     },
   };
   const store = new EventSubscriptionsRepository(db);
@@ -448,20 +454,22 @@ it("does not ask a service that refuses each new sign-in without a pause", async
   const { service, runs, ask, connections } = await started();
   await ask("one", push("a/b"));
   service.follow = () => Effect.fail(new CredentialRejected());
+  const asked = () => runs.filter(({ token }) => token !== "none").length;
   const answer = Effect.runPromise(Effect.result(connections.subscribe("two", push("a/c"))));
   await settle();
-  expect(runs.length).toBeLessThanOrEqual(3);
+  expect(asked()).toBeLessThanOrEqual(3);
   await rs.advanceTimersByTimeAsync(31_000);
   expect(await answer).toMatchObject({ failure: { _tag: "NoAnswer" } });
-  const before = runs.length;
+  const before = asked();
   await rs.advanceTimersByTimeAsync(61_000);
   await settle();
-  expect(runs.length).toBeGreaterThan(before);
-  expect(runs.length).toBeLessThanOrEqual(before + 2);
+  expect(asked()).toBeGreaterThan(before);
+  expect(asked()).toBeLessThanOrEqual(before + 2);
 });
 
-it("stops while the sign-in is broken, keeps its place, and goes on after a reconnect", async () => {
-  const { ask, tell, end, now, ids, service, registry, store, connect, id } = await started();
+it("only takes what comes while the sign-in is broken, and goes on after a reconnect", async () => {
+  const { ask, tell, end, now, ids, heard, service, registry, store, connect, id } =
+    await started();
   await ask("one", push("a/b"));
   await tell("a/b", "d1");
   const { follow } = service;
@@ -471,12 +479,17 @@ it("stops while the sign-in is broken, keeps its place, and goes on after a reco
   expect(failed(await ask("two", push("a/c"))).reason).toBe("needs_reconnect");
   expect(registry.get(id).state()).toBe("broken");
   expect(failed(await ask("two", push("a/c"))).reason).toBe("needs_reconnect");
-  expect(now()).toEqual([]);
   expect(ids()).toEqual(["one"]);
-  expect(store.syncStateOf(id)).toEqual({ at: "d1" });
+  // What the service sends by itself still arrives, and moves the place.
+  expect(now()).toMatchObject([
+    { token: "none", wanted: [source("a/b")], syncState: { at: "d1" } },
+  ]);
+  await tell("a/b", "d2");
+  expect(heard.at(-1)).toMatchObject({ id: "forge:yu:d2" });
 
   await end("one");
-  expect(store.syncStateOf(id)).toEqual({ at: "d1" });
+  expect(now()).toEqual([]);
+  expect(store.syncStateOf(id)).toEqual({ at: "d2" });
   service.follow = follow;
   await connect("yu", { id, token: "new" });
   await settle();

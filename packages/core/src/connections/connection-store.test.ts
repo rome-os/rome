@@ -203,4 +203,38 @@ describe("ConnectionStore", () => {
       db.close();
     }
   });
+
+  it("writes every account of the kinds that share copies, the one connected first leading", async () => {
+    const db = createTestDb();
+    try {
+      const synced: unknown[] = [];
+      const custody = {
+        sync: async (accounts: unknown) => void synced.push(accounts),
+        clear: async () => void synced.push("clear"),
+      };
+      const registry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db.db),
+      });
+      for (const connectionKind of ["one", "two"])
+        registry.register({ ...makePasteTalk().descriptor, connectionKind, custody });
+      const first = await registry.giveGrant("one", undefined, "bot", credential, { n: 1 });
+      const second = await registry.giveGrant("two", undefined, "bot", credential, { n: 2 });
+      const [a, b] = [1, 2].map((n) => ({ material: { token: "t" }, profile: { n } }));
+      expect(synced).toEqual([[a], [a, b]]);
+
+      // The first one breaks and keeps its place. Once it is gone, the next one leads.
+      await registry.getRepository().update(first.id, (kept) => ({
+        ...kept,
+        grant: { ...kept.grant, state: "degraded", degradedAt: new Date(), degradedReason: "x" },
+      }));
+      await registry.getRepository().settled();
+      expect(synced.at(-1)).toEqual([{ profile: { n: 1 } }, b]);
+      await registry.remove(first.id);
+      expect(synced.at(-1)).toEqual([b]);
+      await registry.remove(second.id);
+      expect(synced.at(-1)).toBe("clear");
+    } finally {
+      db.close();
+    }
+  });
 });

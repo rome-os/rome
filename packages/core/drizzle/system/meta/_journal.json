@@ -1429,6 +1429,20 @@
       "when": 1798100966559,
       "tag": "0204_linkedin_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 205,
+      "version": "6",
+      "when": 1798127661376,
+      "tag": "0205_account_by_connecting",
+      "breakpoints": true
+    },
+    {
+      "idx": 206,
+      "version": "6",
+      "when": 1798128799701,
+      "tag": "0206_added_service_accounts",
+      "breakpoints": true
     }
   ]
 }

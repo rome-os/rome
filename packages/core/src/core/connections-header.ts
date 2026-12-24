@@ -5,6 +5,7 @@
 // result of the call that uses a service is what counts
 // (connections/connection-required.ts).
 
+import type { GrantCustody, ProfileRecord } from "../connections/types.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("connections-header");
@@ -26,6 +27,8 @@ export interface ListedService {
   /** The channel the account is. Named only beside another account on its platform,
    *  where the platform alone does not say which one a message goes out from. */
   channel?: string;
+  /** What to know to use it outside its tools. */
+  usage?: string;
 }
 
 /** What the header reads its services from. */
@@ -74,6 +77,7 @@ export function connectionsBlock(
         ...(service.connector ? ["via connector"] : []),
         ...(service.channel ? [`channel ${clean(service.channel)}`] : []),
         ...(service.service ? [`actions ${service.service}:*`] : []),
+        ...(service.usage ? [clean(service.usage)] : []),
       ].join(" · "),
     );
   }
@@ -102,11 +106,13 @@ export interface HeaderRegistry {
   all(): readonly {
     id: string;
     connectionKind: string;
+    readonly profile?: ProfileRecord;
     state(): "working" | "broken" | null;
   }[];
   getDescriptor(kind: string): {
     label?: string;
     unlisted?: boolean;
+    custody?: Pick<GrantCustody, "usage">;
     reviveProfile?(record: never): {
       displayName?: string | null;
       handle?: string | null;
@@ -114,6 +120,32 @@ export interface HeaderRegistry {
     };
   } | null;
   grantOf(id: string): Promise<{ profile?: unknown } | null>;
+}
+
+/** What each connection's custody has to say of its copies, by the connection's id. */
+function usageOf(registry: HeaderRegistry): Map<string, string> {
+  const sharing = new Map<
+    Pick<GrantCustody, "usage">,
+    { id: string; profile: ProfileRecord; works: boolean }[]
+  >();
+  for (const connection of registry.all()) {
+    const custody = registry.getDescriptor(connection.connectionKind)?.custody;
+    const state = connection.state();
+    if (!custody?.usage || state === null) continue;
+    const accounts = sharing.get(custody) ?? [];
+    accounts.push({
+      id: connection.id,
+      profile: connection.profile ?? {},
+      works: state === "working",
+    });
+    sharing.set(custody, accounts);
+  }
+  const said = new Map<string, string>();
+  for (const [custody, accounts] of sharing)
+    custody.usage?.(accounts).forEach((words, index) => {
+      if (words) said.set(accounts[index].id, words);
+    });
+  return said;
 }
 
 /**
@@ -136,6 +168,7 @@ export async function registryServices(
     const onPlatform = [...channels.values()].filter((each) => each?.platform === own?.platform);
     return own && onPlatform.length > 1 ? own.id : undefined;
   };
+  const usage = usageOf(registry);
   const listed = await Promise.all(
     connections.map(async (connection): Promise<ListedService | null> => {
       const state = connection.state();
@@ -164,6 +197,7 @@ export async function registryServices(
         account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
         ...(channel ? { channel } : {}),
         ...(held ? { service: held.service } : {}),
+        ...(usage.has(connection.id) ? { usage: usage.get(connection.id) } : {}),
       };
     }),
   );

@@ -7,7 +7,7 @@ import { createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { makePasteTalk } from "./test-fixtures.js";
-import type { ConnectionDescriptor, Credential } from "./types.js";
+import type { ConnectionDescriptor, Credential, GrantCustody } from "./types.js";
 
 const A = "github";
 const B = "github_app";
@@ -15,24 +15,26 @@ const B = "github_app";
 const order: string[] = [];
 let releaseClear: () => void = () => {};
 
+/** What the two share: written on a grant, cleared on a disconnect. */
+const custody: GrantCustody = {
+  async sync() {
+    order.push("sync");
+  },
+  async clear() {
+    await new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    order.push("clear");
+  },
+};
+
 function excluding(kind: string): ConnectionDescriptor {
   const { descriptor } = makePasteTalk();
   return {
     ...descriptor,
     connectionKind: kind,
     label: kind,
-    // What the two share: written on a grant, cleared on a disconnect.
-    custody: {
-      async sync() {
-        order.push(`sync ${kind}`);
-      },
-      async clear() {
-        await new Promise<void>((resolve) => {
-          releaseClear = resolve;
-        });
-        order.push(`clear ${kind}`);
-      },
-    },
+    custody,
   };
 }
 
@@ -86,7 +88,8 @@ describe("ConnectionRegistry.giveGrant excludes", () => {
       await disconnecting;
       await granting;
       await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(order).toEqual([`clear ${A}`, `sync ${B}`]);
+      expect(order.lastIndexOf("clear")).toBe(0);
+      expect(order.at(-1)).toBe("sync");
       expect(granted(B)).toBe(true);
     } finally {
       close();
