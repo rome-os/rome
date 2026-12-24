@@ -230,6 +230,8 @@
     },
     "connectService": "Connect {{name}}",
     "connectedTo": "Connected to {{name}}.",
+    "connectedOther": "Connected to {{other}} instead. {{account}} was not reconnected.",
+    "connectedOtherUnnamed": "Connected to another account instead. The one you chose was not reconnected.",
     "reconnectService": "Reconnect {{name}}",
     "openPlatform": "Continue in {{name}}",
     "cancelFailed": "Couldn't cancel. It may still connect.",

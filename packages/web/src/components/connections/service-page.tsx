@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/list-row";
 import { accountParts, hasParts } from "@/lib/account-parts";
 import { accountHasPage, connectionOf, type ConnectionView } from "@/lib/connection-routes";
+import type { SetupDoneView } from "@/lib/setup-api";
 import { accountTitle, AttentionStatus } from "@/lib/connection-status";
 import { SearchField } from "@/components/connections/search-field";
 import {
@@ -300,7 +301,7 @@ function AddAccount({
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
   const { t } = useTranslation("settings");
-  const opened = async (connectionId: string | null) => {
+  const opened = async ({ connectionId }: SetupDoneView) => {
     try {
       if (!connectionId) throw new Error("Core did not name the new account.");
       await onOpenAccount(connectionId);
@@ -318,7 +319,7 @@ function AddAccount({
       start={start}
       label={t("connections.accounts.add")}
       cancelOnLeave
-      onConnected={(connectionId) => void opened(connectionId)}
+      onConnected={(done) => void opened(done)}
       onRefresh={onRefresh}
       onFlash={onFlash}
     />

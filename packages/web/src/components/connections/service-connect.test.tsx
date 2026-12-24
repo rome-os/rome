@@ -4,12 +4,14 @@
 // connects: a form or a QR code in a dialog, or a platform page in a new tab.
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import i18n from "@/i18n";
 import {
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
   type ApiConnection,
   type ConnectHint,
 } from "@/lib/connections-api";
+import { kindsOf } from "@/test/kinds";
 import { connectionOf, named, renderService } from "@/test/service-page";
 
 beforeAll(async () => {
@@ -115,6 +117,36 @@ describe("a service that asks for its key", () => {
     expect(screen.queryByRole("button", { name: /^Reconnect/ })).toBeNull();
     show([broken]);
     expect(screen.getByRole("button", { name: /^Reconnect/ })).toBeTruthy();
+  });
+
+  it.each([
+    ["names both", 200, "Connected to @new_bot instead. @rome_bot was not reconnected."],
+    [
+      "says so without names it cannot read",
+      502,
+      "Connected to another account instead. The one you chose was not reconnected.",
+    ],
+  ])("%s when Reconnect reaches another account", async (_what, status, words) => {
+    const warned = rs.spyOn(toast, "warning");
+    const connected = rs.spyOn(toast, "success");
+    const broken = telegram({ state: "broken" });
+    const added = telegram({ id: "conn-2", display: named({ handle: "@new_bot" }) });
+    stubFetch((url) => {
+      if (url === "/api/connections")
+        return new Response(JSON.stringify({ kinds: kindsOf([broken, added]) }), { status });
+      if (!url.endsWith("/input")) return null;
+      const grant = { connectionId: "conn-2", insteadOf: "conn-1" };
+      return json({ accepted: true, state: { status: "done", grant } });
+    });
+    const onRefresh = rs.fn();
+    renderService("telegram", [broken], { onRefresh });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    await submitToken();
+
+    await waitFor(() => expect(warned.mock.calls.map(([said]) => said)).toEqual([words]));
+    expect(connected).not.toHaveBeenCalled();
+    expect(onRefresh).toHaveBeenCalled();
   });
 
   it("returns to Reconnect when the guardian cancels", async () => {
