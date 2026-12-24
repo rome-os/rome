@@ -34,6 +34,7 @@ function twoAccounts() {
     ["c1", "c2"].map((id) => ({
       id,
       connectionKind: "fake",
+      link: "own_account" as const,
       client: client(accounts[id]!.id),
       works: () => !down.has(id),
     })),
@@ -43,7 +44,7 @@ function twoAccounts() {
 }
 
 describe("Messaging", () => {
-  it("gives each message with the account it reached, and listens everywhere", async () => {
+  it("gives each message with the account it reached, and whether Rome listens in its space", async () => {
     const { messaging, registry, a, b } = twoAccounts();
     const heard: unknown[] = [];
     messaging.start((message, on, listening) =>
@@ -51,9 +52,14 @@ describe("Messaging", () => {
     );
     await registry.receive("c2", makeInboundMessage({ id: "m1" }));
     await registry.receive("c1", makeInboundMessage({ id: "m2" }));
+    await Effect.runPromise(messaging.setListening({ account: b, id: b.id }, false));
+    await registry.receive("c2", makeInboundMessage({ id: "m3" }));
+    await registry.receive("c1", makeInboundMessage({ id: "m4" }));
     expect(heard).toEqual([
       ["m1", b, true],
       ["m2", a, true],
+      ["m3", b, false],
+      ["m4", a, true],
     ]);
   });
 

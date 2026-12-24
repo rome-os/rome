@@ -15,11 +15,13 @@ import type { Entry } from "../../participation/entry.js";
 
 const log = createLogger("channel-admission");
 
-/** Decides whether subscribers may hear a message from one Connection. */
+/** Decides whether subscribers may hear a message from one Connection. `listening`
+ *  is whether Rome listens in the space it was said in. */
 export type Admission = (
   connectionId: string,
   connectionKind: string,
   message: ChannelMessage,
+  listening: boolean,
 ) => Promise<boolean>;
 
 /** A step that runs on every page a channel's history answers, read from the
@@ -85,6 +87,12 @@ export type MessageEntry = (
   installation: string | undefined,
 ) => Promise<Entry>;
 
+/** What is known of a message beside its content. */
+interface Arrival {
+  listening: boolean;
+  installation: string | undefined;
+}
+
 export interface OrderedAdmissionOptions {
   admissionTimeoutMs?: number;
 }
@@ -114,13 +122,13 @@ export class OrderedAdmission {
    *  asked once, after admission. Resolves when `hear` has
    *  finished, or at once for a message admission refuses; rejects with
    *  {@link AdmissionTimedOut} when admission runs past its time. The
-   *  conversation is released as soon as `hear` starts. `installation` is the
-   *  sender's, handed to the entry. */
+   *  conversation is released as soon as `hear` starts. `listening` is handed to
+   *  admission, and `installation`, the sender's, to the entry. */
   async deliver(
     connection: { id: string; connectionKind: string },
     message: ChannelMessage,
     hear: (message: ChannelMessage, entry: Entry | undefined) => Promise<unknown>,
-    installation: string | undefined,
+    arrival: Arrival,
   ): Promise<void> {
     if (!this.admit && !this.entry) {
       await hear(message, undefined);
@@ -130,7 +138,7 @@ export class OrderedAdmission {
     // The handlers' completion is returned inside an object so the
     // conversation is released once they start, not once they finish.
     const started = await this.admissions.runExclusive(key, async () => {
-      const admitted = await this.admitWithin(connection, message, installation);
+      const admitted = await this.admitWithin(connection, message, arrival);
       return admitted && { handled: hear(message, admitted.entry) };
     });
     if (started) await started.handled;
@@ -139,7 +147,7 @@ export class OrderedAdmission {
   private async admitWithin(
     connection: { id: string; connectionKind: string },
     message: ChannelMessage,
-    installation: string | undefined,
+    { listening, installation }: Arrival,
   ): Promise<{ entry: Entry | undefined } | null> {
     const timeoutMs = this.options.admissionTimeoutMs ?? ADMISSION_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,7 +164,8 @@ export class OrderedAdmission {
     });
     const admitting = async () => {
       const admit = this.admit;
-      if (admit && !(await admit(connection.id, connection.connectionKind, message))) return null;
+      if (admit && !(await admit(connection.id, connection.connectionKind, message, listening)))
+        return null;
       return { entry: await this.entry?.(connection.id, message, installation) };
     };
     try {

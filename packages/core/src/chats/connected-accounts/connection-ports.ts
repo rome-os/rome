@@ -354,14 +354,14 @@ function connectionInbound(backing: Backing): ChannelInbound {
 
   // Admission runs whether or not anyone subscribes yet: the Agents channel
   // links an agent to the guardian even before Rome listens to it.
-  deps.arrivals.onChannel(channel, (connection, message) => {
+  deps.arrivals.onChannel(channel, (connection, message, listening) => {
     const dispatch = dispatchFrom(connection.id);
     return admission.deliver(
       connection,
       channelMessageOf(message, channel),
       (heard, entry) =>
         dispatch(heard, entry, message.sender.isBot === true || message.sender.viaApp === true),
-      message.sender.installation,
+      { listening, installation: message.sender.installation },
     );
   });
 

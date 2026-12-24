@@ -110,7 +110,7 @@ describe("account code admission", () => {
         async (h) => {
           heard.push(h);
         },
-        undefined,
+        { listening: true, installation: undefined },
       );
     const later = (ms: number) => {
       clock.now = new Date(clock.now.getTime() + ms);
@@ -244,7 +244,7 @@ describe("account code admission", () => {
             (error) => error instanceof AccountCodeUsedError,
           );
         },
-        undefined,
+        { listening: true, installation: undefined },
       );
 
       expect(heard).toEqual([reply]);

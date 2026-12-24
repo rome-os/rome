@@ -25,6 +25,10 @@ export class UnheardSpaces {
       .all();
   }
 
+  has(space: AccountSpace): boolean {
+    return this.db.select().from(unheardSpaces).where(rowOf(space)).get() !== undefined;
+  }
+
   /** Changes nothing for a space that is there already. */
   add({ account, id }: AccountSpace): void {
     this.db
