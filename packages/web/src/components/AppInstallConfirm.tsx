@@ -177,7 +177,7 @@ export function AppInstallConfirm({
   const displayName = listing?.name ?? listing?.id ?? listingId;
 
   if (loading) {
-    return <InstallConfirmSkeleton scoped={scoped} onCancel={onCancel} />;
+    return <InstallConfirmSkeleton scoped={scoped} />;
   }
 
   if (loadError) {
@@ -290,15 +290,13 @@ export function AppInstallConfirm({
   );
 }
 
-/** The install card while the listing loads. Labels and Cancel are already
- *  known, so only the listing's own values are placeholders. */
+/** The install card while the listing loads. The labels are already
+ *  known, so only the listing's own values and the buttons are placeholders. */
 function InstallConfirmSkeleton({
   scoped,
-  onCancel,
 }: {
   /** Only a scoped listing names its publisher. */
   scoped: boolean;
-  onCancel: () => void;
 }) {
   const { t } = useTranslation("apps");
   return (
@@ -330,9 +328,9 @@ function InstallConfirmSkeleton({
         ))}
       </dl>
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          {t("install.cancel")}
-        </Button>
+        {/* Not a live Cancel: Install's width follows the version, so it could land
+            where Cancel was just as someone taps it. */}
+        <Skeleton className="h-[var(--control-h-md)] w-20" />
         <Skeleton className="h-[var(--control-h-md)] w-28" />
       </div>
     </section>
