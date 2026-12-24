@@ -906,6 +906,30 @@ describe("Services added by URL", () => {
       expect(row("Company docs").getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
     });
 
+    it("keeps one dialog when the list refreshes while Change URL asks for something", async () => {
+      const state = {
+        status: "awaiting-input",
+        step: 1,
+        form: { fields: [{ name: "key", label: "Access key" }] },
+      };
+      rs.spyOn(globalThis, "fetch").mockImplementation(
+        async () => new Response(JSON.stringify({ cid: "c", state })),
+      );
+      const docs = account("conn-docs", "Company docs");
+      const home = account("conn-home", "Home", "degraded");
+      const shown = render(section([docs, home]));
+      fireEvent.click(screen.getByRole("button", { name: "Resolve Company docs" }));
+      fireEvent.click(row("Home").getByRole("button", { name: "Change URL of Home" }));
+      const field = screen.getByLabelText("New URL");
+      fireEvent.change(field, { target: { value: "https://mcp.example.org/mcp" } });
+      fireEvent.submit((field as HTMLInputElement).form!);
+      await screen.findByLabelText("Access key");
+
+      shown.rerender(section([docs, { ...home, setups: { user: "c" } }]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.getAllByLabelText("Access key")).toHaveLength(1);
+    });
+
     it("reconnects, moves and disconnects each account on its own", async () => {
       const requests: string[] = [];
       rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
