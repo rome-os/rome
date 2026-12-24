@@ -28,7 +28,9 @@ Example endpoints of one Rome:
 | `…/h/abc/slack_app/T111` | Rome's Slack app | Rome Cloud's Slack gateway, for each event of workspace `T111` |
 | `…/h/abc/discord_app/G1` | Rome's Discord bot | Rome Cloud's Discord gateway |
 | `…/h/abc/email` | Rome's own email address | Rome Cloud's mail service |
-| `…/h/abc/github` | GitHub | GitHub, for each event of a repository that Rome subscribed to |
+| `…/h/abc/github` | GitHub | Rome Cloud's GitHub gateway, for each event of a repository that Rome follows through its GitHub App |
+| `…/h/abc/github/5a1c` | GitHub | GitHub, for each event of a repository where the connection `5a1c` made a webhook |
+| `…/h/abc/gmail`, `…/h/abc/outlook` | Gmail, Outlook | Rome Cloud's Google and Microsoft gateways, when a connected mailbox changed |
 | `…/h/abc/apps/connector/composio` | The Connector app | Rome Cloud's Composio gateway |
 
 ## Contract
@@ -78,6 +80,7 @@ The mailbox hands each request over at least once. A request comes again with th
 - **The path is in the URL.** A URL is the only thing that every outside service lets Rome set. The owner chooses the path when it gives out the URL, so it decides what keeps its order: one LINE account, one Slack workspace.
 - **A LINE account's path is its bot user id: `…/h/abc/line/U1`.** The path names the account, and LINE gives Rome the bot user id before setup sets the webhook, so a new account never moves, and one LINE account waiting on its own path never holds another. A request still posted with no path goes to each LINE connection in turn. There Connections answers not yet for a request no LINE connection has taken only while a connection starts, and rejects a message for a connection that waits to reconnect, as today. A request a connection has taken still waits while Chats cannot record its messages, as on any path. The cost falls only on an account set up before this. It moves once, when its connection starts, and only that once its messages may come out of order: a message still waiting on `…/h/abc/line` may be handed over after newer ones on its own path. Until it moves, a message for it is lost while its connection waits for the guardian to reconnect, as today.
 - **Connections gives every kind of connection its receiver.** A kind says only whether one of its accounts signed a request and which messages it holds. Finding the connection, waiting while it starts, and answering taken once the messages are recorded then live in one place instead of in every kind.
+- **Several accounts of one kind may share one endpoint with no path, and each says whether a request is its own.** Rome Cloud's gateways for Gmail, Outlook and GitHub keep one URL and one secret for each Rome. Connections shows each connection the request, which it knows by its content: the mailbox or the repository it names. A connection that is busy says at once that a request is not its own. One request may be for two accounts, as when both follow one repository. It is sent again when one of them could not take it, and the other drops the repeat. Accepted: a request that waits holds the other accounts' behind it on that path, as while its connection starts (two minutes at most), or while the service cannot be told that the account wants nothing more.
 - **An app takes its requests as calls to its own API.** The app names the route in its manifest, and an answer in HTTP becomes one of the three answers. Apps then need nothing new to take webhooks from services such as GitHub and Composio.
 - **The internet side is the only queue, and Rome answers each request by its id.** It keeps order per path, sends a request again after "not yet" or a failure, and deletes it after five failures or 24 hours, with the rules of SQS FIFO message groups and the path as the group. It is built on the storage and timers of the Durable Object the mailbox already is: Cloudflare Queues keeps no order and holds at most 128 KB a message. A queue in Rome as well would repeat the same rules in two places.
 - **The mailbox checks no signature and knows no outside service.** [The decision record](../adrs/provider-agnostic-relay-over-edge-verification.md) holds the reasons.
@@ -85,7 +88,7 @@ The mailbox hands each request over at least once. A request comes again with th
 
 ### Decided against
 
-- **Each receiver saying whether a request is its own.** Two receivers can then claim one request, and the order they are asked in decides.
+- **Each owner saying whether a request is its own.** Two receivers can then claim one request, and the order they are asked in decides.
 - **The mailbox knowing each outside service's mark, such as a header.** Every new outside service then changes the mailbox.
 - **One receiver that gets every request no other receiver picks.** Everything it passes on stops when it stops. Case: Rome's own email stops when the Connector app is removed.
 - **Owners opening and closing names while Rome runs.** It needs a record of which names were open across a restart, and a rule for two owners on one name. A name derived from the owner needs neither.

@@ -321,10 +321,11 @@ import { heldConnections } from "./connections/held-connections.js";
 import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
+import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
-import { githubFormerUrls } from "./connections/github/former-urls.js";
+import { githubFormerUrls, githubReceiver } from "./connections/github/former-urls.js";
 import { githubSubscriptions } from "./connections/github/subscriptions.js";
 import { adoptGithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { GithubWebhooks } from "./db/repositories/github-webhooks.js";
@@ -2774,15 +2775,6 @@ async function main() {
         holderOf: accountHolder(connectionsRepository, connectionRegistry, LINE_KIND),
       }),
     ],
-    [
-      "github",
-      {
-        receive: (request) =>
-          request.path.length > 0
-            ? postedEvents.receiver("github").receive(request)
-            : formerGithubUrls.receive(request),
-      },
-    ],
     ["github_app", formerGithubUrls],
   ]);
   /** What takes GitHub's requests, for a webhook made before the kinds had URLs of their own: the
@@ -2963,11 +2955,13 @@ async function main() {
   const postedEvents = new PostedEvents({
     mailboxUrl: relayDepositUrl,
     claimMailbox: () => mailboxClaims.claim(),
-    holds: (service, connectionId) =>
-      held.all().some((each) => each.service === service && each.connectionId === connectionId),
+    connectionsTo: (service) =>
+      held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
+    cloudSecret: () => cloudSecretOf(db),
   });
   for (const { service } of MAILBOXES)
     mailboxReceivers.set(service, postedEvents.receiver(service));
+  mailboxReceivers.set("github", githubReceiver(formerGithubUrls, postedEvents.receiver("github")));
   registerBuiltinConnections(connectionRegistry, {
     postedEvents,
     gatewayUrls: {

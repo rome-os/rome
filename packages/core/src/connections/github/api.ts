@@ -13,7 +13,7 @@ import type { PostedEvents } from "../posted-events.js";
 import type { NoAnswer, ServiceAdapter } from "../service-adapter.js";
 import type { Credential } from "../types.js";
 import { GITHUB_EVENTS } from "./events.js";
-import { followGithub } from "./follow.js";
+import { followGithub, readGithubRequest } from "./follow.js";
 import type { AskGithub } from "./webhooks.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
@@ -144,6 +144,7 @@ export const github = (
       : access.renewAccess(address, credential),
   tools: () => tools,
   events: () => GITHUB_EVENTS,
+  followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGithubRequest),
   createClient(address, credential, connectionId) {
     const api = apiOf(address, credential);
     return {
@@ -151,7 +152,11 @@ export const github = (
       followEvents: posted.follow(
         "github",
         connectionId,
-        followGithub(askWith(api), gatewayUrl ? githubGateway(gatewayUrl, api.token) : undefined),
+        followGithub(
+          askWith(api),
+          () => posted.connectionsTo("github"),
+          gatewayUrl ? githubGateway(gatewayUrl, api.token) : undefined,
+        ),
       ),
       close: Effect.void,
     };

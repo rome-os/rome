@@ -5,12 +5,14 @@ import { createHmac } from "node:crypto";
 import { rs } from "@rstest/core";
 import { NewMail } from "../concierge/new-mail.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
+import { CredentialRejected } from "../connections/errors.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
 import { PostedEvents } from "../connections/posted-events.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import type { Credential } from "../connections/types.js";
+import { cloudSecretOf } from "../db/repositories/cloud-secret.js";
 import { EventSubscriptionsRepository } from "../db/repositories/event-subscriptions.js";
 import { type Event, Events } from "../events/events.js";
 import { MailboxClaims } from "../relay/mailbox-claims.js";
@@ -34,6 +36,8 @@ interface Call {
   method: string;
   url: URL;
   body: Record<string, unknown> | undefined;
+  /** The access token it came with. */
+  token: string | undefined;
 }
 
 export interface MailWorldOptions {
@@ -54,6 +58,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       method: init.method ?? "GET",
       url: new URL(input),
       body: init.body ? JSON.parse(String(init.body)) : undefined,
+      token: new Headers(init.headers).get("authorization")?.slice("Bearer ".length),
     };
     calls.push(call);
     return answer(call);
@@ -62,7 +67,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
   const events = new Events(db);
   const told: Event[] = [];
   events.listen(topic, (event) => void told.push(event));
-  const world = { relay: RELAY as string | null, renewals: 0 };
+  const world = { relay: RELAY as string | null, renewals: 0, renews: true };
 
   /** Rome as it boots over the same database. */
   const boot = async () => {
@@ -75,22 +80,27 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
     const posted = new PostedEvents({
       mailboxUrl: async () => world.relay,
       claimMailbox: () => claims.claim(),
-      holds: (name, id) =>
-        held.all().some((each) => each.service === name && each.connectionId === id),
+      connectionsTo: (name) =>
+        held.all().flatMap((each) => (each.service === name ? each.connectionId : [])),
+      cloudSecret: () => cloudSecretOf(db),
     });
-    const refresh = async (): Promise<Credential> => ({
-      material: { accessToken: `renewed ${++world.renewals}`, refreshToken: "r" },
-      expiresAt: new Date(Date.now() + 60 * 60_000),
-    });
+    const refresh = async (): Promise<Credential> => {
+      if (!world.renews) throw new CredentialRejected();
+      return {
+        material: { accessToken: `renewed ${++world.renewals}`, refreshToken: "r" },
+        expiresAt: new Date(Date.now() + 60 * 60_000),
+      };
+    };
     const notHere = () => Promise.reject(new Error("no sign-in in this test"));
-    registry.register(
-      makeOAuthProviderDescriptor(
+    registry.register({
+      ...makeOAuthProviderDescriptor(
         kind,
         { beginRedirect: notHere, redeem: notHere, refresh },
         posted,
         gateway,
       ),
-    );
+      severalAccounts: true,
+    });
     const connections = new RomeConnections({
       held,
       claimApproval: async () => false,
@@ -132,13 +142,19 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         await connections.stop();
         await registry.stopAll();
       },
-      connect: async (over: { id?: string; scopes?: string[] } = {}) => {
+      connect: async (
+        over: { id?: string; scopes?: string[]; email?: string; token?: string } = {},
+      ) => {
+        const email = over.email ?? ME;
         const { id } = await registry.giveGrant(
           kind,
           over.id,
           "user",
-          { material: { accessToken: "token", refreshToken: "r" }, expiresAt: "never" },
-          { subject: "me", email: ME, scopes: over.scopes ?? scopes },
+          {
+            material: { accessToken: over.token ?? "token", refreshToken: "r" },
+            expiresAt: "never",
+          },
+          { subject: email === ME ? "me" : email, email, scopes: over.scopes ?? scopes },
         );
         await settle();
         return id;

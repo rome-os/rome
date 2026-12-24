@@ -18,12 +18,15 @@ export interface Post {
 
 export const GATEWAY = "https://github.gateway.test";
 
+/** GitHub's id of each is its place here, from 1. */
+const REPOSITORIES = ["Acme/Web", "Acme/Api"];
+
 export function fakeGithub() {
   /** Each target's webhooks, by its path in lower case, such as `/repos/acme/web`. */
   const hooks = new Map<string, FakeHook[]>();
   const app = {
     /** Repositories that Rome's GitHub App is installed on, as GitHub spells them. */
-    installed: ["Acme/Web", "Acme/Api"],
+    installed: [...REPOSITORIES],
     follows: new Set<string>(),
     deposit: { url: "", secret: "" },
   };
@@ -47,7 +50,7 @@ export function fakeGithub() {
       );
     app.follows.add(repo.toLowerCase());
     app.deposit = { url: body.depositUrl, secret: body.depositSecret };
-    return Response.json({ repo });
+    return Response.json({ repo, repositoryId: REPOSITORIES.indexOf(repo) + 1 });
   };
 
   const api = (method: string, url: URL, body: Omit<FakeHook, "id">) => {
@@ -102,9 +105,14 @@ export function fakeGithub() {
       return github.after(call) ?? answer;
     },
     /** What is posted when `event` happens on `repo`. */
-    happens(repo: string, event: string, id: string, payload: object = {}): Post[] {
+    happens(
+      repo: string,
+      event: string,
+      id: string,
+      { repository, ...payload }: { repository?: object; [field: string]: unknown } = {},
+    ): Post[] {
       const body = new TextEncoder().encode(
-        JSON.stringify({ ...payload, repository: { full_name: repo } }),
+        JSON.stringify({ ...payload, repository: { full_name: repo, ...repository } }),
       );
       const post = (url: string, secret = "", headers = {}): Post => ({
         url,
